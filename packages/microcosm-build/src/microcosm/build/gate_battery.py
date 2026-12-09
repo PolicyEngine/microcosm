@@ -42,7 +42,7 @@ says whether they stop the build under its posture, and
 :func:`assemble_phase_report` gathers them into the phase's
 :class:`GatePhaseReport`, which :meth:`GateBatteryRun.record_phase` persists
 through the same write-then-block boundary. That keeps fail-fast, gives each
-gate its own stage's evidence, and lets the signed run be assembled at the end
+gate its own stage's evidence, and lets the run's report be assembled at the end
 (microcosm#1585 item 11).
 
 The gate *comparisons* stay in :mod:`microcosm.build.gates` — pure functions
@@ -55,11 +55,8 @@ gate keyword arguments. Countries differ in data, not code.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import enum
 import hashlib
-import hmac
 import json
 import os
 from collections.abc import (
@@ -83,7 +80,6 @@ from microcosm.build.gates import (
     weights_audit_gate,
 )
 from microcosm.build.trace import compute_composition_fingerprint
-from microcosm.data.gate_signing_keys import require_registered_gate_signing_key
 from microcosm.frame import Frame
 
 __all__ = [
@@ -95,8 +91,6 @@ __all__ = [
     "GATE_BATTERY_ATTESTATION_SCHEMA_VERSION",
     "GATE_BATTERY_PRODUCER",
     "GATE_BATTERY_SCHEMA_VERSION",
-    "GATE_BATTERY_SIGNATURE_ALGORITHM",
-    "canonical_report_bytes",
     "GateBatteryBlockedError",
     "GateBatteryRun",
     "GateBinding",
@@ -109,34 +103,22 @@ __all__ = [
     "evaluate_phase",
     "gate_phase_report_from_payload",
     "gate_phase_report_payload",
-    "gate_signing_key_env",
     "scoped_gate_manifest",
 ]
 
 #: Continues the ``terminal_gates.json`` numbering: schema 3 is the UK-only
 #: report the June release shipped (attestation 5); schema 4 is the shared
-#: battery shape with phases and the five-state outcome taxonomy.
+#: battery shape with phases and the five-state outcome taxonomy. Attestation
+#: schema 7 drops the HMAC-SHA256 signature fields of schema 6: a report is
+#: tied to its build by the SHA-256 digests the release manifest and the UK
+#: certification record, so building it needs no signing key.
 GATE_BATTERY_SCHEMA_VERSION = 4
-GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 6
-GATE_BATTERY_SIGNATURE_ALGORITHM = "hmac-sha256"
+GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 
 
-def gate_signing_key_env(country: str) -> str:
-    """Environment variable carrying the country's report-signing key.
-
-    The UK convention (``POPULACE_UK_TERMINAL_GATE_SIGNING_KEY``),
-    generalized: the same name pattern per country, each a base64-encoded
-    32-byte key.
-    """
-
-    if not country or not country.isascii() or not country.isalpha():
-        raise ValueError(f"country must be an ASCII country code, got {country!r}.")
-    return f"MICROCOSM_{country.upper()}_TERMINAL_GATE_SIGNING_KEY"
-
-
 # ---------------------------------------------------------------------------
-# Canonical JSON and signing (the terminal_gates.py conventions, shared)
+# Canonical JSON (the terminal_gates.py conventions, shared)
 # ---------------------------------------------------------------------------
 
 
@@ -149,42 +131,8 @@ def _canonical_json_bytes(value: object) -> bytes:
     ).encode("utf-8")
 
 
-def canonical_report_bytes(value: object) -> bytes:
-    """The bytes a gate-battery report is signed over.
-
-    Sorted keys, no whitespace, Python's JSON number rendering. Every
-    verifier of a battery signature must canonicalise with this function
-    and no other: the logbook's #628 form renders ``1.0`` as ``1`` and
-    ``1e-05`` as ``0.00001``, so it agrees with this one only on payloads
-    without such floats.
-    """
-
-    return _canonical_json_bytes(value)
-
-
 def _canonical_sha256(value: object) -> str:
     return hashlib.sha256(_canonical_json_bytes(value)).hexdigest()
-
-
-def _signing_key(country: str) -> bytes:
-    """Read the country's 256-bit report-signing key from the environment."""
-
-    env = gate_signing_key_env(country)
-    encoded = os.environ.get(env)
-    if not encoded:
-        raise RuntimeError(
-            f"{env} must contain a base64-encoded 32-byte key before "
-            "attesting a gate battery report."
-        )
-    try:
-        key = base64.b64decode(encoded, validate=True)
-    except (binascii.Error, ValueError) as exc:
-        raise RuntimeError(f"{env} must be valid base64.") from exc
-    if len(key) != 32:
-        raise RuntimeError(f"{env} must decode to exactly 32 bytes.")
-    # A key the committed registry does not let sign would produce reports
-    # no verifier accepts; refuse it here so the report says why.
-    return require_registered_gate_signing_key(country, key, purpose="sign")
 
 
 def _json_safe(value: object) -> object:
@@ -247,6 +195,33 @@ def _gates_manifest_payload(gates: GatesManifest) -> dict[str, object]:
                 "notes": entry.notes,
             }
             for entry in gates.gates
+        ],
+    }
+
+
+def _gates_binding_payload(gates: GatesManifest) -> dict[str, object]:
+    """The manifest a graph node carries as a parameter:
+    :func:`_gates_manifest_payload` without each gate's notes.
+
+    A gate node declares the manifest it will evaluate, and its kernel builds
+    the manifest again from the package and compares the two. Nothing reads a
+    note from the parameter, and the notes are most of the manifest's
+    length, which a graph schema bounds (microcosm#1815). A gate's id, check,
+    phase, criticality and parameters stay, so the parameter still states the
+    executable contract in full.
+
+    The notes stay bound elsewhere: a report's manifest digest is taken over
+    :func:`_gates_manifest_payload`, notes included, and a country keys its
+    gate kernels on its packaged resources, the gate declarations among them,
+    so an edit to a note still re-keys them.
+    """
+
+    payload = _gates_manifest_payload(gates)
+    return {
+        **payload,
+        "gates": [
+            {key: value for key, value in gate.items() if key != "notes"}
+            for gate in payload["gates"]
         ],
     }
 
@@ -714,7 +689,7 @@ def gate_phase_report_payload(
 ) -> dict[str, object]:
     """Portable numerical verdicts, bound to their exact declared policy.
 
-    Release IDs, signing keys and filesystem paths belong to materialization,
+    Release IDs and filesystem paths belong to materialization,
     and therefore do not enter a cached evaluation artifact.
     """
     expected = tuple(entry for entry in gates.gates if entry.phase == report.phase)
@@ -1348,9 +1323,9 @@ class GateBatteryRun:
         registry: Gate bindings; defaults to :data:`DEFAULT_REGISTRY`.
         release_evidence: Digests of release inputs the gates themselves do
             not consume but the release contract links (for the UK, the
-            calibration-diagnostics digest). Carried in the report and the
-            signed attestation, so the linkage survives the build that
-            attested it.
+            calibration-diagnostics digest). Carried in the report and its
+            attestation, so the linkage survives the build that attested
+            it.
     """
 
     def __init__(
@@ -1496,7 +1471,7 @@ class GateBatteryRun:
         outcome and evaluates each entry once, so a stage cannot evaluate a
         gate again and keep the outcome it prefers. Until the entry's phase is
         recorded, the report the run writes carries that outcome in place of
-        ``unreached``, so a block in an earlier phase cannot sign the gate as
+        ``unreached``, so a block in an earlier phase cannot record the gate as
         never reached; it counts toward ``shippable`` only once its phase is
         recorded. :meth:`record_phase` refuses a phase that marks one of
         these entries ``unreached`` or carries another outcome for it. The
@@ -1623,7 +1598,7 @@ class GateBatteryRun:
                 )
             # The assembly names the blocker only in this reason; regenerate
             # it for each entry that does block, so a phase claiming another
-            # blocker is refused rather than signed.
+            # blocker is refused rather than recorded.
             reasons = {
                 _unreached_reason(outcome.entry.id, report.phase)
                 for outcome in blocking
@@ -1741,7 +1716,7 @@ class GateBatteryRun:
         )
 
     def report_payload(self) -> dict[str, object]:
-        """The full schema-4 report, attested when a signing key is present."""
+        """The full schema-4 report with its attestation (schema 7)."""
 
         outcomes = list(self._outcomes_by_entry())
         gates_payload = {outcome.entry.id: outcome.to_payload() for outcome in outcomes}
@@ -1751,12 +1726,6 @@ class GateBatteryRun:
             if outcome.evidence_sha256 is not None
         }
         policy_sha256 = self._policy_sha256()
-        signing_error: RuntimeError | None = None
-        try:
-            signing_key: bytes | None = _signing_key(self._gates.country)
-        except RuntimeError as exc:
-            signing_key = None
-            signing_error = exc
         recorded = set(self._phase_reports)
         blocking_ok = all(
             outcome.status in _SHIPPABLE_STATUSES
@@ -1770,10 +1739,7 @@ class GateBatteryRun:
             if outcome.entry.criticality == "release_blocking"
         )
         shippable = (
-            self._release_candidate
-            and self._blocked_at_phase is None
-            and blocking_ok
-            and signing_key is not None
+            self._release_candidate and self._blocked_at_phase is None and blocking_ok
         )
         attestation: dict[str, object] = {
             "schema_version": GATE_BATTERY_ATTESTATION_SCHEMA_VERSION,
@@ -1791,16 +1757,7 @@ class GateBatteryRun:
             "release_evidence": dict(self._release_evidence),
             "evidence_sha256": dict(evidence_sha256),
             "gate_outcomes_sha256": _canonical_sha256(gates_payload),
-            "signature_algorithm": GATE_BATTERY_SIGNATURE_ALGORITHM,
-            "signing_key_sha256": (
-                hashlib.sha256(signing_key).hexdigest()
-                if signing_key is not None
-                else None
-            ),
-            "signature": None,
         }
-        if signing_error is not None:
-            attestation["signing_error"] = str(signing_error)
         payload: dict[str, object] = {
             "schema_version": GATE_BATTERY_SCHEMA_VERSION,
             "country": self._gates.country,
@@ -1819,15 +1776,6 @@ class GateBatteryRun:
             "evidence_sha256": dict(evidence_sha256),
             "attestation": attestation,
         }
-        if signing_key is not None:
-            # The UK signing dance, shared: sign the canonical report with a
-            # null signature slot, then fill the slot — a verifier re-nulls
-            # it and recomputes. The signature must be valid over FAILED
-            # reports too: a signed failure is evidence, an unsigned one is
-            # a hole.
-            attestation["signature"] = hmac.new(
-                signing_key, _canonical_json_bytes(payload), hashlib.sha256
-            ).hexdigest()
         return payload
 
     def _write_report(self) -> None:

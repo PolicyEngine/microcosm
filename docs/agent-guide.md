@@ -395,10 +395,14 @@ call to the same command with `--promote`, and withdrawing one is
 its `withdrawn` flag through the same release writer. Each US builder writes its build to
 `releases/<release>/`, except the national builder, whose build has no tier:
 it builds into `<out>/build/` and stops at `<out>/build_record.json`, printing
-the commands that certify the build. `tools/certify_us_national_build.py`
+the commands that certify the build. `tools/certify_build.py`
 chooses the tier (certified, or `--evidence-release`), runs the release's
 post-export checks, places the build in that tier's release directory, writes
-the manifests and prints both commands (microcosm#1585 item 11). The ACS
+the manifests and prints both commands (microcosm#1585 item 11). On a UK
+national build, in the folder `tools/run_uk_cut.py` builds it in, the same
+command runs the UK certification and then assembles the release directory.
+Both countries' release directories carry the same `release_certification.json`
+(kind `microcosm_release_certification`). The ACS
 package stage prints both commands itself.
 A spec country's transport build (BE's releases) goes through
 `tools/assemble_spec_release_dir.py`, which reads the build's `--out` folder,
@@ -421,22 +425,30 @@ in-memory client (`client.release_requests`), which applies them to
 release, dry-run it with `tools/dry_run_us_release_gates.py` (or the release
 tool's `--dry-run-gates-report`). It replays the release's own input stages and
 grades every waiver register on the staged frame before the solve; see README
-"Dry-running the release's registers". Publication also refuses a
-release whose build recorded staging telemetry that never reached its repo
-(`--allow-missing-staging` overrides); a build that declared `--no-staging`
-publishes without the flag. `tools/run_uk_cut.py`
+"Dry-running the release's registers". The step that finishes a build
+(US certification, or the UK assemblers) refuses a build that recorded staging
+telemetry that never reached its repo (that step's `--allow-missing-staging`
+overrides, and the build manifest records it); a build that declared
+`--no-staging` needs no flag. Upload takes `--allow-missing-staging` and
+`--allow-incomplete-reform-validation` only for a build without that record
+(one made before builds recorded their checks, or a US certification whose
+final checks refused it after scoring, which keeps its manifests).
+`tools/run_uk_cut.py`
 ([uk-cut-anyone.md](uk-cut-anyone.md)) runs a UK national cut's steps in
-order from one checkout, each skipped once its outputs exist and verify. It
+order from one checkout, each skipped once its outputs exist and verify.
+After the comparison with the reference it scores HMRC's ready-reckoner
+changes on the candidate (`tools/validate_uk_reforms.py`, reforms in
+`microcosm/build/uk/hmrc_ready_reckoner_reforms.json`) into
+`reform_validation.json`, which certification schema 4 requires complete and
+the assembled release carries. It
 fetches each input by its pin; the three conditioned atomic-area supports
 come from `policyengine/microcosm-uk-build-inputs`, under the sha256 of their
 `sources.yaml` pins. Its `dense-spine` command builds only the dense line's
 15-clone spine, with its memory profile, and prints the upload that hands the
 spine to a dense build elsewhere.
-It hands the signing key, which must be registered in
-`microcosm.data.gate_signing_keys`, only to the steps that sign or verify, and
-its `--publish` publishes the build through the emitter
-(`microcosm-publish-release-build`) without making it current. It does not
-complete a cut today: the national step refuses until the degenerate-surface
+It needs no signing key, and its `--publish` publishes the build through the
+emitter (`microcosm-publish-release-build`) without making it current. It does
+not complete a cut today: the national step refuses until the degenerate-surface
 register's `household.atomic_area_basis` exclusion applies on the national
 line. Never publish or promote artifacts as a side effect of another task. A
 UK rowwise run's **staged** bundle
@@ -458,8 +470,26 @@ build at the tier `ROUTE_A_CERTIFY_TIER` chooses and looks for it in that
 tier's `releases/<release>/`, runs only
 `microcosm-publish-release-build --preflight-only`, which checks the build
 offline, and leaves publication to Max.
+`route_a.sh --sample` builds no base: it draws a household sample of the base
+H5 `SAMPLE_BASE_H5` names (`SAMPLE_BASE_SHA` pins it) and builds the release
+on it with `--sample-receipt`, without staging and with every stage stopped
+above 28 GiB of memory, then stops at the build record with
+`ROUTE_A_SAMPLED.json`. The build's ID begins `populace-us-2024-sample-`, as
+the release requires of a sample build. Certification refuses such a build.
+To check that a change leaves the 5% national run's outputs byte-identical,
+run `tools/run_us_before_after.py run` at the commits before and after it:
+it runs both on one sample with one thread count and compares their builds
+with `tools/compare_us_sample_builds.py`. Running it starts two data builds,
+so it needs the operator's go-ahead; see the runbook's "Comparing two
+commits".
 
-The US fiscal-refresh builder scores its written H5 in household batches,
+The US fiscal-refresh builder compiles its targets, and its export audit
+the export's, and runs its five population-wide input runs in the shared
+worker pool when the machine has room, unless
+`MICROCOSM_BUILD_ENGINE_WORKERS=serial` (see [the release build
+rule](us-release-build-rule.md#target-compilation-in-the-worker-pool) and
+[its input runs](us-release-build-rule.md#input-runs-in-the-worker-pool)).
+It scores its written H5 in household batches,
 with the reform passes in the shared worker pool unless
 `MICROCOSM_POST_EXPORT_WORKERS=serial`
 (see [the release build rule](us-release-build-rule.md#post-export-scoring)).
@@ -503,7 +533,7 @@ Before a release rerun, run the small-H5 guard sweep described in
 That fixture check is separate from full-export timing and release
 certification.
 A US national build stops before its post-export checks; certify it with
-`tools/certify_us_national_build.py <out>` only when it is to be published
+`tools/certify_build.py <out>` only when it is to be published
 (the release build rule's
 [Build, then certify](us-release-build-rule.md#build-then-certify)). A build
 has no tier: certification chooses it, and `--evidence-release` with an owner
@@ -520,7 +550,10 @@ describes (`tools/sample_us_export_households.py`,
 `tools/probe_us_post_export.py`). The probe's verdicts are diagnostics, not
 certification. To run the release on a 5% sample of a base H5 instead, sample
 the base with `tools/sample_us_base_households.py`
-([Sampling a base H5](us-release-build-rule.md#sampling-a-base-h5-for-the-5-national-run)).
+([Sampling a base H5](us-release-build-rule.md#sampling-a-base-h5-for-the-5-national-run))
+and run the release with `--sample-receipt`
+([Running the release on a base sample](us-release-build-rule.md#running-the-release-on-a-base-sample)).
+No tier certifies such a build.
 Both samplers' tests must stay off `microcosm.build.us_runtime`:
 importing that package builds the policyengine-us tax-benefit system wherever
 the engine is installed.
@@ -594,16 +627,10 @@ worked-last-year inputs on every final person row and binds that verdict to
 the H5 hash. ACS staging checks its preserved ASEC donor before acquisition;
 historical donors and staging files missing these inputs must be rebuilt
 through the exact ASEC restoration/fiscal carry and native ACS mapping.
-The one reviewed exception is the County Files proof of concept
-(microcosm#922): `tools/patch_us_acs_donor_columns.py` writes a patched copy of
-766b7c7's donor, with the three work columns restored from the pinned ASEC
-person files by source year and `PERIDNUM`, and a receipt (and, when asked, a
-build-folder release manifest for the copy, for `--donor-release-manifest`),
-and the staging builder's
-`--allow-default-donor-column COLUMN=REASON` accepts named all-default donor
-columns and records each one in the staging summary. Neither changes a
-default. Both are temporary for the County Files proof of concept
-(microcosm#1647; removal tracked in microcosm#1661): do not use them for the
+The staging builder's `--allow-default-donor-column COLUMN=REASON` accepts
+named all-default donor columns and records each one in the staging summary;
+it changes no default. It is temporary, from the County Files proof of concept
+(microcosm#1647; removal tracked in microcosm#1661): do not use it for the
 final County Files build, whose donor is a new national build.
 US household ladders carry both `county_fips` (2020 counties for the locked
 policyengine-us rules) and `county_fips_2023` (3,144 county-equivalents for

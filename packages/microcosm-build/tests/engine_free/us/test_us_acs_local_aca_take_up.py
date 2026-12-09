@@ -4,12 +4,17 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 
+import microcosm.build.us_runtime as us_runtime
+from microcosm.build.us_runtime.aca_take_up import classify_aca_fpl_band
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
+    ACS_LOCAL_ACA_STAGE,
     ACS_LOCAL_ACA_TAKE_UP_COLUMNS,
     ACS_LOCAL_ACA_TAKE_UP_GATE_NAME,
     ACS_LOCAL_ACA_TAKE_UP_ISSUE,
@@ -26,16 +31,15 @@ from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 TAKE_UP = "takes_up_aca_if_eligible"
 RATIO = "selected_marketplace_plan_benchmark_ratio"
 CMS = "cms_aca_aptc_recipients_by_state"
-RETURNS = "irs_soi_premium_tax_credit_returns_by_state"
-AMOUNT = "irs_soi_premium_tax_credit_amount_by_state"
+BRONZE = "cms_aca_bronze_aptc_consumers_by_state"
 COVERAGE = "has_marketplace_health_coverage_at_interview"
 #: The manifest stage's anchor column; staging writes none today.
 ANCHOR = "reported_has_subsidized_marketplace_health_coverage_at_interview"
 STATES = (6, 36, 48)
 #: Stub engine values ride the tax-unit table, so the pre-pass view carries
 #: them: eligibility, the credit before the filing gate, the SLCSP, the
-#: reported premium and whether the unit files for another reason.
-STUB = ("stub_eligible", "stub_credit", "stub_slcsp", "stub_premium", "stub_filer")
+#: reported premium and the ACA MAGI as a fraction of the poverty line.
+STUB = ("stub_eligible", "stub_credit", "stub_slcsp", "stub_premium", "stub_magi")
 
 
 def _frame(*, n_donor: int = 300, n_acs: int = 1500, seed: int = 3) -> Frame:
@@ -95,7 +99,7 @@ def _frame(*, n_donor: int = 300, n_acs: int = 1500, seed: int = 3) -> Frame:
             "stub_credit": np.where(eligible, rng.uniform(500, 8_000, units), 0.0),
             "stub_slcsp": rng.uniform(5_000, 12_000, units),
             "stub_premium": rng.uniform(0, 6_000, units),
-            "stub_filer": rng.random(units) < 0.6,
+            "stub_magi": rng.uniform(0.8, 6.0, units),
             TAKE_UP: pd.Series(stored, dtype=object).where(donor_unit, np.nan),
             RATIO: pd.Series(np.where(stored, rng.uniform(0.6, 1.3, units), 1.0)).where(
                 donor_unit, np.nan
@@ -132,11 +136,11 @@ def _with_tax_unit(frame: Frame, tax_unit: pd.DataFrame) -> Frame:
     )
 
 
-def _unit_values(frame: Frame, *, flags: np.ndarray, person_counts: bool = True):
+def _unit_values(frame: Frame, *, person_counts: bool = True):
     """The fiscal lane's tax-unit table, computed from the stub columns.
 
-    The credit is gated on filing as on policyengine-us 2.145.3: a unit
-    whose flag is ``True`` or that files anyway gets it.
+    The credit is the credit before the filing gate, as the fiscal lane
+    reads it (microcosm#1905), so the take-up flag does not change it.
     """
 
     units = frame.table("tax_unit")
@@ -151,8 +155,7 @@ def _unit_values(frame: Frame, *, flags: np.ndarray, person_counts: bool = True)
     size = members.size().reindex(units["tax_unit_id"]).to_numpy()
     household_weight = weight.reindex(home.to_numpy()).to_numpy()
     eligible = units["stub_eligible"].to_numpy(dtype=bool)
-    gate = np.asarray(flags, dtype=bool) | units["stub_filer"].to_numpy(dtype=bool)
-    credit = np.where(eligible, units["stub_credit"].to_numpy(), 0.0) * gate
+    credit = np.where(eligible, units["stub_credit"].to_numpy(), 0.0)
     people = np.where(eligible, household_weight * size, 0.0)
     unit_weight = people if person_counts else household_weight
     return pd.DataFrame(
@@ -172,6 +175,7 @@ def _unit_values(frame: Frame, *, flags: np.ndarray, person_counts: bool = True)
             "assigned_aca_ptc": credit,
             "weighted_assigned_aca_ptc": credit * household_weight,
             "slcsp": units["stub_slcsp"].to_numpy(),
+            "aca_magi_fraction": units["stub_magi"].to_numpy(dtype=np.float64),
         }
     )
 
@@ -180,7 +184,6 @@ def _stub(calls: list | None = None):
     """The pre-pass callable: the stub table plus the fiscal lane's rate."""
 
     def table(view: Frame, tables) -> pd.DataFrame:
-        flags = view.table("tax_unit")[TAKE_UP]
         if calls is not None:
             calls.append(
                 {
@@ -188,9 +191,7 @@ def _stub(calls: list | None = None):
                     "tables": {name: value.copy() for name, value in tables.items()},
                 }
             )
-        values = _unit_values(
-            view, flags=flags.astype(bool).to_numpy(), person_counts=CMS in tables
-        )
+        values = _unit_values(view, person_counts=CMS in tables)
         cms = tables.get(CMS)
         rate = pd.Series(0.0, index=values.index)
         if cms is not None:
@@ -204,8 +205,8 @@ def _stub(calls: list | None = None):
     return table
 
 
-def _sums(frame: Frame, *, acs: bool) -> dict[str, dict[str, float]]:
-    """Per table and state: what one set of rows delivers (ACS: at most)."""
+def _sums(frame: Frame, *, acs: bool) -> dict[str, float]:
+    """Per state, the CMS people one set of rows delivers (ACS: at most)."""
 
     units = frame.table("tax_unit")
     rows = units[spine_column("tax_unit")].eq(ACS_2024_1YR_SPINE).to_numpy()
@@ -219,45 +220,35 @@ def _sums(frame: Frame, *, acs: bool) -> dict[str, dict[str, float]]:
         .astype(bool)
         .to_numpy()
     )
-    values = _unit_values(frame, flags=flags | acs)
+    values = _unit_values(frame)
     chosen = rows & flags & values["is_aca_ptc_eligible"].to_numpy()
-    result: dict[str, dict[str, float]] = {}
-    for name, column in (
-        (CMS, "tax_unit_weight"),
-        (RETURNS, "household_weight"),
-        (AMOUNT, "weighted_assigned_aca_ptc"),
-    ):
-        summed = (
-            pd.Series(np.where(chosen, values[column], 0.0))
-            .groupby(values["state_fips"].to_numpy())
-            .sum()
-        )
-        result[name] = {str(state): float(value) for state, value in summed.items()}
-    return result
+    summed = (
+        pd.Series(np.where(chosen, values["tax_unit_weight"], 0.0))
+        .groupby(values["state_fips"].to_numpy())
+        .sum()
+    )
+    return {str(state): float(value) for state, value in summed.items()}
 
 
 def _targets(
     frame: Frame, *, fraction: float = 0.4, excess_state: str | None = None
 ) -> dict[str, pd.DataFrame]:
-    """Counts whose donor residual is ``fraction`` of the ACS capacity.
+    """The CMS count whose donor residual is ``fraction`` of the ACS capacity.
 
-    In ``excess_state`` every count sits below the donor contribution.
+    In ``excess_state`` the count sits below the donor contribution.
     """
 
     donor, capacity = _sums(frame, acs=False), _sums(frame, acs=True)
-    tables = {}
-    for name in (CMS, RETURNS, AMOUNT):
-        rows = []
-        for state in (f"{code:02d}" for code in STATES):
-            base = donor[name].get(state, 0.0)
-            target = (
-                0.5 * base
-                if state == excess_state
-                else base + fraction * capacity[name].get(state, 0.0)
-            )
-            rows.append({"state_fips": state, "target": target})
-        tables[name] = pd.DataFrame(rows)
-    return tables
+    rows = []
+    for state in (f"{code:02d}" for code in STATES):
+        base = donor.get(state, 0.0)
+        target = (
+            0.5 * base
+            if state == excess_state
+            else base + fraction * capacity.get(state, 0.0)
+        )
+        rows.append({"state_fips": state, "target": target})
+    return {CMS: pd.DataFrame(rows)}
 
 
 def _assign(frame: Frame, tables=None, *, seed: int = 7, calls=None, **kwargs):
@@ -294,39 +285,61 @@ def test_each_residual_is_its_count_minus_the_donor_rows_floored_at_zero(
     donor = _sums(frame, acs=False)
     tables = _targets(frame, excess_state="48")
     assert receipt["issue"] == ACS_LOCAL_ACA_TAKE_UP_ISSUE
-    for name in (CMS, RETURNS, AMOUNT):
-        rows = {row["state_fips"]: row for row in receipt["tables"][name]["states"]}
-        for state, target in zip(
-            tables[name]["state_fips"], tables[name]["target"], strict=True
-        ):
-            row = rows[state]
-            assert row["target"] == pytest.approx(target)
-            assert row["donor"] == pytest.approx(donor[name][state])
-            assert row["residual"] == pytest.approx(
-                max(target - donor[name][state], 0.0)
-            )
-        # The donor rows alone exceed Texas's counts: no ACS unit takes up.
-        assert rows["48"]["residual"] == 0.0
-        assert rows["48"]["donor_excess"] > 0
-        assert rows["48"]["acs_delivered"] == 0.0
+    rows = {row["state_fips"]: row for row in receipt["tables"][CMS]["states"]}
+    for state, target in zip(
+        tables[CMS]["state_fips"], tables[CMS]["target"], strict=True
+    ):
+        row = rows[state]
+        assert row["target"] == pytest.approx(target)
+        assert row["donor"] == pytest.approx(donor[state])
+        assert row["residual"] == pytest.approx(max(target - donor[state], 0.0))
+    # The donor rows alone exceed Texas's count: no ACS unit takes up.
+    assert rows["48"]["residual"] == 0.0
+    assert rows["48"]["donor_excess"] > 0
+    assert rows["48"]["acs_delivered"] == 0.0
 
 
-def test_the_soi_return_count_binds_and_the_cms_people_are_reported(assigned) -> None:
+def test_the_cms_recipient_residual_binds_and_the_people_per_taker_are_reported(
+    assigned,
+) -> None:
+    """microcosm#1905: the CMS 2024 APTC recipient count binds; the SOI joint
+    step is gone from the donor's stage, and so from this one."""
+
     _, receipt = assigned
-    assert receipt["binding_table"] == RETURNS
-    assert receipt["tables"][RETURNS]["binds"] is True
-    assert receipt["tables"][CMS]["binds"] is False
-    for row in receipt["tables"][RETURNS]["states"]:
+    assert receipt["binding_table"] == CMS
+    assert receipt["tables"][CMS]["binds"] is True
+    assert receipt["operations"] == [
+        "aggregate_person_to_tax_unit",
+        "prepare_aca_fpl_fill_draws",
+        "assign_binary_from_rate",
+        "calibrate_binary_assignment",
+        "compute_ratio",
+        "support_clip",
+        "calibrate_binary_assignment",
+    ]
+    assert (receipt["base_draw"], receipt["fill_draw"]) == (
+        "stable_tax_unit_draw",
+        "aca_fill_draw",
+    )
+    for row in receipt["tables"][CMS]["states"]:
         if row["residual"] <= 0:
             continue
-        # The greedy fill stops on the first unit that crosses the residual.
+        # The greedy calibration adds or removes drawn units until it
+        # crosses the residual, so it lands within one unit's weight.
         assert row["acs_capacity"] > row["residual"]
-        assert row["residual"] <= row["acs_delivered"]
-        assert row["acs_delivered"] < row["residual"] + row["acs_max_unit_weight"]
+        assert abs(row["acs_delivered"] - row["residual"]) < row["acs_max_unit_weight"]
+    # Donor units hold one person each; ACS units one or two.
     composition = receipt["composition"]
-    assert composition["people_table"] == CMS
-    assert composition["returns_table"] == RETURNS
-    assert composition["acs"] > 1.0
+    assert composition["donor"] == pytest.approx(1.0)
+    assert 1.0 < composition["acs"] < 2.0
+    assert composition["donor"] < composition["pooled"] < composition["acs"]
+    # The ACS takers' FPL-band mix, in the fiscal lane's diagnostics form.
+    bands = receipt["fpl_diagnostics"]["fpl_bands"]
+    assert receipt["fpl_diagnostics"]["rows"] == "acs_tax_units"
+    delivered = sum(row["acs_delivered"] for row in receipt["tables"][CMS]["states"])
+    assert sum(
+        bands[band]["taker_people"] for band in bands if band != "above_400_fpl"
+    ) == pytest.approx(delivered)
     assert receipt["stop_after"] == "support_clip"
 
 
@@ -346,7 +359,7 @@ def test_only_missing_acs_cells_are_filled_and_donor_cells_are_kept(
     assert receipt["take_up"]["unfilled_acs_rows"] == 0
     assert receipt["plan_ratio"]["unfilled_acs_rows"] == 0
     # Only units eligible with a positive credit take up.
-    values = _unit_values(result, flags=np.ones(len(after), dtype=bool))
+    values = _unit_values(result)
     eligible = values["is_aca_ptc_eligible"].to_numpy()
     assert not (flags.to_numpy() & ~eligible[acs]).any()
 
@@ -357,7 +370,7 @@ def test_takers_get_the_clipped_premium_ratio_and_others_the_benchmark(
     result, _ = assigned
     acs = _acs_units(frame)
     units = result.table("tax_unit").loc[acs]
-    values = _unit_values(result, flags=np.ones(len(_acs_units(result)), dtype=bool))
+    values = _unit_values(result)
     values = values.loc[acs]
     takers = units[TAKE_UP].astype(bool).to_numpy()
     expected = np.clip(
@@ -389,22 +402,22 @@ def test_the_prepass_reads_stored_donor_flags_then_acs_defaults(frame) -> None:
     pd.testing.assert_frame_equal(donor_call["tables"][CMS], tables[CMS])
     acs_units = acs_call["units"]
     assert acs_units[spine_column("tax_unit")].eq(ACS_2024_1YR_SPINE).all()
-    # A missing cell reads the engine default, so the credit is the
-    # credit before the filing gate.
+    # A missing cell reads the engine default, as the reviewed fill gave it
+    # (the credit before the filing gate does not read it).
     assert acs_units[TAKE_UP].eq(True).all()
     assert acs_units[RATIO].eq(1.0).all()
     # And the ACS pass is given the residuals, which its rate reads.
-    assert acs_call["tables"][RETURNS]["target"].sum() < tables[RETURNS]["target"].sum()
+    assert acs_call["tables"][CMS]["target"].sum() < tables[CMS]["target"].sum()
 
 
 def test_a_saturated_state_takes_up_every_eligible_unit(frame) -> None:
     tables = _targets(frame, fraction=3.0)
     result, receipt = _assign(frame, tables)
-    for row in receipt["tables"][RETURNS]["states"]:
+    for row in receipt["tables"][CMS]["states"]:
         assert row["capacity_shortfall"] > 0
         assert row["acs_delivered"] == pytest.approx(row["acs_capacity"])
     acs = _acs_units(frame)
-    values = _unit_values(result, flags=np.ones(len(acs), dtype=bool))
+    values = _unit_values(result)
     eligible = values["is_aca_ptc_eligible"].to_numpy()[acs]
     assert result.table("tax_unit").loc[acs, TAKE_UP].astype(bool)[eligible].all()
     gate = acs_local_aca_take_up_signal_gate(result, receipt=receipt)
@@ -417,7 +430,7 @@ def test_stored_acs_cells_are_kept_true_as_an_anchor_false_out_of_the_stage(
 ) -> None:
     acs = _acs_units(frame)
     units = frame.table("tax_unit").copy()
-    values = _unit_values(frame, flags=np.ones(len(units), dtype=bool))
+    values = _unit_values(frame)
     eligible = values["is_aca_ptc_eligible"].to_numpy()
     acs_eligible = np.flatnonzero(acs & eligible)
     anchor, excluded = acs_eligible[:5], acs_eligible[5:10]
@@ -444,10 +457,7 @@ def test_stored_acs_cells_are_kept_true_as_an_anchor_false_out_of_the_stage(
 
 
 def test_draws_key_on_the_acs_record_not_on_the_tax_unit_id(frame) -> None:
-    # The CMS table alone, where the draw decides the takers: with the SOI
-    # tables the joint step orders units by their credit's distance from the
-    # residual average and reads the draw only to break ties, as on the donor.
-    tables = {CMS: _targets(frame)[CMS]}
+    tables = _targets(frame)
     result, _ = _assign(frame, tables)
     acs = _acs_units(frame)
     shift = 10_000
@@ -540,15 +550,13 @@ def test_the_gate_fails_a_tampered_receipt_and_incomplete_cells(
 ) -> None:
     result, receipt = assigned
     tampered = copy.deepcopy(receipt)
-    tampered["tables"][AMOUNT]["states"][0]["residual"] += 1_000.0
+    tampered["tables"][CMS]["states"][0]["residual"] += 1_000.0
     gate = acs_local_aca_take_up_signal_gate(result, receipt=tampered)
     assert not gate.passed
     assert any("not the donor residual" in line for line in gate.failures)
 
     missed = copy.deepcopy(receipt)
-    row = next(
-        row for row in missed["tables"][RETURNS]["states"] if row["residual"] > 0
-    )
+    row = next(row for row in missed["tables"][CMS]["states"] if row["residual"] > 0)
     row["acs_delivered"] = 0.5 * row["residual"]
     gate = acs_local_aca_take_up_signal_gate(result, receipt=missed)
     assert any("misses the donor residual" in line for line in gate.failures)
@@ -561,17 +569,120 @@ def test_the_gate_fails_a_tampered_receipt_and_incomplete_cells(
     assert any("No acs_local_aca_take_up receipt" in line for line in gate.failures)
 
 
-def test_without_the_soi_tables_the_cms_residual_binds(frame) -> None:
-    tables = {CMS: _targets(frame)[CMS]}
-    result, receipt = _assign(frame, tables)
+def test_the_fill_draw_favours_the_fpl_bands_cms_weights_most(frame) -> None:
+    """The stage divides each unit's draw by the propensity of its state and
+    CMS FPL band (microcosm#1905): a band CMS weights far above its share of
+    the eligible units (100-150% FPL) takes up at a higher rate than one CMS
+    weights far below it (above 500% FPL)."""
+
+    result, receipt = _assign(frame, _targets(frame, fraction=0.3))
+
+    bands = receipt["fpl_diagnostics"]["fpl_bands"]
+    assert bands["100_150"]["take_up_rate"] > 2 * bands["gt_500"]["take_up_rate"]
+    # The rate the receipt reports is the frame's own.
+    acs = _acs_units(frame)
+    values = _unit_values(result).loc[acs]
+    low = classify_aca_fpl_band(values["aca_magi_fraction"]) == "100_150"
+    eligible = values["is_aca_ptc_eligible"].to_numpy()
+    takers = result.table("tax_unit").loc[acs, TAKE_UP].astype(bool).to_numpy()
+    people = values["tax_unit_weight"].to_numpy()
+    assert bands["100_150"]["take_up_rate"] == pytest.approx(
+        people[takers & eligible & low].sum() / people[eligible & low].sum()
+    )
+
+
+def test_a_bronze_table_calibrates_the_plan_ratio_after_the_clip(frame) -> None:
+    """With the CMS bronze table the stage runs its last step, on the donor
+    stage's conjunction domain (takers with a positive credit, microcosm#1905).
+    Take-up is the same as without it; the step moves only the ratio."""
+
+    cms = _targets(frame)
+    first, without = _assign(frame, cms)
+    units = frame.table("tax_unit")
+    values = _unit_values(frame)
+    donor = ~_acs_units(frame)
+    stored = units[TAKE_UP].where(pd.Series(donor, index=units.index), False)
+    below = pd.to_numeric(units[RATIO], errors="coerce").fillna(1.0) < 1.0
+    counted = (
+        donor
+        & stored.astype(bool).to_numpy()
+        & below.to_numpy()
+        & (values["assigned_aca_ptc"].to_numpy() > 0)
+    )
+    donor_bronze = (
+        pd.Series(np.where(counted, values["tax_unit_weight"], 0.0))
+        .groupby(values["state_fips"].to_numpy())
+        .sum()
+    )
+    takers = {
+        row["state_fips"]: row["acs_delivered"]
+        for row in without["tables"][CMS]["states"]
+    }
+    bronze = pd.DataFrame(
+        {
+            "state_fips": list(takers),
+            "target": [
+                donor_bronze.get(state, 0.0) + 0.3 * people
+                for state, people in takers.items()
+            ],
+        }
+    )
+
+    result, receipt = _assign(frame, {**cms, BRONZE: bronze})
+
+    assert receipt["stop_after"] is None
     assert receipt["binding_table"] == CMS
-    assert receipt["composition"] is None
-    for row in receipt["tables"][CMS]["states"]:
-        # The greedy calibration adds or removes drawn units until it
-        # crosses the residual, so it lands within one unit's weight.
+    assert receipt["tables"][BRONZE]["binds"] is False
+    assert receipt["tables"][BRONZE]["domain"] == (
+        "takes_up_aca_if_eligible and assigned_aca_ptc > 0"
+    )
+    acs = _acs_units(frame)
+    assert (
+        result.table("tax_unit").loc[acs, TAKE_UP].tolist()
+        == first.table("tax_unit").loc[acs, TAKE_UP].tolist()
+    )
+    for row in receipt["tables"][BRONZE]["states"]:
+        assert row["donor"] == pytest.approx(donor_bronze.get(row["state_fips"], 0.0))
+        assert row["acs_capacity"] == pytest.approx(takers[row["state_fips"]])
+        assert row["residual"] > 0
         assert abs(row["acs_delivered"] - row["residual"]) < row["acs_max_unit_weight"]
     gate = acs_local_aca_take_up_signal_gate(result, receipt=receipt)
     assert gate.passed, gate.failures
+
+
+def test_a_changed_donor_stage_is_refused(frame, monkeypatch) -> None:
+    """A change to the donor's stage stops here until this stage follows it:
+    an operation this stage does not run (the retired SOI joint step), a fill
+    draw on another FPL column, or a draw from another column."""
+
+    stage = us_runtime.US_SOURCE_MANIFEST.stage_map()[ACS_LOCAL_ACA_STAGE]
+    ops = stage.operations
+    kinds = [operation.kind for operation in ops]
+    prepare = kinds.index("prepare_aca_fpl_fill_draws")
+    assign = kinds.index("assign_binary_from_rate")
+
+    def replaced(index: int, **parameters) -> tuple:
+        operation = dataclasses.replace(
+            ops[index], parameters={**ops[index].parameters, **parameters}
+        )
+        return (*ops[:index], operation, *ops[index + 1 :])
+
+    joint = dataclasses.replace(
+        ops[-1], kind="calibrate_binary_assignment_joint_targets"
+    )
+    for operations in (
+        (*ops, joint),
+        replaced(prepare, fpl_column="fpl_fraction"),
+        replaced(assign, draw="another_draw"),
+    ):
+        changed = dataclasses.replace(stage, operations=tuple(operations))
+        monkeypatch.setattr(
+            us_runtime,
+            "US_SOURCE_MANIFEST",
+            SimpleNamespace(stage_map=lambda changed=changed: {stage.stage: changed}),
+        )
+        with pytest.raises(ValueError, match="review this stage"):
+            _assign(frame)
 
 
 def test_malformed_inputs_are_refused(frame) -> None:
@@ -615,7 +726,7 @@ def _with_reported_anchor(frame: Frame, units: set) -> Frame:
 
 def _eligible_acs_units(frame: Frame) -> np.ndarray:
     acs = _acs_units(frame)
-    values = _unit_values(frame, flags=np.ones(len(acs), dtype=bool))
+    values = _unit_values(frame)
     eligible = values["is_aca_ptc_eligible"].to_numpy()
     return frame.table("tax_unit")["tax_unit_id"].to_numpy()[acs & eligible]
 
@@ -671,7 +782,7 @@ def test_the_manifest_anchor_column_anchors_acs_units(frame) -> None:
     assert receipt["anchor"]["reported_tax_units"] == len(anchored) + 1
     assert receipt["anchor"]["anchored_tax_units"] == len(anchored)
     thinning = _thinning(receipt)
-    assert thinning["table"] == RETURNS
+    assert thinning["table"] == CMS
     assert thinning["anchor_tax_units"] == len(anchored)
     assert thinning["thinned_tax_units"] == 0
     assert thinning["thinned_states"] == []
@@ -692,10 +803,10 @@ def test_the_manifest_anchor_column_anchors_acs_units(frame) -> None:
 
 
 def test_anchors_above_a_residual_are_thinned_to_it(frame) -> None:
-    """Where a state's anchors weigh more than its residual return count, each
-    is kept with probability residual / anchored mass on its own keyed draw;
-    a unit not kept is an ordinary non-anchor that the joint step can still
-    fill with. The grade reports such a state and does not fail it."""
+    """Where a state's anchors weigh more than its residual recipient count,
+    each is kept with probability residual / anchored mass on its own keyed
+    draw; a unit not kept is an ordinary non-anchor that the calibration can
+    still fill with. The grade reports such a state and does not fail it."""
 
     every = set(_eligible_acs_units(frame))
     staged = _with_reported_anchor(frame, every)
@@ -706,10 +817,10 @@ def test_anchors_above_a_residual_are_thinned_to_it(frame) -> None:
     thinning = _thinning(receipt)
     assert thinning["stream"] == "acs_local_aca_subsidized_anchor_keep"
     assert thinning["thinned_states"] == ["06", "36", "48"]
-    returns = {row["state_fips"]: row for row in receipt["tables"][RETURNS]["states"]}
+    counts = {row["state_fips"]: row for row in receipt["tables"][CMS]["states"]}
     for row in thinning["states"]:
         assert row["anchor_mass"] == pytest.approx(
-            returns[row["state_fips"]]["acs_capacity"]
+            counts[row["state_fips"]]["acs_capacity"]
         )
         assert row["keep_probability"] == pytest.approx(
             row["residual"] / row["anchor_mass"]
@@ -717,14 +828,15 @@ def test_anchors_above_a_residual_are_thinned_to_it(frame) -> None:
         assert 0 < row["thinned_rows"] < row["anchor_rows"]
     kept = receipt["anchor"]["anchored_tax_units"]
     assert kept + thinning["thinned_tax_units"] == len(every)
-    # Kept anchors take up. The joint step fills a kept mass below the
-    # residual with non-anchors, here only thinned units; above it the kept
-    # anchors' excess stays.
+    # Kept anchors take up. The calibration fills a kept mass below the
+    # residual with non-anchors, here only thinned units, or removes drawn
+    # non-anchors above it; the kept anchors' excess stays.
     takers = _takers(result)
     assert takers <= every
     assert len(takers) == kept + thinning["thinned_tax_units_taking_up"]
-    for row in returns.values():
-        assert row["acs_delivered"] >= row["residual"]
+    for row in counts.values():
+        assert row["acs_delivered"] > row["residual"] - row["acs_max_unit_weight"]
+        assert row["acs_delivered"] >= (1 - 1e-9) * row["acs_anchored"]
         assert row["acs_delivered"] <= (1 + 1e-9) * max(
             row["acs_anchored"], row["residual"] + row["acs_max_unit_weight"]
         )
@@ -737,12 +849,12 @@ def test_anchors_above_a_residual_are_thinned_to_it(frame) -> None:
         "anchors_thinned"
     }
     assert gate.details["thinned_states"] == ["06", "36", "48"]
-    assert set(gate.details["anchor_excess_states"]) == {CMS, RETURNS, AMOUNT}
+    assert set(gate.details["anchor_excess_states"]) == {CMS}
 
 
 def test_a_thinned_state_delivers_its_residual_within_the_tolerance() -> None:
     """With enough anchors the keep draw's noise is small: each thinned state
-    delivers its residual return count within the grade's tolerance."""
+    delivers its residual recipient count within the grade's tolerance."""
 
     large = _frame(n_acs=12_000, seed=4)
     staged = _with_reported_anchor(large, set(_eligible_acs_units(large)))
@@ -751,7 +863,7 @@ def test_a_thinned_state_delivers_its_residual_within_the_tolerance() -> None:
     result, receipt = _assign(staged, _as_tables(first, 0.9, key="acs_capacity"))
 
     assert _thinning(receipt)["thinned_states"] == ["06", "36", "48"]
-    for row in receipt["tables"][RETURNS]["states"]:
+    for row in receipt["tables"][CMS]["states"]:
         assert row["residual"] > 0
         assert abs(row["acs_delivered"] - row["residual"]) <= 0.02 * row["residual"]
 

@@ -52,7 +52,11 @@ def test_the_loader_maps_separated_and_widowed_to_the_donor_codes() -> None:
 
 def test_the_donor_stage_still_derives_its_marital_leaves_from_the_shared_rule():
     codes = np.asarray([1, 2, 3, 4, 5, 6, 7])
-    frame = pd.DataFrame({"PH_SEQ": np.arange(1, 8), "P_SEQ": 1, "A_MARITL": codes})
+    # Each household's one person is its reference person (PERRP 40), which
+    # the stage's unmarried-partner flag now reads.
+    frame = pd.DataFrame(
+        {"PH_SEQ": np.arange(1, 8), "P_SEQ": 1, "PERRP": 40, "A_MARITL": codes}
+    )
     derived = derive_us_relationship_inputs_from_manifest(
         frame,
         SourceOperationSpec(kind="derive_relationship_inputs", parameters={}),

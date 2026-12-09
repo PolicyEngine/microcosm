@@ -6,12 +6,13 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import sparse
 
 from microcosm.build.us_runtime.exact_k_ladder import (
     calibrate_exact_k_ladder,
     exact_k_ladder_manifest_payload,
 )
-from microcosm.calibrate import Target, TargetSet
+from microcosm.calibrate import StoredTargetRows, Target, TargetSet
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
 
 
@@ -121,7 +122,8 @@ def test_each_ladder_point_selects_refits_and_emits_round_trip_receipt(
             "diagnostics_sha256": "b" * 64,
         },
         frozen_target_register={
-            "target_surface_sha256": "c" * 64,
+            "target_names_sha256": "c" * 64,
+            "target_values_sha256": "e" * 64,
             "incumbent_diagnostics_sha256": "d" * 64,
         },
     )
@@ -131,7 +133,81 @@ def test_each_ladder_point_selects_refits_and_emits_round_trip_receipt(
     assert round_trip["seed"] == 17
     assert round_trip["pool"]["manifest_sha256"] == "a" * 64
     assert round_trip["agreement_gate_reference"]["passed"] is True
-    assert round_trip["frozen_target_register"]["target_surface_sha256"] == "c" * 64
+    assert round_trip["frozen_target_register"]["target_names_sha256"] == "c" * 64
+    assert round_trip["frozen_target_register"]["target_values_sha256"] == "e" * 64
+
+
+def _with_household_columns(frame: Frame, columns: dict[str, np.ndarray]) -> Frame:
+    """The same households and weights, with other household columns."""
+
+    household = frame.table("household")[["household_id"]].assign(**columns)
+    return Frame(
+        {"person": frame.table("person"), "household": household},
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+
+
+@pytest.mark.parametrize("k", (8, 5))
+def test_ladder_on_stored_rows_returns_the_column_calibration_bytes(k: int) -> None:
+    frame, _ = _fixture_pool()
+    measure = frame.table("household")["fixture_measure"].to_numpy()
+    second_measure = np.asarray([4.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 3.0])
+    weights = frame.weights_for("household").values
+    column_frame = _with_household_columns(
+        frame, {"fixture_measure": measure, "second_measure": second_measure}
+    )
+    targets = TargetSet(
+        (
+            Target(
+                name="fixture_measure",
+                entity="household",
+                value=float(weights @ measure) * 0.9,
+                measure="fixture_measure",
+            ),
+            Target(
+                name="second_measure",
+                entity="household",
+                value=float(weights @ second_measure) * 1.1,
+                measure="second_measure",
+            ),
+        )
+    )
+    stored = np.vstack((measure, second_measure))
+    rows = StoredTargetRows(
+        matrix=sparse.csr_array(stored, dtype=np.float64),
+        record_ids=frame.table("household")["household_id"].to_numpy(),
+        row_names=("fixture_measure", "second_measure"),
+    )
+    # The frame calibrated from rows holds other values in the target columns,
+    # so only a calibration that reads the stored rows returns these bytes.
+    other_frame = _with_household_columns(
+        frame, {"fixture_measure": np.ones(8), "second_measure": np.ones(8)}
+    )
+    options = {
+        "k": k,
+        "pi_hi": 1.0,
+        "seed": 17,
+        "epochs": 5,
+        "refit_epochs": 5,
+        "learning_rate": 0.02,
+        "max_weight_ratio": 20.0,
+        "l0_lambda": 1e-8,
+    }
+
+    from_rows = calibrate_exact_k_ladder(
+        other_frame, targets, target_rows=rows, **options
+    )
+    from_columns = calibrate_exact_k_ladder(column_frame, targets, **options)
+
+    np.testing.assert_array_equal(from_rows.support, from_columns.support)
+    assert from_rows.selection_receipt == from_columns.selection_receipt
+    assert from_rows.result.weights.tobytes() == from_columns.result.weights.tobytes()
+    assert from_rows.result.diagnostics == from_columns.result.diagnostics
+    assert from_rows.result.problem.names == from_columns.result.problem.names
+    assert (
+        from_rows.refit_baseline_diagnostics == from_columns.refit_baseline_diagnostics
+    )
 
 
 def test_full_pool_support_is_identity_but_weights_are_refit() -> None:

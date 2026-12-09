@@ -2992,6 +2992,39 @@ def test_reviewed_limitations_document_the_acs_spm_role() -> None:
     assert limitation["calibration_blocker"] is False
 
 
+def test_reviewed_limitations_discloses_withheld_native_inputs() -> None:
+    builder = _load_builder_module()
+    frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
+    frame.table("household")["TYPEHUGQ"] = [np.nan, 1.0]
+    result = builder.AcsMultispineResult(
+        frame=frame,
+        provenance={
+            "geography_ladder": {
+                "applied": True,
+                "seed": 0,
+                "layer_vintages": {},
+            },
+            "withheld_native_inputs": {
+                "is_unmarried_partner_of_household_head": (
+                    "the base carries no such column"
+                )
+            },
+        },
+    )
+    limitations = builder._reviewed_limitations(
+        result,
+        transfer_coverage={"structural_pending": []},
+        input_null_audit=[],
+    )
+    by_id = {entry["id"]: entry for entry in limitations}
+    withheld = by_id["acs_unmarried_partner_flag_withheld"]
+    assert withheld["withheld_native_inputs"] == {
+        "is_unmarried_partner_of_household_head": "the base carries no such column"
+    }
+    assert "spm_unit_head_spouse_earned_cap" in withheld["reason"]
+    assert withheld["calibration_blocker"] is False
+
+
 def test_staging_h5_round_trips_a_complete_boolean_spm_role(tmp_path: Path) -> None:
     pytest.importorskip("tables")  # pandas HDF backend
     builder = _load_builder_module()

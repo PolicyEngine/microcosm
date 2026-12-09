@@ -32,8 +32,6 @@ from test_support.microcosm_build.us_acs_local_release_tool import (
 TAKE_UP = "takes_up_aca_if_eligible"
 RATIO = "selected_marketplace_plan_benchmark_ratio"
 CMS = "cms_aca_aptc_recipients_by_state"
-RETURNS = "irs_soi_premium_tax_credit_returns_by_state"
-AMOUNT = "irs_soi_premium_tax_credit_amount_by_state"
 ACS = "acs_2024_1yr"
 
 
@@ -98,9 +96,12 @@ def _tables(frame: Frame, values: dict[str, float]) -> dict[str, pd.DataFrame]:
     }
 
 
-def test_the_stage_runs_on_the_real_engine_and_meets_the_soi_residuals(
+def test_the_stage_runs_on_the_real_engine_and_meets_the_cms_residuals(
     tmp_path, staged
 ) -> None:
+    """The real engine's ``aca_magi_fraction`` and candidate credit flow
+    through the donor stage's FPL fill draw and CMS calibration (#1905)."""
+
     tool = load_tool_module()
     summary = _summary(tmp_path, staged)
     acs = staged.table("tax_unit")[spine_column("tax_unit")].eq(ACS).to_numpy()
@@ -108,7 +109,7 @@ def test_the_stage_runs_on_the_real_engine_and_meets_the_soi_residuals(
     # Counts far above what any set of rows carries: every eligible ACS
     # unit takes up, which measures each state's donor contribution and ACS
     # capacity with the engine.
-    huge = _tables(staged, {CMS: 1e9, RETURNS: 1e9, AMOUNT: 1e13})
+    huge = _tables(staged, {CMS: 1e9})
     _saturated, measured = tool._with_local_aca_take_up(
         staged,
         seed=3,
@@ -145,16 +146,23 @@ def test_the_stage_runs_on_the_real_engine_and_meets_the_soi_residuals(
         hh_chunk=1_000,
     )
 
-    assert receipt["binding_table"] == RETURNS
+    assert receipt["binding_table"] == CMS
     assert receipt["stop_after"] == "support_clip"
     assert receipt["gate"]["passed"], receipt["gate"]["failures"]
     assert receipt["gate"]["report_only"] is True
-    for row in receipt["tables"][RETURNS]["states"]:
+    for row in receipt["tables"][CMS]["states"]:
         if row["acs_capacity"] <= 0:
             continue
-        assert row["donor"] == pytest.approx(rows[RETURNS][row["state_fips"]]["donor"])
-        assert row["residual"] <= row["acs_delivered"]
-        assert row["acs_delivered"] < row["residual"] + row["acs_max_unit_weight"]
+        assert row["donor"] == pytest.approx(rows[CMS][row["state_fips"]]["donor"])
+        assert abs(row["acs_delivered"] - row["residual"]) < row["acs_max_unit_weight"]
+    # The engine places the ACS eligible units in CMS FPL bands.
+    bands = receipt["fpl_diagnostics"]["fpl_bands"]
+    known = sum(
+        bands[band]["eligible_people"]
+        for band in bands
+        if band not in {"unknown", "above_400_fpl"}
+    )
+    assert known > 0
     units = result.table("tax_unit")
     assert units.loc[acs, TAKE_UP].notna().all()
     assert units.loc[acs, RATIO].between(0.5, 1.5).all()

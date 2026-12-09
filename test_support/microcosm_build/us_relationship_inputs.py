@@ -1,4 +1,4 @@
-"""ASEC relationship-input restoration and partner-source exclusion."""
+"""ASEC relationship-input restoration, including the PERRP partner flag."""
 
 # ruff: noqa: F401
 
@@ -6,10 +6,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
-from hashlib import sha256
 from importlib.metadata import version
 from importlib.resources import files
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -33,7 +31,6 @@ from microcosm.build.us_runtime import (
     us_release_reform_coverage_probes,
     with_us_relationship_inputs,
 )
-from microcosm.build.us_runtime.asec_pool import _with_relationship_recode
 from microcosm.build.us_runtime.l0_refit_export import (
     US_RELEASE_REQUIRED_PERSON_SOURCE_COLUMNS,
 )
@@ -52,7 +49,7 @@ _HEAD = "is_household_head"
 _SEPARATED = "is_separated"
 _SURVIVING = "is_surviving_spouse"
 _UNMARRIED_PARTNER = "is_unmarried_partner_of_household_head"
-_OUTPUTS = (_HEAD, _SEPARATED, _SURVIVING)
+_OUTPUTS = (_HEAD, _SEPARATED, _SURVIVING, _UNMARRIED_PARTNER)
 
 
 def _person(rows: list[dict[str, object]]) -> pd.DataFrame:
@@ -65,6 +62,9 @@ def _person(rows: list[dict[str, object]]) -> pd.DataFrame:
             "A_MARITL": 7,
         }
         record.update(row)
+        # PERRP defaults to a reference person (40) on the P_SEQ == 1 row and
+        # a child (48) elsewhere, so only rows that name a code are partners.
+        record.setdefault("PERRP", 40 if record["P_SEQ"] == 1 else 48)
         records.append(record)
     return pd.DataFrame(records)
 
@@ -108,23 +108,6 @@ def _operation():
         for operation in us_relationship_inputs_stage_spec().operations
         if operation.kind == "derive_relationship_inputs"
     )
-
-
-def _known_gap(name: str) -> dict[str, object]:
-    payload = json.loads(
-        files("microcosm.build.us")
-        .joinpath("ecps_parity_known_gaps.json")
-        .read_text(encoding="utf-8")
-    )
-    return payload["known_gaps"][name]
-
-
-def _sha256(path: Path) -> str:
-    digest = sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 __all__ = [name for name in globals() if not name.startswith("__")]

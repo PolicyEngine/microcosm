@@ -49,9 +49,9 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--build",
         help=(
-            "Pin a listed build instead of the line's current one, for a line "
-            "with no current build; checked like the current build and recorded "
-            "as pinned."
+            "Pin any listed build instead of the release's current one, whether "
+            "or not it has a current build; checked like the current build, "
+            "refused if withdrawn, and recorded as pinned."
         ),
     )
     mode = parser.add_mutually_exclusive_group(required=True)

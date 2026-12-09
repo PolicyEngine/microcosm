@@ -6,13 +6,19 @@ depends on keys on the *solve fingerprint* (every packaged resource but
 ``UK_GATE_ONLY_RESOURCES``), so this suite checks the claim that makes that
 sound from both sides: the source names no gate-only file outside the gate
 machinery, and editing each one leaves every solve kernel's key unchanged
-while the calibrated gates re-key.
+while the calibrated gates re-key. A solve kernel here is a kernel of the
+full (local) line that keys on the solve fingerprint (``_solve_kernels``).
 
 The declared target sets (``spec/target_sets.yaml``, a typed resource of the
 spec bundle) are in the solve fingerprint by their normative content, not by
 their bytes (microcosm#1755): an edit to their prose or their layout leaves
 every solve kernel's key as it was, and an edit to a clause, a level or an
 exclusion changes every one of them.
+
+The national line is out of this suite's scope. Its target, problem and gate
+kernels (``uk_runtime/graph_national.py``) key on the bytes of every UK
+resource, ``load_country_spec("uk").fingerprint``, so an edit to the prose of
+the declared target sets re-keys them.
 """
 
 from __future__ import annotations
@@ -481,6 +487,12 @@ def test_fingerprint_excluding_refuses_what_it_cannot_honour():
 
 
 def _solve_kernels():
+    """The kernels of the full (local) line that key on the solve fingerprint.
+
+    The national kernels are not here: they key on the byte fingerprint of
+    every UK resource, so each case below would re-key them.
+    """
+
     return {
         "target_compilation": UKFullTargetCompilationKernel(),
         "target_selection": UKFullTargetSelectionKernel(),

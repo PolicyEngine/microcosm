@@ -1,8 +1,8 @@
 sources:
 - id: be_populace_us_support_contract
   role: be_populace_us_support_pool
-  sha256: 3d0a362345894dc6ea230ebed7fec7ff99a972879dc60c06001635c1b4a1ec47
-  byte_size: 3774
+  sha256: 4d82bde2d5d5da6341fe05ca2d9f7c93824a2abdfeae603aa79c2706fbe8686c
+  byte_size: 3987
   loader: kernel:load_populace_us_support_pool
   vintages:
   - vintage:be_support_pool_2024_buildp
@@ -12,8 +12,8 @@ sources:
     value: '2024'
 - id: be_commune_spine_contract
   role: be_commune_spine_contract
-  sha256: 090b83a4fa511e691b8f1486bc4188e4170cf9d4a1239e7418d33d5020ceca50
-  byte_size: 2092
+  sha256: c17c223190e952aa463426dad2e5917600c05a30e6fef3e6cd23f1ee12b6a66c
+  byte_size: 2081
   loader: kernel:clone_assign_communes
   vintages:
   - vintage:be_nis_2025
@@ -41,9 +41,11 @@ stage_manifest:
     their support-stratum provenance; Belgian geography is assigned, never source-observed.
     Destination calibration uses Belgian administrative and national-accounts targets from
     sums of Chronicle facts; surveys are validation-only. chronicle_feed.json pins the
-    Chronicle consumer artifact (B3); the rulespec-be tree remains a declared unpinned
-    placeholder, so this package remains inactive. Executable Python belongs in shared
-    runtimes; publication remains private pending Max's decision in release_contract.json.
+    Chronicle consumer artifact (B3), and axiom_rules_bindings.json pins the rulespec-be
+    commit and the engine (the artifact keeps its earlier role name,
+    rulespec_be_tree_unpinned). The missing receipt contract blocks Belgium's transport
+    activation. Executable Python belongs in shared runtimes. Publication remains private
+    pending Max's decision in release_contract.json.
 stages:
 - stage: load_populace_us_support_pool
   survey: Microcosm US Build P support population (US donor support records)
@@ -100,9 +102,11 @@ stages:
     and bridge donor mass to a Chronicle-supplied Belgian population total with a conservation
     receipt. The second artifact names chronicle_feed.json, which pins the
     PolicyEngine/chronicle consumer artifact by its facts, manifest and schema hashes (B3);
-    the third is a declared placeholder for the TheAxiomFoundation/rulespec-be tree, whose
-    RuleSpec commit and tree hashes are not authored here. Neither reference permits a
-    latest/main fallback. Later work must supply the RuleSpec pins, source materialization,
-    unit construction, engine bindings and an executable graph. Monetary conversion and
-    quantile mapping are later declarations (B4); the catalog's money columns use the shared
-    eur unit.
+    the third names axiom_rules_bindings.json, which pins the TheAxiomFoundation/rulespec-be
+    commit, the axiom-rules-engine commit and its wheel's SHA-256, and binds twelve
+    rulespec-be family-benefit modules by path and SHA-256 at that commit (the role keeps
+    its earlier name,
+    rulespec_be_tree_unpinned). Neither reference permits a latest/main fallback.
+    The skeleton's CREATE node selects the donor profile, mass reference and benefit unit
+    declaration. The monetary conversion and quantile surfaces remain declarations for
+    future producers.

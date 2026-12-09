@@ -6,7 +6,7 @@ import os
 import shlex
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from test_support.paths import paths_for
@@ -35,13 +35,17 @@ def write_executable(path: Path, source: str) -> Path:
 
 
 def run_driver_settings(
-    tmp_path: Path, overrides: Mapping[str, str], commands: str
+    tmp_path: Path,
+    overrides: Mapping[str, str],
+    commands: str,
+    arguments: Sequence[str] = (),
 ) -> subprocess.CompletedProcess[bytes]:
     """Run ``route_a.sh`` up to ``FETCH_OK=1``, then ``commands``.
 
     That part only reads the settings and defines the functions. The rest
     fetches refs and may launch stages, so this never executes it. Every
-    required setting is a path under ``tmp_path`` unless ``overrides`` names it.
+    required setting is a path under ``tmp_path``, and ``PYTHON`` is this
+    interpreter, unless ``overrides`` names it. ``arguments`` are the driver's own, such as ``--sample``.
     """
 
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
@@ -50,7 +54,7 @@ def run_driver_settings(
     script = tmp_path / "input-settings-check.sh"
     script.write_text(prefix + commands, encoding="utf-8")
     settings = {key: str(tmp_path / key.lower()) for key in REQUIRED_SETTINGS}
-    settings.update(PYTHON=sys.executable, **overrides)
+    settings.update({"PYTHON": sys.executable, **overrides})
     settings_path = tmp_path / "route_a.env"
     settings_path.write_text(
         "\n".join(f"{key}={shlex.quote(value)}" for key, value in settings.items())
@@ -58,7 +62,7 @@ def run_driver_settings(
         encoding="utf-8",
     )
     return subprocess.run(
-        ["bash", str(script)],
+        ["bash", str(script), *arguments],
         env={"PATH": os.environ["PATH"], "ROUTE_A_ENV": str(settings_path)},
         capture_output=True,
         check=False,

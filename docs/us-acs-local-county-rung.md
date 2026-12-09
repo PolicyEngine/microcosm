@@ -9,6 +9,14 @@ shares and ACS county households, scores four held-out ACS county families,
 gives every county a reliability grade, and moves a few same-PUMA households
 into any county the staging frame leaves empty.
 
+Since microcosm#1760 the three share mechanisms of the rung (county
+population, county SOI shares, county households) run on the shared
+cross-grain operator, through `us_runtime.target_nesting`, with their choices
+declared in `us/cross_grain_declarations.json`. The tool functions keep their
+names, and every row has the value it had. The metadata keys and the receipts
+changed with microcosm#1760: the rows carry the operator's `cross_grain_*`
+keys. See [US target nesting](us-target-nesting.md).
+
 ## Plan and invariants
 
 - Population measures are household size times county membership. County
@@ -56,9 +64,11 @@ agree with each household's `state_fips`.
 
 The population measure is `household_size * 1[county]`. County targets aggregate
 the ladder's `county_overlap_population` by `county_overlap_county`, then scale
-each state's counties to that state's PUMA population total. Floating-point
-rounding residuals go to the largest county. Census PEP county facts are useful
-future evidence, but do not replace these default ladder targets.
+each state's counties to that state's PUMA population total: each county takes
+its overlap population times the state total over the sum of its state's
+overlap populations (the shared cross-grain operator's rule, microcosm#1760).
+Census PEP county facts are useful future evidence, but do not replace these
+default ladder targets.
 
 County SOI shares use the same measure and source period as an unsliced,
 all-return state parent:
@@ -84,6 +94,13 @@ to USD in the county facts file; the county rung does not apply another scale fa
 duplicate facts, negative or nonfinite shares, zero share denominators,
 incomplete county inventories, incompatible boundaries, and missing or
 ambiguous state parents. No unsupported concept receives a new engine measure.
+A state whose factor (its state target over the sum of its county source
+values) is more than 1.25 times its measure's median across states, or less
+than 0.8 times it, loses its county rows of that measure: the receipt names
+it under `bridge.unbound`, and its state target stays. This is the declared
+bound of the county bridge in `us/cross_grain_declarations.json`, the same as
+the district bridge's (see [US target nesting](us-target-nesting.md)). On the
+pinned county facts no state is outside it.
 Full runs also require the ladder to declare all 3,144 county-equivalents;
 matching omissions from both ladder and SOI cannot pass as a complete release.
 An ACS county family can later provide child targets with the same state-parent
@@ -107,28 +124,14 @@ are also reported and refused outside that smoke exception. The exception
 does not excuse missing source facts or mismatched county boundaries, and
 development samples cannot be packaged as releases.
 
-`--county-drop-empty-soi-rows` (off by default) drops, instead of refusing, a
-county IRS SOI row that is empty although the county has households: every
+A county IRS SOI row can be empty although the county has households: every
 household's measure is 0 (for example AGI), and the state row stores no zero.
-Each dropped row is recorded in `county_surface.json`
-(`zero_measure_soi_rows_dropped`), the run identity and the reliability report,
-and the refresh recipe repeats the flag. Calibration grades such a county
-without the row, so the reliability report also names each dropped row in its
-county cells (`zero_measure_soi_rows_dropped`; a combined cell's row marks
-every member county) and in a `zero_measure_soi_rows_dropped` column of
-`county_reliability.csv`. Only a run with the flag has that key and column. A
-county with no household is refused either way.
-`tools/check_us_acs_county_agi_support.py` lists, before R2, the counties whose
-AGI row would be empty (exit status 2), and exits 3 when R2 would refuse the run
-whatever the flag: a county outside the ladder, or a ladder county without a
-household-universe record after minimum support.
-
-**Temporary for the County Files proof of concept (microcosm#1647); removal
-tracked in microcosm#1661. Do not use for the final County Files build.** There
-every county must be supported well:
-a county whose AGI row would be empty needs a real fix, for example more
-household support (minimum support that also covers counties whose SOI rows
-would be empty) or a declared cell with its own ruling, not a dropped target.
+Such a row is refused as above. Minimum support gives every county's SOI rows
+support (below), and `tools/check_us_acs_county_agi_support.py` lists, before
+R2, the counties whose AGI row would still be empty. The County Files proof of
+concept (microcosm#1647) dropped such rows with `--county-drop-empty-soi-rows`.
+That flag is removed (microcosm#1661): calibrate, finalize and package refuse a
+run identity that records it, and the checkpoint must be materialized again.
 
 Calibration writes schema-3 `county_reliability.json` and a flat
 `county_reliability.csv` next to its calibration outputs, and packaging
@@ -193,8 +196,10 @@ including rows after the first county.
 
 **Trained: `acs_households`.** Each state gets a new households target equal
 to the sum of its counties' B11001_001E estimates, and each county a child
-target that splits it by its public share, with largest-residual rounding so
-the children sum exactly to the parent. These state rows are new state
+target that splits it by its public share. The shared cross-grain operator
+gives each county its estimate times the state total over the sum of the
+state's county estimates, with no rounding, so the children sum to the parent
+within the operator's closure tolerance (microcosm#1760). These state rows are new state
 targets: they move state household counts to ACS 5-year levels (the county
 pilot, microcosm#1377, found the release 6.0% under ACS B11001 nationally).
 The receipt records this as `new_state_targets`. The measure is 1 per
@@ -369,7 +374,7 @@ The inspected Chronicle publisher inputs have two concrete issues:
   share is Maui's published value over the state's published county sum, and
   its households are those in either county. Kalawao keeps its own
   population row (from the ladder, like every county's) and ACS rows. The SOI receipt records the merge under
-  `combined_cells`, and each Maui row carries `state_county_cell_members`
+  `combined_cells`, and each Maui row carries `cross_grain_members`
   `15005,15009`. Any other county missing from SOI, a declared cell whose
   host is missing too, or a declaration across states is refused.
 - **Connecticut:** both packages use the nine planning-region codes `09110`

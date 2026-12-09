@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.us_runtime.acs_inputs import (
@@ -115,6 +116,9 @@ from microcosm.build.us_runtime.puma_ladder import (
     UsPumaLadder,
     us_puma_ladder_assignment_summary,
 )
+from microcosm.build.us_runtime.relationship_inputs import (
+    US_UNMARRIED_PARTNER_FLAG,
+)
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
 from microcosm.build.us_runtime.support_provenance import BASE_ASEC_SUPPORT_CHANNEL
 from microcosm.frame import Frame
@@ -130,6 +134,8 @@ class AcsMultispineResult:
     build-level weights audit. ``provenance`` contains the same fit evidence,
     along with loader, native-input, and imputed-input records, converted to
     values accepted by strict ``json.dumps(..., allow_nan=False)``.
+    ``provenance["withheld_native_inputs"]`` maps each ACS native column
+    left off the ACS spine, because the base lacks it, to the reason.
     ``provenance["spm_independence_role"]`` is the ACS role receipt, or
     ``None`` when the base carries no role for the ACS spine to match.
     ``provenance["acs_group_quarters_children"]`` is the interim drop's
@@ -361,6 +367,36 @@ def build_optional_acs_multispine(
     native_provenance = _json_ready_mapping(mapped.native_inputs)
     mapped_frame = mapped.frame
     del mapped
+    # A pooled column must be complete on both spines (see the SPM role
+    # below). A base gets the unmarried-partner flag from Census PERRP only
+    # from microcosm#38 on. For an older base the ACS spine withholds its
+    # RELSHIPP 22/24 flag, so neither spine carries the column, as before #38.
+    # Otherwise the base rows would reach the reviewed-fill gate as nulls,
+    # which refuses the package only after every fit has run.
+    withheld_native_inputs: dict[str, str] = {}
+    if US_UNMARRIED_PARTNER_FLAG in native_provenance:
+        base_person = base.table("person")
+        if US_UNMARRIED_PARTNER_FLAG not in base_person.columns:
+            mapped_frame = _without_person_column(
+                mapped_frame, US_UNMARRIED_PARTNER_FLAG
+            )
+            del native_provenance[US_UNMARRIED_PARTNER_FLAG]
+            withheld_native_inputs[US_UNMARRIED_PARTNER_FLAG] = (
+                "the base carries no such column"
+            )
+        else:
+            donor_partner = base_person[US_UNMARRIED_PARTNER_FLAG]
+            if donor_partner.isna().any() or (
+                not pd.api.types.is_bool_dtype(donor_partner.dtype)
+                and any(
+                    not isinstance(value, (bool, np.bool_))
+                    for value in donor_partner
+                )
+            ):
+                raise ValueError(
+                    "Base donor column 'is_unmarried_partner_of_household_head' "
+                    "must carry complete Boolean values without nulls."
+                )
     work_disability = None
     if work_disability_inputs:
         # Local lane only: map_acs_native_inputs is shared with the pool and
@@ -716,6 +752,7 @@ def build_optional_acs_multispine(
         "acs_share": _json_ready(acs_share),
         "loader": loader_provenance,
         "native_inputs": native_provenance,
+        "withheld_native_inputs": withheld_native_inputs,
         "spm_independence_role": spm_role_provenance,
         "acs_group_quarters_children": group_quarters_children_provenance,
         "imputed_inputs": imputed_provenance,
@@ -932,6 +969,11 @@ def _thawed_metadata(value: Any) -> Any:
     if isinstance(value, (tuple, list)):
         return [_thawed_metadata(item) for item in value]
     return value
+
+
+def _without_person_column(frame: Frame, column: str) -> Frame:
+    # Shallow copies under copy-on-write: the full ACS spine is not duplicated.
+    return frame.replace_tables(person=frame.table("person").drop(columns=[column]))
 
 
 def _json_ready_mapping(value: Mapping[str, Any]) -> dict[str, Any]:

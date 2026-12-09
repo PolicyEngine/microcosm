@@ -180,6 +180,25 @@ def _spm_measurement_gate_passes(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _release_contract_calls(monkeypatch) -> list[tuple[Path, Path | None]]:
+    """The package stage ends with the build's own checks, which run the
+    release contract on the packaged directory and record that they ran. Most
+    package tests here package placeholder bytes the contract would refuse, so
+    the contract passes by default and each call is recorded here."""
+
+    from microcosm.data import contract
+
+    calls: list[tuple[Path, Path | None]] = []
+
+    def recording_contract(release_dir, *, artifact_root=None):
+        calls.append((Path(release_dir), artifact_root))
+        return []
+
+    monkeypatch.setattr(contract, "validate_release_dir", recording_contract)
+    return calls
+
+
 def _writer_code(module) -> dict:
     """This checkout's code identity, as the calibrate stage records it."""
 
@@ -890,9 +909,14 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     for fragment in (
         "aca_marketplace_inputs",
         "floored at zero",
-        "closest to the residual average",
-        "microcosm#168",
-        "too few very large and very small credits",
+        # microcosm#1905: the donor's FPL-band fill draw and CMS binding;
+        # R2's solve fits no state ACA row until microcosm#1994.
+        "microcosm#1905",
+        "CMS 2024 OEP FPL band",
+        "APTC recipient residual binds",
+        "reads no IRS SOI premium tax credit table",
+        "R2's solve fits no state ACA row",
+        "microcosm#1994",
         "reported_has_subsidized_marketplace_health_coverage_at_interview",
         "probability residual / anchored weight",
         "acs_local_aca_subsidized_anchor_keep",
@@ -911,9 +935,14 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "us_local_aca_take_up_materialize",
         "keep probability and thinned rows",
         "share of ACS takers",
+        "people per taker unit",
+        "microcosm#168",
+        "FPL-band mix",
         "digest",
     ):
         assert fragment in aca["treatment"], fragment
+    for stale in ("joint step", "closest to the residual average", "return count"):
+        assert stale not in aca["reason"], stale
     assert "EITC take-up is the take-up contract's seeded draw" in defaults
     assert "WIC take-up the national generator's draw" in defaults
     assert "Medicare take-up is native ACS HINS3" in defaults
@@ -1004,6 +1033,33 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     assert "microcosm#1186" in social_security["fixed_by"]
     # Ids are unique after dedupe.
     assert len(by_id) == len(limitations)
+
+
+def test_finalize_reviewed_limitations_discloses_withheld_partner_flag() -> None:
+    module = _load_tool_module()
+    summary = {
+        "base": {"donor_release": {}},
+        "orchestration": {
+            "provenance": {
+                "withheld_native_inputs": {
+                    "is_unmarried_partner_of_household_head": (
+                        "the base carries no such column"
+                    )
+                }
+            }
+        },
+        "reviewed_limitations": [],
+    }
+    limitations = module.finalize_reviewed_limitations(summary, {}, {})
+    by_id = {entry["id"]: entry for entry in limitations}
+    entry = by_id["acs_unmarried_partner_flag_withheld"]
+    assert entry["column"] == "is_unmarried_partner_of_household_head"
+    assert entry["affected_spines"] == ["asec_puf", "acs_2024_1yr"]
+    assert entry["withheld_native_inputs"] == {
+        "is_unmarried_partner_of_household_head": "the base carries no such column"
+    }
+    assert "spm_unit_head_spouse_earned_cap" in entry["reason"]
+    assert "engine default False" in entry["reason"]
 
 
 def test_a_donor_verified_free_of_the_social_security_erasure_drops_the_disclosure(
@@ -4134,6 +4190,239 @@ def test_package_binds_the_hours_gate_to_the_packaged_bytes(
     assert build_manifest["staging_orchestration"]["max_households"] is None
 
 
+def test_a_reduced_size_runs_resource_plan_records_its_sample_fraction(
+    tmp_path: Path,
+) -> None:
+    """Tracker task 2.6 · 1: a run at a reduced size (--sample-fraction below
+    1) says so in its resource plan, which its telemetry's first event
+    carries, so the per-stage cost model keeps its figures apart from
+    full-size runs'."""
+    module = _load_tool_module()
+    budget = module.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+
+    def options(fraction: float) -> SimpleNamespace:
+        # A run that materializes draws at its own --sample-fraction.
+        return SimpleNamespace(
+            memory_budget=None,
+            max_cores=None,
+            hh_chunk=20_000,
+            sample_fraction=fraction,
+            stages=["materialize", "calibrate"],
+            staging_h5=tmp_path / "staging.h5",
+            staging_summary=None,
+        )
+
+    reduced = module._local_resource_plan(options(0.04), budget)
+    assert reduced.get("sample") == {"fraction": 0.04, "households": None}
+    assert reduced["batch_size"] == {"option": "--hh-chunk", "value": 20_000}
+    assert "sample" not in module._local_resource_plan(options(1.0), budget)
+    # main() sends this plan.
+    tree = ast.parse(textwrap.dedent(inspect.getsource(module.main)))
+    (assignment,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["plan"]
+    ]
+    assert ast.unparse(assignment.value) == (
+        "_local_resource_plan(args, host_resources.report_resource_budget(args))"
+    )
+
+
+@pytest.mark.parametrize(
+    ("stages", "option_fraction", "checkpoint_sampling", "recorded"),
+    [
+        # A later stage works on the households materialize drew, whatever
+        # its own --sample-fraction says.
+        (
+            ["calibrate"],
+            1.0,
+            {"sampled": True, "sample_fraction": 0.05, "households": 7_000},
+            {"fraction": 0.05, "households": 7_000},
+        ),
+        (
+            ["qa", "finalize"],
+            0.05,
+            {"sampled": False, "sample_fraction": 1.0, "households": 140_000},
+            None,
+        ),
+        # A checkpoint from before development rungs is full-size.
+        (["package"], 0.05, "no sampling block", None),
+        # A run that materializes draws at its own fraction.
+        (
+            ["materialize", "calibrate"],
+            0.05,
+            {"sampled": False, "sample_fraction": 1.0, "households": 140_000},
+            {"fraction": 0.05, "households": None},
+        ),
+        # No checkpoint yet: the stage refuses later; the plan reads the option.
+        (["calibrate"], 0.05, None, {"fraction": 0.05, "households": None}),
+    ],
+)
+def test_a_later_stage_records_the_sample_its_checkpoint_was_drawn_at(
+    tmp_path: Path, stages, option_fraction, checkpoint_sampling, recorded
+) -> None:
+    """Tracker task 2.6 · 1 (review round 1): calibrate, qa, finalize and
+    package work on the frame an earlier materialize drew, so their plan
+    records the fraction in the checkpoint's run identity."""
+    module = _load_tool_module()
+    budget = module.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    checkpoint = tmp_path / "checkpoints"
+    checkpoint.mkdir()
+    if checkpoint_sampling is not None:
+        identity = {"staging_sha256": "a" * 64, "households": 140_000}
+        if isinstance(checkpoint_sampling, dict):
+            identity["sampling"] = {
+                "rung": "f005",
+                "sample_seed": 0,
+                **checkpoint_sampling,
+            }
+        (checkpoint / "run_identity.json").write_text(json.dumps(identity))
+    args = SimpleNamespace(
+        memory_budget=None,
+        max_cores=None,
+        hh_chunk=20_000,
+        sample_fraction=option_fraction,
+        stages=stages,
+        checkpoint_dir=checkpoint,
+        staging_h5=tmp_path / "staging.h5",
+        staging_summary=None,
+    )
+    plan = module._local_resource_plan(args, budget)
+    assert plan.get("sample") == recorded
+
+
+@pytest.mark.parametrize(
+    ("summary", "named_by_option", "recorded"),
+    [
+        (
+            {"orchestration": {"max_households": 2_000}},
+            False,
+            {"option": "staging --max-households", "households": 2_000},
+        ),
+        (
+            {"orchestration": {"max_households": 2_000}},
+            True,
+            {"option": "staging --max-households", "households": 2_000},
+        ),
+        ({"orchestration": {"max_households": None}}, False, None),
+        # A summary that records no cap, a missing summary and one that is
+        # not JSON say nothing here; package refuses the first two.
+        ({"orchestration": {}}, False, None),
+        (None, False, None),
+        ("not JSON", False, None),
+    ],
+)
+def test_a_run_on_a_household_capped_staging_file_records_the_cap(
+    tmp_path: Path, summary, named_by_option, recorded
+) -> None:
+    """Review round 3: materialize, calibrate, qa and finalize run on a
+    staging file built with --max-households (only package refuses it), so
+    the plan records the staging summary's cap, and the per-stage cost model
+    leaves the run out (tracker task 2.6 · 1)."""
+    module = _load_tool_module()
+    budget = module.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    staging = tmp_path / "staging.h5"
+    summary_path = (
+        tmp_path / "elsewhere.summary.json"
+        if named_by_option
+        else staging.with_suffix(".summary.json")
+    )
+    if isinstance(summary, dict):
+        summary_path.write_text(json.dumps(summary))
+    elif isinstance(summary, str):
+        summary_path.write_text(summary)
+    args = SimpleNamespace(
+        memory_budget=None,
+        max_cores=None,
+        hh_chunk=20_000,
+        sample_fraction=1.0,
+        stages=["materialize", "calibrate", "qa", "finalize"],
+        checkpoint_dir=tmp_path / "checkpoints",
+        staging_h5=staging,
+        staging_summary=summary_path if named_by_option else None,
+    )
+    plan = module._local_resource_plan(args, budget)
+    assert plan.get("household_limit") == recorded
+
+
+def test_the_package_stage_runs_the_release_contract_and_records_that_it_did(
+    tmp_path: Path, monkeypatch, _release_contract_calls
+) -> None:
+    """The release contract's data checks (the local-area check results and
+    stored inputs among them) run when the build is packaged, so upload checks
+    only the files, their digests and the manifests of a build that records
+    them."""
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+
+    result = module.do_package(args)
+
+    release_dir = Path(result["release_dir"])
+    assert _release_contract_calls == [(release_dir, Path(result["artifact_root"]))]
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    assert build_manifest["build_checks"] == {
+        "schema_version": 1,
+        "build": result["build"],
+        "command": "tools/build_us_acs_local_release.py",
+        "overrides": [],
+    }
+    ledger = (release_dir / "sha256sums.txt").read_text().splitlines()
+    digest = module._sha256(release_dir / "build_manifest.json")
+    assert f"{digest}  build_manifest.json" in ledger
+
+
+def test_package_writes_every_invocation_s_resource_plan_into_both_manifests(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Tracker task 1.8 · 4: the package stage writes the plans each
+    invocation of the build kept in the checkpoint directory, so a release
+    says on what machines, and under what budget and threads, its heavy
+    stages ran."""
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    entries = [
+        {
+            "stages": ["materialize", "calibrate"],
+            "started_at": "2026-12-03T10:00:00+00:00",
+            "telemetry_run_id": "route-a.local.materialize",
+            "plan": {"schema_version": 1, "cores": 4},
+        },
+        {
+            "stages": ["qa", "finalize", "package"],
+            "started_at": "2026-12-03T12:00:00+00:00",
+            "telemetry_run_id": "route-a.local.package",
+            "plan": {"schema_version": 1, "cores": 2},
+        },
+    ]
+    expected = {"schema_version": 1, "invocations": entries}
+    (args.checkpoint_dir / "resource_plans.json").write_text(json.dumps(expected))
+    result = module.do_package(args)
+    release_dir = Path(result["release_dir"])
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert build_manifest.get("resource_plan") == expected
+    # In the build-folder layout the release manifest's build details,
+    # the plan among them, sit at its top level.
+    assert release_manifest.get("resource_plan") == expected
+
+
 def test_package_refuses_when_the_packaged_bytes_fail_the_hours_gate(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -4547,9 +4836,13 @@ def test_package_records_the_materialized_soi_mode_not_the_parser_default(
 def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     """On the real feed: the default ``state`` surface is Build O/P's
     3,972-spec admin contract plus the 408 state AGI-band rows of
-    microcosm#940 (4,380 specs), built only from the Historic Table 2 state
-    tables at state geography; ``totals`` holds no
-    ``soi_fiscal_distribution`` spec; ``full`` adds exactly those specs to
+    microcosm#940 and, since the feed re-pin to Chronicle 13294b93
+    (microcosm#1760), the Historic Table 2 state rows of charitable
+    contributions and the QBI deduction, less the 102 state premium tax
+    credit rows that the CMS 2024 rows supersede since microcosm#1720 (4,482
+    specs), built only from the Historic Table 2 state tables at state
+    geography; no mode keeps a state SOI premium tax credit row; ``totals``
+    holds no SOI spec; ``full`` adds the ``soi_fiscal_distribution`` specs to
     ``totals`` and contains ``state``.
 
     The pinned consumer-facts feed is a 164 MB public aggregate export that
@@ -4577,42 +4870,45 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # specs (4,459 with the 487 population marginals); Build O's 4,461 plus the
     # Vermont under-$1 taxable-interest pair the compiler now excludes. The
     # TY2023 state AGI bands (#940: 51 states x 4 bands x 2 measures, same
-    # record-set spec) add 408 SOI specs.
+    # record-set spec) add 408 SOI specs, and the re-pin 204 broad state rows
+    # (charitable and QBI, amount and returns, 51 states). Since microcosm#1720
+    # the CMS 2024 rows supersede the 102 state premium tax credit rows
+    # (TY2022, returns and amounts), as in the national build (d3800); the
+    # local families have no cms_aca yet (microcosm#1994).
     families_count = {}
     for spec in state_specs:
         families_count[spec.family] = families_count.get(spec.family, 0) + 1
-    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4227}
+    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4329}
     soi = [spec for spec in state_specs if spec.family == "irs_soi"]
+    ptc_measures = {"premium_tax_credit_returns", "premium_tax_credit_amount"}
+    for registry in (state_registry, totals_registry, full_registry):
+        assert not [
+            spec.name
+            for spec in registry.specs
+            if spec.family == "irs_soi"
+            and spec.metadata.get("source_measure_id") in ptc_measures
+        ]
     record_sets = {}
     for spec in soi:
         key = spec.metadata["ledger_layout_record_set_spec_id"]
         record_sets[key] = record_sets.get(key, 0) + 1
     assert record_sets == {
-        "irs_soi.historic_table_2.state_broad_totals.v1": 2397,
+        "irs_soi.historic_table_2.state_broad_totals.v1": 2499,
         "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1": 1320,
         "irs_soi.historic_table_2.state_eitc.v1": 510,
     }
     assert {spec.metadata["ledger_geography_level"] for spec in soi} == {"state"}
     assert {spec.name for spec in state_specs} <= set(full_by_name)
-    # The compiler drops the district file's SALT and premium-tax-credit facts
-    # read from the wrong IRS column (microcosm#1038), so `totals` keeps only
-    # the 51 states' Historic Table 2 premium-tax-credit rows, returns and
-    # amounts, and `full` 29,824 SOI specs. With no such district rows left,
-    # the crosswalk no longer copies those Historic Table 2 rows to the nine
-    # at-large districts (each copy repeated its state row).
+    # The compiler defers the district file's SALT and premium-tax-credit
+    # measures (they read the right IRS column since the re-pin, and would be
+    # new district targets), so `totals` kept only the 51 states' Historic
+    # Table 2 premium-tax-credit rows, returns and amounts; since the CMS 2024
+    # rows supersede those (microcosm#1720), `totals` keeps no SOI row
+    # (microcosm#1994 decides what it keeps). `full` nests its district rows
+    # in the Historic Table 2 state row, as `state_cd` does: 25,208 SOI specs.
     totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
-    assert len(totals_soi) == 102
-    assert {spec.metadata["ledger_geography_level"] for spec in totals_soi} == {"state"}
-    assert {spec.metadata["source_measure_id"] for spec in totals_soi} == {
-        "premium_tax_credit_returns",
-        "premium_tax_credit_amount",
-    }
-    assert not [
-        spec.name
-        for spec in totals_soi
-        if ".congressional_district_" in spec.metadata["ledger_layout_record_set_id"]
-    ]
-    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 29_824
+    assert totals_soi == []
+    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_208
 
     assert not [
         spec
@@ -4645,7 +4941,8 @@ def test_aca_take_up_targets_read_the_state_tables_of_the_compiled_registry(
 ) -> None:
     """microcosm#1720: the ACA tables come from the registry materialize
     already compiled for SSI and Medicaid, read as the fiscal lane reads
-    them; district rows and other roles stay out."""
+    them; district rows and other roles stay out, and so do the SOI premium
+    tax credit rows, which the donor's stage no longer reads (#1905)."""
 
     module = _load_tool_module()
     monkeypatch.setattr(
@@ -4656,17 +4953,18 @@ def test_aca_take_up_targets_read_the_state_tables_of_the_compiled_registry(
     specs = [
         _aca_spec("cms.aptc.ca", "aca_ptc_recipients", "6", 1_500_000.0),
         _aca_spec("cms.aptc.de", "aca_ptc_recipients", "10", 30_000.0),
+        _aca_spec("cms.bronze.ca", "aca_bronze_aptc_consumers", "6", 400_000.0),
         _aca_spec("soi.returns.ca", "aca_ptc_returns", "6", 600_000.0),
         _aca_spec("soi.amount.ca", "aca_spending", "6", 4.0e9),
-        # The district file's state total and a district row stay out.
+        # A district file's state total and a district row stay out.
         _aca_spec(
-            "soi.cd.ca_total",
-            "aca_ptc_returns",
+            "cms.cd.ca_total",
+            "aca_ptc_recipients",
             "6",
-            590_000.0,
+            1_490_000.0,
             groupby="irs_soi.congressional_district",
         ),
-        _aca_spec("soi.cd.ca01", "aca_ptc_returns", "6", 9_000.0, level="cd"),
+        _aca_spec("cms.cd.ca01", "aca_ptc_recipients", "6", 9_000.0, level="cd"),
         _aca_spec("cms.enrollment.ca", "aca_enrollment", "6", 1_800_000.0),
     ]
     compiled = (SimpleNamespace(specs=specs), [])
@@ -4676,27 +4974,30 @@ def test_aca_take_up_targets_read_the_state_tables_of_the_compiled_registry(
     tables = targets["target_tables"]
     assert sorted(tables) == [
         "cms_aca_aptc_recipients_by_state",
-        "irs_soi_premium_tax_credit_amount_by_state",
-        "irs_soi_premium_tax_credit_returns_by_state",
+        "cms_aca_bronze_aptc_consumers_by_state",
     ]
     aptc = tables["cms_aca_aptc_recipients_by_state"]
     assert aptc["state_fips"].tolist() == ["06", "10"]
     assert aptc["target"].tolist() == [1_500_000.0, 30_000.0]
-    returns = tables["irs_soi_premium_tax_credit_returns_by_state"]
-    assert returns["source_record_id"].tolist() == ["soi.returns.ca"]
+    bronze = tables["cms_aca_bronze_aptc_consumers_by_state"]
+    assert bronze["source_record_id"].tolist() == ["cms.bronze.ca"]
 
-    # Without the APTC-recipient table the stage has no rate to draw at.
+    # Without the APTC-recipient table the stage has no rate to draw at; the
+    # SOI rows do not stand in for it.
     with pytest.raises(SystemExit, match="microcosm#1720"):
         module.acs_local_aca_take_up_targets(
-            "facts.jsonl", compiled=(SimpleNamespace(specs=specs[2:4]), [])
+            "facts.jsonl", compiled=(SimpleNamespace(specs=specs[3:5]), [])
         )
 
 
-def test_pinned_feed_aca_take_up_targets_bind_the_state_surface_ptc_rows() -> None:
-    """On the real feed: the ACA stage's SOI tables are exactly the 102
-    premium tax credit rows of R2's default ``state`` surface, the CMS table
-    covers 51 states, and no bronze table exists, so the stage stops after
-    the ratio's clip as the fiscal lane does (microcosm#1720).
+def test_pinned_feed_aca_take_up_targets_read_the_cms_recipients_only() -> None:
+    """On the real feed: the ACA stage reads the CMS APTC recipient table, 51
+    states, and no other: no SOI table since microcosm#1905, and no bronze
+    table, so the stage stops after the ratio's clip as the fiscal lane does
+    (microcosm#1720). R2's ``state`` surface holds no ACA row: since
+    microcosm#1720 the CMS 2024 rows supersede the 102 state SOI premium tax
+    credit rows that its solve fitted before, and the local families have no
+    cms_aca (microcosm#1994).
 
     Feed-gated like the surface contract test above: two registry compiles.
     """
@@ -4709,30 +5010,18 @@ def test_pinned_feed_aca_take_up_targets_bind_the_state_surface_ptc_rows() -> No
 
     module = _load_tool_module()
     tables = module.acs_local_aca_take_up_targets(feed)["target_tables"]
-    assert sorted(tables) == [
-        "cms_aca_aptc_recipients_by_state",
-        "irs_soi_premium_tax_credit_amount_by_state",
-        "irs_soi_premium_tax_credit_returns_by_state",
-    ]
-    for table in tables.values():
-        assert len(table) == 51
-        assert table["state_fips"].is_unique
+    assert sorted(tables) == ["cms_aca_aptc_recipients_by_state"]
+    aptc = tables["cms_aca_aptc_recipients_by_state"]
+    assert len(aptc) == 51
+    assert aptc["state_fips"].is_unique
     registry, _ = module.state_admin_specs(feed, ["snap", "medicaid", "soi"])
-    surface_ptc = {
+    surface_aca = {
         spec.name
         for spec in registry.specs
-        if spec.metadata.get("target_role") in {"aca_ptc_returns", "aca_spending"}
+        if spec.family == "cms_aca"
+        or str(spec.metadata.get("target_role", "")).startswith("aca_")
     }
-    soi = {
-        name
-        for table in (
-            tables["irs_soi_premium_tax_credit_returns_by_state"],
-            tables["irs_soi_premium_tax_credit_amount_by_state"],
-        )
-        for name in table["source_record_id"]
-    }
-    assert len(surface_ptc) == 102
-    assert soi == surface_ptc
+    assert surface_aca == set()
 
 
 def _staging_frame_with_hours(weekly: list[float], last_week: list[float]):
@@ -9073,6 +9362,35 @@ def test_package_of_a_legacy_staging_run_records_no_location_rule(
     )
 
 
+def test_package_copies_withheld_native_inputs_into_us_source_coverage(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    summary_path = module._staging_summary_path(args)
+    summary = json.loads(summary_path.read_text())
+    summary.setdefault("orchestration", {})["provenance"] = {
+        "withheld_native_inputs": {
+            "is_unmarried_partner_of_household_head": (
+                "the base carries no such column"
+            )
+        }
+    }
+    summary_path.write_text(json.dumps(summary))
+    result = module.do_package(args)
+    coverage = json.loads(
+        (Path(result["release_dir"]) / "us_source_coverage.json").read_text()
+    )
+    assert coverage["withheld_native_inputs"] == {
+        "is_unmarried_partner_of_household_head": "the base carries no such column"
+    }
+
+
 @requires_pytables
 def test_block_location_gate_passes_on_the_written_calibrated_bytes(
     tmp_path, monkeypatch
@@ -10111,7 +10429,17 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
     """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
     import contextlib
 
-    args = SimpleNamespace(stages=list(stages), checkpoint_dir=checkpoint)
+    # hh_chunk, sample_fraction and the staging file (whose summary records
+    # any household cap), which the parser always gives, size the run's
+    # resource plan (tracker tasks 1.8 · 4 and 2.6 · 1).
+    args = SimpleNamespace(
+        stages=list(stages),
+        checkpoint_dir=checkpoint,
+        hh_chunk=40_000,
+        sample_fraction=1.0,
+        staging_h5=checkpoint.parent / "staging.h5",
+        staging_summary=None,
+    )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     for name in (
         "do_materialize",
@@ -10120,7 +10448,9 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
         "do_finalize",
         "do_package",
     ):
-        monkeypatch.setattr(module, name, lambda stage_args: None)
+        # The package stage is also handed the resource plans its manifests
+        # record.
+        monkeypatch.setattr(module, name, lambda stage_args, **options: None)
     monkeypatch.setattr(
         module,
         "_local_gate_shadow_stage",

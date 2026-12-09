@@ -81,15 +81,26 @@ STAGED = {
 }
 
 
-def _profile_text(donor, **choices) -> str:
+SCHOOL_CHOICES = {
+    "school_enrollment_college": "tertiary",
+    "school_enrollment_high_school": "upper_secondary",
+    "school_enrollment_under_16": "assumed_universal_schooling",
+}
+
+
+def _profile_text(donor, *, version=1, **choices) -> str:
     """The document as composition hands it to CREATE: canonical JSON text."""
     return canonical_json(
         {
             "format": DONOR_PROFILE_FORMAT,
             "profile": "populace-us-cps-asec",
-            "version": 1,
+            "version": version,
             "donor_sha256": donor_pin(donor)["sha256"],
-            "choices": {**CHOICES, **choices},
+            "choices": {
+                **CHOICES,
+                **(SCHOOL_CHOICES if version == 2 else {}),
+                **choices,
+            },
         }
     ).decode("utf-8")
 
@@ -154,19 +165,34 @@ def test_the_frozen_baseline_names_its_base_commit_and_file_digests():
 @pytest.mark.parametrize(
     "order", [("plain", "profiled"), ("profiled", "plain")], ids="-then-".join
 )
-def test_two_single_create_runs_on_one_donor_file_profiled_and_not(tmp_path, order):
-    """A graph that sets no profile (Belgium's case) keeps the frozen base
+@pytest.mark.parametrize(
+    ("kernel_ref", "baseline"),
+    [
+        (TRANSPORT_CREATE.ref, "toy_profile_columns"),
+        (TRANSPORT_CREATE_DECLARED.ref, "toy_profile_columns_v2"),
+    ],
+    ids=["create-v1", "create-v2"],
+)
+def test_two_single_create_runs_on_one_donor_file_profiled_and_not(
+    tmp_path, order, kernel_ref, baseline
+):
+    """A graph that sets no profile keeps the frozen base
     bytes on the very file another graph's CREATE reads with a profile, in
     either order. The donor codec, read right after the profiled run, keeps
     its frozen base bytes too."""
     sources = _sources(tmp_path / "toy_profile_columns", time_period=2024)
     params = create_params(sources)
+    if kernel_ref == TRANSPORT_CREATE_DECLARED.ref:
+        declaration = MultiUnitRule.from_benefit_unit(UNIT_RULE).to_dict()
+        params.update(
+            unit_rule=canonical_text(declaration), unit_rule_sha256=digest(declaration)
+        )
     text = _profile_text(sources.donor)
-    frozen = json.loads((BASELINE / "toy_profile_columns.json").read_bytes())
+    frozen = json.loads((BASELINE / f"{baseline}.json").read_bytes())
     runs = {}
     for run in order:
         runs[run] = run_create(
-            TRANSPORT_CREATE.ref,
+            kernel_ref,
             params if run == "plain" else {**params, "donor_profile": text},
             _paths(sources),
         )
@@ -174,9 +200,7 @@ def test_two_single_create_runs_on_one_donor_file_profiled_and_not(tmp_path, ord
             codec = frame_document(load_populace_us_h5(sources.donor))
             assert canonical_json(codec) == canonical_json(frozen["codec"])
     plain, profiled = runs["plain"], runs["profiled"]
-    assert _create_document(TRANSPORT_CREATE.ref, plain) == canonical_json(
-        frozen["create"]
-    )
+    assert _create_document(kernel_ref, plain) == canonical_json(frozen["create"])
     for entity in ENTITIES:
         before = plain.frame.table(entity)
         after = profiled.frame.table(entity)
@@ -234,6 +258,95 @@ def test_both_create_versions_stage_the_same_profile(tmp_path):
             )
     assert first.frame.table("household")["tenure"].tolist()[1] == "rented_private"
     assert first.receipt["donor_profile"] == second.receipt["donor_profile"]
+
+
+def _add_school_columns(tables):
+    """The toy donor's answers plus ``A_HSCOL``. By age: 40 and 45 code 0,
+    38 code 2 (the full-time student), 10 code 1 (replaced by the age rule),
+    42 and 12 code 0."""
+    add_profile_columns(tables)
+    tables["person"]["A_HSCOL"] = [0, 2, 1, 0, 0, 0]
+
+
+@pytest.mark.parametrize("kernel", [TRANSPORT_CREATE, TRANSPORT_CREATE_DECLARED])
+def test_a_version_2_profile_stages_education_enrollment_through_create(
+    tmp_path, kernel
+):
+    sources = write_population_sources(
+        tmp_path, edit_tables=_add_school_columns, time_period=2024
+    )
+    params = create_params(sources)
+    if kernel is TRANSPORT_CREATE_DECLARED:
+        declaration = MultiUnitRule.from_benefit_unit(UNIT_RULE).to_dict()
+        params = {
+            **params,
+            "unit_rule": canonical_text(declaration),
+            "unit_rule_sha256": digest(declaration),
+        }
+    text1 = _profile_text(sources.donor)
+    text2 = _profile_text(sources.donor, version=2)
+    version1 = run_create(
+        kernel.ref, {**params, "donor_profile": text1}, _paths(sources)
+    )
+    version2 = run_create(
+        kernel.ref, {**params, "donor_profile": text2}, _paths(sources)
+    )
+    person = version2.frame.table("person")
+    by_age = dict(
+        zip(person["age"].tolist(), person["education_enrollment"], strict=True)
+    )
+    assert by_age == {
+        40: "not_enrolled",
+        38: "tertiary",
+        10: "primary",
+        45: "not_enrolled",
+        42: "not_enrolled",
+        12: "lower_secondary",
+    }
+    assert person["education_enrollment"].dtype == person["legal_marital_status"].dtype
+    pd.testing.assert_frame_equal(
+        person.drop(columns="education_enrollment"),
+        version1.frame.table("person"),
+    )
+    for entity in ENTITIES:
+        if entity != "person":
+            pd.testing.assert_frame_equal(
+                version2.frame.table(entity), version1.frame.table(entity)
+            )
+    record = version2.receipt["donor_profile"]
+    assert (record["profile"], record["version"]) == ("populace-us-cps-asec", 2)
+    assert record["document_sha256"] == sha256(text2.encode("utf-8")).hexdigest()
+    assert record["choices"] == {**CHOICES, **SCHOOL_CHOICES}
+    assert record["education_enrollment"] == {
+        "source_column": "A_HSCOL",
+        "count_by_enrollment": {
+            "not_enrolled": 3,
+            "early_childhood": 0,
+            "primary": 1,
+            "lower_secondary": 1,
+            "upper_secondary": 0,
+            "post_secondary_non_tertiary": 0,
+            "tertiary": 1,
+        },
+        "under_16_persons": 2,
+        "under_16_codes_replaced": 1,
+    }
+    version1_record = version1.receipt["donor_profile"]
+    assert "education_enrollment" not in version1_record
+    assert version1_record["document_sha256"] == (
+        sha256(text1.encode("utf-8")).hexdigest()
+    )
+    assert version1_record["choices"] == CHOICES
+    assert {
+        k: v
+        for k, v in record.items()
+        if k not in {"version", "document_sha256", "choices", "education_enrollment"}
+    } == {
+        k: v
+        for k, v in version1_record.items()
+        if k not in {"version", "document_sha256", "choices"}
+    }
+    canonical_json(version2.receipt)
 
 
 def test_a_profiled_create_runs_under_the_executor_with_declared_columns(tmp_path):
@@ -416,7 +529,12 @@ def test_create_param_sets_are_pinned():
         "concept_schema_sha256",
         "seed_stream",
     }
-    optional = {"facts_sha256", "chronicle_feed_pin", "donor_profile"}
+    optional = {
+        "facts_sha256",
+        "chronicle_feed_pin",
+        "donor_profile",
+        "weight_initialization",
+    }
     for kernel in (TRANSPORT_CREATE, TRANSPORT_CREATE_DECLARED):
         assert kernel._required == required
         assert kernel._optional == optional
@@ -457,7 +575,7 @@ def test_a_malformed_profile_refuses_before_any_source_is_read(
     ("edit", "message"),
     [
         (lambda d: d.update(profile="populace-us-cps-asec-nz"), "Unknown donor"),
-        (lambda d: d.update(version=2), "Unknown donor profile"),
+        (lambda d: d.update(version=3), "Unknown donor profile"),
         (lambda d: d.update(format="microcosm.donor-profile/0"), "format"),
         (lambda d: d.update(country="nz"), "unknown field"),
         (lambda d: d["choices"].update(rent="x"), "declares no choice field"),
@@ -512,3 +630,154 @@ def test_create_names_no_country_node_id_or_donor_digest():
     country name or code, node id, or donor digest or digest prefix."""
     source = Path(population_kernels_module.__file__).read_text()
     assert country_or_digest_literals(source) == []
+
+
+# --- Weight initialization ---------------------------------------------------
+
+
+def _params_for_kernel(kernel, sources):
+    params = create_params(sources)
+    if kernel is TRANSPORT_CREATE_DECLARED:
+        declaration = MultiUnitRule.from_benefit_unit(UNIT_RULE).to_dict()
+        params = {
+            **params,
+            "unit_rule": canonical_text(declaration),
+            "unit_rule_sha256": digest(declaration),
+        }
+    return params
+
+
+@pytest.mark.parametrize("kernel", [TRANSPORT_CREATE, TRANSPORT_CREATE_DECLARED])
+def test_uniform_source_household_weight_initialization_equalizes_source_households(
+    tmp_path, kernel
+):
+    """Uniform source-household initialization gives every original source
+    household identical total design weight regardless of donor L0 weights or
+    cloning, while conserving destination person mass within float64 rounding
+    (``rtol=1e-12``)."""
+
+    def _skew_and_clone(tables):
+        hh = tables["household"].copy()
+        p = tables["person"].copy()
+        # Skew donor weights by 1e6x and clone household 0 with a second row
+        # sharing its source_household_id (simulating cloned Build P rows).
+        hh["household_weight"] = np.array([1e-6, 1000.0] + [1.0] * (len(hh) - 2))[
+            : len(hh)
+        ]
+        clone_hh = hh.iloc[[0]].copy()
+        new_hh_id = int(hh["household_id"].max()) + 1
+        clone_hh["household_id"] = new_hh_id
+        clone_hh["household_weight"] = 1e-6
+        clone_p = p[p["person_household_id"] == int(hh.iloc[0]["household_id"])].copy()
+        next_pid = int(p["person_id"].max()) + 1
+        clone_p["person_id"] = np.arange(next_pid, next_pid + len(clone_p))
+        clone_p["person_household_id"] = new_hh_id
+        clone_p["parent_1_person_id"] = -1
+        clone_p["parent_2_person_id"] = -1
+        clone_p["partner_person_id"] = -1
+        if "reference_person_id" in clone_hh:
+            clone_hh["reference_person_id"] = int(clone_p["person_id"].iloc[0])
+        hh = pd.concat([hh, clone_hh], ignore_index=True)
+        p = pd.concat([p, clone_p], ignore_index=True)
+        tables["household"] = hh
+        tables["person"] = p
+
+    sources = write_population_sources(tmp_path, edit_tables=_skew_and_clone)
+    base_params = _params_for_kernel(kernel, sources)
+    default_result = run_create(kernel.ref, base_params, _paths(sources))
+    assert "weight_initialization" not in default_result.receipt
+
+    donor_explicit = run_create(
+        kernel.ref,
+        {**base_params, "weight_initialization": "donor"},
+        _paths(sources),
+    )
+    assert donor_explicit.receipt["weight_initialization"] == "donor"
+    np.testing.assert_array_equal(
+        donor_explicit.frame.weights_for("household").values,
+        default_result.frame.weights_for("household").values,
+    )
+
+    uniform_result = run_create(
+        kernel.ref,
+        {**base_params, "weight_initialization": "uniform_source_household"},
+        _paths(sources),
+    )
+    assert uniform_result.receipt["weight_initialization"] == "uniform_source_household"
+
+    household = uniform_result.frame.table("household")
+    person = uniform_result.frame.table("person")
+    weights = pd.Series(
+        uniform_result.frame.weights_for("household").values,
+        index=household["household_id"],
+    )
+    source_ids = household["source_household_id"].to_numpy()
+    by_source = weights.groupby(source_ids).sum()
+    assert len(by_source) >= 2
+    # Every original source household gets identical total design weight.
+    np.testing.assert_allclose(
+        by_source.to_numpy(dtype=np.float64),
+        by_source.iloc[0],
+        rtol=1e-12,
+        atol=0.0,
+    )
+    # Cloned rows split their source household's weight evenly (half of an uncloned row).
+    cloned_src = source_ids[0]
+    cloned_rows = weights[source_ids == cloned_src].to_numpy(dtype=np.float64)
+    assert len(cloned_rows) == 2
+    np.testing.assert_allclose(cloned_rows, by_source.loc[cloned_src] / 2.0, rtol=1e-12)
+
+    person_mass = float(person["person_household_id"].map(weights).sum())
+    assert person_mass == pytest.approx(
+        uniform_result.receipt["destination_mass"], rel=1e-12
+    )
+
+
+@pytest.mark.parametrize("kernel", [TRANSPORT_CREATE, TRANSPORT_CREATE_DECLARED])
+@pytest.mark.parametrize("bad_value", ["", "uniform", "equal", 1])
+def test_invalid_weight_initialization_refuses_before_reading_sources(
+    tmp_path, kernel, bad_value
+):
+    sources = write_population_sources(tmp_path / "sources")
+    params = {**_params_for_kernel(kernel, sources), "weight_initialization": bad_value}
+    absent = {"donor": tmp_path / "absent-donor", "facts": tmp_path / "absent-facts"}
+    expected_error = (
+        TypeError if not isinstance(bad_value, str) or not bad_value else ValueError
+    )
+    with pytest.raises(expected_error):
+        run_create(kernel.ref, params, absent)
+
+
+@pytest.mark.parametrize("kernel", [TRANSPORT_CREATE, TRANSPORT_CREATE_DECLARED])
+@pytest.mark.parametrize("corruption", ["null", "missing"])
+def test_uniform_source_household_refuses_null_or_missing_source_household_id(
+    tmp_path, monkeypatch, kernel, corruption
+):
+    sources = write_population_sources(tmp_path)
+    params = {
+        **_params_for_kernel(kernel, sources),
+        "weight_initialization": "uniform_source_household",
+    }
+    orig_split = population_kernels_module.split_for_transport
+
+    def _corrupt_split(tables):
+        out, dropped = orig_split(tables)
+        hh = out["household"].copy()
+        if corruption == "null":
+            hh["source_household_id"] = hh["source_household_id"].astype("object")
+            hh.loc[hh.index[0], "source_household_id"] = None
+        else:
+            hh = hh.drop(columns=["source_household_id"])
+        out["household"] = hh
+        return out, dropped
+
+    monkeypatch.setattr(
+        population_kernels_module, "split_for_transport", _corrupt_split
+    )
+    expected_match = (
+        "non-null source_household_id"
+        if corruption == "null"
+        else "requires a source_household_id column"
+    )
+    with pytest.raises(ValueError, match=expected_match):
+        run_create(kernel.ref, params, _paths(sources))

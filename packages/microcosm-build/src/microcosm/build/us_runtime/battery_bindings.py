@@ -598,6 +598,7 @@ _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
                     "_HOUSEHOLD_HEAD_SHARE_BAND",
                     "_SEPARATED_SHARE_BAND",
                     "_SURVIVING_SPOUSE_SHARE_BAND",
+                    "_UNMARRIED_PARTNER_SHARE_BAND",
                 ),
             ),
             "spm_independence_role_signal": (
