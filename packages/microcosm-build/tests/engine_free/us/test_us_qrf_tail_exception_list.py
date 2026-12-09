@@ -165,7 +165,7 @@ def test_entries_out_of_force_are_failure_lines_naming_the_decision(tmp_path) ->
                     "release_lines": ["national"],
                 }
             },
-            "take no release_lines",
+            "release_lines must be a non-empty list",
         ),
     ],
 )
