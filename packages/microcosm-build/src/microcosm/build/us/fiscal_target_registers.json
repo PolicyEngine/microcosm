@@ -407,6 +407,23 @@
         }
       ]
     },
+    "partial_year_record_sets": {
+      "description": [
+        "IRS SOI record set families whose facts are running counts through",
+        "one week of a filing season, matched by the prefix of the family",
+        "at every week and vintage. They are a part of a year, so they",
+        "compile to no target at any level (fix 3 of the quantities bound",
+        "twice, ruled by María on 4 December 2026, microcosm#1760)."
+      ],
+      "key": "record_set_family_prefix",
+      "value": "reason",
+      "entries": [
+        {
+          "record_set_family_prefix": "filing_season_week",
+          "reason": "Filing Season Statistics Table 1 counts the returns that the IRS processed through one week of a filing season: on the pinned feed, week 47 of the 2025 season, for tax year 2024. Table 2.5 of tax year 2023 holds the national level of the earned income credit, aged to the build year, and its cells by AGI and qualifying children add up to it (microcosm#1760)."
+        }
+      ]
+    },
     "soi_amount_measure_variables": {
       "description": [
         "The model variable each IRS SOI amount measure (source_measure_id) maps to.",

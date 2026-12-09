@@ -42,6 +42,18 @@ def no_deferred_district_measures(monkeypatch):
     )
 
 
+@pytest.fixture
+def filing_season_as_a_full_year(monkeypatch):
+    """The EITC uprating with a newer total, which only the filing-season rows
+    give.
+
+    They count a part of a year, so the packaged register drops them (fix 3
+    of microcosm#1760); these tests read them as a newer full-year total.
+    """
+
+    monkeypatch.setattr(fiscal_targets, "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS", {})
+
+
 def test_packaged_us_fiscal_resources_are_value_free() -> None:
     resource = files("microcosm.build.us").joinpath("fiscal_target_references.json")
     payload = json.loads(resource.read_text())
@@ -783,6 +795,7 @@ def test_exclusion_receipt_lists_the_ids_each_rule_acts_on(monkeypatch) -> None:
         "all_vintage_reviewed_exclusion": "dropped",
         "source_column_concept_exclusion": "dropped",
         "deferred_district_measure": "dropped",
+        "partial_year_record_set": "dropped",
         "m_chip_state_chip_enrollment": "dropped",
         "allowlisted_vintage_bypass": "allowed",
     }
@@ -1285,16 +1298,21 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     The merge of microcosm#1905 took it to 27,385 (full cb3e4f39156e) and
     6,398 (05a49010dfa4): 53 CMS ACA rows come in (2 US, 51 state), and the 104 stale SOI premium
     tax credit rows that the newer CMS ACA rows replace go out (2 US, 102
-    state)."""
+    state).
+
+    Fix 3 of microcosm#1760 took it to 27,349 (full b6966485f127) and 6,362
+    (a8805987b7ec): the 34 filing-season rows count a part of a year and
+    bind no target, and the 2 Historic Table 2 US rows of the earned income
+    credit stop binding beside their Table 2.5 control."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 27_385
+    assert len(registry.specs) == 27_349
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "cb3e4f39156e"
-    assert len(surface.specs) == 6_398
-    assert surface.version == "05a49010dfa4"
+    assert TargetRegistry(full, country="us").version == "b6966485f127"
+    assert len(surface.specs) == 6_362
+    assert surface.version == "a8805987b7ec"
     chip = [
         spec
         for spec in surface.specs
@@ -1369,28 +1387,30 @@ _EITC_CHILD_SPLITS = (
 @pytest.mark.parametrize(
     ("measure", "active_measure", "factor"),
     [
-        ("eitc_total", "total_earned_income_credit_amount", "1.04182361614341"),
-        ("eitc_returns", "total_earned_income_credit_returns", "0.975335982876551"),
+        ("eitc_total", "total_earned_income_credit_amount", "1.00000001508978"),
+        ("eitc_returns", "total_earned_income_credit_returns", "1"),
     ],
 )
 def test_pinned_feed_eitc_child_total_rows_count_each_split_once(
     pinned_feed_national_state_surface, measure, active_measure, factor
 ) -> None:
     """The four TY2023 Table 2.5 child splits' all-AGI total rows take one
-    factor, the TY2024 filing-season AGI bins over the source total rows
-    ($69,041,650,000 / $66,269,999,000; 23,837,149 / 24,439,936), so they sum
-    to those bins as the splits' 112 AGI bins do. The source sum used to count
-    each split's bins and total row both, which halved the factor (0.5209 and
-    0.4877) and shipped the total rows at about half their bins."""
+    factor, Table 2.5's all-returns total over the source total rows
+    ($66,270,000,000 / $66,269,999,000; 24,439,936 / 24,439,936), so they sum
+    to that total, and the splits' 112 AGI bins do within the rounding of the
+    rows. The filing-season rows count a part of a year and bind no target
+    (fix 3 of microcosm#1760). The source sum used to count each split's bins
+    and total row both, which halved the factor (0.5209 and 0.4877) and
+    shipped the total rows at about half their bins."""
     registry, surface, _ = pinned_feed_national_state_surface
     by_name = {spec.name: spec for spec in registry.specs}
     on_surface = {spec.name for spec in surface.specs}
-    active = sum(
-        spec.value
-        for spec in registry.specs
-        if spec.name.startswith("irs_soi.ty2024.filing_season_week47.eitc_by_agi.")
-        and spec.metadata["source_measure_id"] == active_measure
-    )
+    assert not [
+        name for name in by_name if name.startswith("irs_soi.ty2024.filing_season")
+    ]
+    active = by_name[
+        f"irs_soi.ty2023.table_2_5.eitc_all_returns.total.{active_measure}"
+    ]
     record_set = "irs_soi.ty2023.table_2_5.eitc_by_agi_children."
     totals = [
         by_name[f"{record_set}{split}.total.{measure}"] for split in _EITC_CHILD_SPLITS
@@ -1406,10 +1426,15 @@ def test_pinned_feed_eitc_child_total_rows_count_each_split_once(
     assert len(bins) == 4 * 28
     assert {spec.name for spec in [*totals, *bins]} <= on_surface
     assert {spec.metadata["uprating_factor"] for spec in totals} == {factor}
-    assert {spec.metadata["uprating_agi_lower_bound"] for spec in totals} == {"-inf"}
-    assert {spec.metadata["uprating_agi_upper_bound"] for spec in totals} == {"inf"}
-    assert sum(spec.value for spec in totals) == pytest.approx(active, rel=1e-12)
-    assert sum(spec.value for spec in bins) == pytest.approx(active, rel=1e-12)
+    assert {
+        spec.metadata["uprating_index_source_record_id"] for spec in [*totals, *bins]
+    } == {active.name}
+    # A cell ages as its control does, so both sums compare at 2024.
+    assert {spec.metadata.get("aging_factor") for spec in [*totals, *bins]} == {
+        active.metadata.get("aging_factor")
+    }
+    assert sum(spec.value for spec in totals) == pytest.approx(active.value, rel=1e-12)
+    assert sum(spec.value for spec in bins) == pytest.approx(active.value, rel=1e-6)
 
 
 def test_pinned_feed_no_district_target_reads_an_excluded_column(
@@ -1511,9 +1536,12 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
     state AGI-band package splits the top band of taxable interest at $1
     million, as the Historic Table 2 US rows do, so the return counts and
     amounts of the two bands compare: 72. The merge of microcosm#1905 takes
-    the two premium tax credit families out: 70. Some
-    quantities still carry two national rows a few percent apart, so the
-    bound is the larger of them."""
+    the two premium tax credit families out: 70. Fix 3 of microcosm#1760
+    gives the earned income credit the level of Table 2.5, and a filter of
+    ``all`` no longer keys a family apart, so the two credit families compare
+    with Table 2.5 and the two taxable-interest families with their Table
+    4.3 control: 72. Some quantities still carry two national rows a few
+    percent apart, so the bound is the larger of them."""
     _, surface, _ = pinned_feed_national_state_surface
     quantity = _soi_quantity
 
@@ -1527,7 +1555,7 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
         else:
             national.setdefault(quantity(spec), []).append(spec.value)
     compared = {key: total for key, total in states.items() if key in national}
-    assert len(compared) == 70
+    assert len(compared) == 72
     assert {
         key[:2]: total / max(national[key])
         for key, total in compared.items()
@@ -1548,11 +1576,15 @@ def _soi_quantity(spec) -> tuple[object, ...]:
         # (microcosm#1760): Table 2.1's itemized returns and a Schedule A item
         # over all returns both carry itemized_only, so they are compared.
         metadata.get("itemized_only"),
+        # A filter of ``all`` restricts nothing (fix 3 of microcosm#1760):
+        # Table 2.5 names the child count ``all`` where Historic Table 2
+        # names the filing status ``all``.
         tuple(
             sorted(
                 (key, value)
                 for key, value in metadata.items()
                 if key.startswith("ledger_filter_")
+                and str(value).strip().lower() not in ("", "all")
             )
         ),
     )
@@ -1658,7 +1690,7 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
     every compared family above 0.85 of its national target on this feed
     (lowest: rental and royalty income, 0.947; highest: the EITC claims,
     0.987), so a family below that has lost rows or reads another concept;
-    each compared family must also keep its district rows. 39 of the 49
+    each compared family must also keep its district rows. 41 of the 49
     families have a national comparator on this surface; the rest are
     compared under other keys or not at all. Since the re-pin to Chronicle
     13294b93 the file has no state or US rows of its own (chronicle#451), and
@@ -1670,7 +1702,10 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
     compile keeps the filer count's state and US rows, so its district rows
     nest too, and its family compares with its US row. The TY2023 district
     file has no EITC amount, so the move to tax year 2023 (microcosm#1760)
-    took one family from each count."""
+    took one family from each count. Since fix 3 of microcosm#1760 a filter
+    of ``all`` keys no family apart, so the EITC claims compare with Table
+    2.5 and the two taxable-interest families with their Table 4.3 control:
+    41 of the 49."""
     registry, _, _ = pinned_feed_national_state_surface
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
@@ -1687,7 +1722,7 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
         elif level == "country":
             national.setdefault(_soi_quantity(spec), []).append(spec.value)
     compared = {key: sums for key, sums in district_file.items() if key in national}
-    assert (len(district_file), len(compared)) == (49, 39)
+    assert (len(district_file), len(compared)) == (49, 41)
     assert {level for sums in district_file.values() for level in sums} == {
         "congressional_district"
     }
@@ -6818,6 +6853,7 @@ def test_cross_period_soi_taxable_interest_agi_slice_without_total_is_dropped() 
     assert source_record_id not in {spec.name for spec in registry.specs}
 
 
+@pytest.mark.usefixtures("filing_season_as_a_full_year")
 def test_cross_period_soi_eitc_decomposition_uses_latest_source_backed_total() -> None:
     source_record_id = (
         "irs_soi.ty2023.table_2_5.eitc_by_agi_children.one_qualifying_child."
@@ -6862,6 +6898,56 @@ def test_cross_period_soi_eitc_decomposition_uses_latest_source_backed_total() -
     assert spec.metadata["uprating_factor"] == "1.04182358533273"
 
 
+def test_a_partial_year_total_is_no_newer_eitc_total() -> None:
+    """With the packaged register the filing-season rows bind no target, so
+    the Table 2.5 total of the cells' own year is the active total (fix 3 of
+    microcosm#1760): the cell keeps its share of it."""
+
+    source_record_id = (
+        "irs_soi.ty2023.table_2_5.eitc_by_agi_children.one_qualifying_child."
+        "25k_to_30k.eitc_total"
+    )
+    registry = compile_us_fiscal_target_registry(
+        [
+            *packaged_reference_facts(),
+            _soi_eitc_total_fact(
+                2023,
+                measure_id="total_earned_income_credit_amount",
+                value=66_270_000_000,
+            ),
+            *_soi_eitc_child_total_facts(
+                2023,
+                measure_id="eitc_total",
+                values={"all_qualifying_children": 66_270_000_000},
+            ),
+            _soi_eitc_filing_season_total_fact(
+                measure_id="total_earned_income_credit_amount",
+                value=69_041_649_000,
+            ),
+            _soi_eitc_child_fact(
+                2023,
+                source_record_id=source_record_id,
+                measure_id="eitc_total",
+                value=66_270_000,
+            ),
+        ],
+        target_period=2024,
+        allow_unaged_dollar_targets=True,
+    )
+
+    by_name = {spec.name: spec for spec in registry.specs}
+    assert not [name for name in by_name if "filing_season" in name]
+    spec = by_name[source_record_id]
+    assert spec.value == 66_270_000
+    assert spec.metadata["uprating_index_source_period"] == "2023"
+    assert spec.metadata["uprating_index_source_record_id"] == (
+        "irs_soi.ty2023.table_2_5.eitc_all_returns.total."
+        "total_earned_income_credit_amount"
+    )
+    assert spec.metadata["uprating_factor"] == "1"
+
+
+@pytest.mark.usefixtures("filing_season_as_a_full_year")
 def test_cross_period_soi_eitc_decomposition_prefers_agi_specific_factor() -> None:
     amount_source_record_id = (
         "irs_soi.ty2023.table_2_5.eitc_by_agi_children.one_qualifying_child."
@@ -6934,6 +7020,7 @@ def test_cross_period_soi_eitc_decomposition_prefers_agi_specific_factor() -> No
     assert spec.metadata["uprating_factor"] == "2"
 
 
+@pytest.mark.usefixtures("filing_season_as_a_full_year")
 def test_cross_period_soi_eitc_open_ended_decomposition_combines_agi_bins() -> None:
     amount_source_record_id = (
         "irs_soi.ty2023.table_2_5.eitc_by_agi_children.one_qualifying_child."
@@ -7036,6 +7123,7 @@ def test_cross_period_soi_eitc_open_ended_decomposition_combines_agi_bins() -> N
     assert spec.metadata["uprating_factor"] == "2"
 
 
+@pytest.mark.usefixtures("filing_season_as_a_full_year")
 def test_cross_period_soi_eitc_uprating_ignores_state_agi_control() -> None:
     amount_source_record_id = (
         "irs_soi.ty2023.table_2_5.eitc_by_agi_children.one_qualifying_child."
@@ -7079,6 +7167,7 @@ def test_cross_period_soi_eitc_uprating_ignores_state_agi_control() -> None:
     assert spec.metadata["uprating_factor"] == "2"
 
 
+@pytest.mark.usefixtures("filing_season_as_a_full_year")
 def test_cross_period_soi_eitc_uprating_requires_complete_agi_interval() -> None:
     amount_source_record_id = (
         "irs_soi.ty2023.table_2_5.eitc_by_agi_children.one_qualifying_child."
@@ -7123,6 +7212,7 @@ def test_cross_period_soi_eitc_uprating_requires_complete_agi_interval() -> None
     assert spec.metadata["uprating_factor"] == "2"
 
 
+@pytest.mark.usefixtures("filing_season_as_a_full_year")
 def test_cross_period_soi_eitc_returns_uprate_to_filing_season_total() -> None:
     source_record_id = (
         "irs_soi.ty2023.table_2_5.eitc_by_agi_children.one_qualifying_child."

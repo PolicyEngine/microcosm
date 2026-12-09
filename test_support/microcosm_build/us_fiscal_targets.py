@@ -681,6 +681,30 @@ def _soi_eitc_filing_season_total_fact(
     )
 
 
+def _soi_eitc_table_2_5_total_fact(
+    source_period: int,
+    *,
+    measure_id: str,
+    value: float,
+) -> dict[str, object]:
+    """The Table 2.5 total of all returns, as the pinned feed gives it: the
+    total of the table whose cells are the decomposition."""
+
+    return _dynamic_ledger_fact(
+        source_record_id=(
+            f"irs_soi.ty{source_period}.table_2_5.eitc_all_returns.total.{measure_id}"
+        ),
+        source_name="irs_soi",
+        measure_id=measure_id,
+        value=value,
+        period_value=source_period,
+        dimensions={"income_range": "all", "qualifying_children": "all"},
+        layout_record_set_id=f"irs_soi.ty{source_period}.table_2_5.eitc_all_returns",
+        groupby_dimension="us:statutes/26/62#adjusted_gross_income",
+        groupby_value_id="total",
+    )
+
+
 def _soi_eitc_filing_season_agi_fact(
     *,
     measure_id: str,

@@ -110,6 +110,7 @@ __all__ = [
     "US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES",
     "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS",
     "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES",
+    "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS",
     "US_FISCAL_LEDGER_PARITY_REGISTRY",
     "US_FISCAL_LEDGER_PARITY_REPORT",
     "US_JCT_TAX_EXPENDITURE_REFORMS",
@@ -288,6 +289,11 @@ US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS: dict[tuple[str, str], str] = (
 #: Declared in ``us/fiscal_target_registers.json`` (``deferred_district_measures``): the measures of an IRS SOI congressional-district file whose district facts compile to no target yet, each with its reason (microcosm#1760, microcosm#1731).
 US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES: dict[str, str] = us_fiscal_target_register(
     "deferred_district_measures"
+)
+
+#: Declared in ``us/fiscal_target_registers.json`` (``partial_year_record_sets``): the prefixes of the IRS SOI record set families whose facts count a part of a year, each with its reason (microcosm#1760).
+US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS: dict[str, str] = us_fiscal_target_register(
+    "partial_year_record_sets"
 )
 
 
@@ -723,6 +729,7 @@ def us_fiscal_target_exclusion_receipt(
     all_vintage: set[str] = set()
     m_chip: set[str] = set()
     deferred: set[str] = set()
+    partial_year: set[str] = set()
     for fact in materialized_facts:
         source_record_id = _source_record_id(fact)
         if not source_record_id:
@@ -737,6 +744,8 @@ def us_fiscal_target_exclusion_receipt(
             and _is_soi_congressional_district_record_set(fact)
         ):
             deferred.add(source_record_id)
+        elif _is_partial_year_soi_record_set(fact):
+            partial_year.add(source_record_id)
         elif _source_name(fact) == "cms_medicaid":
             reference = _reference_from_ledger_fact(fact, target_period=target_period)
             if reference is not None and _is_m_chip_state_chip_enrollment(
@@ -787,6 +796,15 @@ def us_fiscal_target_exclusion_receipt(
                     sorted(US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES.items())
                 ),
                 "source_record_ids": sorted(deferred),
+            },
+            "partial_year_record_set": {
+                "action": "dropped",
+                "scope": "SOI facts of a listed record set family prefix, every "
+                "week and vintage",
+                "entries": dict(
+                    sorted(US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS.items())
+                ),
+                "source_record_ids": sorted(partial_year),
             },
             "m_chip_state_chip_enrollment": {
                 "action": "dropped",
@@ -3256,6 +3274,9 @@ class _EitcActiveTotal:
     source_period: str
     source_record_id: str
     period_key: tuple[int, int, str]
+    #: The total of the table whose cells the decomposition is
+    #: (:func:`_is_eitc_decomposition_table_total`).
+    own_table: bool = False
 
 
 @dataclass(frozen=True)
@@ -3282,15 +3303,39 @@ def _eitc_active_totals(registry: TargetRegistry) -> dict[str, _EitcActiveTotal]
             source_period=source_period,
             source_record_id=spec.metadata.get("ledger_source_record_id", spec.name),
             period_key=_period_key_from_value(source_period),
+            own_table=_is_eitc_decomposition_table_total(spec),
         )
         current = totals.get(kind)
-        if current is None or _prefer_candidate(
-            candidate.period_key,
-            current.period_key,
-            target_period_key=_period_key_from_value(spec.period),
+        if (
+            current is None
+            or _prefer_candidate(
+                candidate.period_key,
+                current.period_key,
+                target_period_key=_period_key_from_value(spec.period),
+            )
+            or (
+                candidate.period_key == current.period_key
+                and candidate.own_table > current.own_table
+            )
         ):
             totals[kind] = candidate
     return totals
+
+
+def _is_eitc_decomposition_table_total(spec: TargetSpec) -> bool:
+    """Whether an EITC total is of the table whose cells are the decomposition.
+
+    Between EITC totals of one period, this one is the active total: the
+    cells by AGI and qualifying children add up to it, and it holds the
+    national level of the credit (fix 3 of the quantities bound twice,
+    microcosm#1760). Without it, which of two totals of one period the cells
+    took would follow the order of the registry.
+    """
+
+    return (
+        _soi_record_set_family(spec.metadata.get("ledger_layout_record_set_id", ""))
+        == _EITC_DECOMPOSITION_RECORD_SET_FAMILY
+    )
 
 
 def _eitc_active_agi_totals(
@@ -3353,7 +3398,11 @@ def _eitc_source_decomposition_totals(
 def _eitc_source_total_fallbacks(
     registry: TargetRegistry,
 ) -> dict[tuple[str, str], TargetSpec]:
-    """The published all-return EITC total of each kind and source period."""
+    """The published all-return EITC total of each kind and source period.
+
+    Between two totals of one kind and period, the decomposition's own
+    table's (:func:`_is_eitc_decomposition_table_total`), then the last.
+    """
 
     totals: dict[tuple[str, str], TargetSpec] = {}
     for spec in registry.specs:
@@ -3362,8 +3411,13 @@ def _eitc_source_total_fallbacks(
             continue
         if spec.metadata.get("target_role") not in _eitc_total_roles(kind):
             continue
-        source_period = spec.metadata.get("source_period", "")
-        totals[(kind, source_period)] = spec
+        key = (kind, spec.metadata.get("source_period", ""))
+        current = totals.get(key)
+        if current is None or (
+            _is_eitc_decomposition_table_total(spec)
+            >= _is_eitc_decomposition_table_total(current)
+        ):
+            totals[key] = spec
     return totals
 
 
@@ -4188,6 +4242,23 @@ def _is_soi_congressional_district_record_set(fact: object) -> bool:
     )
 
 
+def _is_partial_year_soi_record_set(fact: object) -> bool:
+    """Whether a fact comes from an SOI record set that counts a part of a year.
+
+    Matched by the prefix of its family
+    (:data:`US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS`), at any week and data
+    vintage.
+    """
+
+    if _source_name(fact) != "irs_soi":
+        return False
+    family = _soi_record_set_family(_str_at(fact, "layout", "record_set_id"))
+    return any(
+        family.startswith(prefix)
+        for prefix in US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS
+    )
+
+
 def _is_period_token(value: str) -> bool:
     normalized = value.lower().replace("-", "_")
     if normalized.startswith("month"):
@@ -4294,6 +4365,10 @@ def _soi_reference_from_fact(
         congressional_district_geoid = _congressional_district_geoid(fact)
         if congressional_district_geoid is None:
             return None
+    # A running count through one week of a filing season is a part of a
+    # year, and binds no target (microcosm#1760).
+    if _is_partial_year_soi_record_set(fact):
+        return None
     measure_id = _measure_id(fact)
     # The filer count (individuals on returns) compiles at every level like
     # every other SOI measure, so its district rows nest in its Historic
@@ -4467,6 +4542,11 @@ def _soi_layout_filter_metadata(fact: object) -> dict[str, str]:
     ):
         return {"ledger_filter_eitc_child_count": groupby_value}
     return {}
+
+
+#: The record set family of the EITC decomposition by AGI and qualifying
+#: children (``irs_soi.ty2023.table_2_5.eitc_by_agi_children``).
+_EITC_DECOMPOSITION_RECORD_SET_FAMILY = "table_2_5"
 
 
 def _is_soi_eitc_decomposition_fact(fact: object, measure_id: str) -> bool:

@@ -323,22 +323,35 @@ def _validate_pair_bridges(pass_id: str, pair: Mapping[str, Any]) -> None:
     the state rows only as shares of a control of another concept. Where no
     control is bound, rows of the state rows' concept would bind at their own
     level, which is the concept that the model does not measure, so such a
-    pair must declare ``without_control: drop``.
+    pair must declare ``without_control: drop``. A pair whose two tables name
+    one concept with two ids declares ``concept_bridge: false``: its control
+    has the other id, and the pair is a plain pair.
     """
 
     where = f"US cross-grain pair {pair.get('lower_measure')!r} of {pass_id!r}"
     for field in ("control_concept", "control_universe"):
         if field in pair and not str(pair[field]).strip():
             raise ValueError(f"{where} gives an empty {field!r}.")
+    ids_differ = str(pair.get("control_concept", pair["source_concept"])) != str(
+        pair["source_concept"]
+    )
+    if "concept_bridge" in pair:
+        if not isinstance(pair["concept_bridge"], bool):
+            raise ValueError(
+                f"{where} gives a concept_bridge that is not true or false."
+            )
+        if not ids_differ:
+            raise ValueError(
+                f"{where} names concept_bridge, and its control has the concept id "
+                "of the state rows: there is no second id to read."
+            )
     without = pair.get("without_control", WITHOUT_CONTROL_KEEP)
     if without not in _WITHOUT_CONTROL:
         raise ValueError(
             f"{where} names without_control {without!r}; expected one of "
             f"{_WITHOUT_CONTROL}."
         )
-    concept_bridged = str(pair.get("control_concept", pair["source_concept"])) != str(
-        pair["source_concept"]
-    )
+    concept_bridged = ids_differ and pair.get("concept_bridge", True)
     if concept_bridged and without != WITHOUT_CONTROL_DROP:
         raise ValueError(
             f"{where} bridges concept {pair['source_concept']!r} to "
@@ -621,7 +634,8 @@ class NationalSoiPair:
     national row, in the record set family ``control_record_set_family``.
     ``source_concept`` is the publisher's concept id of the state rows and of
     their own file's total. ``control_concept`` is that of the control: the
-    same, unless the pair declares a concept bridge. ``control_universe`` is
+    same, unless the pair declares a concept bridge or names the same concept
+    with another id (``concept_bridge`` false). ``control_universe`` is
     the control's return universe where the pair declares a universe bridge,
     and empty otherwise. ``without_control`` says what the rows do where no
     control is bound (``keep`` or ``drop``). ``retire_also`` names record set
@@ -637,6 +651,10 @@ class NationalSoiPair:
     control_concept: str = ""
     control_universe: str = ""
     without_control: str = WITHOUT_CONTROL_KEEP
+    #: Whether a ``control_concept`` other than ``source_concept`` is another
+    #: concept. ``False`` declares one concept that the two tables name with
+    #: two ids.
+    concept_bridge: bool = True
 
     def __post_init__(self) -> None:
         if not self.control_concept:
@@ -646,7 +664,7 @@ class NationalSoiPair:
     def concept_bridged(self) -> bool:
         """The control measures another concept than the state rows."""
 
-        return self.control_concept != self.source_concept
+        return self.concept_bridge and self.control_concept != self.source_concept
 
     @property
     def drops_without_control(self) -> bool:
@@ -685,6 +703,7 @@ def us_national_soi_nesting() -> NationalSoiNesting:
                         without_control=str(
                             pair.get("without_control", WITHOUT_CONTROL_KEEP)
                         ),
+                        concept_bridge=bool(pair.get("concept_bridge", True)),
                     )
                     for pair in entry["pairs"]
                 ),

@@ -88,9 +88,14 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: ``a23a596c09e5`` before): 53 CMS ACA rows come in (2 US, 51 state), and
 #: the 104 stale SOI premium tax credit rows that the newer CMS ACA rows
 #: replace go out (2 US, 102 state).
+#: Measured again when the earned income credit took the level of Table 2.5
+#: (fix 3 of microcosm#1760; ``cb3e4f39156e`` and ``05a49010dfa4`` before):
+#: the 34 filing-season rows and the 2 Historic Table 2 US rows of the credit
+#: leave both surfaces, and the credit's state rows and district counts take
+#: the factors of their Table 2.5 pairs.
 PINNED_NATIONAL = {
-    "full": (27_385, "cb3e4f39156e"),
-    "national_state": (6_398, "05a49010dfa4"),
+    "full": (27_349, "b6966485f127"),
+    "national_state": (6_362, "a8805987b7ec"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -112,12 +117,16 @@ PINNED_NATIONAL = {
 #: rows after the selection. The compile makes them now, from the county
 #: facts that a county run passes (microcosm#1760): the mode binds the
 #: ``state`` rows, then 6,286 SOI county rows and 3,195 ACS households rows.
+#: Measured again for fix 3 of microcosm#1760 (``c8306bbabe8d``,
+#: ``0812d5616e6b`` and ``2bae0c9f6c4b`` before): the state rows of the earned
+#: income credit and the district counts take the factors of their Table 2.5
+#: pairs. No count moves, and ``totals`` keeps its version.
 PINNED_LOCAL = {
-    "state": (4_737, "c8306bbabe8d"),
+    "state": (4_737, "80e1c035bea8"),
     "totals": (255, "f22a85a75c13"),
-    "full": (25_724, "0812d5616e6b"),
-    "state_cd": (25_724, "0812d5616e6b"),
-    "state_county": (14_218, "2bae0c9f6c4b"),
+    "full": (25_724, "fcb7c83626a1"),
+    "state_cd": (25_724, "fcb7c83626a1"),
+    "state_county": (14_218, "ada448ae1163"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
@@ -131,8 +140,10 @@ _COUNTRY_ROWS_LEFT_OUT = {
     # 387 before the rule of one target for each cell (two equal national
     # rows of Table 1.2 stop binding), 385 before the re-pin to Chronicle
     # e24e290e (four Historic Table 2 US rows stop binding beside Table 2.1),
-    # and 381 before the filer count's US row (7 December 2026).
-    ("irs_soi", "country"): 382,
+    # 381 before the filer count's US row (7 December 2026), and 382 before
+    # fix 3 of microcosm#1760 (the 34 filing-season rows and the 2 Historic
+    # Table 2 US rows of the earned income credit leave).
+    ("irs_soi", "country"): 346,
     ("usda_snap", "country"): 2,
 }
 _STATE_ROWS_LEFT_OUT = {
@@ -162,7 +173,7 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_liheap", "country"): 1,
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
-    ("irs_soi", "country"): 380,
+    ("irs_soi", "country"): 344,
     ("irs_soi", "state"): 4_482,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,
@@ -180,11 +191,13 @@ PINNED_NATIONAL_STATE_CENSUS = {
 #: call (``cb4444c1688e`` before), and again when the compile made the
 #: population rows from the ladder (``567361a8f309`` before): each state's
 #: total is the sum of its Census PEP age rows and each district row its
-#: ladder share (decision 4 of microcosm#1760). No count moves.
+#: ladder share (decision 4 of microcosm#1760), and for fix 3 of
+#: microcosm#1760 (``476d012a5fef`` before): the state rows of the earned
+#: income credit take the factors of their Table 2.5 pairs. No count moves.
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_224, "476d012a5fef")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_224, "83b363058bcf")
 
 
 def _load_tool(name: str):

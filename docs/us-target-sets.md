@@ -130,13 +130,13 @@ same feed with the SOI rows of tax year 2022 (the re-pin of 7 December
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 27,385 | `cb3e4f39156e` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,398 | `05a49010dfa4` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `c8306bbabe8d` (without population), `476d012a5fef` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `national` | `full` | 27,349 | `b6966485f127` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,362 | `a8805987b7ec` | 6,347 | 6,197 | 6,102 |
+| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `80e1c035bea8` (without population), `83b363058bcf` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `totals` | 255 compiled | `f22a85a75c13` | 255 | 255 | 255 |
-| `local` | `full` | 25,724 compiled | `0812d5616e6b` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 25,724 compiled | `0812d5616e6b` | 25,941 | 25,463 | 26,425 |
-| `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `2bae0c9f6c4b` | 4,635 | 4,584 | 4,380 |
+| `local` | `full` | 25,724 compiled | `fcb7c83626a1` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 25,724 compiled | `fcb7c83626a1` | 25,941 | 25,463 | 26,425 |
+| `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `ada448ae1163` | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -242,6 +242,21 @@ population. No count moves. The version of local `state` with its
 population rows goes from `567361a8f309` to `476d012a5fef`. No version
 without population rows moves.
 
+Then the earned income credit took the level of Table 2.5 (fix 3 of
+microcosm#1760; [US target nesting](us-target-nesting.md), "The earned
+income credit under Table 2.5 (fix 3)"). The 34 filing-season rows count a
+part of a year and bind no target, and the 2 Historic Table 2 US rows of the
+credit stop binding beside their Table 2.5 control. National `full` goes
+from 27,385 (`cb3e4f39156e`) to 27,349 (`b6966485f127`) and
+`national_state` from 6,398 (`05a49010dfa4`) to 6,362 (`a8805987b7ec`). The
+102 state rows of the credit take the factors of their Table 2.5 pairs, and
+the 429 district counts of the credit take them through their state rows,
+so the versions of local `state` (`c8306bbabe8d` to `80e1c035bea8`; with
+its population rows `476d012a5fef` to `83b363058bcf`), `full` and
+`state_cd` (`0812d5616e6b` to `fcb7c83626a1`) and `state_county`
+(`2bae0c9f6c4b` to `ada448ae1163`) move. No local count moves, and `totals`
+keeps its version.
+
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's Census PEP age rows, and 436 district rows, the shares of those
 totals of the ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
@@ -271,7 +286,7 @@ builds use `state`. Their state rows, by family:
 The two modes have the same IRS SOI state rows, with the same values, but
 for the 102 state rows of the premium tax credit, which the national compile
 drops for the newer CMS Marketplace rows (microcosm#1905). `national_state`
-also has 436 country rows (380 of them IRS SOI). `local` `state` has none,
+also has 400 country rows (344 of them IRS SOI). `local` `state` has none,
 and it has 436 district population rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
 

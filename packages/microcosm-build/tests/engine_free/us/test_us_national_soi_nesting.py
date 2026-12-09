@@ -1600,11 +1600,16 @@ PINNED_PAIRS = {
     "net_capital_gains_returns": (0.420327, 0.9919),
     "taxable_interest_amount": (1.005301, 0.9884),
     "taxable_interest_returns": (0.984559, 0.9927),
+    # The earned income credit under Table 2.5 (fix 3 of microcosm#1760): one
+    # concept that Chronicle names with two ids.
+    "eitc_amount": (1.019440, 0.9996),
+    "eitc_claims": (1.021604, 0.9995),
 }
 #: The district rows of each paired measure that the district file binds:
 #: eleven of the fourteen of microcosm#1243 (wages and taxable income are
 #: deferred there), the two charitable measures (SALT and real estate taxes
-#: are deferred), capital gains and taxable interest. Each has 429 rows: 436
+#: are deferred), capital gains, taxable interest and the count of returns
+#: with the earned income credit (the file gives no amount). Each has 429 rows: 436
 #: districts less the seven of the states that are at-large on the source
 #: plan, the 118th Congress's since the move to tax year 2023. The capital
 #: gains amount has 421: its rows in Arkansas and Iowa (four districts each)
@@ -1627,12 +1632,13 @@ PINNED_DISTRICT_ROWS = dict.fromkeys(
         "net_capital_gains_returns",
         "taxable_interest_amount",
         "taxable_interest_returns",
+        "eitc_claims",
     ),
     429,
 ) | {"net_capital_gains_amount": 421}
 
 
-def test_the_pinned_feed_nests_the_twenty_four_pairs() -> None:
+def test_the_pinned_feed_nests_the_twenty_six_pairs() -> None:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
         pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned e24e290 feed")

@@ -406,7 +406,8 @@ Since the move of the SOI rows to tax year 2023 (8 December 2026,
 [the re-pin page](us-chronicle-feed-repin.md)) the compile held 27,436
 targets and `national_state` 6,449; since the merge of microcosm#1905, which
 replaces the 104 SOI premium tax credit rows with 53 CMS Marketplace rows,
-27,385 and 6,398. The district file of tax year 2023 is
+27,385 and 6,398; and since fix 3 (below), 27,349 and 6,362. The district
+file of tax year 2023 is
 on the 118th Congress's plan and has 49 measures (no EITC amount). National
 `full` binds 20,987 district rows, so 377 of the file's 21,364 rows leave
 it: 343 in the seven states that are at large on that plan (one seat for
@@ -620,8 +621,8 @@ rows take a factor (20 quantities, 51 states); the 20 Historic Table 2 US
 rows of the pairs and the second copy of the US return count stop binding;
 408 state AGI band rows follow; and 5,577 district-file rows of 13 measures
 nest in the state rows after them (429 of each measure). The compile holds
-27,385 targets and `national_state` 6,398 (27,436 and 6,449 before the merge
-of microcosm#1905). On the feed of tax year 2022,
+27,349 targets and `national_state` 6,362 (27,436 and 6,449 before the merge
+of microcosm#1905, and 27,385 and 6,398 before fix 3). On the feed of tax year 2022,
 5,541 district-file rows nested (427 of each measure, and 417 of the
 charitable amount, whose Washington districts were out of the band), and the
 compile held 27,653 targets and `national_state` 6,347. Before the one call,
@@ -731,7 +732,7 @@ the facts.
 
 **On the pinned feed** (Chronicle `e24e290e`, tax year 2023) the same
 27,436 targets bound, and `national_state` held the same 6,449 (27,385 and
-6,398 since the merge of microcosm#1905).
+6,398 since the merge of microcosm#1905, and 27,349 and 6,362 since fix 3).
 
 | Pair | Control | Factor | States over the control, after |
 |---|---|---:|---:|
@@ -786,6 +787,68 @@ distributions only, so the factor of the returns is far from one.
 - a factor that is zero or negative, a row that another rule rebased, and
   rows that bind another quantity or carry another concept than the
   declared one, as for every pair.
+
+## The earned income credit under Table 2.5 (fix 3)
+
+Fix 3 of the quantities bound twice (ruled by María on 4 December 2026):
+Table 2.5 of tax year 2023 holds the national level of the earned income
+credit. Before, three national rows bound the credit, and three bound the
+count of returns with it: the filing-season count of tax year 2024 (week
+47), the Historic Table 2 US row and the Table 2.5 total, both of tax year
+2023. They differ by up to 4.4%.
+
+- **The filing-season rows bind no target.** Filing Season Statistics
+  Table 1 counts the returns that the IRS processed through one week of a
+  filing season, which is a part of a year. The register
+  `partial_year_record_sets` (`us/fiscal_target_registers.json`) drops each
+  SOI family whose name starts with a listed prefix (`filing_season_week`),
+  at every week and vintage. The exclusion receipt lists the facts
+  (`partial_year_record_set`).
+- **The Table 2.5 total is the active total of the decomposition.** The
+  cells of Table 2.5 by AGI and number of qualifying children rebase to the
+  active total of their kind. Between two totals of one period, the active
+  total is the total of the table whose cells they are
+  (`_is_eitc_decomposition_table_total`). Before, the order of the registry
+  chose. The cells add up to their total, so the factor is 1 (1 + 1.5e-8 for
+  the amount, from rounding).
+- **The state rows are a pair under Table 2.5.** `eitc_amount` and
+  `eitc_claims` are pairs of the national pass (26 pairs now). Historic
+  Table 2 (A59660 and N59660) and Table 2.5 give one concept, the total
+  credit, and Chronicle names it with two ids. The pair declares the
+  control's id (`control_concept`) and `concept_bridge: false`: the control
+  names the same concept, so the pair is a plain pair. A plain pair keeps
+  its rows where no control binds. A concept bridge, such as the one of
+  capital gains, says that the model measures only the control's concept,
+  so its rows leave without a control.
+- **The state rows by number of qualifying children stay as they are.**
+  Historic Table 2 gives them for each state. The feed has no US total of
+  them for zero, one or two children, and the Historic Table 2 US
+  spreadsheet gives the one for three or more. They are other measures, so
+  no pair takes them. Their US totals wait for a ruling (see "Not done
+  yet").
+
+**On the pinned feed** (Chronicle `e24e290e`, tax year 2023):
+
+| Pair | Control | Factor | States over the control, after |
+|---|---|---:|---:|
+| `eitc_amount` | Table 2.5 | 1.0194 | 0.9996 |
+| `eitc_claims` | Table 2.5 | 1.0216 | 0.9995 |
+
+The rest of each control is the part of the Historic Table 2 US row that is
+in no state (other areas).
+
+- **Targets.** The national compile goes from 27,384 targets to 27,348
+  (national `full` from 27,385 to 27,349, and `national_state` from 6,398 to
+  6,362): the 34 filing-season rows and the 2 Historic Table 2 US rows leave.
+- **Values.** 749 values move:
+  - the 102 state rows take the pair factor, and the 429 district counts of
+    returns under them take it through their state row;
+  - 218 cells of Table 2.5 by AGI and number of children move by 0.63 to
+    1.28. Before, each cell took the factor of its filing-season AGI bucket
+    of tax year 2024 (0.81 to 1.74), which gave the decomposition the shape
+    of tax year 2024. Now the cells keep the shape of Table 2.5 and age with
+    their total (1.0872 for an amount; a count does not age). The other 14
+    cells are zero.
 
 ## Not a gap: partnership and S corporation income
 
@@ -1093,7 +1156,7 @@ name the pinned files, and they skip in CI:
   (`test_us_target_nesting_county.py`);
 - the coverage of the pinned feed's compiled registry
   (`test_us_cross_grain_coverage.py`);
-- the twenty-four pairs of the national-to-state pass on the pinned feed, with
+- the twenty-six pairs of the national-to-state pass on the pinned feed, with
   their factors (`test_us_national_soi_nesting.py`);
 - the counts and the versions of the compiled registry and of each target set
   (`test_us_fiscal_targets.py`, `test_us_fiscal_target_registers.py`,
@@ -1229,4 +1292,9 @@ three modules too, and the same test lists them. No UK value moves.
 - a source row that a district file gives twice: the crosswalk adds it into
   its district before any check sees it, for every district measure;
 - the district mortgage interest rows: which variable column A19300 binds;
-- the ACS district rows (decision 7), in their own PR (microcosm#1731).
+- the ACS district rows (decision 7), in their own PR (microcosm#1731);
+- the US totals of the Historic Table 2 state rows of the earned income
+  credit by number of qualifying children (fix 3). The feed has the one for
+  three or more children (the Historic Table 2 US spreadsheet) and none for
+  zero, one or two. The choices: a Chronicle read of the US spreadsheet's
+  cells, the sum of the states, or the rows as they are with a known gap.

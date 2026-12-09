@@ -348,8 +348,9 @@ def test_every_soi_quantity_at_two_levels_is_a_pair_of_the_national_pass() -> No
     the real estate taxes deduction were known gaps: two national rows of two
     tax years, or state rows with no US total of their own file. They are
     pairs of the national-to-state pass now, and the hold-out of the national
-    solve went with the last of them. The one gap left is the state age rows
-    under the national age rows of the same band.
+    solve went with the last of them. The earned income credit of the states
+    binds under Table 2.5 (fix 3 of the quantities bound twice). The one gap
+    left is the state age rows under the national age rows of the same band.
     """
 
     declared = declarations.load_us_cross_grain_declarations()
@@ -366,6 +367,8 @@ def test_every_soi_quantity_at_two_levels_is_a_pair_of_the_national_pass() -> No
         "limited_state_local_taxes_returns",
         "real_estate_taxes_amount",
         "real_estate_taxes_claims",
+        "eitc_amount",
+        "eitc_claims",
     } <= paired
 
 
@@ -393,22 +396,25 @@ def _pair(payload: dict, measure: str) -> dict:
 
 def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> None:
     """The fourteen quantities of microcosm#1243, the three Schedule A items
-    under Table 2.1, and rows 1 and 2 of microcosm#1760 (capital gains under
-    Table 1.4, taxable interest under Table 4.3): each names the Historic
-    Table 2 measure of its state rows, the table and the measure of its newer
-    national control, and the publisher's concept of its state rows. A pair
-    whose control is of another concept or universe declares that bridge."""
+    under Table 2.1, rows 1 and 2 of microcosm#1760 (capital gains under
+    Table 1.4, taxable interest under Table 4.3) and the earned income credit
+    under Table 2.5 (fix 3): each names the Historic Table 2 measure of its
+    state rows, the table and the measure of its newer national control, and
+    the publisher's concept of its state rows. A pair whose control is of
+    another concept or universe declares that bridge, and a pair whose control
+    names the same concept with another id says so."""
 
     nesting = declarations.us_national_soi_nesting()
     assert nesting.pass_id == declarations.NATIONAL_SOI
     assert nesting.lower_record_set_family == "historic_table_2"
     lowers = [pair.lower_measure for pair in nesting.pairs]
-    assert len(lowers) == len(set(lowers)) == 24
+    assert len(lowers) == len(set(lowers)) == 26
     assert {pair.control_record_set_family for pair in nesting.pairs} == {
         "table_1_1",
         "table_1_2",
         "table_1_4",
         "table_2_1",
+        "table_2_5",
         "table_4_3",
     }
     assert all(pair.source_concept.startswith("irs_soi.") for pair in nesting.pairs)
@@ -417,7 +423,11 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
         pair.lower_measure: pair.control_measure
         for pair in nesting.pairs
         if pair.lower_measure != pair.control_measure
-    } == {"itemized_deductions_amount": "total_itemized_deductions_amount"}
+    } == {
+        "itemized_deductions_amount": "total_itemized_deductions_amount",
+        "eitc_amount": "total_earned_income_credit_amount",
+        "eitc_claims": "total_earned_income_credit_returns",
+    }
     # The return count has a second copy of its own-file total.
     assert {
         pair.lower_measure: pair.retire_also
@@ -441,6 +451,22 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
             declarations.WITHOUT_CONTROL_DROP,
         ),
     }
+    # Table 2.5 names the earned income credit of Historic Table 2 with
+    # another id: a plain pair, whose rows by number of children stay.
+    assert {
+        pair.lower_measure: (pair.control_concept, pair.without_control)
+        for pair in nesting.pairs
+        if pair.control_concept != pair.source_concept and not pair.concept_bridged
+    } == {
+        "eitc_amount": (
+            "irs_soi.total_earned_income_credit",
+            declarations.WITHOUT_CONTROL_KEEP,
+        ),
+        "eitc_claims": (
+            "irs_soi.returns_with_total_earned_income_credit",
+            declarations.WITHOUT_CONTROL_KEEP,
+        ),
+    }
     assert {
         pair.lower_measure: pair.control_universe
         for pair in nesting.pairs
@@ -455,6 +481,12 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
         held = typed[pair["lower_measure"]]
         if held.concept_bridged or held.control_universe:
             assert "bridge" in pair["reason"]
+        elif held.control_concept != held.source_concept:
+            # One concept that Chronicle names with two ids: the reason names
+            # both and the year of its comparison (fix 3).
+            assert pair["source_concept"] in pair["reason"]
+            assert pair["control_concept"] in pair["reason"]
+            assert "tax year 2023" in pair["reason"]
         else:
             assert pair["source_concept"] in pair["reason"]
             assert "tax year 2022" in pair["reason"]
@@ -582,6 +614,20 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
         (
             lambda d: _pair(d, "taxable_interest_amount").update(control_universe=" "),
             "an empty 'control_universe'",
+        ),
+        # One concept with two ids is a plain pair only where the ids differ;
+        # a concept bridge again needs its rows to leave with no control.
+        (
+            lambda d: _pair(d, "eitc_amount").update(concept_bridge="no"),
+            "not true or false",
+        ),
+        (
+            lambda d: _pair(d, "charitable_amount").update(concept_bridge=False),
+            "no second id to read",
+        ),
+        (
+            lambda d: _pair(d, "eitc_amount").update(concept_bridge=True),
+            "must declare without_control 'drop'",
         ),
         (
             lambda d: _pair(d, "taxable_interest_amount").update(issue_row=True),

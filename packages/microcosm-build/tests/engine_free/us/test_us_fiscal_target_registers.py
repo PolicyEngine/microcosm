@@ -74,6 +74,10 @@ PINNED_REGISTERS = {
     ("fiscal_targets", "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES"): (
         "f2e1133cbe06fc576fb22068403331d6be310732c7a3f5cbd545f06831cbe9be"
     ),
+    # No literal before it: the register of fix 3 (microcosm#1760).
+    ("fiscal_targets", "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS"): (
+        "7332f11c4ef3d6acc4884e6d4ed78929244cbf53beabd07a6d6e21b00e8d6685"
+    ),
     ("fiscal_targets", "_M_CHIP_STATE_FIPS"): (
         "c952168ebc0e0c1d346306e248ff51a570e163a8bc5b26cdbecdaf8ec99346e8"
     ),
@@ -117,26 +121,31 @@ PINNED_REGISTERS = {
 #: Measured again after the merge of microcosm#1905: 53 CMS ACA rows come in,
 #: and the 104 stale SOI premium tax credit rows that the newer CMS ACA rows
 #: replace go out (51 targets fewer under each flag set).
+#: Measured again when the earned income credit took the level of Table 2.5
+#: (fix 3 of microcosm#1760; 27,384 and 27,514 before): the 34 filing-season
+#: rows and the 2 Historic Table 2 US rows of the credit leave, the 102 state
+#: rows and 429 district counts of the credit take its Table 2.5 pairs'
+#: factors, and the Table 2.5 cells take the Table 2.5 total.
 PINNED_COMPILES = {
     "unaged": (
-        27_384,
-        "815743fca568",
-        "f5d2995f31b7cc6c03f18570340e40516ecd3db091d559f3892c8e3118254d96",
+        27_348,
+        "498f3eaafa0a",
+        "e93a11ccfcd45b11f2a667487a898c753be8017141874a66255e23614f2f429b",
     ),
     "aged": (
-        27_384,
-        "cfb00b9e5677",
-        "ba72c5eeee86bd0d2f4d8771c0353b7bc04a5b5cbb5199853fba39f03d863485",
+        27_348,
+        "c1f297297d0e",
+        "f31f38d7c2b94444b572c5660f709b091859735e5dfed2e36c2dce2eb072ca2b",
     ),
     "unaged_student_loans": (
-        27_514,
-        "625544ea154e",
-        "6fd967daf75cd1b2f825ce0ce62842f9c7bbc02248095bba96a5501219c57578",
+        27_478,
+        "68057aeabad7",
+        "73398b4c4a4a4cf8a1de320ddee2bd727097481e7daa7e0adcf28780b9906232",
     ),
     "aged_student_loans": (
-        27_514,
-        "076476920045",
-        "f68a67741e05a06c7d223685877c5277f0cb303efe12d656fc12e2e0b2154220",
+        27_478,
+        "0e7ff538f140",
+        "7bff749615c66c320e9f039320013a0b16964decb613caf68cf37ec5c49e9290",
     ),
 }
 COMPILE_FLAGS = {
@@ -150,9 +159,10 @@ COMPILE_FLAGS = {
 }
 #: Measured again for the move to tax year 2023 (``b5db31d9…`` before): the
 #: receipt names the excluded cells and the deferred district rows of tax year
-#: 2023.
+#: 2023. Measured again for fix 3 of microcosm#1760 (``72920b18…`` before):
+#: the receipt names the filing-season rows that the partial-year rule drops.
 PINNED_EXCLUSION_RECEIPT_SHA256 = (
-    "72920b188768c229e9fc434f2c90f1800ec8148c94127c4341225dcca7ce081f"
+    "2f524a3e27deb49fd1f2b7ffcc872f7657a4a9a2dfa3ca8e32ca0a928b238e68"
 )
 
 #: The register sections of the file, and the names the code gives them.
@@ -162,6 +172,7 @@ SECTIONS = {
     "exclusion_vintage_bypasses": "US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES",
     "source_column_exclusions": "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS",
     "deferred_district_measures": "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES",
+    "partial_year_record_sets": "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS",
     "soi_amount_measure_variables": "SOI_AMOUNT_MEASURE_VARIABLES",
     "soi_return_measure_variables": "SOI_RETURN_MEASURE_VARIABLES",
     "soi_variables": "SOI_VARIABLE_MAP",
