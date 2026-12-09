@@ -210,7 +210,9 @@ _MARITAL_COLUMN = "_ssa_marital_status"
 #: model's factor series were built from it: the model's parameter metadata
 #: can cite several vintages without saying which supplied a value. Its
 #: label, as Chronicle's manifest names it, and the SHA-256 of its bytes.
-#: Each receipt compares the weights' growth with this file and no other.
+#: A receipt compares the weights' growth with this file and no other, and
+#: only when the build is given it; a default build records the comparison as
+#: not made, with the reason.
 #: Chronicle PR PolicyEngine/chronicle#471 pins the same bytes (package
 #: cbo-ss-area-population-2026-01); once it merges, this constant moves to
 #: the Chronicle pin.
@@ -1197,7 +1199,7 @@ def _factor_record(factors: Mapping[str, Any]) -> dict:
 
 @dataclass(frozen=True)
 class _VintageComparison:
-    """The file each receipt compares the weights' growth with, or why none.
+    """The file the receipts compare the weights' growth with, or why none.
 
     ``path`` and ``projection`` are set together: the projection is parsed
     from the same bytes, read once, that were checked against

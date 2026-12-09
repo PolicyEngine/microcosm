@@ -108,7 +108,7 @@ cannot reach the weights. The comparison file below is read separately,
 for the receipts' comparison only, and never feeds the weights, even when
 it is the weights' own CBO file, read a second time.
 
-`--vintage-cbo-csv` names the file each receipt compares the weights' growth
+`--vintage-cbo-csv` names the file the receipts compare the weights' growth
 with: CBO's January 2026 Social Security area projection
 (`ss_area_population_2026-01.csv`), a comparison baseline pinned apart from
 the model. The receipts do not attest that the selected model's factor series
