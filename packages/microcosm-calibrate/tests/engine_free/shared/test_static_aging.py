@@ -423,6 +423,42 @@ def test_static_aging_validation() -> None:
         SeriesProjection(totals={"a": {2024: 1}}, indices={"a": {2024: 1}})
 
 
+@pytest.mark.parametrize(
+    "years, bad",
+    [
+        ((2025.9,), "['2025.9']"),
+        ((2025, 2026.5), "['2026.5']"),
+        ((2025.5,), "['2025.5']"),
+    ],
+)
+def test_static_aging_refuses_a_requested_year_that_is_not_whole(years, bad) -> None:
+    """Sol r2 finding 10: ``int()`` truncated 2025.9 to 2025, which projected
+    a year the caller never asked for. A requested year is checked as
+    DemographicProjection checks its years, naming it."""
+    frame = _frame(n_households=40)
+    with pytest.raises(
+        ValueError,
+        match=r"^static_aging has non-integer requested years " + re.escape(bad),
+    ):
+        static_aging(
+            frame, base_year=BASE_YEAR, years=years, demographics=_projection(frame)
+        )
+
+
+def test_static_aging_reads_a_whole_float_year_as_that_year() -> None:
+    """2025.0 passes, as DemographicProjection's rule passes it: it is year
+    2025, a Python int in the result."""
+    frame = _frame(n_households=40)
+    projection = _projection(frame)
+    common = {"base_year": BASE_YEAR, "demographics": projection, "epochs": 5}
+    whole = static_aging(frame, years=(2025.0, np.int64(2026)), **common)
+    assert whole.year_list == (2025, 2026)
+    assert all(type(year) is int for year in whole.year_list)
+    exact = static_aging(frame, years=(2025, 2026), **common)
+    for got, expected in zip(whole.years, exact.years, strict=True):
+        np.testing.assert_array_equal(got.weights.values, expected.weights.values)
+
+
 def test_ssa_population_projection_parses_and_top_codes(tmp_path) -> None:
     rows = []
     for year in (2024, 2025):
@@ -1559,6 +1595,32 @@ def test_ssa_marital_projection_requires_marital_columns(tmp_path) -> None:
             r"no row for \(Year, Age\) \(2025, 40\), an age another year holds; "
             r".*\(1 of 202 rows missing\)",
         ),
+        # Sol r2 finding 9: labels a float parse rounds or reads as whole
+        # numbers, refused as CBO's are, naming the first bad row (row 16 is
+        # 2024, age 15).
+        (
+            lambda t: _relabel(t, "Age", 15, "15.00000000000000001"),
+            r"ages \['15\.00000000000000001'\] that are not whole numbers written "
+            r"in digits; the first is on data row 16\.",
+        ),
+        (
+            lambda t: _relabel(t, "Year", 0, "2024.0000000000000001"),
+            r"years \['2024\.0000000000000001'\] that are not whole numbers "
+            r"written in digits; the first is on data row 1\.",
+        ),
+        (
+            lambda t: _relabel(t, "Age", 10, "1e1"),
+            r"ages \['1e1'\] that are not whole numbers written in digits; the "
+            r"first is on data row 11\.",
+        ),
+        (
+            lambda t: _relabel(t, "Age", 0, "-0"),
+            r"ages \['-0'\] that are not whole numbers written in digits",
+        ),
+        (
+            lambda t: _relabel(t, "Age", 15, "+15"),
+            r"ages \['\+15'\]",
+        ),
     ],
 )
 @pytest.mark.parametrize("reader", [ssa_population_projection, ssa_marital_projection])
@@ -1567,6 +1629,44 @@ def test_ssa_readers_refuse_malformed_files(tmp_path, mutate, match, reader) -> 
     mutate(_ssa_marital_csv(path)).to_csv(path, index=False)
     with pytest.raises(ValueError, match=match):
         reader(path)
+
+
+def _relabel(table: pd.DataFrame, column: str, row: int, text: str) -> pd.DataFrame:
+    """``table`` with ``column``'s label on data row ``row + 1`` written as
+    ``text``, every other label as it was."""
+    labels = table[column].astype(str).to_numpy(dtype=object)
+    labels[row] = text
+    return table.assign(**{column: labels})
+
+
+@pytest.mark.parametrize("reader", [ssa_population_projection, ssa_marital_projection])
+def test_ssa_readers_read_whole_labels_with_zeros_and_spaces_alike(
+    tmp_path, reader
+) -> None:
+    """``"15.0"`` and ``" 15 "`` are whole numbers written in digits, as
+    CBO's readers take them: the projection is the one integer labels give."""
+    plain = tmp_path / "plain.csv"
+    table = _ssa_marital_csv(plain)
+    zeros = tmp_path / "zeros.csv"
+    table.assign(
+        Age=table["Age"].astype(float), Year=table["Year"].astype(float)
+    ).to_csv(zeros, index=False)
+    spaced = tmp_path / "spaced.csv"
+    _relabel(_relabel(table, "Age", 15, " 15 "), "Year", 0, " 2024").to_csv(
+        spaced, index=False
+    )
+    assert "15.0" in zeros.read_text() and " 15 " in spaced.read_text()
+
+    def counts(path):
+        result = reader(path, label="SSA.csv")
+        projection = (
+            result if reader is ssa_population_projection else result.projection
+        )
+        return projection.counts
+
+    expected = counts(plain)
+    for path in (zeros, spaced):
+        pd.testing.assert_frame_equal(counts(path), expected)
 
 
 def test_ssa_readers_accept_sparse_balanced_ages(tmp_path) -> None:
@@ -2904,6 +3004,119 @@ def test_skipped_cells_carry_their_projected_share() -> None:
     assert skipped["reason"].item() == "no record holds the cell"
 
 
+def _partly_covered() -> tuple[Frame, DemographicProjection]:
+    """Sol r2 finding 5: one-person households aged 40 and 65 at weight 100
+    (and one aged 70 at weight 0), and a projection of age 40 alone, growing
+    from 100 to 200."""
+    person = pd.DataFrame(
+        {
+            "person_id": [0, 1, 2],
+            "person_household_id": [0, 1, 2],
+            "age": [40, 65, 70],
+        }
+    )
+    frame = Frame(
+        {"person": person, "household": pd.DataFrame({"household_id": [0, 1, 2]})},
+        SCHEMA,
+        {
+            "household": Weights(
+                values=np.array([100.0, 100.0, 0.0]), kind=WeightKind.CALIBRATED
+            )
+        },
+    )
+    projection = DemographicProjection(
+        counts=pd.DataFrame(
+            {"age": [40, 40], "year": [BASE_YEAR, 2025], "count": [100.0, 200.0]}
+        ),
+        cells=("age",),
+        source="synthetic",
+    )
+    return frame, projection
+
+
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_a_partial_projection_reports_the_persons_it_leaves_out(method) -> None:
+    """Sol r2 finding 5: raking meets the age-40 cell exactly (weights
+    [200, 100]) and skips no cell, so the fit alone reads as a complete one.
+    Each year's ``uncovered`` says one person with a positive base weight,
+    half the base population, falls in no cell."""
+    frame, projection = _partly_covered()
+    options = {"epochs": 20} if method == ADAM else {}
+    year = static_aging(
+        frame,
+        base_year=BASE_YEAR,
+        years=(2025,),
+        demographics=projection,
+        method=method,
+        **options,
+    ).year(2025)
+    weights = year.weights.values
+    if method == RAKING:
+        np.testing.assert_allclose(weights, [200.0, 100.0, 0.0], rtol=1e-9)
+        assert year.calibration.options["max_relative_error"] <= 1e-9
+        assert year.demographic_fit["achieved"].item() == pytest.approx(200.0, rel=1e-9)
+    assert len(year.skipped_cells) == 0
+    uncovered = year.uncovered
+    assert uncovered.persons == 1
+    assert uncovered.base_count == 100.0
+    assert uncovered.base_share == 0.5
+    assert uncovered.count == weights[1] + weights[2]
+    assert uncovered.share == pytest.approx(
+        (weights[1] + weights[2]) / weights.sum(), rel=1e-15
+    )
+    if method == RAKING:
+        assert uncovered.share == pytest.approx(1 / 3, rel=1e-9)
+    assert dict(uncovered.unavailable) == {}
+    record = uncovered.to_dict()
+    assert type(record["unavailable"]) is dict
+    assert json.loads(json.dumps(record, allow_nan=False)) == record
+    for copied in (pickle.loads(pickle.dumps(uncovered)), copy.deepcopy(uncovered)):
+        assert copied == uncovered
+        with pytest.raises(TypeError):
+            copied.unavailable["count"] = "changed"
+
+
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_a_projection_covering_every_person_leaves_no_one_out(method) -> None:
+    frame, projection = _banded()
+    options = {"epochs": 20} if method == ADAM else {"max_weight_ratio": None}
+    year = static_aging(
+        frame,
+        base_year=BASE_YEAR,
+        years=(2025,),
+        demographics=projection,
+        method=method,
+        **options,
+    ).year(2025)
+    assert year.uncovered.to_dict() == {
+        "persons": 0,
+        "base_count": 0.0,
+        "base_share": 0.0,
+        "count": 0.0,
+        "share": 0.0,
+        "unavailable": {},
+    }
+
+
+def test_uncovered_persons_withhold_a_count_past_float64s_largest_value() -> None:
+    module = _static_aging_module()
+    big = np.finfo(np.float64).max
+    uncovered = module._uncovered_persons(
+        np.array([True, True, False]),
+        np.array([big, big, 1.0]),
+        np.array([1.0, 1.0, 2.0]),
+    )
+    assert uncovered.persons == 2
+    assert uncovered.base_count is None
+    assert "largest value" in uncovered.unavailable["base_count"]
+    # The share is taken on the weights scaled by a power of two.
+    assert uncovered.base_share == 1.0
+    assert uncovered.count == 2.0
+    assert uncovered.share == 0.5
+    assert set(uncovered.unavailable) == {"base_count"}
+    assert json.dumps(uncovered.to_dict(), allow_nan=False)
+
+
 def test_projection_anchor_raking_refuses_a_cell_no_record_holds() -> None:
     frame, projection = _banded()
     with pytest.raises(
@@ -3270,15 +3483,38 @@ def test_a_parent_groups_raw_total_that_overflows_is_refused(method) -> None:
         )
 
 
+class _CapturedError(Exception):
+    """Raised by a stand-in solver once it holds the year's targets."""
+
+
+def _solver_targets(monkeypatch, method: str, frame: Frame, **options) -> dict:
+    """The targets ``static_aging`` hands its solver, by name. The stand-in
+    (``calibrate`` for Adam, ``_rake`` for raking) records them and raises,
+    so no solve runs."""
+    module = _static_aging_module()
+    captured: dict[str, float] = {}
+
+    def capture(frame, targets, *args, **kwargs):
+        captured.update({target.name: target.value for target in targets})
+        raise _CapturedError
+
+    monkeypatch.setattr(module, "calibrate" if method == ADAM else "_rake", capture)
+    with pytest.raises(_CapturedError):
+        static_aging(frame, method=method, **options)
+    return captured
+
+
 @pytest.mark.parametrize("method", [ADAM, RAKING])
-def test_a_parent_groups_target_per_base_person_that_overflows_is_refused(
-    method,
+def test_a_parent_groups_target_is_its_demographic_targets_sum(
+    monkeypatch, method
 ) -> None:
     """r2 verifier: subnormal frame weights make each demographic cell's
     base count subnormal, so under ``anchor="projection"`` its target per
-    base person overflows, and with it every parent group's total. Each
-    nested target was then infinite or NaN. Now the year raises, naming the
-    parent groups."""
+    base person overflowed, and with it every parent group's total; round 2
+    refused the year. Sol r2 (finding 2): each group's target is now the sum
+    of its demographic cells' targets, never taken per base person, so
+    nothing overflows: within each group the nested targets sum to the
+    group's demographic target, and the solver gets finite targets."""
     from microcosm.frame import MassChange
 
     frame, projection = _banded()
@@ -3294,18 +3530,174 @@ def test_a_parent_groups_target_per_base_person_that_overflows_is_refused(
     )
     weights = tiny.weights_for("household").values
     assert (weights > 0.0).all() and (weights < np.finfo(np.float64).tiny).all()
+    targets = _solver_targets(
+        monkeypatch,
+        method,
+        tiny,
+        base_year=BASE_YEAR,
+        years=(2025,),
+        demographics=projection,
+        nested=(margin,),
+        anchor="projection",
+    )
+    assert all(math.isfinite(value) for value in targets.values())
+    groups = projection.for_year(2025)
+    nested = margin.projection.for_year(2025)
+    checked = 0
+    for group in groups.to_dict("records"):
+        age, female = group["age_group"], group["is_female"]
+        prefix = f"population[age_group={age},is_female={female}"
+        demographic = targets.get(f"{prefix}]")
+        parts = [
+            value
+            for name, value in targets.items()
+            if name.startswith(f"{prefix},marital_status=")
+        ]
+        held = nested["age_group"].eq(age) & nested["is_female"].eq(female)
+        if demographic is None or not parts or not held.any():
+            continue
+        # Under anchor="projection" the group's target is its projected count.
+        assert demographic == group["count"]
+        assert math.fsum(parts) == pytest.approx(demographic, rel=1e-12)
+        checked += 1
+    assert checked > 0
+
+
+def _one_married_woman(weight: float) -> Frame:
+    """One household: one married woman aged 65 to 74, at ``weight``."""
+    person = pd.DataFrame(
+        {
+            "person_id": [0],
+            "person_household_id": [0],
+            "age_group": [65],
+            "is_female": [True],
+            "marital_status": ["married"],
+        }
+    )
+    return Frame(
+        {"person": person, "household": pd.DataFrame({"household_id": [0]})},
+        SCHEMA,
+        {"household": Weights(values=np.array([weight]), kind=WeightKind.CALIBRATED)},
+    )
+
+
+def _woman_margins(
+    base_count: float, count: float
+) -> tuple[DemographicProjection, NestedMargin]:
+    """Her age-sex cell, projected at ``base_count`` in the base year and
+    ``count`` in 2025, and its married cell, projected at 1 in both."""
+    cell = {"age_group": [65, 65], "is_female": [True, True], "year": [BASE_YEAR, 2025]}
+    demographics = DemographicProjection(
+        counts=pd.DataFrame({**cell, "count": [base_count, count]}),
+        cells=("age_group", "is_female"),
+        source="synthetic",
+    )
+    married = DemographicProjection(
+        counts=pd.DataFrame(
+            {**cell, "marital_status": ["married", "married"], "count": [1.0, 1.0]}
+        ),
+        cells=("age_group", "is_female", "marital_status"),
+        source="synthetic",
+    )
+    return demographics, NestedMargin(
+        projection=married, within=("age_group", "is_female")
+    )
+
+
+@pytest.mark.parametrize(
+    "anchor, base_count, count",
+    [
+        # Sol r2's example: a target of 1e-250 over a base count of 1e100 is
+        # 1e-350 per base person, which float64 rounds to 0. The group's
+        # target was then 0, which also kept the lost-target refusal (it
+        # needs a positive group target) from firing: the married cell was
+        # targeted at 0, silently.
+        ("projection", 1e100, 1e-250),
+        # Under anchor="frame" the target is the base count times the
+        # growth, so its value per base person is the growth itself.
+        ("frame", 1e150, 1e-150),
+        # A zero demographic target still gives the nested cell a zero
+        # target, under either anchor.
+        ("projection", 1e100, 0.0),
+        ("frame", 1e150, 0.0),
+    ],
+)
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_a_tiny_demographic_target_over_a_huge_base_reaches_the_nested_cell(
+    monkeypatch, method, anchor, base_count, count
+) -> None:
+    """Sol r2 finding 2: the nested cell's target is its group's demographic
+    target (its only cell's share of the group is 1), exactly, whatever the
+    base weight."""
+    demographics, margin = _woman_margins(base_count, count)
+    targets = _solver_targets(
+        monkeypatch,
+        method,
+        _one_married_woman(1e100),
+        base_year=BASE_YEAR,
+        years=(2025,),
+        demographics=demographics,
+        nested=(margin,),
+        anchor=anchor,
+    )
+    demographic = targets["population[age_group=65,is_female=True]"]
+    nested = targets["population[age_group=65,is_female=True,marital_status=married]"]
+    if count == 0.0:
+        assert demographic == 0.0
+        assert nested == 0.0
+    else:
+        assert demographic >= np.finfo(np.float64).tiny
+        assert nested == demographic
+    if anchor == "projection":
+        assert demographic == count
+
+
+def test_a_parent_groups_demographic_targets_that_overflow_are_refused() -> None:
+    """Two demographic cells in one parent group, each with a finite target
+    near float64's largest value: the group's sum of them overflows, so the
+    year raises, naming the year, the margin and the group, rather than
+    splitting an infinite target."""
+    person = pd.DataFrame(
+        {
+            "person_id": [0, 1],
+            "person_household_id": [0, 1],
+            "age": [70, 72],
+            "age_group": [65, 65],
+            "is_female": [True, True],
+            "marital_status": ["married", "married"],
+        }
+    )
+    frame = Frame(
+        {"person": person, "household": pd.DataFrame({"household_id": [0, 1]})},
+        SCHEMA,
+        {"household": Weights(values=np.ones(2), kind=WeightKind.CALIBRATED)},
+    )
+    big = np.finfo(np.float64).max / 1.5
+    demographics = DemographicProjection(
+        counts=pd.DataFrame(
+            {
+                "age": [70, 72, 70, 72],
+                "is_female": [True] * 4,
+                "year": [BASE_YEAR, BASE_YEAR, 2025, 2025],
+                "count": [1.0, 1.0, big, big],
+            }
+        ),
+        cells=("age", "is_female"),
+        source="synthetic",
+    )
+    _, margin = _woman_margins(1.0, 1.0)
     with pytest.raises(
         ValueError,
-        match=r"^2025: nested\[0\]'s parent groups take their targets from .*"
-        r"not finite in float64 for age_group=",
+        match=r"^2025: nested\[0\]'s parent groups age_group=65,is_female=True take "
+        r"their targets from their demographic cells' targets, which sum past "
+        r"float64's largest value",
     ):
         static_aging(
-            tiny,
+            frame,
             base_year=BASE_YEAR,
             years=(2025,),
-            demographics=projection,
+            demographics=demographics,
             nested=(margin,),
-            method=method,
             anchor="projection",
         )
 

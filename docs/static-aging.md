@@ -101,9 +101,13 @@ empty one, say) raises pandas' own error. Then:
 - SSA (`ssa_population_projection`, `ssa_marital_projection`): a file
   missing a column the reader reads (`Year`, `Age`, and `M Tot` and `F Tot`
   or the eight marital columns) is refused, and so is one with a header but
-  no data rows. Years must be
-  whole numbers from 1900 to 2300 and ages whole numbers from 0 to 150; each
-  (`Year`, `Age`) may appear once; and every year must hold the same ages
+  no data rows. The reader reads `Year` and `Age` as text. Years must be
+  whole numbers from 1900 to 2300 and ages whole numbers from 0 to 150, and
+  each label, stripped of spaces, must be written in digits as CBO's must
+  (`15`, or `15.0`): `15.00000000000000001`, `2024.0000000000000001`, `1e1`
+  and `-0`, which a float parse reads as whole numbers, are refused, naming
+  the first bad row. Each (`Year`, `Age`) may appear once; and every
+  year must hold the same ages
   (they need not be contiguous). A missing pair is refused, naming it and
   the number of rows missing. Every count the reader sums (`M Tot` and
   `F Tot`; or the eight marital columns, `M Sin` to `F Div`) must be a
@@ -139,7 +143,9 @@ empty one, say) raises pandas' own error. Then:
   marital) and value, and so is a column of Booleans (which a float cast
   read as 1 and 0).
 - `DemographicProjection` refuses years that are not whole numbers from 1900
-  to 2300 (`2025.5` is refused, never truncated to 2025).
+  to 2300 (`2025.5` is refused, never truncated to 2025), and `static_aging`
+  refuses requested `years` by the same rule, naming them: `2025.0` is year
+  2025, and `2025.9` is refused, never truncated to 2025.
 
 Each of the four readers takes a path or an open binary buffer of the
 file's bytes. A buffer needs `label`, the file name the projection's
@@ -356,7 +362,28 @@ Under either method, each year reports:
   cell pooled into one adds a zero target to it.
 - `zero_source_cells`: the supported cells the projection counts zero in
   both years, under `anchor="frame"` (see [Anchoring](#anchoring)).
+- `uncovered` (`UncoveredPersons`): the persons in no demographic cell.
+  `persons` counts those with a positive base weight; `base_count` and
+  `count` are their weighted counts at the base and the year's person
+  weights, and `base_share` and `share` those counts' shares of the
+  weighted person total at the same weights (0 when no person has a
+  positive weight). A count past float64's largest value is `None`, with
+  its reason in `unavailable`; the shares are taken on the weights scaled
+  by a power of two, so they stay available. A projection that names every
+  cell the frame's persons hold leaves no one out, and every value is 0.
 - Under the ladder, `bounds`.
+
+No target reaches a person in no demographic cell, so a partial
+projection's fit covers only the persons in its cells: `demographic_fit`,
+the largest cell error and `skipped_cells` say nothing about the rest, whom
+the weights move only through their households. With two one-person
+households of weight 100, aged 40 and 65, and a projection of age 40 alone
+growing from 100 to 200, raking returns weights 200 and 100, meets its one
+cell exactly and skips no cell; `uncovered` records one person, half the
+base population and a third of the year's. Static aging does not refuse
+such a projection: a caller that ages only some persons (or, like the US
+annual builder, refuses any person outside the projection's cells itself)
+reads `uncovered`.
 
 ### Distances in float64
 
@@ -500,15 +527,19 @@ carry it, so the changed split is on the receipt. Under `anchor="frame"` a
 nested cell's growth follows the same zero-count rules as a demographic
 cell's.
 
-Each parent group's target is the sum, over its persons, of their
-demographic cell's target per base-year person, and its cells' shares come
-from their targets before that scaling. Static aging raises, naming the
-year and the parent groups, when either is not finite in float64, rather
-than scaling the group into infinite or zero targets: a cell's target per
-base person overflows when its base-year weighted count is tiny (as with
-subnormal frame weights), and a group's unscaled cell targets, each finite,
-can still sum past float64's largest value when a tiny base-year
-projection count gives a cell a huge growth. It also raises, naming the
+Each parent group's target is the sum of its demographic cells' targets
+(each demographic cell falls in one group), rounded once, and its cells'
+shares come from their targets before that scaling. The sum is taken
+directly, never through each cell's target per base-year person: a target
+of `1e-250` over a base-year count of `1e100` is `1e-350` per person, which
+float64 rounds to 0, and that route gave the group a zero target that no
+check caught (and a subnormal base-year count overflowed it). Static aging
+raises, naming the year and the parent groups, when either sum is past
+float64's largest value, rather than scaling the group into infinite or
+zero targets: each demographic target is finite, but a group's targets can
+sum past that value, and so can a group's unscaled cell targets when a tiny
+base-year projection count gives a cell a huge growth. It also raises,
+naming the
 year, the margin, the group and the cell, when a supported cell with a
 positive count, in a group with a positive target, gets a target of 0 or
 below float64's smallest normal value (about `2.2e-308`). A subnormal

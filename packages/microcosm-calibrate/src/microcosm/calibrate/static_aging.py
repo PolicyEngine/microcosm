@@ -81,8 +81,12 @@ base-year weights; its :class:`PersonDistance`, beside Lagrange-dual lower
 bounds, floored at 0, on the distance of any weights that meet the same
 cells to within a tolerance (a raking year's own weights among them; an
 Adam year's can miss the cells by more and sit below them); every
-unsupported cell (:attr:`YearProjection.skipped_cells`); and its
-zero-source cells. The KL bound comes from unbounded person-level raking
+unsupported cell (:attr:`YearProjection.skipped_cells`); its
+zero-source cells; and the persons in no demographic cell
+(:class:`UncoveredPersons`), whom no target reaches. A projection that
+names only some of the frame's cells can fit them exactly while those
+persons move freely: the fit covers only the persons in its cells. The KL
+bound comes from unbounded person-level raking
 under either method, so :mod:`microcosm.calibrate.raking` runs on the Adam
 path too, without changing its weights. The distances, effective sample
 sizes and bounds are computed with the weights scaled by a power of two,
@@ -93,11 +97,14 @@ underflow made.
 A :class:`NestedMargin` adds cells that refine the demographic cells
 (marital status within age band and sex, say); its targets are scaled to
 sum, within each parent group, to the demographic cells' targets, carried by
-the group's supported cells. Every person in a parent group must fall in a
-demographic cell and a nested cell, so the two sets never conflict. A parent
-group whose target, or whose cells' targets before that scaling, are not
-finite in float64 raises, naming the year and the group, rather than
-scaling to zero or infinite targets. So does a supported cell with a
+the group's supported cells. A group's target is the sum of its demographic
+cells' targets, rounded once, never a sum over persons of each cell's
+target per base-year person, which a normal target over a huge base count
+rounds to 0. Every person in a parent group must fall in a demographic cell
+and a nested cell, so the two sets never conflict. A parent group whose
+target, or whose cells' targets before that scaling, sum past float64's
+largest value raises, naming the year and the group, rather than scaling
+to zero or infinite targets. So does a supported cell with a
 positive count (the projection's, or under ``anchor="frame"`` the frame's
 count kept from zero to zero), in a group with a positive target, whose
 scaled target is 0 or below float64's smallest normal value, naming the
@@ -119,11 +126,14 @@ order:
 * The SSA readers (:func:`ssa_population_projection`,
   :func:`ssa_marital_projection`) refuse a file missing a column they read
   (``Year``, ``Age``, and ``M Tot`` and ``F Tot`` or the eight marital
-  columns) and a file with a header but no data rows. They check each
-  row's ``Year`` and ``Age`` on the parsed values, before any integer cast:
-  whole numbers, years from 1900 to 2300 and ages from 0 to 150, each
-  (Year, Age) once, and every year holding the same ages
-  (:func:`_checked_ssa_keys`). Then come the counts (below), and last a
+  columns) and a file with a header but no data rows. They read each row's
+  ``Year`` and ``Age`` as text and check them before any integer cast:
+  whole numbers, years from 1900 to 2300 and ages from 0 to 150 (on the
+  parsed values), each label written in digits as CBO's must be (so
+  ``"15.00000000000000001"``, ``"1e1"`` and ``"-0"``, which a float parse
+  reads as whole numbers, are refused), each (Year, Age) once, and every
+  year holding the same ages (:func:`_checked_ssa_keys`). Then come the
+  counts (below), and last a
   check that ``age_top`` or the top band edge is not above the file's top
   age.
 * The CBO readers (:func:`cbo_population_projection`,
@@ -224,6 +234,7 @@ __all__ = [
     "PersonDistance",
     "SeriesProjection",
     "StaticAgingResult",
+    "UncoveredPersons",
     "WeightShift",
     "YearProjection",
     "age_band",
@@ -692,6 +703,15 @@ def _sum_exponent(values: np.ndarray) -> int:
     return first - math.frexp(total)[1]
 
 
+def _rounded_sum(values: np.ndarray) -> float:
+    """The sum of finite ``values``, rounded once (:func:`math.fsum`), or
+    ``inf`` when it is past float64's largest value."""
+    try:
+        return math.fsum(values.tolist())
+    except OverflowError:
+        return math.inf
+
+
 def _distances(
     weights: np.ndarray, anchor: np.ndarray
 ) -> tuple[float | None, float | None, dict[str, str]]:
@@ -1010,6 +1030,112 @@ class PersonDistance:
 
 
 @dataclass(frozen=True)
+class UncoveredPersons:
+    """The persons a year's demographic cells leave out.
+
+    Static aging targets only the cells the demographic projection names, so
+    a person in none of them carries no target: the year's weights move them
+    only through their households, and the year's fit (its
+    ``demographic_fit``, largest cell error and ``skipped_cells``) covers
+    only the persons in the cells. A projection that names every cell the
+    frame's persons hold leaves no one out, and every value here is 0. A
+    partial projection can fit its cells exactly while the persons it leaves
+    out move freely; these values say how many persons that is.
+
+    Attributes:
+        persons: Persons with a positive base-year weight who fall in no
+            demographic cell.
+        base_count, count: The weighted count, at the base-year and at the
+            year's person weights, of every person in no demographic cell
+            (a person with a zero weight adds nothing), or ``None`` when
+            the sum is past float64's largest value.
+        base_share, share: Those counts as a share of the weighted person
+            total at the same weights, taken with the weights scaled by a
+            power of two so the total cannot overflow; 0 when no person has
+            a positive weight.
+        unavailable: Why each ``None`` value is withheld, keyed by its
+            attribute name; held and written as in :class:`PersonDistance`.
+    """
+
+    persons: int
+    base_count: float | None
+    base_share: float | None
+    count: float | None
+    share: float | None
+    unavailable: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+
+    def __post_init__(self) -> None:
+        # A copy, so a caller's later change to its own dict cannot reach in.
+        object.__setattr__(
+            self, "unavailable", MappingProxyType(dict(self.unavailable))
+        )
+
+    def __reduce__(self) -> tuple[object, tuple[object, ...]]:
+        # A mappingproxy cannot be pickled or deep-copied; rebuild from a dict.
+        return (
+            type(self),
+            (
+                self.persons,
+                self.base_count,
+                self.base_share,
+                self.count,
+                self.share,
+                dict(self.unavailable),
+            ),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "persons": self.persons,
+            "base_count": self.base_count,
+            "base_share": self.base_share,
+            "count": self.count,
+            "share": self.share,
+            "unavailable": dict(self.unavailable),
+        }
+
+
+def _uncovered_persons(
+    uncovered: np.ndarray, base_weights: np.ndarray, year_weights: np.ndarray
+) -> UncoveredPersons:
+    """The :class:`UncoveredPersons` of persons ``uncovered`` marks, at the
+    base-year and the year's person weights."""
+    values: dict[str, float | None] = {}
+    unavailable: dict[str, str] = {}
+    for prefix, weights in (("base_", base_weights), ("", year_weights)):
+        weights = np.asarray(weights, dtype=np.float64)
+        count_name, share_name = f"{prefix}count", f"{prefix}share"
+        if not (np.isfinite(weights).all() and (weights >= 0.0).all()):
+            reason = "the person weights are not all finite and non-negative"
+            values[count_name] = values[share_name] = None
+            unavailable[count_name] = unavailable[share_name] = reason
+            continue
+        with np.errstate(over="ignore"):
+            count = float(weights[uncovered].sum())
+        if math.isfinite(count):
+            values[count_name] = count
+        else:
+            values[count_name] = None
+            unavailable[count_name] = "past float64's largest value"
+        if not (weights > 0.0).any():
+            values[share_name] = 0.0
+            continue
+        # The power of two brings the total into [0.5, 1), so neither sum
+        # overflows; a weight it rounds to 0 is below 2**-1074 of the total.
+        with np.errstate(under="ignore"):
+            scaled = np.ldexp(weights, _sum_exponent(weights))
+        values[share_name] = float(scaled[uncovered].sum() / scaled.sum())
+    return UncoveredPersons(
+        persons=int((uncovered & (np.asarray(base_weights) > 0.0)).sum()),
+        base_count=values["base_count"],
+        base_share=values["base_share"],
+        count=values["count"],
+        share=values["share"],
+        unavailable=unavailable,
+    )
+
+
+@dataclass(frozen=True)
 class YearProjection:
     """One projected year.
 
@@ -1060,6 +1186,8 @@ class YearProjection:
             before its parent group's scaling). One row per cell with
             ``margin``, ``cell``, ``parent`` (``None`` on a demographic row)
             and ``base``.
+        uncovered: The persons in no demographic cell, whom the year's fit
+            does not cover (:class:`UncoveredPersons`), under either method.
     """
 
     year: int
@@ -1072,6 +1200,7 @@ class YearProjection:
     person_distance: PersonDistance | None = None
     skipped_cells: pd.DataFrame | None = None
     zero_source_cells: pd.DataFrame | None = None
+    uncovered: UncoveredPersons | None = None
 
     @property
     def fraction_within_10pct(self) -> float:
@@ -1204,8 +1333,14 @@ def static_aging(
             point of every year's calibration.
         base_year: The year the frame's values and weights describe.
         years: Projection years; each must be in ``demographics`` and, for
-            every mapped series, in ``series``.
-        demographics: Projected person counts by cell and year.
+            every mapped series, in ``series``. Each must be a whole number
+            from 1900 to 2300, as :class:`DemographicProjection`'s years
+            must: ``2025.0`` is year 2025, and ``2025.9`` is refused, never
+            truncated to 2025.
+        demographics: Projected person counts by cell and year. Only the
+            persons in its cells are targeted; a person in none of them is
+            counted in each year's :attr:`YearProjection.uncovered`, and the
+            year's fit says nothing about them.
         series: Projected national totals and indices.
         column_series: ``column -> series`` for the columns that follow a
             series. Every series must be in ``series``. Unmapped columns carry
@@ -1283,10 +1418,12 @@ def static_aging(
             1, so only a base weight near float64's largest value reaches
             it). The ladder records any :class:`RakingError` as a failed
             rung instead.
-        ValueError: When a projection-anchored :class:`NestedMargin` needs a
-            frame metadata flag that is not the Boolean ``True`` (a string
-            such as ``"true"`` or ``"false"``, or 1, is refused), a nested
-            margin's parent groups hold persons outside its cells, or, under
+        ValueError: When a requested year is not a whole number from 1900 to
+            2300 (naming it), a projection-anchored :class:`NestedMargin`
+            needs a frame metadata flag that is not the Boolean ``True`` (a
+            string such as ``"true"`` or ``"false"``, or 1, is refused), a
+            nested margin's parent groups hold persons outside its cells, or,
+            under
             ``anchor="frame"``, a supported cell (demographic or nested)
             grows from a zero base-year projection count to a positive one,
             or its growth or target is not finite (a subnormal base-year
@@ -1375,7 +1512,17 @@ def static_aging(
             f"Static aging requires {weight_entity!r} to be the sole stored "
             "weight entity; other entity weights must derive from it."
         )
-    years = tuple(int(year) for year in years)
+    # Checked as DemographicProjection checks its years, before the integer
+    # cast, which would truncate 2025.9 to 2025 and project the wrong year.
+    years = tuple(
+        int(year)
+        for year in _whole_numbers(
+            pd.Series(list(years), dtype=object),
+            "requested years",
+            "static_aging",
+            *_YEAR_RANGE,
+        )
+    )
     if not years:
         raise ValueError("years must name at least one projection year.")
     if any(year <= base_year for year in years):
@@ -1427,6 +1574,11 @@ def static_aging(
     # _pooled_cells), so a write to one would change them all: refuse it.
     for array in (*masks, *cell_counts):
         array.setflags(write=False)
+    # The persons no demographic cell holds: no target reaches them, so each
+    # year's receipt reports them (YearProjection.uncovered).
+    uncovered = np.ones(base_weights.size, dtype=bool)
+    for mask in masks:
+        uncovered &= ~mask
     base_counts = np.array([float((mask * base_weights).sum()) for mask in masks])
     # A cell is supported when a person with a positive base weight holds it:
     # weights move multiplicatively, so zero-weight records cannot carry a
@@ -1659,6 +1811,9 @@ def static_aging(
                 ),
                 skipped_cells=skipped,
                 zero_source_cells=zero_source_cells,
+                uncovered=_uncovered_persons(
+                    uncovered, base_weights, year_person_weights
+                ),
             )
         )
         # Drop this year's kept step before the next year's ladder: it holds
@@ -2557,7 +2712,8 @@ class _NestedPart:
 
     ``held`` marks the cells any record holds; ``supported`` those a record
     with a positive base weight holds, the only cells that can carry a
-    target.
+    target. ``main_parent`` gives each demographic cell's parent group, or
+    -1 for a cell no person in a parent group holds.
     """
 
     margin: NestedMargin
@@ -2571,9 +2727,7 @@ class _NestedPart:
     held: np.ndarray
     supported: np.ndarray
     cell_parent: np.ndarray
-    person_parent: np.ndarray
-    person_main: np.ndarray
-    base_weights: np.ndarray
+    main_parent: np.ndarray
     base_year: int
     base_projection: np.ndarray | None
     weight_entity: str
@@ -2641,6 +2795,12 @@ class _NestedPart:
                 "person a nested cell (for example a status the projection "
                 "carries), or leave them out of the parent groups."
             )
+        # Each demographic cell's parent group, from its persons: the checks
+        # above put each cell in one group (or none), and every person in a
+        # group in a demographic cell.
+        main_parent = np.full(len(main_masks), -1, dtype=np.int64)
+        in_parent = person_parent >= 0
+        main_parent[person_main[in_parent]] = person_parent[in_parent]
         cell_counts = tuple(
             np.bincount(positions, weights=mask.astype(float), minlength=n_groups)
             for mask in masks
@@ -2665,9 +2825,7 @@ class _NestedPart:
             held=np.array([counts.sum() > 0 for counts in cell_counts], dtype=bool),
             supported=_positive_support(masks, base_weights),
             cell_parent=cell_parent,
-            person_parent=person_parent,
-            person_main=person_main,
-            base_weights=base_weights,
+            main_parent=main_parent,
             base_year=base_year,
             base_projection=(
                 projection.for_year(base_year)[COUNT].to_numpy()
@@ -2688,6 +2846,10 @@ class _NestedPart:
         the targets for the cells that can be targeted, each with its count
         column and person mask.
 
+        A parent group's target is the sum of the ``main_targets`` of its
+        demographic cells with a positive ``main_base``, rounded once; each
+        cell's share of it is its target before scaling over the group's.
+
         A cell that no record with a positive base weight holds cannot carry
         a target: its count goes to the supported cells of its parent group,
         whose targets split the group's whole demographic target. Under
@@ -2701,10 +2863,11 @@ class _NestedPart:
 
         Raises:
             ValueError: Naming the year and the parent groups, when a group's
-                target or its cells' targets before scaling are not finite,
-                or a group has a positive target but no supported cell with a
-                positive projected count; and naming the year, the margin,
-                the group and the cell, when a supported cell with a
+                target or its cells' targets before scaling sum past
+                float64's largest value, or a group has a positive target but
+                no supported cell with a positive projected count; and naming
+                the year, the margin, the group and the cell, when a
+                supported cell with a
                 positive projected count (or, under ``anchor="frame"``, a
                 frame count kept from zero to zero), in a group with a
                 positive target, gets a target of 0 or below float64's
@@ -2747,44 +2910,34 @@ class _NestedPart:
         else:
             anchored = projected.astype(float)
         raw = np.where(self.supported, anchored, 0.0)
-        in_parent = self.person_parent >= 0
         n_parents = int(self.cell_parent.max()) + 1
+        # A parent group's target is the sum of its demographic cells'
+        # targets, over the cells a positive base weight holds (a positive
+        # base-year count): each demographic cell falls in one group
+        # (``main_parent``). Summed directly and rounded once, never through
+        # each cell's target per base-year person, which can round to 0 (a
+        # target of 1e-250 over a base count of 1e100) or overflow (a
+        # subnormal base count) though the target itself is a normal number.
+        counted = (self.main_parent >= 0) & (main_base > 0.0)
+        parent_total = np.array(
+            [
+                _rounded_sum(main_targets[counted & (self.main_parent == group)])
+                for group in range(n_parents)
+            ]
+        )
         # Overflow is checked below, naming the year and the parent groups.
         with np.errstate(over="ignore", invalid="ignore"):
-            # Each person carries their demographic cell's target per base
-            # person; a parent group's total is the sum over its persons.
-            per_base = np.divide(
-                main_targets,
-                main_base,
-                out=np.zeros_like(main_targets, dtype=float),
-                where=main_base > 0,
-            )
-            person_ratio = np.where(
-                self.person_main >= 0, per_base[np.maximum(self.person_main, 0)], 0.0
-            )
-            parent_total = np.bincount(
-                self.person_parent[in_parent],
-                weights=(self.base_weights * person_ratio)[in_parent],
-                minlength=n_parents,
-            )
             parent_raw = np.bincount(self.cell_parent, weights=raw, minlength=n_parents)
-        # A demographic cell's target per base person overflows when its
-        # base count is tiny (subnormal frame weights, say); the parent
-        # group's total is then infinite or NaN and every share of it is too.
-        undefined = np.zeros(n_parents, dtype=bool)
-        undefined[self.person_parent[in_parent & ~np.isfinite(person_ratio)]] = True
-        undefined |= ~np.isfinite(parent_total)
-        if undefined.any():
-            named = ", ".join(
-                self.parent_labels[i] for i in np.flatnonzero(undefined)[:10]
-            )
+        # Each demographic target is finite, but a group's sum of them can
+        # overflow; every share of it would then be infinite or NaN.
+        overflowed = np.flatnonzero(~np.isfinite(parent_total))
+        if overflowed.size:
+            named = ", ".join(self.parent_labels[i] for i in overflowed[:10])
             raise ValueError(
-                f"{year}: {self.name}'s parent groups take their targets from "
-                "their demographic cells' targets per base-year person, which "
-                f"are not finite in float64 for {named}: a cell's base-year "
-                "weighted count is too small to divide its target by (as with "
-                "subnormal frame weights). Check the frame's weights, or pool "
-                "the cells."
+                f"{year}: {self.name}'s parent groups {named} take their targets "
+                "from their demographic cells' targets, which sum past float64's "
+                "largest value, so no group target can be taken. Check the "
+                "demographic targets, or pool the cells."
             )
         # Each supported cell's raw target is finite (see _anchored_counts),
         # but a parent group's sum of them can still overflow: every share
@@ -3116,7 +3269,7 @@ def ssa_population_projection(
     """
     name = _file_name(path, label)
     bands = _checked_age_bands(age_bands, age_top)
-    table = pd.read_csv(path)
+    table = pd.read_csv(path, dtype=_SSA_KEY_DTYPES)
     required = {"Year", "Age", "M Tot", "F Tot"}
     missing = sorted(required - set(table.columns))
     if missing:
@@ -3213,6 +3366,11 @@ def _whole_numbers(
     return numbers.astype(np.int64)
 
 
+#: The SSA readers read ``Year`` and ``Age`` as text, so each label is checked
+#: as written (:func:`_checked_ssa_keys`), never only as the float it parses to.
+_SSA_KEY_DTYPES = {"Year": str, "Age": str}
+
+
 def _checked_ssa_keys(table: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     """The SSA population file's ``Year`` and ``Age`` columns as int64.
 
@@ -3221,12 +3379,34 @@ def _checked_ssa_keys(table: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     from 1900 to 2300 and ages whole numbers from 0 to 150 (``40.5`` is
     refused, never truncated to 40), each (Year, Age) must appear once, and
     every year must hold the same ages. The ages need not be contiguous.
+
+    The readers read both columns as text (``_SSA_KEY_DTYPES``), and each
+    label, stripped, is checked as written too, as CBO's are
+    (:func:`_check_labels`): a whole number written in digits (``15``, or
+    ``15.0``). A float parse rounds ``"15.00000000000000001"`` and
+    ``"2024.0000000000000001"`` to whole numbers and reads ``"1e1"`` as 10
+    and ``"-0"`` as 0, so each is refused, naming the first bad row, never
+    read as a cell the file does not name. The parsed values are checked
+    first, so a fractional, negative or out-of-range label gets the
+    message that says so.
     """
     name = "SSA population file"
     if table.empty:
         raise ValueError(f"{name} has no rows.")
-    years = _whole_numbers(table["Year"], "years", name, *_YEAR_RANGE)
-    ages = _whole_numbers(table["Age"], "ages", name, 0, _MAX_AGE)
+    checked = {}
+    for column, what, (lowest, highest) in (
+        ("Year", "years", _YEAR_RANGE),
+        ("Age", "ages", (0, _MAX_AGE)),
+    ):
+        # Python strings, so a blank label reads "nan" in every message.
+        labels = pd.Series(
+            [str(label).strip() for label in table[column].tolist()],
+            index=table.index,
+            dtype=object,
+        )
+        checked[column] = _whole_numbers(labels, what, name, lowest, highest)
+        _check_labels(labels, labels.str.fullmatch(_WHOLE_LABEL, na=False), what, name)
+    years, ages = checked["Year"], checked["Age"]
     keys = pd.DataFrame({"Year": years, "Age": ages})
     repeated = keys.duplicated(keep=False)
     if repeated.any():
@@ -3662,7 +3842,7 @@ def ssa_marital_projection(
     """
     name = _file_name(path, label)
     edges = _checked_band_edges(age_bands)
-    table = pd.read_csv(path)
+    table = pd.read_csv(path, dtype=_SSA_KEY_DTYPES)
     columns = [
         f"{sex} {code}" for sex in ("M", "F") for code in _SSA_MARITAL_COLUMNS.values()
     ]

@@ -81,6 +81,14 @@ build, naming the year, the group and the cell
 ([nested margins](static-aging.md#nested-margins)). A cell the population
 file counts 0 in the year is not refused.
 
+Every base person must hold an age and sex cell the population file names:
+a base whose persons hold any other cell stops the build before any year is
+aged. So no person falls outside the cells, and the static-aging library's
+`uncovered` record ([receipts](static-aging.md#receipts)), which counts such
+persons and is always zero here, is not written to the receipts. The SSA
+file's `Year` and `Age` labels are read as text and must be whole numbers
+written in digits, as CBO's are ([anchoring](static-aging.md#anchoring)).
+
 `--demographic-source` names the file behind the age and sex cells and the
 marital split: `ssa` (default, `--ssa-csv`) or `cbo`, CBO's Social Security
 area population projection (`--cbo-csv` with `--cbo-sha256`; its `single`
