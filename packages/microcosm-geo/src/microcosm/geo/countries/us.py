@@ -544,6 +544,19 @@ def _is_ascii_digits(text: str) -> bool:
     return bool(text) and text.isascii() and text.isdigit()
 
 
+def _digits_to_int(text: str, *, key: str, message: str) -> int:
+    """Return ``int(text)`` for an ASCII digit string, naming ``key`` if it fails.
+
+    Python converts at most ``sys.get_int_max_str_digits()`` decimal digits
+    (4300 by default) and raises ``ValueError`` past that. This raises
+    :class:`GeographyConflictError` with ``message`` instead, chained from it.
+    """
+    try:
+        return int(text)
+    except ValueError as exc:
+        raise GeographyConflictError(message, fields=(key,)) from exc
+
+
 def _parse_bool_flag(var_name: str, raw: Any) -> bool:
     if isinstance(raw, (bool, np.bool_)):
         return bool(raw)
@@ -628,7 +641,9 @@ def _normalize_state_fips(var_name: str, raw: Any) -> int | None:
         return None
     upper = text.upper()
     if _is_ascii_digits(upper):
-        val = int(upper)
+        val = _digits_to_int(
+            upper, key=var_name, message=f"Unknown {var_name}={raw!r}."
+        )
         if val in STATE_FIPS_TO_CODE:
             return val
         raise GeographyConflictError(f"Unknown {var_name}={raw!r}.", fields=(var_name,))
@@ -786,7 +801,10 @@ def _normalize_us_constraints(
                 ) or (
                     isinstance(raw, (str, bytes))
                     and _is_ascii_digits(_as_text(raw))
-                    and int(_as_text(raw)) == 0
+                    and _digits_to_int(
+                        _as_text(raw), key=key, message=f"Unknown {key}={raw!r}."
+                    )
+                    == 0
                 ):
                     continue
             if key != "state_fips":
@@ -881,7 +899,11 @@ def _normalize_us_constraints(
                 raise GeographyConflictError(
                     f"Invalid congressional_district_geoid={raw!r}.", fields=(key,)
                 )
-            val = int(text)
+            val = _digits_to_int(
+                text,
+                key=key,
+                message=f"Invalid congressional_district_geoid={raw!r}.",
+            )
             if val == 0:
                 continue
             add(key, ("congressional_district_geoid", val))
