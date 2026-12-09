@@ -331,40 +331,23 @@ def _tool(name: str):
     return importlib.import_module(f"tools.{name}")
 
 
-def test_certify_and_assemble_argv_parse(tmp_path):
-    sources = {s.key: s for s in cut.load_input_sources()}
-    paths = _paths(tmp_path)
-    certify = _tool("certify_uk_release_cut")._parse_args(
-        cut.certify_argv(
-            paths,
-            python="py",
-            candidate_sha256="d" * 64,
-            spine_sha256="e" * 64,
-            sources=sources,
-        )[2:]
-    )
-    assert certify.release_id == cut.RELEASE_ID
-    assert certify.reference_record == paths.reference_record
-    assert certify.score_receipt == paths.score_receipt
-    assert certify.reform_validation_json == paths.reform_validation
-    # The certifier recomputes the spine's area definition from the
-    # conditioned supports the spine read, from the cut's inputs (microcosm#931).
-    from microcosm.build.uk_runtime import spine_build
+def test_the_certify_step_runs_the_one_certification_command_on_the_cut(tmp_path):
+    """The certify step hands ``tools/certify_build.py`` the build folder
+    alone: the command takes every input from it and the work dir's inputs,
+    certifies the build and assembles its release folder."""
 
-    for system, flag in spine_build.SPINE_SUPPORT_FLAGS.items():
-        assert getattr(
-            certify, spine_build._atomic_support_argument(flag)
-        ) == paths.input_file(
-            cut.CONDITIONED_SUPPORTS_DIRECTORY, cut.conditioned_support_file(system)
-        )
-    assemble = _tool("assemble_uk_release_dir")._parse_args(
-        cut.assemble_argv(paths, python="py")[2:]
+    paths = _paths(tmp_path)
+    argv = cut.certify_argv(paths, python="py")
+    assert argv == ["py", str(cut.REPO_ROOT / "tools/certify_build.py"), str(paths.cut)]
+    assert _tool("certify_build")._parser().parse_args(argv[2:]).build_folder == (
+        paths.cut
     )
-    assert str(assemble.out_dir) == "releases"
-    assert assemble.reform_validation_json == paths.reform_validation
 
 
 def test_the_reform_validation_argv_parses(tmp_path):
+    """The reform validation is written into ``build/``, where the
+    certification command reads it."""
+
     paths = _paths(tmp_path)
     parsed = _tool("validate_uk_reforms")._parse_args(
         cut.reform_validation_argv(paths, python="py", candidate_sha256="d" * 64)[2:]
@@ -375,8 +358,29 @@ def test_the_reform_validation_argv_parses(tmp_path):
     assert (
         parsed.output_json
         == paths.reform_validation
-        == (paths.run_dir / "reform_validation.json")
+        == (paths.cut / "build" / "reform_validation.json")
     )
+
+
+def test_the_national_step_builds_into_the_folder_with_the_us_layout(tmp_path):
+    """The national step's ``--out`` is ``paths.cut`` itself: the build record
+    at its top, the dataset in ``artifacts/``, every other file in ``build/``
+    and the assembled release in ``releases/<release>/``."""
+
+    sources = {s.key: s for s in cut.load_input_sources()}
+    paths = _paths(tmp_path)
+    argv = cut.national_argv(
+        paths,
+        python="py",
+        spine_sha256="b" * 64,
+        sources=sources,
+        reference=_reference(paths),
+        dry_run=False,
+    )
+    assert argv[argv.index("--out") + 1] == str(paths.cut)
+    assert paths.candidate_h5 == paths.cut / "artifacts" / f"{cut.CANDIDATE_NAME}.h5"
+    assert paths.score_receipt == paths.cut / "build" / "score_vs_reference.json"
+    assert paths.release_dir == paths.cut / "releases" / cut.RELEASE_ID
 
 
 def test_score_argv_names_only_flags_the_scorer_declares(tmp_path, capsys):
@@ -404,9 +408,9 @@ def test_publication_hands_the_build_to_the_emitter_without_making_it_current(
     args = release_publication._parser().parse_args(argv[3:])
     assert args.release_dir == paths.release_dir
     assert args.repo_id == cut.PUBLISH_REPO
-    # The assembler leaves the dataset and its calibration beside the
-    # candidate, outside the release directory.
-    assert args.artifact_root == paths.candidate_h5.parent
+    # The assembler leaves the dataset and its calibration in the build
+    # folder's artifacts/, outside the release directory.
+    assert args.artifact_root == paths.cut / "artifacts"
     assert args.preflight_only is preflight
     assert not args.make_current and not args.promote
 
@@ -652,7 +656,7 @@ BUILD_ROW = "d" * 64
 
 
 class FakeBuild:
-    """Stands in for the six tools: writes what each step writes."""
+    """Stands in for the five tools: writes what each step writes."""
 
     def __init__(
         self,
@@ -683,8 +687,7 @@ class FakeBuild:
             else "national",
             "score_uk_national_candidate.py": "score",
             "validate_uk_reforms.py": "reform-validation",
-            "certify_uk_release_cut.py": "certify",
-            "assemble_uk_release_dir.py": "assemble",
+            "certify_build.py": "certify",
             "microcosm.build.release_publication": "publish",
         }[tool]
         if step == "publish" and "--preflight-only" in argv:
@@ -708,21 +711,27 @@ class FakeBuild:
         log_path.write_text('{"dry_run": true}')
 
     def national(self, log_path):
-        run = self.paths.run_dir
-        run.mkdir(parents=True)
-        self.paths.candidate_h5.write_bytes(b"candidate")
+        # The build folder the national step is given as --out: the dataset
+        # in artifacts/, the build record at the top, every other file in
+        # build/.
+        argv = self.argv["national"]
+        folder = Path(argv[argv.index("--out") + 1])
+        files = folder / "build"
+        (folder / "artifacts").mkdir(parents=True)
+        files.mkdir(parents=True)
+        (folder / "artifacts" / f"{cut.CANDIDATE_NAME}.h5").write_bytes(b"candidate")
         for name in (
             "calibration_diagnostics.json",
             "national_target_registry.json",
             "national_contract_registry.json",
         ):
-            (run / name).write_text("{}")
-        (run / f"{cut.CANDIDATE_NAME}.terminal_gates.json").write_text(self._report())
-        (run / "build_record.json").write_text(
+            (files / name).write_text("{}")
+        (files / f"{cut.CANDIDATE_NAME}.terminal_gates.json").write_text(self._report())
+        (folder / "build_record.json").write_text(
             json.dumps({"artifacts": {"staging_h5": {"sha256": _sha(b"candidate")}}})
         )
-        (run / "logbook-spool").mkdir()
-        (run / "logbook-spool" / f"{BUILD_ROW}.json").write_text("{}")
+        (files / "logbook-spool").mkdir()
+        (files / "logbook-spool" / f"{BUILD_ROW}.json").write_text("{}")
 
     def _reference(self) -> dict:
         record = json.loads(self.paths.reference_record.read_text())
@@ -745,31 +754,35 @@ class FakeBuild:
         )
 
     def certify(self, log_path):
-        run = self.paths.run_dir
+        # What tools/certify_build.py writes for a UK build: the release-cut
+        # report and the certification record in build/, then the assembled
+        # release folder with the record in it. It prints the certification's
+        # summary, then the assembly's, never a tag.
+        argv = self.argv["certify"]
+        assert argv[2:] == [str(self.paths.cut)]
+        self.paths.release_cut_gates.write_text(self._report(shippable=True))
         validation = self.paths.reform_validation
-        (run / f"{cut.CANDIDATE_NAME}.release_cut_gates.json").write_text(
-            self._report(shippable=True)
-        )
-        (run / f"{cut.CANDIDATE_NAME}.release_certification.json").write_text(
-            self._report(
-                shippable=True,
-                candidate={"sha256": _sha(b"candidate")},
-                reference=self._reference(),
-                reform_validation={
+        record = json.dumps(
+            {
+                "kind": "microcosm_release_certification",
+                "certified": True,
+                "dataset": {"sha256": _sha(b"candidate")},
+                "comparison": {"reference": self._reference()},
+                "reform_validation": {
+                    "filename": validation.name,
                     "sha256": _sha(validation.read_bytes())
                     if validation.exists()
-                    else None
+                    else None,
                 },
-            )
+            }
         )
-
-    def assemble(self, log_path):
+        self.paths.certification.write_text(record)
         self.paths.release_dir.mkdir(parents=True)
         (self.paths.release_dir / "release_manifest.json").write_text("{}")
-        # What tools/assemble_uk_release_dir.py prints: the release and the
-        # build, never a tag.
+        (self.paths.release_dir / "release_certification.json").write_text(record)
         log_path.write_text(
-            "assembling...\n"
+            json.dumps({"certified": True, "build": ASSEMBLED_BUILD})
+            + "\nassembling...\n"
             + json.dumps(
                 {
                     "release_id": cut.RELEASE_ID,
@@ -813,20 +826,28 @@ def _all(runner):
     cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
     cut.run_score(runner)
     cut.run_reform_validation(runner)
-    cut.run_certify(runner)
-    return cut.run_assemble(runner)
+    return cut.run_certify(runner)
 
 
 def test_certification_chains_on_the_national_build_row(tmp_path):
+    """The national build chains on the given row; certification, run on the
+    build folder, chains on the build's own row, which certification rows
+    beside it never replace."""
     runner, fake = _runner(tmp_path)
     cut.run_spine(runner, staging_local_only=True)
     cut.run_national(runner, retry=False, logbook_prev_row_digest="a" * 64)
     cut.run_score(runner)
+    national = fake.argv["national"]
+    assert national[national.index("--logbook-prev-row-digest") + 1] == "a" * 64
+    spool = runner.paths.cut / "build" / "logbook-spool"
+    for index in range(2):
+        (spool / f"{index:064x}.json").write_text(
+            json.dumps({"pipeline": "uk-frs-release-certification"})
+        )
+    assert cut.national_logbook_row(runner.paths) == BUILD_ROW
     cut.run_reform_validation(runner)
     cut.run_certify(runner)
-    national, certify = fake.argv["national"], fake.argv["certify"]
-    assert national[national.index("--logbook-prev-row-digest") + 1] == "a" * 64
-    assert certify[certify.index("--logbook-prev-row-digest") + 1] == BUILD_ROW
+    assert fake.argv["certify"][2:] == [str(runner.paths.cut)]
 
 
 @pytest.mark.parametrize("rows", [0, 2])
@@ -835,12 +856,12 @@ def test_certification_needs_exactly_one_build_row(tmp_path, rows):
     cut.run_spine(runner, staging_local_only=True)
     cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
     cut.run_score(runner)
-    spool = runner.paths.run_dir / "logbook-spool"
+    spool = runner.paths.cut / "build" / "logbook-spool"
     for row in spool.glob("*.json"):
         row.unlink()
     for index in range(rows):
         (spool / f"{index:064x}.json").write_text("{}")
-    with pytest.raises(cut.CutError, match="Logbook rows"):
+    with pytest.raises(cut.CutError, match=f"holds {rows} Logbook rows of the build"):
         cut.run_certify(runner)
     assert "certify" not in fake.calls
 
@@ -857,10 +878,12 @@ def test_a_complete_run_executes_each_step_once_and_resumes_to_nothing(tmp_path)
         "score",
         "reform-validation",
         "certify",
-        "assemble",
     ]
+    assert json.loads((runner.paths.cut / "assemble_summary.json").read_text()) == (
+        summary
+    )
     _all(runner)  # every done-check now passes
-    assert len(fake.calls) == 7
+    assert len(fake.calls) == 6
     state = json.loads(runner.paths.state.read_text())
     assert {step: s["status"] for step, s in state["steps"].items()} == {
         step: "done"
@@ -871,7 +894,6 @@ def test_a_complete_run_executes_each_step_once_and_resumes_to_nothing(tmp_path)
             "score",
             "reform-validation",
             "certify",
-            "assemble",
         )
     }
 
@@ -902,8 +924,7 @@ def test_without_publish_only_the_publication_preflight_runs(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize(
-    "failing",
-    ["spine", "national", "score", "reform-validation", "certify", "assemble"],
+    "failing", ["spine", "national", "score", "reform-validation", "certify"]
 )
 def test_a_failed_step_stops_the_run_and_a_rerun_resumes_there(tmp_path, failing):
     runner, fake = _runner(tmp_path)
@@ -918,7 +939,7 @@ def test_a_failed_step_stops_the_run_and_a_rerun_resumes_there(tmp_path, failing
     if failing == "national":
         # The tool refuses an occupied --out; the runner moves the failed
         # attempt aside only when asked.
-        runner.paths.run_dir.mkdir(parents=True, exist_ok=True)
+        (runner.paths.cut / "build").mkdir(parents=True, exist_ok=True)
         with pytest.raises(cut.CutError, match="--retry-national"):
             _all(runner)
         cut.run_national(runner, retry=True, logbook_prev_row_digest=None)
@@ -942,11 +963,28 @@ def test_an_incomplete_spine_is_never_rebuilt_over(tmp_path):
 def test_retrying_the_national_run_keeps_the_failed_attempt(tmp_path):
     runner, fake = _runner(tmp_path)
     cut.run_spine(runner, staging_local_only=True)
-    runner.paths.run_dir.mkdir(parents=True)
-    (runner.paths.run_dir / "evidence.json").write_text("kept")
+    folder = runner.paths.cut
+    (folder / "artifacts").mkdir()
+    (folder / "artifacts" / f"{cut.CANDIDATE_NAME}.h5").write_bytes(b"half")
+    (folder / "build").mkdir()
+    (folder / "build" / "evidence.json").write_text("kept")
+    (folder / "build_record.json").write_text("{}")
+    with pytest.raises(cut.CutError, match="--retry-national"):
+        cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
     cut.run_national(runner, retry=True, logbook_prev_row_digest=None)
-    aside = list(runner.paths.cut.glob("national.failed-*"))
-    assert len(aside) == 1 and (aside[0] / "evidence.json").read_text() == "kept"
+    aside = list(folder.glob("national.failed-*"))
+    assert len(aside) == 1
+    assert (aside[0] / "build" / "evidence.json").read_text() == "kept"
+    assert (aside[0] / "artifacts" / f"{cut.CANDIDATE_NAME}.h5").read_bytes() == (
+        b"half"
+    )
+    assert (aside[0] / "build_record.json").read_text() == "{}"
+    # The spine and the reference stay; the fresh run fills the folder again.
+    assert cut.spine_done(runner.paths)[0]
+    assert runner.paths.reference_record.is_file()
+    assert (folder / "artifacts" / f"{cut.CANDIDATE_NAME}.h5").read_bytes() == (
+        b"candidate"
+    )
 
 
 def test_a_candidate_that_fits_worse_than_its_reference_is_certified(tmp_path):
@@ -1085,15 +1123,14 @@ def test_retried_score_and_certification_keep_the_earlier_evidence(tmp_path):
     receipt = runner.paths.score_receipt
     receipt.write_text('{"evaluation": {"schema_version": 1, "verdict": "failed"}}')
     cut.run_score(runner)
-    kept = list(runner.paths.run_dir.glob("score_vs_reference.json.superseded-*"))
+    files = runner.paths.cut / "build"
+    kept = list(files.glob("score_vs_reference.json.superseded-*"))
     assert len(kept) == 1 and "failed" in kept[0].read_text()
-    certification = (
-        runner.paths.run_dir / f"{cut.CANDIDATE_NAME}.release_certification.json"
-    )
+    certification = files / f"{cut.CANDIDATE_NAME}.release_certification.json"
     certification.write_text('{"shippable": false}')
     cut.run_reform_validation(runner)
     cut.run_certify(runner)
-    kept = list(runner.paths.run_dir.glob(f"{certification.name}.superseded-*"))
+    kept = list(files.glob(f"{certification.name}.superseded-*"))
     assert len(kept) == 1 and "false" in kept[0].read_text()
     assert cut.certify_done(runner.paths)[0]
 
@@ -1111,7 +1148,7 @@ def test_an_incomplete_reform_validation_is_redone_and_kept(tmp_path):
     validation.write_text('{"schema_version": 1, "reforms": []}')
     assert not cut.reform_validation_done(runner.paths)[0]
     cut.run_reform_validation(runner)
-    kept = list(runner.paths.run_dir.glob("reform_validation.json.superseded-*"))
+    kept = list(validation.parent.glob("reform_validation.json.superseded-*"))
     assert len(kept) == 1 and '"reforms": []' in kept[0].read_text()
     assert cut.reform_validation_done(runner.paths)[0]
     assert fake.calls.count("reform-validation") == 1
@@ -1157,6 +1194,9 @@ def test_a_reform_validation_that_stays_incomplete_stops_the_cut(tmp_path):
 
 
 def test_a_certification_of_another_reform_validation_is_not_done(tmp_path):
+    """A reform validation redone after assembly names other bytes than the
+    certified release's record; certification assembles the release folder
+    and refuses an existing one, so the step refuses before it runs."""
     runner, fake = _runner(tmp_path)
     _all(runner)
     assert cut.certify_done(runner.paths)[0]
@@ -1170,9 +1210,11 @@ def test_a_certification_of_another_reform_validation_is_not_done(tmp_path):
         False,
         "certification names another reform validation",
     )
-    cut.run_certify(runner)
-    assert fake.calls.count("certify") == 2
-    assert cut.certify_done(runner.paths)[0]
+    with pytest.raises(
+        cut.CutError, match="certification names another reform validation"
+    ):
+        cut.run_certify(runner)
+    assert fake.calls.count("certify") == 1
 
 
 def test_status_reports_the_reform_validation(tmp_path):
@@ -1313,7 +1355,6 @@ def test_every_step_gets_the_hub_token(tmp_path, monkeypatch):
     cut.run_score(runner)
     cut.run_reform_validation(runner)
     cut.run_certify(runner)
-    cut.run_assemble(runner)
     assert {
         "spine",
         "national-dry-run",
@@ -1541,6 +1582,40 @@ def test_a_certification_against_another_reference_is_not_done(tmp_path):
     )
 
 
+def test_a_cut_re_resolved_after_assembly_refuses_to_certify_over_its_release(
+    tmp_path,
+):
+    """Once the build folder records another reference, its assembled release
+    certifies the earlier comparison; certification assembles the release
+    folder and refuses an existing one, so the step refuses before it runs
+    and names what to move aside."""
+    runner, fake = _runner(tmp_path)
+    _all(runner)
+    _reference(runner.paths, build="uk-frs-calibration-attempt-later", data=b"other")
+    with pytest.raises(cut.CutError, match="certification names another reference"):
+        cut.run_certify(runner)
+    assert fake.calls.count("certify") == 1
+
+
+def test_status_reads_a_state_that_recorded_the_old_assembly_step(tmp_path):
+    """A state.json written when assembly was a step of its own still reads:
+    status lists the certify step, which now assembles, and no assembly
+    step."""
+    runner, _ = _runner(tmp_path)
+    _all(runner)
+    state = json.loads(runner.paths.state.read_text())
+    state["steps"]["assemble"] = {"status": "done", "argv": ["py", "assemble"]}
+    runner.paths.state.write_text(json.dumps(state))
+    out = io.StringIO()
+    with redirect_stdout(out):
+        cut.status(
+            runner.paths, check_current=lambda release: {"build": REFERENCE_BUILD}
+        )
+    text = out.getvalue()
+    assert f"done certify: certified and assembled {ASSEMBLED_BUILD}" in text
+    assert "assemble:" not in text
+
+
 def test_stage1_compares_with_the_cut_reference_by_default(tmp_path):
     runner, fake = _runner(tmp_path)
     cut.run_spine(runner, staging_local_only=True)
@@ -1590,16 +1665,13 @@ def test_the_cut_takes_its_input_mass_reference_from_its_own_reference(tmp_path)
     assert "input_mass_reference" not in {s["key"] for s in manifest["sources"]}
     assert "file_pins" not in manifest
     runner, _ = _runner(tmp_path)
-    argv = cut.certify_argv(
-        runner.paths,
-        python="py",
-        candidate_sha256="d" * 64,
-        spine_sha256="e" * 64,
-        sources=runner.sources,
+    cut.run_spine(runner, staging_local_only=True)
+    cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
+    certify_build = _tool("certify_build")
+    inputs = certify_build.uk_certification_inputs(
+        certify_build.uk_cut_paths(runner.paths.cut)
     )
-    assert argv[argv.index("--input-mass-reference") + 1] == str(
-        runner.paths.reference_input_mass
-    )
+    assert inputs.input_mass_reference == runner.paths.reference_input_mass.resolve()
 
 
 def test_a_reference_without_its_evidence_gets_it_written_not_re_resolved(tmp_path):
@@ -1735,9 +1807,9 @@ def test_the_receipt_says_when_the_build_time_evaluation_is_superseded(tmp_path)
     runner, _ = _runner(tmp_path)
     paths = runner.paths
     assert cut._build_time_evaluation(paths) is None
-    paths.run_dir.mkdir(parents=True)
+    (paths.cut / "build").mkdir(parents=True)
     recorded = cut.read_uk_cut_reference(paths.reference_record).label
-    manifest = paths.run_dir / "rowwise_candidate_manifest.json"
+    manifest = paths.cut / "build" / "rowwise_candidate_manifest.json"
     manifest.write_text(json.dumps({"evaluation": {"reference": recorded}}))
     assert cut._build_time_evaluation(paths) == {
         "reference": recorded,

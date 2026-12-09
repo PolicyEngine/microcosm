@@ -2,7 +2,9 @@
 
 Tracker task 2.6 · 1 (microcosm#1897). The model records what each stage of the
 US builds costs, as measured by recent builds. Its figures come only from
-telemetry; any margin belongs to the planner that reads them.
+telemetry; any margin belongs to the planner that reads them. The pooled-stage
+planner (`microcosm.build.pool_planner`, tracker task 2.6 · 2) plans each
+measured peak it reads 25% above it.
 
 - The data: `packages/microcosm-build/src/microcosm/build/stage_cost_model.json`,
   shipped in the `microcosm-build` wheel.
@@ -121,8 +123,9 @@ Over those stages, the reading takes:
 - the tree's largest peak;
 - the CPU and wall seconds added up.
 
-The batch band comes from the plan's `maximum_batch_size`.
-`post_export_pool.SMALL_BATCH_HOUSEHOLDS` is the model's band boundary, so the
+The batch band comes from the plan's `maximum_batch_size`. The pooled-stage
+planner (`microcosm.build.pool_planner`, tracker task 2.6 · 2) finds its
+figures with the same boundary (`find` with the run's batch size), so the
 planned worker peak and the measured one split batches the same way.
 
 ### Sample runs and household limits
@@ -188,8 +191,9 @@ These entries are unmeasured, with their reasons:
 
 - the `post_export_scoring` pool, in both batch bands: the 27 November
   certification scored serially, and no certification has scored in a pool
-  and reported it since. Until one does, the planner (tracker task 2.6 · 2)
-  keeps its own setting for post-export scoring.
+  and reported it since. Until one does, the pooled-stage planner (tracker
+  task 2.6 · 2) plans post-export scoring with its interim figures (tracker
+  decision 1.4 · 6).
 - the local-area release's five stages (`materialize`, `calibrate`, `qa`,
   `finalize`, `package`): its only run, on 4 December 2026, stopped reporting
   during `materialize`.

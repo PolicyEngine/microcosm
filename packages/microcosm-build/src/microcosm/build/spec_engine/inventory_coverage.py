@@ -439,11 +439,14 @@ EXPECTED_HASHES = {
     # does.
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
+    # Calibration from stored target rows, a target_rows argument on solve's
+    # entries, moves both again: solve's attested bytes change; without the
+    # argument no solve changes, and no draw does.
     # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
     # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
     # the sign classifier's inputs at new edges, so some imputed values change.
-    "seed_map": "276c0e4ec890236889d6f5e992e67fd0efac37a18087b68b3ea86fc631308e07",
-    "seed_protocol": "85d92a06053b4f86dd8aec15673bdfe758eceec7d26afd33f0f800503ce16dd7",
+    "seed_map": "b6ca8174eff99160d0c4b0901fe531249e9c7310d5fba9a723497b03895e13e5",
+    "seed_protocol": "4ef8b1b80099348fd59f35dd133f4c147d609c30275dc36f17c09cff6f4c34e3",
     "source_manifest": "e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47",
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
