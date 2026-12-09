@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -1950,7 +1951,7 @@ def test_the_release_gates_are_dry_run_before_the_release_starts() -> None:
 
 
 def _dry_run_left_by_a_stopped_driver(
-    tmp_path: Path, *, recorded_key: str
+    tmp_path: Path, *, recorded_key: str, list_read_on: str | None = "today"
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the driver's release-gate dry run section where an earlier driver
     was stopped during the dry run and its supervisor then finished it: an
@@ -1969,6 +1970,23 @@ def _dry_run_left_by_a_stopped_driver(
         json.dumps({"refusal": None, "returncode": 2}, indent=1) + "\n"
     )
     (run / "release-dry-run.key").write_text(recorded_key + "\n")
+    # The day the dry run read the QRF tail-concentration exception list.
+    register: dict[str, str] = {"path": "us/qrf_tail_exceptions.json"}
+    if list_read_on is not None:
+        register["evaluated_on"] = (
+            datetime.now(UTC).date().isoformat()
+            if list_read_on == "today"
+            else list_read_on
+        )
+    (run / "release-dry-run.json").write_text(
+        json.dumps(
+            {
+                "checks": [
+                    {"name": "qrf_tail_register", "details": {"register": register}}
+                ]
+            }
+        )
+    )
     settings = {
         "RELEASE_PENDING": "1",
         "ROUTE_A_DRY_RUN": "1",
@@ -1995,7 +2013,13 @@ def _dry_run_left_by_a_stopped_driver(
     script += "dry_run_command() { DRY_RUN_ARGV=(/w/python -B dry_run.py); }\n"
     script += "write_config() { :; }\n"
     script += 'wait_resources() { echo launched >> "$LAUNCHED"; exit 0; }\n'
-    for name in ("release_settings_key", "stage_done", "result_accepted", "run_stage"):
+    for name in (
+        "release_settings_key",
+        "stage_done",
+        "result_accepted",
+        "run_stage",
+        "dry_run_read_list_today",
+    ):
         script += _function(name) + "\n"
     script += source[start:end] + 'echo "KEY=$DRY_KEY"\n'
     result = subprocess.run(
@@ -2722,3 +2746,25 @@ def test_route_a_passes_and_hashes_no_per_run_qrf_tail_file() -> None:
     assert "--qrf-tail-concentration-exclusions" not in source
     assert "QRF_TAIL_EXCLUSIONS" not in source
     assert "qrf_tail_exclusions" not in source
+
+
+@pytest.mark.parametrize("list_read_on", ["2026-01-05", None])
+def test_a_dry_run_that_read_the_qrf_tail_list_on_an_earlier_day_runs_again(
+    tmp_path: Path, list_read_on: str | None
+) -> None:
+    """A dry run's verdict on the QRF tail-concentration exception list holds
+    for the day it read the list (its at-risk lines cover expiries within 7
+    days of it), so an accepted dry run with the same settings runs again on
+    a later day, or when its report does not say the day (review round 2 of
+    tracker task 7b · 11)."""
+    first, _ = _dry_run_left_by_a_stopped_driver(tmp_path / "first", recorded_key="any")
+    key_now = re.search(r"^KEY=([0-9a-f]{64})$", first.stdout, re.M)
+    assert key_now is not None
+
+    earlier, run = _dry_run_left_by_a_stopped_driver(
+        tmp_path / "earlier", recorded_key=key_now.group(1), list_read_on=list_read_on
+    )
+
+    assert earlier.returncode == 0, earlier.stdout + earlier.stderr
+    assert (tmp_path / "earlier" / "launched.txt").read_text() == "launched\n"
+    assert len(list(run.glob("release-dry-run-sup.stale-*"))) == 1

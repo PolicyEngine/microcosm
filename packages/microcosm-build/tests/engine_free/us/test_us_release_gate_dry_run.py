@@ -1913,6 +1913,10 @@ def test_dry_run_reports_receipts_the_release_may_find_otherwise_as_at_risk(
     assert not any(
         line.startswith(builder.US_QRF_TAIL_RECEIPT_PREFIX) for line in tail.failures
     )
+    # farm_income is concentrated: the release passes it once its entry is in
+    # force, so its concentration is at risk, not certain (review round 2).
+    assert not any("farm_income" in line for line in tail.failures)
+    assert tail.status == "AT_RISK"
     receipt_risks = [
         line
         for line in tail.at_risks
@@ -1924,6 +1928,76 @@ def test_dry_run_reports_receipts_the_release_may_find_otherwise_as_at_risk(
     assert any("expires on" in line for line in receipt_risks)
     assert any("in force from" in line for line in receipt_risks)
     assert tail.details["register"]["evaluated_on"] == today.isoformat()
+
+
+def _qrf_tail_list_with_a_pending_entry_on_a_column_not_concentrated(tmp_path):
+    """estate_income and farm_income are concentrated in ``tail_frame`` and
+    in force; alimony_income is under the threshold and its entry comes into
+    force in 30 days."""
+
+    today = datetime.now(UTC).date()
+    in_force = (
+        (today - timedelta(days=30)).isoformat(),
+        (today + timedelta(days=400)).isoformat(),
+    )
+    return _qrf_tail_test_list(
+        tmp_path,
+        {
+            "estate_income": ("concentrated", *in_force),
+            "farm_income": ("concentrated", *in_force),
+            "alimony_income": (
+                "approved ahead",
+                (today + timedelta(days=30)).isoformat(),
+                (today + timedelta(days=400)).isoformat(),
+            ),
+        },
+    )
+
+
+def test_dry_run_fails_for_certain_on_a_pending_entry_for_a_column_not_concentrated(
+    builder, tail_frame, monkeypatch, tmp_path
+) -> None:
+    """Before its approved_on the release fails on the receipt; from then on
+    the entry is in force for a column under the threshold, which fails as
+    stale. Either way the release fails, so the dry run's failure is certain
+    (review round 2 of tracker task 7b · 11)."""
+
+    exception_list = _qrf_tail_list_with_a_pending_entry_on_a_column_not_concentrated(
+        tmp_path
+    )
+    monkeypatch.setattr(builder, "_qrf_tail_exception_list", lambda: exception_list)
+    checks = _sample_dry_run_checks(builder, tail_frame, monkeypatch, sample=None)
+    tail = {check.name: check for check in checks}["qrf_tail_register"]
+
+    assert tail.status == "FAIL"
+    [pending_line] = tail.failures
+    assert pending_line.startswith("alimony_income: exception receipt")
+    assert "in force from" in pending_line
+    assert "fails as well" in pending_line
+    assert not any("alimony_income" in line for line in tail.at_risks)
+
+
+def test_a_sample_dry_run_reports_a_pending_entry_as_at_risk(
+    builder, tail_frame, monkeypatch, tmp_path
+) -> None:
+    """A sample build records the register mismatch as information, so once
+    a pending entry is in force the sample passes: only the receipt counts,
+    and it is at risk (review round 2 of tracker task 7b · 11)."""
+
+    exception_list = _qrf_tail_list_with_a_pending_entry_on_a_column_not_concentrated(
+        tmp_path
+    )
+    monkeypatch.setattr(builder, "_qrf_tail_exception_list", lambda: exception_list)
+    checks = _sample_dry_run_checks(
+        builder, tail_frame, monkeypatch, sample={"households": 3000}
+    )
+    tail = {check.name: check for check in checks}["qrf_tail_register"]
+
+    assert tail.status == "AT_RISK"
+    assert tail.details["sample_build"]["enforced_failures"] == []
+    [pending_line] = tail.details["sample_build"]["enforced_at_risks"]
+    assert pending_line.startswith("alimony_income: exception receipt")
+    assert PreflightReport(checks=tuple(checks)).exit_code == 2
 
 
 def test_dry_run_fails_on_a_qrf_tail_receipt_out_of_force(
