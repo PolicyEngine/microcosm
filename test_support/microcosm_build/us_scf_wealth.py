@@ -48,6 +48,9 @@ from microcosm.build.us_runtime import (
     with_us_scf_wealth_inputs,
 )
 from microcosm.build.us_runtime.scf_wealth import (
+    SCF_2022_INCOME_LAG_FACTOR,
+    SCF_MASKED_BUSINESS_LOSS,
+    _decode_scf_business_farm_rental_income,
     _household_head_mask,
     _household_head_predictor_table,
     _recipient_cps_race,

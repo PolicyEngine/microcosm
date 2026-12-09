@@ -143,17 +143,112 @@ def test_load_donor_carries_business_and_market_income(tmp_path) -> None:
     )
 
 
-def test_recipient_business_income_sums_self_employment_farm_and_rental() -> None:
-    person = _person_rows(3)
+def test_business_income_codes_decode_and_reported_losses_stay() -> None:
+    lag = SCF_2022_INCOME_LAG_FACTOR
+    survey = {
+        # code-only sums: "nothing" (-1 per item) and masked losses (-9 per item)
+        "nothing": (-1.0, 0.0),
+        "nothing_twice": (-2.0, 0.0),
+        "masked": (-9.0, SCF_MASKED_BUSINESS_LOSS),
+        "masked_and_nothing": (-10.0, SCF_MASKED_BUSINESS_LOSS),
+        "masked_twice": (-18.0, SCF_MASKED_BUSINESS_LOSS),
+        # reported amounts, with or without a code added, stay as they are
+        "reported_loss": (-50_000.0, -50_000.0 * lag),
+        "reported_small_loss": (-11.0, -11.0 * lag),
+        "nothing_plus_loss": (-235_001.0, -235_001.0 * lag),
+        "zero": (0.0, 0.0),
+        "income": (8_000.0, 8_000.0 * lag),
+    }
+    values = pd.Series([value * lag for value, _ in survey.values()])
+    decoded = _decode_scf_business_farm_rental_income(values)
+    np.testing.assert_allclose(decoded, [expected for _, expected in survey.values()])
+
+
+def test_load_donor_decodes_business_income_codes(tmp_path) -> None:
+    raw = _raw_scf_summary()
+    lag = SCF_2022_INCOME_LAG_FACTOR
+    raw.loc[0, "bussefarminc"] = -1.0 * lag
+    raw.loc[1, "bussefarminc"] = -18.0 * lag
+    raw.loc[2, "bussefarminc"] = -40_000.0
+    path = tmp_path / "rscfp2022.dta"
+    raw.to_stata(path, write_index=False)
+    donor = load_scf_2022_financial_asset_donor(path)
+    np.testing.assert_allclose(
+        donor.loc[:2, "business_farm_rental_income"],
+        [0.0, SCF_MASKED_BUSINESS_LOSS, -40_000.0],
+        rtol=1e-6,
+    )
+    np.testing.assert_allclose(
+        donor["market_income"],
+        donor["employment_income"]
+        + donor["business_farm_rental_income"]
+        + donor["interest_dividend_income"]
+        + donor["social_security_pension_income"],
+    )
+
+
+def test_asset_draw_sees_a_head_whose_self_employment_is_all_sstb(
+    monkeypatch,
+) -> None:
+    # QBI reconciliation can move a head's whole Schedule C amount to the SSTB
+    # leaf before the asset draw; the draw must still see it.
+    import microcosm.fit as fit_module
+
+    drawn: list[pd.DataFrame] = []
+    real_qrf = fit_module.QRF
+
+    class SpyQRF(real_qrf):
+        def fit(self, *args, **kwargs):
+            fitted = super().fit(*args, **kwargs)
+            real_predict = fitted.predict
+
+            def predict(frame, *p_args, **p_kwargs):
+                drawn.append(frame.copy())
+                return real_predict(frame, *p_args, **p_kwargs)
+
+            fitted.predict = predict
+            return fitted
+
+    monkeypatch.setattr(fit_module, "QRF", SpyQRF)
+    person = _person_rows(30)
+    head = np.flatnonzero(_household_head_mask(person))[0]
     person["self_employment_income_before_lsr"] = 0.0
-    person["farm_operations_income"] = 0.0
-    person["rental_income"] = 0.0
-    person.loc[0, "self_employment_income_before_lsr"] = 12_000.0
-    person.loc[0, "farm_operations_income"] = -3_000.0
-    person.loc[0, "rental_income"] = 1_500.0
+    person["sstb_self_employment_income_before_lsr"] = 0.0
+    person.loc[person.index[head], "sstb_self_employment_income_before_lsr"] = 60_000.0
+    impute_us_scf_financial_assets(person, _donor_table(), seed=3, n_estimators=10)
+    assert len(drawn) == 1
+    business = drawn[0]["business_farm_rental_income"].to_numpy()
+    assert np.count_nonzero(business) == 1
+    assert business.max() == 60_000.0
+    row = int(np.argmax(business))
+    assert drawn[0]["market_income"].iloc[row] >= 60_000.0
+
+
+def test_recipient_business_income_sums_schedule_c_e_and_f_leaves() -> None:
+    person = _person_rows(3)
+    leaves = {
+        "self_employment_income_before_lsr": 12_000.0,
+        "sstb_self_employment_income_before_lsr": 7_000.0,
+        "farm_operations_income": -3_000.0,
+        "rental_income": 1_500.0,
+        "partnership_income": 40_000.0,
+        "s_corp_income": 900.0,
+        "estate_income": 250.0,
+        "farm_rent_income": 600.0,
+    }
+    # Subsets or non-additive measures of the leaves above: never added.
+    not_added = {
+        "passive_partnership_s_corp_income": 30_000.0,
+        "partnership_self_employment_net_earnings": 5_000.0,
+        "farm_income": 8_000.0,
+    }
+    for column in (*leaves, *not_added):
+        person[column] = 0.0
+    for column, value in {**leaves, **not_added}.items():
+        person.loc[0, column] = value
     features = _household_head_predictor_table(person)
     assert tuple(features.columns) == SCF_FINANCIAL_ASSET_PREDICTORS
-    assert features.loc[0, "business_farm_rental_income"] == 10_500.0
+    assert features.loc[0, "business_farm_rental_income"] == sum(leaves.values())
     np.testing.assert_allclose(
         features["market_income"],
         features["employment_income"]
@@ -161,7 +256,7 @@ def test_recipient_business_income_sums_self_employment_farm_and_rental() -> Non
         + features["interest_dividend_income"]
         + features["social_security_pension_income"],
     )
-    # A table without the three columns reads them as zero.
+    # A table without the leaves reads them as zero.
     bare = _household_head_predictor_table(_person_rows(3))
     assert (bare["business_farm_rental_income"] == 0.0).all()
 

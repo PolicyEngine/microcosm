@@ -38,8 +38,8 @@ income. SCF-side values are ``age``, ``hhsex``, ``racecl5``, ``married``,
 ``kids``, ``wageinc``, ``intdivinc``, and ``ssretinc``; ``wgt`` is the survey
 weight. Missing-data sentinels (-1, -7, -8, -9) become 0 at the source boundary.
 The financial-asset QRF adds two income predictors (microcosm#1712):
-business, farm and rental income (SCF ``bussefarminc``) and market income, the
-sum of the four income measures. Without them a family whose wage, interest and
+business, farm and rental income (SCF ``bussefarminc``: Schedule C, E and F
+income) and market income, the sum of the four income measures. Without them a family whose wage, interest and
 pension income is low but whose business or rental income is not looks poor to
 the model, and the SCF half drew more liquid wealth for low-income families
 than the SCF itself reports. Net worth keeps the shared eight.
@@ -291,9 +291,12 @@ SCF_WEALTH_PREDICTORS: tuple[str, ...] = (
 
 #: The income predictors the financial-asset QRF adds to the shared eight
 #: (microcosm#1712). ``business_farm_rental_income`` is SCF ``bussefarminc``
-#: (X5704 + X5714: business, sole-proprietorship and farm income plus rent,
-#: trust and royalty income), signed. ``market_income`` sums it with the three
-#: shared income predictors; transfers and capital gains stay out, so no
+#: (X5704 + X5714: Schedule C and F income plus Schedule E rent, royalty,
+#: partnership, S-corp and trust income), signed. ``market_income`` sums it with the three
+#: shared income predictors, so it includes Social Security and pensions. It
+#: leaves out capital gains and the SCF's ``transfothinc`` items (X5716
+#: unemployment and workers' compensation, X5718 child support and alimony,
+#: X5720 TANF, SNAP and SSI, and X5724 other sources), so no means-tested
 #: benefit amount enters the draw.
 SCF_FINANCIAL_ASSET_INCOME_PREDICTORS: tuple[str, ...] = (
     "business_farm_rental_income",
@@ -307,6 +310,48 @@ SCF_FINANCIAL_ASSET_PREDICTORS: tuple[str, ...] = (
 
 #: SCF summary-extract missing-data sentinels (manifest ``replace_sentinels``).
 _SCF_SENTINELS: tuple[int, ...] = (-1, -7, -8, -9)
+
+#: The Fed's macro moves 2021 income to 2022 dollars by CPI-U-RS 4315 / 3992
+#: (bulletin.macro.txt, 2022 ``CPILAG``). Dividing a 2022-dollar income value
+#: by it restores the survey's own units.
+SCF_2022_INCOME_LAG_FACTOR = 4315 / 3992
+#: Public-file codes in X5704 and X5714 (2022 codebook): -1 is "Nothing", and
+#: -9 is a negative value masked because total income X5729 is negative (-2,
+#: "negative value inferred", does not occur in 2022). The macro sets
+#: ``BUSSEFARMINC = X5704 + X5714`` without decoding them and then adjusts
+#: for inflation, so an exact-value sentinel check never matches. In survey
+#: units the code-only sums are -1 and -2 (nothing) and -9, -10 and -18 (a
+#: masked loss, with or without a "nothing" code).
+_SCF_BUSINESS_NOTHING_SUMS: tuple[float, ...] = (-1.0, -2.0)
+_SCF_BUSINESS_MASKED_LOSS_SUMS: tuple[float, ...] = (-9.0, -10.0, -18.0)
+#: A masked loss keeps its sign at the smallest size, so it ranks just below
+#: zero; the code's $10-$19 carries no information about its size (2022 $).
+SCF_MASKED_BUSINESS_LOSS = -1.0
+
+
+def _decode_scf_business_farm_rental_income(values: pd.Series) -> np.ndarray:
+    """Decode ``bussefarminc`` codes in 2022 dollars.
+
+    A "nothing" code becomes 0 and a masked loss becomes
+    ``SCF_MASKED_BUSINESS_LOSS``. A code added to a reported amount shifts it
+    by at most $19 and is left as is.
+    """
+
+    dollars = (
+        pd.to_numeric(values, errors="coerce").fillna(0.0).to_numpy(dtype=np.float64)
+    )
+    survey = dollars / SCF_2022_INCOME_LAG_FACTOR
+
+    def _is_code(codes: tuple[float, ...]) -> np.ndarray:
+        return np.isin(np.round(survey, 3), codes) & (
+            np.abs(survey - np.round(survey)) < 1e-3
+        )
+
+    decoded = dollars.copy()
+    decoded[_is_code(_SCF_BUSINESS_NOTHING_SUMS)] = 0.0
+    decoded[_is_code(_SCF_BUSINESS_MASKED_LOSS_SUMS)] = SCF_MASKED_BUSINESS_LOSS
+    return decoded
+
 
 #: SCF ``racecl5`` -> ``cps_race`` code (retired ``datasets/scf/scf.py``:
 #: 1 White, 2 Black, 3 Hispanic, 4 Asian, 5 -> 7 Other).
@@ -1169,9 +1214,10 @@ def load_scf_2022_financial_asset_donor(
     for column in (*SCF_WEALTH_PREDICTORS, _DONOR_WEIGHT_COLUMN):
         donor[column] = predictors[column].to_numpy(dtype=np.float64)
     # Business, farm and rental income is signed: losses are source signal.
-    donor["business_farm_rental_income"] = _replace_sentinels(
+    # Public-file codes are decoded first (see _SCF_BUSINESS_NOTHING_SUMS).
+    donor["business_farm_rental_income"] = _decode_scf_business_farm_rental_income(
         raw["bussefarminc"]
-    ).to_numpy(dtype=np.float64)
+    )
     donor["market_income"] = _market_income(donor)
     return donor.loc[donor[_DONOR_WEIGHT_COLUMN] > 0].reset_index(drop=True)
 
@@ -1231,14 +1277,28 @@ _RECIPIENT_SS_PENSION_COLUMNS = (
     "taxable_public_pension_income",
     "tax_exempt_public_pension_income",
 )
-#: SCF ``bussefarminc`` counterpart: self-employment, farm and rental income.
-#: ACS ``SEMP`` already includes farm self-employment and the ACS transfer
-#: keeps ``farm_operations_income`` at zero on those rows, so farm income is
-#: counted once on either spine.
+#: SCF ``bussefarminc`` counterpart, by the IRS lines the SCF questions name.
+#: X5704 is Form 1040 Schedule 1 lines 3 and 6: Schedule C (non-SSTB and SSTB
+#: self-employment, which are disjoint leaves) and Schedule F farm operations.
+#: X5714 is line 5, Schedule E: rents and royalties, partnership and S-corp
+#: income, estates and trusts, and farm rent. ``passive_partnership_s_corp_income``
+#: and ``partnership_self_employment_net_earnings`` classify income already in
+#: these leaves, and ``farm_income`` is Schedule J averaging, so none is added.
+#: On ACS rows ``acs_self_employment_identity_gate`` requires all of ``SEMP``
+#: to sit on one Schedule C leaf and none on farm operations, so farm income is
+#: counted once on either spine. ASEC rows carry only Schedule C, F and rent:
+#: partnership, S-corp, SSTB, estate and farm-rent leaves come from PUF
+#: records, and ASEC survivor payments from trusts (``SUR_VAL``) are not
+#: carried at all.
 _RECIPIENT_BUSINESS_FARM_RENTAL_COLUMNS = (
     "self_employment_income_before_lsr",
+    "sstb_self_employment_income_before_lsr",
     "farm_operations_income",
     "rental_income",
+    "partnership_income",
+    "s_corp_income",
+    "estate_income",
+    "farm_rent_income",
 )
 
 #: Raw/derived recipient person columns the predictor construction reads.

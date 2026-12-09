@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 02787e02669749f53f5dc28c9192e84c36dbea16116a3ce7ad059dca239e0bee
+  sha256: 021e6f74e8d61059b8c689f2f655086918f6827bc0a9c24c6d745ac7356515d9
 stage_manifest:
   version: 1
   country: us
@@ -1510,8 +1510,9 @@ stages:
     own balance and the rest is the reference person''s Parent PLUS loan. Balances are 2025 survey-date
     dollars; the FSA calibration (microcosm#1074) pins totals. The SCF financial-asset QRF adds two income
     predictors to the shared eight (microcosm#1712): business_farm_rental_income is SCF bussefarminc (X5704
-    + X5714; CPS self_employment_income_before_lsr + farm_operations_income + rental_income), and market_income
-    sums it with the three shared income predictors. The net-worth QRF keeps the shared eight.'
+    + X5714; CPS Schedule C, E and F leaves: self-employment including SSTB, farm operations, rent, partnership
+    and S-corp, estate and trust, and farm rent), and market_income sums it with the three shared income
+    predictors. The net-worth QRF keeps the shared eight.'
 - stage: ssi_disability_criteria
   survey: Census SIPP
   source: https://www.census.gov/programs-surveys/sipp.html
