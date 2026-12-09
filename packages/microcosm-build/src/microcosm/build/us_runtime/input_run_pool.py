@@ -199,6 +199,9 @@ def plan_input_run_workers(
     - Each worker is capped at ``max(W, room / workers)`` of memory
       footprint and replaced only when over it; it inherits the build
       process's thread variables.
+    - New units and worker starts wait while this machine's free memory,
+      less what busy workers may still grow by to reach W each, is below W
+      (the pool's ``planned_worker_peak_bytes``, tracker task 2.6 · 3).
 
     ``maximum_batch_size`` is the number of households in the run's largest
     batch (the release tool passes the batch plan's largest batch, not

@@ -38,7 +38,7 @@ import numpy as np
 import pytest
 
 import microcosm.build.us_runtime.other_health_insurance as other_health_insurance
-from microcosm.build import stage_cost_readings, worker_pool
+from microcosm.build import stage_cost_readings
 from microcosm.build.us_runtime.input_run_pool import (
     ACA_SOURCE_INPUT_RUN,
     DECEMBER_SSI_RUN,
@@ -73,6 +73,8 @@ from test_support.microcosm_build.worker_pool_identity import (
 VARIABLE = "MICROCOSM_BUILD_ENGINE_WORKERS"
 #: Three batches of the identity frame's five households.
 BATCH_SIZE = 2
+GIB = 2**30
+PLENTY_OF_FREE_MEMORY = 1024 * GIB
 RUN_NAMES = (
     DECEMBER_SSI_RUN,
     ACA_SOURCE_INPUT_RUN,
@@ -87,20 +89,20 @@ def builder():
     return _load_builder_module()
 
 
-def _ample_free_memory() -> int:
-    return 1024 * 2**30
-
-
 @pytest.fixture(autouse=True)
 def _stand_ins(builder, monkeypatch):
+    from microcosm.build import worker_pool as worker_pool_module
+
     for name in (*ENVIRONMENT_OPTIONS, VARIABLE):
         monkeypatch.delenv(name, raising=False)
+    # Pools whose settings carry a planned worker peak read this machine's
+    # free memory before each unit and worker start (tracker task 2.6 · 3);
+    # psutil, which reads it, is not installed here. A reading far above any
+    # worker's peak holds nothing.
+    monkeypatch.setattr(
+        worker_pool_module, "_free_memory_bytes", lambda: PLENTY_OF_FREE_MEMORY
+    )
     install_stand_ins(builder, monkeypatch)
-    # The pooled-stage planner gives each pool one worker's planned peak, so
-    # the pool reads free memory to hold new units while it is low (tracker
-    # tasks 2.6 · 3 and 2.6 · 5); these tests read a fixed, ample figure, so
-    # they need no psutil and no hold starts.
-    monkeypatch.setattr(worker_pool, "_free_memory_bytes", _ample_free_memory)
     # The ACA run checks the frame for formula-owned columns against the
     # installed policyengine-us before any batch; the stand-ins read none.
     monkeypatch.setattr(builder, "_assert_no_formula_owned_columns", lambda frame: None)
@@ -455,6 +457,61 @@ def test_the_pool_settings_add_only_the_lock_check_record(
     assert settings.worker_environment == lock_check_record
     assert settings.max_units_per_worker is None
     assert settings.memory_cap_bytes is not None
+    # The plan's worker peak, for two-household batches.
+    assert settings.planned_worker_peak_bytes == 6 * GIB
+
+
+def test_a_run_held_for_free_memory_gives_this_process_s_bytes(
+    builder, monkeypatch, tmp_path, capsys
+) -> None:
+    """With less free memory than one worker's planned peak, the run's pool
+    holds new batches and worker starts while a batch runs, so one worker
+    runs every batch, one at a time. The result is still this process's
+    bytes; the pool's record holds the hold's figures, and a line naming the
+    run is printed when the hold starts and when it ends."""
+
+    from microcosm.build import worker_pool as worker_pool_module
+
+    serial = _run(builder, SNAP_ELIGIBILITY_RUN)
+    monkeypatch.setattr(worker_pool_module, "_free_memory_bytes", lambda: 1 * GIB)
+    capsys.readouterr()
+    request = _pooling(builder, tmp_path, "3")
+    held = _run(builder, SNAP_ELIGIBILITY_RUN, input_run_workers=request)
+    printed = capsys.readouterr().out
+
+    assert canonical_result_bytes(held) == canonical_result_bytes(serial)
+    record = request.records[SNAP_ELIGIBILITY_RUN]
+    assert record["plan"]["worker_peak_bytes"] == 6 * GIB
+    pool = record["pool"]
+    assert pool["units_completed"] == 3
+    assert pool["worker_starts"] == 1
+    assert pool["max_live_workers"] == 1
+    assert {
+        name: pool.get(name)
+        for name in ("holds", "units_sent_while_held", "lowest_free_memory_bytes")
+    } == {"holds": 1, "units_sent_while_held": 3, "lowest_free_memory_bytes": GIB}
+    assert pool.get("held_seconds", 0) > 0
+    # The printed plan also names free memory; these are the hold's lines.
+    held_lines = [
+        line
+        for line in printed.splitlines()
+        if line.startswith(
+            (
+                "The SNAP eligibility run holds ",
+                "The SNAP eligibility run stopped holding ",
+            )
+        )
+    ]
+    assert len(held_lines) == 2, printed
+    assert held_lines[0] == (
+        "The SNAP eligibility run holds new units and worker starts: 1.00 GiB "
+        "free memory, less 0.00 GiB that busy workers may still grow by, is "
+        "below one worker's planned peak of 6.00 GiB."
+    )
+    assert held_lines[1].startswith(
+        "The SNAP eligibility run stopped holding for free memory after "
+    )
+    assert held_lines[1].endswith(" s: the run ended.")
 
 
 def test_the_build_s_request_reports_each_run_at_its_stage(

@@ -134,6 +134,7 @@ def test_cores_and_batches_bound_the_planner_s_count() -> None:
     assert _plan(cores=1).workers == 1
     assert _plan(batches=5).workers == 5
     assert _plan(batch=5_000).worker_peak.bytes == 8 * GIB
+    assert _plan(batch=5_000).pool_settings().planned_worker_peak_bytes == 8 * GIB
     assert _plan(batch=5_000).workers == 75 // 8
 
 
@@ -235,6 +236,11 @@ def test_the_record_and_the_printed_plan() -> None:
     )
     assert "This process's footprint 20.00 GiB and 1.00 GiB for its results" in line
     assert "batches of up to 2,000 households" in line
+    assert line.endswith(
+        " New units and worker starts wait while this machine's free memory, "
+        "less what busy workers may still grow by to reach 6.00 GiB each, is "
+        "below 6.00 GiB."
+    )
 
 
 def _formula_before_the_planner(

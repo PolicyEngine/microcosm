@@ -371,6 +371,10 @@ def pool_report_record(report: WorkerPoolReport) -> dict[str, object]:
         "max_live_workers": report.max_live_workers,
         "peak_worker_memory_bytes": report.peak_worker_memory_bytes,
         "workers_stopped_over_cap": report.workers_stopped_over_cap,
+        "holds": report.holds,
+        "held_seconds": report.held_seconds,
+        "lowest_free_memory_bytes": report.lowest_free_memory_bytes,
+        "units_sent_while_held": report.units_sent_while_held,
     }
 
 
@@ -454,6 +458,9 @@ def plan_target_compilation_workers(
     - Each worker is capped at ``max(W, room / workers)`` of memory
       footprint and replaced only when over it; it inherits the build
       process's thread variables.
+    - New units and worker starts wait while this machine's free memory,
+      less what busy workers may still grow by to reach W each, is below W
+      (the pool's ``planned_worker_peak_bytes``, tracker task 2.6 · 3).
 
     ``environment`` supplies the three settings. ``model`` is the stage cost
     model, the packaged one when ``None``. ``total_memory_bytes`` and
