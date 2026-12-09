@@ -32,6 +32,7 @@ from microcosm.build.spec_engine.compiler_ir import compile_spec
 from microcosm.build.trace import canonical_json_bytes
 from microcosm.build.uk_runtime import terminal_gates, weighted_integrity
 from microcosm.data.contract import publishes_to_build_folder, required_release_files
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.microcosm_data.build_folders import BE_RELEASE_IDS
 from test_support.paths import paths_for
 
@@ -2829,7 +2830,7 @@ def test_catalog_carries_a_country_currency_into_the_compiled_inventory(
             for row in compile_spec(spec).to_wire()["typed_inventory"]["columns"]
         }
 
-    shipped = units(load_bundle(country))
+    shipped = units(packaged_bundle(country))
     changed = units(load_bundle(_package_with_catalog_unit(tmp_path, country, unit)))
     # The helper edits the first authored count column; bind the compiled
     # change to that source key, so a wrong-row edit cannot pass.

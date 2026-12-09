@@ -8,7 +8,7 @@ from dataclasses import fields, is_dataclass
 
 import pytest
 
-from microcosm.build.spec_engine import ResolvedSpec, load_bundle
+from microcosm.build.spec_engine import ResolvedSpec
 from microcosm.build.spec_engine.battery_semantics import (
     project_battery_legacy_contract,
 )
@@ -38,6 +38,7 @@ from microcosm.build.us_runtime.us_late_overlap_ownership import (
 from microcosm.build.us_runtime.us_late_producer_registry import (
     us_late_producer_schedule_receipt,
 )
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -63,7 +64,7 @@ def _json_ready(value: object) -> object:
 
 @pytest.fixture(scope="module")
 def resolved_us_spec() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")

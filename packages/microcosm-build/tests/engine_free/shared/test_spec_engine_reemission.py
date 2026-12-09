@@ -25,11 +25,12 @@ from microcosm.build.spec_engine.legacy_adapter import (
 from microcosm.build.spec_engine.loader import bundle_lock_bytes
 from microcosm.build.spec_engine.plan_lock import assert_plan_lock_current
 from microcosm.build.spec_engine.yaml12 import load_yaml12
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
 
 @pytest.fixture(scope="module")
 def resolved_us():
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 def _mapping(value: object) -> dict[str, object]:
@@ -49,7 +50,7 @@ def test_resolved_bundle_round_trip_is_lossless_deterministic_and_alias_free(
     tmp_path: Path,
     country: str,
 ) -> None:
-    resolved = load_bundle(country)
+    resolved = packaged_bundle(country)
     expected_files = resolved_bundle_bytes(resolved)
     assert expected_files == resolved_bundle_bytes(resolved)
 

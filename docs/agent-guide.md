@@ -138,8 +138,8 @@ or country mapping.
 
 Each ordinary behavioral job has a Python 3.13/3.14 matrix and reports the 25
 slowest tests. The engine-free job installs no country extra, always runs every
-engine-free test, and distributes files across two pytest workers with
-`--dist loadfile`.
+engine-free test, and distributes files across four pytest workers (the
+runner's four vCPUs) with `--dist loadfile`.
 Changed-file selection only controls the more resource-intensive country jobs.
 A documentation-only pull request selects neither country; a US-only or UK-only
 pull request selects that country; shared, mixed, unknown, or empty changed-path
@@ -265,6 +265,11 @@ re-read on every call. A test that patches something the loader itself runs and
 then loads a packaged spec by code must call
 `country_spec._load_packaged_country_spec.cache_clear()` before and after that
 load, or it silently receives the spec an earlier test cached.
+`spec_engine.load_bundle` has no such cache and takes about a minute for the
+US bundle, so a test that only reads a packaged bundle takes it from
+`test_support.microcosm_build.packaged_bundles.packaged_bundle("<code>")`,
+which loads each one once per pytest process. Tests about loading, or that
+need an independently loaded object, call `load_bundle` directly.
 
 Git exports an absolute `GIT_DIR` to the hooks, `rebase --exec` commands and
 shell aliases it runs in a linked worktree, and `GIT_DIR` outranks `-C` and the

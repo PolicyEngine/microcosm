@@ -14,20 +14,20 @@ from microcosm.build.spec_engine.compiler_ir import (
     CompilerIRError,
     compile_spec,
 )
-from microcosm.build.spec_engine.loader import load_bundle
 from microcosm.build.spec_engine.model import (
     ResolvedSpec,
     ResourceKind,
     freeze_json,
 )
 from microcosm.build.spec_engine.resolver import F0_CONTRACT_ONLY_KERNEL_IDS
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
 US_SCHEDULE_SHA256 = '35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708'
 
 
 @pytest.fixture(scope="module")
 def resolved_us() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")
