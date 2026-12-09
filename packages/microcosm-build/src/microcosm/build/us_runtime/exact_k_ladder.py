@@ -20,6 +20,7 @@ from microcosm.calibrate import (
     CONSERVE_MASS,
     CalibrationResult,
     L0RefitResult,
+    StoredTargetRows,
     TargetSet,
     assert_exact_k_support,
     calibrate,
@@ -141,6 +142,7 @@ def calibrate_exact_k_ladder(
     target_loss_cap: float = 10.0,
     warm_start_weights: np.ndarray | None = None,
     progress_callback: Callable[[dict[str, object]], None] | None = None,
+    target_rows: StoredTargetRows | None = None,
 ) -> ExactKLadderCalibration:
     """Calibrate one exact-count point from an original weighted pool.
 
@@ -149,6 +151,9 @@ def calibrate_exact_k_ladder(
     marginal inclusion probabilities into the public explicit-support refit.
     That refit is the #585 authority for subsetting the *original* frame and
     constructing the normalized ``w / q`` baseline.
+
+    ``target_rows`` compiles every stage's matrix from stored constraint rows,
+    found by household id (see :func:`microcosm.calibrate.calibrate`).
     """
 
     pool_size = int(frame.n(weight_entity))
@@ -207,6 +212,7 @@ def calibrate_exact_k_ladder(
             target_loss_cap=target_loss_cap,
             warm_start_weights=warm_start_weights,
             progress_callback=_phase_callback(progress_callback, "full_pool_refit"),
+            target_rows=target_rows,
         )
     else:
         if not math.isfinite(l0_lambda) or l0_lambda <= 0.0:
@@ -234,6 +240,7 @@ def calibrate_exact_k_ladder(
             target_loss_cap=target_loss_cap,
             warm_start_weights=warm_start_weights,
             progress_callback=_phase_callback(progress_callback, "l0_selection"),
+            target_rows=target_rows,
         )
         pi = selection.gate_open_probabilities
         if pi is None:  # pragma: no cover - positive-L0 solver invariant
@@ -269,6 +276,7 @@ def calibrate_exact_k_ladder(
             target_loss_scales=target_loss_scales,
             target_loss_cap=target_loss_cap,
             progress_callback=_phase_callback(progress_callback, "exact_k_refit"),
+            target_rows=target_rows,
         )
 
     diagnostics = _refit_baseline_diagnostics(

@@ -54,8 +54,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # values in place of the full target-set hash) move it again.
     # microcosm#1943's per-batch premium function in other_health_insurance,
     # for the input runs' worker pool, moves it again through the seed protocol.
+    # Calibration from stored target rows (the target_rows argument of
+    # microcosm.calibrate.solve's entries) moves it again.
     assert first.spec_sha256 == (
-        '2a3ab30c7458dad3744c2e5d4385f4a0b1a8f8f482d0ebe2466a8c70ade68c69'
+        '38be41a0238a85a943fdfaf59c76363334387754362c08bc9d7483ee87b53945'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

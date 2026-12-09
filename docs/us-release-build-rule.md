@@ -630,8 +630,9 @@ process, as before.
   memory footprint goes over its cap.
 - `MICROCOSM_BUILD_ENGINE_WORKERS` sets the workers
   (`plan_target_compilation_workers`, Anthony's decisions of 5 December
-  2026, until task 2.6 · 2's planner replaces them). The same variable sizes
-  the input runs' pools (next section), each from its own formula:
+  2026, until task 2.6 · 5 moves them onto the pooled-stage planner). The
+  same variable sizes the input runs' pools (next section), each from its
+  own formula:
   - Unset, blank or `auto`: when compilation starts, room is the memory
     budget less the build process's memory footprint, the base target
     columns it fills (targets × households × 8 bytes) and 1 GiB for results
@@ -821,39 +822,49 @@ one Microsimulation over the whole file.
 - Certification scores the reform passes in the shared worker pool by
   default (`_PooledPostExportScorer`, `microcosm.build.worker_pool`), after
   running the baseline passes itself, and the stages run afterwards in the
-  certifying process, over the results. The worker
-  settings are tracker decision 1.4 · 6's, with the memory figures Anthony
-  set on 30 November and 1 December, until task 2.6 · 2's planner replaces
-  them (`plan_post_export_workers` in
-  `microcosm.build.us_runtime.post_export_pool`):
+  certifying process, over the results. The pooled-stage planner
+  (`microcosm.build.pool_planner`, tracker task 2.6 · 2) sizes the pool
+  when certification starts, from the memory budget and two figures for
+  `post_export_scoring` in the per-stage cost model
+  ([`docs/us-stage-cost-model.md`](us-stage-cost-model.md)): P, the
+  certifying process's peak, and W, one worker's peak. Both are read for
+  the batch band of the largest household batch the build recorded
+  (`--maximum-microsim-batch-size`, read from its scoring plan): batches of
+  up to 2,000 households, which Route A's builds use, or larger batches, a
+  whole-file batch or a size not recorded. The planner plans a measured
+  figure 25% above it (Anthony, 7 December). A figure no run has measured
+  is the stage's interim figure, tracker decision 1.4 · 6's with the memory
+  figures Anthony set on 30 November and 1 December: P is 6 GiB, and W is
+  6 GiB for batches of up to 2,000 households and 8 GiB for larger ones.
+  No certification has reported pooled scoring yet, so every plan uses the
+  interim figures for now.
   - `MICROCOSM_POST_EXPORT_WORKERS` unset, blank or `auto`: at most
-    min(cores − 1, ⌊(budget − 6 GiB) ÷ W⌋) workers, at least
-    one. W, one worker's planned peak, follows the largest household batch
-    the build recorded (`--maximum-microsim-batch-size`, read from its
-    scoring plan): 6 GiB for batches of up to 2,000 households, which Route
-    A's builds use, and 8 GiB for larger batches, a whole-file batch or a
-    size not recorded. At 2,000 that is 3 workers on a 32 GiB machine and 15
+    min(cores − 1, ⌊(budget − P) ÷ W⌋) workers, at least one. With the
+    interim figures, at 2,000 that is 3 workers on a 32 GiB machine and 15
     on the 128 GiB build Mac; at the release tool's default 5,000, 2 and 11.
     Cores are the CPUs the process may run on, limited by a cgroup CPU
     quota and by `--max-cores` (`MICROCOSM_MAX_CORES`); the budget is
     `--memory-budget` (`MICROCOSM_MEMORY_BUDGET`), 0.75 of memory by
     default (decision 1.1 · 2), and memory is the machine's, limited by a
     cgroup memory limit, or a Modal stage container's request
-    (`microcosm.build.host_resources`, tracker task 1.8 · 1). 6 GiB is the
-    certifying process's planned peak. With the default budget, a machine under 16 GiB
-    (batches of up to 2,000 households) or about 18.7 GiB (larger batches)
-    leaves no room for one worker, and certification refuses before it
-    places the build or loads the H5.
+    (`microcosm.build.host_resources`, tracker task 1.8 · 1). When P and one
+    worker do not fit within the budget, certification refuses before it
+    places the build or loads the H5. With the interim figures and the
+    default budget, that is a machine under 16 GiB (batches of up to 2,000
+    households) or about 18.7 GiB (larger batches).
   - A positive whole number: that many workers (`1` is one worker, a process
-    of its own), whatever the formula gives; `serial`: every pass in the
-    certifying process, as before. Anything else stops certification at the
-    same point.
+    of its own), whatever the planner gives, even when they do not fit
+    within the budget; `serial`: every pass in the certifying process, as
+    before. Anything else stops certification at the same point, and so,
+    whatever the setting, does a cost model entry for post-export scoring
+    that is not a pooled stage's or that records a peak of 0 bytes.
   - Each worker is replaced after 2 units and capped at
-    max(W, (budget − 6 GiB) ÷ workers) of memory footprint; a
+    max(W, (budget − P) ÷ workers) of memory footprint; a
     worker over its cap is killed and its unit runs again in a fresh worker.
     No more workers start than a pool run has units.
-  - Certification prints the plan: the workers, the batch size and W, the
-    planned peak beside the budget, and each worker's cap. Both manifests
+  - Certification prints the plan: the workers, the batch size, P and W and
+    where each came from, the planned peak beside the budget, and each
+    worker's cap. Both manifests
     hold the same in certification's resource plan
     (`resource_plan.certification.post_export_workers`, with the machine,
     the budget and the core limit beside it, tracker task 1.8 · 4), and the
@@ -961,6 +972,12 @@ one Microsimulation over the whole file.
     start. A worker refuses to start with a release tool whose bytes differ
     from the certifying process's, so a tool file changed during a run cannot
     mix two versions' results (the microcosm packages are not checked).
+    The planner sets no thread variables, so each worker runs the certifying
+    process's thread counts. Fewer threads per worker can change scored
+    values: in Linux containers on 7 December 2026 (numpy 2.4.6, OpenBLAS
+    0.3.31), policyengine-core's tax-scale products gave different bytes at
+    different OpenBLAS thread counts on x86_64 (emulated on an arm64 Mac;
+    on arm64 every case matched) for vectors of 50,000 entries or more.
   - The manifests' `post_export_scoring` block records how scoring ran under
     `execution`: `{"mode": "serial"}`, or the pool's settings, how the worker
     count was chosen, the plan's memory and core readings, the number of
@@ -970,7 +987,7 @@ one Microsimulation over the whole file.
     if it did, and the report of every pool the scorer ran
     (worker starts, failed attempts, peak worker memory). That record is run
     metadata, outside every output comparison (decision 1.1 · 1).
-  - Where the figures come from: 1.4 · 6 set 5 GiB per worker and 3 GiB
+  - Where the interim figures come from: 1.4 · 6 set 5 GiB per worker and 3 GiB
     for the certifying process from reform passes over 2,000-household
     batches (about 3.5-4.7 GiB over two). In the export probe at the release
     tool's default of 5,000 households per batch (28 November, a 12%
@@ -985,12 +1002,18 @@ one Microsimulation over the whole file.
     batches of up to 2,000 households, about 1.3 GiB above 1.4 · 6's
     largest reading at that size. The reform pass that reached 5.93 GiB at
     5,000 has not been measured alone at 2,000.
-  - The certifying process's 6 GiB applies while workers run, after its
-    baseline engines are released; its peak during the baseline passes is
-    the serial scorer's, with no worker running. Freed memory is not always
-    returned to the system. The execution record reports the process's
-    footprint when the workers start, so a run shows how it compares with
-    the 6 GiB; nothing checks it or changes the plan.
+  - The certifying process's interim 6 GiB applies while workers run, after
+    its baseline engines are released; its peak during the baseline passes
+    is the serial scorer's, with no worker running. Freed memory is not
+    always returned to the system. The execution record reports the
+    process's footprint when the workers start, so a run shows how it
+    compares with the 6 GiB. Once a certification reports pooled scoring and
+    the cost model is refreshed, P is that process's largest peak over the
+    post-export stages, its baseline passes included, plus 25%. That can be
+    above its footprint while the workers run, so the planner may plan fewer
+    workers than fit, never more; Anthony kept that figure on 8 December
+    2026, and the printed plan and a refusal say what it covers. Reporting
+    the process's peak while the workers run is microcosm#1968.
 - Each batch engine keeps policyengine-us's projection of the release year to
   its last CPI-U year (2035), because the plans request keys in later years
   (reform validation reaches past 2025). The build's own simulations hold
