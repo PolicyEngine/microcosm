@@ -53,6 +53,214 @@ def test_net_worth_target_is_the_direct_signed_scf_anchor() -> None:
     assert "calibration/source_impute.py lines 1324-1338" in spec.notes
 
 
+def test_financial_asset_predictors_add_two_income_measures_to_the_shared_eight() -> (
+    None
+):
+    assert SCF_FINANCIAL_ASSET_INCOME_PREDICTORS == (
+        "business_farm_rental_income",
+        "market_income",
+    )
+    assert SCF_FINANCIAL_ASSET_PREDICTORS == (
+        *SCF_WEALTH_PREDICTORS,
+        *SCF_FINANCIAL_ASSET_INCOME_PREDICTORS,
+    )
+
+
+def test_manifest_declares_separate_scf_asset_and_net_worth_fits() -> None:
+    spec = us_scf_wealth_stage_spec()
+    scf_fits = [
+        operation.parameters
+        for operation in spec.operations
+        if operation.kind == "fit_weighted_qrf"
+        and operation.parameters.get("donor") == "scf_2022_summary_extract"
+    ]
+    assert len(scf_fits) == 2
+    (asset_fit,) = [fit for fit in scf_fits if "financial_asset_targets" in fit]
+    (net_worth_fit,) = [fit for fit in scf_fits if "net_worth_target" in fit]
+    assert tuple(asset_fit["predictors"]) == SCF_FINANCIAL_ASSET_PREDICTORS
+    assert tuple(asset_fit["financial_asset_targets"]) == (
+        US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS
+    )
+    assert "net_worth_target" not in asset_fit
+    assert tuple(net_worth_fit["predictors"]) == SCF_WEALTH_PREDICTORS
+    assert "financial_asset_targets" not in net_worth_fit
+
+
+@pytest.mark.parametrize(
+    "drift", ["asset_predictors", "net_worth_predictors", "merged"]
+)
+def test_stage_spec_refuses_scf_fit_drift(tmp_path, monkeypatch, drift: str) -> None:
+    import json
+    from importlib.resources import files
+
+    source = files("microcosm.build.us").joinpath("source_stages.json")
+    manifest = json.loads(source.read_text(encoding="utf-8"))
+    (stage,) = [
+        entry
+        for entry in manifest["stages"]
+        if entry["stage"] == US_SCF_WEALTH_STAGE_NAME
+    ]
+    for operation in stage["operations"]:
+        if not (
+            operation["kind"] == "fit_weighted_qrf"
+            and operation.get("donor") == "scf_2022_summary_extract"
+        ):
+            continue
+        if drift == "asset_predictors" and "financial_asset_targets" in operation:
+            operation["predictors"] = list(SCF_WEALTH_PREDICTORS)
+        if drift == "net_worth_predictors" and "net_worth_target" in operation:
+            operation["predictors"] = list(SCF_FINANCIAL_ASSET_PREDICTORS)
+        if drift == "merged" and "net_worth_target" in operation:
+            operation["financial_asset_targets"] = list(
+                US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS
+            )
+    drifted = tmp_path / "source_stages.json"
+    drifted.write_text(json.dumps(manifest), encoding="utf-8")
+    real_load = scf_wealth_runtime.load_source_manifest
+    monkeypatch.setattr(
+        scf_wealth_runtime, "load_source_manifest", lambda _path: real_load(drifted)
+    )
+    with pytest.raises(ValueError, match="SCF"):
+        us_scf_wealth_stage_spec()
+
+
+def test_load_donor_carries_business_and_market_income(tmp_path) -> None:
+    raw = _raw_scf_summary()
+    path = tmp_path / "rscfp2022.dta"
+    raw.to_stata(path, write_index=False)
+    donor = load_scf_2022_financial_asset_donor(path)
+    for column in SCF_FINANCIAL_ASSET_PREDICTORS:
+        assert column in donor.columns
+    # Every fixture weight is positive, so rows keep their order.
+    np.testing.assert_allclose(
+        donor["business_farm_rental_income"], raw["bussefarminc"], rtol=1e-6
+    )
+    assert (donor["business_farm_rental_income"] < 0).any()
+    np.testing.assert_allclose(
+        donor["market_income"],
+        raw["wageinc"] + raw["bussefarminc"] + raw["intdivinc"] + raw["ssretinc"],
+        rtol=1e-6,
+    )
+
+
+def test_recipient_business_income_sums_self_employment_farm_and_rental() -> None:
+    person = _person_rows(3)
+    person["self_employment_income_before_lsr"] = 0.0
+    person["farm_operations_income"] = 0.0
+    person["rental_income"] = 0.0
+    person.loc[0, "self_employment_income_before_lsr"] = 12_000.0
+    person.loc[0, "farm_operations_income"] = -3_000.0
+    person.loc[0, "rental_income"] = 1_500.0
+    features = _household_head_predictor_table(person)
+    assert tuple(features.columns) == SCF_FINANCIAL_ASSET_PREDICTORS
+    assert features.loc[0, "business_farm_rental_income"] == 10_500.0
+    np.testing.assert_allclose(
+        features["market_income"],
+        features["employment_income"]
+        + features["business_farm_rental_income"]
+        + features["interest_dividend_income"]
+        + features["social_security_pension_income"],
+    )
+    # A table without the three columns reads them as zero.
+    bare = _household_head_predictor_table(_person_rows(3))
+    assert (bare["business_farm_rental_income"] == 0.0).all()
+
+
+def test_asset_draw_uses_ten_predictors_and_net_worth_the_shared_eight(
+    monkeypatch,
+) -> None:
+    import microcosm.fit as fit_module
+
+    seen: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+    real_qrf = fit_module.QRF
+
+    class SpyQRF(real_qrf):
+        def fit(self, frame_or_df, predictors, targets, **kwargs):
+            seen.append((tuple(predictors), tuple(targets)))
+            return super().fit(frame_or_df, predictors, targets, **kwargs)
+
+    monkeypatch.setattr(fit_module, "QRF", SpyQRF)
+    person = _person_rows(30)
+    donor = _donor_table()
+    impute_us_scf_financial_assets(person, donor, seed=3, n_estimators=10)
+    household = pd.DataFrame(
+        {"household_id": np.sort(person["person_household_id"].unique())}
+    )
+    impute_us_scf_net_worth(person, household, donor, seed=3, n_estimators=10)
+    assert seen == [
+        (SCF_FINANCIAL_ASSET_PREDICTORS, US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS),
+        (SCF_WEALTH_PREDICTORS, US_SCF_NET_WORTH_OUTPUT_COLUMNS),
+    ]
+
+
+def test_blend_audit_names_the_scf_predictors(sipp_scf_blend_case) -> None:
+    blended = sipp_scf_blend_case["blended"]
+    audit = blended.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]
+    assert audit["scf_predictors"] == list(SCF_FINANCIAL_ASSET_PREDICTORS)
+
+
+@pytest.mark.parametrize("stale", ["missing", "shared_eight"])
+def test_with_inputs_redraws_a_blend_made_with_another_scf_predictor_set(
+    monkeypatch, stale: str
+) -> None:
+    person = _person_rows(60)
+    head_mask = _household_head_mask(person)
+    for offset, column in enumerate(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS, start=1):
+        person[column] = np.where(head_mask, np.arange(len(person)) + offset, 0.0)
+    person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
+        "schema_version": 1,
+        "seed": 23,
+        "time_period": TIME_PERIOD,
+        "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
+    }
+    if stale == "shared_eight":
+        person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]["scf_predictors"] = list(
+            SCF_WEALTH_PREDICTORS
+        )
+    net_worth = np.linspace(10_000.0, 100_000.0, 60)
+    frame = _us_frame(person, household_extra={"net_worth": net_worth})
+    calls: list[int] = []
+
+    def fake_blend(
+        recipient, scf_donor, sipp_donor, *, seed, time_period, n_estimators=100
+    ):
+        del scf_donor, sipp_donor, n_estimators
+        calls.append(seed)
+        result = pd.DataFrame(
+            {
+                column: np.where(head_mask, 500.0 + position, 0.0)
+                for position, column in enumerate(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)
+            },
+            index=recipient.index,
+        )
+        result.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
+            "schema_version": 1,
+            "seed": seed,
+            "time_period": time_period,
+            "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
+            "scf_predictors": list(SCF_FINANCIAL_ASSET_PREDICTORS),
+        }
+        return result
+
+    monkeypatch.setattr(
+        scf_wealth_runtime, "impute_us_sipp_scf_financial_assets", fake_blend
+    )
+    out = with_us_scf_wealth_inputs(
+        frame,
+        seed=23,
+        time_period=TIME_PERIOD,
+        scf_donor=pd.DataFrame(),
+        sipp_donor=pd.DataFrame(),
+    )
+    assert calls == [23]
+    assert out.table("person").attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY][
+        "scf_predictors"
+    ] == list(SCF_FINANCIAL_ASSET_PREDICTORS)
+    assert (out.table("person").loc[head_mask, "bank_account_assets"] == 500.0).all()
+    # Net worth already carried signal, so it is kept.
+    np.testing.assert_array_equal(out.table("household")["net_worth"], net_worth)
+
+
 def test_load_donor_derives_targets_predictors_and_weight(tmp_path) -> None:
     raw = _raw_scf_summary()
     path = tmp_path / "rscfp2022.dta"
@@ -407,6 +615,7 @@ def test_with_inputs_sipp_donor_heals_scf_only_surface_and_preserves_audit(
             "seed": seed,
             "time_period": time_period,
             "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
+            "scf_predictors": list(SCF_FINANCIAL_ASSET_PREDICTORS),
         }
         return result
 
@@ -1459,7 +1668,7 @@ def test_route_a_names_the_pinned_summary_member() -> None:
     assert defaults == [pin]
 
 
-# The eight columns the Fed restated in 2025 dollars, stated here so that a
+# The nine columns the Fed restated in 2025 dollars, stated here so that a
 # column dropped from the module's list fails the conversion test.
 _DOLLAR_COLUMNS = (
     "liq",
@@ -1470,6 +1679,7 @@ _DOLLAR_COLUMNS = (
     "wageinc",
     "intdivinc",
     "ssretinc",
+    "bussefarminc",
 )
 
 _PIN_BY_READ_CASE = {

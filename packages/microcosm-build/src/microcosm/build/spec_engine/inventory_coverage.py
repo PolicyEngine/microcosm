@@ -361,12 +361,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": '7c8d3cd358e4e3a990c8051d34ecbfec0be67f9f66ddd07225ef68ad5f31467a',
     "early_families": 'acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed',
-    "full_checkpoint": 'c73dec3ea5b8442beeb52ef261fe825a97c121cfda66028b2aad25d9173820ff',
+    "full_checkpoint": '4b905b7207bfb2d7c687d4f52ce103e7ce5d4378de40826bc40c893192f0a20f',
     "gap_fill_schedule": '153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358',
     "graph_nodes": 'c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": 'c62de4fab1dc59bf5990357961612a8dae4007f01032a8c47a95fef17de775a2',
+    "late_resource_semantics": 'a7874dddbdf5cdca4ceaf969263ea056ed2660a0c7e6e292edd03102d31c775d',
     "late_schedule": '35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": '453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a',
@@ -442,9 +442,9 @@ EXPECTED_HASHES = {
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    "seed_map": 'ef6733bfef275d02ef179296ed2eca810ca7ef3b3b9cf0bdc8564d0bb1a4b5c0',
-    "seed_protocol": '3774b1e607fe1fefcfa00386db7e1ae5d67dc487fcc5848649051359c677ce22',
-    "source_manifest": 'e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47',
+    "seed_map": 'fab20ce3e37be591e602d7d5515df4abab5d7131856fa7b77bf7aaa2580cde66',
+    "seed_protocol": '23d417c2545c4470d3e8092b3d2d1bec69ef7c0f945a9a48dae2adb16d3d4dd2',
+    "source_manifest": '37dfc4891e27760d513f87c4d6eb2fa10846a46faf540a3f29dd01697746c40e',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',
 }

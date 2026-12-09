@@ -24,6 +24,8 @@ from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.us_runtime import (
     FINANCIAL_ASSET_BLEND_AUDIT_KEY,
     FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
+    SCF_FINANCIAL_ASSET_INCOME_PREDICTORS,
+    SCF_FINANCIAL_ASSET_PREDICTORS,
     SCF_FINANCIAL_ASSET_TARGET_COMPONENTS,
     SCF_NET_WORTH_TARGET_COMPONENTS,
     SCF_WEALTH_PREDICTORS,
@@ -47,6 +49,7 @@ from microcosm.build.us_runtime import (
 )
 from microcosm.build.us_runtime.scf_wealth import (
     _household_head_mask,
+    _household_head_predictor_table,
     _recipient_cps_race,
     _replace_sentinels,
 )
@@ -85,6 +88,10 @@ def _raw_scf_summary() -> pd.DataFrame:
             "wageinc": rng.gamma(2.0, 20_000.0, n),
             "intdivinc": rng.gamma(1.0, 1_000.0, n),
             "ssretinc": rng.gamma(1.0, 8_000.0, n),
+            # Signed: business, farm and rental losses are source signal.
+            "bussefarminc": np.where(
+                rng.random(n) < 0.15, rng.normal(5_000.0, 20_000.0, n), 0.0
+            ),
         }
     )
 
@@ -115,6 +122,18 @@ def _donor_table() -> pd.DataFrame:
     net_worth[indebted] = -rng.gamma(2.0, 20_000.0, indebted.sum())
     frame["net_worth"] = net_worth
     frame[_DONOR_WEIGHT_COLUMN] = rng.uniform(500.0, 2_000.0, n)
+    # The financial-asset QRF's two income predictors, from their own stream so
+    # every column above keeps its values.
+    income_rng = np.random.default_rng(11)
+    frame["business_farm_rental_income"] = np.where(
+        income_rng.random(n) < 0.15, income_rng.normal(5_000.0, 20_000.0, n), 0.0
+    )
+    frame["market_income"] = (
+        frame["employment_income"]
+        + frame["business_farm_rental_income"]
+        + frame["interest_dividend_income"]
+        + frame["social_security_pension_income"]
+    )
     return frame
 
 
