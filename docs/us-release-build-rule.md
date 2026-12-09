@@ -1369,7 +1369,11 @@ The other options are the full build's.
   the H5 (path, SHA-256, size). A full build into the same `--out` removes a
   receipt of this kind naming its H5 once its own H5 and summary are written
   (before then the earlier sampled H5 may still be there), and leaves any
-  other.
+  other. One receipt file serves a whole `--out`, so a sampled build refuses,
+  when it starts and again before writing its receipt, an `--out` holding a
+  receipt that names another file there (another target year's sample, or
+  the base sampler's). The receipt has no `source.sha256`, which the base
+  sampler's receipt gives for the full base it sampled.
 - **Row positions.** Each kept or drawn person keeps `source_row_id`, its row
   in the year's whole person file, as a full build numbers it, since the SPM
   role step compares it with the person's row in the full Census person

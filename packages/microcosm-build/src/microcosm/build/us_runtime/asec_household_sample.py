@@ -49,7 +49,9 @@ since it names the raw inputs where the base sampler's receipt names a
 full base, and keeps the base sampler's paths for the fields the release
 reads: ``design.fraction``, ``design.seed``, ``selection.households`` (base
 households in the H5), ``selection.source_households`` (Census households in
-the sample, kept and drawn), ``output.path`` and ``output.sha256``. Where the
+the sample, kept and drawn), ``output.path`` and ``output.sha256``. It has
+no ``source.sha256``, which the base sampler's receipt gives for the full
+base it sampled, since no full base exists here. Where the
 two receipts record the same thing, such as the kept (``certainty``)
 households and the rules, they use the same names.
 """

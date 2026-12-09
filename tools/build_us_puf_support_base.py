@@ -236,6 +236,7 @@ from microcosm.build.us_runtime import (
     write_puf_capital_gains_tail_manifest,
 )
 from microcosm.build.us_runtime.asec_household_sample import (
+    ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME,
     AsecHouseholdSample,
     asec_household_sample_receipt,
     pending_asec_household_sample_receipt,
@@ -891,6 +892,38 @@ def _validate_asec_household_sample_args(
             else "--asec-sample-fraction"
         )
         parser.error(f"{option}: {error}")
+    held = _other_sample_receipt(
+        Path(args.out).resolve() / _dataset_filename(args.target_year)
+    )
+    if held is not None:
+        parser.error(
+            f"--out {args.out} holds {held}, the sample receipt of another "
+            "file there; a sampled build would replace it and leave that "
+            "sample to run as a full build. Use another --out."
+        )
+
+
+def _other_sample_receipt(output_h5: Path) -> Path | None:
+    """The sample receipt beside ``output_h5`` when it names another file
+    that is there.
+
+    One receipt file serves a whole directory, and the release finds a
+    sample only by a receipt there naming it, so a sampled build must not
+    replace a receipt for another sample in the same --out (another target
+    year's, or the base sampler's). A receipt naming a file no longer there
+    holds nothing.
+    """
+
+    path = Path(output_h5).parent / ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME
+    try:
+        described = Path(str(json.loads(path.read_bytes())["output"]["path"])).name
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if described == Path(output_h5).name:
+        return None
+    if not (Path(output_h5).parent / described).exists():
+        return None
+    return path
 
 
 def _asec_source_year(raw_year: str, *, flag: str, value: str) -> int:
@@ -5622,7 +5655,8 @@ def _reset_asec_household_sample_receipt(args: object, output_h5: Path) -> None:
 
     A sampled build writes a pending receipt naming the H5, replacing any
     receipt there, so a build stopped before its receipt is complete still
-    leaves a base the release refuses to run as a full build. A full build
+    leaves a base the release refuses to run as a full build; it refuses a
+    receipt there naming another file that is there. A full build
     does nothing here: an earlier sampled build's receipt stays until the new
     H5 has replaced the sampled one (:func:`_write_asec_household_sample_receipt`),
     since the dataset writer may refuse before replacing it.
@@ -5630,6 +5664,13 @@ def _reset_asec_household_sample_receipt(args: object, output_h5: Path) -> None:
 
     sample = _asec_household_sample(args)
     if sample is not None:
+        held = _other_sample_receipt(output_h5)
+        if held is not None:
+            raise ValueError(
+                f"{held} is the sample receipt of another file in this --out; "
+                f"writing {Path(output_h5).name}'s would leave that sample to "
+                "run as a full build. Use another --out."
+            )
         write_asec_household_sample_receipt(
             pending_asec_household_sample_receipt(sample, output_h5=output_h5),
             output_h5=output_h5,
