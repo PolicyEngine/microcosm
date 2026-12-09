@@ -597,14 +597,15 @@ file is written:
 ```bash
 uv run microcosm-publish-release-build releases/<release> \
   --repo-id <repository> --artifact-root <artifact-root> [--make-current]
-uv run microcosm-publish-release-build releases/<release> \
-  --repo-id <repository> --promote
+uv run microcosm-promote-release-build <repository> <release> <build>
 ```
 
 `<repository>` is `policyengine/populace-uk-private`,
 `policyengine/populace-us`, or BE's private release repository, which BE's
 `release_contract.json` names. The first command publishes a build, and makes it
-current with `--make-current`; the second makes a published build current. A
+current with `--make-current`; the second makes a published build current, as
+`microcosm-publish-release-build releases/<release> --promote` also does,
+reading only the repository, release and build names from the directory. A
 build counts as current only when the emitter's receipt is `published` and
 names it as `current`. The emitter changes no current build while any
 `latest*.json` pointer file exists; each repository's switch to
@@ -615,8 +616,47 @@ nothing over unless the emitter's write-access check passes. It waits up to
 three hours for a publication to land or be refused, which covers the
 emitter's one-hour expiry of a pending change and the upload of a US ACS
 local-area build of about 10 GB, and five minutes for a promotion.
-`--preflight-only` checks the build and lists what would be published,
-offline, and starts no emitter. A publication names its build for the
+`--preflight-only` checks and simulates the build and lists what would be
+published, reads nothing from the Hub, and starts no emitter.
+
+Before an upload or a promotion is handed over, the command runs a baseline
+of each of the build's dataset files (each projected year's file for an
+annual build) on a sample of 2,000 households chosen with a seed fixed in
+`microcosm.build.release_simulation`, with their weights scaled to the
+file's total weight, for the year the file stores. It runs in a throwaway
+`uv` environment with the model package, policyengine-core and Python
+(major and minor) versions the build records (the versions a compatibility
+recertification's loader receipt tested; Python from the build manifest's
+`runtime.python`, else `code.runtime.python`, else, for a build that records
+none, such as a UK dense build, the command's own), and refuses the build when
+the simulation fails or when `household_net_income`, `income_tax` or one of the
+country's programmes (UK: `universal_credit`, `child_benefit`,
+`state_pension`, `pension_credit`, `housing_benefit`; US: `snap`, `ssi`,
+`eitc`, `refundable_ctc`, `social_security`) has a missing value or a zero or
+negative weighted total. A promotion first refuses a build `releases.json`
+does not list or lists as withdrawn, downloads the build's manifests from its
+folder on the Hub and refuses a compatibility recertification, then downloads
+the build's dataset files, refusing a file whose SHA-256 differs from the
+release manifest. A BE build, which runs on the Axiom rules engine and
+EUROMOD, is not simulated: the reason is printed, and a promotion downloads
+no dataset file. No option skips the simulation of a US or UK build. The
+result is the `simulation` block of the printed outcome and a line on stderr.
+Once the change has landed, the command checks it (`check_after_hand_over`): an upload compares the SHA-256 values the Hub
+reports for the build's files with the files it handed over (a file the
+Hub keeps out of LFS by its git blob SHA-1), and a promotion checks that
+`microcosm.data.load`, run with no build named in a throwaway environment
+with the build's versions, returns the promoted build for the releases the
+dataset registry names (`populace-uk-2023` among them is not a release that
+publishes into build folders, so it is never promoted), and that
+`releases.json` names it as current for every
+other release. A failed check exits 1, says what differs and what to
+do (withdraw the build, or, if it is at fault, make the previous current build
+current again), and undoes nothing. A check that could not run (the Hub could
+not be reached or the environment failed) says so, with the environment's
+stderr in the JSON, and advises repeating it, never a withdrawal; a load that
+ran and refused the promoted build is a difference, with the advice above.
+
+A publication names its build for the
 collector: country `UK` with licensed data for the UK releases, `US`
 without for the US releases, and the release and build of its folder. The
 emitter submits the build's calibration diagnostics, with its build and
@@ -664,7 +704,8 @@ uv run microcosm-withdraw-release-build <repository> <release> <build>
 The command hands the withdrawal to the emitter's release writer, which sets
 the build's `withdrawn` flag in `releases.json` and leaves its folder as
 published. The writer refuses the release's current build (make another
-build current first: `--promote` with that build's release directory) and a
+build current first: `microcosm-promote-release-build <repository> <release>
+<that build>`) and a
 build `releases.json` does not list, and never makes a withdrawn build
 current: `--promote` is refused, and publishing it again with
 `--make-current` reports it published but not current. The command refuses
