@@ -77,6 +77,62 @@ def test_a_custom_county_resolver_is_not_called_for_bytes_that_are_not_utf8(key)
     assert calls == [(key, "Doña Ana")]
 
 
+#: One digit more than Python converts from a decimal string to an int by
+#: default (``sys.get_int_max_str_digits()`` is 4300).
+OVERLONG_DIGITS = "9" * 4301
+
+
+@pytest.mark.parametrize(
+    ("given", "key", "message"),
+    [
+        # Each state key reads its digits as a state FIPS code.
+        pytest.param(
+            {"state_code": OVERLONG_DIGITS},
+            "state_code",
+            "Unknown state_code",
+            id="state_code",
+        ),
+        pytest.param(
+            {"state_fips": OVERLONG_DIGITS},
+            "state_fips",
+            "Unknown state_fips",
+            id="state_fips",
+        ),
+        pytest.param(
+            {"state_name": OVERLONG_DIGITS},
+            "state_name",
+            "Unknown state_name",
+            id="state_name",
+        ),
+        pytest.param(
+            {"state_code_str": OVERLONG_DIGITS},
+            "state_code_str",
+            "Unknown state_code_str",
+            id="state_code_str",
+        ),
+        # An Armed Forces address first reads state_fips to skip a zero.
+        pytest.param(
+            {"state_code": "AE", "state_fips": OVERLONG_DIGITS},
+            "state_fips",
+            "Unknown state_fips",
+            id="armed_forces_state_fips",
+        ),
+        pytest.param(
+            {"congressional_district_geoid": OVERLONG_DIGITS},
+            "congressional_district_geoid",
+            "Invalid congressional_district_geoid",
+            id="congressional_district_geoid",
+        ),
+    ],
+)
+def test_digits_past_the_int_conversion_limit_name_their_input(given, key, message):
+    with pytest.raises(GeographyConflictError) as caught:
+        resolve("us", given)
+    assert caught.value.fields == (key,)
+    assert str(caught.value) == f"{message}={OVERLONG_DIGITS!r}."
+    assert type(caught.value.__cause__) is ValueError
+
+
 @pytest.mark.parametrize(
     ("bad", "fields"),
     [
