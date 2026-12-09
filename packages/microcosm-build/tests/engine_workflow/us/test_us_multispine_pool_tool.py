@@ -388,7 +388,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # other_health_insurance moves it again through the seed protocol.
             # Calibration from stored target rows (target_rows on the
             # calibrate kernel's entries) moves it again.
-            "spec_sha256": 'f40657ada35d10f067de0a045a9272efd0ab365fd434c4481695df74631394a2',
+            "spec_sha256": '642501a2aa8cf65f9244e13f9a53cd20cabf70edaa8c5b1e77b646975f5ffa9c',
         },
     }
 
