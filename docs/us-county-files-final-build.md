@@ -5,8 +5,7 @@ ACS staging (R1), the 2024 county release (R2), then the projection to 2026
 and 2027. It runs on the next US national build as its donor, on
 policyengine-us 2.145.3 (microcosm#1676). The proof of concept (#1660,
 #1647) ran with a temporary setup. None of it is used here: no patched donor,
-no `--allow-default-donor-column`, no `--county-drop-empty-soi-rows`, and a
-published donor manifest.
+no `--allow-default-donor-column`, and a published donor manifest.
 
 The final run starts once the national build is certified and published.
 Before that, the same commands run files-only as a rehearsal (section 5).

@@ -3436,6 +3436,8 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
                 "--stage materialize first."
             )
         return {}
+    # microcosm#1661: before hashing the staging file or any later work.
+    county_surface.refuse_dropped_soi_rows(identity)
     staging_sha = _sha256(args.staging_h5)
     if staging_sha != identity.get("staging_sha256"):
         raise SystemExit(

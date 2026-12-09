@@ -25,7 +25,8 @@ the pool runs the unit again in a fresh worker.
 :func:`plan_target_compilation_workers` chooses how many workers start and
 the limits each runs under, from the machine, the build process's memory and
 the operator's ``MICROCOSM_BUILD_ENGINE_WORKERS`` (Anthony's decisions
-of 5 December 2026, until tracker task 2.6 · 2's planner replaces them).
+of 5 December 2026, until tracker task 2.6 · 5 moves them onto the
+pooled-stage planner).
 
 The worker entry points (:func:`start_release_tool_worker`,
 :func:`run_release_tool_unit`) load the release tool in the worker and build
@@ -46,15 +47,14 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 from microcosm.build import host_resources
+from microcosm.build.pool_planner import POST_EXPORT_SCORING
+from microcosm.build.stage_cost_model import batch_band
 from microcosm.build.us_runtime.build_engine_workers import (
     BUILD_ENGINE_WORKERS_VARIABLE,
     BuildEngineWorkersError,
     requested_build_engine_workers,
 )
-from microcosm.build.us_runtime.post_export_pool import (
-    release_tool,
-    worker_peak_bytes,
-)
+from microcosm.build.us_runtime.post_export_pool import release_tool
 from microcosm.build.worker_pool import WorkerPoolReport, WorkerPoolSettings
 
 __all__ = [
@@ -563,7 +563,11 @@ def plan_target_compilation_workers(
         )
     except host_resources.HostResourcesError as error:
         raise BuildEngineWorkersError(str(error)) from None
-    per_worker = worker_peak_bytes(maximum_batch_size)
+    # Post-export scoring's interim figure for the batch band (the
+    # pooled-stage planner's stage table).
+    per_worker = POST_EXPORT_SCORING.interim_worker_peak_bytes[
+        batch_band(maximum_batch_size)
+    ]
     targets, households = int(targets), int(households)
     largest_batch = (
         households
