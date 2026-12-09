@@ -1,0 +1,85 @@
+{
+  "version": 2,
+  "country": "ca",
+  "policy": "Canada is greenfield and has no incumbent dataset, so parity, export_surface and target_surface are absent. This package serves the TRANSPORT test under ruling d3930, which ships no release. Every gate here is computed for the transport and for the calibration-only baseline and reported beside the test's verdict: gates change no verdict, void no run and suppress or merge no scored cell, and no TRANSPORT verdict reads a gate's criticality. Thresholds follow the d1281 and d1376 derivation with Canadian cells: global source-household ESS at least 1100 (11 scored cells times 100), max-to-positive-median weight at most 5, every calibration target within 5% and every demography target within 2%. Gates marked not_applicable are declarations awaiting evidence, not release blockers. Whether any gate binds a future Canadian release is not decided here.",
+  "phases": [
+    "terminal"
+  ],
+  "gates": [
+    {
+      "id": "weight_effective_sample_size",
+      "gate": "weight_ess",
+      "phase": "terminal",
+      "criticality": "diagnostic",
+      "parameters": {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "minimum_effective_sample_size": 1100
+      },
+      "evidence_absent_blocks": false,
+      "notes": "CA-MC15: Kish ESS of calibrated household weights summed by original source household, at least 1100 (11 scored TRANSPORT cells times 100). Reported beside the verdict; never blocks."
+    },
+    {
+      "id": "weight_max_to_median_ratio",
+      "gate": "weight_ratio",
+      "phase": "terminal",
+      "criticality": "diagnostic",
+      "parameters": {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "maximum_max_to_median_ratio": 5
+      },
+      "evidence_absent_blocks": false,
+      "notes": "CA-MC15: max over positive median of source-household calibrated weights is at most 5, inclusive. Reported beside the verdict; never blocks."
+    },
+    {
+      "id": "calibration_per_family_fit",
+      "gate": "per_family_fit",
+      "phase": "terminal",
+      "criticality": "diagnostic",
+      "parameters": {
+        "within": 0.05,
+        "min_family_share": 1,
+        "hard_within": 0.05,
+        "min_hard_family_share": 1,
+        "min_family_size": 1,
+        "families": [
+          "demography",
+          "earnings",
+          "capital_income",
+          "housing"
+        ]
+      },
+      "evidence_absent_blocks": false,
+      "notes": "CA-MC15: every calibration target within 5%, reported for each target family. Reported beside the verdict; never blocks."
+    },
+    {
+      "id": "demography_per_family_fit",
+      "gate": "per_family_fit",
+      "phase": "terminal",
+      "criticality": "diagnostic",
+      "parameters": {
+        "within": 0.02,
+        "min_family_share": 1,
+        "hard_within": 0.02,
+        "min_hard_family_share": 1,
+        "min_family_size": 1,
+        "families": [
+          "demography"
+        ]
+      },
+      "evidence_absent_blocks": false,
+      "notes": "CA-MC15: every demography target within 2%. Reported beside the verdict; never blocks."
+    },
+    {
+      "id": "reported_cell_support",
+      "gate": "cell_support",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "not_applicable": "Per-cell ESS (at least 100), contribution CV (at most 2) and single-donor share (at most 10%) for the 11 TRANSPORT cells are computed by the P5 scoring code in PR 2, on census-family and household cells the build does not construct; they are reported beside the verdict and never block (CA-MC15).",
+      "notes": "Labelled release_blocking only because the loader requires one release_blocking entry, as in Armenia. An entry declared not_applicable never runs, so this label blocks nothing."
+    }
+  ]
+}

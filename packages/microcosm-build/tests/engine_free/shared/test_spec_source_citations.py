@@ -103,7 +103,7 @@ from test_support.microcosm_build.spec_source_citations import (
     unrecognised_line_locators,
 )
 
-PACKAGES = ("am", "be", "nz", "uk", "us")
+PACKAGES = ("am", "be", "ca", "nz", "uk", "us")
 
 
 # ---------------------------------------------------------------------------
