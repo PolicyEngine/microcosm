@@ -59,7 +59,9 @@ def _minimum_anchor(country: str, codes: dict[str, object]) -> str:
     for key, value in codes.items():
         ids, vocab, _ = spine.cat_columns[key]
         mask &= vocab[ids] == value
-    return str(spine.anchors[mask].min())
+    assert mask.any(), codes
+    # NumPy has no minimum loop for unicode arrays; Python's min compares the codes as text.
+    return min(spine.anchors[mask].tolist())
 
 
 @pytest.mark.parametrize(
