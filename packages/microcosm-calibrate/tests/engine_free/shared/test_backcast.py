@@ -37,6 +37,7 @@ from microcosm.calibrate.backcast import (
     POPULATION_INPUT,
     PROJECTION,
     REALIZED,
+    SAME_SERIES_GROWTH_RTOL,
     TARGETED,
     Actual,
     ActualSet,
@@ -47,6 +48,7 @@ from microcosm.calibrate.backcast import (
     ProjectionMethod,
     Quantity,
     Source,
+    _log_growth,
     _shows_fit,
     actuals_from_frame,
     backcast,
@@ -826,13 +828,14 @@ def _run(frame, inputs, actuals, **overrides):
     }
     arguments.update(overrides)
     result = backcast(frame, **arguments)
-    # A targeted row's prediction grows as its input, which grows as its
-    # actual: its error is rounding.
+    # A targeted row's predicted log growth is within the tolerance of its
+    # input's, and its input's of its actual's: its error is at most twice
+    # the tolerance, plus the rounding of four logs.
     # A targeted row is never flagged or marked: flags and marks describe
     # held-out rows.
     table = result.table
     for row in table[table["role"] == TARGETED].itertuples(index=False):
-        assert abs(row.log_growth_error) <= 1e-8, row
+        assert abs(row.log_growth_error) <= 2 * SAME_SERIES_GROWTH_RTOL + 1e-12, row
         assert not (
             row.constituents_fitted
             or row.same_growth_other_kind
@@ -2134,7 +2137,9 @@ def test_refuses_a_non_positive_actual():
 PEOPLE = Quantity(name="people", family="synthetic", entity="person", metrics=(COUNT,))
 
 
-def _one_person(weight: float, metadata: dict | None = None) -> Frame:
+def _one_person(
+    weight: float, metadata: dict | None = None, *, benefit: float = 0.0
+) -> Frame:
     person = pd.DataFrame(
         {
             "person_id": np.array([0], dtype="int64"),
@@ -2142,7 +2147,7 @@ def _one_person(weight: float, metadata: dict | None = None) -> Frame:
             "age": [30],
             "is_female": [False],
             "receives_benefit": [False],
-            "benefit": [0.0],
+            "benefit": [benefit],
         }
     )
     household = pd.DataFrame({"household_id": np.array([0], dtype="int64")})
@@ -2154,69 +2159,293 @@ def _one_person(weight: float, metadata: dict | None = None) -> Frame:
     )
 
 
-@pytest.mark.parametrize(
-    ("base", "target"), [(1e200, 1e-200), (1e-200, 1e200)], ids=["under", "over"]
+#: An unfiltered amount over the one benefit column, targeted by a method
+#: that preserves the column's total.
+BENEFITS = Quantity(
+    name="benefits",
+    family="synthetic",
+    entity="person",
+    metrics=(AMOUNT,),
+    amount_columns=("benefit",),
 )
-def test_refuses_an_actual_whose_growth_is_not_a_finite_positive_number(base, target):
-    """Positive actuals can grow by a factor that underflows to zero or
-    overflows; neither can be scored. The round-10 review's case: one
-    person weighted 1e200 in the base year and 1e-200 in the target year,
-    a population input and actuals that grow the same way, and a method
-    that targets the population and returns the target frame. Before the
-    refusal the row was targeted with no growth error, which the targeted-row
-    check in ``_run`` catches; now the run is refused before any method
-    runs."""
-    _, inputs, _ = _small_case()
-    inputs = replace(inputs, population={BASE: base, TARGET: target})
-    later = _one_person(target, {"projection_year": TARGET})
-    method = ProjectionMethod(
-        name="returns_the_target",
-        project=lambda *_: later,
-        targets_population=True,
-    )
-    actuals = ActualSet(
+
+
+def _people_actuals(quantity: Quantity, metric: str, levels) -> ActualSet:
+    return ActualSet(
         Actual(
-            PEOPLE.name,
+            quantity.name,
             year,
             "calendar_year",
-            {COUNT: value},
+            {metric: value},
             SOURCE,
             series=SYNTHETIC,
             kind=OUTTURN,
         )
-        for year, value in ((BASE, base), (TARGET, target))
+        for year, value in zip((BASE, TARGET), levels, strict=True)
     )
-    with pytest.raises(BackcastInputError, match="not a finite positive number"):
-        _run(
+
+
+def _returns(name: str, frame: Frame, **declarations) -> ProjectionMethod:
+    return ProjectionMethod(name=name, project=lambda *_: frame, **declarations)
+
+
+@pytest.mark.parametrize(
+    ("base", "target"), [(1e200, 1e-200), (1e-200, 1e200)], ids=["under", "over"]
+)
+def test_refuses_an_input_whose_growth_is_not_a_finite_positive_factor(base, target):
+    """The round-10 review's case: a population input that grows from 1e200
+    to 1e-200, or the reverse. Every method applies an input as a factor,
+    and this one underflows to zero or overflows, so the run is refused
+    before any method runs, for the population and for a series total."""
+    _, inputs, _ = _small_case()
+    population = replace(inputs, population={BASE: base, TARGET: target})
+    total = replace(
+        inputs,
+        series=SeriesProjection(totals={"benefit_total": {BASE: base, TARGET: target}}),
+    )
+    for given, name in ((population, POPULATION_INPUT), (total, "benefit_total")):
+        with pytest.raises(BackcastInputError, match="no method can apply it"):
+            given.require_years(BASE, TARGET)
+        with pytest.raises(BackcastInputError, match=f"Input {name!r} grows"):
+            _run(
+                _one_person(1.0),
+                given,
+                _people_actuals(PEOPLE, COUNT, (1.0, 1.0)),
+                quantities=(PEOPLE,),
+            )
+    for levels in ((1.0, 0.0), (1.0, -1.0), (0.0, 1.0)):
+        sign = replace(
+            inputs,
+            series=SeriesProjection(
+                totals={"benefit_total": dict(zip((BASE, TARGET), levels, strict=True))}
+            ),
+        )
+        with pytest.raises(BackcastInputError, match="no method can apply it"):
+            sign.require_years(BASE, TARGET)
+
+
+def test_uniform_growth_refuses_a_per_capita_factor_out_of_range():
+    """A population factor that is finite and positive but so small that the
+    total's per-capita factor overflows is refused by name, not by the
+    scaling's own error."""
+    frame, inputs, actuals = _small_case()
+    tiny = replace(inputs, population={BASE: 1e100, TARGET: 5e-224})
+    with pytest.raises(
+        BackcastInputError, match="Uniform growth would scale column 'benefit'"
+    ):
+        _run(frame, tiny, actuals)
+
+
+@pytest.mark.parametrize(
+    ("base", "target"), [(1e200, 1e-200), (1e-200, 1e200)], ids=["under", "over"]
+)
+def test_scores_a_growth_whose_factor_is_beyond_a_float(base, target):
+    """An actual that grows by a factor a float cannot hold (1e-400, 1e400)
+    is still scored: growth is a difference of logs of the levels. A method
+    that predicts the actual's levels exactly scores an error of zero and a
+    complete summary."""
+    _, inputs, _ = _small_case()
+    later = _one_person(target, {"projection_year": TARGET})
+    result = _run(
+        _one_person(base),
+        inputs,
+        _people_actuals(PEOPLE, COUNT, (base, target)),
+        methods=(_returns("returns_the_target", later),),
+        quantities=(PEOPLE,),
+    )
+    row = _row(result, "returns_the_target", PEOPLE.name, COUNT)
+    assert row["role"] == HELD_OUT
+    assert row["log_growth_error"] == pytest.approx(0.0, abs=1e-12)
+    summary = result.summary().iloc[0]
+    assert bool(summary["complete"])
+    assert summary["mean_abs_log_growth_error"] == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("predicted", "actual"), [(1e250, 1e-250), (1e-250, 1e250)], ids=["high", "low"]
+)
+def test_scores_a_log_error_whose_ratio_is_beyond_a_float(predicted, actual):
+    """The round-11 review's case: a held-out prediction that grows by
+    1e250 against an actual that grows by 1e-250, or the reverse. Both
+    factors are finite and positive; their quotient is not, but the log
+    error, about plus or minus 1151.29, is, and it is scored."""
+    _, inputs, _ = _small_case()
+    later = _one_person(predicted, {"projection_year": TARGET})
+    result = _run(
+        _one_person(1.0),
+        inputs,
+        _people_actuals(PEOPLE, COUNT, (1.0, actual)),
+        methods=(_returns("extreme", later),),
+        quantities=(PEOPLE,),
+    )
+    row = _row(result, "extreme", PEOPLE.name, COUNT)
+    expected = math.log(predicted) - math.log(actual)
+    assert abs(expected) == pytest.approx(1000 * math.log(10) / 2)
+    assert row["role"] == HELD_OUT
+    assert row["log_growth_error"] == pytest.approx(expected, rel=1e-12)
+    summary = result.summary().iloc[0]
+    assert bool(summary["complete"])
+    assert summary["max_abs_log_growth_error"] == pytest.approx(
+        abs(expected), rel=1e-12
+    )
+
+
+#: Target-year levels from a base of 1e100: growth factors from 5e-324 (the
+#: smallest subnormal float, where division keeps about one digit) through
+#: 1e200.
+_SCALES = (5e-224, 1e-150, 1.0, 1e150, 1e300)
+#: (prediction, input, actual) multipliers on a scale's target level.
+_SPREADS = {
+    "alike": (1.0, 1.0, 1.0),
+    "within_both": (1 + 8e-10, 1.0, 1 - 8e-10),
+    "prediction_off": (0.6, 1.0, 1.0),
+    "prediction_just_off": (1 + 1.5e-9, 1.0, 1.0),
+    "actual_off": (1.0, 1.0, 1.4),
+}
+
+
+def _branch_case(branch: str, base: float, levels):
+    """The base frame, inputs, actuals, method and quantity for one
+    targeting branch: the unfiltered person count under a method that
+    targets the population, or an unfiltered amount over one column under a
+    method that preserves the column's total. Prediction, input and actual
+    all start at ``base``."""
+    predicted, given, actual = levels
+    _, inputs, _ = _small_case()
+    later = {"projection_year": TARGET}
+    if branch == "population":
+        inputs = replace(inputs, population={BASE: base, TARGET: given})
+        return (
             _one_person(base),
             inputs,
-            actuals,
-            methods=(method,),
-            quantities=(PEOPLE,),
+            _people_actuals(PEOPLE, COUNT, (base, actual)),
+            _returns("fits", _one_person(predicted, later), targets_population=True),
+            PEOPLE,
+            COUNT,
         )
+    inputs = replace(
+        inputs,
+        series=SeriesProjection(totals={"benefit_total": {BASE: base, TARGET: given}}),
+    )
+    return (
+        _one_person(1.0, benefit=base),
+        inputs,
+        _people_actuals(BENEFITS, AMOUNT, (base, actual)),
+        _returns(
+            "fits",
+            _one_person(1.0, later, benefit=predicted),
+            preserves_series_totals=True,
+        ),
+        BENEFITS,
+        AMOUNT,
+    )
 
 
-def test_a_prediction_matches_its_input_only_when_both_grow_positively():
-    """A growth that underflows to zero matches another zero exactly, but
-    no zero or infinite growth is a fit: a targeted row is always scorable."""
-    assert _shows_fit(1.04, 1.04)
-    assert not _shows_fit(0.0, 0.0)
-    assert not _shows_fit(-1.0, -1.0)
-    assert not _shows_fit(math.inf, math.inf)
-    assert not _shows_fit(None, 1.04)
+@pytest.mark.parametrize("branch", ["population", "amount"])
+@pytest.mark.parametrize("scale", _SCALES, ids=lambda x: f"{x:g}")
+@pytest.mark.parametrize("spread", list(_SPREADS), ids=str)
+def test_growth_compares_in_logs_on_both_targeting_branches(branch, scale, spread):
+    """The round-11 review's case and its neighbours, on both branches that
+    target a row. Prediction, input and actual start at 1e100 and end at a
+    scale times a spread. Divided, growth to 3e-224, 5e-224 and 7e-224
+    rounds to one subnormal factor, so a 0.6-times growth rate passed both
+    checks and scored zero. In logs of the levels: an input and an actual
+    of one kind that grow apart are refused; a prediction more than the
+    tolerance from its input is held out and scores its exact error; a
+    targeted row scores at most twice the tolerance."""
+    base = 1e100
+    levels = tuple(scale * m for m in _SPREADS[spread])
+    frame, inputs, actuals, method, quantity, metric = _branch_case(
+        branch, base, levels
+    )
+    predicted, given, actual = (math.log(level) - math.log(base) for level in levels)
+    run = {"methods": (method,), "quantities": (quantity,)}
+    if abs(given - actual) > SAME_SERIES_GROWTH_RTOL:
+        with pytest.raises(BackcastInputError, match="grows by"):
+            _run(frame, inputs, actuals, **run)
+        return
+    row = _row(_run(frame, inputs, actuals, **run), "fits", quantity.name, metric)
+    assert row["log_growth_error"] == pytest.approx(predicted - actual, abs=1e-12)
+    if abs(predicted - given) <= SAME_SERIES_GROWTH_RTOL:
+        assert row["role"] == TARGETED
+        assert abs(row["log_growth_error"]) <= 2 * SAME_SERIES_GROWTH_RTOL + 1e-12
+    else:
+        assert row["role"] == HELD_OUT
 
 
-def test_refuses_an_average_that_overflows():
+def test_log_growth_reads_levels_of_one_sign():
+    """Growth is ``log(target) - log(base)``: exact where a quotient would
+    round to a subnormal, the magnitudes' ratio for two negative levels, and
+    undefined across zero or a sign change."""
+    assert _log_growth(1e100, 3e-224) == pytest.approx(
+        math.log(3e-224) - math.log(1e100)
+    )
+    assert _log_growth(1e100, 3e-224) != _log_growth(1e100, 5e-224)
+    assert _log_growth(-2.0, -4.0) == pytest.approx(math.log(2.0))
+    for base, target in (
+        (1.0, -1.0),
+        (0.0, 1.0),
+        (1.0, 0.0),
+        (1.0, math.inf),
+        (math.nan, 1.0),
+    ):
+        assert math.isnan(_log_growth(base, target))
+
+
+def test_a_prediction_matches_its_input_only_within_the_tolerance():
+    """Log growths match within the tolerance; NaN, from a level that is not
+    finite and positive, never matches, and no prediction is no match."""
+    assert _shows_fit(0.04, 0.04)
+    assert _shows_fit(0.0, 0.9e-9)
+    assert not _shows_fit(0.0, 1.1e-9)
+    assert not _shows_fit(math.nan, math.nan)
+    assert not _shows_fit(math.nan, 0.04)
+    assert not _shows_fit(None, 0.04)
+
+
+@pytest.mark.parametrize(
+    ("count", "amount"),
+    [(1e-300, 1e300), (1e-300, -1e300), (1e300, 1e-300)],
+    ids=["over", "negative_over", "under"],
+)
+def test_refuses_an_average_a_float_cannot_hold(count, amount):
+    """An amount per count that overflows, either way, or that a positive
+    amount underflows below a float's full precision would score a rounded
+    growth or none."""
     with pytest.raises(BackcastInputError, match="amount per count"):
         Actual(
             "q",
             BASE,
             "calendar_year",
-            {COUNT: 1e-300, AMOUNT: 1e300},
+            {COUNT: count, AMOUNT: amount},
             SOURCE,
             series=SYNTHETIC,
             kind=OUTTURN,
         )
+
+
+def test_refuses_a_number_a_float_cannot_hold():
+    """An integer too large for a float is refused as a number, not raised
+    as an ``OverflowError``."""
+    with pytest.raises(BackcastInputError, match="not a number a float can hold"):
+        Actual(
+            "q",
+            BASE,
+            "calendar_year",
+            {COUNT: 10**400},
+            SOURCE,
+            series=SYNTHETIC,
+            kind=OUTTURN,
+        )
+    _, inputs, _ = _small_case()
+    with pytest.raises(BackcastInputError, match="numbers a float can hold"):
+        replace(inputs, population={BASE: 1.0, TARGET: 10**400})
+    huge = replace(
+        inputs,
+        series=SeriesProjection(totals={"benefit_total": {BASE: 1.0, TARGET: 10**400}}),
+    )
+    with pytest.raises(BackcastInputError):
+        huge.require_years(BASE, TARGET)
 
 
 def test_a_zero_prediction_leaves_the_summary_incomplete():
@@ -4003,6 +4232,24 @@ def test_a_collection_is_read_without_hiding_the_callers_error():
         Quantity("q", "synthetic", "person", (AMOUNT,), ["benefit", _NotIterable()])
     with pytest.raises(ValueError, match="not a column name: 3, ''"):
         Quantity("q", "synthetic", "person", (AMOUNT,), ["benefit", 3, ""])
+    # Every other collection names an invalid element the same way.
+    with pytest.raises(ValueError, match="not a Filter: a _NotIterable"):
+        Quantity("q", "synthetic", "person", (COUNT,), filters=[_NotIterable()])
+    with pytest.raises(BackcastInputError, match="not an Actual: a _NotIterable"):
+        ActualSet([_NotIterable()])
+    _, inputs, _ = _small_case()
+    with pytest.raises(BackcastInputError, match="not a string: a _NotIterable"):
+        replace(inputs, projected_inputs=[DEMOGRAPHICS_INPUT, _NotIterable()])
+    with pytest.raises(ValueError, match="column names: a _NotIterable"):
+        ProjectionMethod(
+            name="m",
+            project=lambda *_: None,
+            reweights_to=("age",),
+            cell_series={_NotIterable(): SYNTHETIC},
+            cells_projected=False,
+        )
+    with pytest.raises(ValueError, match="True or False: a _NotIterable"):
+        uniform_growth(per_capita=_NotIterable())
 
 
 def test_method_declarations_are_checked_as_sets_and_types():

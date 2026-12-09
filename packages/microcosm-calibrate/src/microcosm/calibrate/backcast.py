@@ -50,9 +50,10 @@ Three rules shape the scorecard:
   fits. Under a method that fits each cell's growth from the frame's base
   count (static aging's default), a count of several fitted cells grows
   with the frame's own base composition, which can differ from the
-  published one, and a count of one grows as the cell's fit only if the
-  method keeps each person, their cell values and the weights the fit set,
-  which the frames cannot show. Either is held out, and marked
+  published one, and a count of one is sure to grow as the cell's fit only
+  when the method keeps each person, their cell values and the weights the
+  fit set, which the frames cannot show (moving persons between cells
+  removes that guarantee). Either is held out, and marked
   (``constituents_fitted``) when the cells are of the actual's series and
   kind and every person it counts is in a selected cell, so its error is
   read as not independent of the fit; a method that fits target-year
@@ -65,13 +66,14 @@ Three rules shape the scorecard:
   identity only approximately (weights that nest to a relative 1e-9,
   amounts of both signs that cancel), and the population's rests on the
   method's declaration, so such a row is targeted only when the method's
-  own prediction also grows as its input (within a relative
-  :data:`SAME_SERIES_GROWTH_RTOL`); the check reads the prediction and the
-  input, never the actual. Part of a total (one benefit type of several
+  own prediction also grows as its input (within
+  :data:`SAME_SERIES_GROWTH_RTOL` in log growth); the check reads the
+  prediction and the input, never the actual. Part of a total (one benefit
+  type of several
   that follow the total) is another statistic and held out, whatever its
   growth: a role never
   depends on the outcome scored. When such a part is predicted to grow and
-  grows as the total (within a relative :data:`SAME_SERIES_GROWTH_RTOL`)
+  grows as the total (within :data:`SAME_SERIES_GROWTH_RTOL` in log growth)
   under a method that grows each column by it, aggregated where the method
   keeps each column's growth, its error of about zero may be a fit to a
   total that measures that part alone, undeclared, so the row is flagged
@@ -90,10 +92,11 @@ projected from the base year) score the method and the forecast together.
 for others, as an engine's parameters hold them) do neither cleanly.
 
 Everything here fails closed. It refuses a missing or non-positive actual,
-or one whose growth between the two years is not a finite positive number,
-actuals whose concept or period type differs between the two years, a frame
+one whose amount per count a float cannot hold at full precision, actuals
+whose concept or period type differs between the two years, a frame
 or method output for the wrong year, inputs that do not cover both years or
-leave a total's concept undeclared, a quantity whose column the frame lacks
+leave a total's concept undeclared, an input whose growth between the two
+years is not a finite positive factor, a quantity whose column the frame lacks
 or whose filter column has missing values, and a person a reweighting method
 cannot place in a cell with a positive base-year count. When a method would
 fit a row by an input, it refuses an input and an actual of the same kind
@@ -101,18 +104,22 @@ that measure one statistic of one series but grow apart; it also refuses a
 quantity whose actuals change kind between the years. Growth corroborates a
 declared identity and never establishes one: when the input a method would
 fit is of one kind (outturn or projection) and grows as an actual of the
-other (within a relative :data:`SAME_SERIES_GROWTH_RTOL`), the row stays
-held out and is flagged, since an independent forecast can be right. A
-method whose predicted growth for a row is nonpositive or not finite leaves
-its summaries incomplete: it is never ranked on fewer rows than the others.
-A targeted row is never one: its prediction grows as its input, and its
-input as its actual, whose growth is finite and positive.
+other (within :data:`SAME_SERIES_GROWTH_RTOL` in log growth), the row stays
+held out and is flagged, since an independent forecast can be right.
+Growth is compared and scored as a difference of logs of the levels, so a
+factor out of a float's range keeps its precision. A method whose predicted
+target-year level for a row is nonpositive or not finite has no error
+there, and its summaries are incomplete: it is never ranked on fewer rows
+than the others. A targeted row is never one: its predicted log growth is
+within :data:`SAME_SERIES_GROWTH_RTOL` of its input's, and its input's of
+its actual's, whose levels are finite and positive.
 """
 
 from __future__ import annotations
 
 import math
 import re
+import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -194,7 +201,11 @@ ACTUAL_KINDS = (OUTTURN, PROJECTION)
 DEMOGRAPHICS_INPUT = "demographics"
 POPULATION_INPUT = "population"
 
-#: Relative tolerance within which two growth rates from one series agree.
+#: Tolerance within which two growth rates from one series agree: their log
+#: growths, ``log(target) - log(base)`` from the levels, differ by at most
+#: this, about a relative 1e-9 in the growth factor. Growth is compared, and
+#: scored, as a difference of logs, so a factor too small or too large for a
+#: float keeps its precision.
 SAME_SERIES_GROWTH_RTOL = 1e-9
 
 #: Frame metadata keys that say which year a frame describes. The harness
@@ -324,17 +335,17 @@ class Filter:
 
     def __post_init__(self) -> None:
         if self.values is None and self.low is None and self.high is None:
-            raise ValueError(f"Filter on {self.column!r} sets no condition.")
+            raise ValueError(f"Filter on {_shown(self.column)} sets no condition.")
         if self.values is not None:
             object.__setattr__(
                 self,
                 "values",
                 _read_collection(
-                    self.values, f"Filter on {self.column!r} values", names=False
+                    self.values, f"Filter on {_shown(self.column)} values", names=False
                 ),
             )
         if self.low is not None and self.high is not None and self.low > self.high:
-            raise ValueError(f"Filter on {self.column!r} has low above high.")
+            raise ValueError(f"Filter on {_shown(self.column)} has low above high.")
 
     def mask(self, values: np.ndarray) -> np.ndarray:
         keep = np.ones(len(values), dtype=bool)
@@ -409,9 +420,9 @@ class Quantity:
         filters = _read_collection(self.filters, f"{what} filters", names=False)
         count_margin = _read_collection(self.count_margin, f"{what} count_margin")
         if not all(isinstance(condition, Filter) for condition in filters):
+            shown = ", ".join(_shown(c) for c in filters if not isinstance(c, Filter))
             raise ValueError(
-                f"{what} filters holds a value that is not a Filter: "
-                f"{[c for c in filters if not isinstance(c, Filter)]!r}."
+                f"{what} filters holds a value that is not a Filter: {shown}."
             )
         object.__setattr__(self, "metrics", metrics)
         object.__setattr__(self, "amount_columns", amount_columns)
@@ -559,11 +570,18 @@ class Source:
 
 
 def _is_number(value: Any) -> bool:
-    """A real number, not a string or a boolean, which ``float`` would
-    silently accept."""
-    return isinstance(value, (int, float, np.number)) and not isinstance(
+    """A real number a float can hold: not a string or a boolean, which
+    ``float`` would silently accept, nor an integer too large for a float,
+    on which ``float`` raises ``OverflowError``."""
+    if not isinstance(value, (int, float, np.number)) or isinstance(
         value, (bool, np.bool_)
-    )
+    ):
+        return False
+    try:
+        float(value)
+    except (OverflowError, TypeError):
+        return False
+    return True
 
 
 def _is_identifier(value: Any) -> bool:
@@ -615,7 +633,7 @@ class Actual:
         if not _is_identifier(self.series):
             raise BackcastInputError(
                 f"Actual for {self.quantity!r} names no series identifier (a "
-                f"non-empty string with no surrounding spaces): {self.series!r}."
+                f"non-empty string with no surrounding spaces): {_shown(self.series)}."
             )
         if self.kind not in ACTUAL_KINDS:
             raise BackcastInputError(
@@ -632,7 +650,7 @@ class Actual:
         if not isinstance(self.level_comparable, bool):
             raise BackcastInputError(
                 f"Actual for {self.quantity!r} has level_comparable "
-                f"{self.level_comparable!r}, not True or False."
+                f"{_shown(self.level_comparable)}, not True or False."
             )
         if not isinstance(self.values, Mapping):
             raise BackcastInputError(
@@ -641,7 +659,8 @@ class Actual:
         if not all(_is_number(value) for value in self.values.values()):
             raise BackcastInputError(
                 f"Actual for {self.quantity!r} {self.year} has a value that is not "
-                "a number (a string or a boolean)."
+                "a number a float can hold (a string, a boolean or an integer too "
+                "large)."
             )
         values = {str(metric): float(value) for metric, value in self.values.items()}
         unknown = sorted(set(values) - set(METRICS))
@@ -661,10 +680,15 @@ class Actual:
                     f"Actual for {self.quantity!r} {self.year} has a non-positive count."
                 )
             values[AVERAGE] = values[AMOUNT] / values[COUNT]
-            if not math.isfinite(values[AVERAGE]):
+            # A positive amount per count that underflows to zero or below a
+            # float's full precision would score a rounded growth, or none.
+            if not math.isfinite(values[AVERAGE]) or (
+                values[AMOUNT] > 0 and values[AVERAGE] < sys.float_info.min
+            ):
                 raise BackcastInputError(
                     f"Actual for {self.quantity!r} {self.year} has an amount per "
-                    "count that is not a finite number."
+                    f"count, {values[AMOUNT]!r} / {values[COUNT]!r}, that a float "
+                    "cannot hold at full precision."
                 )
         object.__setattr__(self, "values", MappingProxyType(values))
 
@@ -679,7 +703,7 @@ class ActualSet:
         ):
             if not isinstance(actual, Actual):
                 raise BackcastInputError(
-                    f"actuals holds a value that is not an Actual: {actual!r}."
+                    f"actuals holds a value that is not an Actual: {_shown(actual)}."
                 )
             key = (actual.quantity, actual.year)
             if key in table:
@@ -734,7 +758,9 @@ def actuals_from_frame(
     carries a projection year) is refused: a projection is not an observation.
     """
     if isinstance(year, bool) or not isinstance(year, (int, np.integer)):
-        raise BackcastInputError(f"The observed year must be an integer: {year!r}.")
+        raise BackcastInputError(
+            f"The observed year must be an integer: {_shown(year)}."
+        )
     year = int(year)
     projected = [key for key in PROJECTION_YEAR_KEYS if key in frame.metadata]
     if projected:
@@ -845,7 +871,7 @@ class ProjectionInputs:
     def __post_init__(self) -> None:
         if self.vintage not in VINTAGES:
             raise BackcastInputError(
-                f"vintage must be one of {VINTAGES}, got {self.vintage!r}."
+                f"vintage must be one of {VINTAGES}, got {_shown(self.vintage)}."
             )
         for label, value in (
             ("demographics_series", self.demographics_series),
@@ -854,7 +880,7 @@ class ProjectionInputs:
             if not _is_identifier(value):
                 raise BackcastInputError(
                     f"ProjectionInputs.{label} is empty or not a series identifier "
-                    f"(a non-empty string with no surrounding spaces): {value!r}."
+                    f"(a non-empty string with no surrounding spaces): {_shown(value)}."
                 )
         cells = tuple(self.demographics.cells)
         if len(set(cells)) != len(cells):
@@ -872,7 +898,8 @@ class ProjectionInputs:
             )
         if not all(_is_number(value) for value in self.population.values()):
             raise BackcastInputError(
-                "Population totals must be numbers, not strings or booleans."
+                "Population totals must be numbers a float can hold, not "
+                "strings, booleans or integers too large."
             )
         if any(
             isinstance(year, bool) or not isinstance(year, (int, np.integer))
@@ -927,8 +954,11 @@ class ProjectionInputs:
             names=False,
         )
         if not all(isinstance(value, str) for value in named):
+            shown = ", ".join(
+                _shown(value) for value in named if not isinstance(value, str)
+            )
             raise BackcastInputError(
-                f"projected_inputs holds a slot that is not a string: {list(named)}."
+                f"projected_inputs holds a slot that is not a string: {shown}."
             )
         projected = frozenset(named)
         slots = {DEMOGRAPHICS_INPUT, POPULATION_INPUT, *totals, *self.series.indices}
@@ -1037,8 +1067,27 @@ class ProjectionInputs:
             for year in (base_year, target_year):
                 try:
                     self.series.value(name, year)
-                except (KeyError, ValueError) as error:
+                except (KeyError, ValueError, OverflowError) as error:
                     raise BackcastInputError(str(error)) from error
+        # A method applies each input as a growth factor: one that is not a
+        # finite positive number (from zero, across a sign change, or out of
+        # a float's range) scales nothing.
+        levels = {
+            POPULATION_INPUT: (self.population[base_year], self.population[target_year])
+        }
+        for name in dict.fromkeys(self.column_series.values()):
+            levels[name] = (
+                self.series.value(name, base_year),
+                self.series.value(name, target_year),
+            )
+        for name, (base, target) in levels.items():
+            factor = _ratio(target, base)
+            if not (math.isfinite(factor) and factor > 0):
+                raise BackcastInputError(
+                    f"Input {name!r} grows from {base!r} in {base_year} to "
+                    f"{target!r} in {target_year}, a factor that is not a finite "
+                    "positive number, so no method can apply it."
+                )
 
     def population_growth(self, base_year: int, target_year: int) -> float:
         return self.population[target_year] / self.population[base_year]
@@ -1078,7 +1127,7 @@ class ProjectionMethod:
             columns the total measures, when they are every frame column
             mapped to it, on that entity, scored against that series, is then
             targeted, when the method's predicted growth for it is the
-            total's (within a relative :data:`SAME_SERIES_GROWTH_RTOL`).
+            total's (within :data:`SAME_SERIES_GROWTH_RTOL` in log growth).
         preserves_each_column: True when, further, each column mapped to a
             total grows by exactly the total's growth on its own (uniform
             growth per capita; static aging, which solves one factor per
@@ -1170,7 +1219,7 @@ class ProjectionMethod:
         ):
             raise ValueError(
                 f"Method {self.name!r} cells_projected is True, False or a "
-                f"mapping of margins to them: {self.cells_projected!r}."
+                f"mapping of margins to them: {_shown(self.cells_projected)}."
             )
         if self.preserves_each_column and not self.preserves_series_totals:
             raise ValueError(
@@ -1235,7 +1284,7 @@ class ProjectionMethod:
         ):
             raise ValueError(
                 f"Method {self.name!r} cell_series is not a series identifier (a "
-                f"non-empty string with no surrounding spaces): {self.cell_series!r}."
+                f"non-empty string with no surrounding spaces): {_shown(self.cell_series)}."
             )
         if isinstance(self.cell_series, Mapping):
             margins = {}
@@ -1250,7 +1299,7 @@ class ProjectionMethod:
                 if not _is_identifier(series):
                     raise ValueError(
                         f"Method {self.name!r} names an empty series for {key}, or "
-                        f"one with surrounding spaces: {series!r}."
+                        f"one with surrounding spaces: {_shown(series)}."
                     )
                 margins[key] = series
             object.__setattr__(self, "cell_series", MappingProxyType(margins))
@@ -1267,7 +1316,7 @@ class ProjectionMethod:
                 if not isinstance(flag, bool):
                     raise ValueError(
                         f"Method {self.name!r} cells_projected[{key}] is "
-                        f"{flag!r}, not True or False."
+                        f"{_shown(flag)}, not True or False."
                     )
                 flags[frozenset(key)] = flag
             margins = {frozenset(key): key for key in self.cell_series}
@@ -1310,12 +1359,12 @@ class ProjectionMethod:
         else:
             raise ValueError(
                 f"Method {self.name!r} names a {label} margin that is not a "
-                f"tuple of column names: {margin!r}."
+                f"tuple of column names: {_shown(margin)}."
             )
         if not all(isinstance(column, str) and column for column in key):
             raise ValueError(
                 f"Method {self.name!r} names a {label} margin that is not a "
-                f"tuple of column names: {margin!r}."
+                f"tuple of column names: {_shown(margin)}."
             )
         if len(set(key)) != len(key):
             raise ValueError(
@@ -1336,15 +1385,17 @@ class ProjectionMethod:
     def fitted_cell_series(
         self, inputs: ProjectionInputs, margin: Sequence[str] = ()
     ) -> str | None:
-        """The series a count over ``margin`` is fitted to, or ``None``."""
+        """The series of the fitted cells a count over ``margin`` sums, or
+        ``None`` (see :meth:`fitted_cells`)."""
         return self.fitted_cells(inputs, margin)[0]
 
     def fitted_cells(
         self, inputs: ProjectionInputs, margin: Sequence[str] = ()
     ) -> tuple[str | None, bool]:
-        """The series a count over ``margin`` is fitted to, and whether the
-        fitted cells are a projection. ``(None, True)`` when no one series
-        fits it."""
+        """The series of the cells the method fits that a count over
+        ``margin`` sums, and whether those cells are a projection.
+        ``(None, True)`` when no one series fits them. The count itself is
+        never fitted through them; :func:`backcast` holds it out."""
         if self.reweights_to is None:
             return (
                 inputs.demographics_series,
@@ -1445,6 +1496,11 @@ def uniform_growth(
             )
             if series_name in inputs.series.totals and per_capita:
                 ratio /= growth
+            if not (math.isfinite(ratio) and ratio > 0):
+                raise BackcastInputError(
+                    f"Uniform growth would scale column {column!r} by {ratio!r} "
+                    f"from series {series_name!r}, not a finite positive factor."
+                )
             entity = aged.column_entity(column)
             tables[entity][column] = apply_scale(tables[entity][column], ratio)
             factors[column] = ratio
@@ -1454,7 +1510,9 @@ def uniform_growth(
         )
 
     if not isinstance(per_capita, bool):
-        raise ValueError(f"uniform_growth per_capita is True or False: {per_capita!r}.")
+        raise ValueError(
+            f"uniform_growth per_capita is True or False: {_shown(per_capita)}."
+        )
     label = name or ("uniform_per_capita" if per_capita else "uniform_aggregate")
     return ProjectionMethod(
         name=label,
@@ -1680,10 +1738,12 @@ class BackcastResult:
         """Mean absolute log growth error of each method's held-out rows
         scored against outturns.
 
-        A row with no growth error (a predicted growth that is zero,
-        negative or not finite) is a failure, not a gap, whatever its role
-        or comparator (a targeted row cannot be one: its prediction grows as
-        its input, which grows as the positive actual):
+        A row with no growth error (a predicted target-year level that is
+        zero, negative or not finite; the error is a difference of logs of
+        the levels, and every other level is checked finite and positive
+        before any method runs) is a failure, not a gap, whatever its role
+        or comparator (a targeted row cannot be one: its predicted log
+        growth is within :data:`SAME_SERIES_GROWTH_RTOL` of its input's):
         ``n_unscorable`` counts every such row of the method and metric,
         ``complete`` turns false and the mean and maximum are NaN, so a
         method is never ranked on fewer rows than it was asked to predict.
@@ -1765,8 +1825,9 @@ def _summarize(
     ``n_targeted`` counts the targeted rows in ``scope``, the rows of the
     summary's kind. ``n_constituents_fitted`` counts the held-out rows whose
     constituent cells' growth the method fits, of the actual's series and
-    kind: evidence, but not independent of the fit. There is one row for each method and metric in ``groups`` (default:
-    the whole table).
+    kind, when every person a row counts is in a selected cell: evidence,
+    but not independent of the fit. There is one row for each method and
+    metric in ``groups`` (default: the whole table).
     """
     rows = []
     keys = (table if groups is None else groups)[["method", "metric"]]
@@ -1816,7 +1877,7 @@ def _year_value(value: Any, key: str = "year") -> int | None:
         match = _YEAR_TEXT.fullmatch(value.strip())
         if match is not None:
             return int(match.group(1))
-    raise BackcastInputError(f"Frame metadata {key}={value!r} is not a year.")
+    raise BackcastInputError(f"Frame metadata {key}={_shown(value)} is not a year.")
 
 
 def _frame_year(frame: Frame, keys: Sequence[str]) -> int | None:
@@ -2131,27 +2192,69 @@ def _cell_growth(
         for column, value in zip(projection.cells, cell, strict=True):
             match &= (cells[column] == value).to_numpy()
         values.append(float(cells.loc[match, CELL_COUNT].sum()))
-    return _ratio(values[1], values[0])
+    return _log_growth(values[0], values[1])
+
+
+def _log_growth(base: float, target: float) -> float:
+    """``log(target / base)``, taken as ``log(target) - log(base)`` so that a
+    growth factor too small or too large for a float keeps its precision.
+
+    NaN unless both are finite, nonzero and of one sign, that is unless the
+    growth factor is a finite positive number in exact arithmetic. A total of
+    negative values in both years grows by the ratio of their magnitudes.
+    """
+    if not (math.isfinite(base) and math.isfinite(target)):
+        return math.nan
+    if (base > 0 and target > 0) or (base < 0 and target < 0):
+        return math.log(abs(target)) - math.log(abs(base))
+    return math.nan
+
+
+def _same_growth(first: float, second: float) -> bool:
+    """Whether two log growths agree within :data:`SAME_SERIES_GROWTH_RTOL`;
+    never when either is NaN."""
+    return (
+        math.isfinite(first)
+        and math.isfinite(second)
+        and abs(first - second) <= SAME_SERIES_GROWTH_RTOL
+    )
+
+
+def _growth_factor(log_growth: float) -> float:
+    """``exp(log_growth)``: infinite past a float's range, zero below it and
+    NaN for NaN, so a factor that cannot be shown never hides the error."""
+    try:
+        return math.exp(log_growth)
+    except OverflowError:
+        return math.inf
+
+
+def _factor_text(log_growth: float) -> str:
+    """A log growth shown as its factor, or as ``exp(...)`` when the factor
+    is out of a float's range."""
+    factor = _growth_factor(log_growth)
+    if math.isnan(log_growth) or (0 < factor < math.inf):
+        return f"{factor:.9g}"
+    return f"exp({log_growth:.9g})"
 
 
 def _require_same_growth(
     input_growth: float, actual_growth: float, series: str, what: str
 ) -> None:
-    """Refuse an input and an actual that name one series but grow apart."""
-    if not math.isclose(
-        input_growth, actual_growth, rel_tol=SAME_SERIES_GROWTH_RTOL, abs_tol=0.0
-    ):
+    """Refuse an input and an actual that name one series but grow apart
+    (log growths, compared by :func:`_same_growth`)."""
+    if not _same_growth(input_growth, actual_growth):
         raise BackcastInputError(
             f"{what}: the input and the actual both name series {series!r}, but "
-            f"the input grows by {input_growth:.9g} and the actual by "
-            f"{actual_growth:.9g}. One of them is revised or mislabelled; name "
-            "them as different series, or correct the vintage."
+            f"the input grows by {_factor_text(input_growth)} and the actual by "
+            f"{_factor_text(actual_growth)}. One of them is revised or "
+            "mislabelled; name them as different series, or correct the vintage."
         )
 
 
 def _shows_fit(predicted_growth: float | None, input_growth: float) -> bool:
     """Whether the method's own prediction grows as the input it is declared
-    to fit (within a relative :data:`SAME_SERIES_GROWTH_RTOL`).
+    to fit: their log growths agree within :data:`SAME_SERIES_GROWTH_RTOL`.
 
     Read for the population and for a total. The population's identity
     rests on the method's ``targets_population`` declaration, which no
@@ -2165,19 +2268,11 @@ def _shows_fit(predicted_growth: float | None, input_growth: float) -> bool:
     error scored. No count is targeted through cells, so none is checked
     against a cell's growth. The comparison is between the method's
     prediction and the input, never the actual: no role depends on the
-    outcome scored. Both must be finite and positive, as a scored growth
-    is.
+    outcome scored. Both are log growths (:func:`_log_growth`), NaN when a
+    level is not finite and positive, and NaN never matches, as it never
+    scores.
     """
-    return (
-        predicted_growth is not None
-        and math.isfinite(predicted_growth)
-        and math.isfinite(input_growth)
-        and predicted_growth > 0
-        and input_growth > 0
-        and math.isclose(
-            predicted_growth, input_growth, rel_tol=SAME_SERIES_GROWTH_RTOL, abs_tol=0.0
-        )
-    )
+    return predicted_growth is not None and _same_growth(predicted_growth, input_growth)
 
 
 def _fits_input(
@@ -2201,22 +2296,20 @@ def _fits_input(
 
     An input of the other kind does not fit: a projection is scored against
     the outturn, and an outturn against a projection. When the two grow
-    alike (within a relative :data:`SAME_SERIES_GROWTH_RTOL`) the row stays
+    alike (within :data:`SAME_SERIES_GROWTH_RTOL` in log growth) the row stays
     held out and is flagged: an independent forecast can be right, and an
     input mislabelled by kind looks the same, so a reader checks the
     flagged rows' provenance.
     """
     if projected != (kind == PROJECTION):
-        alike = math.isclose(
-            input_growth, actual_growth, rel_tol=SAME_SERIES_GROWTH_RTOL, abs_tol=0.0
-        )
-        return False, alike
+        return False, _same_growth(input_growth, actual_growth)
     _require_same_growth(input_growth, actual_growth, series, what)
     return True, False
 
 
 def _growth(base: Actual, target: Actual, metric: str) -> float:
-    return _ratio(target.values[metric], base.values[metric])
+    """The actual's log growth in ``metric`` (:func:`_log_growth`)."""
+    return _log_growth(base.values[metric], target.values[metric])
 
 
 def _role(
@@ -2250,12 +2343,14 @@ def _role(
     input's (:func:`_shows_fit`); a count of households or tax units is
     never fitted. A count of cells the method fits cell growth to, one or
     several, is never fitted: several grow with the frame's own base
-    composition, which can differ from the published one, and one grows as
-    the cell's fit only if the method keeps each person, their cell values
-    and the weights the fit set, which the frames cannot show. When every person it counts,
-    in both frames, is in a selected cell (:func:`_only_cell_persons`) and
-    the cells are of the actual's kind, it is held out and flagged as having
-    fitted constituents; a flag never moves a row out of a summary. A count
+    composition, which can differ from the published one, and one is sure
+    to grow as the cell's fit only when the method keeps each person, their
+    cell values and the weights the fit set, which the frames cannot show:
+    moving persons between cells removes that guarantee, though a swap of
+    equal weights can keep the count. When every person it counts, in both
+    frames, is in a selected cell (:func:`_only_cell_persons`) and the
+    cells are of the actual's kind, it is held out and marked as having
+    fitted constituents; a mark never moves a row out of a summary. A count
     of one such cell of the other kind is flagged instead when it grows as
     the cell's input. An amount is fitted when it is the unfiltered sum of
     exactly the columns a preserved total measures
@@ -2289,7 +2384,9 @@ def _role(
             and not quantity.filters
             and not quantity.amount_columns
         ):
-            population_growth = inputs.population_growth(base.year, target.year)
+            population_growth = _log_growth(
+                inputs.population[base.year], inputs.population[target.year]
+            )
             fitted, alike = _fits_input(
                 POPULATION_INPUT in inputs.projected_inputs,
                 kind,
@@ -2318,20 +2415,19 @@ def _role(
             # The count selects no fitted cell, or also takes in persons
             # outside the selected cells, whose weights the fit does not fix.
             return False, False, alike
-        # A count of fitted cells, one or several, is held out and flagged.
-        # Several grow with the frame's base composition. One grows as the
-        # cell's fit only if the method keeps each person, their cell values
-        # and the weight records the fit set, which the frames cannot show.
+        # A count of fitted cells, one or several, is held out and marked.
+        # Several grow with the frame's base composition. One is sure to grow
+        # as the cell's fit only when the method keeps each person, their
+        # cell values and the weights the fit set, which the frames cannot
+        # show; moving persons between cells removes that guarantee.
         if not same_kind and len(cells) == 1:
             # Fitted to the other kind: the error is evidence, flagged when
             # the actual grows as the cell's input (an input mislabelled by
             # kind looks the same).
             (cell,) = cells
-            cell_alike = math.isclose(
+            cell_alike = _same_growth(
                 _cell_growth(projection, cell, base.year, target.year),
                 _growth(base, target, COUNT),
-                rel_tol=SAME_SERIES_GROWTH_RTOL,
-                abs_tol=0.0,
             )
             return False, False, alike or cell_alike
         return False, same_kind, alike
@@ -2349,9 +2445,9 @@ def _role(
         ):
             return False, False, False
         projected = name in inputs.projected_inputs
-        total_growth = _ratio(
-            inputs.series.value(name, target.year),
+        total_growth = _log_growth(
             inputs.series.value(name, base.year),
+            inputs.series.value(name, target.year),
         )
         statistic = inputs.statistic_columns(name)
         if set(quantity.amount_columns) != statistic:
@@ -2368,12 +2464,7 @@ def _role(
                 and method.preserves_each_column
                 and projected == (kind == PROJECTION)
                 and _shows_fit(predicted.get(AMOUNT), total_growth)
-                and math.isclose(
-                    total_growth,
-                    _growth(base, target, AMOUNT),
-                    rel_tol=SAME_SERIES_GROWTH_RTOL,
-                    abs_tol=0.0,
-                )
+                and _same_growth(total_growth, _growth(base, target, AMOUNT))
             )
             return False, False, part
         if statistic != series_members.get(name) and not method.preserves_each_column:
@@ -2496,18 +2587,6 @@ def _check_quantities(
                     f"Actual for {quantity.name!r} in {actual.year} has non-positive "
                     f"{non_positive}; growth from or to zero is undefined."
                 )
-        # Positive values can still grow by a factor that underflows to zero
-        # or overflows: neither can be scored, and a fit to it is no fit.
-        base, target = found[0], found[-1]
-        for metric in quantity.metrics:
-            growth = _ratio(target.values[metric], base.values[metric])
-            if not (math.isfinite(growth) and growth > 0):
-                raise BackcastInputError(
-                    f"Actual {metric} for {quantity.name!r} grows from "
-                    f"{base.values[metric]!r} in {base.year} to "
-                    f"{target.values[metric]!r} in {target.year}, a factor that is "
-                    "not a finite positive number."
-                )
         comparable = {actual.level_comparable for actual in found}
         if len(comparable) != 1:
             raise BackcastInputError(
@@ -2541,17 +2620,21 @@ def backcast(
         A :class:`BackcastResult`.
 
     Raises:
-        BackcastInputError: On a missing or non-positive actual, a period-type
-            or series mismatch between the years, a frame or projection for
-            the wrong year, inputs that miss a year, a quantity column the
-            frame lacks, or a filter column with missing values.
+        BackcastInputError: On a missing or non-positive actual, or one
+            whose amount per count a float cannot hold at full precision, a
+            period-type or series mismatch between the years, a frame or
+            projection for the wrong year, inputs that miss a year or whose
+            growth between the years is not a finite positive factor, an
+            input and an actual of one statistic and kind that grow apart, a
+            quantity column the frame lacks, or a filter column with missing
+            values.
     """
     if any(
         isinstance(year, bool) or not isinstance(year, (int, np.integer))
         for year in (base_year, target_year)
     ):
         raise BackcastInputError(
-            f"Base and target years must be integers: {base_year!r}, {target_year!r}."
+            f"Base and target years must be integers: {_shown(base_year)}, {_shown(target_year)}."
         )
     base_year, target_year = int(base_year), int(target_year)
     # Read once: a one-shot iterable is checked and then scored as stored.
@@ -2641,22 +2724,30 @@ def backcast(
         for quantity in quantities:
             base_actual = actual_set.get(quantity.name, base_year)
             target_actual = actual_set.get(quantity.name, target_year)
-            # Every metric's predicted growth, for the check that a declared
-            # fit shows in the frame.
-            projected_values = measure_quantity(output.frame, quantity)
+            # Every metric's predicted log growth, from the level its row
+            # scores, for the check that a declared fit shows in the frame.
+            predicted_levels = {
+                metric: float(scored.loc[keys[(quantity.name, metric)]]["predicted"])
+                for metric in quantity.metrics
+            }
             predicted_growths = {
-                metric: _ratio(value, base_values[quantity.name][metric])
-                for metric, value in projected_values.items()
+                metric: _log_growth(base_values[quantity.name][metric], level)
+                for metric, level in predicted_levels.items()
             }
             for metric in quantity.metrics:
                 record = scored.loc[keys[(quantity.name, metric)]]
-                predicted = float(record["predicted"])
+                predicted = predicted_levels[metric]
                 actual = float(record["external"])
                 predicted_base = base_values[quantity.name][metric]
                 actual_base = base_actual.values[metric]
-                predicted_growth = _ratio(predicted, predicted_base)
-                actual_growth = _ratio(actual, actual_base)
-                growth_ratio = _ratio(predicted_growth, actual_growth)
+                # A difference of logs of the levels, so a growth factor, or
+                # a ratio of two, out of a float's range keeps its error.
+                # Both actual levels and the predicted base are finite and
+                # positive (refused otherwise), so only a predicted level
+                # that is not leaves a row without one.
+                log_growth_error = predicted_growths[metric] - _log_growth(
+                    actual_base, actual
+                )
                 role, constituents, alike, part = _role(
                     method,
                     inputs,
@@ -2688,12 +2779,10 @@ def backcast(
                         "actual": actual,
                         "level_ratio_base": _ratio(predicted_base, actual_base),
                         "level_ratio": _ratio(predicted, actual),
-                        "predicted_growth": predicted_growth,
-                        "actual_growth": actual_growth,
-                        "growth_ratio": growth_ratio,
-                        "log_growth_error": math.log(growth_ratio)
-                        if math.isfinite(growth_ratio) and growth_ratio > 0
-                        else math.nan,
+                        "predicted_growth": _ratio(predicted, predicted_base),
+                        "actual_growth": _ratio(actual, actual_base),
+                        "growth_ratio": _growth_factor(log_growth_error),
+                        "log_growth_error": log_growth_error,
                         "constituents_fitted": constituents,
                         "same_growth_other_kind": alike,
                         "same_growth_part_of_total": part,
@@ -2801,27 +2890,33 @@ def backcast_report(result: BackcastResult) -> dict[str, Any]:
             "inputs_source": result.inputs_source,
             "input_series": dict(result.input_series),
             "scoring": (
-                "growth: (predicted target / predicted base) / (actual target / "
-                "actual base), per quantity and metric; held_out rows against "
+                "growth error: log(predicted target / predicted base) - "
+                "log(actual target / actual base), each a difference of logs of "
+                "the levels, per quantity and metric; held_out rows against "
                 "outturns only in the summary, rows against projections in the "
                 "projection summary; a row is targeted only when the method "
                 "fits the series and kind the actual reports, a count only "
-                "when it is the population (never through fitted cells: "
-                "constituents_fitted marks a count of them), "
+                "when it is the population (never through fitted cells: a "
+                "count of fitted cells is held out, and constituents_fitted "
+                "marks it when the method fits each cell's growth, the cells "
+                "are of the actual's series and kind, and every person it "
+                "counts is in a selected cell), "
                 "an amount only when it sums exactly the columns the total "
                 "measures (input_series.total_columns), on an entity where "
                 "the frames keep its growth, and an average never; never by "
                 "the actual's growth; the population count and an amount "
                 "only when the method's predicted growth is also the input's "
-                "(relative 1e-9); same_growth_other_kind flags a held-out row "
-                "that grows as an input of the other kind that the method "
-                "grows it by (relative 1e-9); same_growth_part_of_total flags "
-                "a held-out part of a total's statistic that is predicted to "
-                "grow and grows as the total (relative 1e-9), under a method "
+                "(log growths within 1e-9); same_growth_other_kind flags a "
+                "held-out row that grows as an input of the other kind that the "
+                "method grows it by (log growths within 1e-9); "
+                "same_growth_part_of_total flags a held-out part of a total's "
+                "statistic that is predicted to grow and grows as the total "
+                "(log growths within 1e-9), under a method "
                 "that grows each column by it, aggregated where the method "
                 "keeps each column's growth; flags never move a row; any "
-                "unscorable row (a predicted growth that is zero, negative or "
-                "not finite) makes the method's summaries incomplete"
+                "unscorable row (a predicted target-year level that is zero, "
+                "negative or not finite) makes the method's summaries "
+                "incomplete"
             ),
             "methods": dict(result.methods),
             "method_inputs": dict(result.method_inputs),
@@ -2907,16 +3002,20 @@ def backcast_markdown(result: BackcastResult) -> str:
         "quantity faster than it actually grew. A row is targeted, and excluded "
         "from the method's summary, when the method fits the series the row "
         "scores; a count is targeted only when it is the population. A count "
-        "of cells the method fitted, one or several, is held out and marked: "
-        "its error is not independent of the fit. "
+        "of cells the method fits is held out. It is marked, its error not "
+        "independent of the fit, when the method fits each cell's growth, the "
+        "cells are of the actual's series and kind, and every person it counts "
+        "is in a selected cell; a count of one such cell of the other kind is "
+        "flagged instead when it grows as the cell's input. "
         "An amount is targeted only when it sums exactly the columns its input "
         "total measures, on an entity where the frames keep its growth; the "
         "population count and an amount are targeted only when the method's "
-        "predicted growth is also the input's (relative 1e-9). An average is "
+        "predicted growth is also the input's (log growths within 1e-9). An "
+        "average is "
         "never targeted. Part of a total is another statistic and held out, "
         "whatever its growth. Marks and flags never move a row. A method with "
-        "any unscorable row (a predicted growth that is zero, negative or not "
-        "finite) has incomplete summaries.",
+        "any unscorable row (a predicted target-year level that is zero, "
+        "negative or not finite) has incomplete summaries.",
         "",
         "## Summary (held-out rows against outturns)",
         "",
@@ -2951,8 +3050,8 @@ def backcast_markdown(result: BackcastResult) -> str:
             "## Targeted rows",
             "",
             "Fitted by construction, so not evidence. Each one's predicted "
-            "growth matched its input's (relative 1e-9) and its input's its "
-            "actual's, so its growth ratio is 1 to within rounding.",
+            "log growth is within 1e-9 of its input's, and its input's within "
+            "1e-9 of its actual's, so its log growth error is at most 2e-9.",
         ]
         for kind, heading, actual in (
             (OUTTURN, "Against outturns", "Actual growth"),
@@ -2972,8 +3071,8 @@ def backcast_markdown(result: BackcastResult) -> str:
             "The population and a total measure the input's own statistic. A "
             "count of one cell the method fits is flagged on the cell's growth "
             "alone, which does not show the method kept the persons the fit "
-            "set. Its actual grows as that input does (within a "
-            "relative 1e-9): an independent forecast that was right, or an "
+            "set. Its actual grows as that input does (log growths within "
+            "1e-9): an independent forecast that was right, or an "
             "input whose vintage is mislabelled. Check its provenance before "
             "reading the row as evidence.",
         ]
@@ -2994,7 +3093,7 @@ def backcast_markdown(result: BackcastResult) -> str:
             "so it is another statistic and held out. The method grows each "
             "column by the total, on an entity where it keeps each column's "
             "growth, and both the prediction and the actual grow as the total "
-            "(within a relative 1e-9), so the error is about zero by "
+            "(log growths within 1e-9), so the error is about zero by "
             "construction. That is evidence if the "
             "total measures every column, and a fit if it measures only this "
             "row's: then declare its columns in total_columns.",
@@ -3012,9 +3111,9 @@ def backcast_markdown(result: BackcastResult) -> str:
             "",
             "## Unscorable rows",
             "",
-            "A predicted growth that is zero, negative or not finite (a zero or "
-            "missing prediction in either year). Each one makes its method's "
-            "summaries incomplete.",
+            "A predicted target-year level that is zero, negative or not finite "
+            "(the base frame's levels are checked positive before any method "
+            "runs). Each one makes its method's summaries incomplete.",
             "",
             "| Method | Quantity | Metric | Role | Predicted base | Predicted |",
             "|---|---|---|---|---:|---:|",

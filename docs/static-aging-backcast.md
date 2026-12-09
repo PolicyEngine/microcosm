@@ -88,17 +88,18 @@ such as bounded raking or added margins, plug in the same way.
   rests on the method's `targets_population` declaration, which no frame
   check reads. So a population or amount row is targeted only when,
   further, the method's own predicted growth for it is the input's growth
-  (within a relative 1e-9). Otherwise it is held out and its error scored.
+  (log growths within 1e-9). Otherwise it is held out and its error scored.
   The check compares the prediction with the input, never with the actual,
   and a prediction that matches never targets a row by itself. A
   structurally matched row whose input and actual are of one kind is
   checked before the prediction is: if they grow apart, the run is refused
-  (below). A targeted row therefore scores an error within rounding of
-  zero: its prediction grows as its input, which grows as its actual. An
-  actual whose growth between the two years is not a finite positive
-  number (positive values whose ratio underflows to zero or overflows) is
-  refused, and a prediction is matched to its input only when both grow by
-  a finite positive factor, so a targeted row is always scorable.
+  (below). A targeted row therefore scores an error of at most 2e-9: its
+  predicted log growth is within 1e-9 of its input's, which is within 1e-9
+  of its actual's. Growth is compared and scored as a difference of logs of
+  the levels, `log(target) - log(base)`, not as a ratio of factors, so a
+  growth factor that would underflow or overflow a float keeps its
+  precision; actual levels are finite and positive, so a targeted row is
+  always scorable.
 
   A count of cells the method fits, one or several, is held out. When the
   method fits each cell's growth (`fits_cell_growth`), every person it
@@ -108,11 +109,13 @@ such as bounded raking or added margins, plug in the same way.
   fits each cell to the frame's base count times the cell's published
   growth, so a sum of cells grows by the frame's base composition, while
   the published total grows by the published one, and the two can differ
-  when the compositions do. A count of one cell grows as the cell's fit
-  only if the method keeps each person, their cell values and the weights
-  the fit set, which the frames cannot show: a method that also moves
-  persons between cells, such as an uprating factor on a cell column, can
-  fit the count of one set of persons and predict another's. Either way the error is evidence, though not
+  when the compositions do. A count of one cell is sure to grow as the
+  cell's fit only when the method keeps each person, their cell values and
+  the weights the fit set, which the frames cannot show. Moving persons
+  between cells, as an uprating factor on a cell column can, removes that
+  guarantee: the method can fit the count of one set of persons and predict
+  another's, though a swap of equal weights can leave the count as fitted.
+  Either way the error is evidence, though not
   independent of the fit: each summary counts such rows in
   `n_constituents_fitted`, and the mark never moves a row out of a
   summary. Every US count of persons by age and sex sums many Census
@@ -121,7 +124,7 @@ such as bounded raking or added margins, plug in the same way.
   Part of a total's statistic is held out whatever its growth. Under a
   method that grows each column by the total, and aggregated where the
   method keeps each column's growth, a part whose predicted growth and
-  actual growth are both the total's (within a relative 1e-9, same kind)
+  actual growth are both the total's (log growths within 1e-9, same kind)
   scores an error of about zero by the method's algebra. That is evidence if the total measures every column,
   and a fit if it measures that part alone and its statistic was not
   declared, so the row is flagged (`same_growth_part_of_total`, and a
@@ -133,11 +136,11 @@ such as bounded raking or added margins, plug in the same way.
   A projected input never fits the outturn of its own series, and an outturn
   input never fits a projection. Roles come from these declarations, never
   from the actuals' growth. Growth only corroborates them: when a row would
-  be targeted, the input must grow as the actual does (relative tolerance
+  be targeted, the input must grow as the actual does (log growths within
   1e-9), or the run is refused, since an input and an actual that claim one
   statistic but disagree are two vintages. When the input a method grows a
-  row by is of one kind and grows as an actual of the other (within a
-  relative 1e-9), the row stays held out and is flagged
+  row by is of one kind and grows as an actual of the other (log growths
+  within 1e-9), the row stays held out and is flagged
   (`same_growth_other_kind`, and a section of the Markdown): an independent
   forecast can be right, and an outturn mislabelled as a forecast
   looks the same, so the flag asks the reader to check its provenance. A
@@ -180,12 +183,13 @@ such as bounded raking or added margins, plug in the same way.
 - **Equal evidence.** Methods fit different rows, so their own summaries can
   cover different quantities. `common_summary()` scores every method on the
   rows all of them hold out.
-- **Failures count.** A method whose predicted growth for a row is
-  nonpositive or invalid (zero, negative or not finite) has no growth error
-  there. Its summaries for that metric, including the common summary, are
-  then `complete: false`, with no mean or maximum. The report lists each
-  such row under "Unscorable rows". A targeted row cannot be one: its
-  prediction grows as its input, which grows as its positive actual.
+- **Failures count.** A method whose predicted target-year level for a row
+  is zero, negative or not finite has no growth error there (the base
+  frame's levels and the actuals are checked finite and positive first).
+  Its summaries for that metric, including the common summary, are then
+  `complete: false`, with no mean or maximum. The report lists each such
+  row under "Unscorable rows". A targeted row cannot be one: its predicted
+  log growth is within 1e-9 of its input's.
 - **Vintage.** `realized` inputs (the target year's actual demographics and
   series) score the method alone. `forecast` inputs (projections made by the
   base year) score the method and the forecast together; every input is
@@ -194,12 +198,16 @@ such as bounded raking or added margins, plug in the same way.
   projections made later) do neither cleanly; the engine's parameters are
   mixed.
 
-The harness fails closed. It refuses a missing or non-positive actual, a
-period type or series that changes between the two years, a frame for the
-wrong year, inputs that do not cover both years or leave a total's series
-unnamed, a quantity whose column the frame lacks, a filter column with
-missing values, a count margin that does not decide its count, and a person a
-reweighting method cannot place in a cell with a positive base-year count.
+The harness fails closed. It refuses a missing or non-positive actual, or
+one whose amount per count a float cannot hold at full precision, a period
+type or series that changes between the two years, a frame for the wrong
+year, inputs that do not cover both years, leave a total's series unnamed
+or grow by a factor that is not a finite positive number, an input and an
+actual of one statistic and kind that grow apart, a value that is not a
+number a float can hold, a quantity whose column the frame lacks, a filter
+column with missing values, a count margin that does not decide its count,
+and a person a reweighting method cannot place in a cell with a positive
+base-year count.
 
 ## US actuals
 
@@ -389,8 +397,8 @@ any frame:
   averages can. Uniform aggregate growth, which also grows every weight by
   population growth, predicts each at the total's growth times population
   growth.
-- A targeted row scores an error within rounding of zero, so the gate
-  needs no tolerance on targeted rows. A cell static aging could not reach
+- A targeted row scores an error of at most 2e-9, so the gate needs no
+  tolerance of its own on targeted rows. A cell static aging could not reach
   within its weight bounds shows in the held-out counts of its cells.
 
 The planned gate:

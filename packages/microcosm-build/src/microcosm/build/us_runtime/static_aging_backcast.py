@@ -111,7 +111,10 @@ from microcosm.calibrate.backcast import (
     ProjectionMethod,
     Quantity,
     Source,
+    _factor_text,
+    _log_growth,
     _read_collection,
+    _same_growth,
     backcast,
     backcast_markdown,
     backcast_report,
@@ -1337,7 +1340,8 @@ def chronicle_soi_actuals(
     feed's ``facts_sha256`` (``us/chronicle_feed.json``). Each year needs
     exactly one all-returns row per measure in :data:`SOI_WAGE_MEASURES` from
     record set ``irs_soi.ty<year>.table_1_4``; years the feed lacks are
-    skipped and the scorecard then reports the quantity as unscorable.
+    skipped, and :func:`run_us_backcast` then reports the quantity as not
+    scored.
     """
     from microcosm.build.us_runtime.chronicle_feed import load_us_chronicle_feed
 
@@ -1577,7 +1581,12 @@ def _year_map(values: Any, what: str) -> dict[int, float]:
             raise BackcastInputError(f"{what} has a non-year key {year!r}.")
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise BackcastInputError(f"{what} {year} is not a number: {value!r}.")
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError as error:
+            raise BackcastInputError(
+                f"{what} {year} is an integer too large for a float."
+            ) from error
         if not math.isfinite(number):
             raise BackcastInputError(f"{what} {year} is not finite.")
         result[int(year)] = number
@@ -1960,9 +1969,10 @@ ENGINE_OUTTURNS: Mapping[str, tuple[EngineOutturn, ...]] = MappingProxyType(
     }
 )
 
-#: Relative tolerance within which an engine total's growth over a pair of
-#: years counts as its outturn's growth: the harness's own tolerance for two
-#: growth rates from one series, not a second definition.
+#: Tolerance within which an engine total's log growth over a pair of years
+#: counts as its outturn's: the harness's own tolerance for two growth rates
+#: from one series, compared as the harness compares them, not a second
+#: definition.
 SAME_GROWTH_RTOL = SAME_SERIES_GROWTH_RTOL
 
 
@@ -2103,16 +2113,18 @@ def engine_outturn_identities(
             continue
         if total[base_year] <= 0 or base.values[AMOUNT] <= 0:
             continue
-        growth = total[target_year] / total[base_year]
-        published = target.values[AMOUNT] / base.values[AMOUNT]
-        if not math.isclose(growth, published, rel_tol=SAME_GROWTH_RTOL, abs_tol=0.0):
+        # Log growths, compared as the harness compares them.
+        growth = _log_growth(total[base_year], total[target_year])
+        published = _log_growth(base.values[AMOUNT], target.values[AMOUNT])
+        if not _same_growth(growth, published):
             raise BackcastInputError(
                 f"policyengine-us {version} holds {outturn.series} in "
                 f"{outturn.parameter} from {base_year} to {target_year} "
-                f"({outturn.note}), but the total grows by {growth:.9f} and the "
-                f"{quantity.name} actual by {published:.9f}: the actual is another "
-                "vintage of the series. Pass a --series file naming the series "
-                "each total holds."
+                f"({outturn.note}), but the total grows by "
+                f"{_factor_text(growth)} and the {quantity.name} actual by "
+                f"{_factor_text(published)}: the actual is another vintage of "
+                "the series. Pass a --series file naming the series each total "
+                "holds."
             )
     return replace(
         chosen,
