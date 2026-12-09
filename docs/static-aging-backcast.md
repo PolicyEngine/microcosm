@@ -86,7 +86,9 @@ such as bounded raking or added margins, plug in the same way.
 
   The frames show a total's identity only approximately: weights that nest
   to a relative 1e-9 or scale by one factor within 1e-9 in log (ratios are
-  compared as logs, so ratios a float cannot hold never pass for one),
+  read as differences of logs, never divided, and the greatest and least
+  must lie within 1e-9 of each other, so distinct ratios a float cannot hold
+  never pass for one),
   amounts of both signs that cancel, a column
   the method creates, a column whose own total is zero. The population's
   rests on the method's `targets_population` declaration, which no frame
@@ -108,11 +110,15 @@ such as bounded raking or added margins, plug in the same way.
   precision keeps its growth; an actual's average derived from its amount
   and count is refused below that precision. A frame's count is the sum of
   its weights and its amount the sum of each weight times each value, each
-  rounded once (`math.fsum`, with each product's rounding error added back
-  by `math.fma`), so values of both signs that cancel keep their precision.
-  Only a product below a float's normal range can still round, by at most
-  half the smallest subnormal; an amount whose products' rounding could
-  exceed 1e-12 of it (`MEASUREMENT_RTOL`) is not measured at full precision. A base or survey frame with one is refused,
+  exact and then rounded once to the nearest float (`math.fsum`, with each
+  product's rounding error added back by `math.fma`; products too small or
+  too large for that are summed exactly as integers), so values of both
+  signs that cancel keep their precision. A column must hold values a float
+  holds exactly (floats, booleans, integers up to 2**53 in magnitude); one
+  that does not is refused. Rounding once moves a level by at most one part
+  in 2**53 of it, except an amount below a float's normal range: one that
+  rounding moves by more than 1e-12 of it (`MEASUREMENT_RTOL`) is not
+  measured at full precision. A base or survey frame with one is refused,
   and a prediction with one is unscorable. Actual levels are finite and
   positive, so a targeted row is always scorable.
 
@@ -219,11 +225,14 @@ one whose amount per count a float cannot hold at full precision, a base or
 survey frame whose amount it cannot measure at full precision, a period
 type or series that changes between the two years, a frame for the wrong
 year, inputs that do not cover both years, leave a total's series unnamed
-or map a column to a total that grows by a factor that is not a finite
-positive number (uniform growth refuses such a population growth; static
-aging, which does not read the population, runs), an input and an
-actual of one statistic and kind that grow apart, a value that is not a
-number a float can hold, a quantity whose column the frame lacks, a filter
+or map a column to a total or index that grows by a factor that is not a
+finite positive number in a float's normal range (uniform growth refuses
+such a population growth, and weights it would scale past a float's range
+or below its normal range; static aging, which does not read the
+population, runs), an input and an actual of one statistic and kind that
+grow apart, a series value, population or actual value that is not a real
+number a float can hold, a column value a float does not hold exactly, a
+quantity whose column the frame lacks, a filter
 column with missing values, a count margin that does not decide its count,
 and a person a reweighting method cannot place in a cell with a positive
 base-year count.

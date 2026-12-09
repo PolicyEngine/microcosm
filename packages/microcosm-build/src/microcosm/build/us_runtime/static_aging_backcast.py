@@ -95,6 +95,7 @@ from microcosm.calibrate.backcast import (
     COUNT,
     DEMOGRAPHICS_INPUT,
     FORECAST,
+    MEASUREMENT_RTOL,
     MIXED,
     OUTTURN,
     POPULATION_INPUT,
@@ -2250,10 +2251,31 @@ def _skip_reason(
     if missing:
         return f"no actual for {missing}"
     measured = measure_quantity(frame, quantity)
+
+    def levels(metric: str) -> tuple[str, ...]:
+        # An average grows as its amount less its count, the levels the
+        # harness reads and checks for it, never the divided average.
+        return (AMOUNT, COUNT) if metric == AVERAGE else (metric,)
+
+    imprecise = [
+        metric
+        for metric in quantity.metrics
+        if any(math.isnan(measured[level]) for level in levels(metric))
+    ]
+    if imprecise:
+        # measure_quantity gives NaN only for an amount it cannot measure at
+        # full precision.
+        return (
+            f"the base frame's amount is not measured to {MEASUREMENT_RTOL:g} "
+            f"(for {', '.join(imprecise)})"
+        )
     empty = [
         metric
         for metric in quantity.metrics
-        if not (math.isfinite(measured[metric]) and measured[metric] > 0)
+        if not all(
+            math.isfinite(measured[level]) and measured[level] > 0
+            for level in levels(metric)
+        )
     ]
     if empty:
         return f"the base frame has no positive {', '.join(empty)}"
