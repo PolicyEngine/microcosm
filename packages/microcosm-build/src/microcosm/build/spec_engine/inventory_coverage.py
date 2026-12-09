@@ -442,8 +442,9 @@ EXPECTED_HASHES = {
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    "seed_map": 'ef6733bfef275d02ef179296ed2eca810ca7ef3b3b9cf0bdc8564d0bb1a4b5c0',
-    "seed_protocol": '3774b1e607fe1fefcfa00386db7e1ae5d67dc487fcc5848649051359c677ce22',
+    # microcosm#1911's zcta and school_district arrays in geography_ladder move both.
+    "seed_map": 'a04f9564fe97116d8b156b7adba10a4384b91446bfa382da676842fa4b481be6',
+    "seed_protocol": '98e72c77ca0219dd29c040d688120c86316f1b0fc850ee27bb7d983e459d3964',
     "source_manifest": 'e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',
