@@ -381,6 +381,26 @@ def _conditioning_frames() -> tuple[Frame, Frame]:
                 0.0,
                 0.0,
             ],
+            "taxable_public_pension_income": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+            "tax_exempt_public_pension_income": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
             "taxable_ira_distributions": [0.0, 0.0, 0.0, 0.0, 200.0, 100.0, 0.0, 0.0],
             "tax_exempt_interest_income": [0.0, 0.0, 0.0, 0.0, 50.0, 20.0, 0.0, 0.0],
             "non_qualified_dividend_income": [
@@ -3065,13 +3085,13 @@ def test_adult_care_qualifying_rows_fails_closed_on_missing_structure(
 #: existed. Every caller that passes none (the shared plan, the pool lane,
 #: banked checkpoints and the spec projection) must keep these.
 _DEFAULT_CONTRACT_SHA256 = (
-    "f6294b47f18f223e757baafa545075c4b9fcea7d168fc59ac38fc7e9352cbb80"
+    "a9032eba97420ea9eb5c217bde1f6ce320a49b8f05658cf5f4c3e341df410805"
 )
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "e90a808a1218681a7084d16807f926d5522717556f2b97708e416082a876e0ca"
+    "e22a1cd59f976224a044664296d6597af9f732a9a70f5258f21d854815395821"
 )
 _PREGNANCY_CONTRACT_SHA256 = (
-    "cda751e047f1772b20fb019fab8dc72ea77730e13f76bb671744c51c9dc27fa5"
+    "0172898e4bc7411f475b6961256f6ca5999d3ce80d905fcf6430909ef59e9ee2"
 )
 _EXTENSION_FEATURE = "__acs_transfer_fixture_interest_total"
 _EXTENSION_FAMILIES = {

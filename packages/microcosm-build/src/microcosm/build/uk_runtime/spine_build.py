@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import sys
@@ -245,6 +246,12 @@ from microcosm.build.uk_runtime.spine_geography import (
     UKRFDRStageTransform,
     UKSPICopyAreasStageTransform,
 )
+from microcosm.build.uk_runtime.spine_memory_floor import (
+    UK_MULTI_CLONE_SPINE_MEMORY_OPTION,
+    UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB,
+    uk_spine_memory_floor_applies,
+    uk_spine_memory_floor_check,
+)
 from microcosm.build.uk_runtime.spine_posture import roster_failures, spec_roster
 from microcosm.build.uk_runtime.spine_private_rent import UKPrivateRentStageTransform
 from microcosm.build.uk_runtime.staging import UK_STAGING_REPOSITORY
@@ -447,6 +454,44 @@ def _clone_count_argument(value: str) -> int:
     return clones
 
 
+def _memory_floor_argument(value: str) -> float:
+    """``--min-memory-gib``: a finite number of GiB, zero or less for none."""
+
+    try:
+        floor = float(value)
+    except ValueError:
+        floor = math.nan
+    if not math.isfinite(floor):
+        raise argparse.ArgumentTypeError(
+            f"{UK_MULTI_CLONE_SPINE_MEMORY_OPTION} must be a finite number of GiB "
+            "(0 for none)"
+        )
+    return floor
+
+
+def _require_memory_floor(args: argparse.Namespace) -> None:
+    """Refuse a full-sample spine of several clones on too little memory.
+
+    Held before any input is read, on the spine build's own command and on a
+    dense build's spine request (microcosm#1815). The refusal names the
+    figure, its source and the floor; it reads no data.
+    """
+
+    if not uk_spine_memory_floor_applies(
+        clones=args.n_clones,
+        sample_fraction=args.sample_fraction,
+        synthetic=args.synthetic_fixture_dir is not None,
+    ):
+        return
+    floor = getattr(args, "min_memory_gib", UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB)
+    verdict = uk_spine_memory_floor_check(floor)
+    if not verdict.passed:
+        raise ValueError(
+            f"A full-sample spine of {args.n_clones} geographic clones is held to "
+            f"a memory floor: {verdict.detail}."
+        )
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -536,6 +581,19 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "household's weight, and every later engine call runs clone by "
             "clone. A release candidate takes one, or the dense release's "
             f"{UK_LOCAL_CLONE_COUNT} on a geography-first roster."
+        ),
+    )
+    parser.add_argument(
+        UK_MULTI_CLONE_SPINE_MEMORY_OPTION,
+        type=_memory_floor_argument,
+        default=UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB,
+        help=(
+            "The memory floor in GiB of a full-sample spine of more than one "
+            f"geographic clone (default {UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB:g}, "
+            "above the 15-clone spine's measured peak; 0 for none). The build "
+            "refuses, before it reads any input, a host or container that may "
+            "use less (microcosm#1815). A one-clone spine, a sampled rung and "
+            "the synthetic fixture are not held to it."
         ),
     )
     parser.add_argument(
@@ -741,6 +799,7 @@ def _validate_args(args: argparse.Namespace) -> None:
         )
     if args.spine_h5.suffix != ".h5":
         raise ValueError("--spine-h5 must end with '.h5'.")
+    _require_memory_floor(args)
     if args.synthetic_fixture_dir is None:
         if args.spi_tab is None or not args.spi_tab.is_file():
             raise ValueError(f"--spi-tab must be an existing file: {args.spi_tab}")

@@ -435,7 +435,7 @@ read the setting only when started as commands, not when imported.
 
 The release tool's step runs on import too, as it always has, so other commands
 that import it read the setting at that import. `build_us_exact_k_ladder_release.py`,
-`certify_us_national_build.py`, `score_us_fiscal_targets.py` and
+`certify_build.py` (on a US build), `score_us_fiscal_targets.py` and
 `score_us_release_head_to_head.py` import it before numpy loads. Code that
 imports it later, such as the release-gate preflight
 (`microcosm.build.us_runtime.release_gate_preflight`), applies it only to the
@@ -563,12 +563,17 @@ lists, which do not include these two.
 - `--memory-budget`: the memory a build may plan to use, a share of total memory
   from 0 to 1 (`0.75` when unset, decision 1.1 · 2) or an amount such as
   `24GiB`. A bare number above 1, and a budget above total memory, are refused.
-  Today it sizes the post-export scoring pool only (`plan_post_export_workers`);
-  task 2.6 · 2's planner will read it for every stage.
+  The pooled-stage planner (`microcosm.build.pool_planner`, tracker task
+  2.6 · 2) sizes the post-export scoring pool within it. The target
+  compilation pool (`plan_target_compilation_workers`) and the input runs'
+  pools (`plan_input_run_workers`) are sized within it by their own formulas
+  until task 2.6 · 5 moves them onto the planner.
 - `--max-cores N`: the most threads any library may use, and the most cores the
-  post-export pool's formula plans for (N − 1 workers at most, and at least
-  one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`, `POPULACE_FIT_N_JOBS` or
-  `POPULACE_FIT_PREDICT_WORKERS` is used as given). The thread count becomes
+  pooled-stage planner and the target compilation and input-run pools'
+  formulas plan for (N − 1 workers at most, and at least one; a count set in
+  `MICROCOSM_POST_EXPORT_WORKERS`, `MICROCOSM_BUILD_ENGINE_WORKERS`,
+  `POPULACE_FIT_N_JOBS` or `POPULACE_FIT_PREDICT_WORKERS` is not lowered to
+  N). The thread count becomes
   the smaller of N and `MICROCOSM_THREADS` or the release default; a variable
   already above N is lowered to N (each level of an `OMP_NUM_THREADS` list),
   and a `MICROCOSM_THREADS` above N is refused. N binds only below the
@@ -614,12 +619,13 @@ where each reading came from, the memory budget and the core limit with their
 sources (the option, its variable or the default), the value of
 `MICROCOSM_THREADS` and of every thread variable it fills, the QRF's fit jobs
 and prediction workers, the command's batch or chunk option, and, for a run
-that scores the written H5, the post-export workers it chose. The run's first
+that scores the written H5, the post-export workers the planner chose, with
+their caps and where the planned peaks came from. The run's first
 telemetry event carries it (`details.identity.resource_plan`), and:
 
 - the national release's build run records its plan in `build_record.json`
-  (schema 4; certification refuses a schema 3 record and names the code that
-  built it), and certification writes it, with its own plan, into both
+  (schema 4 added it; certification refuses a record of another schema and
+  names the code that built it), and certification writes it, with its own plan, into both
   manifests as `resource_plan` (`build` and `certification`);
 - the local-area release keeps each invocation's plan, with the stages it
   finished, in `resource_plans.json` in its checkpoint directory, so stages
@@ -2113,7 +2119,7 @@ contents.
   (`preflight-base`, `preflight-release`) and certification on Modal.** They
   may run there under d3307 (see "The historical base plan"); publishing,
   the publisher's preflight included, stays outside it. No registered tool
-  runs `build_us_fiscal_refresh_release.py` or `certify_us_national_build.py`
+  runs `build_us_fiscal_refresh_release.py` or `certify_build.py`
   yet. Four pieces of work come first:
   - register the stages;
   - measure the build's wall time since the build/certify split;

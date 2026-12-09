@@ -248,6 +248,59 @@ def _nested_positions(
     return order[sorted_positions]
 
 
+def _compiled_row(
+    target: Target,
+    frame: Frame,
+    weight_entity: str,
+    n_weights: int,
+) -> np.ndarray | SkippedTarget:
+    """``target``'s dense row over ``weight_entity``'s weights, or its skip.
+
+    This is :func:`build_constraint_matrix`'s treatment of one target: the row
+    it compiles, or the :class:`SkippedTarget` it records when the frame cannot
+    compile the target (a missing column, a shape mismatch, or a NaN or
+    infinite value).
+
+    Raises:
+        MonetaryBindingIntegrityError: If a receipt-bearing monetary target no
+            longer matches its bound frame column or cannot compile safely.
+    """
+    verify_monetary_binding(target, frame)
+    monetary = "monetary_binding" in target.metadata
+    if monetary and target.entity != weight_entity:
+        raise MonetaryBindingIntegrityError(
+            f"{target.row_name}: cross-entity monetary compilation from "
+            f"{target.entity!r} to {weight_entity!r} is unsupported until the "
+            "entity-to-weight mapping has its own receipt."
+        )
+    try:
+        errors = (
+            np.errstate(over="raise", invalid="raise") if monetary else nullcontext()
+        )
+        with errors:
+            row = _entity_row(target, frame, weight_entity)
+        if row.shape != (n_weights,):
+            raise ValueError(
+                f"compiled row has shape {row.shape}, expected "
+                f"({n_weights},) for entity {weight_entity!r}."
+            )
+        if not np.isfinite(row).all():
+            n_bad = int((~np.isfinite(row)).sum())
+            raise ValueError(
+                f"compiled row has {n_bad} non-finite value(s) (a "
+                "measure produced NaN/inf on the entity)."
+            )
+    except Exception as exc:
+        if monetary:
+            raise MonetaryBindingIntegrityError(
+                f"{target.row_name}: monetary constraint compilation failed ({exc})."
+            ) from exc
+        if not isinstance(exc, (KeyError, ValueError)):
+            raise
+        return SkippedTarget(target=target, reason=str(exc))
+    return row
+
+
 def build_constraint_matrix(
     frame: Frame,
     targets: TargetSet,
@@ -296,41 +349,9 @@ def build_constraint_matrix(
     skipped: list[SkippedTarget] = []
 
     for target in targets:
-        verify_monetary_binding(target, frame)
-        monetary = "monetary_binding" in target.metadata
-        if monetary and target.entity != weight_entity:
-            raise MonetaryBindingIntegrityError(
-                f"{target.row_name}: cross-entity monetary compilation from "
-                f"{target.entity!r} to {weight_entity!r} is unsupported until the "
-                "entity-to-weight mapping has its own receipt."
-            )
-        try:
-            errors = (
-                np.errstate(over="raise", invalid="raise")
-                if monetary
-                else nullcontext()
-            )
-            with errors:
-                row = _entity_row(target, frame, weight_entity)
-            if row.shape != (n_weights,):
-                raise ValueError(
-                    f"compiled row has shape {row.shape}, expected "
-                    f"({n_weights},) for entity {weight_entity!r}."
-                )
-            if not np.isfinite(row).all():
-                n_bad = int((~np.isfinite(row)).sum())
-                raise ValueError(
-                    f"compiled row has {n_bad} non-finite value(s) (a "
-                    "measure produced NaN/inf on the entity)."
-                )
-        except Exception as exc:
-            if monetary:
-                raise MonetaryBindingIntegrityError(
-                    f"{target.row_name}: monetary constraint compilation failed ({exc})."
-                ) from exc
-            if not isinstance(exc, (KeyError, ValueError)):
-                raise
-            skipped.append(SkippedTarget(target=target, reason=str(exc)))
+        row = _compiled_row(target, frame, weight_entity, n_weights)
+        if isinstance(row, SkippedTarget):
+            skipped.append(row)
             continue
         indices = np.flatnonzero(row)
         if len(indices):

@@ -43,7 +43,9 @@ Each mode states three things:
    - `metadata`: tests on metadata keys (`present`, `equals`, `not_equals`,
      `not_prefix`);
    - `exclude`: named predicates that drop a target (the national
-     `congressional_district` classifier);
+     `congressional_district` classifier, and `held_out_known_gap`: a row
+     that a known gap of `us/cross_grain_declarations.json` holds out of the
+     national solve);
    - `rule`: a named rule that takes the clause's targets and returns the
      targets it keeps (the local `state_cd_district_shares` reconciliation).
 
@@ -109,19 +111,49 @@ from. The pinned feed has the direct fact, so it has no such row.
 
 ## What the declarations select
 
-On the pinned `41b2fb2` feed. The counts and the `TargetRegistry` versions
-(an order-sensitive content hash) are the same as on main `0f963ac77`, before
-the declarations:
+On the pinned `13294b93` feed (the re-pin of 30 November 2026,
+microcosm#1760), with the national-to-state pass of 1 December 2026 (decision
+2 of microcosm#1760). The `TargetRegistry` version is an order-sensitive
+content hash. The last column gives the counts on the previous pin,
+`41b2fb2`, where the counts and versions were the same as on main
+`0f963ac77`, before the declarations:
 
-| Product | Mode | Targets | Registry version |
-|---|---|---:|---|
-| `national` | `full` | 31,748 | `4cc4cfb7a147` |
-| `national` | `national_state` | 6,102 | `4dfe25b1238a` |
-| `local` | `state` | 4,380 compiled + 487 population = **4,867** | `0ee16ca42be5` (compiled), `69b952ef181f` (with population) |
-| `local` | `totals` | 255 compiled | `c6a0f757c0bc` |
-| `local` | `full` | 29,977 compiled | `b6c71f2e8505` |
-| `local` | `state_cd` | 26,425 compiled | `e0bb302e3add` |
-| `local` | `state_county` | 4,380 compiled, then the county rows | `0ee16ca42be5` (compiled) |
+| Product | Mode | Targets | Registry version | On `41b2fb2` |
+|---|---|---:|---|---:|
+| `national` | `full` | 28,048 | `129b1df58dee` | 31,748 |
+| `national` | `national_state` | 6,146 | `5d9b9a958936` | 6,102 |
+| `local` | `state` | 4,482 compiled + 487 population = **4,969** | `ae41a53d3d68` (compiled), `33fd4adc0f92` (with population) | 4,380 + 487 = 4,867 |
+| `local` | `totals` | 153 compiled | `b36bca3f10f8` | 255 |
+| `local` | `full` | 25,361 compiled | `980d84cc391c` | 29,977 |
+| `local` | `state_cd` | 25,361 compiled | `980d84cc391c` | 26,425 |
+| `local` | `state_county` | 4,482 compiled, then the county rows | `ae41a53d3d68` (compiled) | 4,380 |
+
+At the re-pin `full` began to nest its district rows in the Historic Table 2
+state row, as `state_cd` does, and the district file lost its own state rows,
+so the two modes now give the same rows. See [US Chronicle feed
+re-pin](us-chronicle-feed-repin.md) for what moved. At the re-pin alone the
+national counts were 28,116 and 6,316: the national-to-state pass then took 15
+national SOI rows off (14 Historic Table 2 US rows and the second copy of the
+US return count), and gave the state rows of those quantities the level of
+the newer national row ([US target nesting](us-target-nesting.md)). A known
+gap then holds 102 rows out of `national_state`, which had 6,301 targets
+with them: the state rows of the charitable deduction. They cannot be met
+together with the only national row of that quantity ([US target
+nesting](us-target-nesting.md), "Known gaps at the national level"). `full`
+keeps them. Last, the shared rule of one target for each calibration cell
+(review of microcosm#1791) keeps one target for each of two national cells
+that Table 1.1 and Table 1.2 both give with one value: the TY2023 return
+count and adjusted gross income. That takes `full` from 28,101 to 28,099
+and `national_state` from 6,199 to 6,197.
+
+Since microcosm#1905 (decision d3800) the compile lets the newer CMS 2024
+ACA rows supersede the stale TY2022 SOI premium tax credit rows: 53 CMS rows
+come in (51 state, 2 US) and 104 SOI rows go out (102 state, 2 US). That
+takes `full` to 28,048 and `national_state` to 6,146. Since microcosm#1720
+the local compile does the same: the 102 state rows go out of every local
+mode, and `totals` keeps no SOI row. No local family takes `cms_aca` yet
+(microcosm#1994), so the local solve fits no state ACA row: the ACS stage
+that draws ACA take-up meets the CMS 2024 APTC recipients by itself.
 
 The 487 population rows are 51 state and 436 district totals from the
 ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
@@ -137,17 +169,21 @@ builds use `state`. Their state rows, by family:
 
 | Family | `national` `national_state` | `local` `state` |
 |---|---:|---:|
-| `irs_soi` | 4,227 | 4,227 |
+| `irs_soi` | 4,227 | 4,329 |
 | `usda_snap` | 102 | 102 |
 | `cms_medicaid` | 132 | 51 (enrollment only) |
 | `census_population` | 918 (51 states × 18 age bands) | 51 (ladder totals, built) |
-| `cms_aca` | 102 | — |
+| `cms_aca` | 153 | — (microcosm#1994) |
 | `ssa` | 102 | — |
 | `state_income_tax` | 44 | — |
 | `hhs_acf_tanf` | 29 | — |
-| **State rows** | **5,656** | **4,431** |
+| **State rows** | **5,707** | **4,533** |
 
-`national_state` also has 446 country rows. `local` `state` has none, and it
+The two modes differ by 102 IRS SOI state rows: the state rows of the
+charitable deduction, which a known gap holds out of the national solve.
+Neither keeps the SOI premium tax credit rows: the national build fits the
+CMS ACA rows in their place, and the local build fits no ACA row yet.
+`national_state` also has 439 country rows. `local` `state` has none, and it
 has 436 district population rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
 
@@ -165,14 +201,23 @@ rows and the full state set is decision 1 of microcosm#1728.
   `country_spec.load_country_target_sets`, which loads this one resource as
   the bundle loader does.
 - **Content and documentation are apart.** The schema marks each `description`
-  and `rationale` as documentation. Every other field is normative: it is what
-  a selection reads. The bundle's `spec_sha256` covers the normative content,
-  so a changed clause changes the spec hash that a US build records, and a
-  reworded rationale does not.
+  and `rationale` as documentation. Every other field is normative. Most
+  normative fields are what a selection reads. Five are normative though no
+  selection reads them: `tool`, `option`, `default_mode`, `source` and the
+  `built` list. So an edit of one of them, for example a renamed tool file,
+  moves the hash with no change of a selection. The bundle's `spec_sha256`
+  covers the normative content, so a changed clause changes the spec hash
+  that a US build records, and a reworded rationale does not.
 - **Order.** The products, the modes, the clauses and the built rows are
   lists, so their declared order is content. The order of the fields of an
-  object is not content, and neither is the order of the names in a list of
-  families or levels.
+  object is not content. Four lists are sets, so their order is not content
+  either: the names in a list of families or levels, the exclusions of a
+  clause (`exclude`) and the levels that a clause leaves out
+  (`left_out_levels`).
+- **A compared value is one scalar.** `equals` and `not_equals` take a
+  string, a number, a boolean or null. The schema and the shared reader
+  refuse a list or an object: one with no member has no place in the
+  canonical content, so the test would change a selection and no hash.
 - **What the schema cannot state.** The shared reader refuses a repeated
   product, mode, clause or built id, a default mode that is not declared,
   `"*"` inside a list of names, a level that a clause both keeps and leaves
@@ -197,7 +242,10 @@ rows and the full state set is decision 1 of microcosm#1728.
    bundle's `spec_sha256` and in the field ledger:
    `tools/repin_us_spec_engine_contracts.py`, then
    `tools/spec_engine_coverage.py`. A change to a description or a rationale
-   alone moves no pin.
+   alone leaves `spec_sha256` and the field ledger as they are, but it moves
+   `documentation_sha256` in `docs/evidence/spec-engine/us-f0-coverage.json`.
+   Run `tools/spec_engine_coverage.py` again after it, or the engine-us job
+   fails on `test_committed_report_is_current`.
 3. Run `test_us_target_sets.py` with the pinned feed. A change that moves a
    surface changes its pinned count and version: update them, and say which
    rows moved in the pull request.
@@ -209,7 +257,8 @@ it:
 
 - The national modes use `"*"` for families and levels. `full` keeps every
   compiled target. `national_state` keeps every compiled target that the
-  congressional-district classifier does not drop.
+  congressional-district classifier does not drop and that no known gap
+  holds out.
 - The local clauses name their families and levels. The SNAP and Medicaid
   clauses keep state rows. The SOI clause keeps state rows in `state` and
   `state_county`, and state and district rows in `totals`, `full` and
@@ -261,8 +310,11 @@ On the pinned feed:
 |---|---|---:|---|
 | `usda_snap` | `country` | 2 | every local mode |
 | `cms_medicaid` | `country` | 3 | every local mode |
-| `irs_soi` | `country` | 441 | every local mode |
-| `irs_soi` | `congressional_district` | 22,996 | `state` and `state_county` |
+| `irs_soi` | `country` | 387 | every local mode |
+| `irs_soi` | `congressional_district` | 21,800 | `state` and `state_county` |
+
+The district rows are the district file's 50 bound measures x 436 districts.
+On the previous pin, `41b2fb2`, the two SOI counts were 441 and 22,996, and at the re-pin the country count was 402.
 
 `test_us_target_sets.py` pins these counts for each mode with the pinned
 feed. It also holds, with no feed, that the declared `left_out_levels` are
@@ -299,6 +351,15 @@ The tool functions keep their names (`assign_target_roles`,
 has at least `name`, `value`, `family` and `geography_level`. The role pass
 adds `holdout_unit` and `role`, and the training target set holds the
 training rows only.
+
+The level of a built population row comes from this file
+(`ladder_population.levels[].level`), not from the compile, so the level
+check of the compile does not read it. `us_ladder_population` holds each
+ladder level to the declared target sets when the file loads, which is when
+the local tool starts (`require_declared_built_levels`): the level is a value
+of the level rule, and each local mode that declares built rows of the
+ladder's family declares that geography at that level. It reads the two
+packaged declarations only, never a build's rows.
 
 ### Refusals
 

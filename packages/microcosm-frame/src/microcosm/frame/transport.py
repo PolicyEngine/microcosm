@@ -17,6 +17,7 @@ from microcosm.frame.adapters.policyengine_us_concepts import (
     POLICYENGINE_US_CONCEPT_MAPPING,
 )
 from microcosm.frame.concepts import (
+    ENROLLMENT_DOMAIN,
     HOUSEHOLD_ID_COLUMN,
     MARITAL_STATUS_DOMAIN,
     PERSON_HOUSEHOLD_ID_COLUMN,
@@ -750,6 +751,15 @@ def _donor_extras(person: pd.DataFrame, household: pd.DataFrame) -> dict:
 #: The profile document's format tag.
 DONOR_PROFILE_FORMAT = "microcosm.donor-profile/1"
 
+_ASEC_PROFILE_NAME = "populace-us-cps-asec"
+_ASEC_PROFILE_V1_CHOICES = MappingProxyType(
+    {
+        "assisted_renter_tenure": ("rented_public_authority", "rented_private"),
+        "blank_full_time_study": ("refuse", "read_false"),
+        "housing_cost_contradicting_tenure": ("tenure_wins", "refuse"),
+    }
+)
+
 #: Every declared profile, by name and version, with each choice field it
 #: declares and that field's closed value set. These are the only values a
 #: profile document may carry; a new value is a new shared release.
@@ -769,17 +779,49 @@ DONOR_PROFILE_FORMAT = "microcosm.donor-profile/1"
 #:   or mortgage interest or principal outside ``owned_with_mortgage``.
 #:   ``tenure_wins`` sets the amount to zero and records the counts and
 #:   amounts; ``refuse`` refuses the donor with the counts.
+#:
+#: Version 2 declares the same three choices and also stages person
+#: ``education_enrollment`` from ``A_HSCOL`` (0 not in universe, 1 high
+#: school, 2 college or university) and age. From age 16, code 0 stages
+#: ``not_enrolled`` and codes 1 and 2 stage the values the first two choices
+#: below name; under 16, the third choice replaces every code. Every code is
+#: checked, including where the age rule replaces it. Each choice is closed,
+#: so a sensitivity run changes a value in the document, not this module. A
+#: choice maps every person aged 16 or over who has its code, so staging one
+#: code two ways, by age or otherwise, would need a new choice:
+#:
+#: - ``school_enrollment_college``: the level code 2 stages, ``tertiary`` or
+#:   ``post_secondary_non_tertiary``.
+#: - ``school_enrollment_high_school``: the level code 1 stages,
+#:   ``upper_secondary`` or ``lower_secondary``.
+#: - ``school_enrollment_under_16``: the value for a person under 16, whose
+#:   code it replaces. ``assumed_universal_schooling`` is an assumption, not
+#:   a survey answer: ages 0-2 ``not_enrolled``, 3-5 ``early_childhood``,
+#:   6-11 ``primary`` and 12-15 ``lower_secondary``. ``not_enrolled`` stages
+#:   every person under 16 as not enrolled.
+#:
+#: The record counts the staged values, the persons under 16 and the
+#: under-16 codes 1 and 2 the age rule replaced. A full-time person staged
+#: ``not_enrolled`` fails the reader's final concept validation.
 DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] = (
     MappingProxyType(
         {
-            ("populace-us-cps-asec", 1): MappingProxyType(
+            (_ASEC_PROFILE_NAME, 1): _ASEC_PROFILE_V1_CHOICES,
+            (_ASEC_PROFILE_NAME, 2): MappingProxyType(
                 {
-                    "assisted_renter_tenure": (
-                        "rented_public_authority",
-                        "rented_private",
+                    **_ASEC_PROFILE_V1_CHOICES,
+                    "school_enrollment_college": (
+                        "tertiary",
+                        "post_secondary_non_tertiary",
                     ),
-                    "blank_full_time_study": ("refuse", "read_false"),
-                    "housing_cost_contradicting_tenure": ("tenure_wins", "refuse"),
+                    "school_enrollment_high_school": (
+                        "upper_secondary",
+                        "lower_secondary",
+                    ),
+                    "school_enrollment_under_16": (
+                        "assumed_universal_schooling",
+                        "not_enrolled",
+                    ),
                 }
             ),
         }
@@ -966,6 +1008,12 @@ _A_MARITL = MappingProxyType(
 #: CPS ASEC ``A_ENRLW`` (enrolled last week) and ``A_FTPT`` (full or part
 #: time): 0 not in universe, 1 yes or full time, 2 no or part time.
 _ENROLLMENT_CODES = frozenset({0, 1, 2})
+#: CPS ASEC ``A_HSCOL`` (enrolled in high school or college), which profile
+#: version 2 reads: 0 not in universe, 1 high school, 2 college or
+#: university. Kept apart from ``_ENROLLMENT_CODES`` so neither column's
+#: code set can widen the other's.
+_SCHOOL_ENROLLMENT_SOURCE = "A_HSCOL"
+_SCHOOL_ENROLLMENT_CODES = frozenset({0, 1, 2})
 #: The raw columns the profile reads, by donor table.
 _PROFILE_COLUMNS = MappingProxyType(
     {
@@ -1097,9 +1145,13 @@ def _stage_donor_profile(
     default tenure.
     """
     raw = {"person": person, "household": household, "spm_unit": spm_unit}
+    school_enrollment = "school_enrollment_under_16" in profile.choices
+    columns_by_table = dict(_PROFILE_COLUMNS)
+    if school_enrollment:
+        columns_by_table["person"] += (_SCHOOL_ENROLLMENT_SOURCE, "age")
     absent = sorted(
         f"{table}.{column}"
-        for table, columns in _PROFILE_COLUMNS.items()
+        for table, columns in columns_by_table.items()
         for column in columns
         if column not in raw[table]
     )
@@ -1127,6 +1179,12 @@ def _stage_donor_profile(
     )
     full_time, full_time_blank = _profile_codes(
         person["A_FTPT"], _ENROLLMENT_CODES, missing_ok=True
+    )
+    # Every survey code is checked, even where the age rule replaces it.
+    school_codes = (
+        _profile_codes(person[_SCHOOL_ENROLLMENT_SOURCE], _SCHOOL_ENROLLMENT_CODES)[0]
+        if school_enrollment
+        else None
     )
     blank = enrolled_blank | full_time_blank
     years = _source_years(person)
@@ -1226,6 +1284,7 @@ def _stage_donor_profile(
         "tenure": tenure,
         "legal_marital_status": statuses,
         "enrolled_full_time": (enrolled == 1) & (full_time == 1),
+        "school_codes": school_codes,
         "record": {
             "household_tenure_type": {
                 label: int((code_of_label == code).sum())
@@ -1272,6 +1331,36 @@ def _aligned_rows(
     return rows
 
 
+def _education_enrollment(
+    codes: np.ndarray, age: pd.Series, choices: Mapping[str, str]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Each person's staged enrollment, and which persons are under 16."""
+    by_code = {
+        0: "not_enrolled",
+        1: choices["school_enrollment_high_school"],
+        2: choices["school_enrollment_college"],
+    }
+    if (
+        set(by_code) != _SCHOOL_ENROLLMENT_CODES
+        or not np.isin(codes, list(by_code)).all()
+    ):
+        raise ValueError(f"{_SCHOOL_ENROLLMENT_SOURCE} has codes outside {by_code}.")
+    enrollment = np.asarray([by_code[0], by_code[1], by_code[2]], dtype=object)[codes]
+    ages = age.to_numpy(dtype=np.int64)
+    under_16 = ages < 16
+    # Universal schooling is assumed in the bands 3-5, 6-11 and 12-15.
+    if choices["school_enrollment_under_16"] == "assumed_universal_schooling":
+        by_age = np.asarray(
+            ["not_enrolled", "early_childhood", "primary", "lower_secondary"],
+            dtype=object,
+        )
+        band = np.searchsorted((3, 6, 12), ages[under_16], side="right")
+        enrollment[under_16] = by_age[band]
+    else:
+        enrollment[under_16] = "not_enrolled"
+    return enrollment, under_16
+
+
 def _attach_donor_profile(
     staged: dict, tables: Mapping[str, pd.DataFrame], weights: np.ndarray
 ) -> dict:
@@ -1281,9 +1370,13 @@ def _attach_donor_profile(
     record's amounts are donor currency; weighted figures use those weights.
     """
     profile: DonorProfile = staged["profile"]
+    school_codes = staged["school_codes"]
+    concepts_by_table = dict(_PROFILE_CONCEPTS)
+    if school_codes is not None:
+        concepts_by_table["person"] += ("education_enrollment",)
     present = sorted(
         f"{entity}.{column}"
-        for entity, columns in _PROFILE_CONCEPTS.items()
+        for entity, columns in concepts_by_table.items()
         for column in columns
         if column in tables[entity]
     )
@@ -1308,9 +1401,12 @@ def _attach_donor_profile(
     # counts, and tenure never hides, an amount the reader refuses without a
     # profile. The tenure rules come after; final validation still runs.
     costs = [column for column, _ in _TENURE_COSTS if column in household_table]
+    person_inputs = [PERSON_ID_COLUMN, PERSON_HOUSEHOLD_ID_COLUMN]
+    if school_codes is not None:
+        person_inputs.append("age")
     violations = validate_concept_tables(
         {
-            "person": person_table[[PERSON_ID_COLUMN, PERSON_HOUSEHOLD_ID_COLUMN]],
+            "person": person_table[person_inputs],
             "household": household_table[[HOUSEHOLD_ID_COLUMN, *costs]],
         }
     )
@@ -1353,6 +1449,26 @@ def _attach_donor_profile(
     household_table["tenure"] = tenure
     person_table["legal_marital_status"] = staged["legal_marital_status"][person_rows]
     person_table["enrolled_full_time"] = staged["enrolled_full_time"][person_rows]
+    record = staged["record"]
+    if school_codes is not None:
+        codes = school_codes[person_rows]
+        enrollment, under_16 = _education_enrollment(
+            codes, person_table["age"], profile.choices
+        )
+        person_table["education_enrollment"] = enrollment
+        record = {
+            **record,
+            "education_enrollment": {
+                "source_column": _SCHOOL_ENROLLMENT_SOURCE,
+                "count_by_enrollment": {
+                    value: int((enrollment == value).sum())
+                    for value in ENROLLMENT_DOMAIN
+                },
+                "under_16_persons": int(under_16.sum()),
+                "under_16_codes_replaced": int((under_16 & (codes != 0)).sum()),
+            },
+        }
+    # The reader's final concept validation refuses full time with not_enrolled.
     return {
         "profile": profile.name,
         "version": profile.version,
@@ -1366,7 +1482,7 @@ def _attach_donor_profile(
             }
             for value in TENURE_DOMAIN
         },
-        **staged["record"],
+        **record,
         "reconciliation": reconciliation,
     }
 

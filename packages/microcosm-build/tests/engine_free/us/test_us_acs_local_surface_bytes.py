@@ -22,7 +22,18 @@ sets replaced the selection code (``7f4006fff``), and before any other code
 moved. So these bytes hold the later moves: the filter rules, the hold-outs,
 the ladder rows and the compile registers. The declared selection itself is
 held by ``test_us_target_sets.py``, whose registry versions, censuses and
-receipts were measured on main before that change. The pins run only
+receipts were measured on main before that change.
+
+Every pin was measured again for the feed re-pin to Chronicle 13294b93
+(microcosm#1760): the feed moves targets, ``full`` nests its district rows in
+the Historic Table 2 state row as ``state_cd`` does (so the two modes write the
+same registry), and the operator's own rule divides every control.
+``test_us_target_nesting_district.py`` holds the rule on the same feed.
+Every pin was measured again when the CMS 2024 ACA rows began to supersede the
+102 state SOI premium tax credit rows in the local compile too
+(microcosm#1720): 102 targets fewer in each mode.
+
+The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
 ``MICROCOSM_US_PUMA_LADDER_ARTIFACT`` names the pinned PUMA ladder. The
 county mode (``state_county``) needs the pinned county facts and a household
@@ -62,60 +73,60 @@ GEOGRAPHIES = ("state", "cd")
 #: population rows' matrix on the supporting household table.
 PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
-        "targets": 30_464,
+        "targets": 25_848,
         "target_registry_sha256": (
-            "d568f29827f8c24a07021628c747c4437b212984be9e82ff93cbebc1ec4ecb69"
+            "0bef009e4ebe64e8b069b5823e10d3b9b87a42351726d01c27a5a62be5d14ae9"
         ),
         "target_roles_sha256": (
-            "a55d88c7c2b747e7321de6cdae4671dfcb29b3ee5c97587d7983ac888652743a"
+            "ba9de458f1066ed2f00381788c74e073919b73e61a6f1e45e5312d4be4e9b0ea"
         ),
         "receipts_sha256": (
-            "f102782cd2fcfdd896a91bbb163ab1a5120cf06e008aade657cb2b54b4b1eddb"
+            "57ae42f29879a37c515f64a2e613f812d14e68022d230b69ac4e7ea7d5ef93db"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
     "state": {
-        "targets": 4_867,
+        "targets": 4_969,
         "target_registry_sha256": (
-            "0157f2b653e51147b8e1b1fc364b0616d1198665718426384349c37cea8a0e4c"
+            "f9b21d5f09d35f76e9504a7c3d4fd9e4d2b6175013ed709b3ba06277622dc0fb"
         ),
         "target_roles_sha256": (
-            "929b1b27b62f57c492829b51dd9c0e72a21b470b32345f0475a545f7d76de28d"
+            "8673469b0d26543c6ec3a805ad3f8e709bcf1abf5d3d1bae7c080014d1a50ad9"
         ),
         "receipts_sha256": (
-            "c5f148b6b2f72745dd1c3d470b88743f5acf9c5cc07c10fedeef6c6831f31afc"
+            "7add8dd78db67d77e4920e309f32f49b17f45122afdabf98d716847464131103"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
     "state_cd": {
-        "targets": 26_912,
+        "targets": 25_848,
         "target_registry_sha256": (
-            "fad3ddf61915407fe187d9c739bd379d17c804347dc446e85f3e0303e8518bf3"
+            "0bef009e4ebe64e8b069b5823e10d3b9b87a42351726d01c27a5a62be5d14ae9"
         ),
         "target_roles_sha256": (
-            "ffa9c4c964ea84385f0bfe5ef3c1053937897bfcecff941315d0a61f0ab0cca4"
+            "71253c86ba7126a7d9246bee2540a1a14115cb141d10cc5b8ca2cd40b21d3f09"
         ),
         "receipts_sha256": (
-            "9c67654cd7c8ab53b68969bf7ea30134871a1407af37d87ae3b2067294efed7f"
+            "9d95b0a603ef24229a2c98697d3755969a4138cd9f2ae49420b489bb0a5439df"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
     "totals": {
-        "targets": 742,
+        "targets": 640,
         "target_registry_sha256": (
-            "07a69bf412892b2e5e73868a6d49886c0077c875b07cce293bc742745d858d16"
+            "ca5cbcbb7929553802ca87208d83b7fd540d820a246d57791180f8372724b035"
         ),
         "target_roles_sha256": (
-            "c1d5eca2710f97a073c111273b78d2d9e0f58777314b1bd74eb8dd95410a686e"
+            "95500c800e24db729b7981a53be60cb440c80ffbfb6a8908687765f4de6ab357"
         ),
         "receipts_sha256": (
-            "7195a0a24ce81a4f63d680781d9fbdc2b3f4a50c9d2b3fe1e16e9f4eff66e3e9"
+            "339c45b756289195a49b80c81d8202189cb003616fd7d6fed560a3a37c82cea8"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
@@ -136,7 +147,7 @@ def _load_tool(name: str):
 def _pinned_inputs() -> tuple[str, Path]:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned 41b2fb2 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned 13294b9 feed")
     ladder = os.environ.get("MICROCOSM_US_PUMA_LADDER_ARTIFACT", "")
     if not ladder or not Path(ladder).exists():
         pytest.skip("set MICROCOSM_US_PUMA_LADDER_ARTIFACT to the PUMA ladder")

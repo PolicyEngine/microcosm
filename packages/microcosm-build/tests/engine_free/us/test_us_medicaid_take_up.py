@@ -1416,13 +1416,19 @@ class TestStatePopulationScaling:
                 },
             ),
         )
-        monkeypatch.setattr(
-            builder,
-            "_medicaid_person_eligibility",
-            lambda frame, *, simulation=None, maximum_microsim_batch_size=None: (
-                eligible
-            ),
-        )
+
+        def fake_eligibility(
+            frame,
+            *,
+            simulation=None,
+            maximum_microsim_batch_size=None,
+            input_run_workers=None,
+        ):
+            # The stage hands over the build's pool request, none here.
+            assert input_run_workers is None
+            return eligible
+
+        monkeypatch.setattr(builder, "_medicaid_person_eligibility", fake_eligibility)
         _, diagnostics = builder._with_medicaid_take_up_outputs(
             frame, specs, seed=7, simulation=object()
         )

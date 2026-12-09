@@ -1148,6 +1148,8 @@ _RECIPIENT_SS_PENSION_COLUMNS = (
     "social_security_dependents",
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
 )
 
 #: Raw/derived recipient person columns the predictor construction reads.

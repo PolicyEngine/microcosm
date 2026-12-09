@@ -1,0 +1,1 @@
+Add `build/ca/` as a data-only Canada spec package for the TRANSPORT test: the 10-province geography contract, an unpinned populace-US donor stage, report-only gates, six parked 2022 calibration series (680 cells) and a parked CREATE mass fact, all value-free.

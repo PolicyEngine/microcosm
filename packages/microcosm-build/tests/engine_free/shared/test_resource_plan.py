@@ -9,7 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from microcosm.build import host_resources, resource_plan
+from microcosm.build import (
+    host_resources,
+    pool_planner,
+    resource_plan,
+    stage_cost_model,
+)
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from test_support.paths import paths_for
 
 GIB = 2**30
@@ -133,6 +139,58 @@ def test_a_plan_carries_the_post_export_workers_it_is_given() -> None:
     assert plan.get("post_export_workers") == workers
 
 
+def test_a_sample_runs_plan_records_its_sample_fraction_and_households() -> None:
+    """Tracker task 2.6 · 1: the per-stage cost model keeps a run on a
+    sample apart from full-size runs, so the run says that it is one."""
+    plan = resource_plan.resource_plan(
+        _budget({}),
+        environment={},
+        sample=resource_plan.SampleSize(fraction=0.05, households=17_646),
+    )
+    assert plan.get("sample") == {"fraction": 0.05, "households": 17_646}
+    reduced = resource_plan.resource_plan(
+        _budget({}), environment={}, sample=resource_plan.SampleSize(fraction=0.04)
+    )
+    assert reduced.get("sample") == {"fraction": 0.04, "households": None}
+    # A full-size run records no sample, as every run before it did.
+    assert "sample" not in resource_plan.resource_plan(_budget({}), environment={})
+
+
+@pytest.mark.parametrize(
+    ("fraction", "households"),
+    [(1.0, None), (0.0, None), (1.5, None), (True, None), (0.05, -1), (0.05, 1.5)],
+)
+def test_a_sample_size_is_a_fraction_below_one_and_a_count(
+    fraction, households
+) -> None:
+    with pytest.raises(ValueError):
+        resource_plan.SampleSize(fraction=fraction, households=households)
+
+
+def test_a_smoke_runs_plan_records_its_household_limit() -> None:
+    """Tracker task 2.6 · 1: a run capped at a number of households is not a
+    full build, so the per-stage cost model leaves it out; the run says that
+    it is one, with the option that capped it."""
+    plan = resource_plan.resource_plan(
+        _budget({}),
+        environment={},
+        household_limit=resource_plan.HouseholdLimit("--asec-max-households", 1_000),
+    )
+    assert plan.get("household_limit") == {
+        "option": "--asec-max-households",
+        "households": 1_000,
+    }
+    assert "household_limit" not in resource_plan.resource_plan(
+        _budget({}), environment={}
+    )
+
+
+@pytest.mark.parametrize("households", [True, 1.5, "1000", None])
+def test_a_household_limit_is_a_whole_number(households) -> None:
+    with pytest.raises(ValueError):
+        resource_plan.HouseholdLimit("--max-households", households)
+
+
 def test_the_thread_variables_are_the_ones_the_build_commands_fill(
     monkeypatch,
 ) -> None:
@@ -150,34 +208,64 @@ def test_the_thread_variables_are_the_ones_the_build_commands_fill(
     )
 
 
+def _unmeasured_model():
+    """A cost model in which no run has measured post-export scoring, with a
+    600-character reason for each batch band."""
+    return read_stage_cost_model_document(
+        {
+            "kind": stage_cost_model.MODEL_KIND,
+            "schema_version": stage_cost_model.SCHEMA_VERSION,
+            "runs_kept": stage_cost_model.RUNS_KEPT,
+            "entries": [
+                {
+                    "pipeline": "us_fiscal_refresh",
+                    "run_kind": "certification",
+                    "stage": "post_export_scoring",
+                    "sample_fraction": 1.0,
+                    "batch_band": band,
+                    "pooled": True,
+                    "unmeasured": "x" * 600,
+                    "readings": [],
+                }
+                for band in stage_cost_model.BATCH_BANDS
+            ],
+        }
+    )
+
+
 def test_a_full_plan_fits_in_the_first_telemetry_event(monkeypatch) -> None:
     """The emitter keeps a first event's details within 8,192 bytes and drops
-    nested objects first, so the plan stays well within that."""
+    nested objects first, so the plan, with the pooled-stage planner's own
+    record of post-export scoring, stays within half of that. Each interim
+    figure carries the model's reason it is unmeasured; the packaged model's
+    are about 400 characters, and this model's are 600, so the bound holds
+    whatever the packaged model holds."""
     for name in THREAD_NAMES:
         monkeypatch.setenv(name, "128")
     monkeypatch.setenv("POPULACE_FIT_N_JOBS", "128")
     monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "128")
-    workers = {
-        "mode": "pooled",
-        "chosen_by": "MICROCOSM_POST_EXPORT_WORKERS=128",
-        "workers": 128,
-        "maximum_batch_size": 2_000_000,
-        "worker_peak_bytes": 8 * GIB,
-        "planned_peak_bytes": 1_030 * GIB,
-        "memory_cap_bytes": 1_024 * GIB,
-        "max_units_per_worker": 2,
-    }
-    plan = resource_plan.resource_plan(
-        host_resources.resource_budget(
-            {"MICROCOSM_MEMORY_BUDGET": "1536.125GiB", "MICROCOSM_MAX_CORES": "128"},
-            total_memory_bytes=2048 * GIB,
-            usable_cores=256,
-        ),
-        options=SimpleNamespace(memory_budget="1536.125GiB", max_cores="128"),
-        batch_size=resource_plan.BatchSize("--maximum-microsim-batch-size", 2_000_000),
-        post_export_workers=workers,
+    budget = host_resources.resource_budget(
+        {"MICROCOSM_MEMORY_BUDGET": "1536.125GiB", "MICROCOSM_MAX_CORES": "128"},
+        total_memory_bytes=2048 * GIB,
+        usable_cores=256,
     )
-    assert len(json.dumps(plan, separators=(",", ":"))) <= 2_048
+    for setting in ("128", ""):
+        workers = pool_planner.plan_pooled_stage(
+            pool_planner.POST_EXPORT_SCORING,
+            budget=budget,
+            model=_unmeasured_model(),
+            environment={"MICROCOSM_POST_EXPORT_WORKERS": setting},
+            maximum_batch_size=2_000_000,
+        )
+        plan = resource_plan.resource_plan(
+            budget,
+            options=SimpleNamespace(memory_budget="1536.125GiB", max_cores="128"),
+            batch_size=resource_plan.BatchSize(
+                "--maximum-microsim-batch-size", 2_000_000
+            ),
+            post_export_workers=workers.record(),
+        )
+        assert len(json.dumps(plan, separators=(",", ":"))) <= 4_096
 
 
 # --------------------------------------------------------------------------- #

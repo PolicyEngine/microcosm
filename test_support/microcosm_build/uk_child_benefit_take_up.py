@@ -155,8 +155,10 @@ def _copy_frame():
     and 2 report. Unit 5 is fully charged with one child and does not report.
     Unit 6 has no child and does not report. Copies: 101 of unit 1 (reporting
     twin, same cell); 102 of unit 3 (non-reporting twin, same cell, but the
-    forests gave it a report); 105 of unit 1 moved into the fully charged
-    cell; 106 of unit 6, childless, with a forest report of its own.
+    forests gave it a report); 105 of unit 2, a reporting twin, moved into
+    the fully charged cell; 106 of unit 6, childless, with a forest report of
+    its own. The three copy families come from three source households, so
+    the receipt prints their rates (microcosm#1815).
     """
 
     frs = [
@@ -172,7 +174,7 @@ def _copy_frame():
         # copy unit, twin unit, adult income, reported on the adult (forests)
         (101, 1, 21_000.0, 0.0),
         (102, 3, 31_000.0, 900.0),
-        (105, 1, 120_000.0, 1_300.0),
+        (105, 2, 120_000.0, 1_300.0),
         (106, 6, 150_000.0, 700.0),
     ]
     people, units, households = [], [], []

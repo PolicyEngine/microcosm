@@ -35,6 +35,7 @@ from microcosm.build.uk_runtime.frs_take_up import UK_TAKE_UP_SIGNAL_OUTPUTS
 from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.ledger_fact_vendoring import load_vendor_selections
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
+from microcosm.build.uk_runtime.receipt_counts import support_band
 from microcosm.frame import WeightKind
 from test_support.microcosm_build.uk_child_benefit_take_up import (
     STUB_ENTITLEMENT_PER_CHILD,
@@ -399,11 +400,12 @@ def _thin_age_evidence(clones: int, *, count_every_clone: bool = False) -> dict:
         "stage": CHILD_BENEFIT_TAKE_UP_STAGE_NAME,
         "copy_reports": {
             "minimum_source_households": 30,
+            "counted_among": "clone_0",
             "cells": [
                 {
                     "children": ["1"],
                     "income_bands": ["below_charge_start"],
-                    "frs_source_households": sources,
+                    "frs_source_households": support_band(sources),
                 }
             ],
             "copy_rate_expected": None,
@@ -902,26 +904,29 @@ def test_copy_reports_follow_their_cells_and_twins_and_keep_frs_rows() -> None:
         ["below_charge_start"],
         ["taper", "fully_charged"],
     ]
-    assert receipt["cells"][0]["frs_source_households"] == 4
+    # Every count is of distinct source households among geographic clone 0's
+    # units, printed as a band or rounded (microcosm#1815).
+    assert receipt["counted_among"] == "clone_0"
+    assert receipt["cells"][0]["frs_source_households"] == "3-9"
     assert receipt["cells"][0]["frs_rate"] == 0.5
     # One FRS household carries the fully charged cell: its figures are
     # withheld, and so is every count of one or two copies.
-    assert receipt["cells"][1]["frs_source_households"] is None
+    assert receipt["cells"][1]["frs_source_households"] == "<3"
     assert receipt["cells"][1]["frs_rate"] is None
     assert receipt["cells"][1]["copy_rate_after"] is None
-    assert receipt["copy_family_units"] == 3
+    assert receipt["copy_family_units"] == "3-9"
     assert receipt["copy_rate_before"] == pytest.approx(2 / 3)
     assert receipt["copy_rate_expected"] == pytest.approx(1 / 3)
     assert receipt["copy_rate_after"] == pytest.approx(1 / 3)
     assert receipt["transitions"] == {
-        "promoted": None,
-        "demoted": None,
+        "promoted": "<3",
+        "demoted": "<3",
         "held_reporter": 0,
         "held_nonreporter": 0,
     }
     assert receipt["copies_without_eligible_child"] == {
-        "units": None,
-        "reporting_before": None,
+        "units": "<3",
+        "reporting_before": "<3",
         "reporting_after": 0,
     }
     assert receipt["frs_rows_unchanged"] is True
