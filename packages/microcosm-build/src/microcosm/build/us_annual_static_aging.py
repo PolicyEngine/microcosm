@@ -485,8 +485,9 @@ def check_social_security_sums(
 
     A sum borrows the members' pooled factor ``g * B / A``, so its weighted
     total grows by ``g`` times its own weighted-total ratio over the
-    members' (``A_s / B_s`` over ``A / B``). A sum that holds exactly what
-    the members hold grows by ``g``. One that also holds a type the base
+    members' (``A_s / B_s`` over ``A / B``; no such ratio is defined when
+    its base-year weighted total ``B_s`` is zero). A sum that holds exactly
+    what the members hold grows by ``g``. One that also holds a type the base
     does not store takes a factor solved without that type, so it misses
     ``g``, up or down, unless its ratio happens to equal the members'. With
     retirement ``[100, 0]`` alone beside a sum ``[100, 100]`` and growth
