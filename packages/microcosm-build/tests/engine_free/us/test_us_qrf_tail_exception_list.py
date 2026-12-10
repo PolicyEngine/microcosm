@@ -226,6 +226,9 @@ def test_the_dry_run_outlook_is_certain_only_for_expired_entries(tmp_path) -> No
                 "rental_income": _receipt(
                     "lasting", approved_on="2026-12-01", expires_on="2026-12-17"
                 ),
+                "interest_income": _receipt(
+                    "far ahead", approved_on="2027-01-15", expires_on="2027-06-01"
+                ),
             },
         )
     )
@@ -233,10 +236,15 @@ def test_the_dry_run_outlook_is_certain_only_for_expired_entries(tmp_path) -> No
 
     outlook = module.qrf_tail_receipt_outlook(exception_list, in_force, horizon_days=7)
 
-    [expired_line] = outlook.certain
+    expired_line, out_of_reach_line = outlook.certain
     assert expired_line.startswith(module.US_QRF_TAIL_RECEIPT_PREFIX)
     assert "bond_assets (expires_on 2026-12-09" in expired_line
     assert "farm_income" not in expired_line
+    # Not in force within the 7 days the release reads the list in: the
+    # release is certain to fail on it (review round 3).
+    assert out_of_reach_line.startswith(module.US_QRF_TAIL_RECEIPT_PREFIX)
+    assert "interest_income (approved_on 2027-01-15" in out_of_reach_line
+    assert "farm_income" not in out_of_reach_line
     # Whether an entry not yet in force is certain or at risk depends on its
     # column (review round 2), so the dry run's check decides it.
     [(column, ahead_line)] = outlook.not_yet_in_force.items()

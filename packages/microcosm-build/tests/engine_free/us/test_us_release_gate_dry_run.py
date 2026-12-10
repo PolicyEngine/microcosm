@@ -1901,7 +1901,7 @@ def test_dry_run_reports_receipts_the_release_may_find_otherwise_as_at_risk(
             ),
             "farm_income": (
                 "concentrated, approved ahead",
-                (today + timedelta(days=30)).isoformat(),
+                (today + timedelta(days=3)).isoformat(),
                 (today + timedelta(days=400)).isoformat(),
             ),
         },
@@ -1933,7 +1933,7 @@ def test_dry_run_reports_receipts_the_release_may_find_otherwise_as_at_risk(
 def _qrf_tail_list_with_a_pending_entry_on_a_column_not_concentrated(tmp_path):
     """estate_income and farm_income are concentrated in ``tail_frame`` and
     in force; alimony_income is under the threshold and its entry comes into
-    force in 30 days."""
+    force in 3 days, within the 7 days the release reads the list in."""
 
     today = datetime.now(UTC).date()
     in_force = (
@@ -1947,7 +1947,7 @@ def _qrf_tail_list_with_a_pending_entry_on_a_column_not_concentrated(tmp_path):
             "farm_income": ("concentrated", *in_force),
             "alimony_income": (
                 "approved ahead",
-                (today + timedelta(days=30)).isoformat(),
+                (today + timedelta(days=3)).isoformat(),
                 (today + timedelta(days=400)).isoformat(),
             ),
         },
@@ -1998,6 +1998,61 @@ def test_a_sample_dry_run_reports_a_pending_entry_as_at_risk(
     [pending_line] = tail.details["sample_build"]["enforced_at_risks"]
     assert pending_line.startswith("alimony_income: exception receipt")
     assert PreflightReport(checks=tuple(checks)).exit_code == 2
+
+
+def test_dry_run_fails_for_certain_on_an_entry_not_in_force_within_the_horizon(
+    builder, tail_frame, monkeypatch, tmp_path
+) -> None:
+    """An entry approved more than 7 days ahead is still out of force when
+    the release reads the list, so the release's receipt line is certain,
+    on a full build and on a sample, and the concentrated column stays
+    unwaived (review round 3 of tracker task 7b · 11)."""
+
+    today = datetime.now(UTC).date()
+    exception_list = _qrf_tail_test_list(
+        tmp_path,
+        {
+            "estate_income": (
+                "concentrated",
+                (today - timedelta(days=30)).isoformat(),
+                (today + timedelta(days=400)).isoformat(),
+            ),
+            "farm_income": (
+                "approved a month ahead",
+                (today + timedelta(days=30)).isoformat(),
+                (today + timedelta(days=400)).isoformat(),
+            ),
+        },
+    )
+    monkeypatch.setattr(builder, "_qrf_tail_exception_list", lambda: exception_list)
+
+    full = {
+        check.name: check
+        for check in _sample_dry_run_checks(
+            builder, tail_frame, monkeypatch, sample=None
+        )
+    }["qrf_tail_register"]
+    sampled = {
+        check.name: check
+        for check in _sample_dry_run_checks(
+            builder, tail_frame, monkeypatch, sample={"households": 3000}
+        )
+    }["qrf_tail_register"]
+
+    assert full.status == "FAIL"
+    [receipt_line] = [
+        line
+        for line in full.failures
+        if line.startswith(builder.US_QRF_TAIL_RECEIPT_PREFIX)
+    ]
+    assert "farm_income (approved_on" in receipt_line
+    assert any(
+        line.startswith("farm_income") and "unwaived" in line for line in full.failures
+    )
+    assert not any("farm_income" in line for line in full.at_risks)
+    assert sampled.status == "FAIL"
+    assert sampled.details["sample_build"]["enforced_failures"] == [receipt_line]
+    assert sampled.details["sample_build"]["enforced_at_risks"] == []
 
 
 def test_dry_run_fails_on_a_qrf_tail_receipt_out_of_force(
