@@ -7314,7 +7314,10 @@ def test_types_ids_stamps_and_series_are_read_exactly():
         metrics=(AMOUNT,),
         amount_columns=("rent",),
     )
-    assert measure_quantity(frame, rent)[AMOUNT] == 4.0
+    # The exact match is [0, 1]; the frame's own weights are placed through
+    # floats ([0, 0]). Since round 20 such a frame is refused.
+    with pytest.raises(BackcastInputError, match="matches persons to household"):
+        measure_quantity(frame, rent)
 
     frame, inputs, actuals = _small_case()
     uniform = uniform_growth()
@@ -7388,7 +7391,7 @@ def test_settings_names_and_outputs_are_read_before_use():
         def __mul__(self, other):
             return float.__mul__(2.0 * self, other)
 
-    with pytest.raises(ValueError, match="a subclass of a number type"):
+    with pytest.raises(ValueError, match="not a subclass of one"):
         static_aging_method(max_weight_ratio=Shown(5.0))
     with pytest.raises(ValueError, match="description is a string, not None"):
         static_aging_method(description=None)
@@ -7436,3 +7439,286 @@ def test_settings_names_and_outputs_are_read_before_use():
     method = ProjectionMethod(name="subclassed", project=subclassed)
     with pytest.raises(BackcastInputError, match="returned Output, not a frame"):
         _run(frame, inputs, actuals, methods=(method,))
+
+
+def test_static_aging_reads_mapped_columns_keywords_and_settings_once():
+    """The round-19 review. Static aging read a mapped column as floats in
+    the fitter, so an integer 2**53 + 1 doubled to 2**54, not 2**54 + 2,
+    and a filter on the column lost its unit; a keyword whose characters
+    were "anchor" bound description, since Python compares a keyword with
+    each named parameter by the keyword's own equality; and a setting of
+    another type showed one value in the description and acted as another
+    in the fit."""
+    from decimal import Decimal
+
+    frame, inputs, _ = _small_case()
+    doubled = replace(
+        inputs,
+        series=SeriesProjection(
+            totals=dict(inputs.series.totals),
+            indices={"code_index": {BASE: 1.0, TARGET: 2.0}},
+        ),
+        column_series={"benefit": "benefit_total", "code": "code_index"},
+    )
+
+    def coded(first):
+        person = frame.person.copy()
+        person["code"] = np.ones(len(person), dtype=np.int64)
+        person.loc[0, "code"] = first
+        return Frame(
+            {"person": person, "household": frame.table("household")},
+            SCHEMA,
+            {"household": frame.weights_for("household")},
+        )
+
+    method = static_aging_method(epochs=5)
+    with pytest.raises(
+        BackcastInputError,
+        match=(
+            "Column 'code' holds 9007199254740993, which a float holds only as "
+            "9007199254740992.0; static aging would scale the rounded value"
+        ),
+    ):
+        method.project(coded(2**53 + 1), BASE, TARGET, doubled)
+    output = method.project(coded(2**53), BASE, TARGET, doubled)
+    assert output.frame.person["code"].iloc[0] == 2.0**54
+
+    class Alias(str):
+        def __hash__(self):
+            return hash("description")
+
+        def __eq__(self, other):
+            return str.__eq__(self, other) or other == "description"
+
+        def __ne__(self, other):
+            return not self.__eq__(other)
+
+    aliased = static_aging_method(**{Alias("anchor"): "projection"})
+    assert not aliased.fits_cell_growth
+    assert aliased.description == "Static aging (anchor=projection)."
+    assert static_aging_method().name == "static_aging"
+    assert static_aging_method(name="two").name == "two"
+    with pytest.raises(ValueError, match="given 'name' more than once"):
+        static_aging_method("one", name="two")
+
+    class Ratio:
+        def __format__(self, spec):
+            return "1.0"
+
+        def __float__(self):
+            return 3.0
+
+        def __mul__(self, other):
+            return 3.0 * other
+
+        __rmul__ = __mul__
+
+    with pytest.raises(ValueError, match="max_weight_ratio is .*; a setting is a"):
+        static_aging_method(max_weight_ratio=Ratio())
+    with pytest.raises(ValueError, match="nested is .*; a setting is a"):
+        static_aging_method(nested=[("age",)])
+    with pytest.raises(ValueError, match="seed is .*; a setting is a"):
+        static_aging_method(seed=1j)
+    with pytest.raises(ValueError, match="which no float holds"):
+        static_aging_method(l2_lambda=Decimal("1e-330"))
+    # An infinity passes as itself, for the fitter to judge.
+    assert "max_weight_ratio=inf" in (
+        static_aging_method(max_weight_ratio=math.inf).description
+    )
+    with pytest.raises(ValueError, match=r"sets \['years'\] itself"):
+        static_aging_method(years=[2030])
+    read = static_aging_method(
+        max_weight_ratio=Fraction(3),
+        epochs=np.int64(5),
+        seed=np.int32(1),
+        learning_rate=Decimal("0.5"),
+        l2_lambda=np.float32(0.25),
+    )
+    assert read.description == (
+        "Static aging (epochs=5, l2_lambda=0.25, learning_rate=0.5, "
+        "max_weight_ratio=3.0, seed=1)."
+    )
+
+
+def test_ids_of_any_pandas_type_are_matched_exactly():
+    """The round-19 review. A sparse uint64 membership of 2**53 + 1 in a
+    column with a gap (a value equal to its fill value) was converted whole,
+    to the float 2**53, so a valid frame was refused; and a sparse person id
+    changed from 2**53 to 2**53 + 1, in a column with a gap, compared equal,
+    so the identity check behind a targeted role passed. Without a gap
+    pandas converts a sparse uint64 column exactly."""
+    from microcosm.calibrate.backcast import _scales_uniformly
+
+    big = 2**53
+
+    def sparse(values):
+        return pd.arrays.SparseArray(np.array(values, dtype=np.uint64), fill_value=0)
+
+    def built(person_ids):
+        person = pd.DataFrame(
+            {
+                "person_id": sparse(person_ids),
+                "person_household_id": sparse([big + 1, 0]),
+                "age": [30, 40],
+                "is_female": [False, True],
+                "receives_benefit": [False, False],
+                "benefit": [0.0, 0.0],
+            }
+        )
+        household = pd.DataFrame(
+            {
+                "household_id": np.array([0, big + 1], dtype=np.int64),
+                "rent": [2.0, 5.0],
+            }
+        )
+        return Frame(
+            {"person": person, "household": household},
+            SCHEMA,
+            {
+                "household": Weights(
+                    values=np.array([1.0, 1.0]), kind=WeightKind.CALIBRATED
+                )
+            },
+        )
+
+    frame = built([big, 0])
+    rent = Quantity(
+        name="rent_paid",
+        family="synthetic",
+        entity="person",
+        metrics=(AMOUNT,),
+        amount_columns=("rent",),
+    )
+    assert measure_quantity(frame, rent)[AMOUNT] == 7.0
+    assert _scales_uniformly((frame, built([big, 0])), "rent")
+    assert not _scales_uniformly((frame, built([big + 1, 0])), "rent")
+
+    from microcosm.calibrate.backcast import _id_values, _same_ids
+
+    assert _id_values(frame.person["person_household_id"]).tolist() == [big + 1, 0]
+    # NumPy compares a NumPy float with a Python integer past 2**53 as
+    # floats; each id is read as the number it holds.
+    floats = pd.Series([np.float64(big), np.float32(0.5)], dtype=object)
+    assert not _same_ids(floats, pd.Series([big + 1, 0.5], dtype=object))
+    assert _same_ids(floats, pd.Series([big, 0.5], dtype=object))
+    assert _id_values(floats).tolist() == [big, Fraction(1, 2)]
+
+
+def test_frames_whose_own_weights_join_through_floats_are_refused():
+    """The round-20 check. The harness matched int64 household ids with
+    uint64 memberships past 2**53 exactly, but the frame placed household
+    weights [1, 3] on its persons through floats, as [1, 1]: rent paid of 8
+    measured 4. Such a frame is refused wherever its weights are read; one
+    whose ids a float holds is matched exactly and measured."""
+    big = 2**53
+
+    def built(ids, members):
+        person = pd.DataFrame(
+            {
+                "person_id": np.array([0, 1], dtype="int64"),
+                "person_household_id": np.array(members, dtype=np.uint64),
+                "age": [30, 40],
+                "is_female": [False, True],
+                "receives_benefit": [False, False],
+                "benefit": [0.0, 0.0],
+            }
+        )
+        household = pd.DataFrame(
+            {"household_id": np.array(ids, dtype=np.int64), "rent": [2.0, 2.0]}
+        )
+        return Frame(
+            {"person": person, "household": household},
+            SCHEMA,
+            {
+                "household": Weights(
+                    values=np.array([1.0, 3.0]), kind=WeightKind.CALIBRATED
+                )
+            },
+        )
+
+    rent = Quantity(
+        name="rent_paid",
+        family="synthetic",
+        entity="person",
+        metrics=(AMOUNT,),
+        amount_columns=("rent",),
+    )
+    wrong = built([big, big + 1], [big + 1, big])
+    for quantity in (rent, PEOPLE):
+        with pytest.raises(
+            BackcastInputError,
+            match="matches persons to household rows through floats",
+        ):
+            measure_quantity(wrong, quantity)
+    right = built([5, 7], [7, 5])
+    assert measure_quantity(right, rent)[AMOUNT] == 8.0
+    assert measure_quantity(right, PEOPLE)[COUNT] == 4.0
+
+
+def test_cell_series_margins_and_decimal_bounds_are_read_as_given():
+    """The round-19 review. A string type that is also a Mapping was read as
+    margins naming another series; two margins ("x,y",) and ("x", "y") were
+    reported under one key, the later's series overwriting the earlier's;
+    and a decimal compared with a float bound was refused when the
+    caller's decimal context trapped FloatOperation."""
+    from collections.abc import Mapping
+    from decimal import Decimal, FloatOperation, localcontext
+
+    frame = _frame()
+
+    class NamedMap(str, Mapping):
+        def __getitem__(self, key):
+            return "other.series"
+
+        def __iter__(self):
+            return iter([("age",)])
+
+        def __len__(self):
+            return 1
+
+    method = ProjectionMethod(
+        name="own",
+        project=_carry_forward,
+        reweights_to=("age",),
+        cell_series=NamedMap(SYNTHETIC),
+        cells_projected=False,
+        cell_projection=_demographics(frame, {}, columns=("age",)),
+    )
+    assert method.cell_series == SYNTHETIC
+    assert type(method.cell_series) is str
+
+    projection = DemographicProjection(
+        counts=pd.DataFrame(
+            {
+                "year": [BASE, TARGET],
+                "x,y": [1, 1],
+                "x": [1, 1],
+                "y": [1, 1],
+                "count": [1.0, 1.0],
+            }
+        ),
+        cells=("x,y", "x", "y"),
+    )
+    margins = ProjectionMethod(
+        name="margins",
+        project=_carry_forward,
+        reweights_to=("x,y", "x", "y"),
+        cell_series={("x,y",): "first.series", ("x", "y"): "second.series"},
+        cells_projected={("x,y",): True, ("x", "y"): False},
+        cell_projection=projection,
+    )
+    assert margins.described()["cell_series"] == [
+        {"cells": ["x,y"], "series": "first.series"},
+        {"cells": ["x", "y"], "series": "second.series"},
+    ]
+    assert margins.described()["cells_projected"] == [
+        {"cells": ["x,y"], "projected": True},
+        {"cells": ["x", "y"], "projected": False},
+    ]
+
+    values = np.array([Decimal("1e401"), Decimal("1")], dtype=object)
+    for trapped in (False, True):
+        with localcontext() as context:
+            context.traps[FloatOperation] = trapped
+            assert Filter("x", low=2).mask(values).tolist() == [True, False]
+            assert Filter("x", high=2).mask(values).tolist() == [False, True]

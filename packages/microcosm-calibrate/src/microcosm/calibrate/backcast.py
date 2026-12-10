@@ -146,16 +146,25 @@ or one of NumPy's own boolean, integer or float scalar types, matched by
 identity (a membership test would let a type's own class answer it); a
 subclass of any of them is refused, since its own operations could give
 another value on each read. A Fraction is read as the number its parts
-hold, in lowest terms. A string is read as its characters before it is
-checked, compared or tested for emptiness, so a subclass's comparison,
-hash or ``repr`` never decides it. A year is read only as an integer of
+hold, in lowest terms. A string of any ``str`` type (NumPy's ``str_``
+among them) is read as its characters, through ``str``'s own method,
+before it is checked, compared or tested for emptiness, so a subclass's
+comparison, hash or ``repr`` never decides it; a method's ``cell_series``
+that is both a string and a mapping is read as one name. A year is read only as an integer of
 those types. Each input mapping or collection is read once and stored as
 read: series names as strings, years as integers, values as the floats the
 checks read, and a series value the harness cannot read as a description
 of it that no method can read as a number. :func:`static_aging_method`
-reads each setting's name as its characters, each string setting as its
-characters and each number setting only from its own type; a setting of
-another type passes as given. The harness's own classes (:class:`Actual`,
+collects every keyword before binding any, each name read as its
+characters, and reads each setting once as the value both the fit and the
+description use: a string; True, False or None; an integer of those types;
+or another real number of those types, as the nearest float (an infinity
+or NaN as itself, for the fitter to judge; a value no float holds to one
+part in 2**53, or a signalling decimal NaN, is refused). A setting of any
+other type is refused. It reads each column the inputs map to a series as
+floats before static aging scales it, refusing a value that is not finite
+or that a float does not hold exactly.
+The harness's own classes (:class:`Actual`,
 :class:`ActualSet`, :class:`Quantity`, :class:`Filter`, :class:`Source`,
 :class:`ProjectionInputs`, :class:`ProjectionMethod`,
 :class:`MethodOutput`) and the demographic and series projection classes
@@ -163,17 +172,35 @@ are read only as themselves: a subclass of any of them is refused, since
 its methods could read otherwise than its fields, except an
 :class:`ActualSet` subclass, which :func:`backcast` reads once, through its
 iteration, into an :class:`ActualSet`. A method's output is read once. A
-frame's group ids are matched to its members exactly, whatever their
-integer types. Past those entry points the harness reads values it has
-already checked; a direct call to a query method (:meth:`ActualSet.years`,
-:meth:`ProjectionInputs.input_series` and the like) takes its arguments as
-given, and a value that misstates its own class, or a harness object built
-around its constructor, is outside these rules. The harness trusts the code
-it runs and the containers it is given (the method callables and what they
-report, the collections and mappings, the frame with its tables, labels,
-schema and weights, and the projection classes, which convert what they
-store): it validates the values they hold, not their methods. It does not
-guard against a value changed after it was given.
+frame's ids and group memberships are compared exactly, whatever their
+integer types or pandas column types (sparse, nullable, Arrow): as NumPy
+stores them when it does, otherwise value by value, each number as the
+exact value it holds. The frame's own weights are placed by
+microcosm-frame, which matches ids as NumPy compares them (an int64 with
+a uint64, or a pandas column converted to floats, through floats);
+wherever the harness reads weights the frame places or derives through
+that match, a frame whose match differs from the exact one is refused
+(stored weights, which no match touches, are read as stored). Past those entry points
+the harness reads values it has already checked: a direct call to a query
+method (:meth:`ActualSet.years`, :meth:`ProjectionInputs.input_series`
+and the like) takes its arguments as given.
+
+These rules cover values of Python's built-in types and of NumPy's and
+pandas': where the harness reads a number, a year or one of its own
+classes, a type outside the set it allows is refused, by the value's
+exact type, and a string of any ``str`` type is read through ``str``'s
+own method. Outside them are objects whose own
+methods misreport their value (string subclasses that are mappings, a
+``__str__`` with side effects, values that print as one number and
+multiply as another, a lying ``__hash__``), keyword aliasing through a
+key's ``__eq__`` (Python binds a keyword to a named parameter by the
+keyword's own equality, before any harness code runs), and a harness
+object built around its constructor. The harness trusts the code it runs
+and the containers it is given (the method callables and what they report,
+the collections and mappings, the frame with its tables, labels, schema
+and weights, and the projection classes, which convert what they store):
+it validates the values they hold, not their methods. It does not guard
+against a value changed after it was given.
 """
 
 from __future__ import annotations
@@ -748,10 +775,16 @@ def _compare_exactly(values: np.ndarray, bound: float, *, at_least: bool) -> np.
             exact = _exact(value)
             if exact is not None:
                 kept.append(exact >= edge if at_least else exact <= edge)
-            elif type(value) is Decimal or (
-                (type(value) is float or _is_one_of(type(value), _NUMPY_FLOAT_TYPES))
-                and math.isinf(value)
-            ):
+            elif type(value) is Decimal:
+                # Compared with the bound's exact value as a decimal, so the
+                # result is the same whatever the caller's decimal context
+                # traps (comparing a decimal with a float signals
+                # FloatOperation).
+                limit = Decimal.from_float(bound)
+                kept.append(bool(value >= limit if at_least else value <= limit))
+            elif (
+                type(value) is float or _is_one_of(type(value), _NUMPY_FLOAT_TYPES)
+            ) and math.isinf(value):
                 kept.append(bool(value >= bound if at_least else value <= bound))
             else:
                 raise TypeError(f"{_shown(value)} is not an ordered real number")
@@ -1126,12 +1159,106 @@ def _row_positions(ids: np.ndarray, members: np.ndarray, group: str) -> np.ndarr
     return positions
 
 
+def _id_values(column: pd.Series) -> np.ndarray:
+    """An id or membership column as an array that compares its values
+    exactly. A column NumPy stores with a type other than object is returned
+    as stored. Any other column (an object column, or a sparse, nullable or
+    Arrow one) is read value by value (:func:`_column_values`), each Python
+    or NumPy integer (by exact type) as a Python integer and each finite
+    NumPy float as the exact number it holds (an integer when whole):
+    converted whole, a sparse uint64 column with a gap rounds ids past 2**53
+    to floats, and NumPy compares a uint64 scalar with an int64 one, or a
+    NumPy float with a Python integer, as floats. Any other value is kept as
+    given and compared by Python's equality, which compares a Python float,
+    a ``Fraction`` or a ``Decimal`` with an integer exactly."""
+    values = _column_values(column)
+    if values.dtype.kind != "O":
+        return values
+    return _object_array([_id_value(value) for value in values])
+
+
+def _id_value(value: Any) -> Any:
+    """One id read for an exact comparison (:func:`_id_values`)."""
+    if _is_integer(value):
+        return int(value)
+    if _is_one_of(type(value), _NUMPY_FLOAT_TYPES):
+        exact = _exact(value)
+        if exact is not None:
+            return exact.numerator if exact.denominator == 1 else exact
+    return value
+
+
+def _same_ids(first: pd.Series, second: pd.Series) -> bool:
+    """Whether two id or membership columns hold the same values in the same
+    order, compared exactly: by NumPy when NumPy stores both with one type,
+    otherwise value by value as :func:`_id_values` reads them, so an integer
+    id never equals another integer that rounds to the same float. A pd.NA
+    or NaN id equals nothing (the frame constructor refuses missing ids)."""
+    ours, theirs = _id_values(first), _id_values(second)
+    if len(ours) != len(theirs):
+        return False
+    if ours.dtype == theirs.dtype and ours.dtype.kind != "O":
+        return bool(np.array_equal(ours, theirs))
+    try:
+        return all(
+            bool(one == other)
+            for one, other in zip(
+                ours.astype(object), theirs.astype(object), strict=True
+            )
+        )
+    except TypeError:
+        # A missing id (pd.NA) compares as missing, which is not equal.
+        return False
+
+
 def _group_positions(frame: Frame, group: str) -> np.ndarray:
-    """Each person's row position in ``group``'s table (:func:`_row_positions`)."""
+    """Each person's row position in ``group``'s table (:func:`_row_positions`),
+    the ids and memberships read exactly (:func:`_id_values`)."""
     schema = frame.schema
-    membership = frame.person[schema.membership_column(group)].to_numpy()
-    ids = frame.table(group)[schema.id_column(group)].to_numpy()
+    membership = _id_values(frame.person[schema.membership_column(group)])
+    ids = _id_values(frame.table(group)[schema.id_column(group)])
     return _row_positions(ids, membership, group)
+
+
+def _require_exact_membership(frame: Frame) -> None:
+    """Refuse ``frame`` when its own weights would join a person to the wrong
+    group row. microcosm-frame places a group's weights on its members, and
+    derives a group's weights from its members', by matching ids as NumPy
+    compares them: an int64 with a uint64, or a pandas column converted to
+    floats, through floats, where ids past 2**53 can round together. Where
+    that match differs from the exact one (:func:`_group_positions`), the
+    frame's weights are not the ones it stores, so it is refused. Ids and
+    memberships NumPy stores as integers of types with an integer common
+    type (int32 with int64, say), or as floats of one type, match exactly
+    and need no check."""
+    schema = frame.schema
+    for group in schema.group_entities:
+        members = frame.person[schema.membership_column(group)]
+        ids = frame.table(group)[schema.id_column(group)]
+        if isinstance(members.dtype, np.dtype) and isinstance(ids.dtype, np.dtype):
+            kinds = members.dtype.kind + ids.dtype.kind
+            if (
+                set(kinds) <= set("iu")
+                and np.result_type(members.dtype, ids.dtype).kind in "iu"
+            ) or (kinds == "ff" and members.dtype == ids.dtype):
+                continue
+        exact = _group_positions(frame, group)
+        if not np.array_equal(frame._group_positions(group), exact):
+            raise BackcastInputError(
+                f"The frame matches persons to {group} rows through floats, "
+                f"which joins some to the wrong {group}, so the weights it "
+                f"places or derives would be wrong: its {group} ids and memberships "
+                "hold values past 2**53 of two integer types, or of a pandas "
+                "type converted to floats. Store them as one NumPy integer "
+                "type."
+            )
+
+
+def _frame_weights(frame: Frame, entity: str) -> np.ndarray:
+    """``frame``'s weights for ``entity``, once its join of persons to groups
+    is checked (:func:`_require_exact_membership`)."""
+    _require_exact_membership(frame)
+    return frame.resolve_weights(entity).values
 
 
 def _entity_terms(
@@ -1251,7 +1378,7 @@ def _measure(
 ) -> tuple[dict[str, float], frozenset[str]]:
     """The quantity's metrics on ``frame``, and those a float cannot measure
     at full precision (see :func:`measure_quantity`)."""
-    weights = frame.resolve_weights(quantity.entity).values
+    weights = _frame_weights(frame, quantity.entity)
     keep = np.ones(len(weights), dtype=bool)
     for condition in quantity.filters:
         owner = frame.column_entity(condition.column)
@@ -1499,7 +1626,11 @@ def _identifier(value: Any) -> str | None:
     return plain if plain and plain == plain.strip() else None
 
 
-def _as_float(value: Any) -> float | None:
+#: Marks an exact value not yet read (:func:`_as_float`).
+_NOT_READ = object()
+
+
+def _as_float(value: Any, exact: Any = _NOT_READ) -> float | None:
     """``value`` as a float, when it is a real number a float holds to one
     part in 2**53 of it; None otherwise. Only a number of a type
     :func:`_exact` reads, and not a boolean, is read, once: the float is
@@ -1513,11 +1644,13 @@ def _as_float(value: Any) -> float | None:
     within one part in 2**53 of it (one the float holds exactly, say). A
     value past a float's range is refused. NaN and infinity given as such
     (a float, a NumPy float or a decimal) are returned as themselves, for
-    the checks that name them."""
+    the checks that name them. ``exact`` is ``value``'s exact value when the
+    caller has already read it (:func:`_exact`), so it is read once."""
     kind = type(value)
     if kind is bool or kind is np.bool_:
         return None
-    exact = _exact(value)
+    if exact is _NOT_READ:
+        exact = _exact(value)
     if exact is None:
         # NaN and infinity of a float or decimal type pass as themselves (a
         # signalling NaN converts to none). Any other value whose exact
@@ -1666,7 +1799,11 @@ class Actual:
                 f"Actual for {self.quantity!r} names metrics {repeated} more than once."
             )
         exacts = [_exact(value) for _, value in items]
-        converted = [_as_float(value) for _, value in items]
+        # The float is the exact value just read, rounded once.
+        converted = [
+            _as_float(value, exact)
+            for (_, value), exact in zip(items, exacts, strict=True)
+        ]
         bad = [
             f"{_shown(metric)}: {_typed(value)}"
             for metric, (_, value), held in zip(metrics, items, converted, strict=True)
@@ -2438,7 +2575,12 @@ class ProjectionMethod:
                 f"{list(self.cell_projection.cells)}, not its own "
                 f"{list(self.reweights_to or ())}."
             )
-        if self.cell_series is not None and not isinstance(self.cell_series, Mapping):
+        # A string is read as one name before any Mapping test: a string
+        # type that is also a Mapping would otherwise be read as margins.
+        if self.cell_series is not None and (
+            isinstance(self.cell_series, str)
+            or not isinstance(self.cell_series, Mapping)
+        ):
             plain = _identifier(self.cell_series)
             if plain is None:
                 raise ValueError(
@@ -2605,14 +2747,17 @@ class ProjectionMethod:
             return {"cells": None}
         series = self.cell_series
         projected = self.cells_projected
+        # Each margin as a list of its columns: joined into one string,
+        # ("x,y",) and ("x", "y") would report as one key, the later
+        # margin's series overwriting the earlier's.
         return {
             "cells": list(self.reweights_to),
             "cell_series": series
             if isinstance(series, str)
-            else {",".join(k): v for k, v in series.items()},
+            else [{"cells": list(k), "series": v} for k, v in series.items()],
             "cells_projected": projected
             if isinstance(projected, bool)
-            else {",".join(k): v for k, v in projected.items()},
+            else [{"cells": list(k), "projected": v} for k, v in projected.items()],
         }
 
 
@@ -2803,7 +2948,7 @@ def require_cell_coverage(
             f"Method {method!r} reweights to cells {columns}; the frame has no "
             f"person columns {missing}."
         )
-    weights = frame.resolve_weights(frame.schema.person_entity).values
+    weights = _frame_weights(frame, frame.schema.person_entity)
     occupied = person.loc[weights > 0, columns].reset_index(drop=True)
     if any(_missing(_column_values(occupied[column])).any() for column in columns):
         raise BackcastInputError(
@@ -2829,40 +2974,123 @@ def require_cell_coverage(
         )
 
 
-def static_aging_method(
-    name: str = "static_aging",
-    *,
-    demographics: DemographicProjection | None = None,
-    demographics_series: str | Mapping[tuple[str, ...], str] | None = None,
-    demographics_projected: bool | Mapping[tuple[str, ...], bool] | None = None,
-    description: str = "",
-    **static_aging_kwargs: Any,
-) -> ProjectionMethod:
+#: Marks static_aging_method's name as not given positionally.
+_NO_NAME = object()
+
+
+def _static_aging_setting(name: str, value: Any) -> Any:
+    """One static-aging setting, read once as the value both the fit and the
+    method's description use: a string as its characters, None, True or
+    False as themselves, an integer of a Python or NumPy integer type as a
+    Python integer, and any other real number of a type :func:`_exact`
+    reads as its nearest float (:func:`_as_float`: an infinity or NaN as
+    itself, for the fitter to judge; a value no float holds to one part in
+    2**53, a signalling decimal NaN among them, is refused). Anything else
+    is refused, with one message: a
+    subclass of a number type, or an object of another type, could show
+    one value in the description and act as another in the fit (a ratio
+    that formats as 1.0 and multiplies as 3.0, say)."""
+    text = _text(value)
+    if text is not None:
+        return text
+    if value is None or type(value) is bool:
+        return value
+    if type(value) is np.bool_:
+        return bool(value)
+    if _is_integer(value):
+        return int(value)
+    if _is_number_type(type(value)):
+        held = _as_float(value)
+        if held is None:
+            raise ValueError(
+                f"static_aging_method's {name} is {_typed(value)}, which no "
+                "float holds to one part in 2**53."
+            )
+        return held
+    raise ValueError(
+        f"static_aging_method's {name} is {_typed(value)}; a setting is a "
+        "string, a real number of a Python or NumPy number type (not a "
+        "subclass of one), True, False or None."
+    )
+
+
+def _with_checked_columns(frame: Frame, columns: Iterable[str], purpose: str) -> Frame:
+    """``frame`` with each of ``columns`` replaced by its values read as
+    floats (:func:`_float_values`): a value a float does not hold exactly
+    (an integer past 2**53, say), or one that is not finite, is refused by
+    name. Static aging reads every column it scales as floats, at a factor
+    of 1 too, so it is given the values the harness checked. The other
+    columns and tables are shared with ``frame`` when pandas copies on write
+    (pandas 3), as :meth:`Frame.with_columns` does."""
+    checked: dict[str, dict[str, np.ndarray]] = {}
+    for column in columns:
+        try:
+            entity = frame.column_entity(column)
+        except (KeyError, ValueError) as error:
+            raise BackcastInputError(
+                f"The frame has no column {column!r}: {error}"
+            ) from error
+        checked.setdefault(entity, {})[column] = _float_values(
+            _column_values(frame.table(entity)[column]), column, purpose
+        )
+    for entity, values in checked.items():
+        frame = frame.with_columns(entity, **values)
+    return frame
+
+
+def static_aging_method(name: Any = _NO_NAME, /, **options: Any) -> ProjectionMethod:
     """Static aging with the given settings, as a backcast method.
 
+    Keywords: ``name`` (also the one positional argument; default
+    ``"static_aging"``), ``demographics``, ``demographics_series``,
+    ``demographics_projected``, ``description``, and settings.
     ``demographics`` replaces the inputs' projection, for a different margin
     set (marital status, a recipient indicator); ``demographics_series`` then
     names the series its cells come from (see
     :attr:`ProjectionMethod.cell_series`) and ``demographics_projected``
     whether they are projections (:attr:`ProjectionMethod.cells_projected`).
-    Every other keyword passes to
+    Every other keyword is a setting passed to
     :func:`~microcosm.calibrate.static_aging.static_aging`, so a distance or
-    bound added there needs no change here. Each is read once first: its
-    name as its characters (a name given twice is refused), a string setting
-    as its characters, and a number only from its own type (a subclass of a
-    number type is refused, since its arithmetic could give the fit another
-    value than it shows); a setting of any other type (a sequence, a
-    callable) passes as given. The description and a single
-    ``demographics_series`` name are read as their characters.
+    bound added there needs no change here.
+
+    Every keyword is collected before any is bound, its name read as its
+    characters (a name given twice is refused): Python binds a named
+    parameter by the keyword's own equality, so a keyword whose characters
+    are ``anchor`` could otherwise bind ``description``. Each setting is
+    read once (:func:`_static_aging_setting`): a string, a real number of a
+    Python or NumPy number type (one no float holds to one part in 2**53 is
+    refused), True, False or None, the fit and the description using the
+    same value. A setting of any other type is refused. The description and a
+    single ``demographics_series`` name are read as their characters.
 
     Before fitting, every weighted person must fall in a projection cell with
-    a positive base-year count (:func:`require_cell_coverage`).
+    a positive base-year count (:func:`require_cell_coverage`). Every column
+    the inputs map to a series is read as floats first, and a value that is
+    not finite, or that a float does not hold exactly, is refused, whatever
+    its factor: static aging
+    scales each such column as floats, at a factor of 1 too, where uniform
+    growth leaves a column at factor 1 as stored.
     """
+    # Every keyword collected first, each name read as its characters.
+    given: dict[str, Any] = {}
+    for key, value in list(options.items()):
+        plain = str.__str__(key)
+        if plain in given:
+            raise ValueError(f"static_aging_method is given {plain!r} more than once.")
+        given[plain] = value
+    if "name" in given and name is not _NO_NAME:
+        raise ValueError("static_aging_method is given 'name' more than once.")
+    if "name" in given:
+        name = given.pop("name")
+    elif name is _NO_NAME:
+        name = "static_aging"
+    demographics = given.pop("demographics", None)
+    demographics_series = given.pop("demographics_series", None)
+    demographics_projected = given.pop("demographics_projected", None)
+    description = given.pop("description", "")
     # Read once, as the method will use them: the name, the description, a
-    # single series name, each keyword and each string setting as its
-    # characters (a keyword's own hash could hide "anchor" from a lookup yet
-    # bind it when forwarded), each number setting only from its own type,
-    # and the projection as the harness reads one.
+    # single series name, each setting, and the projection as the harness
+    # reads one.
     if isinstance(name, str):
         name = str.__str__(name)
     if not isinstance(description, str):
@@ -2872,32 +3100,16 @@ def static_aging_method(
     description = str.__str__(description)
     if isinstance(demographics_series, str):
         demographics_series = str.__str__(demographics_series)
-    settings: dict[str, Any] = {}
-    for key, value in list(static_aging_kwargs.items()):
-        plain = str.__str__(key)
-        if plain in settings:
-            raise ValueError(f"static_aging_method is given {plain!r} more than once.")
-        text = _text(value)
-        if text is not None:
-            value = text
-        elif _is_number_type(type(value)):
-            if type(value) is Fraction:
-                exact = _exact(value)
-                if exact is None:
-                    raise ValueError(
-                        f"static_aging_method's {plain} is {_shown(value)}, a "
-                        "Fraction whose parts are not integers over a positive "
-                        "denominator."
-                    )
-                value = exact
-        elif isinstance(value, (int, float, complex, Fraction, Decimal, np.generic)):
-            raise ValueError(
-                f"static_aging_method's {plain} is {_typed(value)}, a subclass "
-                "of a number type, which the harness does not read: give it as "
-                "a Python or NumPy number of its own type."
-            )
-        settings[plain] = value
-    static_aging_kwargs = settings
+    reserved = {"base_year", "years", "demographics", "series", "column_series"}
+    clash = sorted(reserved & set(given))
+    if clash:
+        raise ValueError(
+            f"static_aging_method sets {clash} itself; pass them through the "
+            "inputs or the demographics argument."
+        )
+    static_aging_kwargs = {
+        plain: _static_aging_setting(plain, value) for plain, value in given.items()
+    }
     anchor = static_aging_kwargs.get("anchor", "frame")
     if type(anchor) is not str:
         raise ValueError(
@@ -2906,13 +3118,6 @@ def static_aging_method(
     if demographics is not None:
         demographics = _read_projection(
             demographics, f"Method {_shown(name)} cell_projection"
-        )
-    reserved = {"base_year", "years", "demographics", "series", "column_series"}
-    clash = sorted(reserved & set(static_aging_kwargs))
-    if clash:
-        raise ValueError(
-            f"static_aging_method sets {clash} itself; pass them through the "
-            "inputs or the demographics argument."
         )
     if not (
         (demographics is None)
@@ -2933,6 +3138,13 @@ def static_aging_method(
                 raise BackcastInputError(
                     f"Method {name!r} demographics have no year {year}."
                 )
+        # The mapped columns read as floats first, and these floats are what
+        # static aging scales (:func:`_with_checked_columns`).
+        frame = _with_checked_columns(
+            frame, inputs.column_series, "static aging would scale the rounded value"
+        )
+        # Static aging matches members to groups as the frame does.
+        _require_exact_membership(frame)
         require_cell_coverage(frame, projection, base_year, name)
         result = static_aging(
             frame,
@@ -3229,8 +3441,8 @@ def _weights_nest(frame: Frame, group: str) -> bool:
     schema = frame.schema
     person = schema.person_entity
     positions = _group_positions(frame, group)
-    group_weights = frame.resolve_weights(group).values[positions]
-    person_weights = frame.resolve_weights(person).values
+    group_weights = _frame_weights(frame, group)[positions]
+    person_weights = _frame_weights(frame, person)
     if np.array_equal(group_weights, person_weights):
         return True
     if not (np.isfinite(group_weights).all() and np.isfinite(person_weights).all()):
@@ -3288,7 +3500,7 @@ def _member_weight_logs(frame: Frame, group: str) -> tuple[np.ndarray, float] | 
     schema = frame.schema
     ids = frame.table(group)[schema.id_column(group)].to_numpy()
     positions = _group_positions(frame, group)
-    person_weights = frame.resolve_weights(schema.person_entity).values
+    person_weights = _frame_weights(frame, schema.person_entity)
     # Each group's weights are added in ascending order, so its sum, and the
     # role that sum decides, depend on the group's weights and not on the
     # order of the person rows.
@@ -3298,7 +3510,7 @@ def _member_weight_logs(frame: Frame, group: str) -> tuple[np.ndarray, float] | 
     )
     sizes = np.bincount(positions, minlength=len(ids))
     error = _LOG_ERROR + float(sizes.max(initial=0)) * 2.0**-52
-    group_weights = frame.resolve_weights(group).values
+    group_weights = _frame_weights(frame, group)
     empty = (group_weights == 0) & (sums == 0)
     if (group_weights[~empty] <= 0).any() or not (~empty).any():
         return None
@@ -3394,20 +3606,18 @@ def _scales_uniformly(frames: Sequence[Frame], column: str) -> bool:
         if each.column_entity(column) != owner:
             return False
         try:
+            # Ids compared exactly (:func:`_same_ids`): converted whole, a
+            # sparse id column rounds ids past 2**53, and two different ids
+            # would pass for one.
             for entity in schema.entities:
                 key = schema.entity_id_column(entity)
-                if not np.array_equal(
-                    base.table(entity)[key].to_numpy(),
-                    each.table(entity)[key].to_numpy(),
-                ):
+                if not _same_ids(base.table(entity)[key], each.table(entity)[key]):
                     return False
             for group in schema.group_entities:
                 key = schema.membership_column(group)
-                if not np.array_equal(
-                    base.person[key].to_numpy(), each.person[key].to_numpy()
-                ):
+                if not _same_ids(base.person[key], each.person[key]):
                     return False
-        except (KeyError, ValueError):
+        except (KeyError, ValueError, TypeError):
             return False
         if set(base.weighted_entities) != set(each.weighted_entities):
             return False
@@ -3523,7 +3733,7 @@ def _only_cell_persons(
         person = frame.person
         if not cells or any(column not in person.columns for column in columns):
             return False
-        keep = frame.resolve_weights(frame.schema.person_entity).values > 0
+        keep = _frame_weights(frame, frame.schema.person_entity) > 0
         for condition in quantity.filters:
             keep &= condition.mask(_column_values(person[condition.column]))
         if position == 0 and not keep.any():

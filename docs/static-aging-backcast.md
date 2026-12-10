@@ -138,48 +138,81 @@ such as bounded raking or added margins, plug in the same way.
   reads a number only when its type is exactly a Python `bool`, `int`,
   `float`, `Fraction` or `Decimal`, or one of NumPy's own boolean, integer
   or float scalar types, matched by identity. A subclass of any of them is
-  refused, since its own operations could give another value on each read.
-  A Fraction is read as the number its parts hold, in lowest terms. A year
-  is read only as an integer of those types. A string is read as its
-  characters before it is checked, compared or tested for emptiness. Each
-  input mapping or collection is read once and stored as read; a series
+  refused, since its own operations could give another value on each read. A
+  Fraction is read as the number its parts hold, in lowest terms. A year is
+  read only as an integer of those types. A string of any `str` type
+  (NumPy's `str_` among them) is read as its characters, through `str`'s own
+  method, before it is checked, compared or tested for emptiness; a method's
+  `cell_series` that is both a string and a mapping is read as one name.
+  Each input mapping or collection is read once and stored as read; a series
   value the harness cannot read is kept only as a description of it, which
-  no method can read as a number. `static_aging_method` reads each setting's
-  name and each string setting as characters, and each number setting only
-  from its own type. The harness's own classes (`Actual`, `ActualSet`,
-  `Quantity`, `Filter`, `Source`, `ProjectionInputs`, `ProjectionMethod`,
-  `MethodOutput`) and the demographic and series projection classes are
-  read only as themselves: a subclass is refused, except an `ActualSet`
-  subclass, which `backcast`, `run_us_backcast` and
-  `engine_outturn_identities` read once, through its iteration, into an
-  `ActualSet`. A method's output is read once, and a frame's group ids are
-  matched to its members exactly, whatever their integer types. The US
-  entry points read their years the same way, and read every name,
-  identifier, version and digest that selects a statistic or its role as
-  its characters: quantity names (`us_quantity`, `run_us_backcast`), the
+  no method can read as a number. `static_aging_method` collects every
+  keyword before binding any, each name read as its characters, and reads
+  each setting once, as the value both the fit and the description use: a
+  string as its characters; None, True or False; an integer of a Python or
+  NumPy integer type; or another real number of a type the harness reads, as
+  the nearest float (an infinity or NaN as itself, for the fitter to judge;
+  a value no float holds to one part in 2**53, or a signalling decimal NaN,
+  is refused). A setting of any other type, a subclass of a number type
+  included, is refused. Before static aging runs, each column the inputs map
+  to a series is read as floats, and a value that is not finite, or that a
+  float does not hold exactly, is refused, whatever its factor: static aging
+  scales each such column as floats, at a factor of 1 too, where uniform
+  growth leaves a column at factor 1 as stored. The harness's own classes
+  (`Actual`, `ActualSet`, `Quantity`, `Filter`, `Source`,
+  `ProjectionInputs`, `ProjectionMethod`, `MethodOutput`) and the
+  demographic and series projection classes are read only as themselves: a
+  subclass is refused, except an `ActualSet` subclass, which `backcast`,
+  `run_us_backcast` and `engine_outturn_identities` read once, through its
+  iteration, into an `ActualSet`. A method's output is read once. A frame's
+  ids and group memberships are compared exactly, whatever their integer
+  types or pandas column types (sparse, nullable, Arrow): as NumPy stores
+  them when it does, otherwise value by value, each number as the exact
+  value it holds, both where the harness matches members to their groups and
+  where it checks a projected frame's rows against the base frame's. The
+  frame's own weights are placed by microcosm-frame, which matches ids as
+  NumPy compares them: an int64 with a uint64, or a pandas column converted
+  to floats, through floats. Wherever the harness reads weights the frame
+  places or derives through that match (measurement, cell coverage, the
+  nesting checks, the cell filter and static aging's fit), a frame whose
+  match differs from the exact one (ids past 2**53 that round together) is
+  refused; stored weights, which no match touches, are read as stored. Each
+  margin is reported as the list of its columns. The US entry points read
+  their years the same way, and read every name, identifier, version, digest
+  and file path that selects a statistic, its role or the file read as its
+  characters (a path-like object through its `__fspath__`, once): quantity
+  names (`us_quantity`, `run_us_backcast`), the paths of the base H5, the
+  Chronicle facts, the series file and the SSA population file, the
   Chronicle digest, a captures mapping (`us_actuals`, read once as the
   manifest is), the series inputs `engine_outturn_identities` reads (once,
   as their class, before any lookup), the engine version, the command-line
-  arguments `main` is given, and each number in a static-aging variant
-  (read as the decimal it writes). Past those entry points the harness
-  reads values it has already checked: a direct call to a query method
+  arguments `main` is given, and each number in a static-aging variant (read
+  as the decimal it writes). Past those entry points the harness reads
+  values it has already checked: a direct call to a query method
   (`ActualSet.years`, `ProjectionInputs.input_series` and the like) or to a
-  US file parser takes its arguments as given. A value that misstates its
-  own class, or a harness object built around its constructor, is outside
-  these rules. The harness trusts the code and containers it is given
+  US file parser takes its arguments as given. These rules cover values of
+  Python's built-in types and of NumPy's and pandas': where the harness
+  reads a number, a year or one of its own classes, a type outside the set
+  it allows is refused, by the value's exact type, and a string of any `str`
+  type is read through `str`'s own method. Outside them are objects whose
+  own methods misreport their value (string subclasses that are mappings, a
+  `__str__` with side effects, values that print as one number and multiply
+  as another, a lying `__hash__`), keyword aliasing through a key's `__eq__`
+  (Python binds a keyword to a named parameter by the keyword's own
+  equality, before any harness code runs), and a harness object built around
+  its constructor. The harness trusts the code and containers it is given
   (method callables and what they report, collections and mappings, the
-  frame with its tables, labels, schema and weights, the projection
-  classes, which convert what they store) and checks the values they hold.
-  It does not guard a value changed after it
-  was given. A file read more than once (the base frame, a Trustees
-  population file) is hashed before the first read and again after the
-  last, and refused if it changed. Filters and cells compare a unit's value
-  with an allowed or cell value alike: a string only with a string, a
-  number by its exact value, an infinity by its sign. A missing value
-  (a signalling decimal NaN included) is refused in a filter, as an allowed
-  value or in its column, and as a weighted person's cell value in the
-  coverage check; elsewhere it matches no cell. Anything else, on either
-  side, is refused by column.
+  frame with its tables, labels, schema and weights, the projection classes,
+  which convert what they store) and checks the values they hold. It does
+  not guard a value changed after it was given. A file read more than once
+  (the base frame, a Trustees population file) is hashed before the first
+  read and again after the last, and refused if it changed. Filters and
+  cells compare a unit's value with an allowed or cell value alike: a string
+  only with a string, a number by its exact value, an infinity by its sign.
+  A missing value (a signalling decimal NaN included) is refused in a
+  filter, as an allowed value or in its column, and as a weighted person's
+  cell value in the coverage check; elsewhere it matches no cell. Anything
+  else, on either side, is refused by column.
 
   A count of cells the method fits, one or several, is held out. When the
   method fits each cell's growth (`fits_cell_growth`), every person it

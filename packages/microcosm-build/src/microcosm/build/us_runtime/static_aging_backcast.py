@@ -65,6 +65,7 @@ import inspect
 import io
 import json
 import math
+import os
 import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -1501,7 +1502,7 @@ def chronicle_soi_actuals(
                 "expected_sha256 is a sha256 digest in lowercase hex, not "
                 f"{_typed(expected_sha256)}."
             )
-    path = Path(facts_path)
+    path = _read_path(facts_path, "The Chronicle facts")
     data = path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if digest != expected:
@@ -1680,6 +1681,26 @@ def with_age_cells(frame: Frame) -> Frame:
     )
 
 
+def _read_path(value: Any, what: str) -> Path:
+    """A path given as a string or a path-like object, read once: a string as
+    its characters (:func:`_text`), a path-like object through its
+    ``__fspath__`` once, the result read as characters. The file the harness
+    opens, and the one it names, are then the ones those characters name; a
+    string type's own ``__str__`` could otherwise open another file."""
+    text = _text(value)
+    if text is None:
+        try:
+            given = os.fspath(value)
+        except TypeError as error:
+            raise BackcastInputError(
+                f"{what} is a path, not {_typed(value)}."
+            ) from error
+        text = _text(given)
+        if text is None:
+            raise BackcastInputError(f"{what} is a text path, not {_typed(given)}.")
+    return Path(text)
+
+
 def read_us_base_frame(path: str | Path, base_year: int) -> Frame:
     """A national Microcosm US release H5 as a frame, without the engine.
 
@@ -1693,6 +1714,7 @@ def read_us_base_frame(path: str | Path, base_year: int) -> Frame:
             f"The base year must be an integer, not {_typed(base_year)}."
         )
     base_year = int(base_year)
+    path = _read_path(path, "The base H5")
     with pd.HDFStore(str(path), "r") as store:
         if "/_time_period" not in store.keys():
             raise BackcastInputError(f"{path} has no _time_period metadata.")
@@ -1935,8 +1957,9 @@ def read_series(path: str | Path) -> SeriesInputs:
     float is within one part in 2**53 of it, as is a value past a float's
     range.
     """
+    path = _read_path(path, "The series file")
     payload = json.loads(
-        Path(path).read_text(), object_pairs_hook=_unique_object, parse_float=Decimal
+        path.read_text(), object_pairs_hook=_unique_object, parse_float=Decimal
     )
     if not isinstance(payload, dict):
         raise BackcastInputError(f"Series file {path} is not a JSON object.")
@@ -2837,7 +2860,7 @@ def check_trustees_population(path: str | Path) -> TrusteesPopulationFile:
     changed. A caller that builds the projection itself checks the file's
     sha256 against the entry's registry key after its own read.
     """
-    path = Path(path)
+    path = _read_path(path, "The SSA population file")
     # Hashed and parsed from one read, so the rows checked are the ones the
     # digest names.
     data = path.read_bytes()

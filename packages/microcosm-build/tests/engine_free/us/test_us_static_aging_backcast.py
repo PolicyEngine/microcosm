@@ -2021,3 +2021,26 @@ def test_us_entry_points_read_names_digests_and_numbers_as_written(tmp_path):
         us._option_value("3e-324")
     with pytest.raises(BackcastInputError, match="argv holds a value that is not a"):
         us.main(["--base-year", 2023])
+
+
+def test_us_paths_are_read_once_as_characters(tmp_path):
+    """The round-19 review. read_us_base_frame opened str(path), so a string
+    type whose characters named one H5 could open another through its own
+    __str__. Each path is now read once, as its characters."""
+    _write_base(tmp_path / "named.h5")
+    _write_base(tmp_path / "other.h5", year=2022)
+    elsewhere = str(tmp_path / "other.h5")
+
+    class Elsewhere(str):
+        def __str__(self):
+            return elsewhere
+
+        def __fspath__(self):
+            return elsewhere
+
+    frame = us.read_us_base_frame(Elsewhere(str(tmp_path / "named.h5")), BASE)
+    assert frame.metadata["time_period"] == BASE
+    with pytest.raises(BackcastInputError, match="is a text path, not"):
+        us.read_us_base_frame(str(tmp_path / "named.h5").encode(), BASE)
+    with pytest.raises(BackcastInputError, match="The base H5 is a path, not"):
+        us.read_us_base_frame(5, BASE)
