@@ -1,4 +1,4 @@
-"""A seeded sample of the base build's Census households.
+"""A seeded sample of the base build's Census households and donor tables.
 
 Tracker task 2.7 · 3. The 5% national run builds its own base from the raw
 inputs on a sample, so the whole build, the base included, runs on part of
@@ -47,11 +47,27 @@ units with :func:`draw_asec_household_units` once every year is prepared:
   pool then scales each year to the anchor year's weighted person count
   times the year's share, so with this factor every year's scale, and the
   pooled population, equal the full build's.
+- **PUF donor returns and ACS rent-donor household heads** (2.7 · 1's
+  decision, question 2, "Sample them too (b)"). The base build draws the PUF
+  donor table with :func:`draw_puf_donor_returns` once the E01000
+  reconciliation basis has read every return, and the ACS 2022 rent donor
+  with :func:`draw_acs_rent_donor_heads` where it loads it, by
+  :data:`TABLE_DRAW_RULE`: each row a unit, the keep rules over the whole
+  table (:data:`PUF_KEEP_AMOUNT_COLUMNS`, :data:`ACS_KEEP_AMOUNT_COLUMNS`),
+  the rest drawn within filing status or state, and drawn rows' weights
+  scaled so each group keeps its total. The models and the capital-gains
+  copy step read the same drawn returns. The lookup files and the release's
+  own donor files stay whole.
+- **Generators.** Each draw has its own number in its generators' seeds (1
+  Census, 2 PUF, 3 ACS), so a change to one file's draw leaves the others'
+  selections unchanged.
 
-The base build records the draw in the pool metadata (``sample``, with
-each group's counts, and each year's ``sample`` record), its resource plan
-(``sample``), its run config (so a sampled build's checkpoints never resume
-as a full build's) and the receipt it writes beside the base H5 as
+The base build records the Census draw in the pool metadata (``sample``,
+with each group's counts, and each year's ``sample`` record), the donor
+draws in its summary (``puf_donor_sample``, ``acs_rent_donor_sample``), its
+resource plan (``sample``), its run config (so a sampled build's checkpoints
+never resume as a full build's) and the receipt it writes beside the base H5
+as
 :data:`BASE_SAMPLE_RECEIPT_FILENAME` (:func:`base_sample_receipt`). The
 receipt has its own ``kind``, since it names the raw inputs where the base
 sampler's receipt names a full base, and keeps the base sampler's paths for
@@ -79,10 +95,20 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.artifact_files import materialize_bytes
+from microcosm.build.us_runtime.puf_support import (
+    PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+    PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+)
+from microcosm.build.us_runtime.qbi_inputs import US_QBI_BOOLEAN_OUTPUT_COLUMNS
 
 __all__ = [
     "ASEC_KEEP_AMOUNT_COLUMNS",
     "ASEC_KEEP_RETIREMENT_ACCOUNT_CODES",
+    "ACS_KEEP_AMOUNT_COLUMNS",
+    "ACS_RENT_DONOR_DRAW",
+    "PUF_DONOR_DRAW",
+    "PUF_KEEP_AMOUNT_COLUMNS",
+    "TABLE_DRAW_RULE",
     "BASE_SAMPLE_CERTAINTY_THRESHOLD",
     "BASE_SAMPLE_RECEIPT_FILENAME",
     "BASE_SAMPLE_RECEIPT_KIND",
@@ -92,7 +118,9 @@ __all__ = [
     "BaseSample",
     "base_sample_count",
     "base_sample_receipt",
+    "draw_acs_rent_donor_heads",
     "draw_asec_household_units",
+    "draw_puf_donor_returns",
     "pending_base_sample_receipt",
     "read_base_sample_receipt_beside",
     "write_base_sample_receipt",
@@ -181,6 +209,83 @@ DRAW_RULE = (
     "their first household's (year, H_SEQ); a group that takes every such "
     "unit consumes no draws"
 )
+#: The PUF donor table's amounts the keep rules read: every amount the PUF
+#: models impute (``puf_support``'s tax-detail outputs), capital gains
+#: included, without the mortgage origination years and the QBI yes-no
+#: outputs, which are not amounts.
+PUF_KEEP_AMOUNT_COLUMNS: tuple[str, ...] = tuple(
+    column
+    for column in (
+        *PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+        *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    )
+    if column not in US_QBI_BOOLEAN_OUTPUT_COLUMNS
+    and column
+    not in (
+        "first_home_mortgage_origination_year",
+        "second_home_mortgage_origination_year",
+    )
+)
+#: The ACS 2022 rent donor's amounts the keep rules read.
+ACS_KEEP_AMOUNT_COLUMNS: tuple[str, ...] = ("rent", "real_estate_taxes")
+
+TABLE_DRAW_RULE = (
+    "the keep rules over the whole table, each row its own unit; then, in "
+    "each group, min(N, max(2, floor(fraction * N))) of the group's N rows not "
+    "kept, chosen by numpy.random.default_rng([seed, draw number, group]) "
+    "without replacement among them in the order column's order (file order "
+    "without one); kept rows keep their weight, and drawn rows' weights are "
+    "multiplied by (group weight - kept weight) / drawn weight, so each group "
+    "keeps its total"
+)
+
+
+@dataclass(frozen=True)
+class _TableDraw:
+    """How one donor table is drawn (:data:`TABLE_DRAW_RULE`)."""
+
+    label: str
+    #: The draw's number in its generators' seeds.
+    number: int
+    group_column: str
+    weight_column: str
+    amount_columns: tuple[str, ...]
+    #: The column ordering a group's rows; ``None`` for file order.
+    order_column: str | None
+
+    def design(self) -> dict[str, object]:
+        return {
+            "unit": "row",
+            "draw_number": self.number,
+            "group_column": self.group_column,
+            "weight_column": self.weight_column,
+            "order_column": self.order_column,
+            "amounts": list(self.amount_columns),
+            "draw_rule": TABLE_DRAW_RULE,
+        }
+
+
+#: The PUF donor draw: one return per row, groups by filing status, returns
+#: in ``tax_unit_id`` order.
+PUF_DONOR_DRAW = _TableDraw(
+    label="PUF donor table",
+    number=2,
+    group_column="filing_status_code",
+    weight_column="weight",
+    amount_columns=PUF_KEEP_AMOUNT_COLUMNS,
+    order_column="tax_unit_id",
+)
+#: The ACS rent-donor draw: one household head per row, groups by state
+#: FIPS code; the loader gives the heads no identifier, so file order.
+ACS_RENT_DONOR_DRAW = _TableDraw(
+    label="ACS 2022 rent donor",
+    number=3,
+    group_column="state_code_str",
+    weight_column="household_weight",
+    amount_columns=ACS_KEEP_AMOUNT_COLUMNS,
+    order_column=None,
+)
+
 WEIGHT_RULE = (
     "kept households keep their HSUP_WGT; every drawn household's HSUP_WGT is "
     "multiplied by E / e per year, E the weighted person count of the year's "
@@ -200,11 +305,12 @@ def _ids_sha256(ids: Iterable[int]) -> str:
 
 @dataclass(frozen=True)
 class BaseSample:
-    """A seeded sample of each pooled ASEC year's households.
+    """The base build's seeded sample: its Census households, PUF donor
+    returns and ACS rent-donor household heads.
 
     Attributes:
-        fraction: The fraction of each year's households to draw, above 0
-            and below 1.
+        fraction: The fraction of each draw's units to draw, above 0 and
+            below 1.
         seed: The draw's seed, a non-negative integer, separate from the
             base build's ``--seed`` so the sample can change without changing
             the models' random numbers.
@@ -222,7 +328,7 @@ class BaseSample:
             or not 0.0 < float(fraction) < 1.0
         ):
             raise ValueError(
-                "An ASEC household sample's fraction is a number above 0 and "
+                "A base sample's fraction is a number above 0 and "
                 f"below 1, not {fraction!r}."
             )
         seed = self.seed
@@ -232,8 +338,7 @@ class BaseSample:
             or int(seed) < 0
         ):
             raise ValueError(
-                "An ASEC household sample's seed is a non-negative integer, "
-                f"not {seed!r}."
+                f"A base sample's seed is a non-negative integer, not {seed!r}."
             )
         object.__setattr__(self, "fraction", float(fraction))
         object.__setattr__(self, "seed", int(seed))
@@ -668,20 +773,150 @@ def draw_asec_household_units(
     return results, pool_record
 
 
-PUF_KEEP_AMOUNT_COLUMNS: tuple[str, ...] = ()
-ACS_KEEP_AMOUNT_COLUMNS: tuple[str, ...] = ()
+def _draw_table(
+    table: pd.DataFrame,
+    *,
+    sample: BaseSample,
+    draw: _TableDraw,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """``table``'s kept and drawn rows, and the draw's record.
+
+    :data:`TABLE_DRAW_RULE`: the keep rules over the whole table, then, in
+    each group, :data:`NONCERTAINTY_COUNT_RULE` of the rows not kept, chosen
+    by ``numpy.random.default_rng([seed, draw.number, group number])`` among
+    them in ``draw.order_column`` order (row order without one), and the
+    drawn rows' weights scaled so the group keeps its total. Returns the rows
+    in the table's order, with a fresh index and every column.
+    """
+
+    needed = [
+        draw.group_column,
+        draw.weight_column,
+        *draw.amount_columns,
+        *([draw.order_column] if draw.order_column is not None else []),
+    ]
+    missing = [column for column in needed if column not in table.columns]
+    if missing:
+        raise ValueError(
+            f"The {draw.label} lacks column(s) {missing}: a sample draws it "
+            f"within {draw.group_column} groups, scales {draw.weight_column} and "
+            "keeps the rows the export sampler's rules keep on its amounts."
+        )
+    weights = (
+        pd.to_numeric(table[draw.weight_column], errors="coerce")
+        .fillna(0.0)
+        .to_numpy(dtype=np.float64)
+    )
+    kept, amounts = _kept_by_rules(
+        {
+            column: (column, np.abs(_numeric(table, column)))
+            for column in draw.amount_columns
+        },
+        weights=weights,
+        fraction=sample.fraction,
+    )
+    group_numbers = _group_numbers(table[draw.group_column], draw=draw)
+    order = (
+        np.argsort(table[draw.order_column].to_numpy(), kind="stable")
+        if draw.order_column is not None
+        else np.arange(len(table))
+    )
+    drawn = np.zeros(len(table), dtype=bool)
+    factors = np.ones(len(table), dtype=np.float64)
+    groups: list[dict[str, Any]] = []
+    for group_number in sorted(set(group_numbers.tolist())):
+        in_group = group_numbers == group_number
+        members = order[in_group[order]]
+        eligible = members[~kept[members]]
+        count = base_sample_count(len(eligible), sample.fraction)
+        if count == len(eligible):
+            chosen = eligible
+        else:
+            generator = np.random.default_rng([sample.seed, draw.number, group_number])
+            chosen = eligible[
+                generator.choice(len(eligible), size=count, replace=False)
+            ]
+        drawn[chosen] = True
+        group_weight = float(weights[in_group].sum())
+        certainty_weight = float(weights[in_group & kept].sum())
+        eligible_weight = group_weight - certainty_weight
+        drawn_weight = float(weights[chosen].sum())
+        if eligible_weight > 0.0 and drawn_weight <= 0.0:
+            raise ValueError(
+                f"The {draw.label}'s {count} drawn row(s) in {draw.group_column} "
+                f"{group_number} weigh 0 against {eligible_weight:,.3f} in its "
+                "rows not kept whatever the draw, so their weights cannot be "
+                "scaled up to them. Raise the fraction or change the seed."
+            )
+        factor = eligible_weight / drawn_weight if eligible_weight > 0.0 else 1.0
+        factors[chosen] = factor
+        groups.append(
+            {
+                "group": int(group_number),
+                "rows": int(in_group.sum()),
+                "certainty_rows": int((in_group & kept).sum()),
+                "eligible_rows": int(len(eligible)),
+                "drawn_rows": int(count),
+                "weight": group_weight,
+                "certainty_weight": certainty_weight,
+                "drawn_weight": drawn_weight,
+                "weight_factor": factor,
+            }
+        )
+    sampled_rows = np.flatnonzero(kept | drawn)
+    result = table.iloc[sampled_rows].reset_index(drop=True)
+    scaled = table[draw.weight_column].to_numpy(dtype=np.float64)[sampled_rows]
+    result[draw.weight_column] = np.where(
+        drawn[sampled_rows], scaled * factors[sampled_rows], scaled
+    )
+    record: dict[str, Any] = {
+        **sample.record(),
+        "rows": int(len(table)),
+        "certainty_rows": int(kept.sum()),
+        "eligible_rows": int(len(table) - kept.sum()),
+        "drawn_rows": int(drawn.sum()),
+        "weight": float(weights.sum()),
+        "certainty_row_positions_sha256": _ids_sha256(np.flatnonzero(kept)),
+        "drawn_row_positions_sha256": _ids_sha256(np.flatnonzero(drawn)),
+        "groups": groups,
+        "amounts": amounts,
+    }
+    return result, record
+
+
+def _group_numbers(groups: pd.Series, *, draw: _TableDraw) -> np.ndarray:
+    """Each row's group as the non-negative integer its generator's seed
+    holds; refuses a group value that is not one."""
+
+    numbers = pd.to_numeric(groups, errors="coerce")
+    integral = numbers.notna() & (numbers >= 0) & (numbers == numbers.round())
+    if not integral.all():
+        examples = groups[~integral].drop_duplicates().head().tolist()
+        raise ValueError(
+            f"The {draw.label}'s {draw.group_column} must be non-negative "
+            f"integers (or their digits) for a sample, which seeds a group's "
+            f"generator with it; got {examples}."
+        )
+    return numbers.to_numpy(dtype=np.int64)
 
 
 def draw_puf_donor_returns(
     donor: pd.DataFrame, *, sample: BaseSample
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    return donor, {}
+    """The PUF donor table's kept and drawn returns, and the draw's record
+    (:data:`PUF_DONOR_DRAW`; 2.7 · 1's decision, question 2)."""
+
+    return _draw_table(donor, sample=sample, draw=PUF_DONOR_DRAW)
 
 
 def draw_acs_rent_donor_heads(
     donor: pd.DataFrame, *, sample: BaseSample
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    return donor, {}
+    """The ACS 2022 rent donor's kept and drawn household heads, and the
+    draw's record (:data:`ACS_RENT_DONOR_DRAW`; 2.7 · 1's decision,
+    question 2)."""
+
+    return _draw_table(donor, sample=sample, draw=ACS_RENT_DONOR_DRAW)
 
 
 def _design(sample: BaseSample) -> dict[str, object]:
@@ -701,6 +936,36 @@ def _design(sample: BaseSample) -> dict[str, object]:
         "noncertainty_count_rule": NONCERTAINTY_COUNT_RULE,
         "draw_rule": DRAW_RULE,
         "weight_rule": WEIGHT_RULE,
+        "puf_donor": PUF_DONOR_DRAW.design(),
+        "acs_rent_donor": ACS_RENT_DONOR_DRAW.design(),
+    }
+
+
+def _donor_record(
+    record: Mapping[str, Any] | None,
+    *,
+    sample: BaseSample,
+    label: str,
+    required: bool,
+) -> dict[str, Any] | None:
+    """A donor draw's record for the receipt, without the fraction and seed
+    it must share with the build."""
+
+    if record is None:
+        if required:
+            raise ValueError(
+                f"A sampled build draws the {label}, but its summary has no "
+                "record of that draw."
+            )
+        return None
+    if (record.get("fraction"), record.get("seed")) != (sample.fraction, sample.seed):
+        raise ValueError(
+            f"The {label} was drawn with fraction {record.get('fraction')!r} and "
+            f"seed {record.get('seed')!r}, not the build's {sample.fraction!r} "
+            f"and {sample.seed!r}."
+        )
+    return {
+        key: value for key, value in record.items() if key not in ("fraction", "seed")
     }
 
 
@@ -732,16 +997,21 @@ def base_sample_receipt(
     output_h5: Path,
     output_sha256: str,
     households: int,
+    puf_donor: Mapping[str, Any] | None,
+    acs_rent_donor: Mapping[str, Any] | None,
 ) -> dict[str, object]:
     """The receipt of a base H5 built on ``sample``.
 
     ``base_source`` is the base build's source construction receipt
     (``kind`` ``pooled_asec``): each ASEC file's path and SHA-256, and the
-    pool metadata with each year's draw record. ``inputs`` names the other
-    raw inputs' paths and SHA-256 (the PUF, its source-year CSV, the ACS).
-    ``households`` counts the household rows of the written H5. The receipt
-    holds nothing the build does not determine, so a resumed export writes
-    the same bytes.
+    pool metadata with the pool's draw record and each year's. ``inputs``
+    names the other raw inputs' paths and SHA-256 (the PUF, its source-year
+    CSV, the ACS). ``households`` counts the household rows of the written
+    H5. ``puf_donor`` and ``acs_rent_donor`` are those draws' records
+    (:func:`draw_puf_donor_returns`, :func:`draw_acs_rent_donor_heads`);
+    the PUF donor is always drawn, the ACS rent donor only when the build
+    loads it. The receipt holds nothing the build does not determine, so a
+    resumed export writes the same bytes.
     """
 
     records = {
@@ -784,6 +1054,21 @@ def base_sample_receipt(
                 "weighted_persons": record["weighted_persons"],
             }
         )
+    pool = base_source["metadata"].get("sample")
+    if not isinstance(pool, Mapping) or (pool.get("fraction"), pool.get("seed")) != (
+        sample.fraction,
+        sample.seed,
+    ):
+        raise ValueError(
+            "The source receipt's pool metadata has no draw record with the "
+            f"build's fraction {sample.fraction!r} and seed {sample.seed!r}."
+        )
+    puf = _donor_record(
+        puf_donor, sample=sample, label=PUF_DONOR_DRAW.label, required=True
+    )
+    acs = _donor_record(
+        acs_rent_donor, sample=sample, label=ACS_RENT_DONOR_DRAW.label, required=False
+    )
     certainty_households = sum(
         int(record["certainty_households"]) for record in records.values()
     )
@@ -799,8 +1084,11 @@ def base_sample_receipt(
             "asec": asec,
             **{name: dict(value) for name, value in sorted(inputs.items())},
         },
-        "design": _design(sample),
+        "design": {**_design(sample), "numpy_version": pool.get("numpy_version")},
         "strata": strata,
+        "census_groups": pool.get("groups"),
+        "puf_donor": puf,
+        "acs_rent_donor": acs,
         "selection": {
             "source_households": certainty_households + drawn_households,
             "certainty_source_households": certainty_households,
@@ -810,6 +1098,12 @@ def base_sample_receipt(
                 for record in records.values()
             ),
             "households": int(households),
+            "puf_donor_returns": int(puf["certainty_rows"]) + int(puf["drawn_rows"]),
+            "acs_rent_donor_heads": (
+                None
+                if acs is None
+                else int(acs["certainty_rows"]) + int(acs["drawn_rows"])
+            ),
         },
         "output": {
             "path": str(output_h5),

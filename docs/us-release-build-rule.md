@@ -1294,11 +1294,13 @@ differences:
 
 The sample is diagnostic input, not a base to publish from.
 
-## Building a base on a household sample
+## Building a base on a sample
 
 `tools/build_us_puf_support_base.py --sample-fraction` builds the base
-itself on a seeded sample of the Census households, so every stage of the
-base build, not only the release, runs on part of the population:
+itself on a seeded sample of the Census households, the PUF donor returns
+and the ACS rent-donor household heads (tracker task 2.7 · 1's decision), so
+every stage of the base build, not only the release, runs on part of the
+population and its donors:
 
 ```bash
 uv run --no-sync python tools/build_us_puf_support_base.py \
@@ -1308,13 +1310,16 @@ uv run --no-sync python tools/build_us_puf_support_base.py \
   …
 ```
 
-The other options are the full build's.
+The other options are the full build's. The sections below describe the
+Census draw; the PUF and ACS draws follow them. The lookup files (block
+ladder, district return counts, crosswalk) and the release's own donor files
+stay whole.
 
 - **When.** The pooled ASEC years are drawn together once every year is
   prepared: after each year's Census person columns are restored from its
   complete Census person file (the restoration matches every person of the
   file by `PERIDNUM`, so it needs the whole file) and after the relationship
-  recode. The PUF, the ACS and the other donor files stay whole.
+  recode.
 - **Unit.** One Census household (`H_SEQ`), or the households of adjacent
   pooled years that share a person's `PERIDNUM`, which enter together with
   every one of their persons (tracker task 2.7 · 1's decision, question 4).
@@ -1358,6 +1363,32 @@ The other options are the full build's.
   scales each year to the anchor year's weighted person count times the
   year's share, so every year's scale, and the pooled population, equal the
   full build's. A draw whose households all weigh 0 is refused.
+- **PUF donor returns.** Drawn once the PUF donor table is built, every
+  return through the 2015 AGI alignment, Schedule E line 32 and the split of
+  aggregate records, and once the E01000 reconciliation basis has read every
+  return. Each return is a unit. The keep rules run over the whole table on
+  every amount the PUF models impute (their tax-detail outputs, capital
+  gains included, without the mortgage origination years and the QBI yes-no
+  outputs). The rest are drawn within filing status (`filing_status_code`):
+  `numpy.random.default_rng([seed, 2, filing status])` chooses
+  `min(N, max(2, floor(fraction * N)))` of the status's N returns not kept,
+  ordered by `tax_unit_id`. Kept returns keep their `weight`; drawn returns'
+  weights are multiplied by one factor per filing status, so each status
+  keeps its total weight. The models and the capital-gains copy step read
+  the same drawn returns; a staged build's copy step reads the donor table
+  again and draws it again, with the same result.
+- **ACS rent-donor household heads.** Drawn where the build loads the ACS
+  2022 rent donor (only when the housing inputs need it), as for the PUF:
+  each head a unit, the keep rules over the whole table on rent and real
+  estate taxes, the rest drawn within state (`state_code_str`) by
+  `numpy.random.default_rng([seed, 3, state FIPS code])` in file order (the
+  loader gives the heads no identifier), and drawn heads' `household_weight`
+  scaled so each state keeps its total.
+- **Generators.** The three draws number their generators 1 (Census), 2 (PUF)
+  and 3 (ACS), so a change to one file's draw leaves the others' selections
+  unchanged. A draw refuses a table without its group, weight or amount
+  columns, a group whose value is not a non-negative integer, and a group
+  whose drawn units all weigh 0 while its units not kept do not.
 - **Options.** `--sample-fraction` is above 0 and below 1.
   `--sample-seed` (default 0) is separate from `--seed`, so the sample
   can change without changing the models' random numbers. Both are refused
@@ -1372,7 +1403,14 @@ The other options are the full build's.
   and their partners) and drawn ones, with the SHA-256 of each list of
   household IDs; the weight factor; and, for each amount, its holders and the
   households each rule kept. Each year in the source receipt
-  names the fraction and seed. The run config locked in a `--checkpoint-dir` holds
+  names the fraction and seed. The build's summary, and the stages' metadata
+  in a staged build, hold the PUF and ACS draws' records
+  (`puf_donor_sample`, `acs_rent_donor_sample`): the fraction and seed;
+  the rows, kept rows, rows not kept and drawn rows, with the SHA-256 of the
+  kept and drawn row positions; the total weight; each group's counts,
+  weights and factor; and, for each amount, its holders and the rows each
+  rule kept. `puf_donor_rows` and `acs_rent_donor_rows` count the drawn
+  tables. The run config locked in a `--checkpoint-dir` holds
   `sample`, so a sampled build's checkpoints never resume as a full
   build's, nor a full build's as a sampled one's. The resource plan records
   `sample` with the fraction. Every stage process gets both options.
@@ -1382,11 +1420,19 @@ The other options are the full build's.
   receipt (receipt `kind` `us_base_build_sample`). It names
   each ASEC file (path, SHA-256, households, persons, weighted persons), the
   PUF, its source-year CSV and the ACS (path and SHA-256), the rules (named as
-  the base sampler's receipt names its own), each year's record under
-  `strata`, the Census households in the sample (`selection.source_households`,
-  split into `certainty_source_households` and `drawn_source_households`) and
-  their persons, the base households in the H5 (`selection.households`), and
-  the H5 (path, SHA-256, size). A full build into the same `--out` removes a
+  the base sampler's receipt names its own, with the PUF and ACS draws' rules
+  under `design.puf_donor` and `design.acs_rent_donor`), the numpy version
+  the generators ran on (`design.numpy_version`), each year's record under
+  `strata`, each Census group's unit counts (`census_groups`), the PUF and
+  ACS draws' records without their fraction and seed (`puf_donor`,
+  `acs_rent_donor`, which is `null` when the build does not load the ACS),
+  the Census households in the sample (`selection.source_households`, split
+  into `certainty_source_households` and `drawn_source_households`) and their
+  persons, the PUF returns and ACS heads in it
+  (`selection.puf_donor_returns`, `selection.acs_rent_donor_heads`), the base
+  households in the H5 (`selection.households`), and the H5 (path, SHA-256,
+  size). A summary without the PUF draw's record, or with a draw of another
+  fraction or seed, is refused. A full build into the same `--out` removes a
   receipt of this kind naming its H5 once its own H5 and summary are written
   (before then the earlier sampled H5 may still be there), and leaves any
   other. One receipt file serves a whole `--out`, so a sampled build refuses,

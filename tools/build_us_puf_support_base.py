@@ -240,6 +240,8 @@ from microcosm.build.us_runtime.base_sample import (
     BASE_SAMPLE_RECEIPT_FILENAME,
     BaseSample,
     base_sample_receipt,
+    draw_acs_rent_donor_heads,
+    draw_puf_donor_returns,
     pending_base_sample_receipt,
     read_base_sample_receipt_beside,
     write_base_sample_receipt,
@@ -547,7 +549,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "adjacent-year household sharing a person with it, within groups "
             "by the years the households cover; and scale the drawn "
             "households' weights so each year's weighted person count equals "
-            "the whole file's. The PUF, the ACS and the other donor "
+            "the whole file's. The PUF donor returns and the ACS rent-donor "
+            "household heads are drawn the same way, within filing status and "
+            "within state, keeping each group's total weight; the other "
             "files stay whole. Writes sample_receipt.json beside the base "
             "H5. Above 0 and below 1; not with --base-h5 or "
             "--asec-max-households."
@@ -2810,6 +2814,7 @@ def _run_all(
         )
     housing_inputs_gate = us_housing_inputs_signal_gate(base)
     acs_rent_donor: pd.DataFrame | None = None
+    acs_rent_donor_sample: dict[str, object] | None = None
     if not housing_inputs_gate.passed:
         if args.acs_h5 is None:
             _observe_frame_gate(
@@ -2820,7 +2825,7 @@ def _run_all(
                 "was not provided; exact pre_subsidy_rent restoration requires "
                 "the pinned ACS 2022 donor."
             )
-        acs_rent_donor = load_acs_2022_rent_donor(args.acs_h5)
+        acs_rent_donor, acs_rent_donor_sample = _load_acs_rent_donor(args)
         base = with_us_housing_inputs(
             base,
             seed=args.seed,
@@ -2949,6 +2954,7 @@ def _run_all(
         donor,
         donor_build_summary,
     )
+    donor, puf_donor_sample = _sampled_puf_donor(args, donor)
     _observe_frame_boundary(boundary_observer, "clone_feature_extraction", expanded)
     tail_bound_diagnostics: list[dict[str, object]] = []
     if boundary_observer is None:
@@ -3526,6 +3532,7 @@ def _run_all(
         ),
         "channel_weight_totals": _channel_weight_totals(imputed),
         "puf_donor_rows": int(len(donor)),
+        **_donor_sample_fields(puf_donor_sample, acs_rent_donor_sample),
         "puf_donor_columns": sorted(donor.columns.tolist()),
         "puf_donor_build_summary": donor_build_summary,
         "puf_e01000_reconciliation": e01000_reconciliation,
@@ -4342,6 +4349,7 @@ def _pre_clone_enrichment_stage(
     )
     housing_gate = us_housing_inputs_signal_gate(base)
     acs_rent_donor: pd.DataFrame | None = None
+    acs_rent_donor_sample: dict[str, object] | None = None
     if not housing_gate.passed:
         if args.acs_h5 is None:
             _observe_frame_gate("us_base_housing_inputs_pre_clone", housing_gate, base)
@@ -4350,7 +4358,7 @@ def _pre_clone_enrichment_stage(
                 "was not provided; exact pre_subsidy_rent restoration requires "
                 "the pinned ACS 2022 donor."
             )
-        acs_rent_donor = load_acs_2022_rent_donor(args.acs_h5)
+        acs_rent_donor, acs_rent_donor_sample = _load_acs_rent_donor(args)
         base = with_us_housing_inputs(
             base,
             seed=args.seed,
@@ -4463,6 +4471,7 @@ def _pre_clone_enrichment_stage(
         "acs_rent_donor_rows": (
             int(len(acs_rent_donor)) if acs_rent_donor is not None else None
         ),
+        **_donor_sample_fields(None, acs_rent_donor_sample),
         "signals": signals,
         "weeks_unemployed_source": {
             "path": str(weeks_path),
@@ -4499,6 +4508,7 @@ def _clone_feature_extraction_stage(
         donor,
         donor_build_summary,
     )
+    donor, puf_donor_sample = _sampled_puf_donor(args, donor)
     qrf_dir = args.checkpoint_dir / PRIMARY_QRF_DIRECTORY
     if qrf_dir.exists():
         # The outer context marks clone_feature_extraction only after both its
@@ -4519,6 +4529,7 @@ def _clone_feature_extraction_stage(
         "puf_source_year_csv": str(args.puf_source_year_csv.resolve()),
         "puf_source_year_csv_sha256": _sha256(args.puf_source_year_csv),
         "puf_donor_rows": int(len(donor)),
+        **_donor_sample_fields(puf_donor_sample, None),
         "puf_donor_columns": sorted(donor.columns.tolist()),
         "puf_donor_build_summary": donor_build_summary,
         "puf_e01000_reconciliation_basis": e01000_reconciliation_basis,
@@ -4566,9 +4577,12 @@ def _capital_gains_tail_transfer_stage(
 
     tail_donor = donor
     if tail_donor is None:
-        tail_donor = _puf_tax_unit_donor_from_h5(
-            args.puf_h5,
-            source_puf_csv=args.puf_source_year_csv,
+        tail_donor, _record = _sampled_puf_donor(
+            args,
+            _puf_tax_unit_donor_from_h5(
+                args.puf_h5,
+                source_puf_csv=args.puf_source_year_csv,
+            ),
         )
     transferred, manifest = transfer_puf_capital_gains_tail(
         frame,
@@ -5335,6 +5349,9 @@ def _export_staged_result(
         "acs_h5": pre_clone["acs_h5"],
         "acs_sha256": pre_clone["acs_sha256"],
         "acs_rent_donor_rows": pre_clone["acs_rent_donor_rows"],
+        **_donor_sample_fields(
+            clone.get("puf_donor_sample"), pre_clone.get("acs_rent_donor_sample")
+        ),
         "weeks_unemployed_source": pre_clone["weeks_unemployed_source"],
         "output_h5": str(output_h5),
         "output_sha256": _sha256(output_h5),
@@ -5654,8 +5671,46 @@ def _base_sample(args: object) -> BaseSample | None:
     return BaseSample(fraction=fraction, seed=0 if seed is None else seed)
 
 
-def _load_acs_rent_donor(args: argparse.Namespace):
-    return load_acs_2022_rent_donor(args.acs_h5), None
+def _load_acs_rent_donor(
+    args: argparse.Namespace,
+) -> tuple[pd.DataFrame, dict[str, object] | None]:
+    """The ACS 2022 rent donor, drawn on a sampled build, and the draw's
+    record (``None`` for a full build, which keeps every head)."""
+
+    donor = load_acs_2022_rent_donor(args.acs_h5)
+    sample = _base_sample(args)
+    if sample is None:
+        return donor, None
+    return draw_acs_rent_donor_heads(donor, sample=sample)
+
+
+def _sampled_puf_donor(
+    args: object, donor: pd.DataFrame
+) -> tuple[pd.DataFrame, dict[str, object] | None]:
+    """The PUF donor table a sampled build's models and capital-gains copy
+    step read, and the draw's record; a full build's table whole, and
+    ``None``. Called after the E01000 reconciliation basis, which reads every
+    return."""
+
+    sample = _base_sample(args)
+    if sample is None:
+        return donor, None
+    return draw_puf_donor_returns(donor, sample=sample)
+
+
+def _donor_sample_fields(
+    puf_donor_sample: Mapping[str, object] | None,
+    acs_rent_donor_sample: Mapping[str, object] | None,
+) -> dict[str, object]:
+    """The donor draws' records for a summary or stage's metadata: none on a
+    full build, so its files are unchanged."""
+
+    fields: dict[str, object] = {}
+    if puf_donor_sample is not None:
+        fields["puf_donor_sample"] = dict(puf_donor_sample)
+    if acs_rent_donor_sample is not None:
+        fields["acs_rent_donor_sample"] = dict(acs_rent_donor_sample)
+    return fields
 
 
 def _reset_base_sample_receipt(args: object, output_h5: Path) -> None:
@@ -5720,6 +5775,8 @@ def _write_base_sample_receipt(
         output_h5=output_h5,
         output_sha256=str(summary["output_sha256"]),
         households=int(summary["expanded_rows"]["household"]),
+        puf_donor=summary.get("puf_donor_sample"),
+        acs_rent_donor=summary.get("acs_rent_donor_sample"),
     )
     return write_base_sample_receipt(receipt, output_h5=output_h5)
 
