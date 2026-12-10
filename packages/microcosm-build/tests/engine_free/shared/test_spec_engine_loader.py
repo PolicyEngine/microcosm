@@ -52,8 +52,12 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # target's profile record name move puf_qrf_chain's attested bytes.
     # microcosm#1883's two exact-k target-set inputs (target names and target
     # values in place of the full target-set hash) move it again.
+    # microcosm#1943's per-batch premium function in other_health_insurance,
+    # for the input runs' worker pool, moves it again through the seed protocol.
+    # Calibration from stored target rows (the target_rows argument of
+    # microcosm.calibrate.solve's entries) moves it again.
     assert first.spec_sha256 == (
-        "0a9928330dcbe88c87f17970d1514f3a166bc0dc57330dbaee49a73a017b4acd"
+        '1729bc7384a3112d94b70252b1282432dedc398bfc67782b69d531f9b3f05dd1'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

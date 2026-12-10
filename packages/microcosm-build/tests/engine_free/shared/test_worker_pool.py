@@ -340,6 +340,7 @@ def test_closing_an_unfinished_map_stops_every_worker() -> None:
         {"max_attempts": 0},
         {"memory_cap_bytes": 0},
         {"max_units_ahead": 0},
+        {"planned_worker_peak_bytes": 0},
         {"memory_poll_seconds": 0.0},
         # Longer than a thread can wait for, which would end the memory thread.
         {"memory_poll_seconds": 1e10},
@@ -494,11 +495,17 @@ def _process_running(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    status = Path(f"/proc/{pid}/stat")
-    if status.exists():
+    if not Path("/proc/self/stat").exists():
+        # No /proc on this platform: the signal is the only evidence.
+        return True
+    try:
         # An exited process its new parent has not reaped yet is a zombie.
-        return status.read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    return True
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (FileNotFoundError, ProcessLookupError):
+        # The process ended after the signal: its /proc entry went away before
+        # or during the read.
+        return False
+    return state != "Z"
 
 
 @pytest.mark.parametrize("fork_holder", [False, True], ids=["alone", "forked-child"])
@@ -906,6 +913,332 @@ def test_handing_back_a_result_frees_its_place_for_an_idle_worker() -> None:
         (_, unit_one_started, _) = next(results)
 
     assert unit_one_started < resumed
+
+
+# ---------------------------------------------------------------------------
+# Holding new work while the machine's free memory is low (tracker task 2.6 · 3)
+# ---------------------------------------------------------------------------
+
+GIB = 1024 * MIB
+#: One worker's planned peak in these tests: far above what a test worker
+#: holds, so each starting or running worker counts nearly all of it as
+#: growth still to come.
+PLANNED_PEAK = 8 * GIB
+
+
+def _free_memory(monkeypatch, reading) -> list[int]:
+    """Make the pool read ``reading()`` as the machine's free memory; the
+    returned list collects every reading the pool took."""
+    readings: list[int] = []
+
+    def read() -> int:
+        value = int(reading())
+        readings.append(value)
+        return value
+
+    monkeypatch.setattr(worker_pool_module, "_free_memory_bytes", read)
+    return readings
+
+
+def _never_overlap(results) -> bool:
+    """True when each unit started after the one before it ended."""
+    spans = sorted((started, ended) for _, started, ended in results)
+    return all(
+        later_start >= earlier_end
+        for (_, earlier_end), (later_start, _) in zip(spans, spans[1:], strict=False)
+    )
+
+
+def test_with_room_for_every_worker_nothing_is_held(monkeypatch) -> None:
+    readings = _free_memory(monkeypatch, lambda: 100 * GIB)
+    events = []
+    with WorkerPool(
+        WorkerPoolSettings(workers=3, planned_worker_peak_bytes=PLANNED_PEAK),
+        unit_function=units.record_run_times,
+        report_hold=events.append,
+    ) as pool:
+        results = list(pool.map([(index, 0.5) for index in range(6)]))
+        report = pool.report()
+
+    assert [value for value, _, _ in results] == list(range(6))
+    assert report.max_live_workers == 3
+    assert (report.holds, report.held_seconds, report.units_sent_while_held) == (
+        0,
+        0.0,
+        0,
+    )
+    assert report.lowest_free_memory_bytes == 100 * GIB
+    assert readings, "the pool never read the machine's free memory"
+    assert events == []
+
+
+def test_without_room_for_one_more_worker_units_run_one_at_a_time(
+    monkeypatch,
+) -> None:
+    """Below one worker's planned peak, new units and worker starts wait while
+    a unit runs; with nothing starting or running, the next unit goes out
+    anyway, so the run finishes one unit at a time."""
+    _free_memory(monkeypatch, lambda: 1 * GIB)
+    events = []
+    with WorkerPool(
+        WorkerPoolSettings(workers=3, planned_worker_peak_bytes=PLANNED_PEAK),
+        unit_function=units.record_run_times,
+        report_hold=events.append,
+    ) as pool:
+        results = list(pool.map([(index, 0.2) for index in range(5)]))
+        report = pool.report()
+
+    assert [value for value, _, _ in results] == list(range(5))
+    assert _never_overlap(results)
+    assert report.max_live_workers == 1
+    assert report.holds == 1
+    assert report.units_sent_while_held == 5
+    assert report.lowest_free_memory_bytes == 1 * GIB
+    assert report.held_seconds > 0
+    # The hold started with the run and was still on when the run ended.
+    assert [(event.holding, event.run_ended) for event in events] == [
+        (True, False),
+        (False, True),
+    ]
+    started, ended = events
+    assert started.free_memory_bytes == 1 * GIB
+    assert started.planned_worker_peak_bytes == PLANNED_PEAK
+    assert started.held_seconds is None
+    assert 0 < ended.held_seconds <= report.held_seconds
+
+
+def test_workers_starting_or_running_count_their_growth_up_to_the_planned_peak(
+    monkeypatch,
+) -> None:
+    """With room for two workers at their planned peak, the pool starts two
+    of the four it may: each started worker counts the planned peak less its
+    memory as growth still to come."""
+    _free_memory(monkeypatch, lambda: 20 * GIB)
+    with WorkerPool(
+        WorkerPoolSettings(workers=4, planned_worker_peak_bytes=PLANNED_PEAK),
+        unit_function=units.record_run_times,
+    ) as pool:
+        results = list(pool.map([(index, 0.4) for index in range(8)]))
+        report = pool.report()
+
+    assert [value for value, _, _ in results] == list(range(8))
+    assert report.max_live_workers == 2
+    assert report.holds >= 1
+    assert report.units_sent_while_held == 0
+
+
+def test_a_worker_already_at_its_planned_peak_counts_no_further_growth(
+    monkeypatch,
+) -> None:
+    """A planned peak below what a test worker holds once it has started (a
+    Python interpreter with NumPy imported): the second worker waits only
+    until the first holds at least 8 MiB, when 24 MiB free less the first's
+    growth still to come leaves the 16 MiB peak."""
+    planned_peak = 16 * MIB
+    _free_memory(monkeypatch, lambda: 24 * MIB)
+    with WorkerPool(
+        WorkerPoolSettings(workers=2, planned_worker_peak_bytes=planned_peak),
+        unit_function=units.record_run_times,
+    ) as pool:
+        results = list(pool.map([(index, 0.5) for index in range(6)]))
+        report = pool.report()
+
+    assert [value for value, _, _ in results] == list(range(6))
+    # Held once, at the first start, before any reading of the first worker.
+    assert report.holds >= 1
+    assert report.max_live_workers == 2
+
+
+def test_growth_still_to_come_is_never_below_zero(monkeypatch) -> None:
+    """A worker already above the planned peak frees no room for another: with
+    free memory below the peak, one worker runs the units one at a time."""
+    _free_memory(monkeypatch, lambda: 4 * MIB)
+    with WorkerPool(
+        WorkerPoolSettings(workers=2, planned_worker_peak_bytes=8 * MIB),
+        unit_function=units.record_run_times,
+    ) as pool:
+        results = list(pool.map([(index, 0.3) for index in range(4)]))
+        report = pool.report()
+
+    assert [value for value, _, _ in results] == list(range(4))
+    assert _never_overlap(results)
+    assert report.max_live_workers == 1
+    assert report.units_sent_while_held == 4
+
+
+def test_an_idle_worker_waits_while_another_runs_without_room_for_both(
+    monkeypatch, tmp_path
+) -> None:
+    """Unit 1 lowers free memory below room for two workers at their planned
+    peak while unit 0 runs: the worker that ran unit 1 is given unit 2 only
+    once unit 0 has finished. Unit 0 waits for unit 1's marker, so the two
+    run at once in different workers."""
+    unit_zero_started, memory_low = tmp_path / "unit-0-started", tmp_path / "low"
+    _free_memory(
+        monkeypatch,
+        lambda: PLANNED_PEAK * 3 // 2 if memory_low.exists() else 100 * GIB,
+    )
+    work = [
+        (0, 2.0, str(unit_zero_started), str(memory_low), None),
+        (1, 0.0, None, str(unit_zero_started), str(memory_low)),
+        (2, 0.2, None, None, None),
+        (3, 0.2, None, None, None),
+    ]
+    with WorkerPool(
+        WorkerPoolSettings(workers=2, planned_worker_peak_bytes=PLANNED_PEAK),
+        unit_function=units.run_after_marker,
+    ) as pool:
+        results = list(pool.map(work))
+        report = pool.report()
+
+    assert [value for value, _, _ in results] == [0, 1, 2, 3]
+    (_, _, unit_zero_ended), _, (_, unit_two_started, _), _ = results
+    assert unit_two_started >= unit_zero_ended
+    assert report.max_live_workers == 2
+    assert report.holds >= 1
+    assert report.units_sent_while_held == 0
+
+
+def test_a_hold_ends_when_free_memory_rises(monkeypatch) -> None:
+    free = [1 * GIB]
+    _free_memory(monkeypatch, lambda: free[0])
+    events = []
+    with WorkerPool(
+        WorkerPoolSettings(workers=2, planned_worker_peak_bytes=PLANNED_PEAK),
+        unit_function=units.record_run_times,
+        report_hold=events.append,
+    ) as pool:
+        results = pool.map([(index, 0.3) for index in range(8)])
+        first = next(results)
+        free[0] = 100 * GIB
+        rest = list(results)
+        report = pool.report()
+
+    assert [first[0], *(value for value, _, _ in rest)] == list(range(8))
+    assert [(event.holding, event.run_ended) for event in events] == [
+        (True, False),
+        (False, False),
+    ]
+    assert events[1].free_memory_bytes == 100 * GIB
+    assert events[1].held_seconds > 0
+    assert report.holds == 1
+    assert report.max_live_workers == 2
+    assert report.lowest_free_memory_bytes == 1 * GIB
+
+
+def test_closing_the_pool_during_a_map_ends_its_hold(monkeypatch) -> None:
+    _free_memory(monkeypatch, lambda: 1 * GIB)
+    events = []
+    pool = WorkerPool(
+        WorkerPoolSettings(workers=2, planned_worker_peak_bytes=PLANNED_PEAK),
+        unit_function=units.record_run_times,
+        report_hold=events.append,
+    )
+    results = pool.map([(index, 0.1) for index in range(4)])
+    next(results)
+    pool.close()
+
+    assert [(event.holding, event.run_ended) for event in events] == [
+        (True, False),
+        (False, True),
+    ]
+    held_seconds = pool.report().held_seconds
+    assert held_seconds == events[1].held_seconds
+    results.close()
+    assert len(events) == 2
+
+
+def test_a_finished_map_closed_late_leaves_a_later_maps_hold_alone(
+    monkeypatch,
+) -> None:
+    free = [100 * GIB]
+    _free_memory(monkeypatch, lambda: free[0])
+    events = []
+    with WorkerPool(
+        WorkerPoolSettings(workers=2, planned_worker_peak_bytes=PLANNED_PEAK),
+        unit_function=units.record_run_times,
+        report_hold=events.append,
+    ) as pool:
+        first = pool.map([(0, 0.0)])
+        assert next(first)[0] == 0
+        free[0] = 1 * GIB
+        second = pool.map([(index, 0.1) for index in range(3)])
+        assert next(second)[0] == 0
+        assert [event.holding for event in events] == [True]
+        # The first map's generator, paused after its last result, closes now.
+        first.close()
+        assert [event.holding for event in events] == [True]
+        assert [value for value, _, _ in second] == [1, 2]
+
+    assert [(event.holding, event.run_ended) for event in events] == [
+        (True, False),
+        (False, True),
+    ]
+
+
+def test_an_error_from_report_hold_stops_the_map_and_ends_the_hold(
+    monkeypatch,
+) -> None:
+    _free_memory(monkeypatch, lambda: 1 * GIB)
+    events = []
+
+    def refuse_a_hold(hold) -> None:
+        events.append(hold)
+        if hold.holding:
+            raise RuntimeError("the hold could not be reported")
+
+    pool = WorkerPool(
+        WorkerPoolSettings(workers=2, planned_worker_peak_bytes=PLANNED_PEAK),
+        unit_function=units.record_run_times,
+        report_hold=refuse_a_hold,
+    )
+    with pytest.raises(RuntimeError, match="could not be reported"):
+        list(pool.map([(index, 0.1) for index in range(3)]))
+
+    assert [(event.holding, event.run_ended) for event in events] == [
+        (True, False),
+        (False, True),
+    ]
+    assert pool.report().holds == 1
+    with pytest.raises(WorkerPoolError, match="closed"):
+        list(pool.map([(0, 0.0)]))
+
+
+def test_a_retry_waits_for_room_like_a_new_unit(monkeypatch, tmp_path) -> None:
+    """Unit 0 kills its worker while unit 1 runs, and free memory then falls
+    below the planned peak: its second attempt waits until unit 1 has
+    finished, then goes out with nothing else running."""
+    started_one, died = tmp_path / "unit-1-started", tmp_path / "unit-0-died"
+    _free_memory(monkeypatch, lambda: 1 * GIB if died.exists() else 100 * GIB)
+    work = [
+        (0, 0.0, None, str(died), str(started_one)),
+        (1, 4.0, str(started_one), None, None),
+    ]
+    with WorkerPool(
+        WorkerPoolSettings(workers=2, planned_worker_peak_bytes=PLANNED_PEAK),
+        unit_function=units.run_or_die_once,
+    ) as pool:
+        (_, retry_started, _), (_, _, unit_one_ended) = list(pool.map(work))
+        report = pool.report()
+
+    assert [attempt.unit_index for attempt in report.failed_attempts] == [0]
+    assert retry_started >= unit_one_ended
+    assert report.units_sent_while_held == 1
+
+
+def test_a_pool_that_cannot_read_free_memory_refuses_to_hold(monkeypatch) -> None:
+    def unreadable() -> int:
+        raise ModuleNotFoundError("No module named 'psutil'")
+
+    monkeypatch.setattr(worker_pool_module, "_free_memory_bytes", unreadable)
+    with pytest.raises(WorkerPoolError, match="free memory"):
+        WorkerPool(
+            WorkerPoolSettings(workers=2, planned_worker_peak_bytes=PLANNED_PEAK),
+            unit_function=units.echo,
+        )
+    # Without a planned peak the pool reads no free memory.
+    with WorkerPool(WorkerPoolSettings(workers=1), unit_function=units.echo) as pool:
+        assert list(pool.map([7])) == [7]
 
 
 # ---------------------------------------------------------------------------

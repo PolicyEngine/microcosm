@@ -101,9 +101,9 @@ def _records(seed: int) -> list[dict]:
         )
         draw = rng.uniform()
         if draw < 0.8:
-            record["state_cd_parent_target_name"] = parents[(state, measure)]
+            record["cross_grain_parent"] = parents[(state, measure)]
         elif draw < 0.9:
-            record["state_cd_parent_target_name"] = ""
+            record["cross_grain_parent"] = ""
     for _ in range(int(rng.integers(10, 40))):
         state = STATES[int(rng.integers(len(STATES)))]
         county = f"{state}{int(rng.integers(1, 200)):03d}"
@@ -121,7 +121,7 @@ def _records(seed: int) -> list[dict]:
         )
         if family != "census_population_ladder" and rng.uniform() < 0.85:
             measure = record["source_measure_id"]
-            record["state_county_parent_target_name"] = parents[(state, measure)]
+            record["cross_grain_parent"] = parents[(state, measure)]
     for state in STATES:
         add(
             family="census_population_ladder",
@@ -311,17 +311,17 @@ def test_the_baseline_refusals_keep_their_texts(tool) -> None:
     district_rows = (
         {
             "name": "c",
-            "state_cd_parent_target_name": "missing",
+            "cross_grain_parent": "missing",
             "cd_population": 1.0,
             "state_population": 2.0,
         },
         {
             "name": "c",
-            "state_cd_parent_target_name": "p",
+            "cross_grain_parent": "p",
             "cd_population": 0.0,
             "state_population": 2.0,
         },
-        {"name": "c", "state_cd_parent_target_name": "p"},
+        {"name": "c", "cross_grain_parent": "p"},
     )
     for row in district_rows:
         old = _refusal(
@@ -334,17 +334,17 @@ def test_the_baseline_refusals_keep_their_texts(tool) -> None:
     county_rows = (
         {
             "name": "c",
-            "state_county_parent_target_name": "missing",
+            "cross_grain_parent": "missing",
             "county_population": 1.0,
             "state_population": 2.0,
         },
         {
             "name": "c",
-            "state_county_parent_target_name": "p",
+            "cross_grain_parent": "p",
             "county_population": float("nan"),
             "state_population": 2.0,
         },
-        {"name": "c", "state_county_parent_target_name": "p"},
+        {"name": "c", "cross_grain_parent": "p"},
     )
     for row in county_rows:
         old = _refusal(

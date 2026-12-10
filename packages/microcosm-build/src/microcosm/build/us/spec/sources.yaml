@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 95e8d6a085a374ce288f0cccf67ae4d08a4307abfd7b506ae1ddf53ed0f68a99
+  sha256: 0a953773ec1187e2caf352982f8cc32f11dabddd8776a94cb49e38fb8a4dca03
 stage_manifest:
   version: 1
   country: us
@@ -272,6 +272,7 @@ stages:
   - unrecaptured_section_1250_gain
   - non_sch_d_capital_gains
   - taxable_private_pension_income
+  - taxable_public_pension_income
   - taxable_ira_distributions
   - social_security_retirement
   - social_security_disability
@@ -335,6 +336,7 @@ stages:
   - long_term_capital_gains_on_collectibles
   - unrecaptured_section_1250_gain
   - taxable_private_pension_income
+  - taxable_public_pension_income
   - taxable_ira_distributions
   - social_security_retirement
   - social_security_disability
@@ -1151,13 +1153,26 @@ stages:
     - employment_income
     - interest_dividend_income
     - social_security_pension_income
+    weight: wgt
+    net_worth_target: networth
+    net_worth_signed: true
+  - kind: fit_weighted_qrf
+    donor: scf_2022_summary_extract
+    predictors:
+    - age
+    - is_female
+    - cps_race
+    - is_married
+    - own_children_in_household
+    - employment_income
+    - interest_dividend_income
+    - social_security_pension_income
+    - business_farm_rental_income
     financial_asset_targets:
     - bank_account_assets
     - stock_assets
     - bond_assets
     weight: wgt
-    net_worth_target: networth
-    net_worth_signed: true
   - kind: fit_weighted_qrf
     donor: sipp_2023_person
     predictors:
@@ -1492,7 +1507,10 @@ stages:
     or partner present the spouse''s draw goes to the reference person, and a child''s draw in a household
     without an adult child splits by its graduate share: the graduate part joins the reference person''s
     own balance and the rest is the reference person''s Parent PLUS loan. Balances are 2025 survey-date
-    dollars; the FSA calibration (microcosm#1074) pins totals.'
+    dollars; the FSA calibration (microcosm#1074) pins totals. The SCF financial-asset QRF adds one income
+    predictor to the shared eight (microcosm#1712): business_farm_rental_income, SCF bussefarminc (X5704
+    + X5714; CPS Schedule C, E and F leaves: self-employment including SSTB, farm operations, rent, partnership
+    and S-corp, estate and trust, and farm rent). The net-worth QRF keeps the shared eight.'
 - stage: ssi_disability_criteria
   survey: Census SIPP
   source: https://www.census.gov/programs-surveys/sipp.html
@@ -2891,6 +2909,7 @@ stages:
     - employment_income
     - self_employment_income
     - social_security
+    tenure_filter: RENTER
     target: receives_housing_assistance
     take_up_output: takes_up_housing_assistance_if_eligible
     take_up_assignment: equal_to_imputed_receipt
@@ -2908,10 +2927,11 @@ stages:
   nonnegative_outputs:
   - pre_subsidy_rent
   notes: Exact CPS H_TENURE and SPM carries plus the renter-conditioned 9-predictor ACS rent QRF (non-renters
-    structurally zero). receives_housing_assistance receives the retired second-stage CPS-to-PUF QRF,
-    and takes_up_housing_assistance_if_eligible is kept exactly equal to that measured/imputed receipt
-    anchor. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 664-682
-    preserved reporters before adding eligible nonreporters from a 0.50 draw; parameters/take_up/housing_assistance.yaml
+    structurally zero). receives_housing_assistance receives the renter-conditioned second-stage CPS-to-PUF
+    QRF (trained and predicted strictly on spm_unit_tenure_type == RENTER, with non-renter PUF SPM units
+    set to False), and takes_up_housing_assistance_if_eligible is kept exactly equal to that measured/imputed
+    receipt anchor. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines
+    664-682 preserved reporters before adding eligible nonreporters from a 0.50 draw; parameters/take_up/housing_assistance.yaml
     lines 12-15 say 0.50 was an ad hoc eCPS benchmark adjustment pending fuller calibration. Archived
     db/etl_housing_assistance.py lines 35-169 use a live HUD workbook to produce household-grain state
     counts, not SPM-unit recipient identities; that workbook is not pinned in the hermetic build and allocating

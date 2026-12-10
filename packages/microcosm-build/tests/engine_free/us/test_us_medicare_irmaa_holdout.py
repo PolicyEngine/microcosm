@@ -446,10 +446,22 @@ def test_pinned_chronicle_feed_carries_no_income_related_premium_rows():
 
 
 def test_only_the_release_tool_imports_the_holdout():
-    """No calibration, registry or gate module can read the Trustees rows."""
+    """No calibration, registry or gate module can read the Trustees rows.
+
+    The per-stage cost model's run reader (tracker task 2.6 · 1) names the
+    holdout's telemetry stage ID once, as text, among certification's
+    post-export stages; it imports nothing from the holdout. The shared
+    certification record's module names the holdout's check report once,
+    as text, among the US check reports the record must name; it imports
+    nothing from the holdout either.
+    """
     root = paths_for("microcosm-build").repository
     pattern = re.compile(r"medicare_irmaa_holdout|MEDICARE_IRMAA_TRUSTEES_2026")
     module = "medicare_irmaa_holdout.py"
+    stage_reader = "packages/microcosm-build/src/microcosm/build/stage_cost_readings.py"
+    certification_record = (
+        "packages/microcosm-data/src/microcosm/data/release_certification.py"
+    )
     readers = sorted(
         path.relative_to(root).as_posix()
         for directory in ("packages", "tools")
@@ -458,4 +470,23 @@ def test_only_the_release_tool_imports_the_holdout():
         and path.name != module
         and pattern.search(path.read_text(encoding="utf-8"))
     )
-    assert readers == ["tools/build_us_fiscal_refresh_release.py"]
+    assert readers == [
+        stage_reader,
+        certification_record,
+        "tools/build_us_fiscal_refresh_release.py",
+    ]
+    stage_reader_text = (root / stage_reader).read_text(encoding="utf-8")
+    assert pattern.findall(stage_reader_text) == ["medicare_irmaa_holdout"]
+    assert '    "medicare_irmaa_holdout",\n' in stage_reader_text
+    certification_record_text = (root / certification_record).read_text(
+        encoding="utf-8"
+    )
+    # The check's name and its report's file name, on one entry of the map.
+    assert pattern.findall(certification_record_text) == [
+        "medicare_irmaa_holdout",
+        "medicare_irmaa_holdout",
+    ]
+    assert (
+        '    "us_medicare_irmaa_holdout": "us_medicare_irmaa_holdout.json",\n'
+        in certification_record_text
+    )

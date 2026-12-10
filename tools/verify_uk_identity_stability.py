@@ -50,7 +50,10 @@ from microcosm.build.uk_runtime.frs_take_up import (
     uc_age_eligible_benunits,
     uk_take_up_population_policy,
 )
-from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
+from microcosm.build.uk_runtime.geographic_clones import (
+    geographic_clone_count,
+    ladder_clone_index_column,
+)
 from microcosm.build.uk_runtime.household_lineage import (
     UK_COPY_LINEAGE,
     without_geographic_branch,
@@ -645,11 +648,18 @@ def e5_identity_receipt(
 
     A column a stage after its own declares writing, in the packaged manifest
     (``rewritten_later``, by default ``_later_writers`` over the E5 stages,
-    the stages in ``reversed_stages`` excepted: by default those whose
-    rewrite ``_frame_as_stage_saw`` takes back), may hold the later stage's
+    the stages in ``reversed_stages`` excepted: by default
+    ``_E5_SCOPE_REVERSALS``, those whose rewrite ``_frame_as_stage_saw``
+    takes back and ``high_value_home_support``), may hold the later stage's
     value, so it is not compared with the store and the receipt names the
     stages that wrote it: ``student_loans`` re-splits each household's
     student loan balance after ``was_wealth`` allocated it.
+    ``high_value_home_support`` reads the main residence again, and moves
+    the property total with it, on its own copies alone, where their
+    constituency changed (microcosm#1815); the scope drops every such copy,
+    so its rewrite is taken back and both columns are compared. A frame
+    that keeps one of its copies while taking that rewrite back is refused
+    (``_require_no_high_value_copies``).
 
     A frame that leaves no recomputed column to compare with the store (one
     the artifact lacks, one a later stage rewrites, or none recomputed at
@@ -804,13 +814,20 @@ def e5_identity_receipt(
         ("household", "property_wealth"): (1e-12, 1e-6),
         ("person", "student_loan_balance"): (1e-12, 1e-6),
     }
+    if reversed_stages is None:
+        reversed_stages = _E5_SCOPE_REVERSALS
+    if _HIGH_VALUE_STAGE in reversed_stages:
+        _require_no_high_value_copies(
+            household,
+            receipt="E5",
+            compares="the main residence and the property total",
+            scope="_frame_as_stage_saw",
+        )
     if rewritten_later is None:
         rewritten_later = _later_writers(
             [column for values in original.values() for column in values.columns],
             checked_stages=_E5_STAGES,
-            reversed_stages=(
-                _SCOPE_REVERSALS if reversed_stages is None else reversed_stages
-            ),
+            reversed_stages=reversed_stages,
         )
     mismatches: dict[str, list[str]] = {}
     stored_mismatches: dict[str, list[str]] = {}
@@ -2356,18 +2373,28 @@ def _e8_band_donors(
     if without_one or len(carriers_per_household) != len(donor_ids):
         layer["donors_without_exactly_one_carrier"] = int(without_one)
     # Each band's donors in rounded distinct source households, the form the
-    # stage's capped receipt gives them in; its one donor weight is held here
-    # and against the rerun below, never written.
+    # stage's capped receipt gives them in. A band keeps one donor weight
+    # within each geographic clone, since each clone funds its donors at its
+    # own mass scale (microcosm#1815): each is held here and against the
+    # rerun below, never written.
     band_rows: list[dict[str, object]] = []
-    band_weight: dict[int, float | None] = {}
+    clone_column = ladder_clone_index_column("household")
+    row_clone = (
+        household[clone_column].to_numpy(dtype=np.int64)
+        if clone_column in household.columns
+        else np.zeros(len(household), dtype=np.int64)
+    )
+    band_weight: dict[tuple[int, int], float] = {}
     unequal = 0
     for band in SPI_INCOME_BAND_DONOR_LOWER_BOUNDS:
-        band_weights = weights[is_donor & (donor_band == band)]
-        if band_weights.size and not np.allclose(
-            band_weights, band_weights[0], rtol=1e-9, atol=1e-6
-        ):
-            unequal += 1
-        band_weight[int(band)] = float(band_weights[0]) if band_weights.size else None
+        in_band = is_donor & (donor_band == band)
+        uneven = False
+        for clone in np.unique(row_clone[in_band]).tolist():
+            band_weights = weights[in_band & (row_clone == clone)]
+            if not np.allclose(band_weights, band_weights[0], rtol=1e-9, atol=1e-6):
+                uneven = True
+            band_weight[(int(band), int(clone))] = float(band_weights[0])
+        unequal += int(uneven)
         band_rows.append(
             {
                 "lower_bound": int(band),
@@ -2498,9 +2525,18 @@ def _e8_band_donors(
             .astype("int64")
             .tolist()
         )
-        return seats, carrier_ids, result.evidence()
+        # Each band's donor weight in each clone: its planned weight at the
+        # clone's own mass scale.
+        clone_weights = {
+            (int(row["lower_bound"]), clone): float(row["planned_donor_weight"]) * scale
+            for row in result.band_rows
+            for clone, scale in enumerate(result.clone_mass_scales)
+        }
+        return seats, carrier_ids, result.evidence(), clone_weights
 
-    seats, carrier_ids, evidence = recompute(pre_person, pre_household, pre_weights)
+    seats, carrier_ids, evidence, recomputed_weight = recompute(
+        pre_person, pre_household, pre_weights
+    )
     receipt["seating_recomputed"] = True
     # Full or capped, as the stage's receipt says (microcosm#931). The mass
     # scale enters the band weights compared below and is not written.
@@ -2515,22 +2551,29 @@ def _e8_band_donors(
             problems["band_donor_bands_stored"] = moved
     if carrier_ids != stored_carriers:
         problems["band_donor_carriers_stored"] = len(carrier_ids ^ stored_carriers)
-    recomputed_weight = {
-        int(row["lower_bound"]): float(row["donor_weight"]) for row in evidence["bands"]
-    }
-    weight_off = [
-        band
-        for band, stored_weight in band_weight.items()
-        if stored_weight is None
-        or not np.isclose(stored_weight, recomputed_weight[band], rtol=1e-9, atol=1e-6)
-    ]
+    stored_bands = {band for band, _ in band_weight}
+    weight_off = sorted(
+        {
+            band
+            for (band, clone), stored_weight in band_weight.items()
+            if (band, clone) not in recomputed_weight
+            or not np.isclose(
+                stored_weight, recomputed_weight[(band, clone)], rtol=1e-9, atol=1e-6
+            )
+        }
+        | {
+            int(band)
+            for band in SPI_INCOME_BAND_DONOR_LOWER_BOUNDS
+            if int(band) not in stored_bands
+        }
+    )
     if weight_off:
         problems["band_donor_weights_stored"] = weight_off
 
     # A frame keeps its group tables sorted by id, so the permutation is over
     # the person rows, the table the candidates are read from.
     rng = np.random.default_rng(permutation_seed)
-    permuted_seats, permuted_carriers, _ = recompute(
+    permuted_seats, permuted_carriers, _, _ = recompute(
         pre_person.iloc[rng.permutation(len(pre_person))].reset_index(drop=True),
         pre_household,
         pre_weights,
@@ -3202,14 +3245,20 @@ def main() -> int:
         # values rank every owner of a region at the stage's weights, so a
         # frame still carrying the later copies shifts both and the
         # recomputation stops matching what the stages stored. Scope to the
-        # population the stages saw, at the weights they read. No later
-        # stage writes either property column (microcosm#931), so the scope
-        # takes no rewrite of them back. A frame that leaves no stored column
-        # to compare, a release among them, is refused rather than passed.
+        # population the stages saw, at the weights they read. The one later
+        # stage that writes either property column is high_value_home_support,
+        # which reads a home again on its own copies alone
+        # (microcosm#1815); the scope drops every copy, so its rewrite is
+        # taken back and both columns are compared. A frame that leaves no
+        # stored column to compare, a release among them, is refused rather
+        # than passed.
         receipt = e5_identity_receipt(
             _frame_as_stage_saw(frame, _E5_FIRST_STAGE),
             permutation_seed=args.permutation_seed,
-            reversed_stages=_reversals_applied(frame, _E5_FIRST_STAGE),
+            reversed_stages=(
+                *_reversals_applied(frame, _E5_FIRST_STAGE),
+                *_E5_COPY_ONLY_STAGES,
+            ),
         )
         ok = bool(
             receipt["identical_under_permutation"] and receipt["matches_stored_columns"]
@@ -4388,6 +4437,16 @@ _E4_COPY_ONLY_STAGES = (
 #: What E4 assumes of a frame it is handed scoped: the scope's reversals, and
 #: the stages that rewrite copies alone.
 _E4_SCOPE_REVERSALS = (*_SCOPE_REVERSALS, *_E4_COPY_ONLY_STAGES)
+#: The later stage that rewrites E5's columns on copies alone:
+#: high_value_home_support, which reads the main residence again, and moves
+#: the property total with it, on each of its own copies whose constituency
+#: changed (microcosm#1815). E5's scope drops every such copy
+#: (``_frame_as_stage_saw``), so E5 takes the rewrite back, compares both
+#: columns, and refuses a frame that keeps one of those copies
+#: (``_require_no_high_value_copies``).
+_E5_COPY_ONLY_STAGES = (_HIGH_VALUE_STAGE,)
+#: What E5 assumes of a frame it is handed scoped.
+_E5_SCOPE_REVERSALS = (*_SCOPE_REVERSALS, *_E5_COPY_ONLY_STAGES)
 
 
 def _require_no_childcare_copies(
@@ -4456,15 +4515,24 @@ def _require_no_support_channel_copies(household: pd.DataFrame) -> None:
         )
 
 
-def _require_no_high_value_copies(household: pd.DataFrame) -> None:
+def _require_no_high_value_copies(
+    household: pd.DataFrame,
+    *,
+    receipt: str = "E4",
+    compares: str = "area_brma's brma",
+    scope: str = "_frame_as_draw_stages_saw",
+) -> None:
     """Refuse a household table that keeps a high-value support copy: a
     nonzero ordinal on the high-value branch of the copy lineage.
 
     E4 takes high_value_home_support's rewrite back, and so compares ``brma``
     with area_brma's, only because its scope drops every such row, the only
-    rows that stage places again (María's ruling of 2026-11-25). A table
-    without the branch's ordinal holds no copy. The refusal names the column
-    only.
+    rows that stage places again (María's ruling of 2026-11-25). E5 takes it
+    back for the main residence and the property total, which the stage
+    reads again on those rows alone (microcosm#1815); ``receipt``,
+    ``compares`` and ``scope`` name the receipt, what it compares and the
+    scope it assumes. A table without the branch's ordinal holds no copy. The
+    refusal names the column only.
     """
 
     (branch,) = [
@@ -4477,10 +4545,10 @@ def _require_no_high_value_copies(household: pd.DataFrame) -> None:
     ordinals = pd.to_numeric(household[branch.index], errors="coerce")
     if ordinals.isna().any() or ordinals.ne(0).any():
         raise ValueError(
-            "E4 compares area_brma's brma by taking high_value_home_support's "
+            f"{receipt} compares {compares} by taking high_value_home_support's "
             "rewrite back, which holds only on rows that stage did not copy; the "
             f"frame keeps rows whose {branch.index} is not 0, so it is not scoped "
-            "as E4's stages saw it (_frame_as_draw_stages_saw)."
+            f"as {receipt}'s stages saw it ({scope})."
         )
 
 

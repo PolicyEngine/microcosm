@@ -19,7 +19,7 @@
     "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
   },
   "policy_year": 2026,
-  "method_card_status": "BE-MC0 and BE-MC12 adopted under d1902; BE-MC3 to BE-MC6 proposed and still pending; nothing publishes a number",
+  "method_card_status": "BE-MC0 and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517); its four parked administrative rows stay pending because their selection, ageing and measures are open under d3846. BE-MC3 to BE-MC5 are proposed and still pending.",
   "reference_counts": {
     "target_references.json": {
       "total": 60,
@@ -69,7 +69,8 @@
         "sfpd_legal_pension_recipients_by_monthly_amount_band": 26
       },
       "by_activation_status": {
-        "active": 570,
+        "active": 565,
+        "requires_wage_map": 5,
         "requires_pension_route_d1902": 26
       }
     },
@@ -1180,7 +1181,7 @@
     "The typed vintage alias set admits only a layer's full id, its country-shortened id and its authority value, so Chronicle's NUTS_2024 label cannot be an alias of vintage:be_nuts1_2025; geography_vintage_bindings carries the mapping instead.",
     "The schema-1 target_profile drops B1's required_families, basis_periods, tolerance tiers and subnational vintage rule. Package tests restore required families, the vintage rule and each row's periods. Caseload tolerance moves from B1's 15% to BE-MC6's 5%, and the ONSS contribution row moves from B1's standard_admin_release 10% to 5%.",
     "A selector cannot pair a record set with a dimension value, and T17 holds each daily-wage class in one record set per sex. Each wage row lists both record sets beside an age and a sex roster, so the package tests' cell check expands their product: 24 cells that exist and 24 that cannot. A list of the members' aggregate keys would bind each member without the artifact, but the package scan admits fact keys only as single strings, so the rosters stay key-free and the feed audit proves their members.",
-    "No shared code reads a rank-only input. Transport drops the donor's public_pension_income (TransportRule.DROP), and transport.quantile_map@1 ranks one column and overwrites that same column with the mapped amounts. So the SFPD surface rows are kept non-executable only by activation_status, and each one is a named activation gap.",
+    "No shared code reads a rank-only input. Transport drops the donor's public_pension_income (TransportRule.DROP), and transport.quantile_map@1 ranks one column and overwrites that same column with the mapped amounts. The SFPD surface rows are kept non-executable by activation_status and must stay outside executable selections.",
     "Uniform interpolation refuses an open top band, and both surfaces' top bands are open; Pareto interpolation needs a declared alpha, and no shared mode scales the donor's own tail.",
     "projected_period_average_ratio@1 reads only observed target levels, and FPB's outlook asserts every 2026 level as a source projection, so no FPB factor can age 2024 donor money to 2026; money_normalization.json holds every family fixed at 2024 levels, self-employment included, as an interim rule proposed for d1902.",
     "The shared US concept mapping binds household.mortgage_principal only into mortgage_payments, as a sum with mortgage interest, which the decoder cannot invert, and the pinned donor holds no mortgage_payments column; CREATE therefore never defines mortgage principal, and money_normalization.json leaves it pending."
@@ -1498,7 +1499,7 @@
     },
     {
       "id": "rsz_wage_classes",
-      "reason": "RSZ daily-wage classes (B2f): B4a's wage surface reads only T17's five known-pay classes of employed workers at 2026-Q1, as precal rows. Earlier quarters, the jobs and FTE measures, the unknown-pay class and T7 (a diagnostic in quantile_surfaces) are not read."
+      "reason": "RSZ daily-wage classes (B2f): B4a's wage surface declares T17's five known-pay classes of employed workers at 2026-Q1 as precal rows parked until a wage quantile map reads them. Earlier quarters, the jobs and FTE measures, the unknown-pay class and T7 (a diagnostic in quantile_surfaces) are not read."
     },
     {
       "id": "usd_eur_rate",

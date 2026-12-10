@@ -1316,6 +1316,44 @@ def test_main_frees_the_target_frame_before_the_export(builder) -> None:
     assert reads and max(reads) < deleted_at
 
 
+def test_main_frees_the_stored_target_rows_with_the_target_frame(builder) -> None:
+    """``del target_rows`` and its kernel wrapper ``stored_target_rows``
+    follow their last readers and precede the export write, and nothing reads
+    either name afterwards."""
+    _, tree = _function_source(builder, "_main")
+    deletes = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Delete)
+        and any(
+            isinstance(target, ast.Name) and target.id == "target_rows"
+            for target in node.targets
+        )
+    ]
+    assert len(deletes) == 1
+    assert "stored_target_rows" in {
+        target.id for target in deletes[0].targets if isinstance(target, ast.Name)
+    }
+    deleted_at = deletes[0].lineno
+    writes = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "write_dataset"
+    ]
+    assert writes and deleted_at < min(writes)
+    for name in ("target_rows", "stored_target_rows"):
+        reads = [
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Name)
+            and node.id == name
+            and isinstance(node.ctx, ast.Load)
+        ]
+        assert reads and max(reads) < deleted_at, name
+
+
 @pytest.fixture
 def copy_on_write_on() -> Iterator[None]:
     """Turn copy-on-write on under pandas 2.x; pandas 3 always has it on."""

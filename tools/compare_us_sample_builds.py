@@ -147,6 +147,12 @@ _TARGET_SET_DIGEST = (
     "by field"
 )
 
+_TARGET_COMPILATION_WORKERS = (
+    "how many pool workers compiled the targets, their memory limits and "
+    "what the pool did, which depend on the machine and the settings; the "
+    "compiled target values are compared"
+)
+
 #: The fields that are not compared, by file. The first rule that matches
 #: a field names it in the report; key-name rules come after these.
 IGNORED_FIELDS: tuple[IgnoredField, ...] = (
@@ -230,7 +236,7 @@ IGNORED_FIELDS: tuple[IgnoredField, ...] = (
     IgnoredField(
         "calibration_diagnostics.json",
         "build.target_compilation.target_frame_checkpoint",
-        "the saved target frame's file and digest, which depend on the code's digest",
+        "the target cache file's path and digest, which depend on the code's digest",
     ),
     IgnoredField(
         "calibration_diagnostics.json",
@@ -238,9 +244,28 @@ IGNORED_FIELDS: tuple[IgnoredField, ...] = (
         "a digest of the code that computes target values",
     ),
     IgnoredField(
+        "build_record.json",
+        "manifest.dropped.target_compilation_workers",
+        _TARGET_COMPILATION_WORKERS,
+    ),
+    # The diagnostics' build.target_compilation and the build manifest's
+    # gates.target_compilation each hold the same compilation record.
+    IgnoredField(
+        "*",
+        "**.target_compilation.target_compilation_workers",
+        _TARGET_COMPILATION_WORKERS,
+    ),
+    IgnoredField(
+        "calibration_diagnostics.json",
+        "build.input_run_workers",
+        "how many pool workers ran each population-wide input run, their "
+        "memory limits and what each pool did, which depend on the machine "
+        "and the settings; the inputs the runs wrote are compared",
+    ),
+    IgnoredField(
         "final_household_weights.json",
         "identity.schema_version",
-        "the version of the saved target frame's format; the inputs the "
+        "the version of the target cache file's layout; the inputs the "
         "identity names are compared",
     ),
     IgnoredField(

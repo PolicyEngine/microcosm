@@ -1,9 +1,8 @@
 """Belgium's gates.json against the transport gate registry.
 
-Belgium has no transport graph yet, so no ``gates.battery@1`` node parses
-this manifest. These tests run the battery's own validators on it now, so a
-row the registry cannot route or complete fails here, not in the first
-Belgian battery node. NZ's twin is ``TestNewZealandManifest`` in
+Belgium's transport graph declares a terminal ``gates.battery@1`` node.
+These tests run the battery's parameter validators on the packaged manifest.
+NZ's twin is ``TestNewZealandManifest`` in
 test_transport_gate_bindings.py.
 """
 
@@ -14,7 +13,13 @@ import json
 import pytest
 
 from microcosm.build.country_spec import load_country_spec
-from microcosm.build.gate_battery import validate_gate_parameters
+from microcosm.build.gate_battery import (
+    EvidenceContext,
+    GateStatus,
+    blocking_outcomes,
+    evaluate_entries,
+    validate_gate_parameters,
+)
 from microcosm.build.transport.gate_bindings import (
     TRANSPORT_GATE_REGISTRY,
     validate_required_gate_parameters,
@@ -55,6 +60,115 @@ def test_every_gate_is_bound_or_declared_not_applicable(spec) -> None:
     assert unbound == UNBOUND_APPLICABLE
 
 
+@pytest.mark.parametrize(
+    ("entry_id", "gate"),
+    [
+        ("calibration_reference_inventory", "calibration_reference_coverage"),
+        ("calibration_weights_audit", "weights_audit"),
+        ("donor_support_bounds", "support"),
+    ],
+)
+def test_skeleton_evidence_gates_are_release_blocking(spec, entry_id, gate) -> None:
+    entry = _entry(spec, entry_id)
+    assert entry.gate == gate
+    assert entry.phase == "terminal"
+    assert entry.criticality == "release_blocking"
+    assert entry.not_applicable is None
+    assert entry.evidence_absent_blocks
+    if gate == "weights_audit":
+        assert entry.parameters == {"maximum_relative_mass_change": 0.025}
+    elif gate == "support":
+        assert set(entry.parameters) == {"structural_columns"}
+        assert {
+            (column["entity"], column["column"])
+            for column in entry.parameters["structural_columns"]
+        } == {
+            ("household", "be_atomic_area"),
+            ("household", "be_area_system"),
+            ("household", "be_area_basis"),
+            ("household", "household_commune_nis"),
+            ("household", "household_province_nis"),
+            ("household", "household_region_nuts1"),
+            ("household", "household_community_code"),
+            ("person", "commune_nis"),
+            ("person", "province_nis"),
+            ("person", "region_nuts1"),
+            ("person", "community_code"),
+            ("family_benefit_unit", "family_benefit_unit_head_person_id"),
+            ("household", "source_household_id"),
+        }
+    else:
+        assert not entry.parameters
+
+
+@pytest.mark.parametrize(
+    ("entry_id", "gate", "threshold"),
+    [
+        (
+            "weight_effective_sample_size",
+            "weight_ess",
+            {"minimum_effective_sample_size": 3000},
+        ),
+        (
+            "weight_max_to_median_ratio",
+            "weight_ratio",
+            {"maximum_max_to_median_ratio": 5},
+        ),
+    ],
+)
+def test_be_mc6_weight_gates_use_ruled_thresholds(
+    spec, entry_id, gate, threshold
+) -> None:
+    entry = _entry(spec, entry_id)
+    assert entry.gate == gate
+    assert entry.phase == "terminal"
+    assert entry.criticality == "release_blocking"
+    assert entry.not_applicable is None
+    assert entry.evidence_absent_blocks
+    assert entry.parameters == {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        **threshold,
+    }
+
+
+def test_be_mc6_cell_support_blocks_without_diagnostics(spec) -> None:
+    entry = _entry(spec, "reported_cell_support")
+    assert entry.gate == "cell_support"
+    assert entry.phase == "terminal"
+    assert entry.criticality == "release_blocking"
+    assert entry.not_applicable is None
+    assert entry.evidence_absent_blocks
+    parameters = dict(entry.parameters)
+    assert list(parameters.pop("required_scenarios")) == ["S0"]
+    assert list(parameters.pop("required_cells")) == [
+        f"region_by_income_decile/{region}/{decile}"
+        for region in ("BE1", "BE2", "BE3")
+        for decile in range(1, 11)
+    ]
+    assert parameters == {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "minimum_cell_ess": 100,
+        "maximum_contribution_cv": 2,
+        "maximum_single_donor_dollar_share": 0.1,
+        "target_minimum_cell_ess": 100,
+        "target_maximum_single_donor_dollar_share": 0.1,
+    }
+    outcomes = evaluate_entries(
+        spec.gates,
+        (entry.id,),
+        EvidenceContext(spec=spec),
+        registry=TRANSPORT_GATE_REGISTRY,
+    )
+    (outcome,) = outcomes
+    assert outcome.status is GateStatus.EVIDENCE_ABSENT
+    assert "cell_diagnostics" in outcome.reason
+    assert blocking_outcomes(outcomes, release_candidate=False) == outcomes
+
+
 def test_nonnegative_columns_are_the_source_manifest_list(spec) -> None:
     declared = list(
         dict.fromkeys(
@@ -77,31 +191,24 @@ def test_formula_owned_columns_are_the_bound_rule_outputs(spec) -> None:
     assert list(entry.parameters["formula_owned_columns"]) == bound
 
 
-def test_fit_tolerances_wait_for_d1902_in_both_places(spec) -> None:
-    # BE-MC6's fit tolerances are a proposal (d1902). They live in each
-    # reference's fit_tolerance and in these rows, so a ruling moves both:
-    # the per-family row takes parameters (its notes give them) when BE-MC6
-    # stops being pending. The card lets d1902 rule its rows one by one, so
-    # this reads the BE-MC6 references' status only. The generator writes
-    # each card row's status (RULED_CARD_ROWS in
-    # tools/generate_be_target_references.py), so ruling BE-MC6 adds its row
-    # there.
+def test_fit_tolerances_follow_the_be_mc6_ruling(spec) -> None:
     statuses = {
         reference.metadata["method_card_status"]
         for reference in spec.target_references
         if reference.metadata["method_card_row"] == "BE-MC6"
+        and reference.metadata["activation_status"] == "active"
     }
-    assert statuses, "no reference names method card row BE-MC6"
+    assert statuses == {"adopted_d3517"}
     fit = _entry(spec, "calibration_per_family_fit")
-    assert (fit.not_applicable is not None) is (statuses == {"proposed_pending_d1902"})
-    if fit.not_applicable is not None:
-        assert fit.not_applicable.startswith("awaiting d1902:")
-    # The two aggregate_admin rows stay applicable with BE-MC6's unruled 2%
-    # and 5%: demography's is the live fit grading while the per-family row
-    # waits, and the national row binds once a country-level reference
-    # activates. The national pin ties BE-MC6's administrative-aggregate 5%
-    # to the per-target 5% in the references' fit_tolerance; they coincide
-    # today, and a ruling that splits them changes this pin.
+    assert fit.not_applicable is None
+    assert fit.evidence_absent_blocks
+    assert fit.parameters == {
+        "within": 0.05,
+        "min_family_share": 1,
+        "hard_within": 0.05,
+        "min_hard_family_share": 1,
+        "min_family_size": 1,
+    }
     for entry_id in ("demographics_vs_statbel", "national_and_nuts1_admin_aggregates"):
         assert _entry(spec, entry_id).not_applicable is None, entry_id
     demography_tolerances = {
@@ -110,7 +217,7 @@ def test_fit_tolerances_wait_for_d1902_in_both_places(spec) -> None:
         if reference.family == "demography"
     }
     demography = _entry(spec, "demographics_vs_statbel").parameters
-    assert demography_tolerances == {demography["default_rtol"]}
+    assert demography_tolerances == {demography["default_rtol"]} == {0.02}
     assert list(demography["families"]) == ["demography"]
     other_tolerances = {
         float(reference.metadata["fit_tolerance"])
@@ -118,7 +225,7 @@ def test_fit_tolerances_wait_for_d1902_in_both_places(spec) -> None:
         if reference.family != "demography"
     }
     national = _entry(spec, "national_and_nuts1_admin_aggregates").parameters
-    assert other_tolerances == {national["default_rtol"]}
+    assert other_tolerances == {national["default_rtol"]} == {0.05}
 
 
 def test_commune_row_waits_for_commune_fiscal_income_references(spec) -> None:

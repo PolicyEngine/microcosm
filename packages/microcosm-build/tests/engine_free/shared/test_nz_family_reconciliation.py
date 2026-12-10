@@ -205,21 +205,43 @@ def test_exactly_51_regional_type_leaves_and_no_family_or_national_totals_enter_
 
 
 @pytest.mark.parametrize("profile", _PROFILES)
-def test_family_rows_stay_parked_and_exempt_until_g8r3b(profile):
+def test_family_rows_activate_mainland_and_keep_region_99_exempt(profile):
     raw = _family_rows(_document("target_references.json"))
     effective = _family_rows(_resolve(profile)[0])
-    for row in [*raw, *effective]:
-        assert (
-            row["metadata"]["activation_status"]
-            == "requires_census_family_nucleus_standard"
-        )
-        assert row["metadata"]["exempt"] == "true"
-        assert "G8-r3b" in row["metadata"]["parking_reason"]
-        (reference,) = parse_reference_document(
-            {"country": "nz", "target_references": [row]}, country="nz"
-        )
-        with pytest.raises(ValueError, match="non-executable placeholder"):
-            compile_ledger_target_references([], [reference], country="nz")
+    exempt_names = {
+        row["name"]
+        for row in _document("reference_selection.json")["resources"][
+            "target_references"
+        ]["exempt"]
+    }
+    assert len(raw) == len(effective) == 51
+    for row in raw:
+        if row["ledger_selector"]["geography_id"] == "99":
+            assert (
+                row["metadata"]["activation_status"]
+                == "requires_region_99_release_evidence"
+            )
+            assert row["name"] in exempt_names
+        else:
+            assert (
+                row["metadata"]["activation_status"]
+                == "requires_reference_profile_resolution"
+            )
+            assert row["name"] not in exempt_names
+    for row in effective:
+        if row["ledger_selector"]["geography_id"] == "99":
+            assert (
+                row["metadata"]["activation_status"]
+                == "requires_region_99_release_evidence"
+            )
+            assert row["name"] in exempt_names
+            (reference,) = parse_reference_document(
+                {"country": "nz", "target_references": [row]}, country="nz"
+            )
+            with pytest.raises(ValueError, match="non-executable placeholder"):
+                compile_ledger_target_references([], [reference], country="nz")
+        else:
+            assert row["metadata"]["activation_status"] == "active"
 
 
 def test_family_selection_is_independent_of_household_size_sensitivity():
@@ -400,7 +422,7 @@ def test_region_99_passes_absolute_bound_and_uses_national_erp_growth_once(
         assert row["metadata"]["projection_from_june2025_to_model_period"] == "none"
 
 
-def test_all_51_family_bindings_use_matching_regions_and_unavailable_type_measures():
+def test_all_51_family_bindings_use_matching_regions_and_prepared_type_measures():
     bindings = _document("calibration_bindings.json")
     # G8-r2c G's person interval outputs need the stand-in columns and the
     # effective interval document; this household check prepares the rest.
@@ -408,6 +430,7 @@ def test_all_51_family_bindings_use_matching_regions_and_unavailable_type_measur
     household = pd.DataFrame(
         {
             "household_id": range(17),
+            "reference_person_id": range(17),
             "household_region_code": _REGIONS,
             "tenure": [TENURE_DOMAIN[0]] * 17,
         }
@@ -416,6 +439,9 @@ def test_all_51_family_bindings_use_matching_regions_and_unavailable_type_measur
         {
             "person_id": range(17),
             "person_household_id": range(17),
+            "partner_person_id": [pd.NA] * 17,
+            "parent_1_person_id": [pd.NA] * 17,
+            "parent_2_person_id": [pd.NA] * 17,
             "age": [30] * 17,
             "region_code": _REGIONS,
         }
@@ -431,18 +457,15 @@ def test_all_51_family_bindings_use_matching_regions_and_unavailable_type_measur
     columns = {
         row["name"]: row for row in bindings["columns"] if row["entity"] == "household"
     }
-    parked = {
-        row["name"]: row
-        for row in bindings["parked_columns"]
-        if row.get("kind") == "household_multiplicity_measure"
+    declared = bindings["census_family_counts"]
+    assert len(declared) == 1
+    outputs = declared[0]["outputs"]
+    assert outputs == {
+        "1": "census_families_type_1",
+        "2": "census_families_type_2",
+        "3": "census_families_type_3",
     }
-    explicit = {
-        binding["reference_name"]: (measure, binding)
-        for measure, declaration in parked.items()
-        for binding in declaration["reference_bindings"]
-    }
-    assert len(explicit) == 51
-    missing = set()
+    seen_measures = set()
     for row in _family_rows(_resolve()[0]):
         region = row["ledger_selector"]["geography_id"]
         assert row["filter"] == f"region_{region}_indicator"
@@ -454,28 +477,17 @@ def test_all_51_family_bindings_use_matching_regions_and_unavailable_type_measur
         ]
         code = row["ledger_selector"]["dimension_values"][_DIMENSION]
         assert row["measure"] == f"census_families_type_{code}"
-        assert parked[row["measure"]]["family_type_code"] == code
-        assert "G8-r3b" in parked[row["measure"]]["reason"]
-        bound_measure, binding = explicit[row["name"]]
-        assert bound_measure == row["measure"]
-        assert binding["filter"] == row["filter"]
-        assert binding["region_predicate"] == columns[row["filter"]]["predicates"][0]
-        assert binding["type_predicate"] == {
-            "classification": "family_type",
-            "operator": "eq",
-            "value": code,
-        }
-        assert row["measure"] not in tables["household"]
-        missing.add(row["measure"])
+        assert outputs[str(code)] == row["measure"]
+        assert row["measure"] in tables["household"]
+        seen_measures.add(row["measure"])
         target = Target(
             name=row["name"],
             entity="household",
             measure=row["measure"],
             filter=row["filter"],
         )
-        with pytest.raises(KeyError, match=row["measure"]):
-            target.constraint_row(frame)
-    assert missing == {
+        assert target.constraint_row(frame).tolist() == [0] * 17
+    assert seen_measures == {
         "census_families_type_1",
         "census_families_type_2",
         "census_families_type_3",
@@ -581,12 +593,10 @@ def test_national_type_facts_and_regional_differences_remain_independent_diagnos
     ]
     assert [fact["value"] for fact in national] == [537486, 543483, 213534]
     assert all(fact["geography"]["id"] == "NZ" for fact in national)
-    # Roll-forward selectors (the tenure rows) name no aggregate fact key.
-    selected_keys = {
-        row["ledger_selector"]["aggregate_fact_key"]
-        for row in _document("target_references.json")["target_references"]
-        if "aggregate_fact_key" in row["ledger_selector"]
-    }
+    selected_keys = set()
+    for row in _document("target_references.json")["target_references"]:
+        keys = row["ledger_selector"].get("aggregate_fact_key", [])
+        selected_keys.update([keys] if isinstance(keys, str) else keys)
     assert not selected_keys & {fact["aggregate_fact_key"] for fact in national}
     assert (
         diagnostic["published_national_total_selector"]["aggregate_fact_key"]
@@ -602,5 +612,5 @@ def test_family_receipts_are_byte_deterministic_and_digest_pinned():
     assert len(receipts) == 34
     assert (
         hashlib.sha256(canonical_json(receipts)).hexdigest()
-        == "8a83c526da697a1e47f6c273579792f3cb03c11678c2cb74158d035f7669d43b"
+        == "f39c1f47a3077cb5c7863da8682b5b1737d50a6357564e72cd5e3ccd8ffae77b"
     )
