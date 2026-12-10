@@ -24,6 +24,10 @@ from microcosm.build.us_runtime.local_materialize_pool import (
     LOCAL_MATERIALIZE_WORKERS_VARIABLE,
 )
 from microcosm.calibrate import TargetSpec
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    armed_local_gate_battery,
+    passing_self_employment_identity,
+)
 from test_support.microcosm_build.us_local_materialize_pool import (
     materialize_stand_in,
 )
@@ -953,7 +957,9 @@ def _materialize_county_fixture(
     )
     monkeypatch.setattr(module, "_require_local_hours", lambda *_a: None)
     monkeypatch.setattr(
-        module, "_require_acs_self_employment_identity", lambda *_a: None
+        module,
+        "_require_acs_self_employment_identity",
+        passing_self_employment_identity,
     )
     # microcosm#1019: the ACS take-up stage needs SPM-unit origin tags this
     # geography fixture does not carry; this test checks county hooks only.
@@ -1237,13 +1243,16 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
     # written above stands for that file, so the run identity names its digest.
     identity["staging_sha256"] = module._sha256(run.args.staging_h5)
     run.args.out_h5 = out_h5
-    module._write_calibrated_artifact(
-        run.args,
-        weights,
-        identity,
-        {},
-        code=module._repo_code_identity(allow_dirty=True),
-    )
+    # The calibrate stage arms the gate battery the write's checks go through
+    # (microcosm#1585 item 11).
+    with armed_local_gate_battery(module, run.args.checkpoint_dir):
+        module._write_calibrated_artifact(
+            run.args,
+            weights,
+            identity,
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
+        )
     return pd.read_hdf(out_h5, "household")
 
 

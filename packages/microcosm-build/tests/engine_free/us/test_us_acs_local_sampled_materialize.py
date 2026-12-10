@@ -371,7 +371,6 @@ def _run_materialize(
     seen: list | None = None,
     replacement: Frame | None = None,
     stop_after_draw=None,
-    observe_checks: bool = False,
     workers: str | None = "serial",
     materialize_calls: list | None = None,
 ):
@@ -384,9 +383,9 @@ def _run_materialize(
     real code. ``seen`` collects the frame materialize hands to the SSI and
     Medicaid step; ``replacement`` replaces that frame for every later step;
     ``stop_after_draw`` is called with that frame and then stops the run.
-    ``observe_checks`` runs the stage as ``main`` does, with the check
-    registry's second evaluation recording what it observes. ``workers``
-    is the stage's ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, if not
+    The stage saves its gate battery outcomes in the checkpoint's
+    ``gate_battery`` folder when it completes. ``workers`` is the stage's
+    ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, if not
     ``None``; ``materialize_calls`` collects the options the stage hands
     the engine pass.
     """
@@ -500,9 +499,6 @@ def _run_materialize(
         monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, workers)
     if stop_after_draw is not None:
         with pytest.raises(_StoppedAfterDrawError):
-            module.do_materialize(args)
-    elif observe_checks:
-        with module._local_gate_shadow_stage(args, "materialize"):
             module.do_materialize(args)
     else:
         module.do_materialize(args)
@@ -692,57 +688,34 @@ def test_sampled_materialize_never_loads_the_whole_staging_frame(
     assert whole_loads == []
 
 
-#: The check registry entries that evaluate materialize's two refusals a
-#: second time.
-_SECOND_EVALUATIONS = (
+#: The gate battery entries of materialize's two checks on the staging frame.
+_STAGING_CHECKS = (
     "us_local_hours_materialize",
     "us_local_self_employment_identity_materialize",
 )
 
 
-def test_sampled_materialize_second_evaluation_observes_what_full_size_does(
+def test_sampled_materialize_grades_its_staging_checks_as_full_size_does(
     module, monkeypatch, tmp_path, small_staging
 ) -> None:
-    """The second evaluation of the hours and self-employment refusals.
+    """The hours and self-employment checks are gate battery entries
+    (microcosm#1585 item 11), graded on the frame before the draw. On the
+    column subset a reduced-size run loads, the battery records the outcomes
+    it records on the whole frame, and neither fails closed."""
 
-    Real builds also evaluate both refusals through the check registry, on
-    the same frame. On the column subset a reduced-size run loads, it must
-    record what it records on the whole frame, with no evaluation error.
-    """
-
-    from test_support.microcosm_build.us_gate_shadow import (
-        arm_us_tool_gate_shadows,
-    )
-
-    arm_us_tool_gate_shadows(monkeypatch)
-    observed = {}
+    saved = {}
     for fraction in (0.10, 1.0):
         checkpoint_dir = tmp_path / f"checkpoint_{fraction}"
-        _run_materialize(
-            module,
-            monkeypatch,
-            small_staging,
-            checkpoint_dir,
-            fraction,
-            observe_checks=True,
-        )
-        saved = json.loads(
-            (
-                checkpoint_dir / "gate_battery_shadow" / "materialize.observations.json"
-            ).read_text()
-        )
-        assert not [
-            error
-            for error in saved["shadow_errors"]
-            if any(entry in error for entry in _SECOND_EVALUATIONS)
-        ], saved["shadow_errors"]
-        observed[fraction] = {
-            observation["id"]: observation
-            for observation in saved["observations"]
-            if observation["id"] in _SECOND_EVALUATIONS
+        _run_materialize(module, monkeypatch, small_staging, checkpoint_dir, fraction)
+        outcomes = json.loads(
+            (checkpoint_dir / "gate_battery" / "materialize.outcomes.json").read_text()
+        )["outcomes"]
+        saved[fraction] = {
+            row["id"]: row for row in outcomes if row["id"] in _STAGING_CHECKS
         }
-    assert set(observed[0.10]) == set(_SECOND_EVALUATIONS)
-    assert observed[0.10] == observed[1.0]
+    assert set(saved[0.10]) == set(_STAGING_CHECKS)
+    assert {row["status"] for row in saved[0.10].values()} == {"passed"}
+    assert saved[0.10] == saved[1.0]
 
 
 @pytest.fixture(scope="module")

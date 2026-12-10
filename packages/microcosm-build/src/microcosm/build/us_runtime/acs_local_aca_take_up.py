@@ -1524,8 +1524,8 @@ def acs_local_aca_take_up_signal_gate(
     the kept anchors' excess over any table, the people per taker unit and
     the FPL-band mix are reported, not failed.
 
-    The ACS local release records this verdict in its receipt and in a
-    diagnostic shadow entry and never stops on it (microcosm#1720).
+    The ACS local release records this verdict in its receipt and in its
+    diagnostic gate battery entry, and never stops on it (microcosm#1720).
     """
 
     failures: list[str] = []

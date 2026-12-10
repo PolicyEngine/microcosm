@@ -419,7 +419,29 @@ whose outcomes are missing or unreadable leaves its entries
 `evidence_absent`, which stops a release candidate. The base reads no
 shadow switch.
 
-For the other three scopes the battery still runs **in shadow**: each tool
+The ACS local release has switched too: the battery decides the
+`us_local` gates of `tools/build_us_acs_local_release.py`, by the same
+rule. A full build is a release candidate; a sample build (a
+`--sample-fraction` below 1, or staging built with `--max-households`) is
+not. The block-location check applies on `block_v1` staging
+(`staging_location_rule_block_v1`, from the location rule the staging
+summary records), and the two ESI premium entries are declared
+`waivable`, which `--allow-esi-premium-gaps` waives. Materialize,
+calibrate, finalize and package each arm their own battery, whether they
+run as separate processes or in one. Each first loads the outcomes the
+earlier stages saved in `<checkpoint dir>/gate_battery/<stage>.outcomes.json`
+and notes any that are missing or unreadable, whose entries are then
+`evidence_absent`. Each but package saves its own before it returns.
+Finalize evaluates its entries without stopping, writes its gate summary,
+then blocks on them together (`USGateEnforcement.enforce_stage`). Package
+records the last phases and writes the report,
+`<checkpoint dir>/gate_battery/us_local.gate_battery_report.json`, before
+it writes the release, never inside it. The district ESS entry is
+`diagnostic`: the battery never stops on it, and under
+`--district-ess-gate-blocking` the tool's own code still stops finalize on
+a collapse.
+
+For the other two scopes the battery still runs **in shadow**: each tool
 still gates as it did, and beside each gate it evaluates the declared entry
 through its scope's `GateBatteryRun` on the same evidence, with the
 record-without-enforce posture, then compares the verdicts
@@ -436,9 +458,9 @@ written, the warning says so and still lists the differences. When today's code 
 only if every entry there without an outcome is one today's code never
 reached. The run refuses a phase that marks unreached an entry it
 evaluated, but a scope rebuilt from stages run as separate processes
-(ACS local) holds only their outcomes, so each stage's saved observations
-also name every entry it reached, and a stage that ran and saved none
-leaves the stopped phase unrecorded. A finished run names that stage where
+holds only their outcomes, so each stage's saved observations also name
+every entry it reached, and a stage that ran and saved none leaves the
+stopped phase unrecorded. A finished run names that stage where
 it would otherwise call an unobserved entry unwired. The national
 release's shadow is armed before its preflight gates, which run ahead of
 the refusal to reuse a certified release directory, so it holds its files
@@ -457,7 +479,7 @@ where the site runs, so a test that patches one reaches both verdicts. A
 threshold the gate takes as a keyword is routed from the entry; one it
 reads from a module constant is declared at today's value and pinned equal
 to it, so an entry whose constant moves fails closed until the two agree.
-The other three scopes' switches, the verifier and head-to-head
+The other two scopes' switches, the verifier and head-to-head
 certification are the next steps.
 
 ## The reference rule

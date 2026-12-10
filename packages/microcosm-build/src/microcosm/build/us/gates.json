@@ -2370,7 +2370,11 @@
       "parameters": {
         "check": "block_location"
       },
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): every geography equals its block's ladder lookup, on block_v1 staging only. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+      "applies_when": {
+        "condition": "staging_location_rule_block_v1",
+        "otherwise": "The staging run used the legacy location rule, which draws no household blocks; this check covers block_v1 staging."
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): every geography equals its block's ladder lookup, on block_v1 staging only: the tool states the condition from the location rule its staging summary records. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
     },
     {
       "id": "us_local_hours_worked",
@@ -2527,7 +2531,8 @@
           2.0
         ]
       },
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ESI employer premiums on the calibrated artifact, graded by row kind (allow_transferred_rows=True): the donor rows get the MEPS-IC checks and the ACS rows are compared with them (microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure unless --allow-esi-premium-gaps waives it."
+      "waivable": true,
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ESI employer premiums on the calibrated artifact, graded by row kind (allow_transferred_rows=True): the donor rows get the MEPS-IC checks and the ACS rows are compared with them (microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure. A run the tool's --allow-esi-premium-gaps waives records a failure the gate measured and goes on."
     },
     {
       "id": "us_local_esi_premiums_anchor",
@@ -2550,7 +2555,8 @@
           1.25
         ]
       },
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ESI employer premium's anchor-universe total against its national anchor at the calibrated weights, graded by row kind (allow_transferred_rows=True; microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure unless --allow-esi-premium-gaps waives it."
+      "waivable": true,
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ESI employer premium's anchor-universe total against its national anchor at the calibrated weights, graded by row kind (allow_transferred_rows=True; microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure. A run the tool's --allow-esi-premium-gaps waives records a failure the gate measured and goes on."
     },
     {
       "id": "us_local_reviewed_fill_consumers_finalize",
@@ -2572,7 +2578,7 @@
         "relative_floor": 0.25,
         "absolute_floor": 15.0
       },
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): congressional districts keep their Kish ESS against the design weights. Report-only unless --district-ess-gate-blocking, which the shadow passes to the battery as the run's own; its floors are flags, and the entry declares their defaults."
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): congressional districts keep their Kish ESS against the design weights. Diagnostic: the battery records it and never stops on it. Under --district-ess-gate-blocking the gate fails a collapse, which the battery reads as the run's own, and the tool's own code stops finalize on it; its floors are flags, and the entry declares their defaults."
     },
     {
       "id": "us_local_stored_inputs",

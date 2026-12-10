@@ -23,6 +23,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    armed_local_gate_battery,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -264,6 +267,7 @@ def _install_stand_ins(
     inputs=None,
     formula_owned=None,
 ):
+    from microcosm.build.gates import GateResult
     from microcosm.data import stored_inputs
 
     inputs = _INPUTS if inputs is None else inputs
@@ -302,9 +306,26 @@ def _install_stand_ins(
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_hours",
-        "_require_acs_self_employment_identity",
     ):
         monkeypatch.setattr(module, name, lambda *a, **k: None)
+    # Its gate battery binding reads the passing gate the check returns.
+    monkeypatch.setattr(
+        module,
+        "_require_acs_self_employment_identity",
+        lambda *a, **k: GateResult(name="acs_self_employment_identity", passed=True),
+    )
+    # The calibrate stage arms the gate battery its write's checks go through
+    # (microcosm#1585 item 11); each write here arms its own, as each
+    # calibrate run does.
+    write = module._write_calibrated_artifact
+
+    def write_under_a_gate_battery(args, *positional, **keywords):
+        with armed_local_gate_battery(module, args.checkpoint_dir):
+            return write(args, *positional, **keywords)
+
+    monkeypatch.setattr(
+        module, "_write_calibrated_artifact", write_under_a_gate_battery
+    )
     monkeypatch.setattr(
         module, "_recorded_take_up", lambda identity: {"seed": 7, "assigned_sha256": ""}
     )

@@ -1369,7 +1369,9 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             # The tool calls the gate at its default tolerance.
             pinned=_pins("acs_inputs", "ACS_SELF_EMPLOYMENT_IDENTITY_TOLERANCE"),
             refusals=refuses,
-            returns="receipt",
+            # The refusal returns the passing gate, whose details package
+            # records for the bytes it ships.
+            returns="result",
         ),
         USGateSpec(
             check="ssi_medicaid_take_up_signal",
@@ -1555,13 +1557,15 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             # A blocking collapse records its counts but no failure line.
             failure_lines="tool:district_ess_collapse_failures",
         ),
+        # Package's two publisher checks return the gate entry the release's
+        # gate summary records, so the binding keeps it as the verdict.
         USGateSpec(
             check="stored_inputs",
             legacy_name="stored_inputs",
             gate="tool:_require_stored_inputs",
             positional=("calibrated_h5",),
             refusals=refuses,
-            returns="receipt",
+            returns="mapping",
         ),
         USGateSpec(
             check="work_experience_inputs",
@@ -1578,7 +1582,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             gate="tool:_require_spm_measurement",
             positional=(FRAME,),
             refusals=refuses,
-            returns="receipt",
+            returns="mapping",
         ),
     )
 

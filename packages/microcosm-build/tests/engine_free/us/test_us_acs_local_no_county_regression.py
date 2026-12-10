@@ -20,6 +20,9 @@ from microcosm.build.us_runtime.local_materialize_pool import (
 )
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    passing_self_employment_identity,
+)
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
 )
@@ -302,7 +305,9 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
     monkeypatch.setattr(module, "_require_local_hours", lambda *_: None)
     monkeypatch.setattr(
-        module, "_require_acs_self_employment_identity", lambda *_: None
+        module,
+        "_require_acs_self_employment_identity",
+        passing_self_employment_identity,
     )
     # microcosm#1019: the ACS take-up stage needs SPM-unit origin tags this
     # geography fixture does not carry; this test checks county hooks only.

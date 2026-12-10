@@ -447,8 +447,8 @@ the same place.
 `False` by default. The lane passes `True` everywhere it grades: in the donor
 qualifier's signal gate and in `acs_local_esi_premium_signal_gate` and
 `acs_local_esi_premium_anchor_gate`. The staging build calls the two through
-`acs_local_esi_premium_gates`; finalize calls them one by one, each beside its
-entry of the gate battery's shadow. The anchor kernel applies the same rule
+`acs_local_esi_premium_gates`; finalize evaluates them one by one, each as its
+entry of the gate battery, which decides them. The anchor kernel applies the same rule
 itself. The donor rows then get the full MEPS-IC recomputation, and the ACS
 rows are compared with them ("What the gates need", under "Gates", has the
 rule and its refusals).
@@ -478,11 +478,11 @@ without refusing it, the failures and every recorded figure agree bit for bit.
   carries them as `esi_premiums_signal` and `esi_premiums_anchor`, each bound
   to the artifact's SHA-256, and either one red fails finalize once the report
   is written. The report's `input_coverage` entry used to be a fixed pass; it
-  now passes only if both gates do. Each gate is also a `us_local` entry of
+  now passes only if both gates do. Each gate is a `us_local` entry of
   `us/gates.json` (`us_local_esi_premiums_signal`,
-  `us_local_esi_premiums_anchor`), bound to the lane's row-kind gates, so the
-  gate battery's shadow (microcosm#1585 item 11) evaluates it beside today's
-  call and compares the verdicts.
+  `us_local_esi_premiums_anchor`), bound to the lane's row-kind gates, and the
+  gate battery (microcosm#1585 item 11) evaluates it and decides whether it
+  stops finalize.
 - **Package.** By default, package refuses a report without both verdicts,
   with a verdict bound to other bytes, or with a red verdict, before a
   release directory exists. With `--allow-esi-premium-gaps`, package also
@@ -502,23 +502,13 @@ the ACS rows stay null and `fill_reviewed_nulls` refuses the frame. In
 finalize the flag records a red verdict without failing, and the gate entry
 keeps the failures with `enforced: false`. Package takes a red verdict only as
 that recorded waiver: with the flag it still refuses a red verdict finalize
-enforced. The gate battery's shadow records the waiver on each ESI entry as
-the finalize run that evaluated it had it, so a package run with other flags
-does not rewrite it. Finalize keeps that record beside its shadow
-observations, with the SHA-256 of the gate report bytes that run wrote (null
-if it wrote none), and the shadow attaches the record only to those bytes. It
-compares the digest of the bytes package parsed or, when package stopped
-before it read the report, of the file at the selected path when the stage
-ends. It records the ESI entries' waiver as unknown, with the reason, rather
-than as none when the record names another gate report, names none while a
-gate report exists, or lacks the digest, as older records do; when it cannot
-open or read the file as a waiver record; or when a finalize checkpoint saved
-before finalize kept a record has observations and no record. When the
-record's digest is null and the selected path holds no gate report, the two
-match: the shadow shows the recorded flags on that package run, which package
-refuses ("No gate report") when it reaches that check. The shadow matches
-only the waiver to the report: it reads the latest saved finalize observations,
-whichever gate report package selects. A release that package ships under the
+enforced. Both ESI entries are declared `waivable` in `us/gates.json`, and
+the release tool maps the flag to them: under it the gate battery records a
+red verdict its gate measured as `failed`, beside the flag, and the stage
+goes on, while a gate that could not run still stops it. Each stage process
+applies the flags it runs with, so a package run without the flag stops on
+the red verdicts finalize recorded, as its own check of the gate report does.
+A release that package ships under the
 waiver still fails the local-area release contract (`microcosm.data.contract`),
 which accepts only gates that passed. A Modal plan can set the waiver for the
 release tool (`allow_esi_premium_gaps`) but not for staging: the staging

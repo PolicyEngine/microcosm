@@ -1223,8 +1223,10 @@ def test_holdout_needs_the_state_cd_surface(tmp_path) -> None:
         soi_mode="state",
         cd_holdout_fraction=0.1,
     )
+    # The refusal comes before any gate, so the stage runs without the gate
+    # battery it arms for its gates.
     with pytest.raises(SystemExit, match="needs --soi-mode state_cd"):
-        module.do_materialize(args)
+        module.do_materialize.__wrapped__(args)
     assert module._cd_holdout_fraction(
         SimpleNamespace(soi_mode="state_cd", cd_holdout_fraction=None)
     ) == pytest.approx(0.1)
