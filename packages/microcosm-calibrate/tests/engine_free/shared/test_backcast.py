@@ -8291,3 +8291,291 @@ def test_every_reader_reads_each_column_type_exactly_or_refuses_it(kind):
         rows, codes = _cell_codes(table, ["x"], cells)
         assert codes == [0, 1]
         assert rows.tolist() == ([0, -1, 0] if holds == "missing" else [0, 1, 0])
+
+
+def _two_column_projection(cells_by_year) -> DemographicProjection:
+    """A projection whose cells are a uint64 ``code`` beside a float ``band``
+    (all zero), one count of 1 per cell, with ``cells_by_year`` giving each
+    year's codes."""
+    rows = [
+        {"year": year, "code": np.uint64(code), "band": 0.0, "count": 1.0}
+        for year, codes in cells_by_year.items()
+        for code in codes
+    ]
+    counts = pd.DataFrame(rows).astype({"code": np.uint64, "band": float})
+    return DemographicProjection(
+        counts=counts, cells=("code", "band"), source="synthetic"
+    )
+
+
+def test_every_year_of_a_projection_carries_the_same_cells():
+    """Round-22 ruling 1 (Sol r21's first P0). The projection's own check
+    compares the years' cells as NumPy converts a uint64 key beside a float
+    column, as floats, so 2**53 and 2**53 + 1 passed for one cell. Coverage
+    under the frame anchor reads the base year and static aging the first
+    year, so a person in a cell only the base year carries was covered and
+    fitted nowhere. Every reader now refuses a projection whose years do not
+    carry exactly the same cells, under either anchor; the same cells in
+    every year pass."""
+    from microcosm.calibrate.backcast import require_cell_coverage
+
+    big = 2**53
+    split = _two_column_projection(
+        {BASE - 1: [0, big], BASE: [0, big + 1], TARGET: [0, big + 1]}
+    )
+    assert split.years == (BASE - 1, BASE, TARGET)  # main accepts it
+    with pytest.raises(
+        BackcastInputError, match=r"different cells in 2023 than in 2022"
+    ):
+        _cell_inputs([0], [1], [1], demographics=split)
+    for anchor in ("frame", "projection"):
+        with pytest.raises(BackcastInputError, match="different cells"):
+            static_aging_method(
+                anchor=anchor,
+                demographics=split,
+                demographics_series=SYNTHETIC,
+                demographics_projected=False,
+            )
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(2, dtype="int64"),
+            "person_household_id": np.arange(2, dtype="int64"),
+            "code": np.array([0, big + 1], dtype=np.uint64),
+            "band": np.zeros(2),
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame({"household_id": np.arange(2, dtype="int64")}),
+        },
+        SCHEMA,
+        {"household": Weights(values=np.ones(2), kind=WeightKind.CALIBRATED)},
+    )
+    for anchor in ("frame", "projection"):
+        with pytest.raises(BackcastInputError, match="different cells"):
+            require_cell_coverage(frame, split, BASE, "static_aging", anchor=anchor)
+    # Just inside: the same cells in every year are read and covered.
+    same = _two_column_projection(
+        {BASE - 1: [0, big + 1], BASE: [0, big + 1], TARGET: [0, big + 1]}
+    )
+    inputs = _cell_inputs(
+        [0], [1], [1], demographics=same, population={BASE: 2.0, TARGET: 2.0}
+    )
+    assert inputs.demographics.years == (BASE - 1, BASE, TARGET)
+    for anchor in ("frame", "projection"):
+        require_cell_coverage(frame, same, BASE, "static_aging", anchor=anchor)
+
+
+def _totals_inputs(base: float, target: float) -> ProjectionInputs:
+    """Inputs with one cell of count 1 and column ``benefit`` mapped to the
+    total ``payments``, which grows from ``base`` to ``target``."""
+    return _cell_inputs(
+        [0],
+        [1],
+        [1],
+        series=SeriesProjection(totals={"payments": {BASE: base, TARGET: target}}),
+        column_series={"benefit": "payments"},
+        series_ids={"payments": SYNTHETIC},
+    )
+
+
+def test_static_aging_refuses_a_total_factor_computed_below_the_normal_range():
+    """Round-22 ruling 2 (Sol r21's second P0). Two households of weight 0.5
+    paid 2**-1074 each: static aging summed each weight times payment to 0
+    and returned a factor of 1 where the payments doubled. A product below
+    2**-1022 is now refused by name. Just inside, each payment is 2**-1021,
+    so each product is exactly 2**-1022, the least normal float, and the
+    factor is exact; just outside, each payment is the largest float below
+    2**-1021, so each product is 2**-1075 below 2**-1022."""
+    codes = np.array([0, 0], dtype=np.int64)
+    for value in (2.0**-1074, np.nextafter(2.0**-1021, 0)):
+        below = _cell_frame(codes, [0.5, 0.5], benefit=[value, value])
+        with pytest.raises(BackcastInputError, match="weight times a value"):
+            static_aging_method(epochs=5).project(
+                below, BASE, TARGET, _totals_inputs(1.0, 2.0)
+            )
+    least = 2.0**-1021  # times 0.5 is 2**-1022
+    inside = _cell_frame(codes, [0.5, 0.5], benefit=[least, least])
+    output = static_aging_method(epochs=5).project(
+        inside, BASE, TARGET, _totals_inputs(1.0, 2.0)
+    )
+    scaled = output.frame.person["benefit"].to_numpy()
+    assert np.allclose(scaled, 2 * least, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize(
+    ("place", "value", "base_weight", "aged_weight", "growth", "message"),
+    [
+        # Every product normal; the growth times the base total is not.
+        (
+            "growth_times_total",
+            1.37 * 2.0**-977,
+            2.0**-45,
+            2.0**-45,
+            1.1 * 2.0**-40,
+            "growth .* times the base total",
+        ),
+        # The base product normal; the aged-weight product is not.
+        (
+            "aged_product",
+            1.3 * 2.0**-1000,
+            1.0,
+            1.7 * 2.0**-60,
+            1.0,
+            "aged weight times a value",
+        ),
+        # Products and the growth times the total normal; the factor is not.
+        (
+            "factor",
+            1.3 * 2.0**500,
+            1.1 * 2.0**-600,
+            1.7 * 2.0**450,
+            1.1 * 2.0**-20,
+            "itself",
+        ),
+    ],
+)
+def test_each_place_static_aging_leaves_the_normal_range_is_refused(
+    place, value, base_weight, aged_weight, growth, message
+):
+    """Round-22 ruling 2: underflow enters static aging's factor at each
+    product (base and aged weights), at the growth times the base total and
+    at the factor itself. Main's own factor, computed here, is off by more
+    than a score can read at each, and each is refused by name."""
+    from microcosm.calibrate.backcast import _require_normal_factors
+    from microcosm.calibrate.static_aging import _component_factor
+
+    codes = np.array([0], dtype=np.int64)
+    base = _cell_frame(codes, [base_weight], benefit=[value])
+    aged = _cell_frame(codes, [aged_weight], benefit=[value])
+    inputs = _totals_inputs(1.0, growth)
+    with np.errstate(under="ignore"):
+        factor = _component_factor(
+            np.array([value]),
+            np.array([base_weight]),
+            np.array([aged_weight]),
+            growth,
+            "c",
+        )
+    exact = (
+        Fraction(growth)
+        * Fraction(base_weight)
+        * Fraction(value)
+        / (Fraction(aged_weight) * Fraction(value))
+    )
+    assert abs(Fraction(factor) - exact) > Fraction(SAME_SERIES_GROWTH_RTOL) * exact, (
+        place
+    )
+    with pytest.raises(BackcastInputError, match=message):
+        _require_normal_factors(
+            base, aged, {"benefit": factor}, inputs, BASE, TARGET, "m"
+        )
+
+
+def test_the_normal_range_bounds_hold_at_each_place_and_sign():
+    """The bounds of :func:`_require_normal_factors`, just inside and just
+    outside: the growth times the base total at exactly 2**-1022 passes and
+    just below it is refused; a factor just above 2**-1022 passes and one
+    at it is refused (as a growth factor is); each sign of a signed factor is
+    checked; a column of zeros is not read."""
+    from microcosm.calibrate.backcast import _require_normal_factors
+    from microcosm.frame import SignedScale
+
+    codes = np.array([0], dtype=np.int64)
+    base = _cell_frame(codes, [1.0], benefit=[2.0**-1021])
+    # Just inside: the growth times the base total is exactly 2**-1022.
+    _require_normal_factors(
+        base, base, {"benefit": 0.5}, _totals_inputs(1.0, 0.5), BASE, TARGET, "m"
+    )
+    below = float(np.nextafter(0.5, 0))
+    with pytest.raises(BackcastInputError, match="times the base total"):
+        _require_normal_factors(
+            base,
+            base,
+            {"benefit": below},
+            _totals_inputs(1.0, below),
+            BASE,
+            TARGET,
+            "m",
+        )
+    ones = _cell_frame(codes, [1.0], benefit=[1.0])
+    inputs = _totals_inputs(1.0, 1.0)
+    least = 2.0**-1022
+    _require_normal_factors(
+        ones, ones, {"benefit": np.nextafter(least, 1)}, inputs, BASE, TARGET, "m"
+    )
+    with pytest.raises(BackcastInputError, match="itself"):
+        _require_normal_factors(
+            ones, ones, {"benefit": least}, inputs, BASE, TARGET, "m"
+        )
+    pair = np.array([0, 0], dtype=np.int64)
+    signed = _cell_frame(pair, [1.0, 1.0], benefit=[-(2.0**-1021), 3.0])
+    _require_normal_factors(
+        signed,
+        signed,
+        {"benefit": SignedScale(positive=1.0, negative=1.0)},
+        inputs,
+        BASE,
+        TARGET,
+        "m",
+    )
+    tiny = _cell_frame(pair, [0.25, 1.0], benefit=[-(2.0**-1021), 3.0])
+    with pytest.raises(BackcastInputError, match=r"\(negative values\)"):
+        _require_normal_factors(
+            tiny,
+            tiny,
+            {"benefit": SignedScale(positive=1.0, negative=1.0)},
+            inputs,
+            BASE,
+            TARGET,
+            "m",
+        )
+    zeros = _cell_frame(codes, [1.0], benefit=[0.0])
+    _require_normal_factors(zeros, zeros, {"benefit": 1.0}, inputs, BASE, TARGET, "m")
+
+
+def test_array_subclasses_and_numpy_temporals_are_refused_by_name():
+    """Sol r21's P2s. A masked array passed the filter's missing-value check,
+    which read its data and not its mask; NumPy's array check took any
+    subclass. Filters and reports now read a NumPy array of that class
+    exactly and refuse a subclass by name. A NumPy duration is an integer to
+    isinstance, so a report wrote 1 ns as 1, and 1 s raised a raw error:
+    NumPy dates and durations, scalars and arrays, are refused by name."""
+    from microcosm.calibrate.backcast import _json_safe
+
+    masked = np.ma.array(np.array([1, 2**53 + 1], dtype=np.uint64), mask=[False, True])
+    with pytest.raises(BackcastInputError, match="MaskedArray"):
+        Filter("code", values=(1,)).mask(masked)
+    assert Filter("code", values=(1,)).mask(np.array([1, 2])).tolist() == [True, False]
+    with pytest.raises(BackcastInputError, match="MaskedArray"):
+        _json_safe({"x": masked})
+    for value in (
+        np.timedelta64(1, "ns"),
+        np.timedelta64(1, "s"),
+        np.datetime64("2024-01-01"),
+        np.array([1, 2], dtype="m8[ns]"),
+        [np.timedelta64(1, "ns")],
+    ):
+        with pytest.raises(BackcastInputError, match="date or duration"):
+            _json_safe({"x": value})
+    assert _json_safe({"x": np.array([1, 2])}) == {"x": [1, 2]}
+
+
+def test_a_series_mapping_onto_ids_or_memberships_is_refused():
+    """Sol r21's P2. Uniform growth scaled the household id and membership a
+    series mapping named, returning float ids the harness then refuses to
+    measure. Both methods now refuse a mapping onto an id or membership
+    column before scaling anything."""
+    frame = _cell_frame(np.array([0, 0], dtype=np.int64), [1, 1])
+    for column in ("household_id", "person_household_id", "person_id"):
+        inputs = _cell_inputs(
+            [0],
+            [2],
+            [2],
+            series=SeriesProjection(indices={"index": {BASE: 1.0, TARGET: 2.0}}),
+            column_series={column: "index"},
+        )
+        for method in (uniform_growth(), static_aging_method(epochs=5)):
+            with pytest.raises(BackcastInputError, match="ids or group memberships"):
+                method.project(frame, BASE, TARGET, inputs)

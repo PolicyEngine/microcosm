@@ -190,7 +190,8 @@ such as bounded raking or added margins, plug in the same way.
   to their groups, and counts as another row where a projected frame's rows
   are checked against the base frame's (a person id is read only there, so
   an amount whose fit only that check could show is held out).
-  microcosm-frame's unit builders assign int64 ids and refuse any other.
+  microcosm-frame's unit builders store int64 ids, accepting integer
+  inputs within int64's range.
   Ids are compared exactly, whatever their integer
   types or pandas column types (sparse, nullable, categorical, Arrow): as
   NumPy stores them when it does, otherwise value by value, each as a
@@ -342,8 +343,8 @@ such as bounded raking or added margins, plug in the same way.
   base year) score the method and the forecast together; every input is
   then a projection, and inputs that name some as projected and leave others
   out are refused, not relabelled. `mixed` inputs (outturns beside
-  projections made later) do neither cleanly; the engine's parameters are
-  mixed.
+  projections, or projections made after the base year, every input then
+  projected) do neither cleanly; the engine's parameters are mixed.
 
 The harness fails closed. It refuses a missing or non-positive actual, or
 one whose amount per count a float cannot hold at full precision, a base or

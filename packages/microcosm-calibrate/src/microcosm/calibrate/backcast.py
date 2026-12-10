@@ -89,8 +89,9 @@ Three rules shape the scorecard:
 The inputs carry a vintage. ``realized`` inputs (the target year's actual
 demographics and series) isolate the method. ``forecast`` inputs (as
 projected from the base year) score the method and the forecast together.
-``mixed`` inputs (outturns for some values, projections from a later vintage
-for others, as an engine's parameters hold them) do neither cleanly.
+``mixed`` inputs (outturns for some values and projections for others, as an
+engine's parameters hold them, or projections made after the base year,
+each of them projected) do neither cleanly.
 
 Everything here fails closed. It refuses a missing or non-positive actual,
 one whose amount per count a float cannot hold at full precision, a base
@@ -167,7 +168,9 @@ or that a float does not hold exactly, refuses a frame whose cell columns
 static aging would match to the cells other than exactly
 (:func:`_require_exact_cells`), and after the fit refuses a column whose
 factor would scale a value past a float's range or round one below its
-normal range (:func:`_scaling_loses`), as uniform growth does.
+normal range (:func:`_scaling_loses`), as uniform growth does, and a
+column whose factor for a total static aging computed below a float's
+normal range (:func:`_require_normal_factors`).
 The harness's own classes (:class:`Actual`,
 :class:`ActualSet`, :class:`Quantity`, :class:`Filter`, :class:`Source`,
 :class:`ProjectionInputs`, :class:`ProjectionMethod`,
@@ -603,12 +606,19 @@ class Filter:
 
 
 def _given_values(values: Any) -> np.ndarray:
-    """Values to filter, as given. An array is read as stored and a pandas
-    column by :func:`_column_values`; any other sequence becomes an object
-    array of its elements as given, since NumPy would convert a mixed
-    sequence to one type first (2**53 + 1 beside a float reads as 2**53)."""
-    if isinstance(values, np.ndarray):
+    """Values to filter, as given. A NumPy array, of that class exactly, is
+    read as stored and a pandas column by :func:`_column_values`; any other
+    sequence becomes an object array of its elements as given, since NumPy
+    would convert a mixed sequence to one type first (2**53 + 1 beside a
+    float reads as 2**53). A subclass of NumPy's array (a masked array, whose
+    mask the missing-value check would not read, a matrix) is refused."""
+    if type(values) is np.ndarray:
         return values
+    if isinstance(values, np.ndarray):
+        raise BackcastInputError(
+            f"A filter reads a NumPy array, a pandas column or a sequence, not "
+            f"a {type(values).__name__}."
+        )
     if isinstance(values, pd.Series):
         return _column_values(values)
     return _object_array(list(values))
@@ -1286,6 +1296,23 @@ def _require_exact_membership(frame: Frame) -> None:
             )
 
 
+def _require_unscaled_keys(frame: Frame, columns: Iterable[str], method: str) -> None:
+    """Refuse a series mapping that names an id or membership column of the
+    frame's schema: a method scaling it would turn ids into floats (2 times
+    each), and the harness refuses to measure a frame whose ids are not
+    integers."""
+    schema = frame.schema
+    keys = {schema.entity_id_column(entity) for entity in schema.entities}
+    keys |= {schema.membership_column(group) for group in schema.group_entities}
+    named = sorted(set(columns) & keys)
+    if named:
+        raise BackcastInputError(
+            f"Method {method!r} would scale {named}, the frame's ids or group "
+            "memberships, which the inputs map to a series; ids are not "
+            "amounts, and a scaled id would no longer join its rows."
+        )
+
+
 def _frame_weights(frame: Frame, entity: str) -> np.ndarray:
     """``frame``'s weights for ``entity``, once its join of persons to every
     group is checked (:func:`_require_exact_membership`): a frame whose join
@@ -1625,7 +1652,9 @@ def _read_projection(projection: Any, what: str) -> DemographicProjection:
     """A demographic projection as the harness reads one: of its class
     exactly, its cell columns plain strings (the projection rebuilt with
     them, when any was given as a subclass), and no nonzero cell count below
-    a float's normal range (:func:`_check_demographic_counts`)."""
+    a float's normal range (:func:`_check_demographic_counts`), and every
+    year carrying exactly the same cells in the same order
+    (:func:`_check_same_cells`)."""
     if type(projection) is not DemographicProjection:
         raise BackcastInputError(
             f"{what} must be a DemographicProjection, not a {type(projection).__name__}."
@@ -1645,7 +1674,69 @@ def _read_projection(projection: Any, what: str) -> DemographicProjection:
     if any(type(cell) is not str for cell in given):
         projection = replace(projection, cells=cells)
     _check_demographic_counts(projection, what)
+    _check_same_cells(projection, what)
     return projection
+
+
+def _check_same_cells(projection: DemographicProjection, what: str) -> None:
+    """Refuse a projection whose years do not carry exactly the same cells
+    in the same order.
+
+    The projection's own constructor compares each year's set of cells as
+    NumPy converts the cell columns together: a uint64 key beside a float
+    column becomes a float, so the keys 2**53 and 2**53 + 1 pass for one
+    cell. Readers then read different years: coverage under the frame
+    anchor reads the base year's cells, while static aging and
+    :func:`_require_exact_cells` read the first year's, and static aging
+    reads the base year's counts by position. A cell the base year carries
+    and the first year does not would be covered and fitted nowhere. Each
+    year's cells are read in ``for_year``'s order (sorted by the cell
+    columns), each value as :func:`_member_key` reads it, and compared with
+    the first year's; the first difference is named."""
+    cells = list(projection.cells)
+    first_year: int | None = None
+    first: list[tuple[Any, ...]] = []
+    first_keys: list[tuple[Any, ...]] = []
+    for year in projection.years:
+        try:
+            rows = [
+                tuple(row)
+                for row in projection.for_year(year)[cells].itertuples(index=False)
+            ]
+            keys = [tuple(_member_key(value) for value in row) for row in rows]
+        except TypeError as error:
+            raise BackcastInputError(
+                f"{what}: a cell of {cells} in {year} cannot be compared: {error}"
+            ) from error
+        if first_year is None:
+            first_year, first, first_keys = year, rows, keys
+            continue
+        if keys == first_keys:
+            continue
+        for index in range(max(len(keys), len(first_keys))):
+            theirs = rows[index] if index < len(rows) else None
+            ours = first[index] if index < len(first) else None
+            if (keys[index] if index < len(keys) else None) != (
+                first_keys[index] if index < len(first_keys) else None
+            ):
+                break
+        raise BackcastInputError(
+            f"{what} carries different cells in {year} than in {first_year}: "
+            f"in cell order, {year} has {_cell_text(cells, theirs)} where "
+            f"{first_year} has {_cell_text(cells, ours)}. Every year must carry "
+            "exactly the same cells: the harness and static aging read "
+            "different years."
+        )
+
+
+def _cell_text(cells: list[str], row: tuple[Any, ...] | None) -> str:
+    """One cell's values named by their columns, or "no cell"."""
+    if row is None:
+        return "no cell"
+    named = ", ".join(
+        f"{column!r}: {_shown(value)}" for column, value in zip(cells, row, strict=True)
+    )
+    return "{" + named + "}"
 
 
 def _identifier(value: Any) -> str | None:
@@ -2041,9 +2132,10 @@ class ProjectionInputs:
             they are the same series.
         vintage: ``"realized"`` when the target year's inputs are outturns,
             ``"forecast"`` when they are projections made from the base year,
-            ``"mixed"`` when they mix outturns with projections made later
-            than the base year. It labels the run; ``projected_inputs`` says
-            which input is which.
+            ``"mixed"`` when they mix outturns with projections, or are
+            projections made later than the base year (each input then
+            projected). It labels the run; ``projected_inputs`` says which
+            input is which.
         series: National totals and indices by year.
         column_series: ``column -> series`` for the columns that follow one.
         source: Free-text provenance of the inputs.
@@ -2826,6 +2918,7 @@ def uniform_growth(
         # The frame's weights are read only once its join of persons to
         # every group is exact (:func:`_require_exact_membership`).
         _require_exact_membership(frame)
+        _require_unscaled_keys(frame, inputs.column_series, label)
         growth = inputs.population_growth(base_year, target_year)
         if not _full_factor(growth):
             raise BackcastInputError(
@@ -3157,6 +3250,92 @@ def _scaling_loses(given: np.ndarray, factor: Any) -> bool:
     return False
 
 
+def _require_normal_factors(
+    frame: Frame,
+    aged: Frame,
+    factors: Mapping[str, Any],
+    inputs: ProjectionInputs,
+    base_year: int,
+    target_year: int,
+    method: str,
+) -> None:
+    """Refuse a static-aging factor for a total whose arithmetic left a
+    float's normal range.
+
+    For a column mapped to a total, static aging computes each sign's factor
+    in floats as ``growth * base_total / aged_total``, each total a sum of
+    weights times values. A sign's values share a sign, so its sums do not
+    cancel, and in a float's normal range every step rounds relatively, by
+    at most a few parts in 2**53 per step (a same-sign sum of n terms by at
+    most n of them). Below that range a float rounds by an absolute amount:
+    two payments of 2**-1074 on weights of 0.5 summed to 0 and gave a factor
+    of 1 where the total doubled. Underflow enters at four places, each
+    refused by name: a weight (base or aged) times a value whose exact
+    product is below 2**-1022, the growth times the base total below it,
+    or a factor not above it (as :func:`_full_factor` reads a factor). The
+    totals need no check of their own: a same-sign sum of products in the
+    normal range is at least its largest term."""
+    for column, factor in factors.items():
+        name = inputs.column_series.get(column)
+        if name is None or name not in inputs.series.totals:
+            continue
+        entity = frame.column_entity(column)
+        values = frame.table(entity)[column].to_numpy(dtype=float)
+        base_weights = frame.resolve_weights(entity).values
+        aged_weights = aged.resolve_weights(entity).values
+        growth = inputs.series.value(name, target_year) / inputs.series.value(
+            name, base_year
+        )
+        if isinstance(factor, SignedScale):
+            sides = (
+                ("positive", values > 0, factor.positive),
+                ("negative", values < 0, factor.negative),
+            )
+        else:
+            # One sign: static aging sums every row, zeros included.
+            sides = (("", np.ones(len(values), dtype=bool), factor),)
+        for sign, chosen, given in sides:
+            if not chosen.any():
+                continue
+            label = f" ({sign} values)" if sign else ""
+            place = None
+            for weights, which in ((base_weights, "a base"), (aged_weights, "an aged")):
+                if _product_below_normal(weights[chosen], values[chosen]):
+                    place = f"{which} weight times a value"
+                    break
+            if place is None:
+                # The base total as static aging sums it, in its order.
+                base_total = float((base_weights[chosen] * values[chosen]).sum())
+                if (
+                    base_total != 0
+                    and abs(Fraction(growth) * Fraction(base_total)) < _MIN_NORMAL
+                ):
+                    place = f"the growth {growth!r} times the base total {base_total!r}"
+                elif not _full_factor(abs(float(given))):
+                    place = f"the factor {float(given)!r} itself"
+            if place is not None:
+                raise BackcastInputError(
+                    f"Method {method!r}: static aging's factor for column "
+                    f"{column!r}{label} passes through {place}, below a float's "
+                    "normal range (2**-1022), where a float rounds by an absolute "
+                    "amount, not a relative one: the factor may be off by more "
+                    "than a score can read."
+                )
+
+
+def _product_below_normal(weights: np.ndarray, values: np.ndarray) -> bool:
+    """Whether a nonzero weight times a nonzero value has an exact product
+    below the least normal float, 2**-1022."""
+    used = (weights != 0) & (values != 0)
+    weights, values = weights[used], values[used]
+    with np.errstate(under="ignore", over="ignore"):
+        products = np.abs(weights * values)
+    for i in np.flatnonzero(products <= sys.float_info.min):
+        if abs(Fraction(float(weights[i])) * Fraction(float(values[i]))) < _MIN_NORMAL:
+            return True
+    return False
+
+
 #: Marks static_aging_method's name as not given positionally.
 _NO_NAME = object()
 
@@ -3272,7 +3451,11 @@ def static_aging_method(name: Any = _NO_NAME, /, **options: Any) -> ProjectionMe
     fitting, a column whose factor would take a value past a float's range,
     or round a nonzero one below its normal range, is refused, each sign of
     a signed factor checked, as uniform growth refuses one
-    (:func:`_scaling_loses`).
+    (:func:`_scaling_loses`). A factor for a column mapped to a total is
+    refused when static aging's arithmetic computing it left a float's
+    normal range, where a float rounds by an absolute amount: a weight (base
+    or aged) times a value, the growth times the base total, or the factor
+    itself, below 2**-1022 (:func:`_require_normal_factors`).
     """
     # Every keyword collected first, each name read as its characters.
     given: dict[str, Any] = {}
@@ -3344,6 +3527,7 @@ def static_aging_method(name: Any = _NO_NAME, /, **options: Any) -> ProjectionMe
                 raise BackcastInputError(
                     f"Method {name!r} demographics have no year {year}."
                 )
+        _require_unscaled_keys(frame, inputs.column_series, name)
         # The mapped columns read as floats first, and these floats are what
         # static aging scales (:func:`_with_checked_columns`).
         frame = _with_checked_columns(
@@ -3384,6 +3568,10 @@ def static_aging_method(name: Any = _NO_NAME, /, **options: Any) -> ProjectionMe
                     "taking a value past a float's range or rounding one below "
                     "its normal range."
                 )
+        aged = result.frame_for(frame, target_year)
+        _require_normal_factors(
+            frame, aged, year.factors, inputs, base_year, target_year, name
+        )
         weight_entity = result.weight_entity
         base_weights = frame.weights_for(weight_entity).values
         ratio = np.divide(
@@ -3405,9 +3593,7 @@ def static_aging_method(name: Any = _NO_NAME, /, **options: Any) -> ProjectionMe
                 f"p{q:g}": float(np.nanpercentile(ratio, q)) for q in (1, 5, 50, 95, 99)
             },
         }
-        return MethodOutput(
-            frame=result.frame_for(frame, target_year), diagnostics=diagnostics
-        )
+        return MethodOutput(frame=aged, diagnostics=diagnostics)
 
     return ProjectionMethod(
         name=name,
@@ -4791,8 +4977,24 @@ def _json_safe(value: Any) -> Any:
                 )
             result[text] = _json_safe(item)
         return result
-    if isinstance(value, np.ndarray):
+    if isinstance(value, (np.datetime64, np.timedelta64)) or (
+        type(value) is np.ndarray and value.dtype.kind in "mM"
+    ):
+        # NumPy's durations are integers to isinstance, and would be written
+        # as their bare tick counts.
+        raise BackcastInputError(
+            f"A report value is a NumPy date or duration ({_shown(value)}), "
+            "which JSON holds only as a number without its unit; methods "
+            "report numbers, text, lists, arrays and mappings of them."
+        )
+    if type(value) is np.ndarray:
         return _json_safe(value.tolist())
+    if isinstance(value, np.ndarray):
+        raise BackcastInputError(
+            f"A report value is a {type(value).__name__}, a subclass of NumPy's "
+            "array (a masked array's masked values would be written as null); "
+            "methods report plain arrays."
+        )
     if isinstance(value, (list, tuple)):
         return [_json_safe(item) for item in value]
     if isinstance(value, (bool, np.bool_)):
@@ -4884,8 +5086,8 @@ _VINTAGE_NOTES = {
     REALIZED: " (target-year outturns: scores the method alone).",
     FORECAST: " (projected from the base year: scores method and forecast together).",
     MIXED: (
-        " (outturns mixed with projections made after the base year: neither "
-        "the method alone nor a real-time forecast)."
+        " (outturns mixed with projections, or projections made after the base "
+        "year: neither the method alone nor a real-time forecast)."
     ),
 }
 
@@ -4982,7 +5184,7 @@ def backcast_markdown(result: BackcastResult) -> str:
             "## Comparisons with projections",
             "",
             "These rows score a method against another projection of the year "
-            "(a CBO baseline), not against what happened. Agreement is not "
+            "(a CBO baseline, say), not against what happened. Agreement is not "
             "accuracy, so they stay out of the summaries above.",
             "",
             *_summary_lines(result.projection_summary()),
