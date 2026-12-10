@@ -201,6 +201,10 @@ from microcosm.build.us_runtime.acs_local_aca_take_up import (
     with_acs_local_aca_take_up,
     with_recorded_acs_local_aca_take_up,
 )
+from microcosm.build.us_runtime.acs_local_auto_loans import (
+    ACS_LOCAL_AUTO_LOANS_COLUMNS,
+    ACS_LOCAL_AUTO_LOANS_ISSUE,
+)
 from microcosm.build.us_runtime.acs_local_coverage_anchors import (
     ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS,
 )
@@ -227,6 +231,10 @@ from microcosm.build.us_runtime.acs_local_income import (
     ACS_LOCAL_INCOME_TRANSFER_ISSUE,
     ACS_LOCAL_INCOME_TRANSFER_METHOD,
     acs_local_income_transfer_signal_gate,
+)
+from microcosm.build.us_runtime.acs_local_overtime import (
+    ACS_LOCAL_OVERTIME_COLUMNS,
+    ACS_LOCAL_OVERTIME_ISSUE,
 )
 from microcosm.build.us_runtime.acs_local_receipt_anchors import (
     ACS_LOCAL_RECEIPT_ANCHOR_GATE_NAME,
@@ -276,6 +284,10 @@ from microcosm.build.us_runtime.acs_local_take_up import (
     US_EITC_TAKE_UP_OUTPUT_COLUMN,
     acs_local_take_up_signal_gate,
     with_acs_local_take_up_inputs,
+)
+from microcosm.build.us_runtime.acs_local_tips import (
+    ACS_LOCAL_TIPS_COLUMNS,
+    ACS_LOCAL_TIPS_ISSUE,
 )
 from microcosm.build.us_runtime.acs_local_vehicles_head_start import (
     US_HEAD_START_TAKE_UP_COLUMN,
@@ -1478,6 +1490,60 @@ _NEVER_DEFAULT_FILLED_REASONS: dict[tuple[str, str], str] = {
         f"({ACS_LOCAL_VOLUNTARY_FILING_ISSUE}); re-run staging with the current "
         "builder"
     ),
+    # microcosm#1720: staging runs the donor release's own SIPP tip, CPS ORG
+    # wage and SCF car-loan functions on the ACS rows; the defaults deny
+    # every ACS worker and household the tip, overtime and car-loan interest
+    # deductions (tax years 2025 to 2028) and drop the models' other outputs.
+    **{
+        ("person", column): (
+            f"the engine default {reason} ({ACS_LOCAL_TIPS_ISSUE}); re-run "
+            "staging with the current builder"
+        )
+        for column, reason in zip(
+            ACS_LOCAL_TIPS_COLUMNS,
+            (
+                "0 denies every ACS worker the tip deduction from tax year 2025",
+                "0 puts no ACS worker in a Treasury-listed tipped occupation, so "
+                "no tips qualify for the deduction",
+            ),
+            strict=True,
+        )
+    },
+    **{
+        ("person", column): (
+            f"the engine default {reason} ({ACS_LOCAL_OVERTIME_ISSUE}); re-run "
+            "staging with the current builder"
+        )
+        for column, reason in zip(
+            ACS_LOCAL_OVERTIME_COLUMNS,
+            (
+                "0 ignores the ACS rows' measured race (RAC1P)",
+                "False ignores the ACS rows' measured Hispanic origin (HISP)",
+                "0 drops the ORG model's hourly wage on every ACS worker",
+                "False makes every ACS worker salaried for the overtime "
+                "exemption tests",
+                "False drops the ORG model's union coverage on every ACS worker",
+                "0 denies every ACS worker the overtime deduction from tax year 2025",
+            ),
+            strict=True,
+        )
+    },
+    **{
+        ("household", column): (
+            f"the engine default {reason} ({ACS_LOCAL_AUTO_LOANS_ISSUE}); re-run "
+            "staging with the current builder"
+        )
+        for column, reason in zip(
+            ACS_LOCAL_AUTO_LOANS_COLUMNS,
+            (
+                "0 drops the SCF model's car-loan balance on every ACS household",
+                "0 drops the SCF model's car-loan interest on every ACS household",
+                "0 denies every ACS household the car-loan interest deduction "
+                "from tax year 2025",
+            ),
+            strict=True,
+        )
+    },
 }
 NEVER_DEFAULT_FILLED = frozenset(_NEVER_DEFAULT_FILLED_REASONS)
 
@@ -8200,6 +8266,9 @@ def finalize_reviewed_limitations(
                 ACS_LOCAL_VOLUNTARY_FILING_COLUMN,
                 "takes_up_housing_assistance_if_eligible",
                 *ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS,
+                *ACS_LOCAL_TIPS_COLUMNS,
+                *ACS_LOCAL_OVERTIME_COLUMNS,
+                *ACS_LOCAL_AUTO_LOANS_COLUMNS,
             ],
             "reason": (
                 "Staging writes these inputs on ACS rows from ACS items or the "
@@ -8272,7 +8341,54 @@ def finalize_reviewed_limitations(
                 "interview, on ACS rows: True where HINS2 is 1 and HIMRKS is 1 "
                 "(ruled 25 Nov 2026), Census-allocated values included. The "
                 "donor reads no such item, so donor rows carry the column "
-                "missing; the ACA stage reads it on ACS rows only."
+                "missing; the ACA stage reads it on ACS rows only. "
+                "The inputs of the tip, overtime and car-loan interest "
+                f"deductions (tax years 2025 to 2028; {ACS_LOCAL_TIPS_ISSUE}) "
+                "come from the donor release's own functions, run unchanged "
+                "on the ACS-only frame after every other staging step and "
+                "before pooling, on their pinned donor files: tip_income and "
+                "treasury_tipped_occupation_code from impute_us_sipp_tips "
+                "(SIPP 2023 tip extract); hourly_wage, is_paid_hourly, "
+                "is_union_member_or_covered, cps_race and is_hispanic from "
+                "impute_us_org_wages (2024 CPS ORG), and fsla_overtime_premium "
+                "from derive_flsa_overtime_premium; auto_loan_balance and "
+                "auto_loan_interest (household) from impute_us_scf_auto_loans "
+                "(SCF 2022), and qualified_passenger_vehicle_loan_interest "
+                "from qualified_auto_loan_interest_proxy. The models' "
+                "CPS-named predictors come from the ACS rows' own items "
+                "through the release predictor crosswalk, for the model call "
+                "only: PEIOOCC, POCCU2, WEIND, WEMIND and WKSWORK from OCCP, "
+                "INDP and WKWN, and PRDTRACE and PRDTHSP from RAC1P and HISP. "
+                "impute_us_org_wages carries those two into cps_race and "
+                "is_hispanic, so policyengine-us's race splits ACS people into "
+                "White, Black, Hispanic and Other. policyengine-us reads "
+                "cps_race and is_hispanic only in race, and no tax or benefit "
+                "formula reads race. cps_race holds the crosswalk's bins on ACS "
+                "rows (1 White, 2 Black, 4 Asian, 3 every other race, two or "
+                "more races included) and CPS PRDTRACE's detailed codes on "
+                "donor rows, where 3 is American Indian or Alaska Native alone; "
+                "race reads only codes 1 and 2, so it means the same on both "
+                "spines. "
+                "The overtime premium reads WAGP, WKHP, WKWN, the shared "
+                "transfer's reference-week hours, the drawn is_paid_hourly and "
+                "the exemption flags above, so is_military is ACS MIL == 1 "
+                "there, where the donor reads POCCU2 52. tip_income is the "
+                "tipped part of wages, which ACS WAGP already includes. "
+                "policyengine-us's Florida School Readiness income counts "
+                "employment_income and tip_income from October 2025, so it "
+                "counts tips twice on ACS rows, as it does on donor rows (ASEC "
+                "wages include tips too): School Readiness eligibility and "
+                "benefits are understated for Florida families with tips from "
+                "October 2025 (known bias, understates; the reviewed default 0 "
+                "avoided it on ACS rows only). The qualified car-loan interest "
+                "is the drawn interest times one share, 6 million qualifying "
+                "loans a year over the weighted households with positive "
+                "interest (capped at 1), computed on the ACS rows' own design "
+                "weights before pooling, while donor rows keep the donor "
+                "release's own share; the receipt records both. "
+                "Group-quarters households draw car loans as any other "
+                "household does. The three federal deductions start in tax "
+                "year 2025."
             ),
             "treatment": (
                 "Written at staging only in missing ACS cells, except the "
@@ -8291,7 +8407,14 @@ def finalize_reviewed_limitations(
                 "acs_local_group_quarters_housing: the units turned False by "
                 "TYPEHUGQ; acs_local_coverage_anchors: the agreement of each "
                 "native value with the draw it replaces and the donor's type "
-                "shares). Recorded, not graded. A null in any column that "
+                "shares; acs_local_tips, acs_local_overtime and "
+                "acs_local_auto_loans: the donor files' identities, the blanks "
+                "read as 0, the weighted incidences and totals and the "
+                "donor's own summary, with the staged exemption flags' "
+                "agreement with the donor's occupation rule and the "
+                "thresholds for overtime, and the share's basis and the donor "
+                "release's share for car loans). Recorded, not graded. A null "
+                "in any column that "
                 "replaced an engine default stops materialize "
                 "(NEVER_DEFAULT_FILLED), so a staging run from before them is "
                 "refused there."
