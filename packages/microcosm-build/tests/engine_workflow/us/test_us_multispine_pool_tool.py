@@ -391,7 +391,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again
             # through the seed protocol: each QRF seed site's rng_version names
             # the installed scikit-learn.
-            "spec_sha256": '0b13b1c6d4d074c85c708e5b86eb5fcaf55feb1550e94de59b95757328d8a5c6',
+            "spec_sha256": '15f8022c1511091b7191bb61de3d6c2587ccba7bdb861c6b27378e87d52e795a',
         },
     }
 
