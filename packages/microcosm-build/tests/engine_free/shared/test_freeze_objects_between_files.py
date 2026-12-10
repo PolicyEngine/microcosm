@@ -98,6 +98,26 @@ def test_listings_include_objects_frozen_before_the_file(pytester, run_session) 
     run_session().assert_outcomes(passed=1)
 
 
+def test_a_hypothesis_test_runs_with_the_objects_frozen(pytester, run_session) -> None:
+    # A derandomized test is the first Hypothesis test of the process, so
+    # Hypothesis creates its generator here and lists the generator's
+    # referrers; done inside the file, that would unfreeze every object.
+    pytester.makepyfile(
+        test_hypothesis_examples="""
+        import gc
+
+        from hypothesis import given, settings, strategies
+
+        @settings(derandomize=True)
+        @given(strategies.integers())
+        def test_examples_run_with_the_objects_frozen(value):
+            assert gc.get_freeze_count() > 0
+        """
+    )
+
+    run_session().assert_outcomes(passed=1)
+
+
 def test_the_next_file_freezes_again_after_a_listing(pytester, run_session) -> None:
     pytester.makepyfile(
         test_a_lists="""

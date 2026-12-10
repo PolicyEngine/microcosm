@@ -20,6 +20,11 @@ while the option is on both first return every frozen object to the collector
 (``gc.unfreeze()``), and the next test file freezes them again. A test that
 asks what refers to an object therefore still finds a module-level cache that
 existed before its file started.
+
+Hypothesis creates its own random generator in the first Hypothesis test of a
+process and lists that generator's referrers once, which would unfreeze every
+object for the rest of that file. The option has Hypothesis do that before the
+first freeze instead.
 """
 
 from __future__ import annotations
@@ -92,9 +97,26 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
+def _register_hypothesis_generator() -> None:
+    """Have Hypothesis create and register its random generator now.
+
+    Registering lists the generator's referrers (``gc.get_referrers()``) the
+    first time only; done after a freeze, that listing would unfreeze every
+    object until the next file.
+    """
+
+    try:
+        from hypothesis.internal.entropy import deterministic_PRNG
+    except ImportError:
+        return
+    with deterministic_PRNG():
+        pass
+
+
 def pytest_configure(config: pytest.Config) -> None:
     if not config.getoption(OPTION):
         return
+    _register_hypothesis_generator()
     plugin = FreezeObjectsBetweenFiles()
     plugin.install()
     config.pluginmanager.register(plugin, _PLUGIN_NAME)
