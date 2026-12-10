@@ -344,17 +344,23 @@ def _is_code(value: object, allowed: set[int]) -> bool:
 #: The raw columns unit construction and the carried inputs coerce or fill,
 #: as (table, column, what each value must be, whole, least value), beside
 #: ``A_AGE`` and ``A_SEX`` (:data:`_RAW_CODES`). Unit construction reads the
-#: household weight as ``pd.to_numeric(errors="coerce")`` filled with 0, the
-#: state code as int64 and, when the file has no ``A_EXPRRP``, the line,
-#: spouse and parent codes the same way, filled with 0; the carried inputs
-#: read ``SS_VAL``, ``RESNSS1`` and ``RESNSS2`` filled with 0, and an absent
-#: column as all zeros. The Census API codebooks for survey years 2023, 2024
-#: and 2026 (``api.census.gov/data/<year>/cps/asec/mar/variables/<NAME>.json``)
+#: household weight as ``pd.to_numeric(errors="coerce")`` filled with 0 and
+#: the state code as int64; in every file its marital units read the line
+#: and spouse codes through float64, a missing or negative one as 0, and its
+#: tax units read the parent codes; when the file has no ``A_EXPRRP``, its
+#: relationship recode reads all four, filled with 0. The carried inputs
+#: read ``SS_VAL``, ``RESNSS1`` and ``RESNSS2`` filled with 0 (the codes
+#: through float64), and an absent column as all zeros. The Census API
+#: codebooks for survey years 2023, 2024 and 2026
+#: (``api.census.gov/data/<year>/cps/asec/mar/variables/<NAME>.json``; the
+#: 2026 one has no ``GESTFIPS`` entry, and 2023 and 2024 code it 1 to 56)
 #: give none of these columns a negative value except the parent codes,
 #: whose -1 is "No Parent 1 present" (``PEPAR1``) and "No Parent 2 present"
 #: (``PEPAR2``), beside line numbers 1 to 16; unit construction reads a
 #: parent only from a code above 0, so -1 reads as no parent. No column here
-#: is an income that can be a loss: ``SS_VAL`` runs from 0 to 99999.
+#: is an income that can be a loss: ``SS_VAL`` runs from 0 to 99999. Codes
+#: are bounded by 2**53, which every code reader's float64 holds exactly;
+#: the codebooks' largest code is 56.
 _RAW_NUMBERS = (
     ("household", "HSUP_WGT", "a finite, nonnegative number", False, 0),
     ("household", "GESTFIPS", "a whole, nonnegative code", True, 0),
@@ -368,28 +374,45 @@ _RAW_RELATIONSHIP_NUMBERS = (
     ("person", "PEPAR1", "a whole line number, or -1 for none", True, -1),
     ("person", "PEPAR2", "a whole line number, or -1 for none", True, -1),
 )
-_INT64 = np.iinfo(np.int64)
+#: The largest whole code a float64 holds with every smaller one.
+_LARGEST_CODE = 2**53
 
 
 def _require_raw_columns(tables: Mapping[str, pd.DataFrame]) -> None:
     """Refuse a survey file whose raw columns unit construction or the
     carried inputs would coerce or fill.
 
-    Each column :data:`_RAW_NUMBERS` names (and, when the file has no
-    ``A_EXPRRP``, each :data:`_RAW_RELATIONSHIP_NUMBERS` names) must be
-    present, and each value a Python or NumPy integer or float (not a
-    boolean, string, decimal or duration), finite, at least its least value,
-    whole where the column holds codes, and held exactly by the type the
-    reader converts it to: a float for an amount or weight, an int64 for a
-    code. A missing, non-numeric, nonfinite, negative or lossy value would
-    otherwise be read as 0 or rounded, silently. ``PERIDNUM``, which unit
-    construction reads as text, must be a string or an integer in every row:
-    a missing value would read as ``"nan"`` and a float as its rounded
-    digits. Each column is refused on its own, naming examples."""
+    Each column :data:`_RAW_NUMBERS` and :data:`_RAW_RELATIONSHIP_NUMBERS`
+    name must be present (``GESTFIPS`` only where present: unit construction
+    reads it only then), and each value a Python or NumPy integer or float
+    (not a boolean, string, decimal or duration), finite, at least its least
+    value, and held exactly by the reader: a float for an amount or weight,
+    a whole number of at most 2**53 for a code, which its readers take
+    through float64. A missing, non-numeric, nonfinite, negative or lossy
+    value would otherwise be read as 0 or rounded, silently. ``PERIDNUM``,
+    which unit construction reads as text, must be a string or an integer
+    in every row: a missing value would read as ``"nan"`` and a float as its
+    rounded digits. The household ``H_SEQ`` must hold no missing or repeated
+    value: unit construction keeps the first household row of a repeated id
+    (its weight and state) and gives every person of both households that
+    weight, and matches a missing id to a missing one. Each column is
+    refused on its own, naming examples."""
     person = tables["person"]
-    checks = list(_RAW_NUMBERS)
-    if "A_EXPRRP" not in person.columns:
-        checks += _RAW_RELATIONSHIP_NUMBERS
+    household = tables["household"]
+    if "H_SEQ" in household.columns:
+        ids = household["H_SEQ"]
+        missing = np.flatnonzero(np.asarray(ids.isna(), dtype=bool))
+        repeated = ids[ids.duplicated(keep=False) & ~ids.isna()]
+        if len(missing) or len(repeated):
+            shown = [_shown(value) for value in repeated.head(3)]
+            raise BackcastInputError(
+                f"The survey file's household H_SEQ has {len(missing)} missing "
+                f"and {len(repeated)} repeated values"
+                + (f" (repeated: {', '.join(shown)})" if shown else "")
+                + "; unit construction would merge those households under "
+                "the first row's weight."
+            )
+    checks = [*_RAW_NUMBERS, *_RAW_RELATIONSHIP_NUMBERS]
     for table, column, meaning, whole, least in checks:
         frame = tables[table]
         if column not in frame.columns:
@@ -437,14 +460,17 @@ def _require_raw_columns(tables: Mapping[str, pd.DataFrame]) -> None:
 
 def _raw_numbers_ok(values: np.ndarray, *, whole: bool, least: int) -> np.ndarray:
     """Whether each raw value is a number the reader converts exactly: a
-    float (``whole`` false) or an int64 (``whole`` true), finite and at least
-    ``least``."""
+    float (``whole`` false) or a whole number of at most 2**53 (``whole``
+    true), finite and at least ``least``. A float wider than float64 (a long
+    double on Linux) is read value by value, as the readers round it."""
     kind = values.dtype.kind
+    if kind == "f" and values.dtype.itemsize > 8:
+        values = np.array(list(values), dtype=object)
+        kind = "O"
     if kind in "iu":
         ok = values >= least
         if whole:
-            if kind == "u":
-                ok &= values <= _INT64.max
+            ok &= values <= _LARGEST_CODE
             return ok
         # An integer past 2**53 may not be a float exactly.
         large = np.flatnonzero(ok & ((values > 2**53) | (values < -(2**53))))
@@ -455,7 +481,7 @@ def _raw_numbers_ok(values: np.ndarray, *, whole: bool, least: int) -> np.ndarra
         with np.errstate(invalid="ignore"):
             ok = np.isfinite(values) & (values >= least)
             if whole:
-                ok &= (np.floor(values) == values) & (np.abs(values) < 2.0**63)
+                ok &= (np.floor(values) == values) & (np.abs(values) <= _LARGEST_CODE)
         return ok
     if kind == "O":
         return np.array(
@@ -479,7 +505,7 @@ def _raw_number_ok(value: object, *, whole: bool, least: int) -> bool:
     if exact is None or exact < least:
         return False
     if whole:
-        return exact.denominator == 1 and _INT64.min <= exact.numerator <= _INT64.max
+        return exact.denominator == 1 and abs(exact.numerator) <= _LARGEST_CODE
     try:
         return Fraction(float(exact)) == exact
     except OverflowError:

@@ -564,8 +564,8 @@ def test_the_reader_refuses_a_missing_household_weight(tmp_path):
 
 def _raw_tables(*, relationship: bool = False) -> dict[str, pd.DataFrame]:
     """Two persons in two households, every raw column valid. With
-    ``relationship``, the file has no A_EXPRRP, so unit construction reads
-    the line, spouse and parent codes."""
+    ``relationship``, the file has no A_EXPRRP, so unit construction's
+    relationship recode reads the line, spouse and parent codes too."""
     person = pd.DataFrame(
         {
             "PERIDNUM": ["1-1", "2-1"],
@@ -612,12 +612,18 @@ def _raw_tables(*, relationship: bool = False) -> dict[str, pd.DataFrame]:
         ("person", "RESNSS1", np.nan),
         ("person", "RESNSS2", -1),
         ("person", "RESNSS2", 2**63),
+        ("person", "RESNSS1", 2**53 + 1),
+        ("household", "GESTFIPS", 2.0**54),
+        ("person", "A_SPOUSE", -1),
+        ("person", "PEPAR1", -2),
+        ("person", "A_LINENO", 2**53 + 1),
     ],
 )
 def test_raw_columns_are_refused_where_they_would_be_coerced(table, column, value):
     """Round-22 ruling 3: a missing, nonfinite, negative, non-numeric or
     lossy value in a raw column unit construction or the carried inputs
-    coerce or fill is refused by column, never read as 0 or rounded."""
+    coerce or fill is refused by column, never read as 0 or rounded: a code
+    above 2**53 too, since its readers take it through float64."""
     tables = _raw_tables()
     frame = tables[table]
     frame[column] = frame[column].astype(object)
@@ -630,10 +636,13 @@ def test_raw_columns_are_refused_where_they_would_be_coerced(table, column, valu
 
 def test_raw_columns_accept_values_just_inside_their_bounds():
     """Just inside each bound: a weight of 0 and of 2**53, a whole float
-    code, a parent code of -1 (none) and an integer person id."""
+    code, a code of 2**53, a parent code of -1 (none) and an integer person
+    id."""
     tables = _raw_tables(relationship=True)
     tables["household"]["HSUP_WGT"] = np.array([0, 2**53], dtype=np.int64)
     tables["person"]["RESNSS1"] = [0.0, 1.0]
+    tables["person"]["RESNSS2"] = np.array([0, 2**53], dtype=np.uint64)
+    tables["household"]["GESTFIPS"] = [6.0, 2.0**53]
     tables["person"]["PERIDNUM"] = np.array([11, 12], dtype=np.int64)
     sb._require_raw_columns(tables)
     for kind in _NUMPY_FLOAT_TYPES:
@@ -642,23 +651,68 @@ def test_raw_columns_accept_values_just_inside_their_bounds():
         sb._require_raw_columns(tables)
 
 
-def test_relationship_codes_are_checked_only_where_they_are_read():
-    """Unit construction reads the line, spouse and parent codes only when
-    the file has no A_EXPRRP. Then a parent code of -1 (no parent, as
-    unit construction reads it) passes, -2 and a negative spouse line are
-    refused; with A_EXPRRP, they are not read and not checked."""
+def test_relationship_codes_are_checked_in_every_file():
+    """Round-22 pre-review P3: unit construction's marital units read the
+    line and spouse codes in every file (a missing or negative one as 0),
+    and its tax units the parent codes, not only when the file has no
+    A_EXPRRP. A parent code of -1 (no parent) passes; -2, a fraction, a
+    negative spouse line and a missing line number are refused, with
+    A_EXPRRP and without it."""
     for column, value in (
         ("PEPAR1", -2),
         ("PEPAR2", 0.5),
         ("A_SPOUSE", -1),
         ("A_LINENO", np.nan),
     ):
-        tables = _raw_tables(relationship=True)
-        tables["person"][column] = tables["person"][column].astype(object)
-        tables["person"].loc[0, column] = value
-        with pytest.raises(BackcastInputError, match=f"person {column} has 1 value"):
-            sb._require_raw_columns(tables)
-        tables["person"]["A_EXPRRP"] = [2, 2]
+        for relationship in (True, False):
+            tables = _raw_tables(relationship=relationship)
+            tables["person"][column] = tables["person"][column].astype(object)
+            tables["person"].loc[0, column] = value
+            with pytest.raises(
+                BackcastInputError, match=f"person {column} has 1 value"
+            ):
+                sb._require_raw_columns(tables)
+
+
+def test_a_repeated_or_missing_household_id_is_refused():
+    """Round-22 pre-review P0: unit construction keeps the first household
+    row of a repeated H_SEQ, so both households' persons took its weight
+    (and state), and it matches a missing H_SEQ to a missing PH_SEQ. Each
+    is refused by name; distinct ids pass."""
+    tables = _raw_tables()
+    tables["household"]["H_SEQ"] = [7, 7]
+    tables["person"]["PH_SEQ"] = [7, 7]
+    with pytest.raises(BackcastInputError, match="H_SEQ has 0 missing and 2 repeated"):
+        sb._require_raw_columns(tables)
+    tables = _raw_tables()
+    tables["household"]["H_SEQ"] = [1.0, np.nan]
+    tables["person"]["PH_SEQ"] = [1.0, np.nan]
+    with pytest.raises(BackcastInputError, match="H_SEQ has 1 missing and 0 repeated"):
+        sb._require_raw_columns(tables)
+    sb._require_raw_columns(_raw_tables())
+
+
+@pytest.mark.skipif(
+    np.dtype(np.longdouble).itemsize <= 8,
+    reason="long double is float64 on this platform",
+)
+def test_a_long_double_the_reader_would_round_is_refused():
+    """Round-22 pre-review P1 (Linux): a long double weight or amount passed
+    the finite and nonnegative check and was rounded to float64 by its
+    reader. Such a column is read value by value: a value float64 holds
+    passes, one it does not is refused."""
+    tables = _raw_tables()
+    tables["household"]["HSUP_WGT"] = np.array([1.5, 0.0], dtype=np.longdouble)
+    sb._require_raw_columns(tables)
+    lossy = np.longdouble(1) + np.longdouble(2) ** -60
+    tables["household"]["HSUP_WGT"] = np.array([lossy, 0.0], dtype=np.longdouble)
+    with pytest.raises(BackcastInputError, match="household HSUP_WGT has 1 value"):
+        sb._require_raw_columns(tables)
+    tables = _raw_tables()
+    tables["person"]["SS_VAL"] = np.array(
+        [0, np.longdouble(20_000) + np.longdouble(2) ** -40], dtype=np.longdouble
+    )
+    with pytest.raises(BackcastInputError, match="person SS_VAL has 1 value"):
         sb._require_raw_columns(tables)
 
 
