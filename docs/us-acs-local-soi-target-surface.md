@@ -507,13 +507,60 @@ the calibrated weights:
 - Kish ESS over **distinct households**: rows summed by (`household_spine`,
   `household_source_id`). ACS source ids are pre-offset and collide with donor
   ids, so the spine is part of the key; a donor household's native row and its
-  PUF-detail clone count once;
+  PUF-detail clone count once. `rows_without_source_id` counts the rows that
+  have no source id and so belong to no distinct household;
 - the share of total weight on the heaviest 1% of records;
 - household-weight share by spine.
+
+By congressional district it records what the weights do to each district,
+each map with its distribution across districts beside it
+(`<map>_distribution`):
+
+- `rows_by_district`;
+- `effective_sample_size_distinct_households_by_district`: Kish ESS over the
+  district's distinct source households. Copies of one household in a
+  district count once, with their weights summed; a household copied into two
+  districts counts in each;
+- `top_5_rows_weight_share_by_district` and
+  `top_1pct_weight_share_by_district`: the share of the district's weight on
+  its 5 heaviest rows and on its heaviest 1% of rows, rounded up to a whole
+  row;
+- `rows_holding_half_weight_by_district`: the fewest rows, heaviest first,
+  that hold half the district's weight;
+- `donor_weight_share_by_district`: the share of the district's weight on
+  rows of the donor spine (`donor_spine`, `asec_puf`).
+
+`district_effective_sample_size_summary` gives the lowest, the 10th
+percentile and the median district ESS, over rows and over distinct
+households, and how many districts are under 100, 150 and 200. These
+thresholds are for reading the evidence: no gate reads them.
+
+All of it is report-only. The measures are functions of the lean frame's
+household columns (`congressional_district_geoid`, `household_spine`,
+`household_source_id`) and a weight vector
+(`cd_surface.district_weight_measures`, called by
+`cd_surface.weight_origin_summary`), so an engine-free harness computes the
+same figures from a stored checkpoint and its `weights_latest.npz`.
 
 The weight cap and `l2_lambda` are unchanged; the concentration they allow is
 a known issue (`low_effective_sample_size_lambda_zero`) under review. This
 reports it rather than tuning it.
+
+## Fit by family, level and role
+
+`calibration_summary.json` → `fit_by_family_level_role` scores every target
+row on the surface, trained or not, at the design and at the calibrated
+weights. A cell is the rows with one `family`, one `geography_level` and one
+`role`. The cells are whatever roles `target_roles.json` carries, so a new
+role makes new cells; `rows_by_role` counts the rows of each. Each cell gives
+its row count and, for each weight vector, the held-out scoring's error
+summary (`microcosm.build.target_holdouts.error_summary`): the absolute
+relative error `|estimate - target| / max(|target|, 1)` (mean, median, 90th
+percentile and largest), the share of rows within 10% (an error of at most
+0.10), and the capped loss with every row at `--target-loss-cap`. An estimate
+is the target matrix's row times the weights in float64, a block of rows at a
+time (`cd_surface.row_estimates`). It is report-only; a harness computes the
+same table from a stored checkpoint with `cd_surface.fit_by_family_level_role`.
 
 ## Development rungs
 
@@ -740,15 +787,21 @@ record one of the four modes, before any release directory exists.
   state population, since the pro-rata baseline could not score it.
 - `calibration_summary.json`: `cd_holdout`, `weight_origin` (ESS nationally,
   per spine, per state and per district, over distinct households, and the
-  top-1% weight share, at the design and the calibrated weights),
+  top-1% weight share; by district, ESS over distinct households, the weight
+  on the heaviest rows, the rows holding half the weight and the donor share;
+  at the design and the calibrated weights), `fit_by_family_level_role`,
   `n_holdout_targets` and the checkpoint matrix's shape and nnz, beside the
-  fit summary.
+  fit summary. The "already complete" shortcut recomputes this evidence from
+  the checkpoint and the saved weights, and refuses a summary that records
+  other evidence, such as one written before a field was added.
 - `materialize_rss.json`: the full SOI surface receipt (`soi_surface`: counts,
   every drop reason, rebase factors, crosswalk digest, sigma), the holdout
   receipt with every held unit, and the carrier check.
 - `gate_summary.json`: `cd_holdout` and `weight_origin` (report-only),
-  `district_ess_collapse` (report-only unless `--district-ess-gate-blocking`),
-  and the calibrated surface's trained and held-out counts.
+  `district_ess_collapse` (report-only unless `--district-ess-gate-blocking`;
+  its `distinct_households` block checks the same floors on district ESS over
+  distinct source households and is always report-only), and the calibrated
+  surface's trained and held-out counts.
 - The release refresh recipe, which names `--cd-holdout-fraction`, and the
   district ESS gate's flags when they differ from the defaults.
 
