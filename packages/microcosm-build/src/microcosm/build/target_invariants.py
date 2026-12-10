@@ -128,11 +128,14 @@ def level_violations(
     ``column`` gives what a target binds without its place, and ``rank`` its
     level (0 is the top; ``None`` is not read). For each row below the top
     level of its column, the nearest level above it that binds the column
-    is its higher level. The row is tied to it when it took a control
+    is its higher level. The row is tied to it when its control
     (:attr:`~microcosm.build.target_adjustments.AdjustedTarget.control_rescale`)
-    or when ``relation`` names a declared relation for it and the rows of
-    that level. A row made as the sum of the rows below it took no control,
-    so a level above it needs a declared relation.
+    names a row of that level, or when ``relation`` names a declared relation
+    for it and the rows of that level. Any other control ties nothing by
+    itself: a source record, an index, or a row of the row's own level, such
+    as the parent of a partition. So such a row needs a declared relation
+    (review of microcosm#2014). A row made as the sum of the rows below it
+    took no control, so a level above it needs a declared relation.
     """
 
     by_column: dict[Hashable, dict[int, list[TargetSpec]]] = {}
@@ -146,10 +149,13 @@ def level_violations(
         ranks = sorted(levels)
         for position, level in enumerate(ranks[1:], start=1):
             higher = levels[ranks[position - 1]]
+            higher_names = {row.name for row in higher}
             for spec in levels[level]:
+                rescale = (
+                    spec.control_rescale if isinstance(spec, AdjustedTarget) else None
+                )
                 if (
-                    isinstance(spec, AdjustedTarget)
-                    and spec.control_rescale is not None
+                    rescale is not None and rescale.control in higher_names
                 ) or relation(spec, higher) is not None:
                     continue
                 violations.append(
@@ -158,7 +164,11 @@ def level_violations(
                         (spec.name, higher[0].name),
                         f"level {level} binds the column of level "
                         f"{ranks[position - 1]} with no control and no "
-                        "declared relation",
+                        "declared relation"
+                        if rescale is None
+                        else f"level {level} binds the column of level "
+                        f"{ranks[position - 1]}, its control {rescale.control!r} "
+                        "is no row of that level and no relation is declared",
                     )
                 )
     return violations

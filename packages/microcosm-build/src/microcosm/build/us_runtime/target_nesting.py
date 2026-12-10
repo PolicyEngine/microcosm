@@ -1843,7 +1843,14 @@ def district_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:
     """
 
     _state_level, district_level = us_pass_grains(DISTRICT_SOI)
-    return _block_closure(specs, level=district_level, rtol=rtol, child="district")
+    return _block_closure(
+        specs,
+        rtol=rtol,
+        child="district",
+        member=lambda spec: (
+            spec.metadata.get("ledger_geography_level") == district_level
+        ),
+    )
 
 
 #: The report keys of a block's lower rows: their sum and their number.
@@ -1854,16 +1861,16 @@ _CLOSURE_KEYS = {
 
 
 def _block_closure(
-    specs: Sequence, *, level: str, rtol: float, child: str
+    specs: Sequence, *, rtol: float, child: str, member: Callable[[Any], bool]
 ) -> list[dict]:
-    """Every block of the rows at ``level`` that name a parent, and whether it adds up."""
+    """Every block of the ``member`` rows that name a parent, and whether it adds up."""
 
     sum_key, count_key = _CLOSURE_KEYS[child]
     by_name = {spec.name: spec for spec in specs}
     blocks: dict[str, list] = defaultdict(list)
     for spec in specs:
         parent = spec.metadata.get(PARENT_KEY)
-        if parent is not None and spec.metadata.get("ledger_geography_level") == level:
+        if parent is not None and member(spec):
             blocks[parent].append(spec)
     report = []
     for parent_name, children in sorted(blocks.items()):
@@ -3357,4 +3364,32 @@ def county_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:
     """
 
     _state_level, county_level = us_pass_grains(COUNTY_SOI)
-    return _block_closure(specs, level=county_level, rtol=rtol, child="county")
+    return _block_closure(
+        specs,
+        rtol=rtol,
+        child="county",
+        member=lambda spec: spec.metadata.get("ledger_geography_level") == county_level,
+    )
+
+
+def households_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:
+    """Every (state households row, county rows) block of the county tier.
+
+    A block is the ACS households county rows that name one parent
+    (``cross_grain_parent``); a made row carries ``geography_level``, not the
+    Ledger's level. The state row is the sum of its counties
+    (``acs_households_state_is_the_county_sum``), so a block that does not
+    add up means that a later step moved one side. The entries are those of
+    :func:`county_block_closure`.
+    """
+
+    _state_level, county_level = us_pass_grains(COUNTY_ACS_HOUSEHOLDS)
+    return _block_closure(
+        specs,
+        rtol=rtol,
+        child="county",
+        member=lambda spec: (
+            spec.family == ACS_HOUSEHOLDS_FAMILY
+            and spec.metadata.get("geography_level") == county_level
+        ),
+    )

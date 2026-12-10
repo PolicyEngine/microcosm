@@ -220,7 +220,10 @@ sha256.
   (`us/fiscal_target_registers.json`); each reason is about the support of
   the base data, which does not depend on the tax year. Each US critical
   target names the Historic Table 2 US row of both tax years, because a
-  release carries one.
+  release carries one. Where a newer national table holds the level, the
+  requirement also names its row (the earned income credit at Table 2.5, the
+  taxable Social Security rows at Table 1.4), and a pinned-feed test holds
+  every requirement to a `national_state` row (review of microcosm#2014).
 - **Parity resources.** Regenerated on the new feed: 32 compiled families
   and 64 reviewed exclusions, as before. `irs_soi.historic_table_2` holds
   6,288 facts (8,124 before), and the district family holds 46,216 (46,652).

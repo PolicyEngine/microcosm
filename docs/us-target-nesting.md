@@ -950,8 +950,8 @@ counted by invariant:
 | Invariant | What holds | What the US passes |
 |---|---|---|
 | I1, the record | Each typed target's value is its source value times the factors of its rescales | Nothing: the check reads the typed targets |
-| I2, the blocks | Each nested district, county and population block adds up to its state row, within its declared tolerance | The closure reports of the three nesting passes |
-| I2, the levels | A row of a column that a level above it binds is tied to the nearest such level: it took a control, or a declared relation names it | The column (`us_target_quantity` without the place), the level of a row, and `us_level_relation` |
+| I2, the blocks | Each nested district, county (SOI and ACS households) and population block adds up to its state row, within its declared tolerance | The closure reports of the nesting passes |
+| I2, the levels | A row of a column that a level above it binds is tied to the nearest such level: its control is a row of that level, or a declared relation names it | The column (`us_target_quantity` without the place), the level of a row, and `us_level_relation` |
 | I3, one value | Each column, and each ledger cell, has one target | `us_target_quantity` |
 
 The check replaces the two block checks of the compile
@@ -980,9 +980,22 @@ the column of the US SSI total; they now have their relation.
 **On the pinned feed** the national compile and the local compile with the
 county facts and the ladder pass, and no target or version moves. I1 reads
 every target (27,339 national); I2 reads 2,153 district blocks (and 102
-county and 102 population blocks with the optional inputs). Of the rows
+SOI county, 51 ACS households and 102 population blocks with the optional
+inputs). The households blocks joined the check after the review of
+microcosm#2014: the state row is the sum of its counties, so a later pass
+that moved one side went unseen. Of the rows
 below the top level of their column, 2,340 state rows and 20,987 district
 rows took a control; the rest are tied by a declared relation.
+
+**A control ties a row only when it names a row of the level above** (review
+of microcosm#2014). Before, any control tied its row. On the pinned feed the
+stricter rule refuses no row: of the 23,327 rows that took a control in the
+national compile, 22,313 name a row of the nearest level above that binds
+their column. The other 1,014 are state AGI-band rows whose control is a
+national row of another column (the all-band row); the declared relation
+`newer_national_soi_control_vs_historic_table_2_states` ties them to the
+Historic Table 2 US band rows. The local compile with the county facts and
+the ladder gives 35,323 and the same 1,014.
 
 **Known gaps on the pinned feed:**
 

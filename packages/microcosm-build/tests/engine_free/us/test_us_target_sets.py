@@ -826,6 +826,41 @@ def test_pinned_feed_national_surfaces_are_unchanged(
             )
 
 
+def test_pinned_feed_every_critical_requirement_matches_a_national_state_row(
+    pinned_national_compile, national_tool
+) -> None:
+    """The release gate and the publish contract refuse a release with no row
+    of a critical-target requirement (``microcosm.data.us_critical_targets``).
+    So each requirement must match a ``national_state`` target, by the
+    builder's own matcher. Both read only rows that are not of a district,
+    which ``full`` and ``national_state`` share. A compile that stops binding
+    or renames a row that a requirement names fails here, before a build
+    solves (review of microcosm#2014: the Table 2.5 earned income credit rows
+    and the Table 1.4 taxable Social Security rows)."""
+
+    from microcosm.data.us_critical_targets import (
+        US_CRITICAL_TARGET_FIT_REQUIREMENTS,
+    )
+
+    _feed, registry = pinned_national_compile
+    kept, _receipt = national_tool._select_target_surface(
+        registry.specs, "national_state"
+    )
+    unmatched = [
+        requirement.requirement_id
+        for requirement in US_CRITICAL_TARGET_FIT_REQUIREMENTS
+        if not any(
+            national_tool._critical_requirement_matches_target(
+                requirement,
+                row_name=national_tool._target_row_name(spec),
+                target=spec,
+            )
+            for spec in kept
+        )
+    ]
+    assert unmatched == []
+
+
 def test_pinned_feed_local_surfaces_are_unchanged(pinned_compile, local_tool) -> None:
     feed, registry = pinned_compile
     families = ["snap", "medicaid", "soi"]

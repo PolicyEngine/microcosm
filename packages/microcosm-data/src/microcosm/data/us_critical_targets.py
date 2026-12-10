@@ -89,7 +89,11 @@ US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR = 0.25
 
 #: A Historic Table 2 row is named in both of its tax years: tax year 2022, the
 #: file of the releases before microcosm#1760, and tax year 2023, the file of
-#: the feed since. A release carries one of them.
+#: the feed since. A release carries one of them. Where a newer national table
+#: now holds the level of a row that a requirement names (microcosm#1760: the
+#: national-to-state pairs of decision 2, and fix 3), that row binds no target,
+#: so the requirement also names the newer table's row. It keeps the old
+#: names, so the releases published before still pass.
 US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
     USCriticalTargetFitRequirement(
         requirement_id="federal_income_tax_amount",
@@ -167,6 +171,10 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         names=(
             "irs_soi.ty2024.filing_season_week47.eitc_all_returns."
             "earned_income_credit.total_earned_income_credit_amount@2024",
+            # Fix 3 of microcosm#1760: Table 2.5 holds the national level, and
+            # the partial-year filing-season rows bind no target.
+            "irs_soi.ty2023.table_2_5.eitc_all_returns.total."
+            "total_earned_income_credit_amount@2024",
         ),
     ),
     USCriticalTargetFitRequirement(
@@ -176,6 +184,8 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         names=(
             "irs_soi.ty2024.filing_season_week47.eitc_all_returns."
             "earned_income_credit.total_earned_income_credit_returns@2024",
+            "irs_soi.ty2023.table_2_5.eitc_all_returns.total."
+            "total_earned_income_credit_returns@2024",
         ),
     ),
     USCriticalTargetFitRequirement(
@@ -215,6 +225,10 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
             "taxable_social_security_amount@2024",
             "irs_soi.ty2023.historic_table_2.us.all."
             "taxable_social_security_amount@2024",
+            # Decision 2 of microcosm#1760 (microcosm#1791): Table 1.4 holds
+            # the national level, and the Historic Table 2 US row binds no
+            # target.
+            "irs_soi.ty2023.table_1_4.all.taxable_social_security_amount@2024",
         ),
     ),
     USCriticalTargetFitRequirement(
@@ -226,6 +240,7 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
             "taxable_social_security_returns@2024",
             "irs_soi.ty2023.historic_table_2.us.all."
             "taxable_social_security_returns@2024",
+            "irs_soi.ty2023.table_1_4.all.taxable_social_security_returns@2024",
         ),
     ),
     USCriticalTargetFitRequirement(

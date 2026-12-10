@@ -63,6 +63,7 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     NationalSoiPair,
     load_us_cross_grain_declarations,
     us_county_soi_nesting,
+    us_derived_closure_rtol,
     us_district_soi_nesting,
     us_national_soi_nesting,
     us_pass_grains,
@@ -726,8 +727,9 @@ def compile_us_fiscal_target_registry(
     )
     # The invariants of the registry, with one error for all (review of
     # microcosm#1791, step 5): each value is its source value times its
-    # factors; each nested district, county or population block still adds
-    # up to its state row after every pass that ran after the nesting (the AGI
+    # factors; each nested district, county (SOI and ACS households) or
+    # population block still adds up to its state row after every pass that
+    # ran after the nesting (the AGI
     # bands, the restamps and aging); a column bound at two levels is tied
     # across them; and each column has one target.
     require_us_target_invariants(specs)
@@ -891,8 +893,9 @@ def _us_level(spec: TargetSpec) -> str | None:
 
 
 def _us_target_blocks(specs: Sequence[TargetSpec]) -> list[Block]:
-    """The blocks of the nesting passes: the district and county SOI blocks
-    and the population blocks, each with its declared tolerance."""
+    """The blocks of the nesting passes: the district and county SOI blocks,
+    the ACS households blocks and the population blocks, each with its
+    declared tolerance."""
 
     from microcosm.build.us_runtime import target_nesting
 
@@ -908,6 +911,12 @@ def _us_target_blocks(specs: Sequence[TargetSpec]) -> list[Block]:
             "SOI county",
             us_county_soi_nesting().closure_rtol,
             target_nesting.county_block_closure,
+            "county_sum",
+        ),
+        (
+            "ACS households",
+            us_derived_closure_rtol(COUNTY_ACS_HOUSEHOLDS),
+            target_nesting.households_block_closure,
             "county_sum",
         ),
         (

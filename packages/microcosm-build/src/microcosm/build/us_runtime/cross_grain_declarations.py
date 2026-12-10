@@ -477,6 +477,19 @@ def us_pass_grains(pass_id: str) -> tuple[str, str]:
     raise ValueError(f"Unknown US cross-grain pass {pass_id!r}.")
 
 
+def us_derived_closure_rtol(pass_id: str) -> float:
+    """How far the lower rows of a derived-control pass may add up from their row.
+
+    The compile's final check reads it for a derived control whose lower rows
+    split the row that they make (``closure_rtol``).
+    """
+
+    for entry in load_us_cross_grain_declarations()["derived_controls"]:
+        if entry["bridge_id"] == pass_id:
+            return float(entry["closure_rtol"])
+    raise ValueError(f"Unknown US cross-grain derived control {pass_id!r}.")
+
+
 def us_derivation(pass_id: str) -> str:
     """The declared derivation of the control of a derived-control pass."""
 

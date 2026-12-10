@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import pytest
 
+from microcosm.build.cross_grain import PARENT_KEY
 from microcosm.build.target_adjustments import Rescale, adjust
-from microcosm.build.target_invariants import LEVELS, TargetInvariantError
+from microcosm.build.target_invariants import BLOCK, LEVELS, TargetInvariantError
 from microcosm.build.us_runtime import cross_grain_declarations as declarations
 from microcosm.build.us_runtime.fiscal_targets import (
     require_us_target_invariants,
@@ -161,3 +162,76 @@ def test_the_compile_refuses_a_row_that_nothing_ties_to_the_level_above() -> Non
             _row("state", "usda_snap", "snap_total", "state"),
         ]
     )
+
+
+@pytest.mark.parametrize(
+    ("family", "lower_metadata", "place"),
+    [
+        pytest.param(
+            "irs_soi",
+            {"ledger_geography_level": "congressional_district"},
+            "congressional_district_geoid",
+            id="soi-district",
+        ),
+        pytest.param(
+            "irs_soi",
+            {"ledger_geography_level": "county"},
+            "county_fips",
+            id="soi-county",
+        ),
+        pytest.param(
+            "acs_households",
+            {"geography_level": "county"},
+            "county_fips",
+            id="acs-households",
+        ),
+        pytest.param(
+            "census_population",
+            {"geography_level": "county", "target_role": "population_total"},
+            "county_fips",
+            id="population",
+        ),
+    ],
+)
+def test_the_compile_refuses_a_nested_block_that_does_not_add_up(
+    family, lower_metadata, place
+) -> None:
+    """I2 blocks: the rows that name one state row as their parent add up to
+    it, for each kind of block that the US passes make. Each lower row has its
+    own place and took its parent as its control, as the operator gives it,
+    so only its block can refuse it. The example is the one of the review of
+    microcosm#2014: a state households row of 100 with county rows of 60 and
+    80, which the check took before it read the households blocks."""
+
+    def row(name: str, value: float, metadata: dict) -> TargetSpec:
+        return TargetSpec(
+            name=name,
+            entity="household",
+            value=value,
+            measure=name,
+            period=2024,
+            source="A publisher",
+            family=family,
+            metadata={"state_fips": "06", **metadata},
+        )
+
+    def block(*values: float) -> list[TargetSpec]:
+        return [
+            row("state", 100.0, {"geography_level": "state"}),
+            *(
+                adjust(
+                    row(
+                        f"lower_{n}",
+                        value,
+                        {**lower_metadata, place: f"06{n:03d}", PARENT_KEY: "state"},
+                    ),
+                    Rescale("a_bridge", 1.0, "state"),
+                )
+                for n, value in enumerate(values)
+            ),
+        ]
+
+    with pytest.raises(TargetInvariantError, match=r"I2 block: 1 \(") as raised:
+        require_us_target_invariants(block(60.0, 80.0))
+    assert [violation.invariant for violation in raised.value.violations] == [BLOCK]
+    require_us_target_invariants(block(40.0, 60.0))

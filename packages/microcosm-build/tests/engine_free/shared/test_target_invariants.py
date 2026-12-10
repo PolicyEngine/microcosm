@@ -96,24 +96,41 @@ _ROWS = st.lists(
     st.tuples(
         st.integers(0, 1),
         st.integers(0, 2),
-        st.sampled_from((None, "control", "aged", "declared")),
+        st.sampled_from((None, "control", "top", "stray", "aged", "declared")),
     ),
     max_size=8,
 )
 
 
 def _rows(rows) -> list[TargetSpec]:
-    """The targets of the rows: a row tied by a control took a control
-    rescale, and an aged row took an aging rescale only, which ties it to no
-    level."""
+    """The targets of the rows. A row tied by a control took a control
+    rescale whose control is a row of the nearest level above it that binds
+    its column (where there is one); a top row's control is a row of the top
+    level of its column. A stray row took a control that names no row: an
+    index of no level. An aged row took an aging rescale only, which ties it
+    to no level."""
+
+    def parent(column: int, level: int, *, top: bool = False) -> str:
+        above = [
+            (other_level, f"row{index}")
+            for index, (other_column, other_level, _tie) in enumerate(rows)
+            if other_column == column and other_level < level
+        ]
+        if not above:
+            return "a_parent"
+        pick = (min if top else max)(other_level for other_level, _name in above)
+        return next(name for other_level, name in above if other_level == pick)
 
     specs: list[TargetSpec] = []
     for index, (column, level, tie) in enumerate(rows):
         spec = _target(
             f"row{index}", 1.0, column=str(column), level=str(level), tie=str(tie)
         )
-        if tie == "control":
-            spec = adjust(spec, Rescale("a_bridge", 2.0, "a_parent"))
+        if tie in ("control", "top"):
+            control = parent(column, level, top=tie == "top")
+            spec = adjust(spec, Rescale("a_bridge", 2.0, control))
+        elif tie == "stray":
+            spec = adjust(spec, Rescale("a_bridge", 7.0, "some_index"))
         elif tie == "aged":
             spec = adjust(spec, Rescale("an_index", 1.1, "a_series", kind=AGING))
         specs.append(spec)
@@ -124,17 +141,23 @@ def _rows(rows) -> list[TargetSpec]:
 @given(rows=_ROWS)
 # One column at two levels, with no tie: one violation.
 @example(rows=[(0, 0, None), (0, 1, None)])
-# The lower row took a control, or a relation is declared: none.
+# The lower row took a control that names the row above, or a relation is
+# declared: none.
 @example(rows=[(0, 0, None), (0, 1, "control")])
 @example(rows=[(0, 0, None), (0, 1, "declared")])
+# A control that names no row of the level above ties nothing: the county
+# row rescaled by 7 against `some_index` of the review of microcosm#2014.
+@example(rows=[(0, 0, None), (0, 1, "stray")])
+# A control that names a row two levels up skips the level between.
+@example(rows=[(0, 0, None), (0, 1, "control"), (0, 2, "top")])
 # Aging ties a row to no level.
 @example(rows=[(0, 0, None), (0, 1, "aged")])
 # A row is read against the nearest level above it that binds its column.
 @example(rows=[(0, 0, None), (0, 1, "control"), (0, 2, None)])
 def test_a_column_at_two_levels_is_tied_across_them(rows) -> None:
     """I2: a row below the top level of its column is tied to the nearest
-    level above it that binds the column: it took a control, or the country
-    declares a relation for it."""
+    level above it that binds the column: its control is a row of that
+    level, or the country declares a relation for it."""
 
     specs = _rows(rows)
 
@@ -152,11 +175,18 @@ def test_a_column_at_two_levels_is_tied_across_them(rows) -> None:
         levels_of.setdefault(spec.metadata["column"], set()).add(
             int(spec.metadata["level"])
         )
+
+    def nearest_is_top(spec) -> bool:
+        level = int(spec.metadata["level"])
+        above = [other for other in levels_of[spec.metadata["column"]] if other < level]
+        return max(above) == min(above)
+
     expected = {
         spec.name
         for spec in specs
         if min(levels_of[spec.metadata["column"]]) < int(spec.metadata["level"])
         and spec.metadata["tie"] not in ("control", "declared")
+        and not (spec.metadata["tie"] == "top" and nearest_is_top(spec))
     }
     assert {violation.where[0] for violation in violations} == expected
     assert all(violation.invariant == LEVELS for violation in violations)

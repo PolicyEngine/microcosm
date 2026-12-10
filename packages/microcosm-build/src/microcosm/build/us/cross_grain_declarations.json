@@ -144,7 +144,8 @@
       "derive": "sum_of_lower_rows",
       "higher_grain": "state",
       "lower_grain": "county",
-      "reason": "The children make the parent: each state's households target is the sum of its counties' ACS 5-year B11001_001E estimates, a new state target. The county rows then divide it by county share, so they sum to it."
+      "closure_rtol": 1e-09,
+      "reason": "The children make the parent: each state's households target is the sum of its counties' ACS 5-year B11001_001E estimates, a new state target. The county rows then divide it by county share, so they sum to it. The compile's final check holds each state's county rows to its row within closure_rtol, as it holds the SOI and population blocks (review of microcosm#2014)."
     },
     {
       "bridge_id": "newer_national_soi_control_vs_historic_table_2_states",
