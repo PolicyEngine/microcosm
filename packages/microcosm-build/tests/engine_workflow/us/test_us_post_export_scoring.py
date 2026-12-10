@@ -330,7 +330,7 @@ def test_merged_baseline_and_shared_pre_obbba_pass_are_byte_identical(
         result=fit,
         release_id="fixture-release",
     )
-    assert plan.error is None and len(plan.baseline_plans) == 5
+    assert plan.error is None and len(plan.baseline_plans) == 6
     separate = builder._HouseholdBatchedPostExportScorer(
         path, maximum_microsim_batch_size=3
     )
