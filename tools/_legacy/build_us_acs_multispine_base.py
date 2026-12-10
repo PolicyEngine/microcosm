@@ -143,6 +143,11 @@ from microcosm.build.us_runtime.acs_local_ssi_disability import (
     require_acs_local_ssi_disability_donor,
     with_acs_local_ssi_disability_criteria,
 )
+from microcosm.build.us_runtime.acs_local_start_receipts import (
+    ACS_LOCAL_START_RECEIPTS_ISSUE,
+    ACS_LOCAL_START_RECEIPTS_KEY,
+    acs_local_start_receipts,
+)
 from microcosm.build.us_runtime.acs_local_tips import load_acs_local_tips_donor
 from microcosm.build.us_runtime.acs_local_voluntary_filing import (
     ACS_LOCAL_VOLUNTARY_FILING_ISSUE,
@@ -955,6 +960,11 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         )
     else:
         _write_dataset(result.frame, args.out_h5, period=args.period)
+    # microcosm#2022: the start receipts by spine and state, on the frame the
+    # staging H5 was written from. Recorded, never graded; an error is
+    # recorded in their place and the build goes on.
+    start_receipts = _local_start_receipts(result.frame)
+    gc.collect()
 
     summary = _build_summary(
         args=args,
@@ -1044,6 +1054,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     summary.update(ssi_disability)
     summary.update(voluntary_filing)
     summary["local_esi_premiums"] = local_esi_premiums
+    summary[ACS_LOCAL_START_RECEIPTS_KEY] = start_receipts
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n"
     summary_path.write_text(rendered, encoding="utf-8")
@@ -1291,6 +1302,31 @@ def _require_income_donor(base: Frame) -> None:
             "Dense ASEC-by-PUF donor cannot seed the ACS local income transfer "
             f"({ACS_LOCAL_INCOME_TRANSFER_ISSUE}): {exc}"
         ) from exc
+
+
+def _local_start_receipts(frame: Frame) -> dict[str, Any]:
+    """The start receipts by spine and state (microcosm#2022).
+
+    Recorded, never graded, and never required by the release. A receipt
+    must not cost a staging build: an error is recorded in the block's
+    place and the build goes on.
+    """
+
+    try:
+        return acs_local_start_receipts(
+            person=frame.table("person"),
+            tax_unit=frame.table("tax_unit"),
+            household=frame.table("household"),
+            household_weights=frame.weights_for("household").values,
+        )
+    except Exception as error:  # noqa: BLE001 - recorded, never raised
+        return {
+            "issue": ACS_LOCAL_START_RECEIPTS_ISSUE,
+            "status": "error",
+            "graded": False,
+            "required_by_release": False,
+            "error": f"{type(error).__name__}: {error}",
+        }
 
 
 def _require_local_income_transfer(result: AcsMultispineResult) -> dict[str, object]:

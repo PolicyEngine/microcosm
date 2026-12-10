@@ -691,6 +691,19 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         builder, "load_acs_local_voluntary_filing_donor", fake_filing_load
     )
     monkeypatch.setattr(builder, "with_acs_local_voluntary_filing", fake_filing_stage)
+    # microcosm#2022: the start receipts run on the frame the H5 is written
+    # from, after the write. A receipt that raises is recorded in its place
+    # and the build still finishes (here, on the default-allowance runs).
+    real_start_receipts = builder.acs_local_start_receipts
+
+    def start_receipts(**tables):
+        assert tables["person"] is ssi_filled.table("person")
+        order.append("start_receipts")
+        if allow_default:
+            raise RuntimeError("invented receipt failure")
+        return real_start_receipts(**tables)
+
+    monkeypatch.setattr(builder, "acs_local_start_receipts", start_receipts)
 
     def obbba_loader(keyword):
         def load(*paths):
@@ -908,6 +921,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "null_audit",
         "esi_premium_gates",
         "write",
+        "start_receipts",
     ]
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
@@ -1032,6 +1046,30 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         },
     }
     assert summary["orchestration"]["allow_esi_premium_gaps"] is waived
+    start_receipts = summary["acs_local_start_receipts"]
+    if allow_default:
+        assert start_receipts == {
+            "issue": "microcosm#2022",
+            "status": "error",
+            "graded": False,
+            "required_by_release": False,
+            "error": "RuntimeError: invented receipt failure",
+        }
+    else:
+        assert start_receipts["status"] == "recorded"
+        assert start_receipts["spines"] == ["acs_2024_1yr", "asec_puf"]
+        assert start_receipts["states"] == ["06", "36"]
+        assert start_receipts["person_rows"] == 2
+        assert start_receipts["districts"]["lines"][0] == {
+            "congressional_district_geoid": "0101",
+            "spine": "asec_puf",
+            "households": 1,
+            "weight": 40.0,
+            "kish_ess_rows": 1.0,
+            "source_households": None,
+            "kish_ess_source_households": None,
+            "district_weight_share": 1.0,
+        }
     assert "pending_engine_input_nulls" not in summary
     assert summary["staging_export_peak_estimate_bytes"] == 123_456
     assert summary["geography_ladder"] == {

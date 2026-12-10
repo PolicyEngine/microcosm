@@ -130,6 +130,10 @@ _SOURCE_SPINE_PROVENANCE_OWNERS = frozenset(
         # Legacy local-lane per-origin native SNAP receipt-anchor gate
         # (#1022); the exact boundary function is pinned below.
         "acs_local_receipt_anchors.py",
+        # Local-lane start receipts by spine and state (#2022): recorded,
+        # never graded, never a population treatment; the exact boundary
+        # functions are pinned below.
+        "acs_local_start_receipts.py",
         # Owner-approved release boundary: exact raw ACS join and receipt.
         "acs_release_predictors.py",
         "base_pool.py",  # Legacy late-spine assembly.
@@ -298,6 +302,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Legacy local-lane native FS receipt anchor and release gate (#1022);
         # outside the registry.
         "acs_local_receipt_anchors.py",
+        # Local-lane start receipts of the staging by spine and state (#2022):
+        # read-only aggregates on plain tables, recorded and never graded.
+        # Outside the registry.
+        "acs_local_start_receipts.py",
         # Local-lane marital, military and occupation status of ACS rows
         # (#1720), mapped on the ACS-only frame before any transfer under the
         # donor's rules; tag-free, it runs before origin tags exist. Outside
@@ -4009,6 +4017,40 @@ def test_acs_local_receipt_anchors_provenance_is_limited_to_reviewed_boundaries(
         )
         == boundaries
     )
+    tree = ast.parse(source)
+    remaining = ast.Module(
+        body=[
+            node
+            for node in tree.body
+            if not (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name in boundaries
+            )
+        ],
+        type_ignores=[],
+    )
+    assert not _source_spine_accesses(ast.unparse(remaining))
+
+
+def test_acs_local_start_receipts_provenance_is_limited_to_reviewed_boundaries() -> (
+    None
+):
+    """Pin the start receipts by spine and state (#2022).
+
+    Only the entry point reads the person spine tag and the household
+    spine-record ID, and only the column list names them for a staging
+    reader; the blocks receive codes and values, never a provenance column.
+    """
+
+    source = (_US_RUNTIME / "acs_local_start_receipts.py").read_text()
+    boundaries = ("acs_local_start_receipt_columns", "acs_local_start_receipts")
+    for factory in ("spine_column", "spine_source_id_column"):
+        assert (
+            tuple(
+                sorted(caller for caller, _line in _function_callers(source, factory))
+            )
+            == boundaries
+        )
     tree = ast.parse(source)
     remaining = ast.Module(
         body=[
