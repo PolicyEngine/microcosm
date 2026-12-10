@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 0d45ea9d8c57d59e548b7f88e5086ccdbab6af5ddaa87fc6570b22eb90d6f3cf
+  sha256: b6a5dac5472024015507a48481904ca2849e93ddec74b154b32339871eb24052
 stage_manifest:
   version: 1
   country: us
@@ -1610,7 +1610,11 @@ stages:
     predictor to the shared eight (microcosm#1712): business_farm_rental_income, SCF bussefarminc (X5704
     + X5714; CPS Schedule C, E and F leaves: self-employment including SSTB, farm operations, rent, partnership
     and S-corp, estate and trust, and farm rent). The balance-sheet QRF conditions on all nine, the two
-    tenure flags and the three liquid leaves.'
+    tenure flags and the three liquid leaves; its own_children_in_household is the count the eligibility-inputs
+    stage carries (written before the PUF support clone), or else the parent pointers counted within each
+    person_household_id, because a support clone keeps its source''s PH_SEQ and line numbers in its own
+    household, and the asset draw''s (PH_SEQ, A_LINENO) count then also counts the other copy''s children
+    (a microcosm#49 follow-up for the asset and auto-loan draws, which use that count).'
 - stage: ssi_disability_criteria
   survey: Census SIPP
   source: https://www.census.gov/programs-surveys/sipp.html
