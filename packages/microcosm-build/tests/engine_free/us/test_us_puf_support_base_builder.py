@@ -1223,6 +1223,70 @@ def test_spm_stage_receives_explicit_asec_source_paths(
     assert calls == [(frame, args.seed, 2022, {2022: tmp_path / "asec_education.zip"})]
 
 
+@pytest.mark.parametrize("execution", ["all", "pre_clone_enrichment"])
+@pytest.mark.parametrize("sampled", [True, False])
+def test_a_sampled_base_records_a_failing_spm_role_check_and_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    execution: str,
+    sampled: bool,
+) -> None:
+    """Task 2.7 · 4: the SPM role check is recorded on a sampled base.
+
+    ``--asec-sample-fraction`` (task 2.7 · 3) sets ``asec_sample_fraction``;
+    the test sets the attribute so that it runs before that option exists.
+    """
+
+    builder = _load_support_builder_module()
+    args = _raw_stage_args(builder, tmp_path)
+    args.asec_sample_fraction = 0.05 if sampled else None
+    frame = _raw_asec_frame()
+    _patch_raw_stage_sources(
+        monkeypatch,
+        builder,
+        frame=frame,
+        source_receipt=_pooled_source_receipt(tmp_path),
+    )
+    for name in (
+        "derive_us_cps_carried_inputs",
+        "with_us_prior_year_income_inputs",
+        "with_us_relationship_inputs",
+        "with_us_spm_independence_role",
+    ):
+        monkeypatch.setattr(builder, name, lambda value, **_kwargs: value)
+    monkeypatch.setattr(
+        builder,
+        "us_relationship_inputs_signal_gate",
+        lambda _frame: SimpleNamespace(passed=True, failures=(), details={}),
+    )
+    monkeypatch.setattr(
+        builder,
+        "us_spm_independence_role_signal_gate",
+        lambda _frame: SimpleNamespace(
+            passed=False, failures=("spm_role: stand-in.",), details={}
+        ),
+    )
+
+    def next_step(value, **_kwargs):
+        raise RuntimeError("Medicare step reached")
+
+    monkeypatch.setattr(builder, "with_us_medicare_take_up_input", next_step)
+    expected = (
+        (RuntimeError, "Medicare step reached")
+        if sampled
+        else (SystemExit, "SPM independence role signal gate failed")
+    )
+    with pytest.raises(expected[0], match=expected[1]):
+        if execution == "all":
+            builder._run_all(args)
+        else:
+            builder._pre_clone_enrichment_stage(
+                args,
+                frame,
+                {"weeks_unemployed_source_path": str(tmp_path / "asec_weeks.zip")},
+            )
+
+
 def test_real_spm_gate_payload_serializes_through_stage_completion(
     tmp_path: Path,
 ) -> None:

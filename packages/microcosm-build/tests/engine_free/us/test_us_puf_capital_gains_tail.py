@@ -1052,6 +1052,78 @@ def test_frame_gate_scopes_to_stage_attributable_worsening() -> None:
     assert noise_receipts["n"]["stage_worsened_share"] is False
 
 
+_WORSENED_LINE = "stand_in: over the threshold and worsened by the transfer."
+
+
+def _worsen_concentration(monkeypatch) -> None:
+    """Make the transfer's frame concentration check report one worsening."""
+
+    measure = tail_module._stage_attributable_concentration_failures
+
+    def worsened(pre_receipts, post_receipts, gate):
+        _failures, receipts = measure(pre_receipts, post_receipts, gate)
+        return [_WORSENED_LINE], receipts
+
+    monkeypatch.setattr(
+        tail_module, "_stage_attributable_concentration_failures", worsened
+    )
+
+
+def test_a_worsened_concentration_fails_the_transfer_by_default(monkeypatch) -> None:
+    _worsen_concentration(monkeypatch)
+    with pytest.raises(ValueError, match="worsened weighted concentration"):
+        transfer_puf_capital_gains_tail(_expanded_recipient_frame(), _donor(), seed=567)
+
+
+def test_a_caller_can_record_a_worsened_concentration_instead(monkeypatch) -> None:
+    expected_frame, expected_manifest = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(), _donor(), seed=567
+    )
+    received: list[list[str]] = []
+
+    def record(failures):
+        received.append(list(failures))
+        return []
+
+    _worsen_concentration(monkeypatch)
+    transferred, manifest = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(),
+        _donor(),
+        seed=567,
+        enforced_concentration_failures=record,
+    )
+    assert received == [[_WORSENED_LINE]]
+    assert _frame_digest(transferred) == _frame_digest(expected_frame)
+    assert manifest == expected_manifest
+
+
+def test_the_lines_a_caller_returns_still_fail_the_transfer(monkeypatch) -> None:
+    _worsen_concentration(monkeypatch)
+    with pytest.raises(ValueError, match="stand_in: over the threshold"):
+        transfer_puf_capital_gains_tail(
+            _expanded_recipient_frame(),
+            _donor(),
+            seed=567,
+            enforced_concentration_failures=lambda failures: list(failures),
+        )
+
+
+def test_a_caller_hears_of_a_passing_concentration_check() -> None:
+    received: list[list[str]] = []
+
+    def record(failures):
+        received.append(list(failures))
+        return []
+
+    transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(),
+        _donor(),
+        seed=567,
+        enforced_concentration_failures=record,
+    )
+    assert received == [[]]
+
+
 def test_undeclared_candidate_overlap_fails_loud() -> None:
     """microcosm#570 hardening: a donor/candidate column collision outside
     the declared partition (joint vector = donor-owned; donor tax-unit

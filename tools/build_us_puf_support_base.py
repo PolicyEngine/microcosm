@@ -1699,6 +1699,44 @@ def _report_step_start(report_fd: int, step: str) -> None:
 US_BASE_GATE_SCOPE = "us_base"
 _GEOGRAPHY_LADDER_WAIVER = "--allow-geography-ladder-gate-failures"
 
+#: Stub for tracker task 2.7 · 4's failing tests: today's behaviour, in which
+#: every check fails the build and nothing is recorded.
+TAIL_TRANSFER_CONCENTRATION_CHECK = "puf_capital_gains_tail_transfer_concentration"
+US_BASE_SAMPLE_INFORMATIONAL_CHECKS: dict[str, str] = {}
+
+
+class _BaseSampleChecks:
+    def __init__(self, *, enabled: bool) -> None:
+        self.enabled = False
+
+    @classmethod
+    def for_args(cls, args: argparse.Namespace) -> _BaseSampleChecks:
+        return cls(enabled=False)
+
+    def fails(self, check: str, gate: GateResult) -> bool:
+        return not gate.passed
+
+    def enforced(self, check: str, failures: Sequence[str]) -> list[str]:
+        return list(failures)
+
+    def absorb(self, records: Mapping[str, Mapping[str, object]]) -> None:
+        return None
+
+    def results(self) -> dict[str, dict[str, object]]:
+        return {}
+
+    def with_records(self, metadata: dict[str, object]) -> dict[str, object]:
+        return metadata
+
+    def section(self) -> dict[str, object] | None:
+        return None
+
+
+def _sample_checks_summary(
+    args: argparse.Namespace, stage_metadata: Mapping[str, Mapping[str, object]]
+) -> dict[str, object] | None:
+    return None
+
 
 def _final_gate_shadow_directory(args: argparse.Namespace) -> Path | None:
     """Where the finished shadow files go: beside the outputs.
@@ -4341,7 +4379,9 @@ def _pre_clone_enrichment_stage(
     }
 
 
-def _checked_gate_payload(gate, label: str) -> dict[str, object]:
+def _checked_gate_payload(
+    gate, label: str, *, check: str | None = None, sample_checks=None
+) -> dict[str, object]:
     passed = bool(gate.passed)
     failures = list(gate.failures)
     details = dict(gate.details)
