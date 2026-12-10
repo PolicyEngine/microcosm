@@ -321,6 +321,12 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # selects the donor role through resolve_acs_donor_channel). Outside
         # the registry.
         "acs_local_weeks_deferrals.py",
+        # Local-lane tax-scale predictors of the shared transfer (#2022): the
+        # ACS RETP and INTP answers ranked onto the fit donor's amounts, on
+        # the ACS-only frame right before the shared call, in temporary
+        # columns its result drops; tag-free (it selects the donor role
+        # through resolve_acs_donor_channel). Outside the registry.
+        "acs_local_tax_scale_predictors.py",
         # Local-lane voluntary-filing fill of ACS tax units with the donor's
         # SIPP model (#1720); outside the registry.
         "acs_local_voluntary_filing.py",

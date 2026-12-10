@@ -35,6 +35,7 @@ from microcosm.build.us_runtime.acs_pums import AcsPumsSource
 from microcosm.build.us_runtime.acs_transfer import (
     AcsImputedInput,
     AcsTransferPattern,
+    AcsTransferResult,
     declared_acs_transfer_target_families,
 )
 from microcosm.build.us_runtime.base_pool import spine_column
@@ -282,6 +283,118 @@ def test__given_source__then_stages_run_in_order_and_provenance_is_json_ready(
             "n_estimators": 37,
             "max_targets_per_fit": 8,
         },
+    }
+    json.dumps(result.provenance, allow_nan=False)
+
+
+# microcosm#2022: the local lane's tax-scale predictors reach the shared call
+# alone, and their temporary columns leave its result before anything else
+# reads the frame. Off (the default), the call is exactly as above.
+def test__given_tax_scale_predictors__then_only_the_shared_call_reads_them(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    events: list[tuple[Any, ...]] = []
+    base = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    raw_acs = object()
+    mapped_acs = object()
+    aligned_acs = object()
+    transferred_acs = object()
+    dropped_acs = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    pooled = object()
+    source = AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip")
+    target_families = {"person": {"tax_detail": ("taxable_interest_income",)}}
+    extensions = ("invented extension",)
+
+    def fake_load(actual_source, *, chunksize):
+        events.append(("load", actual_source))
+        return raw_acs, {"spine": "acs_2024_1yr"}
+
+    def fake_map(actual_raw):
+        events.append(("map", actual_raw))
+        return SimpleNamespace(frame=mapped_acs, native_inputs={})
+
+    def fake_align(actual_recipient, actual_donor, **kwargs):
+        events.append(("align", actual_recipient, actual_donor, kwargs))
+        return SimpleNamespace(
+            frame=aligned_acs,
+            extensions=extensions,
+            receipt={"issue": "microcosm#2022", "promoted_rows": np.int64(3)},
+        )
+
+    def fake_transfer(actual_recipient, actual_donor, **kwargs):
+        events.append(("transfer", actual_recipient, actual_donor, kwargs))
+        return AcsTransferResult(
+            frame=cast(Frame, transferred_acs), resolved_donor_channel="puf_support"
+        )
+
+    def fake_without(frame):
+        events.append(("without", frame))
+        return dropped_acs
+
+    def fake_pool(actual_base, actual_acs, *, acs_share):
+        events.append(("pool", actual_base, actual_acs, acs_share))
+        return pooled
+
+    monkeypatch.setattr(acs_multispine, "build_acs_pums_unit_frame", fake_load)
+    monkeypatch.setattr(acs_multispine, "map_acs_native_inputs", fake_map)
+    monkeypatch.setattr(acs_multispine, "align_acs_tax_scale_predictors", fake_align)
+    monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", fake_transfer)
+    monkeypatch.setattr(
+        acs_multispine, "without_acs_tax_scale_predictors", fake_without
+    )
+    monkeypatch.setattr(acs_multispine, "with_optional_acs_spine", fake_pool)
+    monkeypatch.setattr(
+        acs_multispine, "require_acs_receipt_anchor_sources", _must_not_run
+    )
+
+    result = acs_multispine.build_optional_acs_multispine(
+        cast(Frame, base),
+        source,
+        chunksize=25_000,
+        acs_share=0.4,
+        target_families=target_families,
+        donor_spine="asec_puf",
+        donor_channel="puf_support",
+        seed=19,
+        n_estimators=37,
+        tax_scale_predictors=True,
+    )
+
+    assert events == [
+        ("load", source),
+        ("map", raw_acs),
+        (
+            "align",
+            mapped_acs,
+            base,
+            {
+                "seed": 19,
+                "donor_channel": "puf_support",
+                "target_families": target_families,
+            },
+        ),
+        (
+            "transfer",
+            aligned_acs,
+            base,
+            {
+                "target_families": target_families,
+                "donor_spine": "asec_puf",
+                "donor_channel": "puf_support",
+                "seed": 19,
+                "n_estimators": 37,
+                "max_targets_per_fit": 8,
+                "person_predictor_extensions": extensions,
+            },
+        ),
+        ("without", transferred_acs),
+        ("pool", base, dropped_acs, 0.4),
+    ]
+    assert result.frame is pooled
+    assert result.provenance["acs_local_tax_scale_predictors"] == {
+        "issue": "microcosm#2022",
+        "promoted_rows": 3,
     }
     json.dumps(result.provenance, allow_nan=False)
 

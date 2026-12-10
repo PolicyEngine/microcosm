@@ -308,6 +308,9 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     # What build_optional_acs_multispine records for the separate ASEC-channel
     # income transfer pass (microcosm#1022).
     income_receipt = {"issue": "microcosm#1022", "donor_channel": "asec"}
+    # What build_optional_acs_multispine records for the shared transfer's
+    # tax-scale predictors (microcosm#2022).
+    tax_scale_receipt = {"issue": "microcosm#2022", "sources": ["invented"]}
     # What build_optional_acs_multispine records for the native FS receipt
     # anchor (microcosm#1022).
     anchor_receipt = {"issue": "microcosm#1022", "snap": {"units_anchored": 1}}
@@ -457,6 +460,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
                 ],
                 "acs_local_work_disability": work_disability_receipt,
                 "acs_local_income_transfer": income_receipt,
+                "acs_local_tax_scale_predictors": tax_scale_receipt,
                 "acs_local_receipt_anchors": anchor_receipt,
                 "acs_local_status_inputs": status_receipt,
                 "acs_local_se_health_premiums": se_health_receipt,
@@ -503,6 +507,18 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
             passed=True,
             failures=(),
             details={"per_spine": {}},
+        )
+
+    def fake_tax_scale_gate(frame, *, receipt, target_families):
+        assert frame is labelled
+        assert receipt is tax_scale_receipt
+        assert target_families is transfer_plan
+        order.append("tax_scale_gate")
+        return GateResult(
+            name="acs_local_tax_scale_predictors_signal",
+            passed=True,
+            failures=(),
+            details={"review_bar": 0.1},
         )
 
     def fake_sipp_load(path, *, time_period):
@@ -673,6 +689,9 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     )
     monkeypatch.setattr(
         builder, "acs_local_income_transfer_signal_gate", fake_income_gate
+    )
+    monkeypatch.setattr(
+        builder, "acs_local_tax_scale_predictor_signal_gate", fake_tax_scale_gate
     )
     monkeypatch.setattr(
         builder,
@@ -885,6 +904,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "native_receipt_anchors": True,
         "wic_take_up": True,
         "semp_covers_partnership_income": True,
+        "tax_scale_predictors": True,
         "donor_channel": builder.ACS_DONOR_CHANNEL_AUTO,
         "seed": 11,
         "n_estimators": 32,
@@ -915,6 +935,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "immigration",
         "work_disability_gate",
         "income_gate",
+        "tax_scale_gate",
         "ssi_disability",
         "ssi_disability_gate",
         "voluntary_filing",
@@ -976,6 +997,15 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "passed": True,
         "failures": [],
         "details": {"per_spine": {}},
+    }
+    # microcosm#2022: the tax-scale receipt and its gate, graded on the
+    # declared plan the shared call fitted.
+    assert summary["acs_local_tax_scale_predictors"] == tax_scale_receipt
+    assert summary["acs_local_tax_scale_predictors_gate"] == {
+        "name": "acs_local_tax_scale_predictors_signal",
+        "passed": True,
+        "failures": [],
+        "details": {"review_bar": 0.1},
     }
     assert captured["ssi_donor_base"] is base
     assert captured["sipp_load"] == (sipp_path, 2024)
@@ -1380,6 +1410,52 @@ def test_work_disability_gate_failures_abort_staging(monkeypatch) -> None:
     entries = builder._require_local_work_disability(result)
     assert entries["acs_local_work_disability"] is receipt
     assert entries["acs_local_work_disability_gate"]["passed"] is True
+
+
+def test_tax_scale_predictor_gate_failures_abort_staging(monkeypatch) -> None:
+    """microcosm#2022: no receipt, or a failed gate, never reaches the audit."""
+
+    builder = _load_builder_module()
+    plan = {"person": {"benefit_participation": ("takes_up_snap_if_eligible",)}}
+    without = builder.AcsMultispineResult(frame=_frame(), provenance={})
+    with pytest.raises(
+        SystemExit, match=r"no tax-scale predictor receipt \(microcosm#2022\)"
+    ):
+        builder._require_local_tax_scale_predictors(without, plan=plan)
+
+    receipt = {"issue": "microcosm#2022"}
+    result = builder.AcsMultispineResult(
+        frame=_frame(), provenance={"acs_local_tax_scale_predictors": receipt}
+    )
+    graded: list[object] = []
+
+    def gate(passed):
+        def grade(frame, *, receipt, target_families):
+            graded.append(target_families)
+            return GateResult(
+                name="acs_local_tax_scale_predictors_signal",
+                passed=passed,
+                failures=() if passed else ("invented: reporters_lost is 2, not 0.",),
+            )
+
+        return grade
+
+    monkeypatch.setattr(
+        builder, "acs_local_tax_scale_predictor_signal_gate", gate(False)
+    )
+    with pytest.raises(
+        SystemExit,
+        match="Local staging tax-scale predictor gate failed: invented: reporters",
+    ):
+        builder._require_local_tax_scale_predictors(result, plan=plan)
+
+    monkeypatch.setattr(
+        builder, "acs_local_tax_scale_predictor_signal_gate", gate(True)
+    )
+    entries = builder._require_local_tax_scale_predictors(result, plan=plan)
+    assert entries["acs_local_tax_scale_predictors"] is receipt
+    assert entries["acs_local_tax_scale_predictors_gate"]["passed"] is True
+    assert graded == [plan, plan]
 
 
 def test_receipt_anchor_gate_failures_abort_staging(monkeypatch) -> None:

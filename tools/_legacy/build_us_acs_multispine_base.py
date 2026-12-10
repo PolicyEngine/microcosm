@@ -148,6 +148,11 @@ from microcosm.build.us_runtime.acs_local_start_receipts import (
     ACS_LOCAL_START_RECEIPTS_KEY,
     acs_local_start_receipts,
 )
+from microcosm.build.us_runtime.acs_local_tax_scale_predictors import (
+    ACS_LOCAL_TAX_SCALE_PREDICTORS_ISSUE,
+    ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY,
+    acs_local_tax_scale_predictor_signal_gate,
+)
 from microcosm.build.us_runtime.acs_local_tips import load_acs_local_tips_donor
 from microcosm.build.us_runtime.acs_local_voluntary_filing import (
     ACS_LOCAL_VOLUNTARY_FILING_ISSUE,
@@ -845,6 +850,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         wic_take_up=True,
         # microcosm#1387: ACS SEMP already includes own-partnership income.
         semp_covers_partnership_income=True,
+        # microcosm#2022: the shared transfer reads RETP and INTP on the fit
+        # donor's scale in every person family.
+        tax_scale_predictors=True,
         # microcosm#1720: the donor's tip, overtime and car-loan models on
         # the ACS rows, after every other ACS-only step and before pooling.
         **obbba_input_donors,
@@ -897,6 +905,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     # microcosm#1022: the ACS rows' SNAP-relevant income leaves came from the
     # separate ASEC-channel pass; gate them before the input-null audit.
     income = _require_local_income_transfer(result)
+    # microcosm#2022: the shared transfer's aligned predictors kept every
+    # reporter and sign and left no temporary column on the frame.
+    tax_scale = _require_local_tax_scale_predictors(result, plan=transfer_plan)
     gc.collect()
     # microcosm#1022: run the donor's SIPP SSI disability-criteria model on
     # the ACS rows (it reads the income pass's disability_benefits) and gate
@@ -1051,6 +1062,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     summary.update(immigration)
     summary.update(work_disability)
     summary.update(income)
+    summary.update(tax_scale)
     summary.update(ssi_disability)
     summary.update(voluntary_filing)
     summary["local_esi_premiums"] = local_esi_premiums
@@ -1355,6 +1367,44 @@ def _require_local_income_transfer(result: AcsMultispineResult) -> dict[str, obj
     return {
         "acs_local_income_transfer": receipt,
         "acs_local_income_transfer_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_local_tax_scale_predictors(
+    result: AcsMultispineResult, *, plan: TargetFamilies
+) -> dict[str, object]:
+    """Gate the shared transfer's tax-scale predictors; return the summary entries.
+
+    ``build_optional_acs_multispine(tax_scale_predictors=True)`` records the
+    alignment's receipt in its provenance. The gate refuses a structural
+    break (a reporter lost, a sign changed, a blank filled, a value not from
+    the donor, a temporary column left on the frame) and other extension
+    definitions than the reviewed ones; shares and distances are recorded,
+    never graded. R2 requires neither entry.
+    """
+
+    receipt = result.provenance.get(ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY)
+    if not isinstance(receipt, dict):
+        raise SystemExit(
+            "ACS multispine recorded no tax-scale predictor receipt "
+            f"({ACS_LOCAL_TAX_SCALE_PREDICTORS_ISSUE}); the shared transfer read "
+            "the ACS answers on the survey's scale."
+        )
+    gate = acs_local_tax_scale_predictor_signal_gate(
+        result.frame, receipt=receipt, target_families=plan
+    )
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging tax-scale predictor gate failed: " + "; ".join(gate.failures)
+        )
+    return {
+        ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY: receipt,
+        f"{ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY}_gate": {
             "name": gate.name,
             "passed": gate.passed,
             "failures": list(gate.failures),
