@@ -24943,6 +24943,205 @@ def test_a_sample_build_is_configured_for_its_sample_before_it_starts(
     assert "'-sample-'" in capsys.readouterr().err
 
 
+# The base build's sample receipt (tracker task 2.7 · 5). The base build
+# (tools/build_us_puf_support_base.py --sample-fraction, tracker task 2.7 · 3)
+# writes it beside a base H5 it built on a seeded sample of its raw inputs. It
+# names those inputs' SHA-256 where the base sampler's receipt names a full
+# base.
+_BASE_BUILD_SAMPLE_SOURCE_HOUSEHOLDS = 4_500
+_BASE_BUILD_INPUT_SHA256 = {
+    "asec": {"2023": "1" * 64, "2024": "2" * 64, "2025": "3" * 64},
+    "puf_h5": "4" * 64,
+    "puf_source_year_csv": "5" * 64,
+    "acs_h5": "6" * 64,
+}
+
+
+def _base_build_sample_receipt(sampled_h5: Path) -> dict[str, object]:
+    """The complete receipt the base build writes beside ``sampled_h5``, in
+    the layout of 2.7 · 3's ``base_sample_receipt``."""
+
+    asec = [
+        {
+            "year": int(year),
+            "path": f"/inputs/asec_{year}.h5",
+            "sha256": sha256,
+            "households": 89_000,
+            "persons": 146_000,
+            "weighted_persons": 334_000_000.0,
+        }
+        for year, sha256 in _BASE_BUILD_INPUT_SHA256["asec"].items()
+    ]
+    return {
+        "kind": "us_base_build_sample",
+        "schema_version": 1,
+        "tool": "tools/build_us_puf_support_base.py",
+        "complete": True,
+        "source": {
+            "asec": asec,
+            "acs_h5": {
+                "path": "/inputs/acs_2022.h5",
+                "sha256": _BASE_BUILD_INPUT_SHA256["acs_h5"],
+            },
+            "puf_h5": {
+                "path": "/inputs/puf_2024.h5",
+                "sha256": _BASE_BUILD_INPUT_SHA256["puf_h5"],
+            },
+            "puf_source_year_csv": {
+                "path": "/inputs/puf_2015.csv",
+                "sha256": _BASE_BUILD_INPUT_SHA256["puf_source_year_csv"],
+            },
+        },
+        "design": {
+            "unit": "asec_household_unit",
+            "fraction": 0.05,
+            "seed": 3,
+            "numpy_version": "2.2.6",
+        },
+        "selection": {
+            "source_households": _BASE_BUILD_SAMPLE_SOURCE_HOUSEHOLDS,
+            "certainty_source_households": 1_200,
+            "drawn_source_households": 3_300,
+            "persons": 11_000,
+            "households": _SAMPLED_HOUSEHOLDS,
+            "puf_donor_returns": 7_000,
+            "acs_rent_donor_heads": 6_000,
+        },
+        "output": {
+            "path": str(sampled_h5),
+            "sha256": hashlib.sha256(_SAMPLED_BASE_BYTES).hexdigest(),
+            "size_bytes": len(_SAMPLED_BASE_BYTES),
+        },
+    }
+
+
+def _base_build_sample_fixture(tmp_path: Path) -> tuple[Path, Path]:
+    """A base H5 built on a sample (its bytes only) and the base build's
+    sample receipt beside it."""
+
+    sampled_h5 = tmp_path / "base-out" / "base_populace_us_2024_puf_support.h5"
+    sampled_h5.parent.mkdir(parents=True)
+    sampled_h5.write_bytes(_SAMPLED_BASE_BYTES)
+    receipt = sampled_h5.parent / "sample_receipt.json"
+    receipt.write_text(json.dumps(_base_build_sample_receipt(sampled_h5)))
+    return sampled_h5, receipt
+
+
+def test_a_sample_build_reads_the_base_builds_sample_receipt_for_its_own_h5(
+    tmp_path: Path,
+) -> None:
+    """Anthony's answer to 2.7 · 5's question 1 ("1A"): a base built on a
+    sample has no full base, so the build record's ``sample`` section sets
+    ``full_base_sha256`` to null and names the raw inputs' SHA-256 in
+    ``source_inputs``."""
+    builder = _load_builder_module()
+    sampled_h5, receipt = _base_build_sample_fixture(tmp_path)
+
+    try:
+        sample = builder._read_sample_receipt(receipt, base_h5=sampled_h5)
+    except ValueError as error:
+        pytest.fail(f"--sample-receipt refused the base build's receipt: {error}")
+
+    assert sample == {
+        "receipt": {
+            "path": str(receipt.resolve()),
+            "sha256": hashlib.sha256(receipt.read_bytes()).hexdigest(),
+        },
+        "sampled_h5_sha256": hashlib.sha256(_SAMPLED_BASE_BYTES).hexdigest(),
+        "full_base_sha256": None,
+        "source_inputs": _BASE_BUILD_INPUT_SHA256,
+        "fraction": 0.05,
+        "seed": 3,
+        "households": _SAMPLED_HOUSEHOLDS,
+        "source_households": _BASE_BUILD_SAMPLE_SOURCE_HOUSEHOLDS,
+    }
+    # The receipt of another H5: the release would run on households the
+    # receipt does not describe.
+    other_h5 = tmp_path / "other.h5"
+    other_h5.write_bytes(b"another base")
+    with pytest.raises(ValueError, match="not the H5 the receipt"):
+        builder._read_sample_receipt(receipt, base_h5=other_h5)
+    # A base build that did not load the ACS records no ACS digest.
+    without_acs = _base_build_sample_receipt(sampled_h5)
+    without_acs["source"]["acs_h5"] = {"path": None, "sha256": None}
+    receipt.write_text(json.dumps(without_acs))
+    assert builder._read_sample_receipt(receipt, base_h5=sampled_h5)[
+        "source_inputs"
+    ] == {**_BASE_BUILD_INPUT_SHA256, "acs_h5": None}
+
+
+def test_a_sample_build_is_configured_for_the_base_builds_sample(
+    tmp_path: Path,
+) -> None:
+    builder = _load_builder_module()
+    sampled_h5, receipt = _base_build_sample_fixture(tmp_path)
+
+    try:
+        args = builder._parse_args(
+            _sample_build_argv(sampled_h5, receipt, tmp_path / "out")
+        )
+    except SystemExit:
+        pytest.fail("--sample-receipt refused the base build's receipt")
+
+    assert args.sample == builder._read_sample_receipt(receipt, base_h5=sampled_h5)
+    assert args.sample["full_base_sha256"] is None
+    assert args.target_surface == "national_state"
+    assert args.maximum_microsim_batch_size == _SAMPLED_HOUSEHOLDS // 3
+
+
+def test_a_sample_build_refuses_a_base_build_receipt_it_cannot_read_whole(
+    tmp_path: Path,
+) -> None:
+    """A pending receipt (written before the H5, ``complete`` false), and a
+    complete one without a raw input's digest, describe no base the build
+    could name."""
+    builder = _load_builder_module()
+    sampled_h5, receipt = _base_build_sample_fixture(tmp_path)
+    complete = _base_build_sample_receipt(sampled_h5)
+
+    pending = {
+        "kind": "us_base_build_sample",
+        "schema_version": 1,
+        "tool": "tools/build_us_puf_support_base.py",
+        "complete": False,
+        "design": complete["design"],
+        "output": {"path": str(sampled_h5), "sha256": None},
+    }
+    receipt.write_text(json.dumps(pending))
+    with pytest.raises(ValueError, match="before it finished"):
+        builder._read_sample_receipt(receipt, base_h5=sampled_h5)
+
+    def with_source(**changed: object) -> dict[str, object]:
+        source = {**complete["source"], **changed}
+        return {
+            **complete,
+            "source": {key: value for key, value in source.items() if value != "-"},
+        }
+
+    unreadable = (
+        ({**complete, "complete": None}, "before it finished"),
+        (with_source(puf_h5="-"), "lacks a field"),
+        (with_source(puf_source_year_csv={"path": "/p.csv"}), "lacks a field"),
+        (with_source(puf_h5={"path": "/p.h5", "sha256": None}), "SHA-256"),
+        (with_source(asec=[]), "ASEC"),
+        (
+            with_source(
+                asec=[
+                    {"year": 2024, "sha256": "2" * 64},
+                    {"year": 2024, "sha256": "3" * 64},
+                ]
+            ),
+            "ASEC",
+        ),
+        (with_source(asec=[{"year": 2024, "sha256": "not a digest"}]), "SHA-256"),
+        ({**complete, "schema_version": 2}, "base sample receipt"),
+    )
+    for changed, message in unreadable:
+        receipt.write_text(json.dumps(changed))
+        with pytest.raises(ValueError, match=message):
+            builder._read_sample_receipt(receipt, base_h5=sampled_h5)
+
+
 def test_a_sample_builds_ids_say_it_is_a_sample() -> None:
     builder = _load_builder_module()
     started = datetime(2026, 12, 3, 12, 0, 0, tzinfo=UTC)
