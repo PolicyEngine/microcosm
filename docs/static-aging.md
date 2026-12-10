@@ -229,7 +229,11 @@ the tolerance loosened, never tightened, to every weight vector raking could
 return and accept. Float64 arithmetic and HiGHS only propose multipliers: a
 cell whose needed average ratio lies outside the bounds (or is not a normal
 float64 number) proposes that cell alone, and the duals of a linear program
-that minimizes the cells' total violation propose the rest. The linear
+that minimizes the cells' total violation propose the rest, as given and
+shifted down by one amount. HiGHS meets the dual constraints only to its
+tolerance, so a household the program keeps above its lower bound can get a
+slightly positive term, which voids the certificate when the ratios have no
+upper bound; the shift makes every term negative. The linear
 program works in the ratios `w / d`, with each cell's row divided by its
 target and each record's column scaled by a power of two halfway between its
 largest and smallest share of a cell's target, so a household whose weight

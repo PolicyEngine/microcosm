@@ -744,6 +744,38 @@ def test_no_solver_status_is_an_infeasibility_verdict(monkeypatch) -> None:
         ), reply
 
 
+def test_duals_with_a_slightly_positive_record_term_are_shifted_into_a_proof(
+    monkeypatch,
+) -> None:
+    """Round 8 of microcosm#1950: HiGHS meets the dual constraints only to
+    its tolerance, so a record the program leaves above its lower bound can
+    get a slightly positive term ``c_h``, and under ``U = inf`` one positive
+    ``c_h`` voids the certificate. The 120-household fixture of
+    test_static_aging lost its proof that way. Here ``X = [[1, 1], [0, 1]]``,
+    ``T = [1, 0.5]``, ``d = 1``, unbounded: margin A needs ``w_0 = 1``, so
+    margin B needs ``w_1 = -0.5``. The duals ``(1, -0.5)`` prove it with
+    ``c_0 = 0``; HiGHS-style duals ``(1 + 1e-9, -0.5)`` give
+    ``c_0 = 1e-9``, prove nothing as given, and prove it once shifted. The
+    same duals prove nothing on the feasible ``T = [1, 1.5]``."""
+    matrix = sparse.csr_matrix(np.array([[1.0, 1.0], [0.0, 1.0]]))
+    base = np.ones(2)
+    duals = np.array([1.0 + 1e-9, -0.5])
+    reply = optimize.OptimizeResult(
+        status=0,
+        message="Optimization terminated successfully.",
+        fun=0.5,
+        eqlin=optimize.OptimizeResult(marginals=duals),
+    )
+    monkeypatch.setattr(optimize, "linprog", lambda *args, **kwargs: reply)
+    infeasible, feasible = np.array([1.0, 0.5]), np.array([1.0, 1.5])
+    for sign in (1.0, -1.0):
+        assert not raking_module._proves_infeasible(
+            matrix, base, infeasible, 0.0, math.inf, 1e-9, sign * duals / infeasible
+        )
+    assert raking_module._feasible(matrix, base, infeasible, 0.0, math.inf) is False
+    assert raking_module._feasible(matrix, base, feasible, 0.0, math.inf) is None
+
+
 def test_a_feasible_problem_highs_called_infeasible_gets_no_verdict() -> None:
     """r4 of microcosm#1950: ``X = [[16384, 512], [2 ** -21, 2 ** -14],
     [2 ** -28, 2 ** -25]]``, ``d = [0.0625, 1, 4]``, bounds ``[0.5, 4]``,

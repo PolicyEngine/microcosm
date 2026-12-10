@@ -51,7 +51,8 @@ weights meeting the margins to the tolerance would give (a Farkas
 certificate; see :func:`_proves_infeasible`). Float64 arithmetic and the
 HiGHS linear program only propose multipliers: a margin's needed average
 ratio proposes that margin alone, and the duals of a linear program that
-minimizes the margins' total violation propose the rest. Neither a float64
+minimizes the margins' total violation, as given and shifted so no record's
+term is positive, propose the rest. Neither a float64
 comparison nor a solver status is a verdict. A proposal the exact check does
 not confirm proves nothing, nor does a computation that failed numerically:
 an overflow, a linear program that ends in a model error or any other status,
@@ -684,6 +685,41 @@ def _proves_infeasible(
     return lhs < rhs
 
 
+def _shifted(scaled: sparse.csr_matrix, duals: np.ndarray) -> np.ndarray | None:
+    """``duals`` less one amount ``e``, chosen so every record's term is negative.
+
+    For dual weights ``y`` on the rows divided by their targets, record
+    ``h``'s term in :func:`_proves_infeasible` is ``c_h = sum_k a_hk y_k``,
+    with ``a_hk`` its share of margin ``k``'s target. A record the program
+    leaves above its lower bound has ``c_h = 0`` in exact arithmetic, but
+    HiGHS meets that only to its dual feasibility tolerance (``1e-7``), and
+    float64 rounds it, so ``c_h`` can come out slightly positive. Under
+    ``U = inf`` one positive ``c_h`` voids the certificate, so the duals of
+    a jointly infeasible problem proved nothing (microcosm#1950's round-8
+    job: the 120-household fixture). Every share is non-negative, so
+    subtracting ``e`` from every dual lowers ``c_h`` by ``e`` times the
+    record's total share ``s_h``. ``e`` is twice the largest ``c_h / s_h``
+    plus ``2 ** -40`` of the largest dual, for float64 rounding, and costs
+    the certificate's right side about ``e`` per margin. ``c_h / s_h`` is
+    the same in ``scaled``, the program's column-scaled coefficients, which
+    are finite and within HiGHS's range. The result is only a proposal:
+    :func:`_proves_infeasible` decides.
+
+    Returns:
+        The shifted duals, or ``None`` when ``e`` is not a positive finite
+        number.
+    """
+    shares = np.asarray(scaled.sum(axis=1)).ravel()
+    held = shares > 0.0
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        excess = (scaled @ duals)[held] / shares[held]
+        largest = float(np.max(np.abs(duals), initial=0.0))
+        shift = 2.0 * max(float(np.max(excess, initial=0.0)), 0.0) + 2.0**-40 * largest
+    if not (math.isfinite(shift) and shift > 0.0):
+        return None
+    return duals - shift
+
+
 def _feasible(
     matrix: sparse.csr_matrix,
     base: np.ndarray,
@@ -696,8 +732,9 @@ def _feasible(
 
     The linear program minimizes the margins' total violation
     ``sum_k |sum_h a_hk r_h - 1|`` over the bounds (a phase-one program,
-    which always has a solution), and its equality duals, divided by the
-    targets, propose multipliers to :func:`_proves_infeasible`. Only that
+    which always has a solution), and its equality duals, as given and
+    shifted by :func:`_shifted`, divided by the targets, propose multipliers
+    to :func:`_proves_infeasible`. Only that
     exact check gives ``False``: HiGHS's statuses, its presolve and the
     scaling below decide only whether a proposal is found, never a verdict.
     (r4 of microcosm#1950 found a three-record problem with a feasible
@@ -734,9 +771,10 @@ def _feasible(
     arises at ``L = 0`` and ``U = inf``.
 
     Returns:
-        ``False`` only when the program's duals, or their negation, pass
-        :func:`_proves_infeasible` on the original rows, targets and bounds:
-        no weights within the bounds meet the margins to the tolerance.
+        ``False`` only when the program's duals, or their negation, as given
+        or shifted, pass :func:`_proves_infeasible` on the original rows,
+        targets and bounds: no weights within the bounds meet the margins to
+        the tolerance.
         ``True`` when HiGHS finds ratios within the bounds as given with a
         total violation of at most ``1e-7`` (this only words the error
         message). ``None``, with no verdict, otherwise: when the duals prove
@@ -832,11 +870,20 @@ def _feasible(
     duals = getattr(getattr(result, "eqlin", None), "marginals", None)
     if violation > 0.0 and duals is not None:
         # The duals weight rows divided by their targets; divided by the
-        # targets too, they weight the original rows. Either sign is tried:
-        # a proposal costs nothing but the check.
-        with np.errstate(over="ignore", under="ignore", invalid="ignore"):
-            proposal = np.asarray(duals, dtype=np.float64) / targets
-        for multipliers in (proposal, -proposal):
+        # targets too, they weight the original rows. Either sign is tried,
+        # as given and then shifted (see _shifted): a proposal costs nothing
+        # but the check.
+        duals = np.asarray(duals, dtype=np.float64)
+        for weights in (
+            duals,
+            -duals,
+            _shifted(scaled, duals),
+            _shifted(scaled, -duals),
+        ):
+            if weights is None:
+                continue
+            with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+                multipliers = weights / targets
             if _proves_infeasible(
                 matrix, base, targets, lower, upper, tolerance, multipliers
             ):
