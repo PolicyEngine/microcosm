@@ -359,15 +359,15 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": "7c8d3cd358e4e3a990c8051d34ecbfec0be67f9f66ddd07225ef68ad5f31467a",
-    "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": "c73dec3ea5b8442beeb52ef261fe825a97c121cfda66028b2aad25d9173820ff",
-    "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
-    "graph_nodes": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a",
+    "authority": '7c8d3cd358e4e3a990c8051d34ecbfec0be67f9f66ddd07225ef68ad5f31467a',
+    "early_families": 'acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed',
+    "full_checkpoint": 'f25fdeb869659476c0b7f04d94968671df7a38f700c264c55d4d6ca1e18ca669',
+    "gap_fill_schedule": '153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358',
+    "graph_nodes": 'c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": "c62de4fab1dc59bf5990357961612a8dae4007f01032a8c47a95fef17de775a2",
-    "late_schedule": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
+    "late_resource_semantics": 'ea0d2c6bfcb7a38cee3832bb1513e138ed07b446777e64c4f6a39578fd97a470',
+    "late_schedule": '35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
     # #1258: puf_support's source bytes carry the S-corp leaf from the
@@ -455,9 +455,9 @@ EXPECTED_HASHES = {
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    "seed_map": "e4efa983ff62f81c7a3cfe14240956d96295e7cf02faacb275580f40ea6d1ad3",
-    "seed_protocol": "14ca764701b6761450fe0ac6d50e3c1edf571cff1dfc6890b77699b2658dfab5",
-    "source_manifest": "e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47",
+    "seed_map": 'bfcbe05146e542c4ac002610fa13e5f02bedb3c170acf02bfadfee24be98e11a',
+    "seed_protocol": 'd462f32acb6feceec72d7336e4d376aefea3044b3bd77a565fc60c4487ba80a5',
+    "source_manifest": '5faef4e012ac40fbf0c47a1567c215feffe2d7e6ffc4a86e015fe648dab377ae',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }

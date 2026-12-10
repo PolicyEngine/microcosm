@@ -3,8 +3,8 @@
 Writes ``be/transport_atomic_geography_support.json``, one row per NIS 2025
 commune that ``be/precal_references.json`` names as atomic geography support,
 and ``be/geography_assignment.json``, one national commune draw followed by four
-derived layers. Both stay inactive: the package and transport spec loaders
-read and hash them, but Belgium declares no transport graph to consume them.
+derived layers. The package and transport spec loaders read and hash both, and
+Belgium's family-benefit graph selects them.
 Every number-shaping choice here is METHOD-CARD-BE row BE-MC12, adopted by Max
 2026-11-28 (d1902) with NGI's 2025 language file as the language-region source.
 
