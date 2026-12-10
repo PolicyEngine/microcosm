@@ -381,8 +381,8 @@ def test_compares_the_shared_rows_and_lists_the_rest(builds):
     weighting_record = payload["yardstick"]["weighting"]
     assert weighting_record["row_mapping"] == "us_acs_local.v1"
     assert weighting_record["same_weights_from_reference_rows"] is True
-    assert payload["yardstick"]["loss_cap"] == 1.0
-    assert payload["yardstick"]["sensitivity_loss_caps"] == [10.0]
+    assert payload["yardstick"]["loss_cap"] == 10.0
+    assert payload["yardstick"]["sensitivity_loss_caps"] == [1.0]
     identity = payload["identity_comparison"]
     assert identity["shared_targets_with_different_values"] == 1
     assert identity["fields"]["policyengine_us"]["same"] is False
@@ -515,18 +515,18 @@ def test_compiled_rows_the_mode_leaves_out_are_outside_the_blocking_subset():
     )
 
 
-def test_the_yardstick_cap_is_the_national_scorers():
+def test_the_yardstick_cap_is_the_local_releases_county_cap():
     source = (
         paths_for("microcosm-build").repository
         / "tools"
-        / "build_us_fiscal_refresh_release.py"
+        / "build_us_acs_local_release.py"
     ).read_text()
     caps = [
         node.value.value
         for node in ast.parse(source).body
         if isinstance(node, ast.Assign)
         and any(
-            isinstance(target, ast.Name) and target.id == "US_FISCAL_TARGET_LOSS_CAP"
+            isinstance(target, ast.Name) and target.id == "COUNTY_TARGET_LOSS_CAP"
             for target in node.targets
         )
     ]

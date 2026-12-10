@@ -31,9 +31,10 @@ its US adapter:
   ``us_acs_local_county.v2`` of ``tools/us_acs_local_county_surface.py`` when
   county or ACS household rows are compared), computed from those rows alone,
   so both builds carry the same weights. The tool checks that the reference's
-  copies of the rows give the same weights. The loss cap is 1.0, the US
-  national release scorer's (``US_FISCAL_TARGET_LOSS_CAP``); each other cap a
-  build calibrated with is reported as a sensitivity line.
+  copies of the rows give the same weights. The loss cap is 10, the local
+  release's county-mode cap (``COUNTY_TARGET_LOSS_CAP``) and the UK scorers';
+  each other cap a build calibrated with (1.0 for a state-mode build) is
+  reported as a sensitivity line.
 - **Own weights.** As a check on the reading, the tool recomputes each build's
   weights over its own whole surface under the mapping it recorded, and
   compares their digest with the one the build recorded.
@@ -93,9 +94,12 @@ BUILD_MANIFEST_FILENAME = "build_manifest.json"
 RELEASE_MANIFEST_FILENAME = "release_manifest.json"
 RUN_IDENTITY_FILENAME = "run_identity.json"
 GATE_SUMMARY_FILENAME = "gate_summary.json"
-#: The yardstick's loss cap: the US national release scorer's
-#: (``tools/build_us_fiscal_refresh_release.py`` ``US_FISCAL_TARGET_LOSS_CAP``).
-DEFAULT_LOSS_CAP = 1.0
+#: The yardstick's loss cap: the local release's county-mode cap
+#: (``tools/build_us_acs_local_release.py`` ``COUNTY_TARGET_LOSS_CAP``), which
+#: is also the cap of both UK scorers (``UK_SCORE_LOSS_CAP``,
+#: ``UK_LOCAL_TARGET_LOSS_CAP``). Read from the constant's source in the tests,
+#: not imported: the release tool loads the engine.
+DEFAULT_LOSS_CAP = 10.0
 STATE = "state"
 CONGRESSIONAL_DISTRICT = "congressional_district"
 COUNTY = "county"
