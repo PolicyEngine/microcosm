@@ -8742,11 +8742,10 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
             "id": "cd_soi_deferred_district_measures",
             "status": "reviewed_exclusion",
             "reason": (
-                "District-file measures whose district rows would be new "
-                "targets, or that bind no variable under their id, compile to "
-                "no target: new in the district file at Chronicle 13294b93, "
-                "read from the right IRS column since then (microcosm#1038), "
-                "or renamed there. Each entry gives its reason."
+                "District-file measures whose district rows have no state "
+                "parent on the local surface, or that bind no variable under "
+                "their id, compile to no target. Each entry gives its reason "
+                "and where it is decided (microcosm#1731)."
             ),
             "measures": dict(
                 sorted(US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES.items())

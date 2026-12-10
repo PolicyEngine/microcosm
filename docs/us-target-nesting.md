@@ -341,7 +341,10 @@ every concept that the district file's bound rows measure.
   13294b93. Their district rows would be new targets, so the compile defers
   them (`deferred_district_measures` in `us/fiscal_target_registers.json`),
   with the other district measures that are new in the file; microcosm#1731
-  binds new district families.
+  binds new district families. Since microcosm#1731 the district rows of
+  SALT compile and nest, with those of wages, taxable income, the child tax
+  credit and real estate taxes. The premium tax credit's stay deferred: the
+  CMS ACA rows supersede its state rows, so they have no parent.
 - **What stayed in the compile** was declared under `compile_rules`: rows 1
   and 2 (capital gains, taxable interest: each row multiplied by one factor,
   `control / published national total`) and row 3 (state AGI bands, a
@@ -708,10 +711,11 @@ gaps: the known gap's rows (`held_out_of_national_solve`), the predicate
 `held_out_known_gap` and the receipt's `held_out_known_gap_targets`. The
 selection still refuses a dropped row that its exclusion does not name.
 
-The district file binds the charitable deduction, so its district rows nest
-in the state rows of the pair, after those took the Table 2.1 level, as the
-other paired measures do. The district rows of SALT and real estate taxes are deferred
-(`deferred_district_measures`), so those two have none.
+The district file binds the charitable deduction, SALT and real estate taxes,
+so their district rows nest in the state rows of the pair, after those took
+the Table 2.1 level, as the other paired measures do. The district rows of
+SALT and real estate taxes compile since microcosm#1731; until then the
+compile deferred them (`deferred_district_measures`).
 
 ## Rows 1 to 3 in the one call
 

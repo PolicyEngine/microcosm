@@ -341,69 +341,31 @@
     "deferred_district_measures": {
       "description": [
         "Measures of an IRS SOI congressional-district file whose district facts",
-        "compile to no target yet, at every vintage and in every mode. Each was",
-        "bound by no district target before the feed re-pin to Chronicle 13294b93",
-        "(the re-pin would add it as a new target), or binds no variable under its",
-        "id there."
+        "compile to no target yet, at every vintage and in every mode: their district",
+        "rows have no state parent on the local surface, or the measure binds no",
+        "variable under its id. Each entry gives its reason and where it is decided.",
+        "The district measures that were new at the feed re-pin to Chronicle 13294b93",
+        "(PolicyEngine/chronicle#451) and have a state parent compile and nest since",
+        "microcosm#1731; scored_only_district_measures says which of them never train."
       ],
       "key": "measure_id",
       "value": "reason",
       "entries": [
         {
-          "measure_id": "ctc_amount",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "ctc_claims",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "limited_state_local_taxes_amount",
-          "reason": "The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column). It reads the right column now, so its district rows would be new targets; they are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "limited_state_local_taxes_returns",
-          "reason": "The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column). It reads the right column now, so its district rows would be new targets; they are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
           "measure_id": "mortgage_interest_paid_amount",
-          "reason": "IRS column A19300/N19300 is home mortgage interest paid to financial institutions: one part of the home mortgage interest deduction, not the whole interest deduction. Chronicle named it interest_paid_deduction_* in the district file before PolicyEngine/chronicle#451, and the compile bound it to interest_deduction, the variable of Table 2.1's national interest paid deduction. Under its own id it binds no variable: which one it binds (deductible_mortgage_interest is the closest) is a decision of its own (microcosm#1760)."
+          "reason": "IRS column A19300/N19300 is home mortgage interest paid to financial institutions: one part of the home mortgage interest deduction, not the whole interest deduction. Chronicle named it interest_paid_deduction_* in the district file before PolicyEngine/chronicle#451, and the compile bound it to interest_deduction, the variable of Table 2.1's national interest paid deduction. Under its own id it binds no variable: which one it binds (deductible_mortgage_interest is the closest) is a decision of its own (microcosm#1731)."
         },
         {
           "measure_id": "mortgage_interest_paid_returns",
-          "reason": "IRS column A19300/N19300 is home mortgage interest paid to financial institutions: one part of the home mortgage interest deduction, not the whole interest deduction. Chronicle named it interest_paid_deduction_* in the district file before PolicyEngine/chronicle#451, and the compile bound it to interest_deduction, the variable of Table 2.1's national interest paid deduction. Under its own id it binds no variable: which one it binds (deductible_mortgage_interest is the closest) is a decision of its own (microcosm#1760)."
+          "reason": "IRS column A19300/N19300 is home mortgage interest paid to financial institutions: one part of the home mortgage interest deduction, not the whole interest deduction. Chronicle named it interest_paid_deduction_* in the district file before PolicyEngine/chronicle#451, and the compile bound it to interest_deduction, the variable of Table 2.1's national interest paid deduction. Under its own id it binds no variable: which one it binds (deductible_mortgage_interest is the closest) is a decision of its own (microcosm#1731)."
         },
         {
           "measure_id": "premium_tax_credit_amount",
-          "reason": "The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column). It reads the right column now, so its district rows would be new targets; they are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+          "reason": "Its district rows have no state parent on the local surface: since microcosm#1720 the local compile drops the state premium tax credit rows, which the CMS 2024 ACA rows supersede, and no local family takes cms_aca yet (microcosm#1994). The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column), and reads the right one now."
         },
         {
           "measure_id": "premium_tax_credit_returns",
-          "reason": "The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column). It reads the right column now, so its district rows would be new targets; they are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "real_estate_taxes_amount",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "real_estate_taxes_claims",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "taxable_income_amount",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "taxable_income_returns",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "wages_salaries_amount",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "wages_salaries_returns",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+          "reason": "Its district rows have no state parent on the local surface: since microcosm#1720 the local compile drops the state premium tax credit rows, which the CMS 2024 ACA rows supersede, and no local family takes cms_aca yet (microcosm#1994). The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column), and reads the right one now."
         }
       ]
     },
@@ -508,6 +470,20 @@
           "reason": "SOI counts the individuals on the returns filed. The row counts the individuals of every modeled tax unit in the district, filer or not: the mask of the SOI rows has no filer condition (microcosm#1644).",
           "references": [
             "microcosm#1644"
+          ]
+        },
+        {
+          "measure_id": "wages_salaries_amount",
+          "reason": "IRS column A00200 is the salaries and wages of Form 1040 line 1z, from W-2 box 1, which leaves out traditional 401(k) and 403(b) elective deferrals. The row binds the gross employment_income; the wage the engine taxes is irs_employment_income, employment_income less pre_tax_contributions (microcosm#1191).",
+          "references": [
+            "microcosm#1191"
+          ]
+        },
+        {
+          "measure_id": "wages_salaries_returns",
+          "reason": "IRS column N00200 counts the returns with salaries and wages at Form 1040 line 1z, net of elective deferrals. The row counts tax units with a positive gross employment_income (microcosm#1191).",
+          "references": [
+            "microcosm#1191"
           ]
         }
       ]

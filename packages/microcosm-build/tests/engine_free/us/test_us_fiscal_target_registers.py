@@ -16,7 +16,10 @@ exclusions moved again when the SOI state, US and district rows moved to tax
 year 2023 (microcosm#1760): their 19 Historic Table 2 entries name the tax
 year 2023 cells. ``scored_only_district_measures`` is new with microcosm#1731
 and had no literal before it; the compile does not read it, so no compile pin
-moves with it.
+moves with it. With microcosm#1731 ten measures left
+``deferred_district_measures`` (wages, taxable income, the child tax credit,
+real estate taxes and limited state and local taxes, returns and amounts):
+its digest moved, and so do the compiles that bind their district rows.
 
 The pinned-feed tests compile the pinned feed under four flag sets and pin
 the full registry JSON, and pin the exclusion receipt; they were measured
@@ -75,12 +78,13 @@ PINNED_REGISTERS = {
     ("fiscal_targets", "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS"): (
         "0209724942fcbafcd460630749e066fe46d0efdf2d44f61b18a8ce6279e63ed4"
     ),
+    # Ten measures left it with microcosm#1731.
     ("fiscal_targets", "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES"): (
-        "f2e1133cbe06fc576fb22068403331d6be310732c7a3f5cbd545f06831cbe9be"
+        "89b1f75fbca412ad48fd70d53130334c766282787b14855e29c017b4e4931ab4"
     ),
     # No literal before it: the district rows that never train (microcosm#1731).
     ("fiscal_targets", "US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES"): (
-        "5b7f40c75951c8aa5fbe30081a77ab8b0aff4915cdc034129f891b07fb89ac7e"
+        "e6657f2e11a047f15553d7ba2c37bd3af4035f1020fa3d10f8373d8e0bf604f6"
     ),
     # No literal before it: the register of fix 3 (microcosm#1760).
     ("fiscal_targets", "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS"): (

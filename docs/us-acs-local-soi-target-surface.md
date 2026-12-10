@@ -131,6 +131,16 @@ row:
 | `irs_soi` | 4,329 | 0 | 25,208 |
 | **Admin specs** | **4,482** | **153** | **25,361** |
 
+**Since microcosm#1731** ten of the fourteen deferred district measures
+compile: wages, taxable income, the child tax credit, real estate taxes and
+limited state and local taxes, returns and amounts. Their state rows were
+targets already, and their district rows nest in them in `full` and
+`state_cd`, as every district row does. The district rows of wages are scored
+only, in `state_cd` ([Scored-only district
+measures](#scored-only-district-measures)). The premium tax credit and the
+district file's mortgage interest stay deferred ([What stays off the
+surface](#what-stays-off-the-surface)).
+
 **Since microcosm#1528** the `age` family is in `--families` by default, and
 the pinned feed's scope lists the Census Vintage 2025 state age rows (816
 rows, at the same Chronicle commit). With the family `state` calibrates to
@@ -385,14 +395,17 @@ the keys of every row that the shared cross-grain operator reconciles.
 
 | Rows | Rows on the pinned feed | Why |
 |---|---:|---|
-| District rows of the 14 measures in the `deferred_district_measures` register | 6,104 | The compiler drops them (`us/fiscal_target_registers.json`, one reason per measure). Twelve would be new district targets, which are for microcosm#1731: CTC, real estate taxes, taxable income, wages, and SALT and the premium tax credit, which the district file reads from the right IRS column since chronicle#451 (microcosm#1038). The district file's mortgage interest (`mortgage_interest_paid_*`, column A19300) is one part of the interest-paid deduction and binds no variable under that id; which variable it binds is a decision of its own |
-| District rows of states with one district on the 118th plan (AK, DE, DC, ND, SD, VT, WY) | 343 | The district row is the whole state, so it carries no district information. Through the crosswalk it is 7 districts on the 119th plan x 49 measures. Montana has two districts on the 118th plan, so its rows nest. On the 117th plan, the plan of the file of tax year 2022, Montana had one district, and these rows were 9 districts x 50 measures, 450 rows |
+| District rows of the 4 measures in the `deferred_district_measures` register | 1,744 | The compiler drops them (`us/fiscal_target_registers.json`, one reason per measure). The premium tax credit's district rows have no state parent: the CMS 2024 ACA rows supersede its state rows, and the local families have no `cms_aca` yet (microcosm#1994). The district file's mortgage interest (`mortgage_interest_paid_*`, column A19300) is one part of the interest-paid deduction and binds no variable under that id; which variable it binds is a decision of its own (microcosm#1731). Until microcosm#1731 the register held 14 measures (6,104 rows); the other ten compile now |
+| District rows of states with one district on the 118th plan (AK, DE, DC, ND, SD, VT, WY) | 413 | The district row is the whole state, so it carries no district information. Through the crosswalk it is 7 districts on the 119th plan x 59 measures (343 with the 49 measures before microcosm#1731). Montana has two districts on the 118th plan, so its rows nest. On the 117th plan, the plan of the file of tax year 2022, Montana had one district, and these rows were 9 districts x 50 measures, 450 rows |
 | District rows of the three out-of-band blocks | 34 | The factor band (above) |
 
 The district file of tax year 2023 has no EITC amount: Chronicle leaves out
 IRS column A59660, whose units are mixed (chronicle#449). So the 427 district
-rows of that measure on the file of tax year 2022 have no successor, and the
-district surface binds 49 measures.
+rows of that measure on the file of tax year 2022 have no successor. The
+district surface binds 59 measures: the 49 it bound before microcosm#1731,
+and the ten that left the deferred register then (wages, taxable income, the
+child tax credit, real estate taxes and limited state and local taxes,
+returns and amounts).
 
 North Carolina's district rows are bound. Before #1043 the packaged
 117th→119th crosswalk was built from NC's 2016 plan rather than the 2019 plan
@@ -512,6 +525,7 @@ its reason and the issues, pull requests or documents that hold the question:
 | `income_tax_liability_*` | microcosm#1539 | Form 1040 line 22 (A06500) against `income_tax`, which nets the refundable credits and adds the net investment income tax |
 | `return_count`, `tax_filer_individual_count` | microcosm#1644 | The returns filed, or the people on them, against every modeled tax unit, or its people, filer or not |
 | `net_capital_gains_returns` | [the capital gains concepts](us-soi-capital-gains-concepts.md) | The returns with a line-7 gain or loss. The state row is a share of the Table 1.4 control of gain returns (factor 0.4203), so a district row assumes its share of line-7 returns is its share of gain returns. The amount trains |
+| `wages_salaries_*` (amount and returns) | microcosm#1191 | The wages of Form 1040 line 1z (A00200, from W-2 box 1), which leave out traditional 401(k) and 403(b) elective deferrals, against the gross `employment_income`; the wage the engine taxes is `irs_employment_income`, net of `pre_tax_contributions`. The returns are those with a line-1z wage, the row the tax units with a positive gross wage |
 
 **The role.** In materialize, before the draw, `assign_scored_only_roles`
 (`tools/us_acs_local_cd_surface.py`) gives each district row of a listed

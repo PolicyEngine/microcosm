@@ -45,8 +45,9 @@ def reviewed_restamps(monkeypatch):
 def no_deferred_district_measures(monkeypatch):
     """The source-column guard on its own.
 
-    Since the feed re-pin the compile defers the district SALT and PTC
-    measures it reads (microcosm#1760), which would hide the guard.
+    Since the feed re-pin the compile defers the district PTC measures it
+    reads (microcosm#1760), which would hide the guard. It deferred the
+    district SALT measures too until microcosm#1731.
     """
 
     monkeypatch.setattr(
@@ -1168,8 +1169,10 @@ def test_pinned_feed_exclusion_receipt(pinned_feed_national_state_surface) -> No
     Since the re-pin to Chronicle 13294b93 (microcosm#1760): the feed holds no
     ty2023 copy of the tips table; the district file reads the right IRS
     columns for SALT and the premium tax credit, so the source-column guard
-    drops no fact (microcosm#1038); and the 14 deferred district measures
-    drop 436 translated district facts each."""
+    drops no fact (microcosm#1038); and each deferred district measure drops
+    436 translated district facts. Since microcosm#1731 four measures are
+    deferred (the premium tax credit and the mortgage interest paid, amounts
+    and returns), 1,744 facts; the fourteen of the re-pin dropped 6,104."""
     _, _, receipt = pinned_feed_national_state_surface
     rules = receipt["rules"]
     m_chip_ids = rules["m_chip_state_chip_enrollment"]["source_record_ids"]
@@ -1196,14 +1199,14 @@ def test_pinned_feed_exclusion_receipt(pinned_feed_national_state_surface) -> No
     assert rules["source_column_concept_exclusion"]["source_record_ids"] == []
     deferred = rules["deferred_district_measure"]["source_record_ids"]
     measures = fiscal_targets.US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
-    assert len(measures) == 14
+    assert len(measures) == 4
     assert {
         measure: sum(
             f".{measure}." in source_record_id for source_record_id in deferred
         )
         for measure in measures
     } == dict.fromkeys(measures, 436)
-    assert len(deferred) == 14 * 436
+    assert len(deferred) == 4 * 436
 
 
 def test_pinned_feed_national_state_surface_restores_the_fences(
