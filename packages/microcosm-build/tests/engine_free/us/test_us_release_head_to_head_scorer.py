@@ -231,13 +231,15 @@ def test_each_reform_is_scored_in_a_chunk_of_its_own_on_both_paths(
         (SimpleNamespace(measure="m_income"), SimpleNamespace(measure="n_flagged")),
     )
     materialized_measures: list[list[str]] = []
-    materialize = module.release._materialize_target_frame
+    materialize = module.release._materialize_target_frame_and_rows
 
     def record_materialize(frame, specs, **options):
         materialized_measures.append([spec.measure for spec in specs])
         return materialize(frame, specs, **options)
 
-    monkeypatch.setattr(module.release, "_materialize_target_frame", record_materialize)
+    monkeypatch.setattr(
+        module.release, "_materialize_target_frame_and_rows", record_materialize
+    )
     monkeypatch.setattr(module, "WorkerPool", _in_process_pool())
     artifact = _three_household_fixture_artifact(
         module, sha256="a" * 64, measure_values=(100.0, 300.0)
@@ -309,7 +311,9 @@ def test_the_slice_files_are_removed_when_scoring_fails_or_stops_early(
 
     # A slice whose scoring fails.
     monkeypatch.setattr(
-        module.release, "_materialize_target_frame", _failing_fixture_materialize
+        module.release,
+        "_materialize_target_frame_and_rows",
+        _failing_fixture_materialize,
     )
     with pytest.raises(RuntimeError, match="fixture materialization failed"):
         list(scored_chunks())
@@ -866,7 +870,7 @@ def test_worker_full_household_slice_matches_sequential(monkeypatch, tmp_path) -
     _patch_release_seams(module, monkeypatch)
     frame = _tiny_frame(measure_values=(100.0, 300.0))
     yardstick = _fixture_yardstick(module)
-    materialize = module.release._materialize_target_frame
+    materialize = module.release._materialize_target_frame_and_rows
 
     def assert_full_slice_guard(frame, specs, **kwargs):
         assert kwargs["refuse_population_aggregates"] is None
@@ -875,7 +879,7 @@ def test_worker_full_household_slice_matches_sequential(monkeypatch, tmp_path) -
         return materialize(frame, specs, **kwargs)
 
     monkeypatch.setattr(
-        module.release, "_materialize_target_frame", assert_full_slice_guard
+        module.release, "_materialize_target_frame_and_rows", assert_full_slice_guard
     )
     # A worker reads its slice from the file the parent wrote for it.
     slice_files = _slice_files(module, tmp_path, [frame])
@@ -1514,7 +1518,7 @@ def test_slice_digests_ignore_the_per_slice_batching_receipt(monkeypatch) -> Non
 
     module = _load_head_to_head_module()
     _patch_release_seams(module, monkeypatch)
-    stub_materialize = module.release._materialize_target_frame
+    stub_materialize = module.release._materialize_target_frame_and_rows
     guard_receipt = {
         "armed": True,
         "population_aggregate_variables_checked": list(
@@ -1524,10 +1528,13 @@ def test_slice_digests_ignore_the_per_slice_batching_receipt(monkeypatch) -> Non
 
     def _materialize_with_receipt(frame, specs, **kwargs):
         assert kwargs["refuse_population_aggregates"] is True
-        target_frame, registry, compilation = stub_materialize(frame, specs, **kwargs)
+        target_frame, target_rows, registry, compilation = stub_materialize(
+            frame, specs, **kwargs
+        )
         compilation.pop("fixture_materialization")
         return (
             target_frame,
+            target_rows,
             registry,
             {
                 **compilation,
@@ -1540,7 +1547,7 @@ def test_slice_digests_ignore_the_per_slice_batching_receipt(monkeypatch) -> Non
         )
 
     monkeypatch.setattr(
-        module.release, "_materialize_target_frame", _materialize_with_receipt
+        module.release, "_materialize_target_frame_and_rows", _materialize_with_receipt
     )
 
     artifact = _three_household_fixture_artifact(
@@ -1628,6 +1635,7 @@ def test_dropped_targets_fail_loudly_before_scoring(monkeypatch) -> None:
         kept = list(specs)[:-1]
         return (
             frame,
+            target_rows_from_household_columns(frame.table("household"), ()),
             TargetRegistry(kept, country="us"),
             {
                 "declared_targets": len(specs),
@@ -1637,7 +1645,7 @@ def test_dropped_targets_fail_loudly_before_scoring(monkeypatch) -> None:
         )
 
     monkeypatch.setattr(
-        module.release, "_materialize_target_frame", _dropping_materialize
+        module.release, "_materialize_target_frame_and_rows", _dropping_materialize
     )
 
     with pytest.raises(ValueError, match="did not materialize the full fiscal"):
@@ -1770,12 +1778,12 @@ def test_sequential_slice_errors_match_origin_main(
     )
 
     _patch_release_seams(module, monkeypatch)
-    materialize = module.release._materialize_target_frame
+    materialize = module.release._materialize_target_frame_and_rows
     frame = _tiny_frame(measure_values=(1.0, 2.0))
     registry = _tiny_registry()
 
     def corrupt_materialize(slice_frame, specs, **kwargs):
-        target_frame, compiled_registry, compilation = materialize(
+        target_frame, target_rows, compiled_registry, compilation = materialize(
             slice_frame, specs, **kwargs
         )
         if corruption == "dropped_target":
@@ -1784,10 +1792,10 @@ def test_sequential_slice_errors_match_origin_main(
             compiled_registry = TargetRegistry(list(reversed(specs)), country="us")
         else:
             target_frame = frame
-        return target_frame, compiled_registry, compilation
+        return target_frame, target_rows, compiled_registry, compilation
 
     monkeypatch.setattr(
-        module.release, "_materialize_target_frame", corrupt_materialize
+        module.release, "_materialize_target_frame_and_rows", corrupt_materialize
     )
     errors = []
     for scorer in (origin_main_scorer, module._score_chunk_household_sliced):
@@ -1803,6 +1811,40 @@ def test_sequential_slice_errors_match_origin_main(
         assert type(caught.value) is expected_type
         errors.append((type(caught.value), str(caught.value).encode("utf-8")))
     assert errors[0] == errors[1]
+
+
+@pytest.mark.parametrize("batch_size", [1, None])
+def test_each_household_slice_scores_its_target_rows(monkeypatch, batch_size) -> None:
+    """Every household slice passes the target rows target compilation
+    returned for it to ``score_targets``, one row per scored measure.
+    ``test_sequential_cli_matches_origin_main_household_scoring`` compares the
+    bytes with main's loop, which scores the same values as columns."""
+
+    module = _load_head_to_head_module()
+    _patch_release_seams(module, monkeypatch)
+    frame = _tiny_frame(measure_values=(1.0, 2.0))
+    registry = _tiny_registry()
+    score = module.score_targets
+    stored_rows = []
+
+    def recording_score(target_frame, targets, **kwargs):
+        stored_rows.append(kwargs.get("target_rows"))
+        return score(target_frame, targets, **kwargs)
+
+    monkeypatch.setattr(module, "score_targets", recording_score)
+    module._score_chunk_household_sliced(
+        frame,
+        registry.specs,
+        chunk_loss_weights=np.ones(len(registry.specs)),
+        artifact_name="fixture",
+        chunk_label="chunk 1/1",
+        maximum_microsim_batch_size=batch_size,
+    )
+
+    assert len(stored_rows) == (2 if batch_size == 1 else 1)
+    for rows in stored_rows:
+        assert rows is not None
+        assert set(rows.row_names) == {"m_income", "n_flagged"}
 
 
 def test_the_comparison_payload_keeps_the_us_scorecard_names() -> None:

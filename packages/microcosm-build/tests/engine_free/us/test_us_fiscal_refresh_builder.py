@@ -53,6 +53,9 @@ from test_support.microcosm_build.published_target_surfaces import (
     published_national_build_ids,
     published_national_target_surfaces,
 )
+from test_support.microcosm_build.us_batched_target_materialization import (
+    _household_with_target_rows,
+)
 from test_support.microcosm_diagnostics.json_schema import (
     load_strict_json,
     published_json_schema_errors,
@@ -1542,7 +1545,7 @@ def test__given_matching_target_frame_checkpoint__then_builder_skips_materializa
     def fail_materialize(*args, **kwargs):
         raise AssertionError("materialization should not run on checkpoint hit")
 
-    monkeypatch.setattr(builder, "_materialize_target_frame", fail_materialize)
+    monkeypatch.setattr(builder, "_materialize_target_frame_and_rows", fail_materialize)
     stored_rows = _checkpoint_rows(small_frame, ("household_id",))
     monkeypatch.setattr(
         builder,
@@ -1851,11 +1854,12 @@ def test_target_frame_checkpoint_hit_records_source_commit_not_identity(
         materialized.append(builder._staged_frame_sha256(base_frame))
         return (
             base_frame,
+            _checkpoint_rows(base_frame),
             TargetRegistry(target_specs, country="us"),
             {"declared_targets": len(target_specs)},
         )
 
-    monkeypatch.setattr(builder, "_materialize_target_frame", fake_materialize)
+    monkeypatch.setattr(builder, "_materialize_target_frame_and_rows", fake_materialize)
 
     def identity_for(frame: Frame) -> dict[str, object]:
         return builder._target_frame_checkpoint_identity(
@@ -4219,11 +4223,12 @@ def test_restated_filters_clear_the_soi_skip_only_where_they_agree() -> None:
     """The second checker must not turn an accepted restatement into a silent drop.
 
     ``_unsupported_soi_ledger_filters`` is consulted inside
-    ``_materialize_target_frame``'s SOI loop, where a non-empty result skips
-    the spec with no error at all — so accepting a restatement at the fatal
-    guard while leaving it listed here would only move the spec from a refusal
-    to a silent disappearance. A disagreeing restatement stays listed, and the
-    fatal guard at the top of the same function refuses it before the loop
+    ``_base_simulation_household_columns``'s SOI loop, where a non-empty result
+    skips the spec with no error at all — so accepting a restatement at the
+    fatal guard while leaving it listed here would only move the spec from a
+    refusal to a silent disappearance. A disagreeing restatement stays listed,
+    and the fatal guard at the top of target compilation
+    (``_materialize_target_frame_and_rows``) refuses it before the loop
     runs, so the silent skip is unreachable for one. Unknown SOI filters keep
     their existing behaviour.
     """
@@ -4321,7 +4326,7 @@ def test_restated_age_bounds_pass_the_guard_only_where_they_agree(
     The Ledger stamp restates a fact's ``age >= a`` / ``age < b`` rows as
     ``ledger_filter_age_{lower,upper}_bound`` beside the compiled
     ``age_lower_bound``/``age_upper_bound`` that both age paths in
-    ``_materialize_target_frame`` slice on as ``a <= age < b``. Where the two
+    ``_base_simulation_household_columns`` slice on as ``a <= age < b``. Where the two
     name the same edge, dropping the restatement changes no population. Both
     materializers are covered, one side at a time, an open top (``85+``: no
     upper row, compiled ``inf``), and float spellings of the same edge. The
@@ -7602,6 +7607,40 @@ def _run_green_register_release(
                 def simulate(reform):
                     return SimpleNamespace(calculate=calculate)
 
+            if name == "snap_caseload_composition_holdout":
+                captured["snap_holdout_scored"] = self.dataset_path
+                record.update(
+                    baseline_passes=1,
+                    reform_passes=0,
+                    reform_systems=0,
+                    n_batches=1,
+                    max_batch_households=2,
+                )
+
+                def calculate(variable, period):
+                    assert period == builder.PERIOD
+                    # Two eligible, receiving units: a one-person California
+                    # unit over the resource limit and a three-person Texas
+                    # unit within every federal limit.
+                    values = {
+                        "snap": [1_200.0, 2_400.0],
+                        "is_snap_eligible": [True, True],
+                        "meets_snap_gross_income_test": [True, True],
+                        "meets_snap_net_income_test": [True, True],
+                        "meets_snap_asset_test": [False, True],
+                        "snap_assets": [9_000.0, 0.0],
+                        "takes_up_snap_if_eligible": [True, True],
+                        "receives_snap": [False, True],
+                        "snap_unit_size": [1, 3],
+                        "spm_unit_state_fips": [6.0, 48.0],
+                    }
+                    return builder._PostExportValues(
+                        np.array(values[variable]), np.array([2.0, 3.0])
+                    )
+
+                def simulate(reform):
+                    return SimpleNamespace(calculate=calculate)
+
             return SimpleNamespace(
                 name=name,
                 simulate=simulate,
@@ -7780,6 +7819,9 @@ def _run_green_register_release(
         assert captured["planned_reform_passes"]["reform_coverage_smoke"] == 0
     # The holdouts score no reform, so _main gives them no count.
     assert captured["planned_reform_passes"]["ssi_social_security_holdout"] is None
+    assert (
+        captured["planned_reform_passes"]["snap_caseload_composition_holdout"] is None
+    )
     assert captured["scorer_opened_on"] == captured["written_dataset"]
     assert captured["holdout_scored"] == captured["written_dataset"]
     assert captured["scorer_closed"] is True
@@ -7809,6 +7851,25 @@ def _run_green_register_release(
     assert part_b["weighted_aggregate_premiums"] == pytest.approx(2 * 12 * 69.90)
     assert part_d["weighted_payers"] == 2
     assert part_d["weighted_aggregate_premiums"] == pytest.approx(2 * 12 * 12.90)
+    assert captured["snap_holdout_scored"] == captured["written_dataset"]
+    snap_holdout_path = release_dir / "us_snap_caseload_composition_holdout.json"
+    snap_holdout = json.loads(snap_holdout_path.read_text())
+    assert snap_holdout["status"] == "available"
+    assert snap_holdout["release_id"] == release_id
+    assert snap_holdout["enforced"] is False
+    assert snap_holdout["used_for_calibration"] is False
+    assert snap_holdout["benchmark"]["citation"] == "91 FR 72454"
+    snap_national = snap_holdout["national"]
+    assert snap_national["take_up"]["receiving_share_of_eligible_units"] == 1
+    snap_composition = snap_national["composition"]
+    assert snap_composition["income_failing"]["weighted_units"] == 0
+    assert snap_composition["asset_only"]["share_of_receiving_units"] == (
+        pytest.approx(0.4)
+    )
+    assert snap_composition["within_federal_limits"][
+        "share_of_receiving_units"
+    ] == pytest.approx(0.6)
+    assert [row["state_fips"] for row in snap_holdout["states"]] == ["06", "48"]
     # The population-structure holdout reads the written H5 only after the
     # scorer closes. The harness H5 holds placeholder bytes, so the step
     # records the report as unavailable and the release still publishes it.
@@ -7900,12 +7961,17 @@ def _run_green_register_release(
         assert block["post_export_scoring"] == {
             "dataset_sha256": build_manifest["dataset"]["sha256"],
             "consumers": (
-                ["ssi_social_security_holdout", "medicare_irmaa_holdout"]
+                [
+                    "ssi_social_security_holdout",
+                    "medicare_irmaa_holdout",
+                    "snap_caseload_composition_holdout",
+                ]
                 if skipped_smoke
                 else [
                     "reform_coverage_smoke",
                     "ssi_social_security_holdout",
                     "medicare_irmaa_holdout",
+                    "snap_caseload_composition_holdout",
                 ]
             ),
         }
@@ -7930,6 +7996,13 @@ def _run_green_register_release(
         "repo_id": builder.REPO_ID,
         "sha256": hashlib.sha256(population_path.read_bytes()).hexdigest(),
         "role": "us_population_structure_holdout",
+    }
+    assert artifacts["us_snap_caseload_composition_holdout"] == {
+        "kind": "diagnostics",
+        "path": snap_holdout_path.name,
+        "repo_id": builder.REPO_ID,
+        "sha256": hashlib.sha256(snap_holdout_path.read_bytes()).hexdigest(),
+        "role": "us_snap_caseload_composition_holdout",
     }
     if not skipped_smoke:
         smoke = json.loads((release_dir / "reform_coverage_smoke.json").read_text())
@@ -10098,10 +10171,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ),
     )
 
-    def fake_materialize_target_frame(frame, specs, **kwargs):
+    def fake_materialize_target_frame_and_rows(frame, specs, **kwargs):
         captured["materialize_frame"] = frame
         captured["materialize_kwargs"] = kwargs
-        return frame, registry, {"dropped_target_names": []}
+        return frame, _checkpoint_rows(frame), registry, {"dropped_target_names": []}
 
     def fake_staged_frame_sha256(frame):
         # The digest itself is tested on real frames; this harness's frame is a
@@ -10159,8 +10232,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
     monkeypatch.setattr(
         builder,
-        "_materialize_target_frame",
-        fake_materialize_target_frame,
+        "_materialize_target_frame_and_rows",
+        fake_materialize_target_frame_and_rows,
     )
     monkeypatch.setattr(builder, "_staged_frame_sha256", fake_staged_frame_sha256)
     monkeypatch.setattr(
@@ -10862,6 +10935,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "demographics",
         "ssi_social_security_holdout",
         "medicare_irmaa_holdout",
+        "snap_caseload_composition_holdout",
     ]
     assert captured["diagnostics"]["default_dataset"] == {
         "method": "l0_refit",
@@ -13245,15 +13319,17 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
                 if k != "target_frame_materializer_identity_sha256"
             }
         )
-    target_frame, registry, dropped = builder._materialize_target_frame(
-        frame,
-        (target,),
-        maximum_microsim_batch_size=1,
-        target_materialization_cache_dir=tmp_path,
-        target_materialization_cache_context=cache_context,
+    target_frame, target_rows, registry, dropped = (
+        builder._materialize_target_frame_and_rows(
+            frame,
+            (target,),
+            maximum_microsim_batch_size=1,
+            target_materialization_cache_dir=tmp_path,
+            target_materialization_cache_context=cache_context,
+        )
     )
 
-    household = target_frame.table("household")
+    household = _household_with_target_rows(target_frame, target_rows)
     assert np.array_equal(household["income_tax"], np.asarray([130.0, 70.0]))
     assert np.array_equal(
         household["jct_mock_tax_expenditure"], np.asarray([-15.0, -30.0])
@@ -13303,8 +13379,8 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
         dropped["target_materialization_batching"]["jct_reform_families_simulated"] == 1
     )
 
-    target_frame_again, registry_again, dropped_again = (
-        builder._materialize_target_frame(
+    target_frame_again, target_rows_again, registry_again, dropped_again = (
+        builder._materialize_target_frame_and_rows(
             frame,
             (target,),
             maximum_microsim_batch_size=1,
@@ -13313,7 +13389,7 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
         )
     )
 
-    household_again = target_frame_again.table("household")
+    household_again = _household_with_target_rows(target_frame_again, target_rows_again)
     assert np.array_equal(
         household_again["jct_mock_tax_expenditure"], np.asarray([-15.0, -30.0])
     )
@@ -13897,11 +13973,11 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
     )
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", ())
 
-    target_frame, registry, compilation = builder._materialize_target_frame(
-        frame, targets
+    target_frame, target_rows, registry, compilation = (
+        builder._materialize_target_frame_and_rows(frame, targets)
     )
 
-    household = target_frame.table("household")
+    household = _household_with_target_rows(target_frame, target_rows)
     assert np.array_equal(household["no_child_amount"], np.asarray([100.0, 0.0]))
     assert np.array_equal(household["two_child_amount"], np.asarray([200.0, 0.0]))
     assert np.array_equal(household["three_plus_amount"], np.asarray([0.0, 300.0]))
@@ -14109,11 +14185,11 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
     )
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", ())
 
-    target_frame, registry, compilation = builder._materialize_target_frame(
-        frame, targets
+    target_frame, target_rows, registry, compilation = (
+        builder._materialize_target_frame_and_rows(frame, targets)
     )
 
-    household = target_frame.table("household")
+    household = _household_with_target_rows(target_frame, target_rows)
     assert np.array_equal(household["ctc_amount"], np.asarray([80.0, 20.0]))
     assert np.array_equal(household["ctc_claims"], np.asarray([1.0, 1.0]))
     assert np.array_equal(household["actc_amount"], np.asarray([40.0, 0.0]))
@@ -14326,7 +14402,7 @@ def test_population_age_targets_materialize_person_age_counts(
 
     if restatement == "disagreeing":
         with pytest.raises(RuntimeError) as excinfo:
-            builder._materialize_target_frame(frame, targets)
+            builder._materialize_target_frame_and_rows(frame, targets)
         message = str(excinfo.value)
         assert (
             "ca_age_5_to_9: ledger_filter_age_upper_bound=11 disagrees with "
@@ -14338,11 +14414,11 @@ def test_population_age_targets_materialize_person_age_counts(
         ) in message
         return
 
-    target_frame, registry, compilation = builder._materialize_target_frame(
-        frame, targets
+    target_frame, target_rows, registry, compilation = (
+        builder._materialize_target_frame_and_rows(frame, targets)
     )
 
-    household = target_frame.table("household")
+    household = _household_with_target_rows(target_frame, target_rows)
     assert np.array_equal(household["national_age_0_to_4"], np.asarray([1.0, 1.0]))
     assert np.array_equal(household["ca_age_0_to_4"], np.asarray([1.0, 0.0]))
     assert np.array_equal(household["ca_age_5_to_9"], np.asarray([1.0, 0.0]))
@@ -15402,6 +15478,78 @@ def test_build_manifests_selects_medicare_irmaa_holdout_for_publication(
     assert holdout["release_id"] == release_id
     manifest = json.loads((release_dir / "release_manifest.json").read_text())
     assert manifest["artifacts"]["us_medicare_irmaa_holdout"] == {
+        "kind": "diagnostics",
+        "path": filename,
+        "repo_id": builder.REPO_ID,
+        "revision": release_id,
+        "sha256": hashlib.sha256(holdout_path.read_bytes()).hexdigest(),
+    }
+    assert filename in _declared_artifacts_in_build_directory(release_dir)
+    failures: list[str] = []
+    _check_release_manifest(manifest, release_id, failures)
+    _check_local_artifact_hashes(release_dir, manifest, failures)
+    assert failures == []
+
+
+@pytest.mark.parametrize(
+    "scoring_available", (True, False), ids=("available", "unavailable")
+)
+def test_build_manifests_selects_snap_caseload_composition_holdout_for_publication(
+    monkeypatch, tmp_path, scoring_available
+) -> None:
+    from microcosm.build.us_runtime.snap_caseload_composition_holdout import (
+        SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES,
+        snap_caseload_composition_holdout_payload,
+    )
+    from microcosm.data.contract import (
+        _check_local_artifact_hashes,
+        _check_release_manifest,
+    )
+
+    builder = _load_builder_module()
+    release_id, release_dir, artifact_root = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path, coverage={}
+    )
+
+    def score_holdout(name, consumer, **kwargs):
+        assert name == "snap_caseload_composition_holdout"
+        if not scoring_available:
+            raise RuntimeError("holdout scoring is unavailable")
+        values = (
+            [1_200.0, 0.0],
+            [True, True],
+            [False, True],
+            [True, True],
+            [True, True],
+            [0.0, 0.0],
+            [True, False],
+            [False, False],
+            [2, 1],
+            [6, 6],
+        )
+        units = pd.DataFrame(
+            dict(zip(SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES, values, strict=True))
+        )
+        units["weight"] = [1.0, 2.0]
+        return snap_caseload_composition_holdout_payload(units, period=builder.PERIOD)
+
+    monkeypatch.setattr(builder, "_score_post_export_consumer", score_holdout)
+    builder._write_snap_caseload_composition_holdout(
+        release_dir=release_dir,
+        dataset_path=artifact_root / builder.DATASET_FILENAME,
+        release_id=release_id,
+    )
+    builder._build_manifests(
+        **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root)
+    )
+
+    filename = "us_snap_caseload_composition_holdout.json"
+    holdout_path = release_dir / filename
+    holdout = json.loads(holdout_path.read_text())
+    assert holdout["status"] == ("available" if scoring_available else "unavailable")
+    assert holdout["release_id"] == release_id
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert manifest["artifacts"]["us_snap_caseload_composition_holdout"] == {
         "kind": "diagnostics",
         "path": filename,
         "repo_id": builder.REPO_ID,
@@ -16881,44 +17029,62 @@ def test_l0_refit_export_subsets_clean_base_frame(monkeypatch, small_frame) -> N
     assert exported.weights_for("household").kind == WeightKind.CALIBRATED
 
 
+def _one_household_export(builder, exported_values: list[float]):
+    """A one-household target frame of weight 1 and its exported target.
+
+    The target ``nation/cbo/individual_income_tax`` reads the stored target
+    row ``individual_income_tax``, whose value is ``exported_values[0]`` when
+    target compilation runs, so the export audit computes that value.
+    """
+
+    household = pd.DataFrame({"household_id": np.asarray([1], dtype=np.int64)})
+    target_frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": np.asarray([1], dtype=np.int64),
+                    "person_household_id": np.asarray([1], dtype=np.int64),
+                }
+            ),
+            "household": household,
+        },
+        EntitySchema(group_entities=("household",)),
+        {"household": Weights(np.asarray([1.0]), WeightKind.CALIBRATED)},
+    )
+    registry = TargetRegistry(
+        (
+            TargetSpec(
+                name="nation/cbo/individual_income_tax",
+                entity="household",
+                measure="individual_income_tax",
+                value=2_000_000_000_000.0,
+                period=builder.PERIOD,
+                source="fixture",
+            ),
+        ),
+        country="us",
+    )
+
+    def materialize(frame, target_specs, **kwargs):
+        rows = target_rows_from_household_columns(
+            household.assign(
+                individual_income_tax=np.asarray(exported_values[:1], dtype=float)
+            ),
+            ("individual_income_tax",),
+        )
+        return target_frame, rows, registry, {"dropped_target_names": []}
+
+    return materialize
+
+
 def test_post_export_sanity_checks_full_target_surface(monkeypatch, tmp_path) -> None:
     builder = _load_builder_module()
-
-    class FakeWeights:
-        values = np.asarray([1.0])
-
-    class FakeFrame:
-        def weights_for(self, entity):
-            assert entity == "household"
-            return FakeWeights()
-
-    class FakeTarget:
-        entity = "household"
-        row_name = f"nation/cbo/individual_income_tax@{builder.PERIOD}"
-
-        def __init__(self):
-            self.observed = 2_000_000_000_000.0
-
-        def achieved_value(self, frame, weights):
-            assert isinstance(frame, FakeFrame)
-            assert np.array_equal(weights, np.asarray([1.0]))
-            return self.observed
-
-    target = FakeTarget()
-
-    class FakeRegistry:
-        def to_target_set(self):
-            return (target,)
-
+    exported_values = [2_000_000_000_000.0]
     monkeypatch.setattr(builder, "_load_frame", lambda path: f"loaded:{path}")
     monkeypatch.setattr(
         builder,
-        "_materialize_target_frame",
-        lambda frame, target_specs, **kwargs: (
-            FakeFrame(),
-            FakeRegistry(),
-            {"dropped_target_names": []},
-        ),
+        "_materialize_target_frame_and_rows",
+        _one_household_export(builder, exported_values),
     )
 
     result = SimpleNamespace(
@@ -16932,10 +17098,10 @@ def test_post_export_sanity_checks_full_target_surface(monkeypatch, tmp_path) ->
 
     builder._assert_export_matches_calibration(tmp_path / "candidate.h5", result, ())
 
-    target.observed = 2_000_900_000_000.0
+    exported_values[0] = 2_000_900_000_000.0
     builder._assert_export_matches_calibration(tmp_path / "candidate.h5", result, ())
 
-    target.observed = 1_990_000_000_000.0
+    exported_values[0] = 1_990_000_000_000.0
     try:
         builder._assert_export_matches_calibration(
             tmp_path / "candidate.h5", result, ()
@@ -16954,8 +17120,9 @@ def test_post_export_sanity_rejects_dropped_export_targets(
     monkeypatch.setattr(builder, "_load_frame", lambda path: object())
     monkeypatch.setattr(
         builder,
-        "_materialize_target_frame",
+        "_materialize_target_frame_and_rows",
         lambda frame, target_specs, **kwargs: (
+            object(),
             object(),
             object(),
             {"dropped_target_names": ["missing"]},
@@ -17981,7 +18148,7 @@ def _install_multi_reform_fakes(
     reform_sim_calls,
     raise_on_call=None,
 ):
-    """Wire fake PE-US so ``_materialize_target_frame`` runs over the tiny frame.
+    """Wire fake PE-US so ``_materialize_target_frame_and_rows`` runs over the tiny frame.
 
     ``reforms`` is a tuple of ``(measure, neutralized_variable)`` pairs.
     ``reform_income_tax_by_id`` maps ``neutralized_variable -> {tax_unit_id: tax}``.
@@ -18165,7 +18332,7 @@ def test__given_kill_after_two_reforms__then_restart_only_recomputes_the_third(
         raise_on_call=3,
     )
     with pytest.raises(_ReformKillError):
-        builder._materialize_target_frame(
+        builder._materialize_target_frame_and_rows(
             frame,
             targets,
             maximum_microsim_batch_size=1,
@@ -18189,12 +18356,14 @@ def test__given_kill_after_two_reforms__then_restart_only_recomputes_the_third(
         reform_sim_calls=second_calls,
         raise_on_call=None,
     )
-    target_frame, registry, compilation = builder._materialize_target_frame(
-        frame,
-        targets,
-        maximum_microsim_batch_size=1,
-        target_materialization_cache_dir=tmp_path,
-        target_materialization_cache_context=context,
+    target_frame, target_rows, registry, compilation = (
+        builder._materialize_target_frame_and_rows(
+            frame,
+            targets,
+            maximum_microsim_batch_size=1,
+            target_materialization_cache_dir=tmp_path,
+            target_materialization_cache_context=context,
+        )
     )
 
     # ONLY the third reform recomputed on restart.
@@ -18205,7 +18374,7 @@ def test__given_kill_after_two_reforms__then_restart_only_recomputes_the_third(
     assert stats["writes"] == 1
 
     # Results are correct for all three reforms (reform_income_tax - base).
-    household = target_frame.table("household")
+    household = _household_with_target_rows(target_frame, target_rows)
     # base income_tax by household: hh1 = 100+30 = 130, hh2 = 70.
     np.testing.assert_allclose(
         household["jct_reform_a"], [90.0 + 25.0 - 130.0, 40.0 - 70.0]
@@ -18237,7 +18406,7 @@ def test__given_changed_reform_vector__then_stale_checkpoint_is_not_reused(
         reform_sim_calls=calls_one,
         raise_on_call=None,
     )
-    builder._materialize_target_frame(
+    builder._materialize_target_frame_and_rows(
         frame,
         targets_one,
         maximum_microsim_batch_size=1,
@@ -18259,18 +18428,20 @@ def test__given_changed_reform_vector__then_stale_checkpoint_is_not_reused(
         reform_sim_calls=calls_two,
         raise_on_call=None,
     )
-    target_frame, _, compilation = builder._materialize_target_frame(
-        frame,
-        targets_two,
-        maximum_microsim_batch_size=1,
-        target_materialization_cache_dir=tmp_path,
-        target_materialization_cache_context=context,
+    target_frame, target_rows, _, compilation = (
+        builder._materialize_target_frame_and_rows(
+            frame,
+            targets_two,
+            maximum_microsim_batch_size=1,
+            target_materialization_cache_dir=tmp_path,
+            target_materialization_cache_context=context,
+        )
     )
     # It recomputed rather than reusing the stale entry.
     assert calls_two == ["credit_a_v2"]
     assert compilation["target_materialization_cache"]["misses"] == 1
     assert compilation["target_materialization_cache"]["hits"] == 0
-    household = target_frame.table("household")
+    household = _household_with_target_rows(target_frame, target_rows)
     # Uses the NEW vector: hh1 = 10+5-130 = -115, hh2 = 1-70 = -69.
     np.testing.assert_allclose(household["jct_reform_a"], [-115.0, -69.0])
 
@@ -18305,7 +18476,7 @@ def test__given_changed_frame_identity__then_stale_checkpoint_is_not_reused(
         reform_sim_calls=calls_a,
         raise_on_call=None,
     )
-    builder._materialize_target_frame(
+    builder._materialize_target_frame_and_rows(
         frame,
         targets,
         maximum_microsim_batch_size=1,
@@ -18327,7 +18498,7 @@ def test__given_changed_frame_identity__then_stale_checkpoint_is_not_reused(
         reform_sim_calls=calls_b,
         raise_on_call=None,
     )
-    _, _, compilation = builder._materialize_target_frame(
+    _, _, _, compilation = builder._materialize_target_frame_and_rows(
         frame,
         targets,
         maximum_microsim_batch_size=1,
@@ -18360,7 +18531,7 @@ def test__given_only_build_commit_changed__then_reform_cache_is_reused(
         reform_sim_calls=calls_a,
         raise_on_call=None,
     )
-    builder._materialize_target_frame(
+    builder._materialize_target_frame_and_rows(
         frame,
         targets,
         maximum_microsim_batch_size=1,
@@ -18382,7 +18553,7 @@ def test__given_only_build_commit_changed__then_reform_cache_is_reused(
         reform_sim_calls=calls_b,
         raise_on_call=None,
     )
-    _, _, compilation = builder._materialize_target_frame(
+    _, _, _, compilation = builder._materialize_target_frame_and_rows(
         frame,
         targets,
         maximum_microsim_batch_size=1,
