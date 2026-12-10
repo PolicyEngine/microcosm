@@ -685,20 +685,19 @@ worker processes of the shared pool (tracker task 2.5 · 2):
   anyway, so at worst a run's batches run one at a time.
 - **Records.** Each run prints its plan, saying whether its planned peak
   is within the budget or above it (an operator's count of workers can plan
-  above it), and one line naming the run when its pool starts holding batches
-  for lack of free memory and one when it stops. The receipt's `engine_prepass` (`run_identity.json` →
-  `acs_local_ssi_medicaid_take_up`) records, under `engine_runs`, each run's
-  variable, household and person counts, plan and wall time. For a run that
-  uses the pool it also records the batch count, whether the run wrote or
-  reused the batch files, the pool's report, each batch's worker process,
-  its footprint when the batch ended and the largest footprint it reached
-  while the batch ran (read every half second), and under `worker_peak_gb`
-  each worker's peak, the largest over its batches: run metadata, from which
-  a full-size run measures W. The pool's report includes the holds for free
-  memory, the seconds held, the lowest free-memory reading and the batches
-  sent while held. A
-  worker that hands no batch back (one stopped over its memory cap) has no
-  entry there; the pool's report counts it (`workers_stopped_over_cap`),
+  above it), and one line naming the run when its pool starts holding
+  batches for lack of free memory and one when it stops. The receipt's
+  `engine_prepass` (`run_identity.json` → `acs_local_ssi_medicaid_take_up`)
+  records, under `engine_runs`, each run's variable, household and person
+  counts, plan and wall time. For a run that uses the pool it also records
+  the batch count, whether the run wrote or reused the batch files, the
+  pool's report, each batch's worker process, its footprint when the batch
+  ended and the largest footprint it reached while the batch ran (read every
+  half second), and under `worker_peak_gb` each worker's peak, the largest
+  over its batches: run metadata, from which a full-size run measures W. The
+  pool's report includes the holds for free memory, the seconds held, the
+  lowest free-memory reading and the batches sent while held. A worker that
+  hands no batch back (one stopped over its memory cap) has no entry there; the pool's report counts it (`workers_stopped_over_cap`),
   holds its reading in `failed_attempts` and includes it in
   `peak_worker_memory_bytes`, the largest footprint of any worker.
   `engine_prepass.peak_rss_gb` is the materialize process's own peak; in a

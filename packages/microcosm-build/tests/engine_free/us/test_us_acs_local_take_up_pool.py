@@ -727,8 +727,11 @@ def test_a_step_held_for_free_memory_gives_the_serial_assignment(
         assert pool["held_seconds"] > 0, label
         # Two batches per worker, one worker at work at a time: batches 1
         # and 2 in the first worker, 3 and 4 in its replacement, and so on.
-        # A worker leaving after its second batch can still be exiting when
-        # its replacement starts, so two processes can be alive at once.
+        # A worker leaving after its second batch is still in the pool's
+        # count until its exit is handled (up to the pool's stop timeout), so
+        # a replacement's replacement can start while it is exiting: only the
+        # run's worker count bounds the processes alive at once. The batch
+        # order above shows that no two of them ran batches at the same time.
         worker_pids = [stat["worker_pid"] for stat in entry["batch_stats"]]
         assert (
             worker_pids
@@ -737,7 +740,7 @@ def test_a_step_held_for_free_memory_gives_the_serial_assignment(
             ]
         ), label
         assert pool["worker_starts"] == (entry["batches"] + 1) // 2, label
-        assert pool["max_live_workers"] <= 2, label
+        assert pool["max_live_workers"] <= entry["pool_workers"], label
     hold_lines = [
         line
         for line in printed.splitlines()
