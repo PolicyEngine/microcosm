@@ -995,6 +995,13 @@ _NATIONAL_FRAME_SIGNALS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] 
         ("_BORROWER_HOUSEHOLD_SHARE_BAND",),
     ),
     (
+        "cps_educational_attainment_signal",
+        "cps_educational_attainment_signal",
+        "us_cps_educational_attainment_signal_gate",
+        "educational_attainment",
+        ("_LESS_THAN_HIGH_SCHOOL_SHARE_BAND", "_BACHELORS_OR_HIGHER_SHARE_BAND"),
+    ),
+    (
         "sipp_vehicles_signal",
         "sipp_vehicles_signal",
         "us_sipp_vehicles_signal_gate",

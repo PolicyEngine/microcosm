@@ -359,17 +359,17 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": '7c8d3cd358e4e3a990c8051d34ecbfec0be67f9f66ddd07225ef68ad5f31467a',
-    "early_families": 'acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed',
-    "full_checkpoint": 'd081fd7d67f0bb3c3305fc77bc5fdd806bffd4b83594d50cd2c06b60b57852cf',
-    "gap_fill_schedule": '153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358',
-    "graph_nodes": 'c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a',
+    "authority": "7c8d3cd358e4e3a990c8051d34ecbfec0be67f9f66ddd07225ef68ad5f31467a",
+    "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
+    "full_checkpoint": '2b67bdc5d14741e03439a6c59f9446b9b1c6c7ccb69a8954681e1f0413b0d13a',
+    "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
+    "graph_nodes": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": 'dac45904ce87cdf978f2f3ad1fb99cc612c00d73768b07efc5e5c10facb616d1',
-    "late_schedule": '35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708',
+    "late_resource_semantics": 'b3667af13e11fb73c4163b9888e17330fc840fcd93ad09db6536c41748f9918b',
+    "late_schedule": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
-    "primary_tuples": '453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a',
+    "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
     # #1258: puf_support's source bytes carry the S-corp leaf from the
     # source-year rows (no zero alias); the primary chain order is unchanged.
     # #1239: puf_support's source bytes and the primary chain order gain the
@@ -447,11 +447,14 @@ EXPECTED_HASHES = {
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    "seed_map": '9041a2b1c5d2a0f30ebc10dbc5a6736b60bcf8b16fd406a38a7ef0b0c290ff6b',
-    "seed_protocol": '032f03230762713ebe8a26fdad476851714e78c0348f41a3bd8c0b57e55982d8',
-    "source_manifest": '0c3e50fe62d036b69d11185107486b45306a790d37a6b9dd8ff95f5d0dd2f3d7',
+    # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
+    # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
+    # the sign classifier's inputs at new edges, so some imputed values change.
+    "seed_map": 'db3f30f195cf2679a404730e6320f709d905bb51ba857e20ad00b336d0e002a9',
+    "seed_protocol": '8c79a3a2767e63177bb15b538d6994a72540c85d43c0226c2ecdf819e814d71f',
+    "source_manifest": '16b3bc4dc36e4283225d268aee5b14ac364d78c4c80eb6ae7cdc09f261defb89',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
-    "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',
+    "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1

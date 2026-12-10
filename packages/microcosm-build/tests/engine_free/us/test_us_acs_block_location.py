@@ -900,6 +900,9 @@ def _run_block_v1_main(
     monkeypatch.setattr(
         builder, "_with_local_voluntary_filing", lambda result, **k: (result, {})
     )
+    # microcosm#1720: no OBBBA input donor is loaded (their loaders would
+    # fetch), so the multispine build gets none of their keywords.
+    monkeypatch.setattr(builder, "_load_obbba_input_donors", lambda args: {})
     monkeypatch.setattr(
         builder,
         "_base_location_rule",

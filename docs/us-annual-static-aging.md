@@ -50,9 +50,93 @@ projected year's H5 is `microcosm_us_<year>`, written as
 
 The builder uses the frame-anchored demographic targets, SSA ages 80–84 pooled at
 80 and 85+ pooled at 85, 300 calibration epochs, seed 0, and a maximum weight ratio
-of 5. It records all settings in the manifest. Every projected year starts from
-the original frame; years are calculated and serialized individually to avoid
-retaining the entire budget window in memory.
+of 5. `--aging-method raking` replaces the Adam calibration with bounded raking
+([static aging](static-aging.md#weight-method)): the weights nearest the base
+weights that meet every target the year keeps to `--margin-tolerance` (at
+the ladder's pooling rung, a pooled cell's target stands in for the single
+cells inside it).
+
+- `--distance-form` picks what that distance sums over: `count` (default)
+  sums it over households; `mean` sums it over persons, so each household
+  moves on its members' mean multiplier
+  ([distance form](static-aging.md#distance-form)).
+- `--raking-bounds ladder` (the default) sets each year's household weight
+  ratio bounds from its cell growth and, when every rung at a pooling step
+  fails (a proof of infeasibility, a stalled solve or a numerical failure),
+  pools single ages below 80 into five-year bands
+  ([bounds ladder](static-aging.md#bounds-ladder)). It refuses
+  `--min-weight-ratio` and `--max-weight-ratio`.
+- `--raking-bounds fixed` keeps each household's ratio between
+  `--min-weight-ratio` (default 0) and `--max-weight-ratio` (default 5).
+
+A year whose cells raking cannot meet within such bounds fails the build:
+with `RakingInfeasibleError` only when no such weights are proven to exist,
+and otherwise with `RakingConvergenceError` or `RakingError`, saying the
+cells are not proven infeasible
+([fails closed](static-aging.md#weight-method)). `--marital-margin`
+adds the marital-status split within each age band of 15 and over and sex;
+it maps CPS `A_MARITL` codes 1, 2, 3 and 6 (married, including separated) to
+married, 4 to widowed, 5 to divorced and 7 to never married, and refuses a base
+without `A_MARITL` or a person aged 15 or over whose code it does not map.
+That view, `A_MARITL_SS_AREA_STATUS`, is derived beside the CPS code table
+`A_MARITL_STATUS` in `microcosm.build.cps_constants`, which imports only the
+standard library, so importing the builder does not load
+`microcosm.build.us_runtime`. A year in which a marital cell with a
+positive count, in an age-sex group with a positive target, gets a target
+that float64 rounds to 0 or below its smallest normal value stops the
+build, naming the year, the group and the cell
+([nested margins](static-aging.md#nested-margins)), and so does an age-sex
+or marital cell whose frame-anchored target, from positive counts, is 0 or
+below that value ([anchoring](static-aging.md#anchoring)). A cell the
+population file counts 0 in the year is not refused.
+
+Every base person must hold an age and sex cell the population file names:
+a base whose persons hold any other cell stops the build before any year is
+aged. So no person falls outside the cells, and the static-aging library's
+`uncovered` record ([receipts](static-aging.md#receipts)), which counts such
+persons and is always zero here, is not written to the receipts. The SSA
+file's `Year` and `Age` labels are read as text and must be whole numbers
+written in digits, as CBO's are ([anchoring](static-aging.md#anchoring)).
+
+`--demographic-source` names the file behind the age and sex cells and the
+marital split: `ssa` (default, `--ssa-csv`) or `cbo`, CBO's Social Security
+area population projection (`--cbo-csv` with `--cbo-sha256`; its `single`
+status is never married). `--cbo-csv` is only the weights' file under the
+CBO source; with the SSA source it is refused. One file feeds the weights
+(the age and sex cells and, with `--marital-margin`, the marital split):
+`--ssa-csv` under the SSA source, `--cbo-csv` under the CBO source. Under
+the CBO source `--ssa-csv` is still required: the build checks its SHA-256
+at the start and the end and records it (`inputs.ssa`), but never parses
+it. The build checks the CBO file's SHA-256 at the start and the end, like
+SSA's. For the weights it reads the weights' file once at the start,
+checks the digest of those bytes and parses the same bytes, never the path
+again, so a file swapped after the check (and restored before the end)
+cannot reach the weights. The comparison file below is read separately,
+for the receipts' comparison only, and never feeds the weights, even when
+it is the weights' own CBO file, read a second time.
+
+`--vintage-cbo-csv` names the file the receipts compare the weights' growth
+with: CBO's January 2026 Social Security area projection
+(`ss_area_population_2026-01.csv`), a comparison baseline pinned apart from
+the model. The receipts do not attest that the selected model's factor series
+were built from it: the model's parameter metadata can cite several vintages
+without saying which supplied a value. Its bytes must hash to
+`CBO_JANUARY_2026_SHA256` in `microcosm.build.us_annual_static_aging`
+(`9f0d8b90...3dfe0`, the bytes
+[PolicyEngine/chronicle#471](https://github.com/PolicyEngine/chronicle/pull/471)
+pins), whatever `--cbo-sha256` says. The build reads the file once, checks
+those bytes before it parses them and parses the same bytes, and checks the
+path again at the end; any other file stops the build before it writes
+anything. Under the CBO source, `--cbo-csv` serves for the comparison
+when its `--cbo-sha256` is that digest; the build then reads that file a
+second time, for the comparison, and checks those bytes in the same way.
+Without such a file, each receipt records the comparison as not made, with
+the reason. A default build (the SSA source, no `--vintage-cbo-csv`) gives no
+such file, so its receipts record the comparison as not made.
+
+The build records all settings in the manifest. Every projected year starts
+from the original frame; years are calculated and serialized individually to
+avoid retaining the entire budget window in memory.
 
 The source-year H5 is copied byte for byte. Projected files preserve all six
 entities, columns, rows, IDs, and unscaled inputs. Household weights and mapped
@@ -74,14 +158,126 @@ It contains:
 
 - `base`: source dataset, year, base build ID (`parent_release`), path, and
   SHA256.
-- `inputs`, `model`, and `runtime`: SSA pin, model commit and source hashes, actual
-  implementation hashes, and dependency versions.
+- `inputs`, `model`, and `runtime`: SSA pin (`inputs.ssa`), the weights' CBO
+  file under the CBO source (`inputs.cbo`), the vintage comparison file when
+  one is read (`inputs.vintage_cbo`), model commit and source hashes, actual
+  implementation hashes (the marital code table's module among them), and
+  dependency versions.
 - `metadata.dataset_years`: a map from the source dataset to year-keyed annual
   dataset names, including the preserved source year.
 - `artifacts`: annual names mapped to relative H5 paths, hashes, years, entity row
   counts, ordered columns, and round-trip receipts.
 - Per-year projection receipt paths and hashes, containing the actual factors,
-  parameter series, demographic targets and achievements, and calibration fit.
+  parameter series, demographic targets and achievements, calibration fit, and
+  the weight shift from the base weights (KL and chi-square distance, weight
+  ratio range, effective sample size, share of households changed and largest
+  cell error, with `unavailable` giving the reason for any null distance,
+  effective sample size, weight-ratio statistic or cell error: a value
+  float64 cannot hold is null with its reason, never 0, infinite or NaN);
+  with `--marital-margin`, the marital cells' fit.
+  Each receipt also carries:
+  - `person_distance`: the KL and chi-square distance of the person-level
+    weights from the base, beside Lagrange-dual lower bounds over weights
+    that meet each cell to within `bound_tolerance`, with
+    `unavailable_bounds` giving the reason for any null bound ("proven
+    infeasible" only when a positive-target cell is held only by persons
+    with a zero base weight) and `unavailable_distances` the reason for any
+    null distance ([person-level bounds](static-aging.md#person-level-bounds),
+    [distances in float64](static-aging.md#distances-in-float64)). A raking
+    year's distances sit at or above its bounds, up to float64 rounding; an
+    Adam year's can sit below them.
+  - `skipped_cells`: every cell no record with positive weight holds,
+    demographic or marital, under either method, each with its share of the
+    projected population, the reason and the value the solver targets it at
+    (`solver_target`, at pooling step 0: a year the ladder keeps at a pooled
+    step targets the pooled cells instead); a marital row also names its
+    age-sex group, its share of the group and the cells that carry the
+    group's target. Each row's `unavailable` gives the reason for a null
+    share (one below float64's smallest normal value) and is empty
+    otherwise ([receipts](static-aging.md#receipts)).
+  - `zero_source_cells`: cells a positive-weight person holds that the
+    population file counts zero in both the base year and the year; each
+    keeps the base's count. A held cell the file grows from zero stops the
+    build ([anchoring](static-aging.md#anchoring)).
+  - `bounds` (raking with the ladder): the rung the year used, its ratio
+    bounds, the box built from the cell-growth range, any pooled cells and
+    each attempt. A year whose growth range or box float64 cannot hold as
+    0 or a normal number stops the build before any solve, naming the cells
+    ([bounds ladder](static-aging.md#bounds-ladder)).
+  - `raking` (raking only): the solve's iterations and its largest relative
+    cell error, recomputed over the original cell matrix.
+  - `composition` for the base and the projected weights: living-alone and
+    married shares at 65+ and 85+ by sex, the share of persons 65+ who live
+    with someone at least 20 years younger, mean household size and, with
+    `A_MARITL`, widowed and never-married counts at 60+ and 65+. Without
+    `--marital-margin` the weights target none of these. With it, the marital
+    cells' targets imply the married shares and the widowed and
+    never-married counts at 65+, and the 60+ counts except ages 60-64 (which
+    share the 55-64 band), as closely as the year's fit meets those cells
+    (raking to its tolerance, Adam approximately, a skipped cell not at
+    all), so those check the fit rather than an untargeted outcome. The
+    living-alone and multigenerational shares and mean household size stay
+    untargeted either way. `marital_codes` records whether the base stores
+    `A_MARITL` and, if it does, its `coverage` (the weighted share of
+    persons whose code the mapping maps), `unmapped_persons` and up to ten
+    `unmapped_codes`. A marital statistic is null, with its reason in
+    `married_share_unavailable` or `unavailable`, when the base has no
+    `A_MARITL` or any person in its population holds an unmapped code, a
+    missing one included: a share over the mapped codes alone would leave
+    those persons out. A share or mean is also null, with its reason, when
+    its group has no weight (the group's count is then 0), or when the
+    quotient is past float64's largest value or nonzero and below its
+    smallest normal value; a share, count or mean is null when a weighted
+    sum is past float64's largest value (two households of `1e308` made a
+    married share of one half come out 0): a married
+    share's reason is in `married_share_unavailable`, which is null exactly
+    when the share is given, and every other one in the record's top-level
+    `unavailable`, keyed by its path; on ordinary weights that is empty.
+  - `geography_shares`: each state's (and, where the base has one, each
+    county's) weighted household share in the base and the year, with the
+    largest change, on the national line as on the local one. Weights
+    whose total is not finite in float64 (two households of `1e308` made
+    each share 0), or that give a value a positive share below float64's
+    smallest normal value, stop the build, naming the cause, rather than
+    write a share of 0 or one that lost its digits.
+  - `vintages`: the population paths the year rests on.
+    `demographic` is the file behind the weights' cells (path, SHA-256,
+    source, its population in the year and its growth since the base year).
+    `weights` is the weights' own growth, targeted and achieved; the weights
+    take each cell's growth, not the file's level, so their targeted growth
+    averages the cells' growths over the frame's age-sex mix, where the
+    file's growth averages them over the file's. A frame mix that matches
+    the file's is enough for the two to agree, but not needed: when every
+    cell grows at one rate they agree whatever the mix.
+    `factor_demographics` is the comparison with CBO's January 2026 Social
+    Security area projection (`vintage` `cbo_2026_01`), the pinned
+    comparison baseline; it does not attest that the model's factors were
+    built from that projection. It
+    always names the `required_sha256` and says whether it was `compared`;
+    when it was, it gives the file's path, SHA-256, source, population in
+    the year and growth since the base year, and when it was not, the
+    `reason`. `growth_ratio` is the weights' targeted growth over that
+    growth, and is null when the comparison was not made. `aggregate` is
+    PolicyEngine-US's population series, with each total's uprating chain
+    and the references in each chain parameter's metadata block (not those
+    attached to single values);
+    `policyengine_us_growth_ratio` and `population_ratio` compare the
+    weights with that series. `references` lists what each chain
+    parameter's metadata cites; the receipt does not say which vintage the
+    series or the totals follow. The record shows each gap; it does not
+    remove one. A population, growth or ratio float64 cannot give is null,
+    never 0, infinite or NaN, and does not stop the year: one over a zero
+    denominator (a file that counts nobody in the base year, as an all-zero
+    file does: its held cells then each keep the frame's count, since a
+    file that grows a held cell from zero stops the build earlier, under
+    [anchoring](static-aging.md#anchoring)), a sum or quotient past
+    float64's largest value, a nonzero quotient below its smallest normal
+    value, or a ratio of a withheld growth. `unavailable`
+    gives the reason for each null value, keyed by its path
+    (`demographic.growth`, `growth_ratio`). It is empty when the comparison
+    is made and nothing is withheld. On ordinary counts each value is the
+    plain quotient, and a default build's `unavailable` holds only
+    `growth_ratio`, since it makes no comparison.
 
 A complete candidate is not a certified release. It is published only as a
 build of its own release, after a separate acceptance report passes and the

@@ -7,6 +7,11 @@ rows, in the same order, as the tool code they replace: each surface's count
 and ``TargetRegistry.version`` (an order-sensitive content hash) were measured
 on main ``0f963ac77`` before the change. They run only when
 ``MICROCOSM_US_CHRONICLE_FACTS`` points at the pinned feed.
+
+The local ``age`` clause (microcosm#1528) came after that change: it has no
+tool code to replace, and its pins (``PINNED_LOCAL_WITH_AGE``) were measured
+on the pinned feed, whose scope lists the state age rows since that change.
+The pins of the surfaces without it did not move.
 """
 
 from __future__ import annotations
@@ -18,6 +23,9 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.build.us_runtime.fiscal_targets import (
+    US_STATE_AGE_BAND_RECORD_SET_SPEC_ID,
+)
 from microcosm.build.us_runtime.target_sets import (
     CONGRESSIONAL_DISTRICT_PREDICATE,
     HELD_OUT_KNOWN_GAP_PREDICATE,
@@ -62,6 +70,10 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: before): 53 CMS ACA rows come in (2 US, 51 state), and the 104 stale SOI
 #: premium tax credit rows that the newer CMS ACA rows replace go out (2 US,
 #: 102 state).
+#: The feed's scope also lists the Census Vintage 2025 state age rows
+#: (microcosm#1528; 816 rows more, at the same Chronicle commit). The national
+#: compile and the local clauses ``snap``, ``medicaid`` and ``soi`` read none
+#: of them, so the pins below are the ones measured without those rows.
 PINNED_NATIONAL = {
     "full": (28_048, "129b1df58dee"),
     "national_state": (6_146, "5d9b9a958936"),
@@ -71,17 +83,31 @@ PINNED_NATIONAL = {
 PINNED_HELD_OUT = {
     "soi_state_charitable_rows_with_no_us_total_of_their_file": 102,
 }
-#: Measured again when the ACS local compile stopped keeping the stale SOI
-#: premium tax credit rows (microcosm#1720; 4,584, 255 and 25,463 before): the
-#: CMS 2024 ACA rows supersede the 102 state rows, as in the national build,
-#: and the local families have no cms_aca yet (microcosm#1994), so ``totals``
-#: keeps no SOI row.
+#: The local surfaces of ``--families snap,medicaid,soi``, the families before
+#: microcosm#1528. Measured again when the ACS local compile stopped keeping
+#: the stale SOI premium tax credit rows (microcosm#1720; 4,584, 255 and
+#: 25,463 before): the CMS 2024 ACA rows supersede the 102 state rows, as in
+#: the national build, and the local families have no cms_aca yet
+#: (microcosm#1994), so ``totals`` keeps no SOI row.
 PINNED_LOCAL = {
     "state": (4_482, "ae41a53d3d68"),
     "totals": (153, "b36bca3f10f8"),
     "full": (25_361, "980d84cc391c"),
     "state_cd": (25_361, "980d84cc391c"),
     "state_county": (4_482, "ae41a53d3d68"),
+}
+#: The Census Vintage 2025 state age groups: fifteen in each state and DC.
+STATE_AGE_GROUPS = 765
+#: The local surfaces of ``--families snap,medicaid,soi,age``, the default
+#: since microcosm#1528: each mode's surface above, then the age groups.
+#: Measured again after microcosm#1720, which takes the 102 state SOI premium
+#: tax credit rows out of each surface above (5,349, 1,020 and 26,228 before).
+PINNED_LOCAL_WITH_AGE = {
+    "state": (5_247, "411494cb221c"),
+    "totals": (918, "dfdfec16f1cc"),
+    "full": (26_126, "404fd7443099"),
+    "state_cd": (26_126, "404fd7443099"),
+    "state_county": (5_247, "411494cb221c"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
@@ -107,6 +133,15 @@ PINNED_LOCAL_LEVELS_LEFT_OUT = {
     "full": _COUNTRY_ROWS_LEFT_OUT,
     "state_cd": _COUNTRY_ROWS_LEFT_OUT,
     "state_county": _STATE_ROWS_LEFT_OUT,
+}
+#: With the age clause on, every local mode also leaves out the compile's 18
+#: national age rows. The compile's 918 state rows of the Vintage 2024
+#: five-year groups are at a level the clause keeps, so they are no level
+#: record: the clause's record-set test leaves them to the national build.
+_AGE_ROWS_LEFT_OUT = {("census_population", "country"): 18}
+PINNED_LOCAL_LEVELS_LEFT_OUT_WITH_AGE = {
+    mode: {**left_out, **_AGE_ROWS_LEFT_OUT}
+    for mode, left_out in PINNED_LOCAL_LEVELS_LEFT_OUT.items()
 }
 #: The national_state surface by family and level: every compiled family's
 #: country and state rows; every district row is out, and so are the rows
@@ -134,15 +169,20 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("usda_snap", "country"): 2,
     ("usda_snap", "state"): 102,
 }
-#: The local default with the PUMA ladder's state and district totals
-#: (--geographies state,cd): microcosm#1728's 4,867, 5,071 since the feed
-#: re-pin to Chronicle 13294b93 (204 Historic Table 2 state rows more), and
-#: 4,969 since the CMS ACA rows supersede the 102 state SOI premium tax credit
-#: rows (microcosm#1720).
+#: The ``state`` mode with the PUMA ladder's 487 state and district totals
+#: (--geographies state,cd). Without the age clause it is microcosm#1728's
+#: 4,867, 5,071 since the feed re-pin to Chronicle 13294b93 (204 Historic
+#: Table 2 state rows more), and 4,969 since the CMS ACA rows supersede the
+#: 102 state SOI premium tax credit rows (microcosm#1720). With the clause,
+#: the default since microcosm#1528, the 765 age groups join and the 487
+#: population rows take the Vintage 2025 levels: 5,734 targets (5,836 before
+#: microcosm#1720). That registry's version is not pinned: it has not been
+#: measured on the pinned ladder.
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (4_969, "33fd4adc0f92")
+PINNED_LOCAL_WITH_POPULATION = (4_969, "33fd4adc0f92")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION_TARGETS = 5_734
 
 
 def _load_tool(name: str):
@@ -215,7 +255,9 @@ def test_every_local_mode_declares_the_families_option_clauses(
             str(tmp_path / "facts.jsonl"),
         ]
     )
-    assert args.families == "snap,medicaid,soi"
+    assert args.families == local_tool.DEFAULT_FAMILIES == "snap,medicaid,soi,age"
+    # The families before microcosm#1528 are the default without ``age``.
+    assert local_tool.LEGACY_FAMILIES == "snap,medicaid,soi"
     assert args.geographies == "state,cd"
     for mode in local_tool.SOI_MODES:
         declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
@@ -223,6 +265,35 @@ def test_every_local_mode_declares_the_families_option_clauses(
         population = declaration.built_rows("population")
         assert population.option == "--geographies"
         assert set(args.geographies.split(",")) <= set(population.levels), mode
+        # The age clause also moves the state totals to its own estimates.
+        state_population = declaration.built_rows("state_population")
+        assert state_population.option == "--families"
+        assert dict(state_population.levels) == {local_tool.AGE_FAMILY: "state"}, mode
+        assert state_population.family == population.family, mode
+
+
+def test_the_feed_scope_lists_the_state_age_groups_the_default_families_read(
+    local_tool,
+) -> None:
+    """The default ``--families`` turns the ``age`` clause on, and the tool
+    refuses a feed without the clause's rows. So the feed scope lists the
+    Census Vintage 2025 state age-group record set of each state and DC at the
+    build period. A re-pin whose scope drops one fails here, with no feed and
+    before a build."""
+
+    from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
+
+    assert local_tool.AGE_FAMILY in local_tool.DEFAULT_FAMILIES.split(",")
+    builder = _load_tool("build_us_chronicle_feed")
+    scope = builder.load_scope(builder.default_scope_path())
+    period = str(local_tool.PERIOD)
+    namespace = f"census_pep.v2025.cy{period}.state_resident_population_age_bands."
+    listed = {
+        record_set_id.removeprefix(namespace): period_value
+        for record_set_id, _period_type, period_value in scope["pairs"]
+        if record_set_id.startswith(namespace)
+    }
+    assert listed == dict.fromkeys(US_STATE_FIPS_TO_POSTAL, period)
 
 
 def test_the_declared_names_are_the_ones_the_code_uses(local_tool) -> None:
@@ -250,6 +321,29 @@ def test_the_declared_names_are_the_ones_the_code_uses(local_tool) -> None:
         assert prefix_test.value == local_tool.cd_surface.CD_FILE_RECORD_SET_SPEC_PREFIX
     state_cd = us_target_set_declaration(LOCAL_PRODUCT, "state_cd").clause("soi")
     assert state_cd.rule == STATE_CD_RULE
+    for mode in local_tool.SOI_MODES:
+        declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
+        # The age clause keeps one record set of the feed, the one whose
+        # all-ages rows the tool reads as the state totals.
+        age = declaration.clause(local_tool.AGE_FAMILY)
+        assert age == us_target_set_declaration(LOCAL_PRODUCT, "state").clause(
+            local_tool.AGE_FAMILY
+        ), mode
+        (record_set_test,) = [t for t in age.metadata if t.kind == "equals"]
+        assert record_set_test.key == "ledger_layout_record_set_spec_id"
+        assert record_set_test.value == US_STATE_AGE_BAND_RECORD_SET_SPEC_ID
+        assert age.families == frozenset({"census_population"})
+        assert age.levels == frozenset({"state"})
+        assert age.rule is None and not age.exclude
+        # The tool spells the two sources of a state's population total. The
+        # declaration names the same two, each with the option that gives it.
+        assert declaration.built_rows("state_population").source == (
+            f"{local_tool.CENSUS_STATE_POPULATION_SOURCE}, the all-ages rows of "
+            "the ledger feed (--feed)"
+        ), mode
+        assert declaration.built_rows("population").source == (
+            f"{local_tool.LADDER_POPULATION_SOURCE} (--ladder)"
+        ), mode
     county = us_target_set_declaration(LOCAL_PRODUCT, "state_county")
     assert county.built_rows("acs_households").family == (
         local_tool.county_surface.ACS_HOUSEHOLDS_FAMILY
@@ -382,19 +476,29 @@ def test_the_level_check_of_the_compile_takes_the_four_us_levels() -> None:
     assert "family 'irs_soi', its level keys disagree (county, state)" in message
 
 
-FAMILY_CLAUSE = {"usda_snap": "snap", "cms_medicaid": "medicaid", "irs_soi": "soi"}
+FAMILY_CLAUSE = {
+    "usda_snap": "snap",
+    "cms_medicaid": "medicaid",
+    "irs_soi": "soi",
+    "census_population": "age",
+}
+#: The record set of a made state row, where a clause tests it: the SOI
+#: clauses refuse the district file's prefix, and the age clause keeps one
+#: record set.
+_STATE_ROW_RECORD_SET = {"census_population": US_STATE_AGE_BAND_RECORD_SET_SPEC_ID}
 
 
 def test_each_local_mode_leaves_out_on_purpose_what_the_pinned_feed_leaves_out() -> (
     None
 ):
     """The declared ``left_out_levels`` are the levels that each local mode
-    leaves out on the pinned feed (``PINNED_LOCAL_LEVELS_LEFT_OUT``), and no
-    other. So the selection, which refuses a level that no clause keeps or
-    leaves out, does not refuse the pinned feed, and a new level in a later
-    feed is a refusal until the declaration states it."""
+    leaves out on the pinned feed with every clause on
+    (``PINNED_LOCAL_LEVELS_LEFT_OUT_WITH_AGE``), and no other. So the
+    selection, which refuses a level that no clause keeps or leaves out, does
+    not refuse the pinned feed, and a new level in a later feed is a refusal
+    until the declaration states it."""
 
-    for mode, left_out_on_the_feed in PINNED_LOCAL_LEVELS_LEFT_OUT.items():
+    for mode, left_out_on_the_feed in PINNED_LOCAL_LEVELS_LEFT_OUT_WITH_AGE.items():
         declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
         declared = {
             (family, level)
@@ -424,7 +528,9 @@ def test_a_local_mode_refuses_a_row_at_a_level_it_does_not_state(mode) -> None:
             ledger_geography_level="state",
             state_fips="06",
             target_role="medicaid_enrollment",
-            ledger_layout_record_set_spec_id="irs_soi.historic_table_2_state",
+            ledger_layout_record_set_spec_id=_STATE_ROW_RECORD_SET.get(
+                family, "irs_soi.historic_table_2_state"
+            ),
         )
         for family in FAMILY_CLAUSE
     ]
@@ -458,6 +564,49 @@ def test_a_local_mode_refuses_a_row_at_a_level_it_does_not_state(mode) -> None:
     select_target_set(
         declaration, [*state_rows, county], clause_ids=["medicaid"], rules=rules
     )
+
+    # The age clause keeps the state level alone. A district age row is a
+    # refusal until the clause states the district level, and it is no
+    # refusal with the clause off (--families snap,medicaid,soi).
+    district_age = _row(
+        "age_district",
+        "census_population",
+        ledger_geography_level="congressional_district",
+        state_fips="06",
+        ledger_layout_record_set_spec_id=US_STATE_AGE_BAND_RECORD_SET_SPEC_ID,
+    )
+    with pytest.raises(TargetLevelError) as age_refusal:
+        select_target_set(declaration, [*state_rows, district_age], rules=rules)
+    assert (
+        "family 'census_population', level 'congressional_district': 1 target(s) "
+        "('age_district')" in str(age_refusal.value)
+    )
+    without_age = select_target_set(
+        declaration,
+        [*state_rows, district_age],
+        clause_ids=["snap", "medicaid", "soi"],
+        rules=rules,
+    )
+    assert [spec.name for spec in without_age.specs] == [
+        row.name for row in state_rows if row.family != "census_population"
+    ]
+    # A state age row of another record set (the Vintage 2024 five-year groups
+    # that the national build calibrates to) is at a level the clause keeps:
+    # the record-set test leaves it out, with no refusal and no level record.
+    other_vintage = _row(
+        "v2024_state",
+        "census_population",
+        ledger_geography_level="state",
+        state_fips="06",
+        ledger_layout_record_set_spec_id=(
+            "census_pep.v2024.state_resident_population_age.v1"
+        ),
+    )
+    with_other = select_target_set(
+        declaration, [*state_rows, other_vintage], rules=rules
+    )
+    assert [spec.name for spec in with_other.specs] == [row.name for row in state_rows]
+    assert not with_other.left_out_by_level
 
 
 def test_the_soi_predicate_is_the_declared_clause(local_tool) -> None:
@@ -509,6 +658,17 @@ def test_the_soi_predicate_is_the_declared_clause(local_tool) -> None:
 def pinned_compile(local_tool):
     feed = _pinned_feed()
     registry, _substitutions = local_tool._compiled_fiscal_registry(feed)
+    return feed, registry
+
+
+@pytest.fixture(scope="module")
+def pinned_compile_with_state_age(local_tool):
+    """The local compile with the Vintage 2025 state age groups (``age``)."""
+
+    feed = _pinned_feed()
+    registry, _substitutions = local_tool._compiled_fiscal_registry(
+        feed, state_age_band_targets=True
+    )
     return feed, registry
 
 
@@ -674,10 +834,94 @@ def test_pinned_feed_local_surfaces_are_unchanged(pinned_compile, local_tool) ->
     )
 
 
-def test_pinned_feed_local_default_with_ladder_population_is_pinned(
-    pinned_compile, local_tool
+def test_pinned_feed_the_age_groups_join_the_compile_and_change_no_other_target(
+    pinned_compile, pinned_compile_with_state_age, local_tool
 ) -> None:
-    """Runs when ``MICROCOSM_US_PUMA_LADDER_ARTIFACT`` names the pinned ladder."""
+    """``state_age_band_targets`` adds the 765 age groups that the declared
+    ``age`` clause keeps. Every other target of the compile, and their order,
+    is as without the flag."""
+
+    _feed, plain = pinned_compile
+    _feed, with_age = pinned_compile_with_state_age
+    accepted = local_tool.state_age_predicate()
+
+    groups = [spec for spec in with_age.specs if accepted(spec)]
+    others = [spec for spec in with_age.specs if not accepted(spec)]
+    assert len(groups) == STATE_AGE_GROUPS
+    assert not any(accepted(spec) for spec in plain.specs)
+    assert len(others) == len(plain.specs)
+    assert TargetRegistry(others, country="us").version == plain.version
+    # Each group is a state row of the Census population family, of one
+    # record set, and a count: the target-loss rows read it as a count row.
+    assert {
+        (
+            spec.family,
+            spec.metadata["ledger_geography_level"],
+            spec.metadata["ledger_layout_record_set_spec_id"],
+            spec.metadata["ledger_measure_unit"],
+        )
+        for spec in groups
+    } == {("census_population", "state", US_STATE_AGE_BAND_RECORD_SET_SPEC_ID, "count")}
+    assert len({spec.metadata["state_fips"] for spec in groups}) == 51
+
+
+def test_pinned_feed_local_surfaces_with_the_age_clause(
+    pinned_compile_with_state_age, local_tool
+) -> None:
+    """``--families snap,medicaid,soi,age``, the default: each mode's surface
+    without the clause, row for row, and then the 765 age groups."""
+
+    feed, registry = pinned_compile_with_state_age
+    families = local_tool.DEFAULT_FAMILIES.split(",")
+
+    for mode, (count, version) in PINNED_LOCAL_WITH_AGE.items():
+        surface = local_tool.state_admin_surface(feed, families, soi_mode=mode)
+        specs = surface.registry.specs
+        assert (len(specs), surface.registry.version) == (count, version), mode
+        before, before_version = PINNED_LOCAL[mode]
+        assert count == before + STATE_AGE_GROUPS, mode
+        assert (
+            TargetRegistry(list(specs[:before]), country="us").version == before_version
+        ), mode
+        assert {spec.family for spec in specs[before:]} == {"census_population"}, mode
+        left_out = {
+            (record["family"], record["geography_level"]): record["targets"]
+            for record in surface.levels_left_out
+        }
+        assert left_out == PINNED_LOCAL_LEVELS_LEFT_OUT_WITH_AGE[mode], mode
+        assert len(left_out) == len(surface.levels_left_out), mode
+        # The state totals are the same estimates' all-ages rows: each
+        # state's fifteen groups sum to its total.
+        assert surface.age_receipt["targets"] == STATE_AGE_GROUPS, mode
+        assert surface.age_receipt["record_set_spec_id"] == (
+            US_STATE_AGE_BAND_RECORD_SET_SPEC_ID
+        )
+        assert len(surface.state_population_totals) == 51, mode
+        assert sum(spec.value for spec in specs[before:]) == sum(
+            surface.state_population_totals.values()
+        ), mode
+
+    # The shared selector, run directly on the compile with the age groups,
+    # gives the same default surface as the tool.
+    declaration = us_target_set_declaration(LOCAL_PRODUCT, "state")
+    direct = select_target_set(declaration, registry.specs).specs
+    assert (
+        TargetRegistry(list(direct), country="us").version
+        == PINNED_LOCAL_WITH_AGE["state"][1]
+    )
+
+
+@pytest.mark.parametrize("with_age", [False, True], ids=["without_age", "default"])
+def test_pinned_feed_local_state_mode_with_ladder_population(
+    pinned_compile, local_tool, with_age
+) -> None:
+    """Runs when ``MICROCOSM_US_PUMA_LADDER_ARTIFACT`` names the pinned ladder.
+
+    Without the age clause the registry is the pinned 4,969, row for row
+    (microcosm#1728's 4,867 before the re-pin to Chronicle 13294b93, and
+    5,071 before microcosm#1720). With it, the default since microcosm#1528,
+    the 765 age groups join and the 487 population rows name the Vintage
+    2025 estimates."""
 
     ladder = os.environ.get("MICROCOSM_US_PUMA_LADDER_ARTIFACT", "")
     if not ladder or not Path(ladder).exists():
@@ -685,17 +929,31 @@ def test_pinned_feed_local_default_with_ladder_population_is_pinned(
     assert hashlib.sha256(Path(ladder).read_bytes()).hexdigest() == PINNED_LADDER_SHA256
     feed, _registry = pinned_compile
     geographies = ["state", "cd"]
+    families = (
+        local_tool.DEFAULT_FAMILIES if with_age else local_tool.LEGACY_FAMILIES
+    ).split(",")
 
-    surface = local_tool.state_admin_surface(
-        feed, ["snap", "medicaid", "soi"], soi_mode="state"
-    )
+    surface = local_tool.state_admin_surface(feed, families, soi_mode="state")
+    totals = surface.state_population_totals
+    assert (totals is not None) is with_age
     populations = local_tool.ladder_population(
-        Path(ladder), sorted(set(geographies) | {"cd"})
+        Path(ladder), sorted(set(geographies) | {"cd"}), state_totals=totals
     )
     joint = local_tool.require_one_label_per_geography(
-        surface.registry, populations, geographies
+        surface.registry, populations, geographies, census_state_totals=with_age
     )
 
-    assert (len(joint.specs), joint.version) == PINNED_LOCAL_DEFAULT_WITH_POPULATION
     declaration = us_target_set_declaration(LOCAL_PRODUCT, "state")
     assert undeclared_cells(declaration, joint.specs) == {}
+    population_rows = joint.specs[len(surface.registry.specs) :]
+    assert len(population_rows) == 487
+    if not with_age:
+        assert (len(joint.specs), joint.version) == PINNED_LOCAL_WITH_POPULATION
+        assert {spec.source for spec in population_rows} == {
+            local_tool.LADDER_POPULATION_SOURCE
+        }
+        return
+    assert len(joint.specs) == PINNED_LOCAL_DEFAULT_WITH_POPULATION_TARGETS
+    assert {spec.source for spec in population_rows} == set(
+        local_tool.CENSUS_POPULATION_SOURCES.values()
+    )

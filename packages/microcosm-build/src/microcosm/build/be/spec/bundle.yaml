@@ -4,7 +4,7 @@ seed_protocol: legacy-v1
 dataset_run:
   target_period: 2026
 status: >-
-  Inactive Belgian donor-transport specification. Donor period 2024 uses the exact US
+  Draft Belgian donor-transport specification. Donor period 2024 uses the exact US
   Build P artifact NZ pins (BE-MC2); target and policy period 2026 is METHOD-CARD-BE row
   BE-MC0, adopted by Max under d1902. Geography uses NIS 2025 communes. chronicle_feed.json pins
   the Chronicle consumer artifact, and axiom_rules_bindings.json pins the rulespec-be commit
@@ -12,18 +12,24 @@ status: >-
   selectors only. Demography targets the 1 January 2026 population directly, calibration
   and holdout rows with a declared FPB ratio pair roll a 2023-2025 fact to 2026 by it, and
   pre-calibration rows stay unaged. Each parked row names its reason in parking_reason.
-  Separately, every row whose card row awaits Max's ruling says proposed_pending_d1902 in
-  method_card_status. Those open choices are now before d3517. The skeleton reads the 18
-  proposed BE-MC6 Statbel demography cells. Activation refuses Belgium without a receipt
-  contract, and a Belgian test fails any change that would let it activate while a row it
-  reads is unruled.
-  CREATE uses donor_profile.json, which selects
-  populace-us-cps-asec version 1 with rented_public_authority, read_false (this donor only)
-  and tenure_wins (METHOD-CARD-BE row BE-MC8, adopted by Max under d1902). The skeleton
-  declares CREATE, commune geography, calibration and export. Receipt assignment, binding
-  execution and release qualification remain pending. The weight transition declares
+  The 18 Statbel demography cells read by the graph carry method_card_status adopted_d3517
+  for BE-MC6 (Max, 2026-12-07, d3517). Open BE-MC3 to BE-MC5 and money choices retain their
+  proposal labels. The family-benefit receipt contract satisfies activation preflight,
+  and the method-card tripwire checks that every active calibration reference has a ruling.
+  CREATE uses populace-us-cps-asec donor profile version 2. It retains rented_public_authority,
+  read_false and tenure_wins, adopted under BE-MC8 and d1902, and adds enrolment staging.
+  BE-MC9's enrolment choices were adopted (Max, 2026-12-07, d3517).
+  A_HSCOL supplies enrolment (choice 1). Code 2 stages tertiary (choice 2).
+  Code 1 stages upper_secondary (choice 3).
+  Under 16, assumed universal schooling stages ages 0–2 as not_enrolled, 3–5 as
+  early_childhood, 6–11 as primary and 12–15 as lower_secondary (choice 4).
+  From age 16 code 0 stages not_enrolled (choice 5). Blank or unknown codes refuse
+  (choice 6). Closed profile choices select the school bands for sensitivity runs (choice 7).
+  Full-time study never stages with not_enrolled (choice 8).
+  The graph declares CREATE, commune geography, calibration, January 2026 family-benefit
+  rules and receipts, terminal gates and export. The weight transition declares
   'mass: free', inferred from the 0.025 mass-change limit in adopted METHOD-CARD-BE row
   BE-MC11, which presumes that calibrated mass may move. The ordered Adam solver's mass
-  parameter must match the weight transition. No method-card row states epochs or
-  learning_rate. Both stay unset and must be set before any calibration run. Publication
-  remains private pending Max's decision.
+  parameter matches the weight transition. Belgium copies the ordered Adam engineering
+  settings from NZ after #1918, as recorded in calibration_settings.json. The diagnostic
+  build runs locally (Max, 2026-12-07, d3517). Publication remains private pending Max's decision.

@@ -42,7 +42,7 @@ county SOI targets out of the local-area solve, then score those blocks against
 a pro-rata baseline; the scores are marked report-only and refuse nothing.
 `us_runtime/support_mix.py` uses them to split targets and to order ACS
 households for the support-mix bake-off. The national builder imports neither
-helper. Its three
+helper. Its four
 `*_holdout.json` reports compare one build with outside benchmarks and never
 refuse a release. So a US national release says it beats the incumbent on the
 frozen register, and says it beats it on held-out cells only once a national
@@ -368,7 +368,7 @@ The engine lock that also blocked it is fixed. Main resolved policyengine-us
 2.2.1, policyengine-core 3.32.5 and spm-calculator 1.0.0 from microcosm#936,
 and resolves policyengine-us 2.145.3, policyengine-core 3.36.1 and
 spm-calculator 1.1.0 for the next national build
-([runbook](us-national-build-runbook.md)).
+([runbook](national-build-runbook.md)).
 
 **16 November 2026:** all four causes are answered on the `--base-h5` arm,
 which route A (`tools/route_a/route_a.sh`) drives:
@@ -589,8 +589,8 @@ cache does not hold, which computes household `income_tax` with the reform's
 variable set to zero (11 reforms, so 12 passes). The build, and its export
 audit (`--audit-export-targets`), run these passes in the shared worker pool
 (`microcosm.build.worker_pool`, tracker task 2.3 · 1) when the machine has
-room; every other caller of `_materialize_target_frame` runs them in its own
-process, as before.
+room; every other caller of `_materialize_target_frame_and_rows` runs them
+in its own process, as before.
 
 - The build process writes each household batch once to its own file, with
   the SHA-256 of its bytes (`microcosm.build.us_runtime.household_batch_files`,
@@ -607,14 +607,17 @@ process, as before.
   the last reform it built until it gets a unit of another reform. It checks
   a reform's behavioral-response parameters where it builds the reform's
   rules, as the serial pass does.
-- The build process places each unit's values at its households' positions,
-  in unit order, as the serial loop does, and writes a reform's values to
-  the reform cache when the reform's last unit is placed. Reform values the
+- The build process takes each unit's values in unit order, as the serial
+  loop does: it adds a base unit's household columns to the target rows,
+  keeping only the base `income_tax` for every household (tracker task
+  2.4 · 4), and places a reform unit's `income_tax` at its households'
+  positions. It writes a reform's values to the reform cache when the
+  reform's last unit is placed. Reform values the
   cache holds run no unit. A unit that fails on every attempt stops the pool
   at once, so a reform whose last units finished but were not yet placed is
   not written to the cache, where the serial loop would have written every
   reform before the failing one; the next attempt compiles it again. The
-  target frame, the registry and the
+  target frame, the target rows, the registry and the
   compilation record are byte-identical to the serial loop's, apart from the
   record's `target_compilation_workers` block.
 - An exception in a unit is returned to the build process with the unit's
@@ -659,13 +662,20 @@ process, as before.
     Cores and the budget are post-export scoring's: the usable cores, at
     most `--max-cores` (`MICROCOSM_MAX_CORES`), and `--memory-budget`
     (`MICROCOSM_MEMORY_BUDGET`), 0.75 of memory by default.
+  - New units and worker starts wait while the machine's free memory, less
+    what busy workers may still grow by to reach W, is below W, as in
+    post-export scoring (below; tracker task 2.6 · 3, Anthony's answer of
+    9 December). The build prints one line naming target compilation when
+    a hold starts and one when it ends.
 - The build prints the plan and sends it to telemetry as the
   `target_compilation` stage's details (the export audit's as
   `post_export_audit`'s). `calibration_diagnostics.json` records it under
   `build.target_compilation.target_compilation_workers`, with the units and
   what the pool did: worker starts, units completed, failed attempts, the
-  most live workers, the peak worker memory and the workers stopped over
-  their cap. The build record (`manifest.dropped`) and the build manifest
+  most live workers, the peak worker memory, the workers stopped over
+  their cap, and the holds for free memory, the seconds held, the lowest
+  free-memory reading and the units sent while held. The build record
+  (`manifest.dropped`) and the build manifest
   (`gates.target_compilation`) hold copies of the same record;
   `tools/compare_us_sample_builds.py` ignores the block in all three as run
   metadata.
@@ -729,6 +739,12 @@ them) run the batches in their own process, as before.
     else stops the build as it starts.
   - Each worker is capped at max(W, room ÷ workers) of memory footprint,
     with the same cores and budget as compilation.
+  - New batches and worker starts wait while the machine's free memory,
+    less what busy workers may still grow by to reach W, is below W, as in
+    compilation and post-export scoring. The build prints one line naming
+    the run when a hold starts and one when it ends, and the run's `"pool"`
+    record adds the holds, the seconds held, the lowest free-memory reading
+    and the units sent while held.
 - The build prints each run's plan and sends it to telemetry in the run's
   stage (`ssi_take_up`, `source_inputs`, `medicaid_take_up`,
   `snap_state_take_up`, `other_health_insurance_inputs`, and
@@ -862,6 +878,26 @@ one Microsimulation over the whole file.
     max(W, (budget − P) ÷ workers) of memory footprint; a
     worker over its cap is killed and its unit runs again in a fresh worker.
     No more workers start than a pool run has units.
+  - New units and worker starts wait while the machine's free memory is
+    too low (tracker task 2.6 · 3, Anthony's decisions of 7 and 8
+    December). Before the pool gives a worker a unit, new or run again,
+    and before it starts a worker, first start or replacement, it reads
+    free memory (as above: psutil's available memory, limited by a cgroup
+    limit or a Modal stage container's request) and takes from it what
+    each worker starting or running a unit may still grow by: W less the
+    worker's footprint read then, never below zero. While what is left is
+    below W, the unit or start waits; the pool checks again when a worker
+    sends a result or exits, and at least every half second. When no
+    worker is starting or running a unit, the next unit goes out anyway,
+    so scoring never stalls: at worst it runs one unit at a time. Units go
+    to idle workers before new workers start. Certification prints one
+    line when a hold starts and one when it ends (a hold ends when the pool
+    next finds room or when the run ends; a moment with nothing to hand out,
+    such as every worker busy or the last units running, leaves it on), and
+    the `execution`
+    record holds `planned_worker_peak_bytes` (W) and, in its `report`, the
+    holds, the seconds held, the lowest free-memory reading and the units
+    sent while held.
   - Certification prints the plan: the workers, the batch size, P and W and
     where each came from, the planned peak beside the budget, and each
     worker's cap. Both manifests
@@ -1111,8 +1147,8 @@ certification does, so its baseline is certification's shared pass.
 `post_export_scoring`. Poverty rows stay record-only. Before the export write
 the build frees the target frame and the calibration result's target tables.
 A result frame that `Frame.with_weights` builds from the target frame (the
-dense result, an L0 selection) shares every table's memory with it, target
-columns included, so the tables are freed only once both the target frame and
+dense result, an L0 selection) shares every table's memory with it, so the
+tables are freed only once both the target frame and
 those result frames are dropped. Dense and L0 results drop those frames; exact-k
 substitutes the clean export frame for its receipt's later household-count
 check. The fixture sweep does not measure
