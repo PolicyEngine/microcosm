@@ -434,8 +434,10 @@ With earlier terminal failures on record, a terminal gate that raised is one
 more failure line, as before (microcosm#547). The frozen-support, exact-k,
 CPS educational-attainment and SCF education-debt entries apply when the
 run's arguments run their stages, and `_NATIONAL_GATE_WAIVERS` maps each
-`--allow-*` flag to the `waivable` entries it waives. The battery measures
-with the thresholds `us/gates.json` declares. A dry run
+`--allow-*` flag to the `waivable` entries it waives. A threshold flag set
+apart from its declared value (`--input-mass-relative-tolerance`,
+`--input-mass-minimum-reference-total`) enters the run's manifest, so the
+battery measures with it and its report says so. A dry run
 (`--dry-run-gates-report`) records every phase without blocking and stops
 where a build would stop. The report is
 `<out>/gate_battery/us_national.gate_battery_report.json`, armed once the

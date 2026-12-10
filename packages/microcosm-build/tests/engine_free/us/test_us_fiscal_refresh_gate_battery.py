@@ -30,6 +30,7 @@ from microcosm.build.gate_battery import (
 from microcosm.build.us_runtime.battery_bindings import (
     GATE_RETURN_VALUE,
     GateReturnValue,
+    us_flag_manifest,
     us_gate_specs,
 )
 from microcosm.build.us_runtime.gate_enforcement import current_gate_enforcement
@@ -1212,6 +1213,25 @@ def _recording_input_mass_gate(monkeypatch, release) -> dict[str, float]:
     return seen
 
 
+def test_a_threshold_flag_reaches_the_gate_and_the_runs_manifest(
+    tmp_path, monkeypatch, release
+) -> None:
+    mass = "us_national_export_input_mass"
+    seen = _recording_input_mass_gate(monkeypatch, release)
+    args = _args(tmp_path, input_mass_relative_tolerance=0.2)
+    battery = _arm(release, args)
+    release._national_batched_gate(
+        mass, _input_mass_context(), sample_checks=None, degraded=False
+    )
+    assert seen == {"relative_tolerance": 0.2, "minimum_reference_total": 1e9}
+    (entry,) = [entry for entry in battery.gates.gates if entry.id == mass]
+    assert entry.parameters["relative_tolerance"] == 0.2
+    # A run at the declared thresholds measures with the manifest as declared.
+    assert us_flag_manifest(_MANIFEST, list(_SPECS.values()), _args(tmp_path)) is (
+        _MANIFEST
+    )
+
+
 def test_a_gate_outside_a_build_runs_through_its_binding(
     tmp_path, monkeypatch, release
 ) -> None:
@@ -1246,7 +1266,13 @@ def test_a_gate_outside_a_build_runs_through_its_binding(
     seen = _recording_input_mass_gate(monkeypatch, release)
     mass = "us_national_export_input_mass"
     release._national_gate_verdict(mass, _input_mass_context())
-    assert seen == {"relative_tolerance": 0.5, "minimum_reference_total": 1e9}
+    assert seen["relative_tolerance"] == 0.5
+    release._national_gate_verdict(
+        mass,
+        _input_mass_context(),
+        args=_args(tmp_path, input_mass_relative_tolerance=0.2),
+    )
+    assert seen["relative_tolerance"] == 0.2
 
 
 def test_outside_a_build_a_gate_that_raises_raises(monkeypatch, release) -> None:

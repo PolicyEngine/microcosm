@@ -28,7 +28,7 @@ NATIONAL_SCOPE = "us_national"
 NATIONAL_TEST_RELEASE_ID = "microcosm-us-test"
 
 #: The arguments the battery reads, as a full build without flags parses
-#: them.
+#: them. A threshold flag left out measures at the declared threshold.
 _FULL_BUILD_ARGUMENTS: dict[str, Any] = {
     "dry_run_gates_report": None,
     "sample": None,

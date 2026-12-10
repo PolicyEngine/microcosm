@@ -634,8 +634,7 @@ def test_main_frees_base_frame_after_the_qrf_tail_gate(builder) -> None:
 
 def test_main_leaves_the_export_reference_frame_to_its_check(builder) -> None:
     """``_main`` binds no reference frame; the check loads it from the path.
-    The gate battery measures it with the thresholds ``us/gates.json``
-    declares."""
+    The gate battery measures it with the thresholds the run's flags set."""
     main = _main_function(builder)
     assert _calls_named(main, "load_us_frame") == []
     assert "export_reference_frame" not in {
@@ -658,11 +657,11 @@ _EXPORT_CHECK_ENTRY = "us_national_export_input_mass"
 #: The result name ``_export_input_mass_gate`` gives, which the gate battery's
 #: binding renames to the entry's declared gate.
 _EXPORT_CHECK_RESULT_NAME = "input_mass_parity"
-#: The thresholds ``us/gates.json`` declares, with which the gate battery
-#: calls ``_export_input_mass_gate``.
+#: The thresholds the run's flags set, with which the gate battery calls
+#: ``_export_input_mass_gate``.
 _CHECK_THRESHOLDS = {
     "relative_tolerance": 0.5,
-    "minimum_reference_total": 1e9,
+    "minimum_reference_total": 1.0,
 }
 #: The reference's name, which ``_main`` passes the export check, which
 #: passes it on to ``_export_input_mass_gate``.
@@ -717,8 +716,14 @@ class _ReferenceCheckStandIn:
 
 
 def _armed_national_battery(builder, tmp_path):
-    """Arm the national gate battery, as every real run does."""
-    return armed_national_gate_battery(builder, tmp_path / "out")
+    """Arm the national gate battery, as every real run does, with the run's
+    flags setting ``_CHECK_THRESHOLDS``."""
+    return armed_national_gate_battery(
+        builder,
+        tmp_path / "out",
+        input_mass_relative_tolerance=_CHECK_THRESHOLDS["relative_tolerance"],
+        input_mass_minimum_reference_total=_CHECK_THRESHOLDS["minimum_reference_total"],
+    )
 
 
 def _reference_h5(tmp_path) -> Path:
@@ -733,7 +738,7 @@ def test_the_export_input_mass_check_frees_its_reference_when_it_returns(
     """The check loads the reference itself and holds it only while it runs,
     whether it returns, raises, or records its error under earlier failures.
     It keeps neither the export frame nor base_frame. The gate battery
-    evaluates it with the thresholds ``us/gates.json`` declares."""
+    evaluates it with the thresholds the run's flags set."""
     frames = {"export": _LargeObject(), "base": _LargeObject()}
     stand_in = _ReferenceCheckStandIn(
         builder, monkeypatch, frames["export"], frames["base"]
