@@ -334,7 +334,7 @@ def test_age_cells_are_read_before_they_are_grouped(frames):
     ids=["sex-coded-3", "sex-missing", "age-missing", "age-fractional"],
 )
 def test_the_reader_refuses_a_raw_age_or_sex_it_would_invent(tmp_path, column, value):
-    """The round-16 review's #1954 finding. The carried inputs read A_SEX and
+    """The round-16 review's microcosm#1954 finding. The carried inputs read A_SEX and
     A_AGE with a missing or unreadable value as 0, so a sex coded 3, or
     missing, read as male, and a missing age as 0, before the cell counts'
     own check could see them. Since round 17 the reader refuses each by
@@ -380,7 +380,7 @@ def test_the_reader_refuses_a_raw_age_or_sex_it_would_invent(tmp_path, column, v
     ],
 )
 def test_raw_codes_are_read_as_the_file_holds_them(column, value):
-    """The round-17 review's #1954 finding. The check converted each value
+    """The round-17 review's microcosm#1954 finding. The check converted each value
     with pandas first, so the text "1.99999999999999999999" read as sex 2, a
     64 ns duration as age 64, and a complex age passed; and it skipped A_AGE
     when a derived age existed, though the Social Security split reads A_AGE
@@ -510,7 +510,7 @@ def test_survey_years_and_names_are_read_where_they_enter(frames):
     ids=lambda kind: kind.__name__,
 )
 def test_every_accepted_code_type_converts_unchanged(kind):
-    """The round-18 review's #1954 finding. The raw guard accepted a whole
+    """The round-18 review's microcosm#1954 finding. The raw guard accepted a whole
     Fraction(64) or Decimal("2"), which the carried inputs convert with
     pandas. The guard now accepts only the types this test runs through the
     carried inputs' own conversion (``pd.to_numeric`` and an integer cast)
