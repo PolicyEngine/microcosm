@@ -1942,11 +1942,12 @@ def build_annual_static_aging(
     comparison files are each parsed only from bytes checked against their
     digests in the read that produced them, never from their paths again,
     so a file changed after the check cannot reach the weights or the
-    receipts; each path is checked again at the end of the build. A
-    checkout file is read once, by the checkout check, and those bytes
-    serve every argument it supplies (under the CBO source, the CBO file is
-    both ``cbo_csv`` and ``vintage_cbo_csv``). A file given explicitly is
-    read by its own reader; without a checkout or ``vintage_cbo_csv``, a
+    receipts; each path the build used is hashed again at the end of the
+    build. The checkout check reads each registered file once, and those
+    bytes serve every argument the checkout supplies (under the CBO source,
+    with neither ``cbo_csv`` nor ``vintage_cbo_csv`` given, the CBO file is
+    both). A file given explicitly is read by its own reader, even when it
+    is the checkout's file; without a checkout or ``vintage_cbo_csv``, a
     ``cbo_csv`` that serves the comparison is read a second time for it.
 
     Each year's receipt records the weight shift from the base weights, the

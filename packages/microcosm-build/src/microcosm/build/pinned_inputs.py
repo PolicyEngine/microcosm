@@ -49,12 +49,17 @@ def sha256_of_file(path: Path | str) -> str:
 
 class _UniqueKeyLoader(yaml.SafeLoader):
     """YAML's safe loader, refusing a mapping that gives a key twice (which
-    the safe loader would otherwise collapse to the last value)."""
+    the safe loader would otherwise collapse to the last value) and a merge
+    key (``<<``), whose values a later key may silently override."""
 
 
 def _unique_mapping(loader: _UniqueKeyLoader, node: yaml.MappingNode, deep=False):
     seen = set()
     for key_node, _ in node.value:
+        if key_node.tag == "tag:yaml.org,2002:merge":
+            raise ValueError(
+                f"merge key << not allowed (line {key_node.start_mark.line + 1})"
+            )
         key = loader.construct_object(key_node, deep=deep)
         try:
             duplicate = key in seen
@@ -83,13 +88,15 @@ def manifest_files(
     ``unique_keys``, a manifest that gives any key twice, is not a mapping,
     has a file entry that is not a mapping (such as a list of pairs), or has
     two file keys with one spelling as text (``2026`` and ``"2026"``) is
-    refused rather than read with the last value of each key.
+    refused rather than read with the last value of each key; so is a
+    merge key (``<<``), or YAML the loader cannot read. Each refusal names
+    the manifest.
     """
     text = manifest_path.read_text(encoding="utf-8")
     if unique_keys:
         try:
             manifest = yaml.load(text, Loader=_UniqueKeyLoader)  # noqa: S506
-        except ValueError as exc:
+        except (ValueError, yaml.YAMLError) as exc:
             raise ValueError(f"{manifest_path}: {exc}") from None
         if not isinstance(manifest, dict):
             raise ValueError(f"{manifest_path} is not a YAML mapping.")

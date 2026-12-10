@@ -2371,10 +2371,11 @@ def test_explicit_files_take_precedence_over_the_checkout(
     receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
     factor = receipt["vintages"]["factor_demographics"]
     assert (factor["compared"], factor["path"]) == (True, vintage)
+    assert factor["growth"] == pytest.approx(CBO_GROWTH**2)
     if explicit == "cbo":
         # The weights follow the explicit table; the comparison, the checkout.
         growth = receipt["vintages"]["demographic"]["growth"]
-        assert growth == pytest.approx(1.05 * factor["growth"])
+        assert growth == pytest.approx(1.05 * CBO_GROWTH**2)
 
 
 def test_the_cbo_source_reads_the_checkout_s_cbo_file(tmp_path, monkeypatch):
@@ -2609,7 +2610,8 @@ def test_links_out_of_the_checkout_are_refused(tmp_path, monkeypatch):
     outside = tmp_path / "outside"
     shutil.move(folder, outside)
     folder.symlink_to(outside, target_is_directory=True)
-    with pytest.raises(ValueError, match="outside the checkout"):
+    # The folder holds the manifest and the file; the manifest is refused.
+    with pytest.raises(ValueError, match="the manifest .* resolves outside"):
         annual.build_annual_static_aging(
             **_pinned_build(kwargs), years=[2026], chronicle_root=root
         )

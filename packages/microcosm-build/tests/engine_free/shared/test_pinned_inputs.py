@@ -115,6 +115,24 @@ def test_unique_keys_refuses_entries_that_collapse_to_one(tmp_path: Path) -> Non
         manifest_files(path, unique_keys=True)
 
 
+def test_unique_keys_refuses_merge_keys_and_unreadable_yaml(tmp_path: Path) -> None:
+    """A merge key lets a later key override a merged value without
+    repeating a key, so unique_keys refuses it; YAML the loader cannot read
+    is refused with the manifest's path, like every other refusal."""
+    path = tmp_path / "manifest.yaml"
+    path.write_text(
+        "package_id: x\nbase: &base\n  filename: a.csv\nfiles:\n  data:\n"
+        "    <<: *base\n    filename: b.csv\n",
+        encoding="utf-8",
+    )
+    assert manifest_files(path)[1] == {"data": {"filename": "b.csv"}}
+    with pytest.raises(ValueError, match="merge key << not allowed"):
+        manifest_files(path, unique_keys=True)
+    path.write_text("package_id: x\nfiles: [unclosed\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"manifest\.yaml: "):
+        manifest_files(path, unique_keys=True)
+
+
 def test_verify_pinned_file_records_the_pin(tmp_path: Path) -> None:
     data, path = _write(tmp_path)
     _, files = manifest_files(path)
