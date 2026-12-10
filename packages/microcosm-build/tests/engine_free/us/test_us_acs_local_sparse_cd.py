@@ -31,6 +31,9 @@ from microcosm.frame import (
     WeightKind,
     Weights,
 )
+from test_support.microcosm_build.us_local_materialize_pool import (
+    with_fractional_fake_values,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -635,35 +638,6 @@ def _copied_frame(fixtures) -> Frame:
     return Frame(tables, US_SCHEMA, {"household": Weights(weights, WeightKind.DESIGN)})
 
 
-#: Fake-engine variables whose values stay whole: statuses, flags, counts, ages.
-_WHOLE_VALUED_VARIABLES = frozenset(
-    {"filing_status", "tax_unit_itemizes", "eitc_child_count", "age"}
-)
-
-
-def _with_fractional_fake_values(monkeypatch) -> None:
-    """Divide the fake engine's amounts by 7, so most are not whole numbers.
-
-    The fake engine's own values are whole, and float32 holds those exactly;
-    sevenths make the float64-to-float32 conversion round. Call it once per
-    test: a second call would divide by 7 again.
-    """
-
-    from test_support.microcosm_build import (
-        us_batched_target_materialization as fake_engine,
-    )
-
-    whole_value = fake_engine._record_value
-
-    def fractional_value(variable: str, record_id: int):
-        value = whole_value(variable, record_id)
-        if variable in _WHOLE_VALUED_VARIABLES:
-            return value
-        return value / 7.0
-
-    monkeypatch.setattr(fake_engine, "_record_value", fractional_value)
-
-
 def _materialize_layout(
     module,
     fixtures,
@@ -781,7 +755,7 @@ def test_every_chunk_and_batch_size_gives_the_one_chunk_target_matrix(
     import build_us_fiscal_refresh_release as release
 
     fixtures = _load_fixtures()
-    _with_fractional_fake_values(monkeypatch)
+    with_fractional_fake_values(monkeypatch)
     reference, reference_ledger = _materialize_layout(
         module,
         fixtures,
@@ -1313,15 +1287,17 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     specs = list(surface.registry.specs)
     receipt = surface.soi_receipt
     soi = [spec for spec in specs if spec.family == "irs_soi"]
+    # Since microcosm#1720 the CMS 2024 ACA rows supersede the 102 state SOI
+    # premium tax credit rows here too (4,431 and 25,310 before).
     assert receipt["counts"] == {
-        "historic_table_2_state": 4431,
+        "historic_table_2_state": 4329,
         "cd_file_state": 0,
         "congressional_district": 20879,
         "congressional_district_by_parent_basis": {"historic_table_2": 20879},
-        "total": 25310,
+        "total": 25208,
     }
-    assert len(soi) == 25310
-    assert len(specs) == 25310 + 102 + 51
+    assert len(soi) == 25208
+    assert len(specs) == 25208 + 102 + 51
     reconciliation = module.cd_surface.state_parent_reconciliation(soi)
     assert len(reconciliation) == 2102
     assert all(block["ok"] for block in reconciliation)
@@ -1684,9 +1660,14 @@ def test_resume_refuses_weights_without_the_run_identity_stamp(
     monkeypatch.setattr(module, "calibrate_surface", interrupted)
     with pytest.raises(RuntimeError, match="interrupted"):
         module.do_calibrate(SimpleNamespace(**{**vars(args), "resume": False}))
-    # The recorded SSI/Medicaid assignment is a materialize output, so it stays.
+    # The recorded SSI/Medicaid and ACA assignments (microcosm#1720) are
+    # materialize outputs, so they stay.
     assert sorted(path.name for path in checkpoint.iterdir()) == sorted(
-        ["weights_latest.npz", module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME]
+        [
+            "weights_latest.npz",
+            module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME,
+            module.ACS_ACA_TAKE_UP_FILENAME,
+        ]
     )
 
 

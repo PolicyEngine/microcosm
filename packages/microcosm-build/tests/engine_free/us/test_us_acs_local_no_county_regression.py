@@ -15,10 +15,16 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
+from microcosm.build.us_runtime.local_materialize_pool import (
+    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
+)
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
+)
+from test_support.microcosm_build.us_local_materialize_pool import (
+    materialize_stand_in,
 )
 
 _HT2 = "irs_soi.historic_table_2.state_broad_totals.v1"
@@ -318,14 +324,26 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
     # microcosm#1022: the ACS SSI/Medicaid take-up stage compiles SSA and CMS
     # counts from the ledger feed and runs an engine pre-pass this fixture
-    # cannot support; this test checks county hooks only.
-    monkeypatch.setattr(module, "acs_local_ssi_medicaid_take_up_targets", lambda *_: {})
+    # cannot support; this test checks county hooks only. The one compile
+    # materialize hands both take-up stages runs for real: the admin surface
+    # compiles the same feed through the same function (microcosm#1720).
+    monkeypatch.setattr(
+        module, "acs_local_ssi_medicaid_take_up_targets", lambda *_, **_k: {}
+    )
     monkeypatch.setattr(
         module,
         "_with_local_ssi_medicaid_take_up",
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_ssi_medicaid_take_up", lambda *_: "stub")
+    # microcosm#1720: likewise the ACA take-up stage.
+    monkeypatch.setattr(module, "acs_local_aca_take_up_targets", lambda *_, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_aca_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_aca_take_up", lambda *_: "stub")
     monkeypatch.setattr(module, "log", lambda *_: None)
 
     def materialize(_frame, specs, **_kwargs):
@@ -344,7 +362,10 @@ def test_no_county_materialization_matches_pre_county_surface(
             carrier_check={},
         )
 
-    monkeypatch.setattr(module, "materialize_chunked", materialize)
+    monkeypatch.setattr(
+        module, "prepare_materialize_chunks", materialize_stand_in(module, materialize)
+    )
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
     captured = {}
 
     def checkpoint(_struct, matrix, specs, roles, directory):
@@ -380,6 +401,10 @@ def test_no_county_materialization_matches_pre_county_surface(
             soi_mode,
             "--geographies",
             geographies,
+            # The oracle predates the Census state age family (microcosm#1528);
+            # test_us_acs_local_state_age.py covers the materialize stage with it.
+            "--families",
+            "snap,medicaid,soi",
         ]
     )
     module.do_materialize(args)

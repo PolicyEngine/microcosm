@@ -609,7 +609,8 @@ from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
 from microcosm.build.us_runtime.target_rows import (
     TargetRowAssembler,
     TargetRows,
-    target_rows_from_household_columns,
+    read_target_rows,
+    write_target_rows,
 )
 from microcosm.build.us_runtime.warm_start_selection import (
     DEFAULT_SELECTION_JOIN_KEY,
@@ -862,7 +863,16 @@ REFORM_VECTOR_CACHE_CONTEXT_KEYS: tuple[str, ...] = (
     # so pre-#557 release-refitted surfaces cannot mix with preserved surfaces.
     "target_frame_materializer_identity_sha256",
 )
-TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 2
+# The layout of the target cache file. 1: the target frame's tables, one
+# dataset per column. 2: nullable booleans as bool values plus an explicit
+# uint8 null mask. 3: the target rows (float64 values, int32 household
+# positions and row offsets) named by the columns target compilation writes,
+# the household IDs and the household weights, without the frame's
+# tables (decision 1.1 · 3); a hit pairs them with the build's own staged
+# frame. A file in any other schema is a cache miss: the build recomputes the
+# targets and replaces the file, recording the schema it replaced.
+TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
+# TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION:
 # 2: the medicaid_take_up stage (microcosm #331) changed base_frame's
 # takes_up_medicaid_if_eligible before target-frame materialization, so
 # medicaid_enrolled target columns differ from version-1 checkpoints; the
@@ -1928,8 +1938,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=Path,
         help=(
             "Root directory for durable, restart-surviving checkpoints "
-            "(the per-reform target-materialization cache and the full "
-            "target-frame checkpoint). When set, these default to "
+            "(the per-reform target-materialization cache and the target "
+            "cache file). When set, these default to "
             "<checkpoint-root>/target_materialization_cache and "
             "<checkpoint-root>/target_frame_checkpoint.h5 instead of under "
             "<out>/artifacts, so a run that restarts into a fresh --out (for "
@@ -1966,20 +1976,24 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--target-frame-checkpoint",
         type=Path,
         help=(
-            "Override the standard materialized target-frame checkpoint path. "
-            "Defaults to <checkpoint-root>/target_frame_checkpoint.h5 when "
+            "Override the standard target cache file path. Defaults to "
+            "<checkpoint-root>/target_frame_checkpoint.h5 when "
             "--checkpoint-root is set, otherwise "
-            "<out>/artifacts/target_frame_checkpoint.h5. This checkpoint stores "
-            "the full post-source, post-target-materialized Frame used by "
-            "calibration, so warm-start-only reruns can skip PolicyEngine "
-            "materialization entirely when the input identity matches."
+            "<out>/artifacts/target_frame_checkpoint.h5. The file stores the "
+            "target values calibration reads, as sparse rows, with the "
+            "household IDs and household weights they belong to, so a rerun "
+            "whose inputs match skips PolicyEngine materialization entirely "
+            "and calibrates the staged frame against the stored rows. A file "
+            "written in another layout (an older schema) is recomputed and "
+            "replaced."
         ),
     )
     parser.add_argument(
         "--no-target-frame-checkpoint",
         action="store_true",
         help=(
-            "Diagnostic only: disable the full target-frame checkpoint. "
+            "Diagnostic only: disable the target cache file "
+            "(target_frame_checkpoint.h5). "
             "This does not affect the lower-level per-reform target cache."
         ),
     )
@@ -3529,10 +3543,12 @@ def _sample_supported_targets(
     sampled source households hold a finite, nonzero value of its measure
     inside its filter. A source household counts once, whatever number of its
     copies hold the value. Every other target is kept. ``household`` is the
-    materialized target frame's household table, which carries the filter
-    columns and the source household ID. A measure ``target_rows`` stores is
-    read from its row, which must list the households in the table's order;
-    any other measure is read from the table.
+    target frame's household table, which carries the source household ID
+    and every filter column: the staged columns, and on a cache miss the
+    columns target compilation writes (a cache hit refuses a filter it holds
+    only as a row). A measure ``target_rows`` stores is read from its row,
+    which must list the households in the table's order; any other measure
+    is read from the table.
     """
 
     from microcosm.build.us_runtime.support_provenance import (
@@ -4114,10 +4130,12 @@ def _staged_frame_sha256(frame: Frame) -> str:
     take-up assignment and prior-weight basis, the selection support) and a
     hand-bumped materializer version. A change to any other stage that forgot
     the bump would silently reuse stale target columns. This digest
-    covers what the materializer reads and the checkpoint restores: each
-    entity table's column names, dtypes and value bytes in column order,
-    every weight vector with its kind, and the person strata. It streams one
-    column at a time, so it never copies the whole frame.
+    covers what the materializer reads: each entity table's column names,
+    dtypes and value bytes in column order, every weight vector with its
+    kind, and the person strata. A cache hit pairs the stored rows with this
+    staged frame, so the digest also ties the rows to the tables they are
+    used with. It streams one column at a time, so it never copies the whole
+    frame.
     """
 
     digest = hashlib.sha256()
@@ -4222,10 +4240,10 @@ def _target_frame_checkpoint_identity(
     if selection_mass_protections:
         # Key present only when protections are configured, so unprotected
         # runs (the dense arm, every pre-#445 sparse run) keep their legacy
-        # digests and warm checkpoints. A protected run must MISS a
-        # column-less checkpoint: _compile_materialized_target_registry
-        # silently drops specs whose measures are absent from the
-        # materialized household table.
+        # digests and warm checkpoints. A protected run must MISS a file
+        # written without the protection's column:
+        # _compile_materialized_target_registry silently drops specs whose
+        # measures are neither a staged household column nor a stored row.
         identity["selection_mass_protections"] = sorted(
             str(column) for column in selection_mass_protections
         )
@@ -4239,14 +4257,24 @@ def _target_frame_checkpoint_digest(identity: Mapping[str, object]) -> str:
 def _write_target_frame_checkpoint(
     path: Path,
     *,
-    frame: Frame,
+    rows: TargetRows,
+    household_weights: Weights,
     identity: Mapping[str, object],
     compilation: Mapping[str, object],
     build_commit: str,
 ) -> dict[str, object]:
+    """Write the target cache file: the rows and the household weights.
+
+    The file is written beside ``path`` and renamed over it, so a reader
+    never sees a partial file. Its attributes hold the schema version, the
+    identity and its SHA-256, the compilation record and the commit of the
+    build that wrote it; the group ``rows`` holds ``rows``
+    (:func:`~microcosm.build.us_runtime.target_rows.write_target_rows`) and
+    the group ``weights`` the household weights' kind and values.
+    """
+
     import h5py
 
-    frame.check_shared_columns()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f"{path.name}.tmp")
     if tmp_path.exists():
@@ -4257,27 +4285,14 @@ def _write_target_frame_checkpoint(
         h5.attrs["identity_sha256"] = _target_frame_checkpoint_digest(identity)
         h5.attrs["compilation_json"] = _strict_json_text(compilation)
         # Provenance only, never identity: a hit reports which build wrote
-        # the frame it reuses (microcosm#956).
+        # the file it reuses (microcosm#956).
         h5.attrs["build_commit"] = str(build_commit)
-        tables_group = h5.create_group("tables")
-        for entity in frame.entities:
-            _write_checkpoint_dataframe(
-                tables_group.create_group(entity), frame.table(entity)
-            )
+        write_target_rows(h5.create_group("rows"), rows)
         weights_group = h5.create_group("weights")
-        weights_group.attrs["entities_json"] = _strict_json_text(
-            frame.weighted_entities
+        weights_group.attrs["kind"] = household_weights.kind.value
+        weights_group.create_dataset(
+            "values", data=np.asarray(household_weights.values, dtype=np.float64)
         )
-        for entity in frame.weighted_entities:
-            weights = frame.weights_for(entity)
-            entity_group = weights_group.create_group(entity)
-            entity_group.attrs["kind"] = weights.kind.value
-            entity_group.create_dataset(
-                "values",
-                data=np.asarray(weights.values, dtype=np.float64),
-                compression="gzip",
-            )
-        _write_checkpoint_series(h5.create_group("strata"), frame.strata)
     os.replace(tmp_path, path)
     return {
         "enabled": True,
@@ -4290,25 +4305,63 @@ def _write_target_frame_checkpoint(
     }
 
 
+def _checkpoint_schema_version(h5, path: Path) -> int:
+    if "schema_version" not in h5.attrs:
+        raise RuntimeError(
+            f"{path} records no schema_version, which every target cache file "
+            "records; it is not a target cache file."
+        )
+    return int(h5.attrs["schema_version"])
+
+
+def _stored_target_frame_checkpoint_schema_version(path: Path) -> int:
+    """The schema version the target cache file at ``path`` records.
+
+    Raises:
+        RuntimeError: If the file records none.
+    """
+
+    import h5py
+
+    with h5py.File(path, "r") as h5:
+        return _checkpoint_schema_version(h5, path)
+
+
 def _read_target_frame_checkpoint(
     path: Path,
     *,
+    base_frame: Frame,
     identity: Mapping[str, object],
     target_specs: tuple,
     gate_congressional_district_targets: bool = True,
-) -> tuple[Frame, TargetRegistry, dict[str, object]] | None:
+) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]] | None:
+    """The cached target rows for ``base_frame``, or ``None`` on a miss.
+
+    A missing file, a file in another schema version and a file written for
+    other inputs (another identity) are misses: the caller recomputes the
+    targets and replaces the file. A file in this schema for these inputs is
+    refused when its identity digest, its household IDs or its household
+    weights differ from what this build writes, since it was changed after it
+    was written.
+
+    On a hit, the target frame is ``base_frame``'s tables with its household
+    weights and strata, as target compilation builds it without the columns
+    it writes, whose values the stored rows hold. The registry is compiled as
+    a miss compiles it: a target is kept when its measure and filter are a
+    staged household column or a stored row. A kept target whose filter is
+    a stored row is refused (see :func:`_targets_filtered_by_stored_rows`); a
+    miss writes no file for one.
+    """
+
     if not path.exists():
         return None
     import h5py
 
     with h5py.File(path, "r") as h5:
-        schema_version = int(h5.attrs.get("schema_version", -1))
-        if schema_version != TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION:
-            raise RuntimeError(
-                "Target-frame checkpoint schema mismatch for "
-                f"{path}: got {schema_version}, expected "
-                f"{TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION}."
-            )
+        if _checkpoint_schema_version(h5, path) != (
+            TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION
+        ):
+            return None
         stored_identity = json.loads(str(h5.attrs["identity_json"]))
         if stored_identity != dict(identity):
             return None
@@ -4319,28 +4372,64 @@ def _read_target_frame_checkpoint(
                 "Target-frame checkpoint identity hash mismatch for "
                 f"{path}: got {stored_digest}, expected {expected_digest}."
             )
-        tables_group = h5["tables"]
-        tables = {
-            entity: _read_checkpoint_dataframe(tables_group[entity])
-            for entity in US_SCHEMA.entities
-        }
-        weights_group = h5["weights"]
-        weighted_entities = json.loads(str(weights_group.attrs["entities_json"]))
-        weights = {}
-        for entity in weighted_entities:
-            entity_group = weights_group[entity]
-            kind = WeightKind(str(entity_group.attrs["kind"]))
-            values = np.asarray(entity_group["values"], dtype=np.float64)
-            weights[str(entity)] = Weights(values, kind)
-        strata = _read_checkpoint_series(h5["strata"])
+        for group, contents in (
+            ("rows", "target rows"),
+            ("weights", "household weights"),
+        ):
+            if group not in h5:
+                raise RuntimeError(
+                    f"Target cache file {path} is in schema "
+                    f"{TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION} but holds no "
+                    f"{contents}."
+                )
+        rows = read_target_rows(h5["rows"])
+        stored_weight_kind = str(h5["weights"].attrs.get("kind", ""))
+        stored_weights = np.asarray(h5["weights"]["values"][()])
         stored_compilation = json.loads(str(h5.attrs.get("compilation_json", "{}")))
         stored_build_commit = h5.attrs.get("build_commit")
-    frame = Frame(tables, US_SCHEMA, weights, strata)
+    household_ids = base_frame.table("household")["household_id"].to_numpy()
+    if rows.household_ids.dtype != household_ids.dtype or not np.array_equal(
+        rows.household_ids, household_ids
+    ):
+        raise RuntimeError(
+            f"Target cache file {path} holds rows for other households, or "
+            "another household order, than the staged frame, although its "
+            "identity matches: it was changed after it was written. Delete it "
+            "to recompute the targets."
+        )
+    household_weights = base_frame.weights_for("household")
+    if (
+        stored_weight_kind != household_weights.kind.value
+        or stored_weights.dtype != np.float64
+        or stored_weights.tobytes()
+        != np.asarray(household_weights.values, dtype=np.float64).tobytes()
+    ):
+        raise RuntimeError(
+            f"Target cache file {path} holds other household weights "
+            "than the staged frame, although its identity matches: it was "
+            "changed after it was written. Delete it to recompute the targets."
+        )
+    target_frame = Frame(
+        {entity: base_frame.table(entity) for entity in base_frame.entities},
+        US_SCHEMA,
+        {"household": household_weights},
+        base_frame.strata,
+    )
     registry, compilation = _compile_materialized_target_registry(
-        frame,
+        (*target_frame.table("household").columns, *rows.names),
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
+    filtered_by_rows = _targets_filtered_by_stored_rows(registry, rows)
+    if filtered_by_rows:
+        raise RuntimeError(
+            f"Target cache file {path} cannot serve targets whose filter is a "
+            "column target compilation writes, which it holds only as a target "
+            "row; a build of these targets writes no such file, so it was "
+            "written for other targets. Delete it to compute the targets: "
+            + ", ".join(filtered_by_rows)
+            + "."
+        )
     compilation = {
         **compilation,
         "target_frame_checkpoint": {
@@ -4350,7 +4439,7 @@ def _read_target_frame_checkpoint(
             "identity_sha256": _target_frame_checkpoint_digest(identity),
             "schema_version": TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION,
             "staged_frame_sha256": identity.get("staged_frame_sha256"),
-            # The build that wrote the reused frame, which may differ from
+            # The build that wrote the reused rows, which may differ from
             # this one: the identity deliberately excludes the commit.
             "source_build_commit": (
                 None if stored_build_commit is None else str(stored_build_commit)
@@ -4367,164 +4456,7 @@ def _read_target_frame_checkpoint(
             "status": "skipped_target_frame_checkpoint_hit",
         },
     }
-    return frame, registry, compilation
-
-
-def _write_checkpoint_dataframe(group, frame: pd.DataFrame) -> None:
-    group.attrs["columns_json"] = _strict_json_text(
-        [str(column) for column in frame.columns]
-    )
-    columns_group = group.create_group("columns")
-    for index, column in enumerate(frame.columns):
-        column_group = columns_group.create_group(f"{index:05d}")
-        column_group.attrs["name"] = str(column)
-        _write_checkpoint_column(column_group, frame[column])
-
-
-def _read_checkpoint_dataframe(group) -> pd.DataFrame:
-    columns = json.loads(str(group.attrs["columns_json"]))
-    data: dict[str, np.ndarray] = {}
-    columns_group = group["columns"]
-    for index, column in enumerate(columns):
-        column_group = columns_group[f"{index:05d}"]
-        stored_name = str(column_group.attrs["name"])
-        if stored_name != column:
-            raise RuntimeError(
-                "Target-frame checkpoint column order mismatch: "
-                f"slot {index} is {stored_name!r}, expected {column!r}."
-            )
-        data[column] = _read_checkpoint_column(column_group)
-    return pd.DataFrame(data, columns=columns)
-
-
-def _write_checkpoint_series(group, series: pd.Series) -> None:
-    group.attrs["name"] = "" if series.name is None else str(series.name)
-    _write_checkpoint_column(group, series)
-
-
-def _read_checkpoint_series(group) -> pd.Series:
-    return pd.Series(
-        _read_checkpoint_column(group), name=str(group.attrs.get("name", "")) or None
-    )
-
-
-def _write_checkpoint_column(group, series: pd.Series) -> None:
-    import h5py
-
-    from microcosm.frame import nullable_boolean_values_and_mask
-
-    dtype = series.dtype
-    group.attrs["pandas_dtype"] = str(dtype)
-    if pd.api.types.is_bool_dtype(dtype):
-        group.attrs["storage_kind"] = "bool"
-        if isinstance(dtype, pd.BooleanDtype):
-            values, null_mask = nullable_boolean_values_and_mask(series)
-            group.attrs["nullable"] = True
-            group.attrs["has_null_mask"] = bool(null_mask.any())
-            if null_mask.any():
-                group.create_dataset(
-                    "null_mask",
-                    data=null_mask.astype(np.uint8, copy=False),
-                    compression="gzip",
-                )
-        else:
-            values = series.to_numpy(dtype=np.bool_, copy=False)
-            group.attrs["nullable"] = False
-            group.attrs["has_null_mask"] = False
-        group.create_dataset("values", data=values, compression="gzip")
-    elif pd.api.types.is_integer_dtype(dtype):
-        if bool(series.isna().any()):
-            raise ValueError(
-                f"Target-frame checkpoint cannot serialize missing integer column "
-                f"{series.name!r}."
-            )
-        group.attrs["storage_kind"] = "int64"
-        values = series.to_numpy(dtype=np.int64)
-        group.create_dataset("values", data=values, compression="gzip")
-    elif pd.api.types.is_float_dtype(dtype):
-        group.attrs["storage_kind"] = "float64"
-        values = series.to_numpy(dtype=np.float64)
-        group.create_dataset("values", data=values, compression="gzip")
-    else:
-        group.attrs["storage_kind"] = "string"
-        string_dtype = h5py.string_dtype(encoding="utf-8")
-        values = np.asarray(
-            [
-                "" if pd.isna(value) else str(value)
-                for value in series.to_numpy(dtype=object)
-            ],
-            dtype=object,
-        )
-        group.create_dataset(
-            "values", data=values, dtype=string_dtype, compression="gzip"
-        )
-
-
-def _read_checkpoint_column(group) -> np.ndarray:
-    storage_kind = str(group.attrs["storage_kind"])
-    dataset = group["values"]
-    if storage_kind == "string":
-        return np.asarray(dataset.asstr()[()], dtype=object)
-    if storage_kind == "bool":
-        values = np.asarray(dataset[()])
-        if values.ndim != 1 or values.dtype != np.dtype(np.bool_):
-            raise RuntimeError(
-                "Target-frame checkpoint boolean values must be a "
-                "one-dimensional bool array."
-            )
-        nullable = group.attrs.get("nullable")
-        has_null_mask = group.attrs.get("has_null_mask")
-        if not isinstance(nullable, (bool, np.bool_)) or not isinstance(
-            has_null_mask, (bool, np.bool_)
-        ):
-            raise RuntimeError(
-                "Target-frame checkpoint boolean metadata must declare "
-                "nullable and has_null_mask booleans."
-            )
-        nullable = bool(nullable)
-        has_null_mask = bool(has_null_mask)
-        if not nullable and has_null_mask:
-            raise RuntimeError(
-                "Native target-frame checkpoint boolean cannot carry a null mask."
-            )
-        if has_null_mask:
-            if "null_mask" not in group:
-                raise RuntimeError(
-                    "Nullable target-frame checkpoint boolean is missing its "
-                    "declared null mask."
-                )
-            null_mask = np.asarray(group["null_mask"])
-            if (
-                null_mask.ndim != 1
-                or null_mask.dtype != np.dtype(np.uint8)
-                or len(null_mask) != len(values)
-                or ((null_mask != 0) & (null_mask != 1)).any()
-                or not null_mask.any()
-            ):
-                raise RuntimeError(
-                    "Target-frame checkpoint nullable boolean null mask must "
-                    "be an aligned, nonempty uint8 0/1 array."
-                )
-            mask = null_mask.astype(np.bool_, copy=False)
-            if values[mask].any():
-                raise RuntimeError(
-                    "Target-frame checkpoint nullable boolean null mask covers "
-                    "noncanonical true value bits."
-                )
-        else:
-            if "null_mask" in group:
-                raise RuntimeError(
-                    "Target-frame checkpoint boolean has an unexpected null mask."
-                )
-            mask = np.zeros(len(values), dtype=np.bool_)
-        if nullable:
-            return pd.arrays.BooleanArray(values, mask, copy=False)
-        return values
-    if storage_kind == "int64":
-        return np.asarray(dataset[()], dtype=np.int64)
-    if storage_kind == "float64":
-        return np.asarray(dataset[()], dtype=np.float64)
-    raise RuntimeError(f"Unknown checkpoint storage kind {storage_kind!r}.")
+    return target_frame, rows, registry, compilation
 
 
 def _resolve_checkpoint_paths(
@@ -9918,7 +9850,9 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
 def _print_pool_hold(work: str, hold: MemoryHold) -> None:
     """One line, naming ``work``, when a pool starts holding new units for
     lack of free memory, and one when it stops: post-export scoring's, target
-    compilation's and each input run's pool (``report_hold``)."""
+    compilation's and each input run's pool, and the local-area release's
+    materialize pool (``tools/build_us_acs_local_release.py``), through
+    ``report_hold``."""
 
     def gibibytes(count: int) -> str:
         return f"{count / 1024**3:.2f} GiB"
@@ -10508,14 +10442,20 @@ def _make_zero_variable_reform(system, variable_name: str):
 
 
 def _compile_materialized_target_registry(
-    target_frame: Frame,
+    household_measures: Iterable[str],
     target_specs: tuple,
     *,
     gate_congressional_district_targets: bool = True,
 ) -> tuple[TargetRegistry, dict[str, object]]:
-    household = target_frame.table("household")
+    """Keep the targets whose measure and filter ``household_measures`` names.
+
+    ``household_measures`` names the target frame's household columns, or on
+    a cache hit the staged frame's household columns and the stored rows.
+    """
+
+    available = frozenset(household_measures)
     compileable_specs = [
-        spec for spec in target_specs if _target_spec_is_materialized(spec, household)
+        spec for spec in target_specs if _target_spec_is_materialized(spec, available)
     ]
     registry = TargetRegistry(compileable_specs, country="us")
     dropped_specs = tuple(
@@ -10534,6 +10474,26 @@ def _compile_materialized_target_registry(
     }
 
 
+def _targets_filtered_by_stored_rows(
+    registry: TargetRegistry, rows: TargetRows
+) -> list[str]:
+    """The registry's targets whose filter is a stored row, for messages.
+
+    Calibration filters a target by a column of the target frame. A miss's
+    target frame holds every column target compilation writes, replacing a
+    staged column of the same name; a cache hit's frame holds only the staged
+    columns, and the file holds the written columns only as rows. So a hit
+    could not filter such a target by the values a miss filters it by, and
+    the target cache holds no registry with one.
+    """
+
+    return [
+        f"{spec.name} (filter {spec.filter!r})"
+        for spec in registry.specs
+        if spec.filter is not None and spec.filter in rows
+    ]
+
+
 def _load_or_materialize_target_frame(
     base_frame: Frame,
     target_specs: tuple,
@@ -10549,14 +10509,16 @@ def _load_or_materialize_target_frame(
 ) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
     """The target frame, its target columns as sparse rows, registry and record.
 
-    A checkpoint hit loads the frame, registry and compilation record from
-    ``target_frame_checkpoint_path`` and builds the rows from the loaded
-    frame's columns, one per measure the registry's targets read
-    (:func:`_target_rows_for_registry`), until the checkpoint stores rows
-    itself. Otherwise :func:`_materialize_target_frame_and_rows` computes them
-    all, in the worker pool when ``target_compilation_workers`` asks for it,
-    the rows holding every household column it writes, and the frame is
-    written to the checkpoint when a path is given.
+    A cache hit (:func:`_read_target_frame_checkpoint`) returns the rows
+    stored in ``target_frame_checkpoint_path`` with the staged frame
+    ``base_frame``. Otherwise :func:`_materialize_target_frame_and_rows`
+    computes them, in the worker pool when ``target_compilation_workers``
+    asks for it, the rows holding every household column it writes, and
+    when a path is given the rows and the household weights are
+    written to it, replacing any file there; the record names the schema
+    version of the file replaced, or ``None`` when there was none. No file is
+    written when a target's filter is a stored row
+    (:func:`_targets_filtered_by_stored_rows`); the record names those targets.
     """
     if (
         target_frame_checkpoint_path is not None
@@ -10574,23 +10536,25 @@ def _load_or_materialize_target_frame(
             "target_frame_checkpoint_build_commit is required when "
             "target_frame_checkpoint_path is set."
         )
+    replaced_file_schema_version: int | None = None
     if (
         target_frame_checkpoint_path is not None
         and target_frame_checkpoint_identity is not None
     ):
         loaded = _read_target_frame_checkpoint(
             target_frame_checkpoint_path,
+            base_frame=base_frame,
             identity=target_frame_checkpoint_identity,
             target_specs=target_specs,
             gate_congressional_district_targets=gate_congressional_district_targets,
         )
         if loaded is not None:
-            target_frame, registry, compilation = loaded
-            return (
-                target_frame,
-                _target_rows_for_registry(target_frame, registry),
-                registry,
-                compilation,
+            return loaded
+        if target_frame_checkpoint_path.exists():
+            replaced_file_schema_version = (
+                _stored_target_frame_checkpoint_schema_version(
+                    target_frame_checkpoint_path
+                )
             )
 
     target_frame, target_rows, registry, compilation = (
@@ -10604,17 +10568,33 @@ def _load_or_materialize_target_frame(
             target_compilation_workers=target_compilation_workers,
         )
     )
+    filtered_by_rows = _targets_filtered_by_stored_rows(registry, target_rows)
     if (
         target_frame_checkpoint_path is not None
         and target_frame_checkpoint_identity is not None
+        and filtered_by_rows
     ):
-        checkpoint_payload = _write_target_frame_checkpoint(
-            target_frame_checkpoint_path,
-            frame=target_frame,
-            identity=target_frame_checkpoint_identity,
-            compilation=compilation,
-            build_commit=str(target_frame_checkpoint_build_commit),
-        )
+        checkpoint_payload = {
+            "enabled": True,
+            "status": "not_written",
+            "path": str(target_frame_checkpoint_path),
+            "targets_filtered_by_stored_rows": filtered_by_rows,
+        }
+    elif (
+        target_frame_checkpoint_path is not None
+        and target_frame_checkpoint_identity is not None
+    ):
+        checkpoint_payload = {
+            **_write_target_frame_checkpoint(
+                target_frame_checkpoint_path,
+                rows=target_rows,
+                household_weights=target_frame.weights_for("household"),
+                identity=target_frame_checkpoint_identity,
+                compilation=compilation,
+                build_commit=str(target_frame_checkpoint_build_commit),
+            ),
+            "replaced_file_schema_version": replaced_file_schema_version,
+        }
     else:
         checkpoint_payload = {
             "enabled": False,
@@ -10625,24 +10605,6 @@ def _load_or_materialize_target_frame(
         "target_frame_checkpoint": checkpoint_payload,
     }
     return target_frame, target_rows, registry, compilation
-
-
-def _target_rows_for_registry(
-    target_frame: Frame, registry: TargetRegistry
-) -> TargetRows:
-    """The household columns the registry's targets read, as sparse rows.
-
-    One row per measure, in the order the targets first read it, built from
-    the target frame's columns by
-    :func:`~microcosm.build.us_runtime.target_rows.target_rows_from_household_columns`.
-    """
-
-    measures = tuple(
-        dict.fromkeys(
-            spec.measure for spec in registry.specs if isinstance(spec.measure, str)
-        )
-    )
-    return target_rows_from_household_columns(target_frame.table("household"), measures)
 
 
 def _stored_target_rows(target_rows: TargetRows) -> StoredTargetRows:
@@ -12048,7 +12010,7 @@ def _materialize_target_frame(
         base_frame.strata,
     )
     registry, compilation = _compile_materialized_target_registry(
-        target_frame,
+        target_frame.table("household").columns,
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
@@ -12189,9 +12151,9 @@ def _materialize_target_frame_and_rows(
     return target_frame, assembler.finish(), registry, compilation
 
 
-def _target_spec_is_materialized(spec, household_table: pd.DataFrame) -> bool:
-    measure_ready = spec.measure is None or spec.measure in household_table.columns
-    filter_ready = spec.filter is None or spec.filter in household_table.columns
+def _target_spec_is_materialized(spec, household_measures: frozenset[str]) -> bool:
+    measure_ready = spec.measure is None or spec.measure in household_measures
+    filter_ready = spec.filter is None or spec.filter in household_measures
     return measure_ready and filter_ready
 
 
@@ -18246,10 +18208,10 @@ def _dry_run_checkpoint_status(
     path: Path | None,
     identity_sha256: str,
 ) -> dict[str, object]:
-    """Whether the release would reuse an existing target-frame checkpoint.
+    """Whether the release would reuse an existing target cache file.
 
-    Reads only the checkpoint's ``identity_sha256`` attribute (the release
-    writes it beside the frame), never the frame.
+    Reads only the file's ``identity_sha256`` attribute (the release writes it
+    beside the target rows), never the rows.
     """
 
     if path is None:
@@ -23908,10 +23870,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # input now, and replace those result frames after building the clean
     # export from base_frame and the calibrated weights below. The stored
     # target rows go too; when a constraint matrix is the stored matrix itself
-    # (a solve on the whole pool that reads every stored row in order, as the
-    # dense calibration or an L0 or exact-k selection stage can on a
-    # target-frame checkpoint hit), without_constraint_matrix below drops the
-    # last reference.
+    # (a solve on the whole pool whose targets read every stored row in
+    # stored order, none of them zero), without_constraint_matrix below drops
+    # the last reference.
     del target_frame, target_rows, stored_target_rows
     if telemetry is not None:
         telemetry.stage(

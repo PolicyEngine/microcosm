@@ -29,6 +29,9 @@ Every pin was measured again for the feed re-pin to Chronicle 13294b93
 the Historic Table 2 state row as ``state_cd`` does (so the two modes write the
 same registry), and the operator's own rule divides every control.
 ``test_us_target_nesting_district.py`` holds the rule on the same feed.
+Every pin was measured again when the CMS 2024 ACA rows began to supersede the
+102 state SOI premium tax credit rows in the local compile too
+(microcosm#1720): 102 targets fewer in each mode.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -60,7 +63,8 @@ PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
 
-#: The tool's defaults: ``--families`` and ``--geographies``.
+#: The families before microcosm#1528 (``--families`` now adds ``age`` by
+#: default, which these pins do not cover), and the default ``--geographies``.
 FAMILIES = ("snap", "medicaid", "soi")
 GEOGRAPHIES = ("state", "cd")
 
@@ -70,60 +74,60 @@ GEOGRAPHIES = ("state", "cd")
 #: population rows' matrix on the supporting household table.
 PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
-        "targets": 25_950,
+        "targets": 25_848,
         "target_registry_sha256": (
-            "d1599ed9d3a13abdb65f0afd504b055657b1efa8ae924b1d2a33624bfb0a9d48"
+            "0bef009e4ebe64e8b069b5823e10d3b9b87a42351726d01c27a5a62be5d14ae9"
         ),
         "target_roles_sha256": (
-            "e2a1b0c029dfc58c186386bffda83c71b75ce2e56573742f5934d77336a24349"
+            "ba9de458f1066ed2f00381788c74e073919b73e61a6f1e45e5312d4be4e9b0ea"
         ),
         "receipts_sha256": (
-            "8a07d535f1fa631618146a4e08eaf336c3a9e8e9aa7acbce16eaac5a269a9fa8"
+            "57ae42f29879a37c515f64a2e613f812d14e68022d230b69ac4e7ea7d5ef93db"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
     "state": {
-        "targets": 5_071,
+        "targets": 4_969,
         "target_registry_sha256": (
-            "471dc3a4e79042a10903a41acad6e380f9a02f9d26d4ea48f96ebcd067d97180"
+            "f9b21d5f09d35f76e9504a7c3d4fd9e4d2b6175013ed709b3ba06277622dc0fb"
         ),
         "target_roles_sha256": (
-            "e3ad29ad8d2866a35a9c44f18564aef43579186ef9aac4b63c1cf1d36ceea341"
+            "8673469b0d26543c6ec3a805ad3f8e709bcf1abf5d3d1bae7c080014d1a50ad9"
         ),
         "receipts_sha256": (
-            "2e866bacac32394783be75ece0d5f05b9c385625e5403c69ce4cddb1c3e55ce0"
+            "7add8dd78db67d77e4920e309f32f49b17f45122afdabf98d716847464131103"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
     "state_cd": {
-        "targets": 25_950,
+        "targets": 25_848,
         "target_registry_sha256": (
-            "d1599ed9d3a13abdb65f0afd504b055657b1efa8ae924b1d2a33624bfb0a9d48"
+            "0bef009e4ebe64e8b069b5823e10d3b9b87a42351726d01c27a5a62be5d14ae9"
         ),
         "target_roles_sha256": (
-            "3afae328e9db63bc8059424cee2d4c81cfbdd8a419a7145edd2090f6a43b059f"
+            "71253c86ba7126a7d9246bee2540a1a14115cb141d10cc5b8ca2cd40b21d3f09"
         ),
         "receipts_sha256": (
-            "add12325d1dbeaa573be8970d4340ac3ad0c8388e29ac004bd6e35ecb435aa61"
+            "9d95b0a603ef24229a2c98697d3755969a4138cd9f2ae49420b489bb0a5439df"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
     "totals": {
-        "targets": 742,
+        "targets": 640,
         "target_registry_sha256": (
-            "2c62810df968912e4c130d4993e44b5abd3f6ad648992ea3bd5299b622c54a0c"
+            "ca5cbcbb7929553802ca87208d83b7fd540d820a246d57791180f8372724b035"
         ),
         "target_roles_sha256": (
-            "c05544045e6d7c7203cacb247c6b5927ecf43dc26ee953602c4fef2e98d9faba"
+            "95500c800e24db729b7981a53be60cb440c80ffbfb6a8908687765f4de6ab357"
         ),
         "receipts_sha256": (
-            "7195a0a24ce81a4f63d680781d9fbdc2b3f4a50c9d2b3fe1e16e9f4eff66e3e9"
+            "339c45b756289195a49b80c81d8202189cb003616fd7d6fed560a3a37c82cea8"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"

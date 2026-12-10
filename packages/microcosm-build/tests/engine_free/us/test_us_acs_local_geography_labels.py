@@ -215,7 +215,7 @@ def test_materialize_refuses_a_geography_label_conflict_before_the_engine_pass(
     monkeypatch.setattr(
         module,
         "ladder_population",
-        lambda ladder_path, geographies, county_column="county_fips": {
+        lambda ladder_path, geographies, county_column="county_fips", state_totals=None: {
             "state": {23: 1_400_000.0},
             "cd": {2301: 700_000.0, 2302: 700_000.0},
         },
@@ -227,7 +227,7 @@ def test_materialize_refuses_a_geography_label_conflict_before_the_engine_pass(
         )
 
     monkeypatch.setattr(module, "_load_staging_frame", engine_pass_started)
-    monkeypatch.setattr(module, "materialize_chunked", engine_pass_started)
+    monkeypatch.setattr(module, "prepare_materialize_chunks", engine_pass_started)
     staging_h5 = tmp_path / "staging.h5"
     staging_h5.write_bytes(b"staging")
     (tmp_path / "staging.summary.json").write_text("{}")
