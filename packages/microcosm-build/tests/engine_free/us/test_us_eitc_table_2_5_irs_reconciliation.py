@@ -22,6 +22,10 @@ come back unnoticed: the compile summed each split's AGI bins and its total row
 into the all-AGI source total, uprated the four total rows by 0.4877 (returns)
 and 0.5209 (amount), and shipped them at 11.92 million returns and $34.52
 billion against the TY2024 filing season's 23.84 million and $69.04 billion.
+Since microcosm#1235 the compile also rakes each split's AGI bins to its total
+row and to the filing-season AGI groups; the tests below check that it does on
+these rows, and that it refuses a filing season no positive scaling of the bins
+can meet.
 
 IRS-published EITC (EITC statistics pages, read 2026-10-14):
 
@@ -47,6 +51,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import re
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -57,6 +62,7 @@ from test_support.microcosm_build.us_fiscal_targets import (
     _load_repo_tool,
     compile_us_fiscal_target_registry,
     packaged_reference_facts,
+    scaling_boundary_distance,
 )
 from test_support.paths import paths_for
 
@@ -400,21 +406,97 @@ def _filing_seasons(draw):
     return values
 
 
+def _rake_distance(values) -> dict[str, object]:
+    """Per measure, the exact distance (``scaling_boundary_distance``) of the
+    real Table 2.5 bins (split x AGI group), the total rows the compile gives
+    and the filing season ``values`` from the edge where a positive scaling
+    exists, ignoring a mismatch of the totals at rounding level; ``None`` when
+    the support alone rules one out. The linear program
+    (``positive_scaling_slack``) is not used here: with a filing season of a
+    few dollars in some groups and billions in another, its tolerances
+    misjudged a feasible season as infeasible (microcosm#1235, round-5 CI)."""
+
+    distance = {}
+    for kind in _KINDS:
+        source = _split_rows(kind)
+        groups = _uprating_groups(kind)
+        season = {
+            row_id: (_agi_bounds(fact), values[(kind, row_id)])
+            for row_id, fact in _filing_season_bins(kind).items()
+        }
+        active = sum(value for _, value in season.values())
+        source_total = sum(rows["total"]["value"] for rows in source.values())
+        seed = [
+            [
+                sum(source[split][row_id]["value"] for row_id in row_ids)
+                for row_ids in groups.values()
+            ]
+            for split in _SPLITS
+        ]
+        rows = [
+            source[split]["total"]["value"] * active / source_total for split in _SPLITS
+        ]
+        columns = [
+            sum(value for bounds, value in season.values() if _inside(bounds, group))
+            for group in groups
+        ]
+        distance[kind] = scaling_boundary_distance(
+            seed, rows, columns, rounding=1e-13 * sum(rows)
+        )
+    return distance
+
+
 @given(_filing_seasons())
 @_SETTINGS
-def test_compiled_agi_bins_and_total_rows_both_sum_to_any_filing_season(values) -> None:
-    """For any filing-season EITC by AGI, on the real Table 2.5 layout:
+def test_compiled_bins_rake_to_any_filing_season_they_can_meet(values) -> None:
+    """For any filing-season EITC by AGI, on the real Table 2.5 layout, the
+    compile rakes each split's 28 AGI bins (microcosm#1235) whenever a positive
+    scaling of them can meet both margins, and refuses when none can. The
+    exact distance from the edge where a scaling exists decides which;
+    ``test_rake_succeeds_exactly_when_a_positive_scaling_exists`` checks that
+    distance against an independent linear program. Within 1e-9 of the
+    total of the edge, either outcome is sound, but a rake must still meet
+    every check below.
 
-    * the four total rows add to the filing season's total, and keep the
+    Where it rakes:
+
+    * the four total rows add to the filing season's total and keep the
       TY2023 child split of the total rows;
-    * the 112 AGI bins add to the same total, and within each uprating AGI
-      group to the filing season's EITC in that group, keeping the group's
-      TY2023 child split.
+    * each split's 28 bins add to its total row;
+    * within each uprating AGI group the bins of all splits add to the filing
+      season's EITC there;
+    * every bin of one split in one group takes one factor.
 
     The real layout covers both grouping paths: Table 2.5 bins inside one
-    filing-season bin, and the $50,000-and-over bin, which spans seven."""
+    filing-season bin, and the $50,000-and-over bin, which spans seven. A
+    filing season with returns only where the childless split has no bins,
+    for example, leaves no scaling, and the compile refuses it."""
 
-    by_name = _compile(_with_filing_season(values))
+    distance = _rake_distance(values)
+    band = {
+        kind: 1e-9
+        * sum(value for (value_kind, _), value in values.items() if value_kind == kind)
+        for kind in _KINDS
+    }
+    near = {
+        kind
+        for kind in _KINDS
+        if distance[kind] is not None and abs(distance[kind]) <= band[kind]
+    }
+    labels = "meets both margins|has no EITC in any AGI|has no source EITC"
+    if near:
+        labels += "|did not converge"
+    try:
+        by_name = _compile(_with_filing_season(values))
+    except ValueError as error:
+        assert near or any(
+            distance[kind] is None or distance[kind] < -band[kind] for kind in _KINDS
+        ), error
+        assert re.search(labels, str(error)), error
+        return
+    assert all(
+        distance[kind] is not None and distance[kind] >= -band[kind] for kind in _KINDS
+    )
     for kind in _KINDS:
         compiled = _compiled_split_rows(by_name, kind)
         source = _split_rows(kind)
@@ -433,30 +515,56 @@ def test_compiled_agi_bins_and_total_rows_both_sum_to_any_filing_season(values) 
                 rel=1e-9,
                 abs=1e-6,
             )
+            bins = sum(spec.value for row_id, spec in rows.items() if row_id != "total")
+            assert bins == pytest.approx(rows["total"].value, rel=1e-9, abs=1e-6)
 
-        bins_total = 0.0
         for group, row_ids in _uprating_groups(kind).items():
             group_active = sum(
                 value for bounds, value in season.values() if _inside(bounds, group)
             )
-            group_source = sum(
-                source[split][row_id]["value"]
-                for split in _SPLITS
-                for row_id in row_ids
+            group_compiled = sum(
+                compiled[split][row_id].value for split in _SPLITS for row_id in row_ids
             )
-            group_compiled = 0.0
-            for split in _SPLITS:
-                for row_id in row_ids:
-                    spec = compiled[split][row_id]
-                    assert spec.value == pytest.approx(
-                        source[split][row_id]["value"] * group_active / group_source,
-                        rel=1e-9,
-                        abs=1e-6,
-                    )
-                    group_compiled += spec.value
             assert group_compiled == pytest.approx(group_active, rel=1e-9, abs=1e-6)
-            bins_total += group_compiled
-        assert bins_total == pytest.approx(active, rel=1e-9, abs=1e-6)
+            for split in _SPLITS:
+                factors = [
+                    compiled[split][row_id].value / source[split][row_id]["value"]
+                    for row_id in row_ids
+                    if source[split][row_id]["value"]
+                ]
+                if factors:
+                    assert max(factors) == pytest.approx(min(factors), rel=1e-9)
+
+
+@pytest.mark.parametrize("kind", sorted(_KINDS))
+def test_real_table_2_5_bins_are_raked_to_their_total_rows(kind: str) -> None:
+    """On the real rows and the real TY2024 filing season, the compile rakes
+    the child-split bins (microcosm#1235): every Table 2.5 child row is marked
+    ``two_margin_rake``, each split's 28 bins add to its total row, and each
+    uprating AGI group's bins add to the filing season's EITC there. Uprated
+    per AGI group alone, the bins ran 0.86 (childless amount) to 1.05 (three
+    or more, returns) of their total rows. A change that silently stops the
+    rake (a row that no longer fits the plan, say) fails here, in CI, where
+    the pinned-feed tests skip."""
+
+    compiled = _compiled_split_rows(_compiled_real(), kind)
+    season = {
+        row_id: (_agi_bounds(fact), fact["value"])
+        for row_id, fact in _filing_season_bins(kind).items()
+    }
+    for split, rows in compiled.items():
+        assert {spec.metadata["uprating_reconciliation"] for spec in rows.values()} == {
+            "two_margin_rake"
+        }, split
+        bins = sum(spec.value for row_id, spec in rows.items() if row_id != "total")
+        assert bins == pytest.approx(rows["total"].value, rel=1e-12)
+    for group, row_ids in _uprating_groups(kind).items():
+        group_active = sum(
+            value for bounds, value in season.values() if _inside(bounds, group)
+        )
+        assert sum(
+            compiled[split][row_id].value for split in _SPLITS for row_id in row_ids
+        ) == pytest.approx(group_active, rel=1e-11)
 
 
 @given(growth=st.integers(min_value=25, max_value=400))

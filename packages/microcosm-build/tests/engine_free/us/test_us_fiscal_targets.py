@@ -1203,7 +1203,11 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     The merge of microcosm#1905 took it to 28,048 (full 129b1df58dee) and
     6,146 (5d9b9a958936): 53 CMS ACA rows come in (2 US, 51 state), and the
     104 stale SOI premium tax credit rows that the newer CMS ACA rows replace
-    go out (2 US, 102 state)."""
+    go out (2 US, 102 state).
+
+    Raking the 224 Table 2.5 EITC child bins to their splits' total rows and
+    the filing-season AGI groups (microcosm#1235) took it to full RAKE_FULL
+    and national_state RAKE_NS, at the same counts."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
@@ -1711,6 +1715,75 @@ def test_pinned_feed_rebased_specs_read_restamped_inputs_at_their_data_year(
         assert (
             metadata["uprating_to_period"] == metadata["uprating_index_source_period"]
         )
+
+
+@pytest.mark.parametrize(
+    ("measure", "active_measure"),
+    [
+        ("eitc_total", "total_earned_income_credit_amount"),
+        ("eitc_returns", "total_earned_income_credit_returns"),
+    ],
+)
+def test_pinned_feed_eitc_child_split_bins_sum_to_their_total_rows(
+    pinned_feed_national_state_surface, measure, active_measure
+) -> None:
+    """Each TY2023 Table 2.5 child split's 28 bins sum to its total row, and
+    each TY2024 filing-season AGI group's bins (all splits) to the group.
+    Uprated per AGI group alone, the splits' bins ran from 0.86 (childless
+    amount) to 1.05 (three or more, returns) of their total rows: the groups
+    grow by 0.81x to 1.73x, and childless EITC sits in the slow ones. The
+    rake keeps each total row and moves the bins, by 0.857x to 1.226x."""
+    registry, _, _ = pinned_feed_national_state_surface
+    record_set = "irs_soi.ty2023.table_2_5.eitc_by_agi_children."
+    rows = [
+        spec
+        for spec in registry.specs
+        if spec.name.startswith(record_set)
+        and spec.metadata["source_measure_id"] == measure
+    ]
+    groups = [
+        spec
+        for spec in registry.specs
+        if spec.name.startswith("irs_soi.ty2024.filing_season_week47.eitc_by_agi.")
+        and spec.metadata["source_measure_id"] == active_measure
+    ]
+
+    assert {spec.metadata["uprating_reconciliation"] for spec in rows} == {
+        "two_margin_rake"
+    }
+    for split in _EITC_CHILD_SPLITS:
+        total = next(
+            spec for spec in rows if spec.name == f"{record_set}{split}.total.{measure}"
+        )
+        bins = [
+            spec
+            for spec in rows
+            if spec.metadata["ledger_layout_record_set_id"] == f"{record_set}{split}"
+            and spec is not total
+        ]
+        assert len(bins) == 28
+        assert sum(spec.value for spec in bins) == pytest.approx(total.value, rel=1e-12)
+    bins = [spec for spec in rows if ".total." not in spec.name]
+    grouped: dict[tuple[str, str], float] = {}
+    for spec in bins:
+        key = (
+            spec.metadata["uprating_agi_lower_bound"],
+            spec.metadata["uprating_agi_upper_bound"],
+        )
+        grouped[key] = grouped.get(key, 0.0) + spec.value
+    assert len(grouped) == 10
+    for (lower, upper), value in grouped.items():
+        active = sum(
+            spec.value
+            for spec in groups
+            if float(lower) <= float(spec.metadata["agi_lower_bound"])
+            and float(spec.metadata["agi_upper_bound"]) <= float(upper)
+        )
+        assert value == pytest.approx(active, rel=1e-11)
+    adjustments = [
+        float(spec.metadata["uprating_child_split_adjustment"]) for spec in bins
+    ]
+    assert 0.85 < min(adjustments) < max(adjustments) < 1.23
 
 
 def test_reviewed_zero_support_facts_are_not_active_targets() -> None:
