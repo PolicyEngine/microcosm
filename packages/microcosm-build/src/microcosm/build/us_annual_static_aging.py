@@ -538,7 +538,8 @@ def _chronicle_inputs(root: Path) -> dict[str, dict[str, Any]]:
             for field in ("filename", "vintage", "size_bytes", "sha256")
         }
         registered = {field: entry.get(field) for field in pinned}
-        if registered != pinned:
+        # 8.0 == 8 and True == 1 in Python: the size must be an integer.
+        if registered != pinned or type(registered["size_bytes"]) is not int:
             raise ValueError(
                 f"{manifest_path} registers {registered}, not the pinned {pinned}"
             )
@@ -552,7 +553,8 @@ def _chronicle_inputs(root: Path) -> dict[str, dict[str, Any]]:
         data = path.read_bytes()
         if len(data) != pin["size_bytes"]:
             raise ValueError(
-                f"{path} has {len(data)} bytes, not the pinned {pin['size_bytes']}"
+                f"{path} gave {len(data)} bytes when read, not the pinned "
+                f"{pin['size_bytes']}"
             )
         actual = hashlib.sha256(data).hexdigest()
         if actual != pin["sha256"]:
@@ -1918,8 +1920,10 @@ def build_annual_static_aging(
     source takes). Each receipt can compare the weights' growth since the
     base year with CBO's January 2026 Social Security area projection, the
     pinned comparison baseline (:func:`_vintage_record`).
-    That file is ``vintage_cbo_csv``, or, under the CBO source, ``cbo_csv``
-    when ``cbo_sha256`` is the January 2026 digest. Its bytes must hash to
+    That file is ``vintage_cbo_csv`` when given; else, with
+    ``chronicle_root``, the checkout's January 2026 file; else, under the
+    CBO source, ``cbo_csv`` when ``cbo_sha256`` is the January 2026 digest.
+    Its bytes must hash to
     :data:`CBO_JANUARY_2026_SHA256`, whatever ``cbo_sha256`` says: any other
     file is refused before it is parsed. Without such a file the receipts
     record the comparison as not made, with the reason.
@@ -1935,10 +1939,15 @@ def build_annual_static_aging(
     comparison. The candidate manifest records which inputs came from which
     registration (``inputs.chronicle``). Without ``chronicle_root``,
     ``ssa_csv`` and ``ssa_sha256`` are required. The SSA, CBO and
-    comparison files are each read once, their bytes checked against their
-    digests and parsed from those same bytes, so a file changed after the
-    check cannot reach the weights or the receipts; each path is checked
-    again at the end of the build.
+    comparison files are each parsed only from bytes checked against their
+    digests in the read that produced them, never from their paths again,
+    so a file changed after the check cannot reach the weights or the
+    receipts; each path is checked again at the end of the build. A
+    checkout file is read once, by the checkout check, and those bytes
+    serve every argument it supplies (under the CBO source, the CBO file is
+    both ``cbo_csv`` and ``vintage_cbo_csv``). A file given explicitly is
+    read by its own reader; without a checkout or ``vintage_cbo_csv``, a
+    ``cbo_csv`` that serves the comparison is read a second time for it.
 
     Each year's receipt records the weight shift from the base weights, the
     distance over persons beside its lower bound, the skipped cells, the

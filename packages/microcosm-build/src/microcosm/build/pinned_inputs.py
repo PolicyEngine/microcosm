@@ -80,8 +80,10 @@ def manifest_files(
 
     YAML reads a year key such as ``2026`` as an integer; the keys are
     returned as text so that every caller sees one spelling. With
-    ``unique_keys``, a manifest that gives any key twice, or that is not a
-    mapping, is refused rather than read with the last value of each key.
+    ``unique_keys``, a manifest that gives any key twice, is not a mapping,
+    has a file entry that is not a mapping (such as a list of pairs), or has
+    two file keys with one spelling as text (``2026`` and ``"2026"``) is
+    refused rather than read with the last value of each key.
     """
     text = manifest_path.read_text(encoding="utf-8")
     if unique_keys:
@@ -96,7 +98,16 @@ def manifest_files(
     files = manifest.get("files")
     if not isinstance(files, dict) or not files:
         raise ValueError(f"{manifest_path} declares no files.")
-    return manifest, {str(key): dict(value) for key, value in files.items()}
+    if not unique_keys:
+        return manifest, {str(key): dict(value) for key, value in files.items()}
+    entries: dict[str, dict] = {}
+    for key, value in files.items():
+        if not isinstance(value, dict):
+            raise ValueError(f"{manifest_path}: file {key!r} is not a mapping.")
+        if str(key) in entries:
+            raise ValueError(f"{manifest_path}: file key {str(key)!r} given twice.")
+        entries[str(key)] = dict(value)
+    return manifest, entries
 
 
 def verify_pinned_file(

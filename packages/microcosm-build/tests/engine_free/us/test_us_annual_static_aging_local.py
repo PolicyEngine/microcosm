@@ -2149,13 +2149,14 @@ def test_a_malformed_pin_is_refused(tmp_path, monkeypatch, change, match):
 
 
 def _chronicle_checkout(
-    root: Path, ssa: Path, cbo: Path, monkeypatch, changes=None
+    root: Path, ssa: Path, cbo: Path, monkeypatch, changes=None, paths=None
 ) -> Path:
     """A Chronicle checkout holding ``ssa`` and ``cbo`` at the pinned paths,
     each with a manifest that registers it as the pin says. The synthetic
     files take over the pin's digests and sizes, in the pin and in the
     digest constants taken from it. ``changes`` maps ``ssa`` or ``cbo`` to a
-    function that edits that manifest before it is written."""
+    function that edits that manifest before it is written; ``paths`` maps
+    either to another pinned path for its file."""
     from types import MappingProxyType
 
     import yaml
@@ -2168,6 +2169,7 @@ def _chronicle_checkout(
                 **annual.SS_AREA_POPULATION_PINS["registrations"][key],
                 "sha256": sha256(source),
                 "size_bytes": source.stat().st_size,
+                **({"path": paths[key]} if key in (paths or {}) else {}),
             }
         )
         for key, source in sources.items()
@@ -2290,7 +2292,7 @@ def test_a_build_from_a_chronicle_checkout_makes_the_comparison(tmp_path, monkey
             pd.testing.assert_frame_equal(ours[entity], table)
 
 
-@pytest.mark.parametrize("explicit", ["ssa", "vintage", "cbo", "all"])
+@pytest.mark.parametrize("explicit", ["ssa", "vintage", "cbo", "cbo_january", "all"])
 def test_explicit_files_take_precedence_over_the_checkout(
     tmp_path, monkeypatch, explicit
 ):
@@ -2300,9 +2302,12 @@ def test_explicit_files_take_precedence_over_the_checkout(
     names none, though the checkout was still checked. The checkout's SSA
     table differs from the explicit one. The explicit comparison file is a
     copy of the checkout's at another path, since only the January 2026
-    file serves the comparison. Under the CBO source the explicit weights'
-    file is another CBO table, and the comparison still comes from the
-    checkout: --cbo-csv never stands in for --vintage-cbo-csv there."""
+    file serves the comparison. Under the CBO source the comparison still
+    comes from the checkout, whether the explicit weights' file is another
+    CBO table, one that grows 5% more by 2026 (``cbo``), or a copy of the
+    January 2026 file, which would serve the comparison without a checkout
+    (``cbo_january``): --cbo-csv never stands in for --vintage-cbo-csv
+    there."""
     install_engine_stand_ins(monkeypatch)
     kwargs = local_build_kwargs(tmp_path)
     cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
@@ -2322,12 +2327,14 @@ def test_explicit_files_take_precedence_over_the_checkout(
         options.update(ssa_csv=kwargs["ssa_csv"], ssa_sha256=kwargs["ssa_sha256"])
     if explicit in ("vintage", "all"):
         options["vintage_cbo_csv"] = elsewhere
-    weights = write_cbo_csv(
-        tmp_path / "ss_area_population_2025-01.csv",
-        years=(2024, 2025, 2026, 2027, 2028),
-    )
+    weights = write_cbo_csv(tmp_path / "ss_area_population_2025-01.csv")
+    table = pd.read_csv(weights)
+    table.loc[table["year"] >= 2026, "number_of_people"] *= 1.05
+    table.to_csv(weights, index=False)
     assert sha256(weights) != sha256(cbo)
-    if explicit == "cbo":
+    if explicit == "cbo_january":
+        weights = elsewhere
+    if explicit in ("cbo", "cbo_january"):
         options.update(
             demographic_source="cbo", cbo_csv=weights, cbo_sha256=sha256(weights)
         )
@@ -2344,7 +2351,7 @@ def test_explicit_files_take_precedence_over_the_checkout(
         assert inputs["ssa"] == {"path": from_checkout["ssa"], "sha256": sha256(other)}
     vintage = str(elsewhere) if explicit in ("vintage", "all") else from_checkout["cbo"]
     assert inputs["vintage_cbo"] == {"path": vintage, "sha256": sha256(cbo)}
-    if explicit == "cbo":
+    if explicit in ("cbo", "cbo_january"):
         assert inputs["cbo"] == {"path": str(weights), "sha256": sha256(weights)}
     else:
         assert "cbo" not in inputs
@@ -2354,6 +2361,7 @@ def test_explicit_files_take_precedence_over_the_checkout(
             "ssa": {"cbo": ["vintage_cbo_csv"]},
             "vintage": {"ssa": ["ssa_csv"]},
             "cbo": {"ssa": ["ssa_csv"], "cbo": ["vintage_cbo_csv"]},
+            "cbo_january": {"ssa": ["ssa_csv"], "cbo": ["vintage_cbo_csv"]},
             "all": {},
         }[explicit]
     )
@@ -2361,6 +2369,10 @@ def test_explicit_files_take_precedence_over_the_checkout(
     receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
     factor = receipt["vintages"]["factor_demographics"]
     assert (factor["compared"], factor["path"]) == (True, vintage)
+    if explicit == "cbo":
+        # The weights follow the explicit table; the comparison, the checkout.
+        growth = receipt["vintages"]["demographic"]["growth"]
+        assert growth == pytest.approx(1.05 * factor["growth"])
 
 
 def test_the_cbo_source_reads_the_checkout_s_cbo_file(tmp_path, monkeypatch):
@@ -2386,6 +2398,10 @@ def test_the_cbo_source_reads_the_checkout_s_cbo_file(tmp_path, monkeypatch):
     assert receipt["vintages"]["factor_demographics"]["compared"] is True
 
 
+def _float_size(entry):
+    entry["size_bytes"] = float(entry["size_bytes"])
+
+
 def _set_file(key, **fields):
     return {key: lambda manifest: next(iter(manifest["files"].values())).update(fields)}
 
@@ -2400,6 +2416,10 @@ def _set_file(key, **fields):
         (_set_file("ssa", filename="SSPopJul_TR2025.csv"), "not the pinned"),
         (_set_file("ssa", size_bytes=1), "not the pinned"),
         (_set_file("cbo", vintage="cbo_2026_02"), "not the pinned"),
+        (
+            {"ssa": lambda m: _float_size(next(iter(m["files"].values())))},
+            "not the pinned",
+        ),
         (
             {"cbo": lambda m: m["files"].update(extra={"filename": "x.csv"})},
             "exactly one file",
@@ -2601,11 +2621,34 @@ def test_links_out_of_the_checkout_are_refused(tmp_path, monkeypatch):
     )
     assert manifest["inputs"]["chronicle"]["root"] == str(linked)
     assert manifest["inputs"]["ssa"]["path"] == str(linked / pins["ssa"]["path"])
+    # The file's own guard: a pin whose CSV sits in a folder apart from its
+    # manifest, that folder linked out of the checkout. The manifest passes;
+    # the file is refused. (This re-pins CBO's path for the rest of the test.)
+    separate = _chronicle_checkout(
+        tmp_path / "separate",
+        kwargs["ssa_csv"],
+        cbo,
+        monkeypatch,
+        paths={"cbo": "db/data/cbo/elsewhere/ss_area_population_2026-01.csv"},
+    )
+    csv_folder = separate / "db/data/cbo/elsewhere"
+    shutil.move(csv_folder, tmp_path / "outside-csv")
+    csv_folder.symlink_to(tmp_path / "outside-csv", target_is_directory=True)
+    output = tmp_path / "separate-output"
+    with pytest.raises(ValueError, match="the file .* resolves outside"):
+        annual.build_annual_static_aging(
+            **{**_pinned_build(kwargs), "output_dir": output},
+            years=[2026],
+            chronicle_root=separate,
+        )
+    assert not output.exists()
 
 
 def test_a_checkout_file_of_another_size_is_refused(tmp_path, monkeypatch):
     """A file that is not the pinned size is refused before it is read, even
-    when its manifest states the pinned size."""
+    when its manifest states the pinned size; and a file the size check
+    passes whose read gives another length (one changed in between) is
+    refused on the bytes read."""
     install_engine_stand_ins(monkeypatch)
     kwargs = local_build_kwargs(tmp_path)
     cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
@@ -2613,9 +2656,30 @@ def test_a_checkout_file_of_another_size_is_refused(tmp_path, monkeypatch):
         tmp_path / "chronicle", kwargs["ssa_csv"], cbo, monkeypatch
     )
     target = root / annual.SS_AREA_POPULATION_PINS["registrations"]["ssa"]["path"]
-    with target.open("a") as stream:
-        stream.write("\n")
-    with pytest.raises(ValueError, match="bytes, not the pinned"):
+    original = target.read_bytes()
+    reads = []
+    read_bytes = Path.read_bytes
+
+    def counting(path):
+        if path == target:
+            reads.append(path)
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", counting)
+    target.write_bytes(original + b"\n")
+    with pytest.raises(ValueError, match=r"has \d+ bytes, not the pinned"):
+        annual.build_annual_static_aging(
+            **_pinned_build(kwargs), years=[2026], chronicle_root=root
+        )
+    assert reads == []
+    target.write_bytes(original)
+
+    def longer(path):
+        data = read_bytes(path)
+        return data + b"\n" if path == target else data
+
+    monkeypatch.setattr(Path, "read_bytes", longer)
+    with pytest.raises(ValueError, match="bytes when read, not the pinned"):
         annual.build_annual_static_aging(
             **_pinned_build(kwargs), years=[2026], chronicle_root=root
         )

@@ -92,6 +92,29 @@ def test_unique_keys_refuses_a_key_given_twice(tmp_path: Path) -> None:
         manifest_files(path, unique_keys=True)
 
 
+def test_unique_keys_refuses_entries_that_collapse_to_one(tmp_path: Path) -> None:
+    """A file entry written as a list of pairs, or two file keys with one
+    spelling as text, would read as one entry with the last value; by
+    default they still do, and with unique_keys they are refused."""
+    path = tmp_path / "manifest.yaml"
+    path.write_text(
+        "package_id: x\nfiles:\n  data:\n"
+        "    - [filename, a.csv]\n    - [filename, b.csv]\n",
+        encoding="utf-8",
+    )
+    assert manifest_files(path)[1] == {"data": {"filename": "b.csv"}}
+    with pytest.raises(ValueError, match="'data' is not a mapping"):
+        manifest_files(path, unique_keys=True)
+    path.write_text(
+        "package_id: x\nfiles:\n  2026:\n    filename: a.csv\n"
+        "  '2026':\n    filename: b.csv\n",
+        encoding="utf-8",
+    )
+    assert manifest_files(path)[1] == {"2026": {"filename": "b.csv"}}
+    with pytest.raises(ValueError, match="'2026' given twice"):
+        manifest_files(path, unique_keys=True)
+
+
 def test_verify_pinned_file_records_the_pin(tmp_path: Path) -> None:
     data, path = _write(tmp_path)
     _, files = manifest_files(path)
