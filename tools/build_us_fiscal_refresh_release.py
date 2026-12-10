@@ -16187,7 +16187,7 @@ def _write_snap_caseload_composition_holdout(
             maximum_microsim_batch_size=maximum_microsim_batch_size,
         )
         payload["release_id"] = release_id
-    except (PostExportBatchFileError, WorkerPoolError):
+    except (HouseholdBatchFileError, WorkerPoolError):
         # The scored file's integrity, or the worker pool's failure to score
         # it, not a measurement: it stops certification.
         raise
