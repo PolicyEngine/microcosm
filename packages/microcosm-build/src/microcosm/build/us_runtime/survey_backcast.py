@@ -404,8 +404,9 @@ def _require_raw_columns(tables: Mapping[str, pd.DataFrame]) -> None:
     through float64. A missing, non-numeric, nonfinite, negative or lossy
     value would otherwise be read as 0 or rounded, silently. ``PERIDNUM``,
     which unit construction reads as text, must be a string or an integer
-    in every row: a missing value would read as ``"nan"`` and a float as its
-    rounded digits. The household ``H_SEQ`` must hold no missing or repeated
+    in every row: under pandas 3, a missing value stays missing and a float
+    reads as its float text (``1e16`` as ``"1e+16"``), which matches no
+    integer id's text. The household ``H_SEQ`` must hold no missing or repeated
     value: unit construction keeps the first household row of a repeated id
     (its weight and state) and gives every person of both households that
     weight, and matches a missing id to a missing one. Each column is

@@ -770,8 +770,9 @@ def test_a_long_double_the_reader_would_round_is_refused():
 
 def test_absent_carried_columns_and_unreadable_ids_are_refused():
     """The carried inputs read an absent SS_VAL, RESNSS1 or RESNSS2 as all
-    zeros, and unit construction reads PERIDNUM as text, a missing id as
-    "nan" and a float as its rounded digits: each is refused by name."""
+    zeros, and unit construction reads PERIDNUM as text, where a missing id
+    stays missing and a float reads as its float text (1e16 as "1e+16"),
+    matching no integer id: each is refused by name."""
     for column in ("SS_VAL", "RESNSS1", "RESNSS2"):
         tables = _raw_tables()
         tables["person"] = tables["person"].drop(columns=[column])
