@@ -1315,7 +1315,6 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             },
             pinned=_pins(
                 "infant_support",
-                "_MIN_AGE_0_EFFECTIVE_SAMPLE_SIZE",
                 "_AGE_0_TARGET_RELATIVE_TOLERANCE",
             ),
         ),

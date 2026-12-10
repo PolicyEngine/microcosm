@@ -3406,9 +3406,10 @@ US_SAMPLE_INFORMATIONAL_CHECKS: Mapping[str, _SampleInformationalCheck] = {
     ),
     "us_national_infant_support": _size_dependent(
         "us_national_infant_support",
-        "The age-0 effective sample size counts records: a sample of a "
-        "twentieth of the households holds about a twentieth of the full "
-        "file's, far below the 1,000 floor.",
+        "Graded only when the surface carries the PEP age-0 target: a 2% "
+        "tolerance on the weighted age-0 count, which a sample fits with "
+        "about a twentieth of the full file's age-0 records, as with the "
+        "release gates' target-fit checks.",
     ),
 }
 
@@ -24109,10 +24110,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"ESI premium signal failed on the export frame: {failure}"
             for failure in esi_premiums_export_gate.failures
         )
-    # microcosm#1888: the age-0 persons at the release weights. Their Kish ESS
-    # against the floor and, when the calibrated surface carries the national
-    # PEP age-0 target, their count against it; the base frame's weights are
-    # the starting ESS the details record.
+    # microcosm#1888: the age-0 persons at the release weights. When the
+    # calibrated surface carries the national PEP age-0 target, their count
+    # against it; their Kish ESS is recorded, not graded, and the base frame's
+    # weights are the starting ESS the details record.
     try:
         infant_support_gate = shadow_gate(
             "us_national_infant_support",

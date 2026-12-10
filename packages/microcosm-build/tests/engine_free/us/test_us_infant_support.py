@@ -115,25 +115,40 @@ class TestPassRule:
         assert details["starting_weights"] == "absent"
         assert details["age_0_effective_sample_size_ratio"] is None
 
-    def test_thin_age_0_support_fails_with_its_counts(self) -> None:
+    def test_thin_age_0_support_passes_and_records_its_counts(self) -> None:
         # 1,200 infants, 20 of them carrying most of the weight, as on the
-        # default release (ESS 232 on 1,689 records).
+        # default release (ESS 232 on 1,689 records). The ESS is recorded,
+        # not graded: without the target and with the count within 2% of it,
+        # the gate passes.
         weights = [1_000.0] * 20 + [1.0] * 1_000 + [0.5] * 180
         frame = _us_frame(weights, infants=1_200)
 
-        gate = us_infant_support_signal_gate(frame)
+        absent = us_infant_support_signal_gate(frame)
+        # 21,090 weighted infants against 21,300: 0.9901 of the target.
+        within = us_infant_support_signal_gate(
+            frame, target_registry=[_zero_to_four(), _age_target(21_300.0)]
+        )
 
-        assert not gate.passed
-        details = gate.details
-        assert details["age_0_records"] == 1_200
-        assert details["age_0_records_weight_at_least_one"] == 1_020
-        assert details["age_0_effective_sample_size"] < 1_000.0
-        # 20,000 + 1,000 + 90 = 21,090; half is 10,545: eleven heavy records.
-        assert details["age_0_records_holding_half_weight"] == 11
-        (line,) = gate.failures
-        assert line.startswith("age-0 Kish effective sample size ")
-        assert "is below 1,000" in line
-        assert "11 hold half the age-0 weight" in line
+        for gate in (absent, within):
+            assert gate.passed, gate.failures
+            assert gate.failures == ()
+            details = gate.details
+            assert details["age_0_records"] == 1_200
+            assert details["age_0_records_weight_at_least_one"] == 1_020
+            assert details["weighted_age_0_persons"] == pytest.approx(21_090.0)
+            # 21,090^2 / (20 * 1,000^2 + 1,000 + 180 * 0.25).
+            assert details["age_0_effective_sample_size"] == pytest.approx(
+                21_090.0**2 / 20_001_045.0
+            )
+            # 20,000 + 1,000 + 90 = 21,090; half is 10,545: eleven heavy
+            # records.
+            assert details["age_0_records_holding_half_weight"] == 11
+            assert "min_age_0_effective_sample_size" not in details
+        assert absent.details["age_0_target"]["status"] == "absent"
+        assert within.details["age_0_target"]["status"] == "present"
+        assert within.details["age_0_target"]["ratio"] == pytest.approx(
+            21_090.0 / 21_300.0
+        )
 
     def test_a_count_off_the_target_fails_only_when_the_target_is_present(
         self,
@@ -161,7 +176,9 @@ class TestPassRule:
         assert absent.passed, absent.failures
         assert absent.details["age_0_target"]["status"] == "absent"
 
-    def test_both_failures_are_reported_together(self) -> None:
+    def test_thin_support_off_the_target_fails_only_on_the_count(self) -> None:
+        # ESS 300 with the count at 0.3 of the target: one failure, the
+        # count's; the ESS rides the details.
         frame = _us_frame([1.0] * 300, infants=300)
 
         gate = us_infant_support_signal_gate(
@@ -169,15 +186,17 @@ class TestPassRule:
         )
 
         assert not gate.passed
-        assert len(gate.failures) == 2
-        assert gate.failures[0].startswith("age-0 Kish effective sample size 300.0")
-        assert gate.failures[1].startswith("weighted age-0 persons 300 are 0.3000")
+        (line,) = gate.failures
+        assert line.startswith("weighted age-0 persons 300 are 0.3000")
+        assert "outside +/-2%" in line
+        assert gate.details["age_0_effective_sample_size"] == pytest.approx(300.0)
+        assert gate.details["age_0_records_holding_half_weight"] == 150
 
-    def test_the_thresholds_are_one_named_block(self) -> None:
-        # microcosm#1888's pass rule; us/gates.json declares the same values
-        # and the battery pins them (test_us_battery_bindings).
-        assert infant_support._MIN_AGE_0_EFFECTIVE_SAMPLE_SIZE == 1_000.0
+    def test_the_count_tolerance_is_the_only_threshold(self) -> None:
+        # microcosm#1888's pass rule; us/gates.json declares the same value
+        # and the battery pins it (test_us_battery_bindings). No ESS floor.
         assert infant_support._AGE_0_TARGET_RELATIVE_TOLERANCE == 0.02
+        assert not hasattr(infant_support, "_MIN_AGE_0_EFFECTIVE_SAMPLE_SIZE")
 
 
 class TestMeasurement:

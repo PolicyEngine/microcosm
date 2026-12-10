@@ -88,15 +88,15 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # the QRF tail gate's notes, which now say it grades base weights, by
         # the child-support channel floor (0.002 to 0.001, #1676), by the
         # relationship gate's unmarried-partner share band (#38), and by the
-        # infant-support entry (#1888).
+        # infant-support entry (#1888), which grades only the age-0 count.
         "gates_manifest_sha256": (
-            "1ffc303b38cf4be59a8a6f93cbf2688169c4a6bef4ad6ac33035ff2820b7126c"
+            "7457d0bf276e6531cb50da35de801f433c94293cdbf4bc7cc50671ffd29512cb"
         ),
         "policy_sha256": (
-            "2fe2ef8972f6a9423a813b563f0b9a32131749180500db8772c9db94f27a778f"
+            "9115784d7c4bb5ececb33af9a5bbb37db7246b338c88413a1d2eb056785317b8"
         ),
         "spec_fingerprint": (
-            "2ccb681c62647f1de4ee9836a196db5c5b10f43cb2f8cc5e3f4ab1d02e951a56"
+            "9e06636cb7efc13833ada830123fc978a1aa2a398a233c813fefe931d5b715b1"
         ),
     },
     "us_local": {

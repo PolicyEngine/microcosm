@@ -1666,8 +1666,8 @@ NOT_PREVIEWABLE_GATES: tuple[tuple[str, str], ...] = (
     ),
     (
         "infant_support",
-        "grades the age-0 persons' effective sample size and count at "
-        "calibrated weights (microcosm#1888)",
+        "grades the weighted age-0 persons against the PEP age-0 target "
+        "at calibrated weights (microcosm#1888)",
     ),
     (
         "exact_k_frozen_register_fit",

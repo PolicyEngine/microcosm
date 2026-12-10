@@ -2136,10 +2136,9 @@
       "criticality": "release_blocking",
       "parameters": {
         "check": "infant_support_signal",
-        "min_age_0_effective_sample_size": 1000.0,
         "age_0_target_relative_tolerance": 0.02
       },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the age-0 persons on the export frame at the final household weights (microcosm#1888). Their Kish effective sample size must reach the floor, and, only when the calibrated target surface carries the national PEP age-0 population target, their weighted count must be within the tolerance of it; without the target the count is recorded, not graded. Joins the terminal batch, which raises before the H5 write. A sample build records it as information."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the age-0 persons on the export frame at the final household weights (microcosm#1888). Only when the calibrated target surface carries the national PEP age-0 population target, their weighted count must be within the tolerance of it; without the target the count is recorded, not graded. Their Kish effective sample size, at final and starting weights, is recorded as information and does not fail the entry. Joins the terminal batch, which raises before the H5 write. A sample build records it as information."
     },
     {
       "id": "us_national_exact_k_frozen_register_fit",

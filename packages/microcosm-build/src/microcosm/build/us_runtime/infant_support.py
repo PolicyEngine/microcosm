@@ -20,12 +20,15 @@ weights mapped to persons:
   the starting (pre-calibration) weights and the ratio of the two, and the
   number of records holding half the age-0 weight.
 
-:func:`us_infant_support_signal_gate` grades the ESS against
-:data:`_MIN_AGE_0_EFFECTIVE_SAMPLE_SIZE` and, only when the target is on the
-surface, the count against it within :data:`_AGE_0_TARGET_RELATIVE_TOLERANCE`.
-Without the target the count is recorded, not graded. The national release
-runs the gate on its export frame in the terminal batch, records it in the
-build record and writes it to both manifests as ``infant_support_signal``.
+:func:`us_infant_support_signal_gate` grades only the count: when the
+target is on the surface, the weighted age-0 persons must be within
+:data:`_AGE_0_TARGET_RELATIVE_TOLERANCE` of it. Without the target the count
+is recorded, not graded. The ESS figures are recorded as information and do
+not fail the gate: the weighted count is what #1888 is about, and its
+acceptance check (ask 3) is national age 0 within 2% of PEP, with the age-0
+ESS printed beside the count. The national release runs the gate on its
+export frame in the terminal batch, records it in the build record and writes
+it to both manifests as ``infant_support_signal``.
 """
 
 from __future__ import annotations
@@ -68,16 +71,15 @@ US_AGE_0_POPULATION_TARGET_NAME_PATTERN = re.compile(
 #: PEP age-0 target carries.
 _AGE_0_BOUNDS = (0.0, 1.0)
 
-# Pass rule (microcosm#1888). Both thresholds are here so they move together;
-# the us_national_infant_support entry in us/gates.json declares the same
-# values and the gate battery pins them to these constants.
-#: Kish ESS of the age-0 persons at final weights. The default release
-#: populace-us-2024-spm-20260909 had 232 and fails; the 2026-11-27 national
-#: build (3b3de63) had 1,476 and passes.
-_MIN_AGE_0_EFFECTIVE_SAMPLE_SIZE = 1_000.0
+# Pass rule (microcosm#1888). The gate grades one thing, the weighted age-0
+# count against the national PEP age-0 target; the us_national_infant_support
+# entry in us/gates.json declares the same tolerance and the gate battery pins
+# it to this constant. The age-0 Kish ESS is recorded beside the count, not
+# graded (the default release populace-us-2024-spm-20260909 had 232, the
+# 2026-11-27 national build 3b3de63 had 1,476).
 #: Weighted age-0 persons against the national PEP age-0 target, graded only
 #: when the compiled target surface carries that target: within +/-2%, the
-#: acceptance check microcosm#1888 asks for.
+#: acceptance check microcosm#1888 asks for (ask 3).
 _AGE_0_TARGET_RELATIVE_TOLERANCE = 0.02
 
 _TARGET_FAMILY = "census_population"
@@ -181,7 +183,7 @@ def us_infant_support_measurement(
 
     Returns:
         JSON-ready details: counts, weighted persons, the target comparison
-        (or its absence), ESS figures and the pass rule's thresholds.
+        (or its absence) with the count's tolerance, and the ESS figures.
 
     Raises:
         ValueError: On misaligned arrays, missing ages, or negative or
@@ -249,7 +251,6 @@ def us_infant_support_measurement(
         "weighted_age_0_persons": weighted,
         "age_0_target": target,
         "age_0_effective_sample_size": ess,
-        "min_age_0_effective_sample_size": _MIN_AGE_0_EFFECTIVE_SAMPLE_SIZE,
         "age_0_records_holding_half_weight": _records_holding_half(infant_weights),
         **starting,
     }
@@ -308,17 +309,8 @@ def us_infant_support_summary(
 
 
 def _failures(summary: Mapping[str, Any]) -> list[str]:
+    # Only the count is graded; the ESS figures in the summary are recorded.
     failures: list[str] = []
-    ess = float(summary["age_0_effective_sample_size"])
-    floor = float(summary["min_age_0_effective_sample_size"])
-    if not ess >= floor:
-        failures.append(
-            f"age-0 Kish effective sample size {ess:,.1f} is below {floor:,.0f} "
-            f"({summary['age_0_records']:,} age-0 records, "
-            f"{summary['age_0_records_weight_at_least_one']:,} with weight >= 1; "
-            f"{summary['age_0_records_holding_half_weight']:,} hold half the "
-            "age-0 weight)."
-        )
     target = summary["age_0_target"]
     if target["status"] == "present":
         ratio = target["ratio"]
@@ -344,14 +336,16 @@ def us_infant_support_signal_gate(
     target_registry: Iterable[TargetSpec] | Any | None = None,
     starting_frame: Frame | None = None,
 ) -> GateResult:
-    """Require enough age-0 records, and the PEP age-0 count when targeted.
+    """Require the PEP age-0 count, when the target surface carries it.
 
-    Fails when the age-0 persons' Kish ESS at final weights is below
-    :data:`_MIN_AGE_0_EFFECTIVE_SAMPLE_SIZE`, and, only when the target
-    surface carries the national PEP age-0 target, when the weighted age-0
-    persons are more than :data:`_AGE_0_TARGET_RELATIVE_TOLERANCE` from it
-    (microcosm#1888). A frame without ages, with unweighted persons or with
-    an invalid weight fails with the reason.
+    Fails, only when the target surface carries the national PEP age-0
+    target, when the weighted age-0 persons are more than
+    :data:`_AGE_0_TARGET_RELATIVE_TOLERANCE` from it (microcosm#1888). The
+    age-0 Kish ESS at final and starting weights, their ratio and the records
+    holding half the age-0 weight are recorded in the details and do not fail
+    it. A frame without ages, with unweighted persons or with an invalid
+    weight, or a surface with more than one age-0 target, fails with the
+    reason.
     """
 
     try:

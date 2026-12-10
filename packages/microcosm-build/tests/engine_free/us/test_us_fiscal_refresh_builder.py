@@ -14431,7 +14431,6 @@ INFANT_SUPPORT_DETAILS = {
     "weighted_age_0_persons": 3_175_697.64,
     "age_0_target": {"status": "absent", "relative_tolerance": 0.02},
     "age_0_effective_sample_size": 1_476.49,
-    "min_age_0_effective_sample_size": 1_000.0,
     "age_0_records_holding_half_weight": 517,
     "starting_weights": "present",
     "starting_age_0_effective_sample_size": 5_022.82,

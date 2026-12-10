@@ -368,8 +368,8 @@ calibration can move weight between ages 0 and 4 without missing a target. On
 3,615,598 (0.76), on 1,689 person records with a Kish effective sample size
 (ESS) of 232, and a newborn-credit poverty analysis on that file rested on an
 effective 35 poor-infant records. The infant-support signal
-(`us_runtime/infant_support.py`, entry `us_national_infant_support`) catches
-both problems before certification.
+(`us_runtime/infant_support.py`, entry `us_national_infant_support`) grades
+the weighted count before certification and records the support beside it.
 
 The build grades it in the terminal batch, on the export frame at the final
 household weights mapped to persons, and records it in the build record
@@ -386,24 +386,27 @@ household weights mapped to persons, and records it in the build record
   pre-calibration weights and their ratio, and the number of records holding
   half the age-0 weight.
 
-The pass rule, both thresholds in one block in the module, which the entry
-declares and the battery pins:
+The pass rule grades the count alone, with one threshold in the module,
+which the entry declares and the battery pins: only when the target is on the
+surface, the weighted age-0 persons are within 2% of it
+(`_AGE_0_TARGET_RELATIVE_TOLERANCE`). Without the target the count is
+recorded, not graded. The target is the compiled national `census_pep`
+resident-population target at ages [0, 1), found by its metadata or by its
+name (`census_pep.cy2024.national_resident_population_age.age_0.population`).
+A surface with more than one such target fails the signal.
 
-- the age-0 ESS is at least 1,000 (`_MIN_AGE_0_EFFECTIVE_SAMPLE_SIZE`). The
-  default release's 232 fails; the 2026-11-27 national build
-  (`populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`), with 7,540
-  age-0 records and an ESS of 1,476, passes;
-- only when the target is on the surface, the weighted age-0 persons are
-  within 2% of it (`_AGE_0_TARGET_RELATIVE_TOLERANCE`). Without the target the
-  count is recorded, not graded. The target is the compiled national
-  `census_pep` resident-population target at ages [0, 1), found by its
-  metadata or by its name
-  (`census_pep.cy2024.national_resident_population_age.age_0.population`).
+The ESS figures are recorded as information and do not fail the signal: the
+count check is the one that addresses the weighted count, which is what
+microcosm#1888 is about, and that issue's acceptance check (ask 3) is national
+age 0 within 2% of PEP, with the age-0 ESS printed beside the count. For
+reference, the default release's age-0 ESS is 232 and the 2026-11-27 national
+build's (`populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`, 7,540
+age-0 records) is 1,476.
 
 A failure joins the release-gate failures, so only the evidence tier, with an
 owner for the line, certifies such a build. A sample build records the signal
-as information, since its ESS counts records. The dry run lists it among the
-gates it cannot preview.
+as information, since it fits the count with about a twentieth of the full
+file's age-0 records. The dry run lists it among the gates it cannot preview.
 
 ## What stands between main and that build
 
