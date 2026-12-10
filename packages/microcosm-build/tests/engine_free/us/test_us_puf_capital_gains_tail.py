@@ -1207,6 +1207,87 @@ def test_a_caller_hears_of_a_passing_donor_concentration_check() -> None:
     assert received == [[]]
 
 
+_BOUNDARY_ABOVE_TOPCODE = "boundary exceeds the measured ASEC recipient topcode"
+
+
+def _lower_the_topcode(monkeypatch) -> None:
+    """Put the ASEC topcode below the donors' weighted 99.5th percentile."""
+
+    monkeypatch.setattr(
+        tail_module, "PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE", 1.0
+    )
+
+
+def test_a_boundary_above_the_topcode_fails_the_transfer_by_default(
+    monkeypatch,
+) -> None:
+    _lower_the_topcode(monkeypatch)
+    with pytest.raises(ValueError, match=_BOUNDARY_ABOVE_TOPCODE):
+        transfer_puf_capital_gains_tail(_expanded_recipient_frame(), _donor(), seed=567)
+
+
+def test_a_caller_can_record_a_boundary_above_the_topcode_instead(
+    monkeypatch,
+) -> None:
+    expected_frame, expected_manifest = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(), _donor(), seed=567
+    )
+    received: list[list[str]] = []
+
+    def record(failures):
+        received.append(list(failures))
+        return []
+
+    _lower_the_topcode(monkeypatch)
+    transferred, manifest = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(),
+        _donor(),
+        seed=567,
+        enforced_boundary_topcode_failures=record,
+    )
+    assert len(received) == 1 and len(received[0]) == 1
+    assert _BOUNDARY_ABOVE_TOPCODE in received[0][0]
+    assert _frame_digest(transferred) == _frame_digest(expected_frame)
+    assert manifest["boundary"]["recipient_topcode"] == 1.0
+    assert (
+        manifest["boundary"]["realized_boundary"]
+        == expected_manifest["boundary"]["realized_boundary"]
+    )
+    unchanged = set(expected_manifest) - {"boundary", "manifest_sha256"}
+    assert {key: manifest[key] for key in unchanged} == {
+        key: expected_manifest[key] for key in unchanged
+    }
+
+
+def test_the_boundary_lines_a_caller_returns_still_fail_the_transfer(
+    monkeypatch,
+) -> None:
+    _lower_the_topcode(monkeypatch)
+    with pytest.raises(ValueError, match=_BOUNDARY_ABOVE_TOPCODE):
+        transfer_puf_capital_gains_tail(
+            _expanded_recipient_frame(),
+            _donor(),
+            seed=567,
+            enforced_boundary_topcode_failures=lambda failures: list(failures),
+        )
+
+
+def test_a_caller_hears_of_a_passing_boundary_check() -> None:
+    received: list[list[str]] = []
+
+    def record(failures):
+        received.append(list(failures))
+        return []
+
+    transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(),
+        _donor(),
+        seed=567,
+        enforced_boundary_topcode_failures=record,
+    )
+    assert received == [[]]
+
+
 def test_undeclared_candidate_overlap_fails_loud() -> None:
     """microcosm#570 hardening: a donor/candidate column collision outside
     the declared partition (joint vector = donor-owned; donor tax-unit

@@ -26,17 +26,19 @@ from test_support.microcosm_build.us_gate_shadow import (
     us_gate_tool_path,
 )
 
-#: The capital-gains tail transfer's two concentration refusals, on the
-#: selected donors and on the frame after the transfer. Neither has a
+#: The capital-gains tail transfer's three refusals: the donors' weighted
+#: 99.5th percentile above the ASEC topcode, and the concentration of the
+#: selected donors and of the frame after the transfer. None has a
 #: us/gates.json entry.
 COPY_STEP_CHECKS = {
+    "puf_capital_gains_tail_boundary_topcode",
     "puf_capital_gains_tail_donor_concentration",
     "puf_capital_gains_tail_transfer_concentration",
 }
 
 #: The list Anthony approved on 10 and 11 December 2026 (task 2.7 · 4's
-#: questions 2 and 3, and the donor-side question): nine named checks and
-#: the copy step's two concentration refusals.
+#: questions 2 and 3, the donor-side and the percentile-limit questions):
+#: nine named checks and the copy step's three refusals.
 APPROVED_CHECKS = {
     "us_base_prior_year_income",
     "us_base_retirement_distributions",
@@ -378,18 +380,21 @@ def _run_tail_step(base, monkeypatch, tmp_path, args, transfer):
     return base._capital_gains_tail_transfer_stage(args, object(), donor=object())
 
 
-def test_a_sampled_tail_step_records_both_concentration_refusals(
+def test_a_sampled_tail_step_records_its_three_refusals(
     tmp_path, monkeypatch, base
 ) -> None:
+    above_topcode = ["q99.5 boundary exceeds the measured ASEC recipient topcode."]
     concentrated = ["short_term_capital_gains: the top 100 donors hold too much."]
     worsened = ["long_term_capital_gains: over the threshold and worsened."]
     returned = []
 
     def transfer(frame, donor, *, seed, **recording):
         assert sorted(recording) == [
+            "enforced_boundary_topcode_failures",
             "enforced_concentration_failures",
             "enforced_donor_concentration_failures",
         ]
+        returned.append(recording["enforced_boundary_topcode_failures"](above_topcode))
         returned.append(
             recording["enforced_donor_concentration_failures"](concentrated)
         )
@@ -397,9 +402,14 @@ def test_a_sampled_tail_step_records_both_concentration_refusals(
         return frame, _tail_manifest()
 
     _, metadata = _run_tail_step(base, monkeypatch, tmp_path, _sampled_args(), transfer)
-    assert returned == [[], []]
+    assert returned == [[], [], []]
     reasons = base.US_BASE_SAMPLE_INFORMATIONAL_CHECKS
     assert metadata["sample_checks"] == {
+        "puf_capital_gains_tail_boundary_topcode": {
+            "passed": False,
+            "failures": above_topcode,
+            "reason": reasons["puf_capital_gains_tail_boundary_topcode"],
+        },
         "puf_capital_gains_tail_donor_concentration": {
             "passed": False,
             "failures": concentrated,
