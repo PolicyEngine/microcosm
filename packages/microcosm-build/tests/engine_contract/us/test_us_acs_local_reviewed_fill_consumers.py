@@ -242,12 +242,16 @@ def test_the_key_snap_paths(index) -> None:
     assert "co_ssa_in_kind_support_and_maintenance" in consumers("tenure_type")
     assert "snap" in reach("tenure_type")
     # SNAP's medical deduction reads the medical-expense aggregate, which
-    # treats a zero direct premium as not supplied.
-    premiums = reach("health_insurance_premiums")["snap"]
-    assert premiums[:2] == (
-        "health_insurance_premiums",
-        "medical_expense_health_insurance_premiums",
+    # treats a zero direct premium as not supplied (the shortest path from the
+    # premiums runs through Orange County general relief on policyengine-us
+    # 2.180.7, so check the edges).
+    assert "medical_expense_health_insurance_premiums" in consumers(
+        "health_insurance_premiums"
     )
+    assert "snap_allowable_medical_expenses" in consumers(
+        "medical_expense_health_insurance_premiums"
+    )
+    assert "snap" in reach("health_insurance_premiums")
 
     # SNAP's shelter deduction reads rent through housing_cost (the shortest
     # path from the rent runs through Arizona TANF, so check the edges).
