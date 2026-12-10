@@ -169,7 +169,10 @@ such as bounded raking or added margins, plug in the same way.
   After the fit, a column whose factor
   would take a value past a float's range, or round a nonzero one below its
   normal range, is refused, each sign of a signed factor checked, as
-  uniform growth refuses one. The projection must carry the target year,
+  uniform growth refuses one. So is a factor for a column mapped to a total
+  whose computation left a float's normal range, where a float rounds by an
+  absolute amount: a base or aged weight times a value, or the growth times
+  the base total, below 2**-1022, or the factor itself not above it. The projection must carry the target year,
   and under `anchor="frame"` the base year too; under `anchor="projection"`
   a method's own `demographics` may carry the target year alone. The
   harness's own classes
@@ -358,11 +361,16 @@ below its normal range, amounts it would scale past its range or round below
 its normal range, and a column to scale with a value a float does not hold
 exactly; static aging, which does not read the population, runs, and refuses
 a column whose fitted factor would scale a value past its range or round one
-below its normal range), an input and an actual of one statistic and kind not
+below its normal range, or whose factor for a total it computed through a
+value below 2**-1022), a series mapped to a column of the frame's ids or
+group memberships, a demographic projection whose years do not carry
+exactly the same cells in the same order, an input and an actual of one statistic and kind not
 shown to grow alike, a series value, population or actual value that is not a real
 number a float holds to one part in 2**53 (a decimal 3e-324, which a float
 holds only as 5e-324, say), a series value that is not finite, a column of
 dates, durations or strings, a column value a float does not hold exactly, a
+NumPy array subclass, structured array, date or duration given as a filter
+column or written to a report, a
 filter bound a float does not hold exactly, a quantity whose column the
 frame lacks, a filter
 column with missing values, a count margin that does not decide its count,

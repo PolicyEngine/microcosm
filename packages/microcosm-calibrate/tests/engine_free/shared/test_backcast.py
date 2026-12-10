@@ -8505,7 +8505,7 @@ def test_the_normal_range_bounds_hold_at_each_place_and_sign():
     _require_normal_factors(
         ones, ones, {"benefit": np.nextafter(least, 1)}, inputs, BASE, TARGET, "m"
     )
-    with pytest.raises(BackcastInputError, match="itself"):
+    with pytest.raises(BackcastInputError, match="itself, not above a float's least"):
         _require_normal_factors(
             ones, ones, {"benefit": least}, inputs, BASE, TARGET, "m"
         )
@@ -8560,6 +8560,37 @@ def test_array_subclasses_and_numpy_temporals_are_refused_by_name():
         with pytest.raises(BackcastInputError, match="date or duration"):
             _json_safe({"x": value})
     assert _json_safe({"x": np.array([1, 2])}) == {"x": [1, 2]}
+
+
+def test_structured_arrays_and_non_sequences_are_refused_by_name():
+    """Round-22 pre-review P2s. A structured array was written to a report
+    as bare tuples, a nanosecond date field as its tick count; a filter read
+    a string, mapping, set or table by iterating it (characters, keys,
+    labels) and a two-dimensional array by broadcasting. Each is refused by
+    name; a list, a tuple and a one-dimensional array are still read."""
+    from microcosm.calibrate.backcast import _json_safe
+
+    stamped = np.array([(5,)], dtype=[("at", "M8[ns]")])
+    with pytest.raises(BackcastInputError, match="structured NumPy array"):
+        _json_safe({"x": stamped})
+    with pytest.raises(BackcastInputError, match="structured NumPy array"):
+        _json_safe([np.zeros(2, dtype=[("a", "i8"), ("b", "f8")])])
+    keep = Filter("s", values=("a",))
+    for given in (
+        "ab",
+        {"a": 1},
+        {"a"},
+        pd.DataFrame({"a": [1]}),
+        np.array([["a"], ["b"]], dtype=object),
+        stamped,
+        range(2),
+    ):
+        with pytest.raises(BackcastInputError, match="a list or a tuple, not a"):
+            keep.mask(given)
+    assert keep.mask(["a", "b"]).tolist() == [True, False]
+    assert keep.mask(("b", "a")).tolist() == [False, True]
+    assert keep.mask(np.array(["a", "b"], dtype=object)).tolist() == [True, False]
+    assert keep.mask(pd.Series(["a", "b"])).tolist() == [True, False]
 
 
 def test_a_series_mapping_onto_ids_or_memberships_is_refused():

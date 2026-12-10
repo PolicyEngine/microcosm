@@ -83,7 +83,7 @@ Three rules shape the scorecard:
   is not the population.
   Targeted rows are left out of the summary. Only ``held_out`` rows count.
 * **A projection is not an outturn.** An actual says whether it is a
-  published outturn or a projection of the year (a CBO baseline). Rows
+  published outturn or a projection of the year (a CBO baseline, say). Rows
   against a projection are summarized apart, as comparisons with it.
 
 The inputs carry a vintage. ``realized`` inputs (the target year's actual
@@ -111,7 +111,12 @@ population or actual value that is not a real number a float holds to one
 part in 2**53, a series value that is not finite, a column value a float
 does not hold exactly (dates, durations and strings included),
 a quantity whose column the frame lacks
-or whose filter column has missing values, and a person a reweighting method
+or whose filter column has missing values, a demographic projection whose
+years do not carry exactly the same cells in the same order
+(:func:`_check_same_cells`), a series mapped to a column of the frame's
+ids or group memberships (:func:`_require_unscaled_keys`), a NumPy array
+subclass, structured array, date or duration given as a filter column or
+written to a report, and a person a reweighting method
 cannot place in a cell with a positive base-year count. When a method would
 fit a row by an input, it refuses an input and an actual of the same kind
 that measure one statistic of one series unless they are shown to grow
@@ -297,7 +302,7 @@ TARGETED = "targeted"
 HELD_OUT = "held_out"
 
 #: What an actual reports: a published outturn, or a projection of the year
-#: (a CBO baseline). Summaries score outturns; rows against a projection are
+#: (a CBO baseline, say). Summaries score outturns; rows against a projection are
 #: summarized apart as comparisons with that projection.
 OUTTURN = "outturn"
 PROJECTION = "projection"
@@ -606,22 +611,31 @@ class Filter:
 
 
 def _given_values(values: Any) -> np.ndarray:
-    """Values to filter, as given. A NumPy array, of that class exactly, is
-    read as stored and a pandas column by :func:`_column_values`; any other
-    sequence becomes an object array of its elements as given, since NumPy
-    would convert a mixed sequence to one type first (2**53 + 1 beside a
-    float reads as 2**53). A subclass of NumPy's array (a masked array, whose
-    mask the missing-value check would not read, a matrix) is refused."""
-    if type(values) is np.ndarray:
+    """Values to filter, as given. A one-dimensional NumPy array, of that
+    class exactly and not structured, is read as stored and a pandas column
+    by :func:`_column_values`; a list or tuple becomes an object array of
+    its elements as given, since NumPy would convert a mixed sequence to one
+    type first (2**53 + 1 beside a float reads as 2**53). Anything else is
+    refused: a subclass of NumPy's array (a masked array, whose mask the
+    missing-value check would not read, a matrix), a structured or
+    multi-dimensional array, and a string, mapping, set or table, which
+    iterating would read as characters, keys or labels."""
+    if type(values) is np.ndarray and values.ndim == 1 and values.dtype.kind != "V":
         return values
-    if isinstance(values, np.ndarray):
-        raise BackcastInputError(
-            f"A filter reads a NumPy array, a pandas column or a sequence, not "
-            f"a {type(values).__name__}."
-        )
     if isinstance(values, pd.Series):
         return _column_values(values)
-    return _object_array(list(values))
+    if type(values) in (list, tuple):
+        return _object_array(list(values))
+    raise BackcastInputError(
+        f"A filter reads a one-dimensional NumPy array, a pandas column, a "
+        f"list or a tuple, not a {type(values).__name__}"
+        + (
+            f" of {values.ndim} dimension(s) and type {values.dtype}"
+            if isinstance(values, np.ndarray)
+            else ""
+        )
+        + "."
+    )
 
 
 def _missing(values: np.ndarray) -> np.ndarray:
@@ -1828,7 +1842,7 @@ class Actual:
             target-year actuals of a quantity must share it, and a row is
             targeted only when the method fits this same series.
         kind: Keyword only. :data:`OUTTURN` for a published outturn,
-            :data:`PROJECTION` for a projection of the year (a CBO baseline).
+            :data:`PROJECTION` for a projection of the year (a CBO baseline, say).
             A row whose base-year or target-year actual is a projection is a
             comparison with that projection, not evidence about the method,
             and stays out of the outturn summaries.
@@ -3301,7 +3315,7 @@ def _require_normal_factors(
             place = None
             for weights, which in ((base_weights, "a base"), (aged_weights, "an aged")):
                 if _product_below_normal(weights[chosen], values[chosen]):
-                    place = f"{which} weight times a value"
+                    place = f"{which} weight times a value, below"
                     break
             if place is None:
                 # The base total as static aging sums it, in its order.
@@ -3310,14 +3324,17 @@ def _require_normal_factors(
                     base_total != 0
                     and abs(Fraction(growth) * Fraction(base_total)) < _MIN_NORMAL
                 ):
-                    place = f"the growth {growth!r} times the base total {base_total!r}"
+                    place = (
+                        f"the growth {growth!r} times the base total "
+                        f"{base_total!r}, below"
+                    )
                 elif not _full_factor(abs(float(given))):
-                    place = f"the factor {float(given)!r} itself"
+                    place = f"the factor {float(given)!r} itself, not above"
             if place is not None:
                 raise BackcastInputError(
                     f"Method {method!r}: static aging's factor for column "
-                    f"{column!r}{label} passes through {place}, below a float's "
-                    "normal range (2**-1022), where a float rounds by an absolute "
+                    f"{column!r}{label} passes through {place} a float's least "
+                    "normal value (2**-1022), where a float rounds by an absolute "
                     "amount, not a relative one: the factor may be off by more "
                     "than a score can read."
                 )
@@ -3454,8 +3471,9 @@ def static_aging_method(name: Any = _NO_NAME, /, **options: Any) -> ProjectionMe
     (:func:`_scaling_loses`). A factor for a column mapped to a total is
     refused when static aging's arithmetic computing it left a float's
     normal range, where a float rounds by an absolute amount: a weight (base
-    or aged) times a value, the growth times the base total, or the factor
-    itself, below 2**-1022 (:func:`_require_normal_factors`).
+    or aged) times a value or the growth times the base total below
+    2**-1022, or the factor itself not above it
+    (:func:`_require_normal_factors`).
     """
     # Every keyword collected first, each name read as its characters.
     given: dict[str, Any] = {}
@@ -3702,7 +3720,7 @@ class BackcastResult:
         """The same summary over held-out rows scored against projections.
 
         These compare a method with another projection of the year (a CBO
-        baseline), not with what happened: agreement is not accuracy. Only
+        baseline, say), not with what happened: agreement is not accuracy. Only
         the methods and metrics with a row against a projection appear, so a
         run with none gives an empty summary, not incomplete ones.
         """
@@ -4977,6 +4995,14 @@ def _json_safe(value: Any) -> Any:
                 )
             result[text] = _json_safe(item)
         return result
+    if type(value) is np.ndarray and value.dtype.kind == "V":
+        # A structured array's fields would be written as bare tuples, a
+        # date or duration field among them as its tick count.
+        raise BackcastInputError(
+            f"A report value is a structured NumPy array (fields "
+            f"{list(value.dtype.names or ())}); methods report plain arrays "
+            "of numbers or text."
+        )
     if isinstance(value, (np.datetime64, np.timedelta64)) or (
         type(value) is np.ndarray and value.dtype.kind in "mM"
     ):
