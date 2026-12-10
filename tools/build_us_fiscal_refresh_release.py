@@ -18369,8 +18369,9 @@ def _release_dry_run_checks(
             )
         register = dict(in_force.reasons)
         # The release reads the list after the solve, on this day or a later
-        # one: an expired entry is certain to fail it; the check decides an
-        # entry not yet in force by its column.
+        # one: an expired entry, or one not in force within the receipt
+        # horizon, is certain to fail it; the check decides an entry that
+        # comes into force within the horizon by its column.
         outlook = qrf_tail_receipt_outlook(exception_list, in_force)
         receipt_lines = list(outlook.certain)
         gate, surface = _qrf_tail_concentration_gate(
@@ -18400,10 +18401,11 @@ def _release_dry_run_checks(
             register=register,
             surface=surface,
             gate_details=gate.details,
+            # The lines the release would write if it read the list today.
             release_lines_at_base_weights=[
                 *gate_lines,
                 *register_lines,
-                *receipt_lines,
+                *qrf_tail_receipt_failures(exception_list, in_force),
             ],
             support_fixed=True,
             margins=dataclasses.replace(
@@ -18426,8 +18428,9 @@ def _release_dry_run_checks(
         # as information, and its dry run keeps every line of them, as for
         # any recorded check. A receipt's dates do not change with the
         # household count, so its lines fail the sample as they fail a full
-        # build. An entry not yet in force fails the sample only if the
-        # release reads the list before its approved_on: at risk.
+        # build. An entry that comes into force within the receipt horizon
+        # fails the sample only if the release reads the list before its
+        # approved_on: at risk.
         receipt_at_risks = [*outlook.not_yet_in_force.values(), *outlook.expiring]
         not_set_aside.add("qrf_tail_register")
         set_aside = _sample_dry_run_set_aside(

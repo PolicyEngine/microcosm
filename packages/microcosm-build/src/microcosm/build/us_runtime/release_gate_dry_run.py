@@ -59,9 +59,11 @@ change it. The solve can move three kinds of thing:
 
 One input does not depend on the solve: the day the release reads the QRF
 tail-concentration exception list, which is after the solve, on the dry run's
-day or later. An expired entry stays expired, so its failure is certain. An
-entry not yet in force is graded both ways, before and after its approval
-date, and is certain only when both fail. An entry in force that expires
+day or later, within ``US_QRF_TAIL_RECEIPT_RISK_HORIZON_DAYS`` days. An
+expired entry stays expired, and an entry approved after those days is still
+out of force, so their failures are certain. An entry that comes into force
+within them is graded both ways, before and after its approval date, and is
+certain only when both fail. An entry in force that expires
 within ``US_QRF_TAIL_RECEIPT_RISK_HORIZON_DAYS`` days of the dry run
 (:mod:`microcosm.build.us_runtime.qrf_tail_exception_list`) is at risk.
 

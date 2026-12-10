@@ -1381,7 +1381,7 @@ if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then
   if { stage_done release-dry-run || result_accepted "$RUN/release-dry-run-sup" "0 2" >/dev/null; } \
       && ! dry_run_read_list_today; then
     mv "$RUN/release-dry-run-sup" "$RUN/release-dry-run-sup.stale-$(date +%s)"
-    log "release-dry-run: it read the QRF tail-concentration exception list before today (UTC); dry-running again"
+    log "release-dry-run: it read the QRF tail-concentration exception list on an earlier day (UTC), or its report does not say the day; dry-running again"
   fi
   if ! stage_done release-dry-run; then
     dry_run_command

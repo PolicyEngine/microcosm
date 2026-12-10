@@ -1350,8 +1350,11 @@ It differs from a full build in these ways:
   `ecps_parity_register`, `input_coverage_register` and
   `zero_support_preview`) hold only recorded checks, except that the QRF
   tail-concentration exception list's receipt lines in `qrf_tail_register`
-  count on a sample as on a full build: its status is then FAIL or AT-RISK,
-  and `details.sample_build` names those lines (`enforced_failures`,
+  count on a sample: an expired entry, or one not in force within 7 days,
+  fails it, and an entry that comes into force or expires within 7 days is
+  at risk (the sample records the concentration and the register mismatch,
+  so an entry in force passes). Its status is then FAIL or AT-RISK, and
+  `details.sample_build` names those lines (`enforced_failures`,
   `enforced_at_risks`). The recorded
   reported-coverage vintage and input-mass reference results leave
   `pre_solve_battery` for `pre_solve_battery_recorded_on_sample`, and the

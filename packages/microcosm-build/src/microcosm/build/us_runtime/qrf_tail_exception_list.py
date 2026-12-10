@@ -23,8 +23,12 @@ is still concentrated. An entry in force must still match the measured
 columns exactly, as before (the release tool's register-mismatch line).
 
 The release reads the list after its solve. Its dry run reads the list before
-the solve, on the same day or an earlier one, so it is certain only of expired
-entries (:func:`qrf_tail_receipt_outlook`).
+the solve, on the same day or an earlier one, and expects the release to read
+it within :data:`US_QRF_TAIL_RECEIPT_RISK_HORIZON_DAYS` days. So the dry run
+is certain of an expired entry and of one not in force within those days; it
+leaves an entry that comes into force within them to the column's grade, and
+calls an entry that expires within them at risk
+(:func:`qrf_tail_receipt_outlook`).
 """
 
 from __future__ import annotations
@@ -201,13 +205,14 @@ def _decision(receipt: ReviewedExclusion) -> str:
 class QRFTailReceiptOutlook:
     """What a dry run can say about the release's receipt failures.
 
-    ``certain`` holds the release's failure line for the expired entries, if
-    any. ``not_yet_in_force`` holds one line per entry not yet in force, by
-    column: before its ``approved_on`` the release fails on the receipt, and
-    from then on the entry is in force and its column is graded as a list
-    entry, so the dry run's check decides whether the release fails either
-    way. ``expiring`` holds one at-risk line per entry in force that expires
-    within the horizon.
+    ``certain`` holds the release's failure lines for the expired entries
+    and for the entries not in force within the horizon, if any.
+    ``not_yet_in_force`` holds one line per entry that comes into force within
+    the horizon, by column: before its ``approved_on`` the release fails on
+    the receipt, and from then on the entry is in force and its column is
+    graded as a list entry, so the dry run's check decides whether the release
+    fails either way. ``expiring`` holds one at-risk line per entry in force
+    that expires within the horizon.
     """
 
     certain: tuple[str, ...]
@@ -224,17 +229,24 @@ def qrf_tail_receipt_outlook(
     """The receipt failures a dry run is certain of, and those it is not.
 
     ``in_force`` is the list as the dry run reads it. The release reads the
-    list after its solve, on that day or a later one. An expired entry stays
-    expired, so the release's line for it is certain. An entry not yet in
-    force may come into force before the release reads the list, and an entry
-    in force that expires within ``horizon_days`` may expire first.
+    list after its solve, on that day or a later one, within
+    ``horizon_days``. An expired entry stays expired, and an entry approved
+    after the last of those days is still out of force when the release reads
+    the list, so the release's lines for them are certain. An entry approved
+    within those days may come into force before the release reads the list,
+    and an entry in force that expires within them may expire first.
     """
 
+    latest = in_force.evaluated_on + timedelta(days=horizon_days)
+    out_of_reach = tuple(
+        column
+        for column in in_force.not_yet_in_force
+        if date.fromisoformat(exception_list.receipts[column].approved_on) > latest
+    )
     certain = qrf_tail_receipt_failures(
-        exception_list, replace(in_force, not_yet_in_force=())
+        exception_list, replace(in_force, not_yet_in_force=out_of_reach)
     )
     evaluated_on = in_force.evaluated_on.isoformat()
-    latest = in_force.evaluated_on + timedelta(days=horizon_days)
     not_yet_in_force = {
         column: (
             f"{column}: exception receipt in force from {receipt.approved_on} "
@@ -243,6 +255,7 @@ def qrf_tail_receipt_outlook(
             f"{exception_list.label} before then."
         )
         for column in in_force.not_yet_in_force
+        if column not in out_of_reach
         for receipt in (exception_list.receipts[column],)
     }
     expiring = tuple(

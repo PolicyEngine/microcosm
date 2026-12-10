@@ -371,9 +371,11 @@ never as a release refusal. The checks:
   `--evidence-release`, `owned`), and every verdict the solve could still
   reach. An expired entry, and a list that does not load, are certain
   failures here: the release reads the list only at its terminal gates. The
-  release reads it on the dry run's day or later, so an entry not yet in force
-  is graded both before and after its approval date (certain only when both
-  fail), and an entry that expires within 7 days is at risk. Under `--evidence-release` it
+  release reads it on the dry run's day or later, within 7 days: an entry not
+  in force within those days is a certain failure, an entry that comes into
+  force within them is graded both before and after its approval date
+  (certain only when both fail), and an entry that expires within them is at
+  risk. Under `--evidence-release` it
   is AT-RISK when an owner matches the build's degraded-mode line, because
   with other terminal failures on record an evidence certification ships it.
 - **`export_input_mass`** runs the export input-mass gate with the staged
