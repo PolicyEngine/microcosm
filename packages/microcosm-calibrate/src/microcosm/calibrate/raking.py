@@ -132,12 +132,13 @@ _HIGHS_LARGE_MATRIX_VALUE = 1e15
 _HIGHS_INFINITE_BOUND = 1e20
 #: The largest power of two below that (about ``7.4e19``).
 _HIGHS_BELOW_INFINITE = 2.0**66
-#: A phase-one linear program whose reported total violation is at most this
-#: (HiGHS's default primal feasibility tolerance, a per-row tolerance used
-#: here as a threshold on the summed objective) found ratios that come about
-#: that close to the margins, summed over them; that is not a check at the
-#: caller's tolerance, which can be tighter. It only words the error message;
-#: it is no verdict.
+#: A phase-one linear program whose reported slack objective (the summed
+#: slacks on rows divided by their targets) is at most this, HiGHS's default
+#: primal feasibility tolerance used here as a threshold on that sum, found
+#: ratios close to the margins. HiGHS meets each row only to its own per-row
+#: tolerance as well, so the ratios' true summed relative violation can exceed
+#: it, and neither is a check at the caller's tolerance. It only words the
+#: error message; it is no verdict.
 _PHASE_ONE_MET = 1e-7
 #: The certificate's slack on the ratio bounds: the returned weights' ratio
 #: check allows a relative 1e-12, and float64 rounding of ``w / d`` and of the
@@ -950,9 +951,10 @@ def _fail(
             exact arithmetic, that no weights within the bounds meet the
             margins to the tolerance (see :func:`_feasible` and
             :func:`_proves_infeasible`).
-        RakingConvergenceError: Otherwise: the program came within its own
-            feasibility tolerance of the margins (total relative violation at
-            most ``1e-7``, not a check at ``tolerance``), or gave no verdict
+        RakingConvergenceError: Otherwise: the program reported a
+            phase-one slack objective of at most ``1e-7`` (met by HiGHS only
+            to its per-row tolerance, and not a check at ``tolerance``), or
+            gave no verdict
             (duals that prove nothing, a model error, another status,
             coefficients HiGHS cannot hold even after scaling, or weights
             found only within bounds loosened for HiGHS), so the margins are
@@ -975,10 +977,10 @@ def _fail(
             "bounds or pool the cells; raking never loosens them."
         )
     feasibility = (
-        "a linear program over the same bounds reports weights whose relative "
-        f"violations sum to at most {_PHASE_ONE_MET:g} (a threshold at "
-        "HiGHS's per-row feasibility tolerance), not a check at the "
-        "tolerance above"
+        "a linear program over the same bounds reports a phase-one slack "
+        f"objective of at most {_PHASE_ONE_MET:g}, met only to HiGHS's "
+        "per-row feasibility tolerance; it is not a check at the tolerance "
+        "above"
         if verdict
         else "a linear program over the same bounds gave no verdict"
     )

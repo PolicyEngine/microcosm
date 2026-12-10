@@ -697,7 +697,7 @@ def test_a_linear_program_model_error_is_no_infeasibility_verdict() -> None:
     problem = (np.array([[1e16]]), np.array([2e16]), np.ones(1))
     with pytest.raises(RakingConvergenceError, match="not proven infeasible") as caught:
         bounded_raking(*problem, lower=0.5, upper=3.0, max_iterations=1)
-    assert "relative violations sum to at most 1e-07" in str(caught.value)
+    assert "phase-one slack objective of at most 1e-07" in str(caught.value)
     result = bounded_raking(*problem, lower=0.5, upper=3.0)
     np.testing.assert_allclose(result.weights, [2.0], rtol=1e-9)
 
@@ -1080,8 +1080,8 @@ def test_a_support_sum_that_overflows_gives_no_false_verdict() -> None:
     though the ratio 0.75 meets the margin. The needed ratio is now formed
     from mantissas and powers of two: 0.75, inside the bounds. The start's
     margin sum still overflows, so the solve stops; the linear program, on
-    shares ``x d / T = 2/3``, finds weights within its own feasibility
-    tolerance of it (not a check at the caller's tolerance)."""
+    shares ``x d / T = 2/3``, reports a phase-one slack objective within
+    HiGHS's own tolerance (not a check at the caller's tolerance)."""
     matrix, base, targets = np.array([[1.0], [1.0]]), np.full(2, 1e308), [1.5e308]
     needed = raking_module._needed_ratios(
         sparse.csr_matrix(matrix), base, np.array(targets)
@@ -1090,7 +1090,7 @@ def test_a_support_sum_that_overflows_gives_no_false_verdict() -> None:
     assert needed[0] == pytest.approx(0.75, rel=1e-15, abs=0)
     with pytest.raises(RakingConvergenceError, match="not proven infeasible") as caught:
         bounded_raking(matrix, np.array(targets), base, lower=0.5, upper=2.0)
-    assert "relative violations sum to at most 1e-07" in str(caught.value)
+    assert "phase-one slack objective of at most 1e-07" in str(caught.value)
 
 
 def test_a_support_sum_that_underflows_is_still_support() -> None:
