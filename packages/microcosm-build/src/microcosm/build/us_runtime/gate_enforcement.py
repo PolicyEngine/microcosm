@@ -1,0 +1,660 @@
+"""The shared gate battery deciding a US build tool's gates (microcosm#1585 item 11).
+
+PR 2 ran ``us/gates.json`` in shadow beside each US tool's own gates
+(:mod:`microcosm.build.us_runtime.gate_shadow`). PR 3 makes the battery decide:
+each gate site evaluates its declared entry through one
+:class:`~microcosm.build.gate_battery.GateBatteryRun` per tool scope, and
+stops the build only when the battery's rule blocks, under the run's posture,
+conditions and waivers. Moving an entry between ``release_blocking`` and
+``diagnostic`` in the check file is then the whole switch.
+
+:class:`USGateEnforcement` holds one scope's run and offers three things:
+
+- **A stage gate** (:meth:`USGateEnforcement.gate`). It evaluates entries
+  where today's gate ran. When an outcome blocks, it records every earlier
+  phase, then the phase as stopped there: the blocking entry is named
+  ``blocked_by`` and the phase's entries that never ran are ``unreached``.
+  It writes the report, then raises
+  :class:`~microcosm.build.gate_battery.GateBatteryBlockedError`.
+- **A batched gate** (:meth:`USGateEnforcement.evaluate`, then
+  :meth:`USGateEnforcement.close_phase`). It evaluates without stopping and
+  blocks at the end of the phase, through ``record_phase`` and ``enforce``.
+- **The carry between processes**. A tool whose stages run as separate
+  processes saves each stage's outcomes (:meth:`USGateEnforcement.save_outcomes`)
+  in the format a phase payload carries them in. Every later process loads
+  them (:meth:`USGateEnforcement.load_outcomes`), so the one that stops or
+  finishes the build records each phase whole.
+
+A phase is recorded once every applicable entry in it has an outcome. An
+applicable entry with none when its phase closes is ``evidence_absent``,
+which blocks a release candidate: its site did not run, or a process that
+may have run it saved no outcomes. That holds in a stopped phase too, unless
+every earlier process's outcomes reached this one: only then are the
+entries without an outcome the ones never reached.
+
+A tool arms its run for its gate sites with :func:`active_gate_enforcement`,
+and each site finds it with :func:`current_gate_enforcement`. A site with no
+armed run raises, so no gate goes unevaluated without notice. A run built
+with ``enforcing=False`` (a dry run) evaluates and records every phase and
+never blocks: its report says what would have blocked.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+
+from microcosm.build.country_spec import GateSelectionSpec, GatesManifest
+
+# The battery's private rules for an entry a run's conditions exempt and for
+# a phase payload's outcome row are used as they are, so the carry between
+# processes cannot drift from them.
+from microcosm.build.gate_battery import (
+    BlockingMode,
+    EvidenceContext,
+    GateBatteryRun,
+    GateBinding,
+    GateOutcome,
+    GatePhaseReport,
+    GateStatus,
+    _check_conditional_outcome,
+    _exemption,
+    _outcome_record,
+    assemble_phase_report,
+)
+from microcosm.build.gates import GateResult
+
+__all__ = [
+    "GATE_BATTERY_DIRECTORY",
+    "GATE_BATTERY_ENFORCEMENT_PRODUCER",
+    "GATE_BATTERY_OUTCOMES_SCHEMA_VERSION",
+    "GATE_BATTERY_OUTCOMES_SUFFIX",
+    "GATE_BATTERY_REPORT_SUFFIX",
+    "USGateEnforcement",
+    "active_gate_enforcement",
+    "current_gate_enforcement",
+    "gate_battery_report_path",
+    "stage_outcomes_path",
+]
+
+GATE_BATTERY_ENFORCEMENT_PRODUCER = "microcosm.build.us_runtime.gate_enforcement"
+#: The directory a tool writes its battery report into, beside its outputs,
+#: and its stage processes' saved outcomes into, beside their checkpoints.
+GATE_BATTERY_DIRECTORY = "gate_battery"
+#: ``<scope><suffix>``: the scope's schema-4 battery report.
+GATE_BATTERY_REPORT_SUFFIX = ".gate_battery_report.json"
+#: ``<stage><suffix>``: the outcomes one stage process evaluated.
+GATE_BATTERY_OUTCOMES_SUFFIX = ".outcomes.json"
+GATE_BATTERY_OUTCOMES_SCHEMA_VERSION = 1
+_OUTCOMES_KIND = "us_gate_battery_stage_outcomes"
+
+
+def _plain_name(value: str, what: str) -> str:
+    if not isinstance(value, str) or not value.replace("_", "").isalnum():
+        raise ValueError(f"{what} must be a plain identifier, got {value!r}.")
+    return value
+
+
+def gate_battery_report_path(directory: Path | str, scope: str) -> Path:
+    """The scope's battery report under ``directory``:
+    ``<directory>/gate_battery/<scope>.gate_battery_report.json``."""
+
+    return (
+        Path(directory)
+        / GATE_BATTERY_DIRECTORY
+        / f"{_plain_name(scope, 'scope')}{GATE_BATTERY_REPORT_SUFFIX}"
+    )
+
+
+def stage_outcomes_path(directory: Path | str, stage: str) -> Path:
+    """Where one stage process saves its outcomes under ``directory``:
+    ``<directory>/gate_battery/<stage>.outcomes.json``."""
+
+    return (
+        Path(directory)
+        / GATE_BATTERY_DIRECTORY
+        / f"{_plain_name(stage, 'stage')}{GATE_BATTERY_OUTCOMES_SUFFIX}"
+    )
+
+
+def _atomic_write_json(path: Path, payload: Mapping[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(
+        json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(tmp, path)
+
+
+def _canonical(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+class USGateEnforcement:
+    """One US tool scope's battery, deciding the scope's gates.
+
+    Build it with the run's posture, conditions and waivers, arm it for the
+    gate sites (:func:`active_gate_enforcement`), evaluate each site's entries
+    where today's gate ran (:meth:`gate`, or :meth:`evaluate` and
+    :meth:`close_phase` for a batch), and :meth:`finish` once the last gate
+    has run and before anything the gates guard is written.
+
+    Each entry is evaluated once on a run: here, or in an earlier stage
+    process whose outcomes this one loaded.
+
+    Args:
+        gates: The scope's manifest (``us_scoped_gate_manifest``).
+        scope: The scope's name, written into saved outcomes.
+        release_id: The build the report describes.
+        report_path: Where the battery writes its schema-4 report.
+        registry: The scope's bindings.
+        release_candidate: Whether the build may ship. A release candidate
+            cannot excuse absent evidence.
+        conditions: The run's value of each condition the scope's entries
+            apply under (``applies_when``), exactly those.
+        waivers: The entries the run waives, each with the flags that waive
+            it; each must be declared ``waivable``. A waived entry's measured
+            failure is recorded ``failed`` and does not block.
+        synthetic_smoke: A synthetic smoke build, never a release candidate.
+        enforcing: ``False`` for a run that records every phase without
+            blocking (a dry run).
+    """
+
+    def __init__(
+        self,
+        gates: GatesManifest,
+        *,
+        scope: str,
+        release_id: str,
+        report_path: Path | str,
+        registry: Mapping[str, GateBinding],
+        release_candidate: bool,
+        conditions: Mapping[str, bool] | None = None,
+        waivers: Mapping[str, Sequence[str]] | None = None,
+        synthetic_smoke: bool = False,
+        enforcing: bool = True,
+    ) -> None:
+        self._scope = _plain_name(scope, "scope")
+        self._gates = gates
+        self._declared: dict[str, GateSelectionSpec] = {
+            entry.id: entry for entry in gates.gates
+        }
+        self._release_candidate = bool(release_candidate)
+        self._synthetic_smoke = bool(synthetic_smoke)
+        self._enforcing = bool(enforcing)
+        self._run = GateBatteryRun(
+            gates,
+            release_id=release_id,
+            report_path=report_path,
+            release_candidate=release_candidate,
+            registry=registry,
+            synthetic_smoke=synthetic_smoke,
+            conditions=conditions,
+            waivers=waivers,
+        )
+        self._lock = threading.RLock()
+        # Every outcome the run holds, by entry id: evaluated here or loaded.
+        self._outcomes: dict[str, GateOutcome] = {}
+        # The entries evaluated in this process, in order: what it saves.
+        self._evaluated: list[str] = []
+        # Processes that may have evaluated entries and whose outcomes did not
+        # reach this one.
+        self._missing: list[str] = []
+        self._finished = False
+
+    # -- what the run is ----------------------------------------------------
+
+    @property
+    def scope(self) -> str:
+        return self._scope
+
+    @property
+    def gates(self) -> GatesManifest:
+        return self._gates
+
+    @property
+    def run(self) -> GateBatteryRun:
+        return self._run
+
+    @property
+    def report_path(self) -> Path:
+        return self._run.report_path
+
+    @property
+    def release_candidate(self) -> bool:
+        return self._release_candidate
+
+    @property
+    def enforcing(self) -> bool:
+        return self._enforcing
+
+    @property
+    def blocked_at_phase(self) -> str | None:
+        return self._run.blocked_at_phase
+
+    @property
+    def missing_outcomes(self) -> tuple[str, ...]:
+        """The processes noted as having saved no outcomes here."""
+
+        return tuple(self._missing)
+
+    def declares(self, entry_id: str) -> bool:
+        return entry_id in self._declared
+
+    def outcome(self, entry_id: str) -> GateOutcome | None:
+        """The entry's outcome on this run, evaluated here or loaded."""
+
+        with self._lock:
+            return self._outcomes.get(entry_id)
+
+    def clear_report(self) -> None:
+        """Remove an earlier run's report at this run's path.
+
+        A tool calls it when a run starts, so a run that stops before its
+        battery writes cannot leave an earlier report looking like its own.
+        """
+
+        self._run.report_path.unlink(missing_ok=True)
+
+    # -- evaluating ---------------------------------------------------------
+
+    def gate(
+        self, entry_ids: Sequence[str], context: EvidenceContext
+    ) -> tuple[GateOutcome, ...]:
+        """Evaluate ``entry_ids`` at their stage and block there if the rule says.
+
+        Every entry named is evaluated before any blocks, so a site that
+        evaluates two entries together records both. When an outcome blocks
+        and the run enforces, the run records each earlier phase whole, then
+        this phase stopped at the first blocking entry named here, writes the
+        report and raises.
+
+        Returns:
+            One outcome per id, in the order given, when nothing blocks.
+
+        Raises:
+            GateBatteryBlockedError: An outcome blocks under the run's
+                posture, conditions and waivers; or closing an earlier phase
+                blocks first.
+            ValueError: An entry already has an outcome on this run, its
+                phase is already recorded, or as
+                :meth:`~microcosm.build.gate_battery.GateBatteryRun.evaluate_entries`
+                raises.
+        """
+
+        with self._lock:
+            outcomes = self._evaluate(entry_ids, context)
+            if self._enforcing:
+                blocking = self._run.blocking_outcomes(outcomes)
+                if blocking:
+                    self._block(blocking[0])
+            return outcomes
+
+    def evaluate(
+        self, entry_ids: Sequence[str], context: EvidenceContext
+    ) -> tuple[GateOutcome, ...]:
+        """Evaluate ``entry_ids`` without blocking: the batched path.
+
+        The phase blocks when :meth:`close_phase` records it, as a batch of
+        checks at a phase's end does.
+        """
+
+        with self._lock:
+            return self._evaluate(entry_ids, context)
+
+    def _evaluate(
+        self, entry_ids: Sequence[str], context: EvidenceContext
+    ) -> tuple[GateOutcome, ...]:
+        if self._finished:
+            raise RuntimeError(
+                f"the {self._scope!r} gate battery has finished; no gate may run."
+            )
+        if isinstance(entry_ids, str):
+            raise TypeError(
+                "entry_ids must be a sequence of entry ids, not one string."
+            )
+        requested = tuple(entry_ids)
+        known = sorted(set(requested) & set(self._outcomes))
+        if known:
+            raise ValueError(
+                f"{known} already have an outcome on this {self._scope!r} run, "
+                "evaluated here or loaded from an earlier stage process; each "
+                "entry is evaluated once."
+            )
+        outcomes = self._run.evaluate_entries(requested, context)
+        for outcome in outcomes:
+            self._outcomes[outcome.entry.id] = outcome
+            self._evaluated.append(outcome.entry.id)
+        return outcomes
+
+    # -- recording and blocking ---------------------------------------------
+
+    def _absent_reason(self, phase: str) -> str:
+        if self._missing:
+            return (
+                f"no outcome reached the process that recorded phase {phase!r}: "
+                + "; ".join(self._missing)
+            )
+        return (
+            f"no outcome: the build recorded phase {phase!r} without "
+            "evaluating this entry at its site"
+        )
+
+    def _assemble(
+        self, phase: str, *, blocked_by: str | None = None
+    ) -> GatePhaseReport:
+        """``phase``'s report from the outcomes the run holds.
+
+        An applicable entry without an outcome is ``unreached`` when the
+        phase stopped at ``blocked_by`` and every earlier process's outcomes
+        reached this one; otherwise it is ``evidence_absent``.
+        """
+
+        outcomes: list[GateOutcome] = []
+        unreached: list[str] = []
+        conditions = self._run.conditions
+        for entry in self._gates.gates:
+            if entry.phase != phase:
+                continue
+            outcome = self._outcomes.get(entry.id)
+            if outcome is not None:
+                outcomes.append(outcome)
+            elif _exemption(entry, conditions) is not None:
+                # The assembly gives it its reviewed reason.
+                continue
+            elif blocked_by is not None and not self._missing:
+                unreached.append(entry.id)
+            else:
+                outcomes.append(
+                    GateOutcome(
+                        entry=entry,
+                        status=GateStatus.EVIDENCE_ABSENT,
+                        reason=self._absent_reason(phase),
+                    )
+                )
+        return assemble_phase_report(
+            self._gates,
+            phase,
+            outcomes,
+            blocked_by=blocked_by,
+            unreached=unreached,
+            release_candidate=(
+                self._release_candidate if blocked_by is not None else None
+            ),
+            synthetic_smoke=self._synthetic_smoke,
+            conditions=conditions,
+            waived=tuple(self._run.waivers),
+        )
+
+    def _record(self, phase: str) -> None:
+        """Record ``phase`` whole and, when enforcing, block on it."""
+
+        self._run.record_phase(self._assemble(phase))
+        if self._enforcing:
+            self._run.enforce(phase, mode=BlockingMode.BLOCKS_ARTIFACT)
+
+    def _block(self, blocker: GateOutcome) -> None:
+        phase = blocker.entry.phase
+        for earlier in self._gates.phases[: self._gates.phases.index(phase)]:
+            if earlier not in self._run.phases_evaluated:
+                self._record(earlier)
+        self._run.record_phase(self._assemble(phase, blocked_by=blocker.entry.id))
+        self._run.enforce(phase, mode=BlockingMode.BLOCKS_ARTIFACT)
+        raise AssertionError(
+            f"entry {blocker.entry.id!r} blocks, but enforcing phase {phase!r} "
+            "did not raise."
+        )
+
+    def close_phase(self, phase: str) -> None:
+        """Record every phase through ``phase`` not yet recorded, in order.
+
+        Each is recorded whole: an applicable entry without an outcome is
+        ``evidence_absent``. When the run enforces, each recorded phase is
+        enforced before the next is recorded, so the first that blocks
+        raises.
+
+        Raises:
+            GateBatteryBlockedError: A recorded phase blocks.
+            ValueError: ``phase`` is not one of the scope's phases.
+        """
+
+        with self._lock:
+            if phase not in self._gates.phases:
+                raise ValueError(
+                    f"phase {phase!r} is not in the declared order "
+                    f"{list(self._gates.phases)}."
+                )
+            through = self._gates.phases.index(phase)
+            for name in self._gates.phases[: through + 1]:
+                if name not in self._run.phases_evaluated:
+                    self._record(name)
+
+    def finish(self) -> dict[str, object]:
+        """Record every phase not yet recorded, write the report, and return it.
+
+        Call it once, after the scope's last gate and before the build writes
+        what its gates guard.
+
+        Raises:
+            GateBatteryBlockedError: A phase blocks when it is recorded.
+        """
+
+        with self._lock:
+            if self._finished:
+                raise RuntimeError(
+                    f"the {self._scope!r} gate battery has already finished."
+                )
+            self._finished = True
+            self.close_phase(self._gates.phases[-1])
+            return self._run.report_payload()
+
+    # -- the carry between stage processes -----------------------------------
+
+    def save_outcomes(self, path: Path | str) -> None:
+        """Write the outcomes evaluated in this process for a later process.
+
+        A stage process saves before it marks its stage complete, so every
+        completed stage has its outcomes on disk. The file is bound to the
+        scope and its manifest digest; each outcome is a phase payload's row
+        (``gate_phase_report_payload``).
+        """
+
+        with self._lock:
+            payload = {
+                "kind": _OUTCOMES_KIND,
+                "schema_version": GATE_BATTERY_OUTCOMES_SCHEMA_VERSION,
+                "producer": GATE_BATTERY_ENFORCEMENT_PRODUCER,
+                "scope": self._scope,
+                "gates_manifest_sha256": self._run.gates_manifest_sha256,
+                "outcomes": [
+                    _outcome_record(self._outcomes[entry_id])
+                    for entry_id in self._evaluated
+                ],
+            }
+        _atomic_write_json(Path(path), payload)
+
+    def load_outcomes(self, path: Path | str) -> tuple[GateOutcome, ...]:
+        """Add the outcomes an earlier stage process saved.
+
+        The whole file is checked before any outcome is added.
+
+        Raises:
+            ValueError: The file cannot be read, is not this scope's saved
+                outcomes under this manifest, holds an outcome that does not
+                rebuild exactly, an unreached one, one for an entry that
+                already has an outcome or whose phase is recorded, or one
+                that disagrees with the run's conditions.
+        """
+
+        source = Path(path)
+        try:
+            payload = json.loads(source.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise ValueError(f"cannot read gate outcomes {source}: {error}") from error
+        if (
+            not isinstance(payload, Mapping)
+            or payload.get("kind") != _OUTCOMES_KIND
+            or payload.get("schema_version") != GATE_BATTERY_OUTCOMES_SCHEMA_VERSION
+        ):
+            raise ValueError(
+                f"{source} is not a {_OUTCOMES_KIND!r} file of schema "
+                f"{GATE_BATTERY_OUTCOMES_SCHEMA_VERSION}."
+            )
+        if payload.get("scope") != self._scope:
+            raise ValueError(
+                f"{source} holds outcomes of scope {payload.get('scope')!r}, "
+                f"not {self._scope!r}."
+            )
+        if payload.get("gates_manifest_sha256") != self._run.gates_manifest_sha256:
+            raise ValueError(
+                f"{source} was saved under another {self._scope!r} gate "
+                "manifest; start a new checkpoint directory."
+            )
+        rows = payload.get("outcomes")
+        if not isinstance(rows, list):
+            raise ValueError(f"{source}: outcomes must be a list.")
+        with self._lock:
+            loaded = tuple(self._outcome_from_row(row, source) for row in rows)
+            ids = [outcome.entry.id for outcome in loaded]
+            repeated = sorted({entry_id for entry_id in ids if ids.count(entry_id) > 1})
+            if repeated:
+                raise ValueError(f"{source} holds {repeated} more than once.")
+            known = sorted(set(ids) & set(self._outcomes))
+            if known:
+                raise ValueError(
+                    f"{source} holds {known}, which already have an outcome on "
+                    "this run."
+                )
+            recorded = sorted(
+                {
+                    outcome.entry.phase
+                    for outcome in loaded
+                    if outcome.entry.phase in self._run.phases_evaluated
+                }
+            )
+            if recorded:
+                raise ValueError(
+                    f"{source} holds outcomes of phase(s) {recorded}, which this "
+                    "run has already recorded."
+                )
+            conditions = self._run.conditions
+            for outcome in loaded:
+                _check_conditional_outcome(
+                    outcome, _exemption(outcome.entry, conditions)
+                )
+            for outcome in loaded:
+                self._outcomes[outcome.entry.id] = outcome
+            return loaded
+
+    def _outcome_from_row(self, row: object, source: Path) -> GateOutcome:
+        if not isinstance(row, Mapping):
+            raise ValueError(f"{source}: each outcome must be a mapping.")
+        entry = self._declared.get(row.get("id"))  # type: ignore[arg-type]
+        if entry is None:
+            raise ValueError(
+                f"{source}: an outcome names {row.get('id')!r}, which the "
+                f"{self._scope!r} manifest does not declare."
+            )
+        if any(
+            row.get(key) != getattr(entry, key)
+            for key in ("gate", "phase", "criticality")
+        ):
+            raise ValueError(
+                f"{source}: the outcome of {entry.id!r} differs from its entry."
+            )
+        try:
+            status = GateStatus(row.get("status"))
+            if status is GateStatus.UNREACHED:
+                raise ValueError("a stage never saves an unreached outcome")
+            result = None
+            if status in (GateStatus.PASSED, GateStatus.FAILED):
+                failures = row.get("failures")
+                details = row.get("details")
+                name = row.get("result_name")
+                if (
+                    not isinstance(name, str)
+                    or not isinstance(failures, list)
+                    or not all(isinstance(line, str) for line in failures)
+                    or not isinstance(details, Mapping)
+                ):
+                    raise ValueError("its verdict is malformed")
+                result = GateResult(
+                    name=name,
+                    passed=status is GateStatus.PASSED,
+                    failures=tuple(failures),
+                    details=dict(details),
+                )
+            outcome = GateOutcome(
+                entry=entry,
+                status=status,
+                result=result,
+                reason=row.get("reason"),
+                evidence_sha256=row.get("evidence_sha256"),
+            )
+        except ValueError as error:
+            raise ValueError(
+                f"{source}: the outcome of {entry.id!r}: {error}"
+            ) from error
+        if _canonical(_outcome_record(outcome)) != _canonical(dict(row)):
+            raise ValueError(
+                f"{source}: the outcome of {entry.id!r} does not rebuild exactly."
+            )
+        return outcome
+
+    def note_missing_outcomes(self, source: str) -> None:
+        """Note a process that may have evaluated entries but saved no outcomes.
+
+        Its entries then have no outcome here: a phase holding them is
+        recorded with them ``evidence_absent``, naming ``source``, even when
+        the build stopped in that phase.
+        """
+
+        with self._lock:
+            self._missing.append(str(source))
+
+
+# ---------------------------------------------------------------------------
+# The run a tool has armed, for its gate sites to find
+# ---------------------------------------------------------------------------
+
+_ACTIVE_LOCK = threading.Lock()
+_ACTIVE: list[USGateEnforcement] = []
+
+
+@contextmanager
+def active_gate_enforcement(
+    enforcement: USGateEnforcement,
+) -> Iterator[USGateEnforcement]:
+    """Arm ``enforcement`` for its scope's gate sites while the block runs."""
+
+    with _ACTIVE_LOCK:
+        _ACTIVE.append(enforcement)
+    try:
+        yield enforcement
+    finally:
+        with _ACTIVE_LOCK:
+            _ACTIVE.remove(enforcement)
+
+
+def current_gate_enforcement(scope: str) -> USGateEnforcement:
+    """The innermost armed run of ``scope``.
+
+    Raises:
+        RuntimeError: No run of ``scope`` is armed. A gate site runs only
+            inside its tool's armed run, so the gate cannot be skipped.
+    """
+
+    with _ACTIVE_LOCK:
+        armed = list(_ACTIVE)
+    for enforcement in reversed(armed):
+        if enforcement.scope == scope:
+            return enforcement
+    raise RuntimeError(
+        f"no {scope!r} gate battery is armed: its gate sites run only inside "
+        "their tool's armed run (active_gate_enforcement)."
+    )

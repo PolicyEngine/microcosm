@@ -440,6 +440,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # facts into target specs and sums the stored person balances for
         # them; no population treatment.
         "fsa_student_loan_targets.py",
+        # The gate battery deciding a US tool's gates (#1585 item 11): holds
+        # one scope's battery run, stops the build where its rule blocks and
+        # carries outcomes between stage processes; no population treatment.
+        # Remains subject to the all-runtime source-identity scan.
+        "gate_enforcement.py",
         # The four tool scopes of us/gates.json (#1585 item 11): manifests and
         # their pinned digests only; no population treatment.
         "gate_scopes.py",
