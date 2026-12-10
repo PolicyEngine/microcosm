@@ -17,6 +17,8 @@ of the shared pool (:mod:`microcosm.build.worker_pool`). These tests cover:
 - that each worker runs only its own batches, and the step's process none;
 - the run records, a serial setting, a failing batch, and the batch files an
   earlier run left;
+- that new batches and worker starts wait for free memory, and a run held
+  for it still gives the serial step's assignment;
 - that the national release tool's batch loops compute each batch with the
   per-batch functions the workers run.
 
@@ -70,6 +72,22 @@ from test_support.microcosm_build.worker_pool_identity import (
 )
 
 _GIB = 2**30
+_PLENTY_OF_FREE_MEMORY = 1024 * _GIB
+
+
+@pytest.fixture(autouse=True)
+def _plenty_of_free_memory(monkeypatch):
+    """A pooled run reads this machine's free memory when its pool is made
+    and before each batch and worker start, once its settings carry a planned
+    worker peak (tracker task 2.6 · 3); psutil, which reads it, is not
+    installed where the engine-free tests run. A reading far above any
+    worker's peak holds nothing back."""
+
+    from microcosm.build import worker_pool as worker_pool_module
+
+    monkeypatch.setattr(
+        worker_pool_module, "_free_memory_bytes", lambda: _PLENTY_OF_FREE_MEMORY
+    )
 
 
 def _materialize_plan(value: str | None = None, *, memory_gib=128, cores=18):
@@ -288,6 +306,42 @@ def test_the_pool_starts_no_more_workers_than_batches_and_hands_on_the_lock_chec
     assert settings.max_units_per_worker == 2
     assert settings.worker_environment == {"MICROCOSM_TEST_LOCK_CHECK": "checked"}
     assert plan.pool_settings(batches=9).workers == 4
+
+
+def test_new_batches_and_worker_starts_wait_for_a_worker_s_peak_of_free_memory(
+    monkeypatch,
+) -> None:
+    """The pool's settings carry one worker's planned peak for the run's
+    batch size, 6 GiB up to 2,000 households, 8 GiB up to 5,000 and 16 GiB
+    above, so new batches and worker starts wait while free memory, less what
+    busy workers may still grow by, is below it, as in materialize's pool and
+    the build's other pools (tracker task 2.6 · 3; Anthony, 11 December 2026).
+    The printed plan says so; a serial plan starts no pool."""
+
+    import microcosm.build.us_runtime.take_up_contract as take_up_contract
+
+    monkeypatch.setattr(
+        take_up_contract, "us_engine_abi_lock_check_environment", lambda: {}
+    )
+    for batch_size, peak_gib in ((2_000, 6), (5_000, 8), (40_000, 16)):
+        plan = plan_local_take_up_workers(
+            _materialize_plan(),
+            parent_footprint_bytes=20 * _GIB,
+            batch_size=batch_size,
+        )
+        settings = plan.pool_settings(batches=7)
+        assert settings.planned_worker_peak_bytes == peak_gib * _GIB, batch_size
+    assert plan.describe("Engine pre-pass uncapped_ssi").endswith(
+        " New batches and worker starts wait while this machine's free memory, "
+        "less what busy workers may still grow by to reach 16.00 GiB each, is "
+        "below 16.00 GiB."
+    )
+    serial = plan_local_take_up_workers(
+        _materialize_plan("serial"),
+        parent_footprint_bytes=20 * _GIB,
+        batch_size=40_000,
+    )
+    assert "free memory" not in serial.describe("Engine pre-pass uncapped_ssi")
 
 
 # ---------------------------------------------------------------------------
@@ -623,6 +677,85 @@ def test_the_receipt_records_each_workers_peak(monkeypatch, tmp_path) -> None:
                 stat["worker_peak_gb"]
             )
         assert peaks == {pid: max(values) for pid, values in batch_peaks.items()}
+
+
+def test_a_step_held_for_free_memory_gives_the_serial_assignment(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    """With less free memory than one worker's planned peak (6 GiB for these
+    100-household batches), each run's pool holds new batches and worker
+    starts while a batch runs, so its batches run one at a time: each worker
+    runs two batches in turn before its replacement starts. The assignment is
+    still the serial step's, each run's pool record holds the hold's figures,
+    and a line naming the run is printed when its hold starts and one when it
+    ends."""
+
+    from microcosm.build import worker_pool as worker_pool_module
+
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    serial_result, serial_receipt, _engines = runs.run(label="serial")
+    serial = runs.outputs(serial_result, serial_receipt, label="serial")
+    monkeypatch.setattr(worker_pool_module, "_free_memory_bytes", lambda: 1 * _GIB)
+    capsys.readouterr()
+    held_result, held_receipt, held_engines = runs.pooled(3, label="held")
+    printed = capsys.readouterr().out
+
+    assert os.getpid() not in held_engines
+    held = runs.outputs(held_result, held_receipt, label="held")
+    assert canonical_result_bytes(held) == canonical_result_bytes(serial)
+    engine_runs = held_receipt["engine_prepass"].get("engine_runs")
+    assert engine_runs is not None
+    variables = [entry["variable"] for entry in engine_runs]
+    assert variables == [
+        "uncapped_ssi",
+        "is_medicaid_eligible",
+        "uncapped_ssi",
+        "is_medicaid_eligible",
+    ]
+    for entry in engine_runs:
+        label = f"{entry['variable']} over {entry['households']} households"
+        pool = entry["pool"]
+        assert pool["units_completed"] == entry["batches"], label
+        assert {
+            name: pool[name]
+            for name in ("holds", "units_sent_while_held", "lowest_free_memory_bytes")
+        } == {
+            "holds": 1,
+            "units_sent_while_held": entry["batches"],
+            "lowest_free_memory_bytes": _GIB,
+        }, label
+        assert pool["held_seconds"] > 0, label
+        # Two batches per worker, one worker at work at a time: batches 1
+        # and 2 in the first worker, 3 and 4 in its replacement, and so on.
+        # A worker leaving after its second batch can still be exiting when
+        # its replacement starts, so two processes can be alive at once.
+        worker_pids = [stat["worker_pid"] for stat in entry["batch_stats"]]
+        assert (
+            worker_pids
+            == [pid for pid in dict.fromkeys(worker_pids) for _batch in range(2)][
+                : entry["batches"]
+            ]
+        ), label
+        assert pool["worker_starts"] == (entry["batches"] + 1) // 2, label
+        assert pool["max_live_workers"] <= 2, label
+    hold_lines = [
+        line
+        for line in printed.splitlines()
+        if " holds new units and worker starts: " in line
+        or " stopped holding for free memory after " in line
+    ]
+    assert len(hold_lines) == 2 * len(variables), printed
+    for position, variable in enumerate(variables):
+        started, stopped = hold_lines[2 * position : 2 * position + 2]
+        assert started == (
+            f"Engine pre-pass {variable} holds new units and worker starts: "
+            "1.00 GiB free memory, less 0.00 GiB that busy workers may still "
+            "grow by, is below one worker's planned peak of 6.00 GiB."
+        )
+        assert stopped.startswith(
+            f"Engine pre-pass {variable} stopped holding for free memory after "
+        )
+        assert stopped.endswith(" s: the run ended.")
 
 
 def test_a_serial_setting_runs_the_step_here_with_no_batch_file(
