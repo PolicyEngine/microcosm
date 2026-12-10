@@ -82,6 +82,7 @@ def _write_asec(
     *,
     head_amounts: dict[int, dict[str, float]] | None = None,
     without: tuple[str, ...] = (),
+    household_keys: dict[int, int] | None = None,
 ) -> None:
     """A raw ASEC H5 of ``(H_SEQ, persons, HSUP_WGT)`` households.
 
@@ -89,9 +90,13 @@ def _write_asec(
     child of the head, so the relationship recode reads them as one family.
     ``head_amounts`` gives a household's head Census-reported amounts by raw
     column; ``without`` leaves raw person columns out of the file.
+    ``household_keys`` gives a household's H_IDNUM, the first 20 digits of
+    its persons' 22-digit PERIDNUM (its H_SEQ by default), so two years can
+    hold the same household under different H_SEQ.
     """
 
     head_amounts = head_amounts or {}
+    household_keys = household_keys or {}
 
     person_rows = []
     household_rows = []
@@ -107,7 +112,10 @@ def _write_asec(
         for line in range(1, persons + 1):
             person_rows.append(
                 {
-                    "PERIDNUM": f"{household_id}-{line}",
+                    "PERIDNUM": (
+                        f"{household_keys.get(household_id, household_id):020d}"
+                        f"{line:02d}"
+                    ),
                     "PH_SEQ": household_id,
                     "P_SEQ": line,
                     "A_LINENO": line,
@@ -236,9 +244,30 @@ def test_a_sample_keeps_each_years_weighted_person_count(two_years) -> None:
     assert sampled.household_weights.values.sum() > 0
 
 
-def test_the_draw_depends_only_on_the_seed_the_year_and_the_file(
+def _draw_number(seed: int, household_key: str) -> int:
+    """The draw number the module docstring's rule gives a household."""
+
+    digest = hashlib.sha256(
+        f"asec_household_sample:{seed}:{household_key}".encode("ascii")
+    ).digest()
+    return int.from_bytes(digest[:8], "big")
+
+
+def _drawn_keys(pooled, year: int) -> set[str]:
+    persons = pooled.person.loc[pooled.person["source_year"] == year, "PERIDNUM"]
+    return {str(peridnum)[:20] for peridnum in persons}
+
+
+def test_the_draw_depends_only_on_the_seed_and_each_households_key(
     two_years, tmp_path: Path
 ) -> None:
+    """A household keeps its H_IDNUM in every survey year that interviews
+    it, and the prior-year income step finds a person's previous record by
+    PERIDNUM in the previous pooled year. So the draw depends on the seed and
+    each household's H_IDNUM, not on the year, the file's row order, its
+    H_SEQ or the other years pooled: a household interviewed in two pooled
+    years tends to be drawn in both."""
+
     first = pool_asec_sources(_sampled(two_years, 0.25, seed=5), anchor_year=2024)
     again = pool_asec_sources(_sampled(two_years, 0.25, seed=5), anchor_year=2024)
     other_seed = pool_asec_sources(_sampled(two_years, 0.25, seed=6), anchor_year=2024)
@@ -252,11 +281,108 @@ def test_the_draw_depends_only_on_the_seed_the_year_and_the_file(
         anchor_year=2024,
     )
 
+    # The same households a year later, under other H_SEQ.
+    later_path = tmp_path / "asec_2025.h5"
+    later_households = [
+        (id_ + 400, size, weight) for id_, size, weight in _year_households(501, 60)
+    ]
+    _write_asec(
+        later_path,
+        later_households,
+        household_keys={
+            id_ + 400: id_ for id_, _size, _weight in _year_households(501, 60)
+        },
+    )
+    later = pool_asec_sources(
+        _sampled((AsecSource(year=2025, path=later_path),), 0.25, seed=5),
+        anchor_year=2025,
+    )
+
     drawn = _households_by_year(first.person)
     assert _households_by_year(again.person) == drawn
     assert _households_by_year(other_seed.person) != drawn
     assert _households_by_year(alone.person)[2024] == drawn[2024]
     assert _households_by_year(shuffled.person)[2024] == drawn[2024]
+    assert _drawn_keys(later, 2025) == _drawn_keys(first, 2024)
+
+
+def test_each_year_draws_its_households_of_smallest_draw_number(
+    tmp_path: Path,
+) -> None:
+    """Each household's draw number comes from the seed and its H_IDNUM
+    alone; a year draws the households of smallest number among those the
+    keep rules leave. Half the 2024 households were interviewed in 2023."""
+
+    prior_households = _year_households(101, 60)
+    current_households = list(reversed(_year_households(501, 60)))
+    # 2024's 501..530 are 2023's 101..130 again; 531..560 are new.
+    prior_keys = {id_: 7_000 + id_ for id_, _size, _weight in prior_households}
+    current_keys = {
+        id_: (7_000 + id_ - 400) if id_ <= 530 else (9_000 + id_)
+        for id_, _size, _weight in current_households
+    }
+    prior_path = tmp_path / "asec_2023.h5"
+    current_path = tmp_path / "asec_2024.h5"
+    _write_asec(prior_path, prior_households, household_keys=prior_keys)
+    _write_asec(current_path, current_households, household_keys=current_keys)
+    sources = (
+        AsecSource(year=2023, path=prior_path),
+        AsecSource(year=2024, path=current_path),
+    )
+
+    pooled = pool_asec_sources(_sampled(sources, 0.25, seed=4), anchor_year=2024)
+
+    for year, household_keys in ((2023, prior_keys), (2024, current_keys)):
+        keys = [f"{key:020d}" for key in household_keys.values()]
+        smallest = sorted(keys, key=lambda key: _draw_number(4, key))[:15]
+        assert _drawn_keys(pooled, year) == set(smallest), year
+    assert _drawn_keys(pooled, 2023) & _drawn_keys(pooled, 2024)
+
+
+def _rewrite_peridnum(path: Path, peridnum) -> None:
+    """Give each person of the H5 at ``path`` ``peridnum(H_SEQ, line)``."""
+
+    person = pd.read_hdf(path, "person")
+    household = pd.read_hdf(path, "household")
+    person["PERIDNUM"] = [
+        peridnum(int(household_id), int(line))
+        for household_id, line in zip(person["PH_SEQ"], person["P_SEQ"], strict=True)
+    ]
+    person.to_hdf(path, key="person", mode="w")
+    household.to_hdf(path, key="household", mode="a")
+
+
+def _heads_key_differs(household_id: int, line: int) -> str:
+    key = household_id if line == 1 else household_id + 1_000
+    return f"{key:020d}{line:02d}"
+
+
+def _not_22_digits(household_id: int, line: int) -> str:
+    return f"{household_id}-{line}"
+
+
+@pytest.mark.parametrize(
+    ("peridnum", "match"),
+    [(_heads_key_differs, "H_IDNUM"), (_not_22_digits, "22-digit")],
+)
+def test_a_sample_refuses_persons_without_one_household_key(
+    tmp_path: Path, peridnum, match
+) -> None:
+    """The draw keys a household by the first 20 digits of its persons'
+    PERIDNUM, so they must be exact 22-digit IDs agreeing on those digits."""
+
+    source = _one_year(tmp_path, _year_households(1, 40))
+    _rewrite_peridnum(source.path, peridnum)
+
+    pool_asec_sources([source], anchor_year=2024)  # a full build reads them
+    with pytest.raises(ValueError, match=match):
+        pool_asec_sources(_sampled((source,), 0.25), anchor_year=2024)
+
+
+def test_a_sample_needs_each_persons_peridnum(tmp_path: Path) -> None:
+    source = _one_year(tmp_path, _year_households(1, 40), without=("PERIDNUM",))
+    with pytest.raises(ValueError, match="PERIDNUM"):
+        pool_asec_sources(_sampled((source,), 0.25), anchor_year=2024)
 
 
 def test_a_sampled_person_keeps_its_row_in_the_census_file(two_years) -> None:
