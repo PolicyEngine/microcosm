@@ -415,9 +415,11 @@ def _pair(payload: dict, measure: str) -> dict:
 
 def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> None:
     """The fourteen quantities of microcosm#1243, the three Schedule A items
-    under Table 2.1, rows 1 and 2 of microcosm#1760 (capital gains under
-    Table 1.4, taxable interest under Table 4.3) and the earned income credit
-    under Table 2.5 (fix 3): each names the Historic Table 2 measure of its
+    under Table 2.1, rows 1 and 2 of microcosm#1760 (capital gains and
+    taxable interest under Table 1.4), the earned income credit under Table
+    2.5 (fix 3), and the five Table 1.4 pairs of the re-pin to Chronicle
+    00151520 (ordinary and qualified dividends and the returns with taxable
+    income): each names the Historic Table 2 measure of its
     state rows, the table and the measure of its newer national control, and
     the publisher's concept of its state rows. A pair whose control is of
     another concept or universe declares that bridge, and a pair whose control
@@ -427,14 +429,13 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
     assert nesting.pass_id == declarations.NATIONAL_SOI
     assert nesting.lower_record_set_family == "historic_table_2"
     lowers = [pair.lower_measure for pair in nesting.pairs]
-    assert len(lowers) == len(set(lowers)) == 26
+    assert len(lowers) == len(set(lowers)) == 31
     assert {pair.control_record_set_family for pair in nesting.pairs} == {
         "table_1_1",
         "table_1_2",
         "table_1_4",
         "table_2_1",
         "table_2_5",
-        "table_4_3",
     }
     assert all(pair.source_concept.startswith("irs_soi.") for pair in nesting.pairs)
     # One measure has another id in its control table.
@@ -454,8 +455,7 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
         if pair.retire_also
     } == {"return_count": ("state_2023",)}
     # Capital gains binds Form 1040 line 7 only as shares of the Schedule D
-    # taxable gain, and its rows leave where no control binds; the control of
-    # taxable interest counts the returns excluding dependents.
+    # taxable gain, and its rows leave where no control binds.
     assert {
         pair.lower_measure: (pair.control_concept, pair.without_control)
         for pair in nesting.pairs
@@ -486,14 +486,11 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
             declarations.WITHOUT_CONTROL_KEEP,
         ),
     }
-    assert {
-        pair.lower_measure: pair.control_universe
-        for pair in nesting.pairs
-        if pair.control_universe
-    } == {
-        "taxable_interest_amount": "returns_excluding_dependents",
-        "taxable_interest_returns": "returns_excluding_dependents",
-    }
+    # No pair declares a universe bridge since the re-pin to Chronicle
+    # 00151520: Table 1.4 gives taxable interest over all returns. The tests
+    # of the bridge declare the one of Table 4.3 that it replaced
+    # (test_support's table_4_3_universe_bridge_nesting).
+    assert not [pair.lower_measure for pair in nesting.pairs if pair.control_universe]
     # Each pair gives the evidence of its concept match, or of its bridge.
     typed = {pair.lower_measure: pair for pair in nesting.pairs}
     for pair in _scaled(dict(declarations.load_us_cross_grain_declarations()))["pairs"]:

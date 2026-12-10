@@ -132,26 +132,31 @@ PINNED_REGISTERS = {
 #: of microcosm#1760; 27,348 and 27,478 before): the 7 Table 4.3 rows of the
 #: returns excluding dependents, the US row of the credit for three or more
 #: children and the Table 2.1 itemized total leave, and no value moves.
+#: Measured again for the re-pin to Chronicle 00151520 (microcosm#1760): the
+#: Table 1.4 rows of chronicle#463 control taxable interest (in place of the
+#: two Table 4.3 rows) and five more pairs (in place of five Historic Table 2
+#: US rows). No count moves; the state, band and district rows of the seven
+#: quantities take the level of their Table 1.4 rows.
 PINNED_COMPILES = {
     "unaged": (
         27_339,
-        "faba11bb65f7",
-        "75151240b8f3b052524950176253746419b29f2bba4af9fd4af9128cfbe180aa",
+        "e506d08d8920",
+        "2450f6b921dae798f45da339735c216d5ae3492cba9779680616bd5b4573a8bc",
     ),
     "aged": (
         27_339,
-        "d50a8af9477c",
-        "7739a2d5bc453250c026f6f672a1308652887f617c59fd7d6b9aa26bf59bc0ca",
+        "19d72d790039",
+        "a2e55d73df2e410ecdfe65e4a56581a0f6f64088d56835f883873828e7c7bacf",
     ),
     "unaged_student_loans": (
         27_469,
-        "146ae9b8b1f4",
-        "ae64b072713fd86099ab98d2ae2b227edfc9008128f84578623dfdbd7a77a5b9",
+        "8704655fdfd8",
+        "3c83965df6fd076c3991b786c9dc4b437c9285c45060e7b464260ea4fe4a273f",
     ),
     "aged_student_loans": (
         27_469,
-        "cfd82b5345f3",
-        "4b439cb32c74305648aa910fcc1593fea8bdddf1917c6c10edc2abaf1a6bf7cd",
+        "e706910ae1fc",
+        "8f5f8170aba4ad3d6279883e380f450a79af70cca9561cf9e15db3a271e52110",
     ),
 }
 COMPILE_FLAGS = {
@@ -255,7 +260,7 @@ def test_the_file_declares_exactly_the_registers_the_code_reads() -> None:
 def _pinned_feed() -> str:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned e24e290 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned feed")
     return feed
 
 

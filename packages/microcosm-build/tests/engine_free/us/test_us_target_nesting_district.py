@@ -538,7 +538,8 @@ def test_a_district_row_that_is_not_of_the_district_file_is_refused(tool) -> Non
         )
 
 
-#: The district surface of the pinned feed (Chronicle e24e290e), as the
+#: The district surface of the pinned feed (Chronicle 00151520; the same
+#: counts as on e24e290e), as the
 #: compile's receipt counts it.
 #: Since 7 December 2026 the filer count nests too: its 51 state rows and 427
 #: district rows are in, and its nine at-large rows leave with the others'
@@ -580,7 +581,7 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
 
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned e24e290 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned feed")
     with target_nesting.nesting_record() as receipts:
         registry, _substitutions = tool._compiled_fiscal_registry(feed)
     receipt = target_nesting.last_pass_receipt(receipts, declarations.DISTRICT_SOI)
@@ -614,8 +615,8 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
         for spec in soi
         if spec.metadata["ledger_geography_level"] == "congressional_district"
     )
-    # A state row of the twenty-six quantities of the national-to-state tier
-    # names a parent too: its national control, a country row. A state AGI
+    # A state row of the thirty-one quantities of the national-to-state tier
+    # (twenty-six until the re-pin to Chronicle 00151520) names a parent too: its national control, a country row. A state AGI
     # band names its state's all-returns row, the parent of its partition.
     parents: dict[bool, set[str]] = {True: set(), False: set()}
     for spec in soi:
@@ -628,7 +629,7 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
             )
             parents[band].add(spec.metadata[PARENT_KEY])
     national, band_parents = parents[False], parents[True]
-    assert len(national) == 26
+    assert len(national) == 31
     assert {by_name[name].metadata["ledger_geography_level"] for name in national} == {
         "country"
     }

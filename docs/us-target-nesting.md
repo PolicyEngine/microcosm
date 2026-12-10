@@ -19,8 +19,8 @@ Chronicle 13294b93 (30 Nov 2026) the ruled changes of the targets apply.
   format. Since the feed re-pin, the ruled target changes too: the Historic
   Table 2 state row is the parent of every district row, on `state_cd` and on
   `full`; the operator's own rule divides every control; row 4 is retired.
-  Decision 2 is in the code too: the state rows of twenty SOI quantities
-  take the level of the newer national row (see "National to state" below).
+  Decision 2 is in the code too: the state rows of twenty-five SOI
+  quantities take the level of the newer national row (see "National to state" below).
   Since the follow-up PR to microcosm#1791, the compile reconciles the SOI
   country, state and district rows in one call of the operator, before any
   mode selects its targets, so national `full` binds no district row raw
@@ -105,7 +105,7 @@ county population pass when the run passes county populations too.
 
 | Row of the issue | Declared pass | Function | The control | The rows |
 |---|---|---|---|---|
-| 1, 2 | `newer_national_soi_control_vs_historic_table_2_states` (four of its pairs) | `target_nesting.nest_soi_levels`, in the compile | The Publication 1304 row: Table 1.4 (capital gains), Table 4.3 (taxable interest) | The Historic Table 2 state rows of the quantity, and its US rows other than the total |
+| 1, 2 | `newer_national_soi_control_vs_historic_table_2_states` (four of its pairs) | `target_nesting.nest_soi_levels`, in the compile | The Publication 1304 row: Table 1.4 (capital gains, and taxable interest since the re-pin to Chronicle `00151520`; Table 4.3 before it) | The Historic Table 2 state rows of the quantity, and its US rows other than the total |
 | 3 | `historic_table_2_state_agi_bands` (a partition) | `target_nesting.nest_soi_levels`, in the compile | The state's all-returns row, after it took its national control | The state's Historic Table 2 AGI bands of one vintage. The bands from $100k up bind; the others are in the denominator only |
 | 5 | `historic_table_2_state_vs_district_file` | `target_nesting.nest_soi_levels`, in the compile | The Historic Table 2 state row | District-file rows of the state |
 | 6 | `state_soi_vs_county_file` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the county facts | The broad state SOI row that exists, after it took its national control | County facts of the state. One declared combined cell covers a county with no IRS row |
@@ -362,8 +362,10 @@ levels in one call of the operator (`target_nesting.nest_soi_levels`, which
 selects its targets. The operator runs the tiers top down, so a state row
 takes its national control before it controls its districts.
 
-- **Country to state.** Twenty-four pairs: the twenty of "National to
-  state" below, and rows 1 and 2 (see "Rows 1 to 3 in the one call" below).
+- **Country to state.** Thirty-one pairs: the twenty-five of "National to
+  state" below, rows 1 and 2 (see "Rows 1 to 3 in the one call" below), and
+  the two of the earned income credit (see "The earned income credit under
+  Table 2.5 (fix 3)" below).
 - **State to AGI bands.** The AGI bands of a state divide its all-returns
   row, as the tiers leave it (row 3).
 - **State to district.** Each district row of the district file takes its
@@ -471,7 +473,7 @@ rows, and every other target kept its value
 (`tools/compare_us_target_registries.py`). Like the return counts, this
 count depends on who the model treats as a filer (microcosm#1644).
 
-## National to state: twenty SOI quantities (microcosm#1243)
+## National to state: twenty-five SOI quantities (microcosm#1243)
 
 Decision 2 of the design page, ruled 27 Nov 2026 and built on 1 Dec 2026.
 
@@ -484,7 +486,13 @@ national row. Six more, of three Schedule A items, joined at the re-pin of 7
 December 2026 (see "Three Schedule A items under Table 2.1" below). Since the
 move of the SOI rows to tax year 2023 (8 December 2026), the two national
 rows of a pair are of one tax year. They still differ, by up to 1.9%, so the
-rule below still applies.
+rule below still applies. Five more joined at the re-pin to Chronicle
+`00151520` (10 December 2026): Table 1.4 now gives ordinary and qualified
+dividends, the returns with each, and the returns with taxable income over
+all returns (chronicle#463), so the rule gives their state rows the Table
+1.4 level. Before it, the Historic Table 2 US row held that level. The
+taxable income amount stays under Table 1.2, whose row has the value of the
+Table 1.4 row (fix 4 keeps one target).
 
 **The rule.** The Publication 1304 row is the national control, and it is
 not older than the state rows' own file. Each state row takes one factor, the
@@ -585,6 +593,11 @@ keeps no nesting receipts, so a national build has the metadata only.
 | `unemployment_compensation_returns` | Table 1.4 | 0.9982 | 0.9829 | 1.0018 | 0.9984 |
 | `itemized_deductions_amount` | Table 1.2 | 1.0189 | 0.9738 | 0.9815 | 0.9972 |
 | `taxable_income_amount` | Table 1.2 | 1.0033 | 0.9970 | 0.9967 | 0.9931 |
+| `taxable_income_returns` | Table 1.4 | 1.0045 | 0.9943 | 0.9955 | 0.9957 |
+| `ordinary_dividends_amount` | Table 1.4 | 1.0129 | 0.9902 | 0.9873 | 0.9854 |
+| `ordinary_dividends_returns` | Table 1.4 | 1.0069 | 0.9951 | 0.9932 | 0.9914 |
+| `qualified_dividends_amount` | Table 1.4 | 1.0168 | 0.9876 | 0.9835 | 0.9860 |
+| `qualified_dividends_returns` | Table 1.4 | 1.0089 | 0.9959 | 0.9912 | 0.9923 |
 | `charitable_amount` | Table 2.1 | 1.0050 | 0.9937 | 0.9950 | 0.9966 |
 | `charitable_returns` | Table 2.1 | 1.0161 | 0.9931 | 0.9842 | 0.9988 |
 | `limited_state_local_taxes_amount` | Table 2.1 | 1.0035 | 1.0079 | 0.9966 | 0.9990 |
@@ -622,14 +635,28 @@ estate taxes claims) to 1.092 (Tennessee's).
   This is the range that microcosm#1243 gives (0.974 to 1.009). The six
   Table 2.1 pairs come from the IRS file `22in21id.xls` as Chronicle pins it
   at `e24e290e` (sha256 `0ebe5254…`): they agree within 0.8%, and within
-  1.6% in tax year 2023.
+  1.6% in tax year 2023. The five Table 1.4 pairs of the re-pin to
+  Chronicle `00151520` (the last five rows of the table) agree within 1.3%
+  in tax year 2022 and within 1.7% in tax year 2023. Their Table 1.4 rows
+  of both years are in the pinned feed (the IRS files `22in14ar.xls` and
+  `23in14ar.xls`); the Historic Table 2 US rows of tax year 2022 come from
+  the feed of the re-pin to `e24e290e`.
 
-**On the pinned feed** (Chronicle `e24e290e`, tax year 2023): 1,020 state
-rows take a factor (20 quantities, 51 states); the 20 Historic Table 2 US
+**On the pinned feed** (Chronicle `00151520`, tax year 2023): 1,275 state
+rows take a factor (25 quantities, 51 states); the 25 Historic Table 2 US
 rows of the pairs and the second copy of the US return count stop binding;
-408 state AGI band rows follow; and 5,577 district-file rows of 13 measures
+408 state AGI band rows follow; and 7,293 district-file rows of 17 measures
 nest in the state rows after them (429 of each measure). The compile holds
-27,340 targets and `national_state` 6,353 (27,436 and 6,449 before the merge
+27,340 targets and `national_state` 6,353, as on `e24e290e`: the 7 Table
+1.4 rows of the re-pin bind in place of 5 Historic Table 2 US rows and the
+2 Table 4.3 rows of taxable interest.
+
+**On the feed of the re-pin to `e24e290e`** (tax year 2023): 1,020 state
+rows took a factor (20 quantities, 51 states); the 20 Historic Table 2 US
+rows of the pairs and the second copy of the US return count stopped
+binding; 408 state AGI band rows followed; and 5,577 district-file rows of
+13 measures nested in the state rows after them (429 of each measure). The
+compile held 27,340 targets and `national_state` 6,353 (27,436 and 6,449 before the merge
 of microcosm#1905, 27,385 and 6,398 before fix 3, and 27,349 and 6,362
 before one national row held each column). On the feed of tax year 2022,
 5,541 district-file rows nested (427 of each measure, and 417 of the
@@ -712,13 +739,20 @@ the facts.
   of the state rows' tax year or later binds, every row of the line-7
   concept leaves, at every level. The rows leave by their publisher concept
   (`ledger_source_concept`).
-- **Row 2, taxable interest, is a pair with a universe bridge.** Table 4.3
-  counts the returns excluding dependents, a universe that the slice cannot
-  mask, so it is the control only through the declaration
-  (`control_universe: returns_excluding_dependents`). Table 1.4 gives
-  taxable interest over all returns from Chronicle `f8c125dd`
-  (chronicle#463); a re-pin to it moves the pair to Table 1.4 after its
-  concept check.
+- **Row 2, taxable interest, was a pair with a universe bridge** until the
+  re-pin to Chronicle `00151520`. Table 4.3 counts the returns excluding
+  dependents, a universe that the slice cannot mask, so it was the control
+  only through the declaration (`control_universe:
+  returns_excluding_dependents`). Table 1.4 gives taxable interest over all
+  returns from Chronicle `f8c125dd` (chronicle#463). At the re-pin to
+  `00151520` the pair moved to the Table 1.4 row after its concept check:
+  both rows carry `irs_soi.taxable_interest` (and
+  `irs_soi.returns_with_taxable_interest`) over all individual income tax
+  returns, and in one tax year the two tables agree within 0.8% (0.9964 and
+  0.9945 in tax year 2022, 0.9925 and 0.9956 in tax year 2023). The pair
+  declares no universe bridge now; the compile still reads one, and
+  `test_us_national_soi_nesting.py` declares the Table 4.3 bridge to hold
+  its rule (`_universe_bridge_nesting`).
 - **Every row of the own file takes the pair's factor.** A state slice of
   the own file (an AGI band or a filing status) takes the factor of its
   leg, with one leg for each concept identity. A US row of the own file
@@ -739,20 +773,24 @@ the facts.
   record id. A state with no bound parent, or whose bands do not tile the
   AGI line, has no binding band.
 
-**On the pinned feed** (Chronicle `e24e290e`, tax year 2023) the same
+**On the feed of the re-pin to `e24e290e`** (tax year 2023) the same
 27,436 targets bound, and `national_state` held the same 6,449 (27,385 and
 6,398 since the merge of microcosm#1905, 27,349 and 6,362 since fix 3, and
-27,340 and 6,353 since one national row holds each column).
+27,340 and 6,353 since one national row holds each column). On the pinned
+feed (Chronicle `00151520`) taxable interest is under its Table 1.4 row:
 
 | Pair | Control | Factor | States over the control, after |
 |---|---|---:|---:|
 | `net_capital_gains_amount` | Table 1.4 | 1.0240 | 0.9866 |
 | `net_capital_gains_returns` | Table 1.4 | 0.4203 | 0.9919 |
-| `taxable_interest_amount` | Table 4.3 | 1.0053 | 0.9884 |
-| `taxable_interest_returns` | Table 4.3 | 0.9846 | 0.9927 |
+| `taxable_interest_amount` | Table 1.4 | 1.0075 | 0.9884 |
+| `taxable_interest_returns` | Table 1.4 | 1.0044 | 0.9927 |
 
 A line-7 count also counts the returns with a loss or with capital gain
-distributions only, so the factor of the returns is far from one.
+distributions only, so the factor of the returns is far from one. On
+`e24e290e` the control of taxable interest was the Table 4.3 row, with the
+factors 1.0053 (amount) and 0.9846 (returns). The share of each state row
+did not change at the re-pin, so the last column did not either.
 
 - **Values.** 476 values move, by 5.6e-16 relative at most: the
   taxable-interest slices of the state rows (467) and of the US row (9), 356
@@ -787,13 +825,14 @@ distributions only, so the factor of the returns is far from one.
 - a row of the line-7 concept that took no factor in the call;
 - a newer Table 1.4 row beside line-7 rows, with no US total of their own
   file and tax year. The function dropped those rows;
-- a national total of taxable interest over the state rows' own universe,
-  outside their own file, beside the Table 4.3 control: a district-file US
-  row, or a Table 1.4 row over all returns. The function kept the
-  district-file row bound, and it took the Table 1.4 row as the control in
-  place of Table 4.3. Now each pair has one control, by declaration: the
-  re-pin to chronicle#463 must declare the Table 1.4 row as the control of
-  the pair, or the compile refuses;
+- a national total of a quantity over the state rows' own universe,
+  outside their own file, beside a control that a universe bridge declares
+  (the Table 4.3 control of taxable interest until the re-pin to
+  `00151520`): a district-file US row, or a Table 1.4 row over all returns.
+  The function kept the district-file row bound, and it took the Table 1.4
+  row as the control in place of Table 4.3. Now each pair has one control,
+  by declaration. The re-pin to Chronicle `00151520` met this refusal, and
+  the pair now declares the Table 1.4 row as its control;
 - a factor that is zero or negative, a row that another rule rebased, and
   rows that bind another quantity or carry another concept than the
   declared one, as for every pair.
@@ -837,7 +876,8 @@ count of returns with it: the filing-season count of tax year 2024 (week
   no pair takes them. Their US totals wait for a ruling (see "Not done
   yet").
 
-**On the pinned feed** (Chronicle `e24e290e`, tax year 2023):
+**On the pinned feed** (Chronicle `e24e290e`, tax year 2023; the rows are
+the same on `00151520`):
 
 | Pair | Control | Factor | States over the control, after |
 |---|---|---:|---:|
@@ -900,12 +940,15 @@ holds its level (`_one_national_soi_row_per_quantity`, after the one call):
   beside a row over one that it applies. The 7 Table 4.3 rows of adjusted
   gross income, the return count, taxable income and the returns with it,
   itemized deductions, and ordinary dividends and the returns with them
-  leave.
+  leave. Since the re-pin to Chronicle `00151520` the 2 Table 4.3 rows of
+  taxable interest leave too, beside their Table 1.4 rows.
 - **Fix 3.** A row of the earned income credit leaves beside the Table 2.5
   row: the Historic Table 2 US count of returns with the credit and three or
   more qualifying children leaves.
 - **A control stays.** A row that a declared pair names as its control
-  never leaves: the 2 Table 4.3 rows of taxable interest.
+  never leaves. Until the re-pin to Chronicle `00151520` these were the 2
+  Table 4.3 rows of taxable interest; now no declared control is a Table 4.3
+  row.
 - **A record.** Each row that stays names the rows that left, with the fix
   (`superseded_national_soi_rows`).
 
@@ -916,13 +959,15 @@ of Table 2.1 fold into the Table 1.2 row (`ledger_cell_also_given_by`).
 Rows of one column with two values refuse the compile. Of rows with one
 value, a row that another row names as its parent is the one that stays.
 
-**Fix 2 needs no rule of its own now.** The ordinary dividends and the
-returns with them, and the returns with taxable income, were bound by Table
-4.3 and by the Historic Table 2 US row of an older tax year (fix 2, which
-María deferred). Since the re-pin to Chronicle `e24e290e` both are of tax
-year 2023, so fix 1 decides them: the Historic Table 2 US rows bind. A
-re-pin to chronicle#463 (Table 1.4 over all returns) would give these
-quantities a newer control, by a declaration of each pair.
+**Fix 2 needs no rule of its own.** The ordinary dividends and the returns
+with them, and the returns with taxable income, were bound by Table 4.3 and
+by the Historic Table 2 US row of an older tax year (fix 2, which María
+deferred). Since the re-pin to Chronicle `e24e290e` both were of tax year
+2023, so fix 1 decided them: the Historic Table 2 US rows bound. The re-pin
+to Chronicle `00151520` (chronicle#463: Table 1.4 over all returns) gives
+these quantities a newer control, by a declaration of each pair (see
+"National to state" above): the Table 1.4 rows bind, and the Historic Table
+2 US rows stop binding.
 
 **Targets.** National `full` goes from 27,349 to 27,340 and
 `national_state` from 6,362 to 6,353: the 9 US rows leave both. No value
@@ -939,7 +984,12 @@ exclusions (`superseded`), each with its fence:
 the return count retires beside its Table 1.1 control, the count of
 returns with three or more children leaves beside its Table 2.5 cell, and
 the two rows of the generic measure id `amount` route to no variable). The
-manifest has 30 compiled families and 66 reviewed exclusions.
+manifest has 30 compiled families and 66 reviewed exclusions. Since the
+re-pin to Chronicle `00151520`, `irs_soi.table_4_3` compiles no target
+either and is a `superseded` exclusion, and the four families of
+chronicle#472 and chronicle#473 are fenced exclusions (see [US Chronicle
+feed re-pin](us-chronicle-feed-repin.md)): 29 compiled families and 70
+reviewed exclusions.
 
 ## The invariant check at the end of the compile
 
@@ -1356,7 +1406,7 @@ name the pinned files, and they skip in CI:
   (`test_us_target_nesting_county.py`);
 - the coverage of the pinned feed's compiled registry
   (`test_us_cross_grain_coverage.py`);
-- the twenty-six pairs of the national-to-state pass on the pinned feed, with
+- the thirty-one pairs of the national-to-state pass on the pinned feed, with
   their factors (`test_us_national_soi_nesting.py`);
 - the counts and the versions of the compiled registry and of each target set
   (`test_us_fiscal_targets.py`, `test_us_fiscal_target_registers.py`,

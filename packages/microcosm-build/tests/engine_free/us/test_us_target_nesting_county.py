@@ -1048,7 +1048,7 @@ def pinned_county(local_tool):
 
     paths = {}
     for name, what in (
-        ("MICROCOSM_US_CHRONICLE_FACTS", "the pinned e24e290 feed"),
+        ("MICROCOSM_US_CHRONICLE_FACTS", "the pinned feed"),
         ("MICROCOSM_US_PUMA_LADDER_ARTIFACT", "the pinned PUMA ladder"),
         (_COUNTY_FACTS_ENV, "the pinned county facts file"),
     ):

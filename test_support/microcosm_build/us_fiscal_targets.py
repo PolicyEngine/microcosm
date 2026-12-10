@@ -628,6 +628,47 @@ def _with_feed_universe(fact: dict[str, object]) -> dict[str, object]:
     return fact
 
 
+def table_4_3_universe_bridge_nesting():
+    """The declared national SOI pass, with row 2 of microcosm#1760 as it was
+    declared until the re-pin to Chronicle 00151520: the Table 4.3 rows over
+    the returns excluding dependents controlled the taxable interest rows,
+    through a universe bridge. Since Table 1.4 gives taxable interest over
+    all returns (chronicle#463), no declared pair has a universe bridge, so
+    the tests of the bridge declare it here."""
+
+    from dataclasses import replace
+
+    from microcosm.build.us_runtime.cross_grain_declarations import (
+        us_national_soi_nesting,
+    )
+
+    declared = us_national_soi_nesting()
+    return replace(
+        declared,
+        pairs=tuple(
+            replace(
+                pair,
+                control_record_set_family="table_4_3",
+                control_universe="returns_excluding_dependents",
+            )
+            if pair.lower_measure
+            in ("taxable_interest_amount", "taxable_interest_returns")
+            else pair
+            for pair in declared.pairs
+        ),
+    )
+
+
+@pytest.fixture
+def table_4_3_universe_bridge(monkeypatch):
+    """The compile's national SOI pass reads
+    :func:`table_4_3_universe_bridge_nesting`."""
+
+    monkeypatch.setattr(
+        fiscal_targets, "us_national_soi_nesting", table_4_3_universe_bridge_nesting
+    )
+
+
 def _soi_eitc_total_fact(
     source_period: int,
     *,

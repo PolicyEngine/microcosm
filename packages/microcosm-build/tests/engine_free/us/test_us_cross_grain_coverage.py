@@ -355,7 +355,7 @@ _SUPERSEDED_ON_THE_PINNED_FEED = (
 def test_the_pinned_feeds_compiled_registry_is_covered() -> None:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned e24e290 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned feed")
     path = _TEST_PATHS.repository / "tools" / "build_us_acs_local_release.py"
     spec = importlib.util.spec_from_file_location(
         "build_us_acs_local_release_nesting_coverage", path

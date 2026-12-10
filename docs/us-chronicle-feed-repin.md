@@ -139,6 +139,102 @@ ids (the 118th-Congress district, or the state row's value), not the derived
 row's. No code reads the field, so no label, value or refusal changes; v4's
 `geography.publisher_name` is copied the same way.
 
+## The 2026-12-10 re-pin: Chronicle 00151520 (microcosm#1760)
+
+Max asked on microcosm#1760 for a re-pin that brings the packages of
+PolicyEngine/chronicle#472 and #473 as fenced exclusions: the feed carries
+their rows, and no target is built from them. Chronicle main was at
+`00151520` (26 commits after `e24e290e`, with no change of `pyproject.toml`
+or `uv.lock`). The US feed and the county facts moved there together.
+
+- **What Chronicle changed.**
+  - chronicle#463 (`f8c125dd`): Table 1.4 reads the all-returns lines of
+    taxable interest, ordinary and qualified dividends and taxable income
+    (amount and returns), for tax years 2020 to 2023, with the ids, concepts
+    and labels of Historic Table 2.
+  - chronicle#472 and chronicle#473: five US packages. They are USDA FNS WIC
+    participation and costs and school food program costs (fiscal year
+    2024), SSA OASDI Table 5.J1 (2024), and the HUD Picture of Subsidized
+    Households, US and state (December 2024).
+  - chronicle#468 and chronicle#469 are for New Zealand only. chronicle#471
+    adds two raw source files with their pins, and no package.
+- **Scope.** 759 pairs (705 and 54) and 77 package runs (72 and 5). The 54
+  pairs are the record sets of the 2024 period of the five packages: 50 HUD
+  record sets (24 US and 26 state, December 2024), the WIC costs and
+  participation and the school food costs (fiscal year 2024; the two FNS
+  packages run at build year 2025), and the SSA benefits by area (calendar
+  year 2024). The scope keeps only their 2024 period. The Table 1.4 record
+  sets were already in the scope.
+- **Build.** `tools/build_us_chronicle_feed.py --skip-artifact` from a clean
+  checkout at `00151520`, with no network: 64,347 rows, 276,426,680 bytes,
+  all on `chronicle.consumer_fact.v5`, `facts_sha256` `6742db93…`. Home:
+  `~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_0015152.jsonl`.
+  The county facts built at `00151520` are byte for byte the earlier builds
+  (`d5c7b63e…`, 180,326 rows): only the commit of their pin and the digest
+  of their scope move.
+- **The rows.** No row leaves. 3,513 rows join: 2,652 HUD, 640 Table 1.4
+  (160 for each tax year from 2020 to 2023), 208 SSA, 8 school food and 5
+  WIC. The other 2,800 rows of the four Table 1.4 record sets differ only
+  in `layout.record_set_spec_hash`, which no key reads.
+- **The pairs.** The compile refused the new feed at once: the Table 1.4
+  row of taxable interest is a national total over the state rows' own
+  universe, beside the Table 4.3 control of the declared universe bridge
+  ("declare it as the control of the pair"). The declaration now names the
+  Table 1.4 row as the control of taxable interest (amount and returns),
+  and five more pairs join under Table 1.4: ordinary and qualified dividends
+  (amount and returns) and the returns with taxable income. Each pair passed
+  its concept check: one Chronicle concept over all returns, and in one tax
+  year the two tables agree within 1.7% (see [US target
+  nesting](us-target-nesting.md)). The taxable income amount stays under
+  Table 1.2: in tax year 2023 Tables 1.2 and 1.4 give one value
+  (11,944,446,990,000 dollars), so the rule of one target for each cell keeps
+  the Table 1.2 row and records the Table 1.4 row on it
+  (`ledger_cell_also_given_by`).
+- **Parity resources.** Regenerated on the new feed. The four new families
+  are fenced reviewed exclusions, and no target is built from them:
+  - `usda_fns.wic`: `input_side`. WIC receipt is a model input
+    (`takes_up_wic_if_eligible`);
+  - `usda_fns.school_food`: `deferred`;
+  - `ssa_supplement.oasdi_estimated_benefits_paid`: `deferred`
+    (microcosm#2003);
+  - `hud.psh2024`: `deferred` (the us-data loader
+    `db/etl_housing_assistance.py`).
+
+  The us-data families `wic.national_summary` and `hud.housing_assistance`
+  leave the list of families whose source the feed does not carry
+  (`_SOURCE_ABSENT_US_DATA_FAMILIES`): the feed carries it now, fenced.
+  `irs_soi.table_4_3` compiles no target now, so it is a `superseded`
+  exclusion. The manifest has 29 compiled families and 70 reviewed
+  exclusions (30 and 67 before), over 98 feed families.
+- **ESI anchor.** The three BEA B4923C rows are the same in both feeds.
+  `test_us_esi_premiums.py` follows
+  `experiments/us-feed-00151520/anchor_rows.json` as its fifth row-changing
+  report.
+- **The compile change**, from `tools/compare_us_target_registries.py`: the
+  code before this change on the `e24e290e` feed (`db8c24db…`) against the
+  code after it on this feed, at the build year 2024
+  (`experiments/us-feed-00151520/registry_comparison.json`):
+
+  | Source | Level | Before | After | Changed (ratio) | New | Gone |
+  |---|---|---:|---:|---|---:|---:|
+  | District file | district | 20,987 | 20,987 | 2,574 (1.002 to 1.02) | 0 | 0 |
+  | Historic Table 2, state AGI rows | state | 1,422 | 1,422 | 1,014 (1.002 to 1.02) | 0 | 0 |
+  | Historic Table 2, state broad totals | state | 2,550 | 2,550 | 357 (1.002 to 1.02) | 0 | 0 |
+  | Historic Table 2, US rows | country | 46 | 41 | 20 (1.002 to 1.02) | 0 | 5 |
+  | Table 1.4 | country | 26 | 33 | 0 | 7 | 0 |
+  | Table 4.3 | country | 2 | 0 | 0 | 0 | 2 |
+  | 39 other groups | | 2,307 | 2,307 | 0 | 0 | 0 |
+  | **Total** | | **27,340** | **27,340** | **3,965** | **7** | **7** |
+
+  The 7 Table 1.4 rows bind in place of the 5 Historic Table 2 US rows of the
+  new pairs and the 2 Table 4.3 rows. The 51 state rows of each new pair
+  take its factor (1.0045 to 1.0168), and the district rows of the four
+  dividend measures follow their state rows (429 each). Taxable interest
+  keeps its rows: its 51 state rows, 507 state slices and 10 US AGI bands of
+  each measure, and its 429 district rows, move by the ratio of the new
+  factor to the old, 1.0022 (amount) and 1.0202 (returns). `full` keeps
+  27,340 targets and `national_state` 6,353.
+
 ## The 2026-12-10 merge: the Census Vintage 2025 state age groups at `e24e290e` (microcosm#1528)
 
 Main pinned the Census Vintage 2025 state age groups of microcosm#1528 at

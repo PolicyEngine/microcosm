@@ -1158,6 +1158,11 @@ _LATER_REPIN_REPORTS: tuple[tuple[str, str, tuple[str, str, str] | None], ...] =
             "census_pep.v2025.cy2024.state_resident_population_age_bands.",
         ),
     ),
+    # microcosm#1760: the re-pin to Chronicle 00151520 (chronicle#463, #472,
+    # #473) adds the Table 1.4 all-returns lines of tax years 2020 to 2023 and
+    # 54 fenced record sets of four other sources, and moves the record-set
+    # hash of the Table 1.4 rows.
+    (_CHANGES_ROWS, "experiments/us-feed-00151520/anchor_rows.json", None),
 )
 #: The row fields a re-pin that keeps rows may change: labels, and the
 #: record-set hash that covers the labels.

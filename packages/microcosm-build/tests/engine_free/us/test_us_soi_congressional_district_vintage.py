@@ -66,6 +66,7 @@ from test_support.microcosm_build.us_fiscal_targets import (
     _with_feed_universe,
     compile_us_fiscal_target_registry,
     packaged_reference_facts,
+    table_4_3_universe_bridge,  # noqa: F401 - the fixture of the bridge test
 )
 from test_support.paths import paths_for
 
@@ -377,13 +378,15 @@ def test_district_guards_hold_at_every_vintage() -> None:
 
 
 @CD_RECORD_SETS
+@pytest.mark.usefixtures("table_4_3_universe_bridge")
 def test_district_taxable_interest_never_controls_the_rebase(
     cd_record_set: str,
 ) -> None:
     """A district US aggregate never rebases the Historic Table 2 interest
     family (microcosm#489), whatever its vintage: the control of the pair is
     read from Table 4.3 only, by its declared universe bridge (row 2 of
-    microcosm#1760). A ty2024-stamped district file out-dates the ty2023
+    microcosm#1760, as declared until the re-pin to Chronicle 00151520; the
+    fixture declares it). A ty2024-stamped district file out-dates the ty2023
     Table 4.3 control, so on the pinned literal it would have won the rebase
     outright. Beside the bridged control it would be a second national level
     of the quantity, so the compile refuses."""

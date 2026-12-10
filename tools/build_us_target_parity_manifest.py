@@ -70,7 +70,7 @@ US_PACKAGE_DIR = (
 MANIFEST_PATH = US_PACKAGE_DIR / "target_parity_manifest.json"
 FEED_FAMILIES_PATH = US_PACKAGE_DIR / "target_parity_feed_families.json"
 
-DEFAULT_FEED_NAME = "consumer_facts_us_e24e290_ty2023_age.jsonl"
+DEFAULT_FEED_NAME = "consumer_facts_us_0015152.jsonl"
 DEFAULT_FEED_PATH = (
     Path.home() / "PolicyEngine" / "_buildh-runtime" / "inputs" / DEFAULT_FEED_NAME
 )
@@ -405,6 +405,88 @@ _ESI_PRIVATE_EMPLOYER_EXCLUSION = (
 )
 
 _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
+    # The packages of chronicle#472 and chronicle#473, carried fenced at the
+    # re-pin to Chronicle 00151520 (microcosm#1760): their 2024 record sets
+    # are in the feed, and no target is built from them.
+    "usda_fns.wic": (
+        "input_side",
+        "USDA FNS WIC Program Participation and Costs, the national annual "
+        "summary that the retired pipeline calibrated "
+        "(WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE): average monthly participation "
+        "and food, NSA and total costs, fiscal year 2024 in the feed. WIC "
+        "receipt is set on the input side by the takes_up_wic_if_eligible "
+        "take-up input, so no target is built from it.",
+        "Chronicle package usda-fns-wic-program-participation-costs "
+        "(chronicle#472; record sets usda_fns.wic.fy2024.participation and "
+        "usda_fns.wic.fy2024.costs); retired us-data pipeline (archived) "
+        "db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE",
+        _fence(
+            origin=(
+                "us-data db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE"
+            ),
+            purpose="anchor WIC participation to the USDA national summary.",
+            verdict_basis=(
+                "input-side: WIC receipt is modeled by the takes_up_wic_if_eligible "
+                "take-up input, not a target here. The feed carries the summary, "
+                "fenced, so a later check of that input can read it."
+            ),
+        ),
+    ),
+    "usda_fns.school_food": (
+        "deferred",
+        "USDA FNS school food program costs (the national child nutrition "
+        "programs' federal costs), fiscal year 2024 in the feed. No target is "
+        "built from it until a ruling says which modeled school meal benefit "
+        "it would bind.",
+        "Chronicle package usda-fns-school-food-program-costs (chronicle#472; "
+        "record set usda_fns.school_food.fy2024.costs)",
+        _fence(
+            origin="Chronicle usda-fns-school-food-program-costs (chronicle#472)",
+            purpose="a national cost total for the modeled school meal benefits.",
+            verdict_basis=(
+                "deferred, not dropped: carried fenced; a target needs a ruling on "
+                "the modeled benefit and the cost lines it matches."
+            ),
+        ),
+    ),
+    "ssa_supplement.oasdi_estimated_benefits_paid": (
+        "deferred",
+        "SSA OASDI Table 5.J1, estimated benefits paid by state, calendar year "
+        "2024. Before any state row binds, microcosm#2003 must be answered: the "
+        "national Social Security target includes benefits that SSA paid "
+        "outside the 50 states and DC.",
+        "Chronicle package ssa-oasdi-table-5j1-2024 (chronicle#472; record set "
+        "ssa_supplement.cy2024.oasdi_estimated_benefits_paid.by_area)",
+        _fence(
+            origin="Chronicle ssa-oasdi-table-5j1-2024 (chronicle#472)",
+            purpose="state shares of the national Social Security benefits.",
+            verdict_basis=(
+                "deferred, not dropped: no state row binds until microcosm#2003 "
+                "rules on the benefits paid outside the 50 states and DC."
+            ),
+        ),
+    ),
+    "hud.psh2024": (
+        "deferred",
+        "HUD Picture of Subsidized Households 2024 (December 2024, 2020 Census "
+        "geographies): units, households and people by HUD program, for the "
+        "US and each state. The retired pipeline calibrated HUD "
+        "housing-assistance aggregates (db/etl_housing_assistance.py). No "
+        "target is built from it yet.",
+        "Chronicle packages hud-picture-subsidized-households-2024-us "
+        "(chronicle#472) and hud-picture-subsidized-households-2024-state "
+        "(chronicle#473); record sets hud.psh2024.us.* and hud.psh2024.state.*; "
+        "retired us-data pipeline (archived) db/etl_housing_assistance.py",
+        _fence(
+            origin="us-data db/etl_housing_assistance.py",
+            purpose="anchor modeled housing assistance to HUD admin totals.",
+            verdict_basis=(
+                "deferred, not dropped: Chronicle now holds HUD's data and the "
+                "feed carries it, fenced. A target needs a ruling on which HUD "
+                "count the modeled housing assistance matches."
+            ),
+        ),
+    ),
     "bea_nipa.private_group_health_insurance": _ESI_BEA_ANCHOR_EXCLUSION,
     "cms_nhe.esi_employer_contribution_premiums": _ESI_NHE_EXCLUSION,
     "cms_nhe.esi_private_employer_contribution_premiums": (
@@ -672,6 +754,35 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
     # Fix 3 of microcosm#1760: the packaged register partial_year_record_sets
     # (us/fiscal_target_registers.json) names the filing-season record sets,
     # so their facts compile to no target at any level.
+    # Table 4.3 binds nothing since the re-pin to Chronicle 00151520
+    # (microcosm#1760): Table 1.4 gives taxable interest over all returns.
+    "irs_soi.table_4_3": (
+        "superseded",
+        "IRS SOI Table 4.3: returns excluding dependents, a universe that the "
+        "slice cannot mask. Fix 1 of microcosm#1760 retires each of its rows "
+        "beside a national row over all returns. Its taxable interest rows were "
+        "the control of the state rows through a universe bridge (microcosm#489) "
+        "until Table 1.4 gave taxable interest over all returns (chronicle#463), "
+        "so since the re-pin to Chronicle 00151520 none of its rows binds.",
+        "compiled sibling irs_soi.table_1_4 (taxable interest, ordinary "
+        "dividends and taxable-income returns over all returns, tax year 2023); "
+        "sample fact irs_soi.ty2023.table_4_3.all_returns_excluding_dependents."
+        "all.taxable_interest_amount",
+        _fence(
+            origin=(
+                "microcosm#1760, fix 1 of the quantities bound twice (ruled 4 "
+                "December 2026), and row 2 (the taxable interest control)."
+            ),
+            purpose=(
+                "n/a: the national totals of the returns excluding dependents, "
+                "which the model's returns do not separate."
+            ),
+            verdict_basis=(
+                "superseded by compiled irs_soi.table_1_4, the decision-2 control "
+                "of the state rows of each of these measures over all returns."
+            ),
+        ),
+    ),
     "irs_soi.filing_season_week47": (
         "superseded",
         "IRS SOI filing-season statistics through week 47: running counts of "
@@ -830,37 +941,6 @@ _SOURCE_ABSENT_US_DATA_FAMILIES: dict[str, tuple[str, str, dict[str, str]]] = {
                 "source-absent: the pinned feed carries no BLS CE ledger fact, so "
                 "there is nothing to compile; deferred pending a Ledger BLS CE "
                 "ingest."
-            ),
-        ),
-    ),
-    "wic.national_summary": (
-        "USDA WIC national annual summary the retired pipeline calibrated "
-        "(WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE). The pinned feed carries no WIC "
-        "fact; WIC receipt is modeled via the takes_up_wic_if_eligible input.",
-        "retired us-data pipeline (archived) db/etl_national_targets.py "
-        "WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE; feed carries no 'wic' source",
-        _fence(
-            origin=(
-                "us-data db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE"
-            ),
-            purpose="anchor WIC participation to the USDA national summary.",
-            verdict_basis=(
-                "source-absent: no WIC ledger fact in the feed. WIC receipt is "
-                "modeled via the takes_up_wic_if_eligible take-up input, not a target here."
-            ),
-        ),
-    ),
-    "hud.housing_assistance": (
-        "HUD housing-assistance aggregates the retired pipeline calibrated "
-        "(db/etl_housing_assistance.py). The pinned feed carries no HUD fact.",
-        "retired us-data pipeline (archived) db/etl_housing_assistance.py; feed "
-        "carries no 'hud' source",
-        _fence(
-            origin="us-data db/etl_housing_assistance.py",
-            purpose="anchor modeled housing assistance to HUD admin totals.",
-            verdict_basis=(
-                "source-absent: no HUD ledger fact in the feed; deferred pending a "
-                "Ledger HUD ingest."
             ),
         ),
     ),

@@ -1,15 +1,15 @@
 {
  "schema_version": 1,
  "reference": {
-  "feed": "consumer_facts_us_e24e290_ty2023_age.jsonl",
-  "feed_sha256": "db8c24db6121415a945363fb2c0f755d450f5ad14978b50283fd4e5d12636c86",
+  "feed": "consumer_facts_us_0015152.jsonl",
+  "feed_sha256": "6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5",
   "target_period": "2024",
   "registry_compile": "compile_us_fiscal_target_registry(age_targets=True, canonical CD vintage crosswalk) + apply_us_medicaid_enrollment_substitutions; one national + state + congressional-district surface for every artifact (microcosm#449)",
   "us_data_source": "retired us-data pipeline (archived): utils/loss.py (eCPS loss matrix), db/etl_national_targets.py, db/etl_*.py, utils/national_target_parity.py",
   "family_granularity": "namespace.concept of the ledger source_record_id (us_target_family_id)",
   "governing_rule": "us-data-targeted => compiled unless source-absent; every reviewed exclusion carries a Chesterton's-fence {origin, purpose, verdict_basis}",
-  "compiled_families": "30",
-  "reviewed_exclusions": "67"
+  "compiled_families": "29",
+  "reviewed_exclusions": "70"
  },
  "families": {
   "bea_nipa.business_current_transfer_receipts": {
@@ -653,15 +653,15 @@
   "hhs_acf_tanf.cash_assistance": {
    "status": "compiled"
   },
-  "hud.housing_assistance": {
+  "hud.psh2024": {
    "status": "reviewed_exclusion",
-   "classification": "source_absent",
-   "reason": "HUD housing-assistance aggregates the retired pipeline calibrated (db/etl_housing_assistance.py). The pinned feed carries no HUD fact.",
-   "evidence": "retired us-data pipeline (archived) db/etl_housing_assistance.py; feed carries no 'hud' source",
+   "classification": "deferred",
+   "reason": "HUD Picture of Subsidized Households 2024 (December 2024, 2020 Census geographies): units, households and people by HUD program, for the US and each state. The retired pipeline calibrated HUD housing-assistance aggregates (db/etl_housing_assistance.py). No target is built from it yet.",
+   "evidence": "Chronicle packages hud-picture-subsidized-households-2024-us (chronicle#472) and hud-picture-subsidized-households-2024-state (chronicle#473); record sets hud.psh2024.us.* and hud.psh2024.state.*; retired us-data pipeline (archived) db/etl_housing_assistance.py",
    "fence": {
     "origin": "us-data db/etl_housing_assistance.py",
     "purpose": "anchor modeled housing assistance to HUD admin totals.",
-    "verdict_basis": "source-absent: no HUD ledger fact in the feed; deferred pending a Ledger HUD ingest."
+    "verdict_basis": "deferred, not dropped: Chronicle now holds HUD's data and the feed carries it, fenced. A target needs a ruling on which HUD count the modeled housing assistance matches."
    }
   },
   "irs_soi.congressional_district_2023": {
@@ -745,7 +745,15 @@
    "status": "compiled"
   },
   "irs_soi.table_4_3": {
-   "status": "compiled"
+   "status": "reviewed_exclusion",
+   "classification": "superseded",
+   "reason": "IRS SOI Table 4.3: returns excluding dependents, a universe that the slice cannot mask. Fix 1 of microcosm#1760 retires each of its rows beside a national row over all returns. Its taxable interest rows were the control of the state rows through a universe bridge (microcosm#489) until Table 1.4 gave taxable interest over all returns (chronicle#463), so since the re-pin to Chronicle 00151520 none of its rows binds.",
+   "evidence": "compiled sibling irs_soi.table_1_4 (taxable interest, ordinary dividends and taxable-income returns over all returns, tax year 2023); sample fact irs_soi.ty2023.table_4_3.all_returns_excluding_dependents.all.taxable_interest_amount",
+   "fence": {
+    "origin": "microcosm#1760, fix 1 of the quantities bound twice (ruled 4 December 2026), and row 2 (the taxable interest control).",
+    "purpose": "n/a: the national totals of the returns excluding dependents, which the model's returns do not separate.",
+    "verdict_basis": "superseded by compiled irs_soi.table_1_4, the decision-2 control of the state rows of each of these measures over all returns."
+   }
   },
   "irs_soi.traditional_ira_contributions": {
    "status": "reviewed_exclusion",
@@ -786,6 +794,17 @@
   "ssa_ssi_monthly.ssi_federal_payment_recipients": {
    "status": "compiled"
   },
+  "ssa_supplement.oasdi_estimated_benefits_paid": {
+   "status": "reviewed_exclusion",
+   "classification": "deferred",
+   "reason": "SSA OASDI Table 5.J1, estimated benefits paid by state, calendar year 2024. Before any state row binds, microcosm#2003 must be answered: the national Social Security target includes benefits that SSA paid outside the 50 states and DC.",
+   "evidence": "Chronicle package ssa-oasdi-table-5j1-2024 (chronicle#472; record set ssa_supplement.cy2024.oasdi_estimated_benefits_paid.by_area)",
+   "fence": {
+    "origin": "Chronicle ssa-oasdi-table-5j1-2024 (chronicle#472)",
+    "purpose": "state shares of the national Social Security benefits.",
+    "verdict_basis": "deferred, not dropped: no state row binds until microcosm#2003 rules on the benefits paid outside the 50 states and DC."
+   }
+  },
   "ssa_supplement.oasdi_ssi_payments": {
    "status": "compiled"
   },
@@ -794,6 +813,28 @@
   },
   "ssa_supplement.ssi_recipients": {
    "status": "compiled"
+  },
+  "usda_fns.school_food": {
+   "status": "reviewed_exclusion",
+   "classification": "deferred",
+   "reason": "USDA FNS school food program costs (the national child nutrition programs' federal costs), fiscal year 2024 in the feed. No target is built from it until a ruling says which modeled school meal benefit it would bind.",
+   "evidence": "Chronicle package usda-fns-school-food-program-costs (chronicle#472; record set usda_fns.school_food.fy2024.costs)",
+   "fence": {
+    "origin": "Chronicle usda-fns-school-food-program-costs (chronicle#472)",
+    "purpose": "a national cost total for the modeled school meal benefits.",
+    "verdict_basis": "deferred, not dropped: carried fenced; a target needs a ruling on the modeled benefit and the cost lines it matches."
+   }
+  },
+  "usda_fns.wic": {
+   "status": "reviewed_exclusion",
+   "classification": "input_side",
+   "reason": "USDA FNS WIC Program Participation and Costs, the national annual summary that the retired pipeline calibrated (WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE): average monthly participation and food, NSA and total costs, fiscal year 2024 in the feed. WIC receipt is set on the input side by the takes_up_wic_if_eligible take-up input, so no target is built from it.",
+   "evidence": "Chronicle package usda-fns-wic-program-participation-costs (chronicle#472; record sets usda_fns.wic.fy2024.participation and usda_fns.wic.fy2024.costs); retired us-data pipeline (archived) db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE",
+   "fence": {
+    "origin": "us-data db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE",
+    "purpose": "anchor WIC participation to the USDA national summary.",
+    "verdict_basis": "input-side: WIC receipt is modeled by the takes_up_wic_if_eligible take-up input, not a target here. The feed carries the summary, fenced, so a later check of that input can read it."
+   }
   },
   "usda_snap.national_average_monthly_households": {
    "status": "compiled"
@@ -828,17 +869,6 @@
   },
   "usda_snap.state_benefits": {
    "status": "compiled"
-  },
-  "wic.national_summary": {
-   "status": "reviewed_exclusion",
-   "classification": "source_absent",
-   "reason": "USDA WIC national annual summary the retired pipeline calibrated (WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE). The pinned feed carries no WIC fact; WIC receipt is modeled via the takes_up_wic_if_eligible input.",
-   "evidence": "retired us-data pipeline (archived) db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE; feed carries no 'wic' source",
-   "fence": {
-    "origin": "us-data db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE",
-    "purpose": "anchor WIC participation to the USDA national summary.",
-    "verdict_basis": "source-absent: no WIC ledger fact in the feed. WIC receipt is modeled via the takes_up_wic_if_eligible take-up input, not a target here."
-   }
   }
  }
 }

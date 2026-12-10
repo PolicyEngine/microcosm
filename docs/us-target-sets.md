@@ -121,27 +121,29 @@ from. The pinned feed has the direct fact, so it has no such row.
 
 ## What the declarations select
 
-On the pinned `e24e290e` feed, with the SOI rows of tax year 2023 (8
-December 2026, microcosm#1760), the national-to-state pass of decision 2 of
-microcosm#1760 (twenty pairs, and the four of rows 1 and 2) and the one call
-over the SOI levels, which nests every district row in the compile and runs
-the state AGI bands as a partition of their state row. The `TargetRegistry` version is an
-order-sensitive content hash. The last three columns give the counts on the
-same feed with the SOI rows of tax year 2022 (the re-pin of 7 December
-2026), and on the two previous pins: `13294b93` (30 November 2026), and
+On the pinned `00151520` feed (10 December 2026, microcosm#1760), with the
+SOI rows of tax year 2023, the national-to-state pass of decision 2 of
+microcosm#1760 (twenty-five pairs, the four of rows 1 and 2, and the two of
+the earned income credit) and the one call over the SOI levels, which nests
+every district row in the compile and runs the state AGI bands as a
+partition of their state row. The `TargetRegistry` version is an
+order-sensitive content hash. The counts are the same as on `e24e290e` with
+the SOI rows of tax year 2023. The last three columns give the counts on
+`e24e290e` with the SOI rows of tax year 2022 (the re-pin of 7 December
+2026), and on the two pins before it: `13294b93` (30 November 2026), and
 `41b2fb2`, where the counts and versions were the same as on main
 `0f963ac77`, before the declarations. The local rows are those of
 `--families snap,medicaid,soi`, the default until microcosm#1528:
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 27,340 | `0556df040b7f` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,353 | `13c14c2ccffd` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,635 compiled + 487 population = **5,122** | `3521d2a44213` (without population), `d115b3bb9006` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `national` | `full` | 27,340 | `af4c8262dad1` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,353 | `2d3b382a0cdd` | 6,347 | 6,197 | 6,102 |
+| `local` | `state` | 4,635 compiled + 487 population = **5,122** | `00ca78db03e7` (without population), `8cb56576e3ee` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `totals` | 153 compiled | `b36bca3f10f8` | 255 | 255 | 255 |
-| `local` | `full` | 25,622 compiled | `733b82385714` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 25,622 compiled | `733b82385714` | 25,941 | 25,463 | 26,425 |
-| `local` | `state_county` | 4,635 + 9,481 county rows = 14,116 compiled | `dcba94268b1e` | 4,635 | 4,584 | 4,380 |
+| `local` | `full` | 25,622 compiled | `8c1c9532369d` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 25,622 compiled | `8c1c9532369d` | 25,941 | 25,463 | 26,425 |
+| `local` | `state_county` | 4,635 + 9,481 county rows = 14,116 compiled | `e4a55cd33508` | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -294,6 +296,26 @@ from 5,224 (`83b363058bcf`) to 5,122 (`d115b3bb9006`). `totals` goes from
 14,218 (`ada448ae1163`) to 14,116 (`dcba94268b1e`). No national count or
 version moves.
 
+Then the feed was re-pinned to Chronicle `00151520` (10 December 2026; [US
+Chronicle feed re-pin](us-chronicle-feed-repin.md)). Table 1.4 gives taxable
+interest, ordinary and qualified dividends and taxable income over all
+returns (chronicle#463). Taxable interest takes its national level from its
+Table 1.4 row, in place of the Table 4.3 row over the returns excluding
+dependents, and five more pairs take theirs from Table 1.4: ordinary and
+qualified dividends (amount and returns) and the returns with taxable
+income ([US target nesting](us-target-nesting.md)). Seven Table 1.4 rows
+bind in place of the 2 Table 4.3 rows and 5 Historic Table 2 US rows, so no
+count moves. The state rows of the seven quantities, their AGI-band rows,
+and the district rows of taxable interest and the four dividend measures
+take the level of their Table 1.4 rows: 3,965 values move by 0.2% to 2%.
+The packages of chronicle#472 and chronicle#473 join the feed fenced, so no
+target comes from them. National `full` goes from `0556df040b7f` to
+`af4c8262dad1` and `national_state` from `13c14c2ccffd` to `2d3b382a0cdd`.
+Local `state` goes from `3521d2a44213` to `00ca78db03e7`, and with its
+population rows from `d115b3bb9006` to `8cb56576e3ee`. `full` and
+`state_cd` go from `733b82385714` to `8c1c9532369d`, and `state_county`
+from `dcba94268b1e` to `e4a55cd33508`. `totals` keeps its version.
+
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
 local run, the Vintage 2025 age groups), and 436 district rows, the shares
@@ -318,13 +340,15 @@ after the rows of the other three clauses:
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
-| `state` | 5,400 compiled + 487 population = **5,887** | `d2e5028aedc9` (without population), `2f7f840fdae4` (with population) |
+| `state` | 5,400 compiled + 487 population = **5,887** | `c08a7f6ff7b2` (without population), `9b05e4bf4816` (with population) |
 | `totals` | 918 compiled | `dfdfec16f1cc` |
-| `full` | 26,387 compiled | `29fff010c508` |
-| `state_cd` | 26,387 compiled | `29fff010c508` |
-| `state_county` | 5,400 + 9,481 county rows = 14,881 compiled | `80acb104fc40` |
+| `full` | 26,387 compiled | `d8a34bce28ac` |
+| `state_cd` | 26,387 compiled | `d8a34bce28ac` |
+| `state_county` | 5,400 + 9,481 county rows = 14,881 compiled | `d82bfb76ea45` |
 
-Measured on 10 December 2026, at the merge of main.
+Measured on 10 December 2026, at the merge of main, and again at the
+re-pin to Chronicle `00151520` (`d2e5028aedc9`, `2f7f840fdae4`,
+`29fff010c508` and `80acb104fc40` before; `totals` keeps its version).
 `test_us_target_sets.py` pins the five surfaces, and that the first rows of
 each are the surface without the clause, in the same order. Each mode also
 leaves out the compile's 18 country rows of `census_population`. The 487

@@ -110,9 +110,15 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: Measured again for the merge of main with the Census Vintage 2025 state age
 #: rows (microcosm#1528; 816 feed rows more, at the same Chronicle commit): the
 #: national compile reads none of them, so no count and no version moves.
+#: Measured again for the re-pin to Chronicle 00151520 (microcosm#1760;
+#: ``0556df040b7f`` and ``13c14c2ccffd`` before): the 7 Table 1.4 rows of
+#: chronicle#463 bind in place of the 2 Table 4.3 rows of taxable interest and
+#: 5 Historic Table 2 US rows (ordinary and qualified dividends, the returns
+#: with taxable income), so no count moves, and the state, band and district
+#: rows of the seven quantities take the level of their Table 1.4 rows.
 PINNED_NATIONAL = {
-    "full": (27_340, "0556df040b7f"),
-    "national_state": (6_353, "13c14c2ccffd"),
+    "full": (27_340, "af4c8262dad1"),
+    "national_state": (6_353, "2d3b382a0cdd"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -148,23 +154,30 @@ PINNED_NATIONAL = {
 #: (microcosm#1994), so ``totals`` keeps no SOI row. The local compile also
 #: holds the 765 Census Vintage 2025 state age groups now; these surfaces of
 #: ``--families snap,medicaid,soi`` leave them out.
+#: Measured again for the re-pin to Chronicle 00151520 (``3521d2a44213``,
+#: ``733b82385714`` and ``dcba94268b1e`` before): the state rows of the seven
+#: Table 1.4 pairs, and the district rows of taxable interest and of the four
+#: dividend measures, take the level of their Table 1.4 rows. No count moves,
+#: and ``totals`` keeps its version.
 PINNED_LOCAL = {
-    "state": (4_635, "3521d2a44213"),
+    "state": (4_635, "00ca78db03e7"),
     "totals": (153, "b36bca3f10f8"),
-    "full": (25_622, "733b82385714"),
-    "state_cd": (25_622, "733b82385714"),
-    "state_county": (14_116, "dcba94268b1e"),
+    "full": (25_622, "8c1c9532369d"),
+    "state_cd": (25_622, "8c1c9532369d"),
+    "state_county": (14_116, "e4a55cd33508"),
 }
 #: The Census Vintage 2025 state age groups: fifteen in each state and DC.
 STATE_AGE_GROUPS = 765
 #: The local surfaces of ``--families snap,medicaid,soi,age``, the default
 #: since microcosm#1528: each mode's surface above, then the age groups.
+#: Measured again for the re-pin to Chronicle 00151520, as above
+#: (``d2e5028aedc9``, ``29fff010c508`` and ``80acb104fc40`` before).
 PINNED_LOCAL_WITH_AGE = {
-    "state": (5_400, "d2e5028aedc9"),
+    "state": (5_400, "c08a7f6ff7b2"),
     "totals": (918, "dfdfec16f1cc"),
-    "full": (26_387, "29fff010c508"),
-    "state_cd": (26_387, "29fff010c508"),
-    "state_county": (14_881, "80acb104fc40"),
+    "full": (26_387, "d8a34bce28ac"),
+    "state_cd": (26_387, "d8a34bce28ac"),
+    "state_county": (14_881, "d82bfb76ea45"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
@@ -249,12 +262,14 @@ PINNED_NATIONAL_STATE_CENSUS = {
 #: leave, and each state's population total is the sum of its Census Vintage
 #: 2025 age groups (July 1, 2024), the newest estimate that the compile holds,
 #: with its districts' ladder shares of it. With the ``age`` clause, the
-#: default, the 765 age groups join.
+#: default, the 765 age groups join. Measured again for the re-pin to
+#: Chronicle 00151520 (``d115b3bb9006`` and ``2f7f840fdae4`` before): the
+#: state rows of the seven Table 1.4 pairs take their level. No count moves.
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_WITH_POPULATION = (5_122, "d115b3bb9006")
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_887, "2f7f840fdae4")
+PINNED_LOCAL_WITH_POPULATION = (5_122, "8cb56576e3ee")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_887, "9b05e4bf4816")
 
 
 def _load_tool(name: str):

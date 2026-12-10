@@ -37,13 +37,14 @@ Census counts directly, and the 12-to-17 and 18-to-24 groups split at 18.
 one `census_population` target per age-group fact and none for the all-ages
 rows. Without the flag, the default, the compile drops every Vintage 2025
 age-group fact before it builds targets, so every other build keeps its
-targets. On the pinned feed (measured again on 10 December 2026):
+targets. On the pinned feed (measured again on 10 December 2026, at the
+re-pin to Chronicle `00151520`):
 
-- the national release's compile gives 27,340 targets (`0556df040b7f`) and
-  its `national_state` surface 6,353 (`13c14c2ccffd`), its pins for the feed
-  without the Vintage 2025 rows;
+- the national release's compile gives 27,340 targets (`af4c8262dad1`) and
+  its `national_state` surface 6,353 (`2d3b382a0cdd`), the same counts as on
+  the feed without the Vintage 2025 rows;
 - the ACS local release's compile always sets the flag and gives 28,105
-  targets (`01da34dec4b9`): the national compile's 27,340, row for row and in
+  targets (`671c85b95284`): the national compile's 27,340, row for row and in
   order, and the 765 age groups (51 x 15).
 
 `test_us_target_sets.py` holds both with the pinned feed. Only the ACS local

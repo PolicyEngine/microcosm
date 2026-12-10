@@ -1321,16 +1321,23 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     took it to 27,340 (full 0556df040b7f) and 6,353 (13c14c2ccffd): the 7
     Table 4.3 rows of the returns excluding dependents, the US row of the
     credit for three or more children and the Table 2.1 itemized total stop
-    binding, and no value moves."""
+    binding, and no value moves.
+
+    The re-pin to Chronicle 00151520 (microcosm#1760) kept 27,340 (full
+    af4c8262dad1) and 6,353 (2d3b382a0cdd): the 7 Table 1.4 rows of
+    chronicle#463 bind in place of the 2 Table 4.3 rows of taxable interest
+    and 5 Historic Table 2 US rows (ordinary and qualified dividends, the
+    returns with taxable income), and the state, band and district rows of
+    the seven quantities take the level of their Table 1.4 rows."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
     assert len(registry.specs) == 27_340
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "0556df040b7f"
+    assert TargetRegistry(full, country="us").version == "af4c8262dad1"
     assert len(surface.specs) == 6_353
-    assert surface.version == "13c14c2ccffd"
+    assert surface.version == "2d3b382a0cdd"
     chip = [
         spec
         for spec in surface.specs
@@ -5209,6 +5216,7 @@ def test_cross_period_soi_eitc_decomposition_uprates_to_active_total() -> None:
     assert scaled_child_total.metadata["uprating_factor"] == "1.2"
 
 
+@pytest.mark.usefixtures("table_4_3_universe_bridge")
 def test_stale_soi_taxable_interest_family_rebases_to_pub1304_national_control() -> (
     None
 ):
@@ -5367,7 +5375,8 @@ def test_stale_soi_taxable_interest_family_rebases_to_pub1304_national_control()
     )
     assert us_bin.metadata["stale_distribution_rebased_to_active_total"] == "true"
     # The control is of another universe, by the bridge that the pair
-    # declares (us/cross_grain_declarations.json, row 2 of microcosm#1760).
+    # declared until the re-pin to Chronicle 00151520 (row 2 of
+    # microcosm#1760; the fixture declares it).
     # The US bin is a part of its own file's total: it keeps its share of it.
     assert us_bin.metadata[CONTROL_KEY].startswith("newer_national_soi_control")
     assert us_bin.metadata["soi_share_total_source_record_id"] == (
@@ -5595,6 +5604,7 @@ def test_cross_period_bounded_non_ht2_taxable_interest_slice_is_not_compiled() -
     assert stale_bounded_non_ht2 not in {spec.name for spec in registry.specs}
 
 
+@pytest.mark.usefixtures("table_4_3_universe_bridge")
 def test_compiled_interest_family_ages_coherently_end_to_end() -> None:
     # End-to-end chain-completion: COMPILED specs (not hand-built metadata)
     # run through the real ager; the rebased bin and the live Pub 1304

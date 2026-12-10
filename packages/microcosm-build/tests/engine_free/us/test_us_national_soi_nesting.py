@@ -47,7 +47,10 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
 )
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from test_support.microcosm_build import us_county_tier, us_population_tier
-from test_support.microcosm_build.us_fiscal_targets import soi_record_set_spec_id
+from test_support.microcosm_build.us_fiscal_targets import (
+    soi_record_set_spec_id,
+    table_4_3_universe_bridge,  # noqa: F401 - the fixture of the bridge tests
+)
 
 MEASURE = "taxable_pension_income_amount"
 CONCEPT = "irs_soi.taxable_pension_income"
@@ -498,9 +501,10 @@ def test_each_layout_of_a_pair_has_one_shape(specs, shape, states) -> None:
         assert plan.retired == ()
 
 
-#: One declared pair of each kind: the control and the state rows of one
-#: concept, a concept bridge (row 1 of microcosm#1760, capital gains) and a
-#: universe bridge (row 2, taxable interest).
+#: One pair of each kind: the control and the state rows of one concept, a
+#: concept bridge (row 1 of microcosm#1760, capital gains) and a universe
+#: bridge (row 2, taxable interest, as ``table_4_3_universe_bridge_nesting``
+#: declares it).
 PAIR_KINDS = {
     "same-concept": MEASURE,
     "concept-bridge": "net_capital_gains_amount",
@@ -509,9 +513,11 @@ PAIR_KINDS = {
 
 
 def _declared_pair(measure: str):
+    """The pair of ``measure`` in the pass that the compile reads."""
+
     (pair,) = [
         pair
-        for pair in us_national_soi_nesting().pairs
+        for pair in fiscal_targets.us_national_soi_nesting().pairs
         if pair.lower_measure == measure
     ]
     return pair
@@ -549,6 +555,7 @@ def _pair_rows(pair, own: float | None, states: dict[str, float], **changes) -> 
     return rows
 
 
+@pytest.mark.usefixtures("table_4_3_universe_bridge")
 def test_every_state_row_below_a_scaled_control_takes_the_pair_factor() -> None:
     """Property over the layouts of one declared pair of each kind
     (``PAIR_KINDS``): the control absent, of an older tax year or of a newer
@@ -743,6 +750,7 @@ INTEREST = {
     ],
     ids=["older", "of-the-controls-year", "newer", "district-file"],
 )
+@pytest.mark.usefixtures("table_4_3_universe_bridge")
 def test_a_universe_bridge_beside_a_total_of_the_own_universe_is_refused(
     exact,
 ) -> None:
@@ -751,7 +759,9 @@ def test_a_universe_bridge_beside_a_total_of_the_own_universe_is_refused(
     the interest rows only through the declared bridge. A national total of
     the quantity over all returns would bind beside it as a second level of
     one quantity, whatever its file or tax year: the compile refuses, and the
-    declaration says which row is the control."""
+    declaration says which row is the control. The re-pin to Chronicle
+    00151520 met this refusal (the Table 1.4 row of chronicle#463), and the
+    declaration now names the Table 1.4 row."""
 
     pair = _declared_pair("taxable_interest_amount")
     assert pair.control_universe == "returns_excluding_dependents"
@@ -1681,11 +1691,19 @@ PINNED_PAIRS = {
     "real_estate_taxes_amount": (1.008324, 0.9989),
     "real_estate_taxes_claims": (1.015693, 0.9992),
     # Rows 1 and 2 of microcosm#1760: capital gains under Table 1.4 (a concept
-    # bridge) and taxable interest under Table 4.3 (a universe bridge).
+    # bridge) and taxable interest under Table 1.4 since the re-pin to
+    # Chronicle 00151520 (under Table 4.3, through a universe bridge, before).
     "net_capital_gains_amount": (1.024047, 0.9866),
     "net_capital_gains_returns": (0.420327, 0.9919),
-    "taxable_interest_amount": (1.005301, 0.9884),
-    "taxable_interest_returns": (0.984559, 0.9927),
+    "taxable_interest_amount": (1.007525, 0.9884),
+    "taxable_interest_returns": (1.004422, 0.9927),
+    # Fix 2 of microcosm#1760, and qualified dividends: the Table 1.4 rows of
+    # chronicle#463 hold the level since the re-pin to Chronicle 00151520.
+    "ordinary_dividends_amount": (1.012902, 0.9854),
+    "ordinary_dividends_returns": (1.006864, 0.9914),
+    "qualified_dividends_amount": (1.016817, 0.9860),
+    "qualified_dividends_returns": (1.008888, 0.9923),
+    "taxable_income_returns": (1.004484, 0.9957),
     # The earned income credit under Table 2.5 (fix 3 of microcosm#1760): one
     # concept that Chronicle names with two ids.
     "eitc_amount": (1.019440, 0.9996),
@@ -1694,10 +1712,11 @@ PINNED_PAIRS = {
 #: The district rows of each paired measure that the district file binds:
 #: eleven of the fourteen of microcosm#1243 (wages and taxable income are
 #: deferred there), the two charitable measures (SALT and real estate taxes
-#: are deferred), capital gains, taxable interest and the count of returns
-#: with the earned income credit (the file gives no amount). Each has 429 rows: 436
-#: districts less the seven of the states that are at-large on the source
-#: plan, the 118th Congress's since the move to tax year 2023. The capital
+#: are deferred), capital gains, taxable interest, the count of returns
+#: with the earned income credit (the file gives no amount), and the four
+#: dividend measures (since the re-pin to Chronicle 00151520). Each has 429
+#: rows: 436 districts less the seven of the states that are at-large on the
+#: source plan, the 118th Congress's since the move to tax year 2023. The capital
 #: gains amount has 421: its rows in Arkansas and Iowa (four districts each)
 #: are out of the band and do not bind.
 PINNED_DISTRICT_ROWS = dict.fromkeys(
@@ -1719,15 +1738,19 @@ PINNED_DISTRICT_ROWS = dict.fromkeys(
         "taxable_interest_amount",
         "taxable_interest_returns",
         "eitc_claims",
+        "ordinary_dividends_amount",
+        "ordinary_dividends_returns",
+        "qualified_dividends_amount",
+        "qualified_dividends_returns",
     ),
     429,
 ) | {"net_capital_gains_amount": 421}
 
 
-def test_the_pinned_feed_nests_the_twenty_six_pairs() -> None:
+def test_the_pinned_feed_nests_the_thirty_one_pairs() -> None:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned e24e290 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned feed")
     from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
     from microcosm.build.us_runtime import (
         default_congressional_district_vintage_crosswalk_path,

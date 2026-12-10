@@ -85,6 +85,13 @@ Each state's population row is the sum of its Census Vintage 2025 age groups
 (July 1, 2024), the newest estimate that the local compile holds, in place of
 its Vintage 2024 age rows, and each district row is the ladder's share of it.
 The population matrix keeps its bytes.
+The registry and role digests of ``full``, ``state`` and ``state_cd``, and
+the receipt digests of ``full`` and ``state_cd``, were measured again for
+the re-pin to Chronicle 00151520 (microcosm#1760): taxable interest takes the
+level of its Table 1.4 row, and the state rows of ordinary and qualified
+dividends and of the returns with taxable income take the level of theirs,
+with the district rows of the four dividend measures. No count moves,
+``totals`` keeps its bytes, and the population matrix keeps its bytes.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -129,13 +136,13 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 26_109,
         "target_registry_sha256": (
-            "6cb553b6bd8c41fcc4999f3c8f8dd872ea8d7463b057bdd5ddeaba87548eed70"
+            "ec26ee1aec0ffa83fbe18350d91e818dcc7b9018c83fa9416d1c426402bfef3c"
         ),
         "target_roles_sha256": (
-            "6d982ad117e07796d3483a43b6184831883e72253e84556cf886df930f331d4f"
+            "101a1e96cf6de42eaab5706c63156bfa0c8b2b3c493aa77a83605b0e047812b5"
         ),
         "receipts_sha256": (
-            "8bfbf773b96e67e2c051aa09b89dde707a221a0865c2672126c45506ea9cbc56"
+            "b7be513e1ebf0f0b1f6061616063133fcd996919db03cf619a94f526c71b798d"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
@@ -144,10 +151,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_122,
         "target_registry_sha256": (
-            "fdccf6584a7c2f86938a86385e276a591d380369cb942c4bc0266e30f64bff24"
+            "5a7b3e179ff403861932a286b38141a9f353d602869235c6daad3c1700626969"
         ),
         "target_roles_sha256": (
-            "f04f0f68d78670e24ce9fa60d95f949d78c278109b6cf8da132651d45f108d1b"
+            "f6b76e3f5cdf1cf2fa34668d2f8142883abebd6e89c8fa984dbe9ad71f35b1ad"
         ),
         "receipts_sha256": (
             "9f62c6d28b2c2c5302f43d5a6430acbdc8fadaab41f0e14d5dfcf92c78f0d43e"
@@ -159,13 +166,13 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 26_109,
         "target_registry_sha256": (
-            "6cb553b6bd8c41fcc4999f3c8f8dd872ea8d7463b057bdd5ddeaba87548eed70"
+            "ec26ee1aec0ffa83fbe18350d91e818dcc7b9018c83fa9416d1c426402bfef3c"
         ),
         "target_roles_sha256": (
-            "dd028ad3c29fe7143143186dcfa086f81fc2403225a736e8d7c40f7b29de00af"
+            "4f28775d19160bb9429b165e2c7b1cc6247a4d021e62cc6bac31c035c351793e"
         ),
         "receipts_sha256": (
-            "a2970d46590cebbc3e06db8a49f18016716bac1b8e298b443a4bdc7149ecec11"
+            "78b938c76e55fc9d2399deb93ff7b75cc501c75c8d562387bdb259b98cf39958"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
@@ -201,7 +208,7 @@ def _load_tool(name: str):
 def _pinned_inputs() -> tuple[str, Path]:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned e24e290 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned feed")
     ladder = os.environ.get("MICROCOSM_US_PUMA_LADDER_ARTIFACT", "")
     if not ladder or not Path(ladder).exists():
         pytest.skip("set MICROCOSM_US_PUMA_LADDER_ARTIFACT to the PUMA ladder")
