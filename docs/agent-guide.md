@@ -54,6 +54,7 @@ uv sync --all-packages   # set up the whole workspace
 uv sync --all-packages --locked --extra us  # US engine environment
 uv sync --all-packages --locked --extra uk  # UK engine environment
 bash tools/run_engine_free_tests.sh  # complete engine-free test category
+bash tools/run_engine_free_tests.sh 2  # the files of engine-free's CI shard 2
 uv run pytest <path>     # focused test while developing
 uv run ruff check .      # lint
 ```
@@ -72,7 +73,9 @@ or `uv sync --all-packages --all-extras`. To keep both countries set up, point
 
 PR CI (`.github/workflows/test.yml`) has `lint`, `engine-free`, `engine-us`,
 `engine-uk`, `integration-uk`, `wheels`, and `installed-emitter` jobs, plus the
-`select-countries` orchestration job and the `ci` job. The same workflow's
+`select-countries` orchestration job, a job that checks the test reports of
+each sharded job (`engine-free-shards`, `engine-us-shards` and
+`engine-uk-shards`) and the `ci` job. The same workflow's
 `engine-uk-after-merge` job runs on pushes to `main` only, after merge.
 
 `ci` gives the `main` ruleset one check that covers the country jobs. It fails
@@ -80,10 +83,12 @@ unless every other job passed, or skipped because `select-countries` succeeded
 and reported `false` for its country, or skipped because it runs after merge
 and the run's event (`GITHUB_EVENT_NAME`) is not a push. A skipped matrix job
 reports under its unexpanded name, so a ruleset cannot require `engine-us` or
-`engine-uk` by name. The ruleset also names each other check that runs on
-every pull request: `lint`, `wheels`, `select-countries`, `installed-emitter`
-and both `engine-free` legs. When `engine-free`'s matrix changes, change the
-ruleset too, because a leg's check name holds its Python version.
+`engine-uk` by name. The ruleset also names `lint`, `wheels`,
+`select-countries` and `installed-emitter`, and the two legs of `engine-free`
+shard 1, `engine-free (3.13, 1)` and `engine-free (3.14, 1)`, which run the
+plan's own tests. It leaves the other `engine-free` shards and
+`engine-free-shards` to `ci`. When `engine-free`'s matrix changes, change the
+ruleset too, because a leg's check name holds its Python version and shard.
 
 The workflow runs on a pull request only when it targets `main`. Retargeting a
 pull request to `main` starts no run, because GitHub reports a base change as
@@ -113,6 +118,9 @@ and refuses:
   `needs` context;
 - a `select-countries` job that doesn't publish the outputs its `plan` step
   writes;
+- a sharded job whose matrix `shard` list is not 1 to its shard count, and a
+  shard check job that doesn't need its sharded job or has no step that runs
+  `check-shards` on that job's reports;
 - `continue-on-error` on any job or step, a step `if` other than `always()`,
   `success()` or `!cancelled()`, and a job-level `name`;
 - a workflow `defaults` other than `run: shell: bash`, a job-level `defaults`
@@ -120,9 +128,10 @@ and refuses:
   `bash -eo pipefail`, so a pipe cannot hide a failed command.
 
 The plan's tests in `test_ci_test_plan.py` run the same checks and test the
-code `ci` runs. The ruleset reads `engine-free` without `ci`, so those tests
-stay in that job, and `tools/ci_test_plan.py verify` refuses a plan that moves
-them out. After editing the workflow, run
+code `ci` and the shard check jobs run. The ruleset reads `engine-free`'s
+shard 1 legs without `ci`, so those tests stay in that job, where the split
+always puts them in shard 1, and `tools/ci_test_plan.py verify` refuses a plan
+that moves them out. After editing the workflow, run
 `uv run python tools/ci_test_plan.py verify-workflow`. A pull request's run
 takes the workflow and the plan from the pull request's own merge with `main`,
 so a pull request that rewrites them can pass itself, and review has to catch
@@ -136,9 +145,35 @@ optional timing category. Shell scripts, Python executors, and pytest collection
 must query that module; they must not maintain another directory, job, category,
 or country mapping.
 
+`engine-free`, `engine-us` and `engine-uk` split their test files across
+shards: 6, 5 and 3 legs for each Python version (`SHARD_COUNTS` in
+`tools/ci_test_plan.py`). The leg with matrix value `shard: <i>` runs the files
+`tools/ci_test_plan.py list-job <job> --shard <i>` prints. Each file goes whole
+to one shard: files go in order of their recorded seconds, the most first, each
+to the shard whose files have the fewest seconds so far. The seconds come from
+`tools/ci_test_file_seconds.json`, and a file the table lacks counts as its
+job's median recorded file, or as one second when the table records none of the
+job's files. `test_ci_test_plan.py` always goes to shard 1. Each leg's runner
+passes pytest `--shard-report` (`test_support.shard_report`, which the root
+`conftest.py` registers), which writes below `test-reports/` the tests that
+pytest process collected and how each test's setup, call and teardown ended.
+The leg uploads that directory, even when a test failed. The job's shard check
+job runs after every leg passed: it downloads every leg's reports and runs
+`python3 tools/ci_test_plan.py check-shards <job> shard-reports`, which fails
+unless, for each Python version, every shard sent a report, each file the plan
+lists for the job ran in the shard the plan assigns it to and in no other, and
+every test a shard collected finished there without failing. To refresh the
+table from a run's reports:
+
+```bash
+gh run download <run id> --pattern '*-shard-*-python-*' --dir shard-reports
+python3 tools/ci_test_plan.py record-file-seconds shard-reports
+```
+
 Each ordinary behavioral job has a Python 3.13/3.14 matrix and reports the 25
-slowest tests. The engine-free job installs no country extra, always runs every
-engine-free test, and distributes files across four pytest workers (the
+slowest tests. The engine-free job installs no country extra, runs every
+engine-free test across its shards, and distributes each shard's files across
+four pytest workers (the
 runner's four vCPUs) with `--dist loadfile`. It passes
 `--freeze-objects-between-files` (`test_support.freeze_objects_between_files`,
 which the root `conftest.py` registers): each test file starts by collecting
@@ -262,7 +297,9 @@ remain independent and can finish validating their merged changes.
 Every workflow job sets `timeout-minutes` (at least 1.5 times its slowest
 observed successful run) so a hung job releases its runner from the
 organization's shared pool; raise a job's cap when its suite legitimately
-grows past it.
+grows past it. A job with no observed run yet, such as a newly sharded job,
+starts at about 1.5 times its expected leg, and the workflow's comment says how
+that was estimated.
 Every workflow job runs on `ubuntu-24.04`, and the workflow sets
 `UV_MANAGED_PYTHON=1`, so uv downloads its own Python and never takes the
 image's. Move every job to a newer image in one pull request.

@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import fnmatch
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 from test_support.paths import paths_for
@@ -75,7 +80,11 @@ def test_only_the_after_merge_uk_job_waits_for_a_push_to_main() -> None:
     assert after_merge["steps"][-1]["run"] == (
         "bash tools/run_engine_uk_tests.sh engine-uk-after-merge"
     )
-    assert jobs["engine-uk"]["steps"][-1]["run"] == "bash tools/run_engine_uk_tests.sh"
+    assert [
+        step["run"]
+        for step in jobs["engine-uk"]["steps"]
+        if "run_engine_uk_tests" in step.get("run", "")
+    ] == ["bash tools/run_engine_uk_tests.sh engine-uk ${{ matrix.shard }}"]
     assert [
         name for name, job in jobs.items() if "event_name" in str(job.get("if", ""))
     ] == ["engine-uk-after-merge"]
@@ -160,7 +169,7 @@ def test_workflow_uses_one_country_selector_only_for_country_jobs() -> None:
         "\n  lint:\n", maxsplit=1
     )[0]
     engine_free = workflow.split("\n  engine-free:\n", maxsplit=1)[1].split(
-        "\n  engine-us:\n", maxsplit=1
+        "\n  engine-free-shards:\n", maxsplit=1
     )[0]
     engine_us = workflow.split("\n  engine-us:\n", maxsplit=1)[1].split(
         "\n  engine-uk:\n", maxsplit=1
@@ -240,3 +249,170 @@ def test_agent_entrypoints_share_one_provider_neutral_guide() -> None:
     assert "ci-ok" not in guide
     assert "Claude" not in guide
     assert "Codex" not in guide
+
+
+def test_each_shard_uploads_the_reports_its_check_job_reads() -> None:
+    """Each leg of a sharded job passes its shard to its runner script, which
+    has pytest write test reports below the plan's report directory. The leg
+    uploads that directory, even when a test failed, under the name
+    ``check-shards`` reads, and the check job downloads every leg's artifact,
+    and no other artifact, into the directory it checks."""
+
+    jobs = yaml.safe_load(_TEST_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    report_artifacts = {
+        ci_test_plan.shard_artifact_name(job, shard, version)
+        for job, count in ci_test_plan.SHARD_COUNTS.items()
+        for shard in range(1, count + 1)
+        for version in ("3.13", "3.14")
+    }
+    other_artifacts = {
+        f"engine-us-timings-{version}-{shard}"
+        for version in ("3.13", "3.14")
+        for shard in range(1, 6)
+    }
+
+    for check_job, job in ci_test_plan.SHARD_CHECK_JOBS.items():
+        steps = jobs[job]["steps"]
+        runs = [
+            step["run"] for step in steps if "tools/run_engine_" in step.get("run", "")
+        ]
+        uploads = [
+            step["with"]
+            for step in steps
+            if step.get("uses", "").startswith("actions/upload-artifact@")
+            and step.get("if") == "always()"
+            and step["with"].get("path") == f"{ci_test_plan.SHARD_REPORT_DIRECTORY}/"
+        ]
+        (download,) = [
+            step["with"]
+            for step in jobs[check_job]["steps"]
+            if step.get("uses", "").startswith("actions/download-artifact@")
+        ]
+
+        assert len(runs) == 1 and runs[0].endswith(" ${{ matrix.shard }}"), job
+        assert [upload["name"] for upload in uploads] == [
+            ci_test_plan.shard_artifact_name(
+                job, "${{ matrix.shard }}", "${{ matrix.python-version }}"
+            )
+        ]
+        assert download == {
+            "pattern": f"{job}-shard-*",
+            "path": ci_test_plan.SHARD_REPORTS_DOWNLOAD,
+        }
+        assert {
+            name
+            for name in report_artifacts | other_artifacts
+            if fnmatch.fnmatchcase(name, download["pattern"])
+        } == {name for name in report_artifacts if name.startswith(f"{job}-shard-")}
+
+    scripts = {
+        "engine-free": _ENGINE_FREE_SCRIPT.read_text(encoding="utf-8"),
+        "engine-us": _ENGINE_US_SCRIPT.read_text(encoding="utf-8"),
+        "engine-uk": _ENGINE_UK_SCRIPT.read_text(encoding="utf-8"),
+    }
+    directory = ci_test_plan.SHARD_REPORT_DIRECTORY
+    assert f"--shard-report {directory}/engine-free.json" in scripts["engine-free"]
+    assert f"--test-reports {directory}" in scripts["engine-us"]
+    assert f'--shard-report "{directory}/$job.json"' in scripts["engine-uk"]
+
+
+def _run_with_stand_in_uv(
+    tmp_path: Path, script: Path, arguments: tuple[str, ...], listing_status: int
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run a copy of a runner script with a stand-in ``uv`` first on ``PATH``.
+
+    The stand-in records each call. Asked for ``list-job``, it prints two test
+    files and exits with ``listing_status``; any other call exits 0. The copy
+    drops ``/usr/bin/time -v``, which macOS's ``time`` lacks.
+    """
+
+    uv = tmp_path / "uv"
+    uv.write_text(
+        "#!/bin/sh\n"
+        'printf \'%s\\n\' "$*" >> "$0.calls"\n'
+        "case \"$*\" in *list-job*) printf 'a/test_one.py\\nb/test_two.py\\n'; "
+        f"exit {listing_status} ;; esac\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    uv.chmod(0o755)
+    source = script.read_text(encoding="utf-8")
+    assert source.count("/usr/bin/time -v uv ") == 1
+    copy = tmp_path / script.name
+    copy.write_text(source.replace("/usr/bin/time -v uv ", "uv "), encoding="utf-8")
+    bash = shutil.which("bash")
+    assert bash is not None
+    run = subprocess.run(
+        [bash, str(copy), *arguments],
+        cwd=tmp_path,
+        env={"PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', os.defpath)}"},
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        check=False,
+        timeout=60,
+    )
+    calls_file = tmp_path / "uv.calls"
+    calls = (
+        calls_file.read_text(encoding="utf-8").splitlines()
+        if calls_file.exists()
+        else []
+    )
+    return run, calls
+
+
+@pytest.mark.parametrize(
+    ("script", "arguments", "listing", "report"),
+    [
+        (
+            _ENGINE_FREE_SCRIPT,
+            ("2",),
+            "list-job engine-free --shard 2",
+            "--shard-report test-reports/engine-free.json",
+        ),
+        (_ENGINE_FREE_SCRIPT, (), "list-job engine-free", None),
+        (
+            _ENGINE_UK_SCRIPT,
+            ("engine-uk", "3"),
+            "list-job engine-uk --shard 3",
+            "--shard-report test-reports/engine-uk.json",
+        ),
+        (
+            _ENGINE_UK_SCRIPT,
+            ("engine-uk-after-merge",),
+            "list-job engine-uk-after-merge",
+            "--shard-report test-reports/engine-uk-after-merge.json",
+        ),
+    ],
+)
+def test_a_runner_script_runs_the_files_its_listing_prints(
+    tmp_path: Path,
+    script: Path,
+    arguments: tuple[str, ...],
+    listing: str,
+    report: str | None,
+) -> None:
+    run, calls = _run_with_stand_in_uv(tmp_path, script, arguments, listing_status=0)
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert calls[0] == f"run --no-sync python tools/ci_test_plan.py {listing}"
+    (pytest_call,) = calls[1:]
+    assert pytest_call.startswith("run --no-sync pytest a/test_one.py b/test_two.py ")
+    if report is not None:
+        assert report in pytest_call
+
+
+@pytest.mark.parametrize(
+    ("script", "arguments"),
+    [(_ENGINE_FREE_SCRIPT, ("2",)), (_ENGINE_UK_SCRIPT, ("engine-uk", "3"))],
+)
+def test_a_runner_script_stops_when_its_listing_fails(
+    tmp_path: Path, script: Path, arguments: tuple[str, ...]
+) -> None:
+    """Read through ``< <(...)``, a failed listing would leave pytest no file
+    argument, and pytest would run its default paths instead."""
+
+    run, calls = _run_with_stand_in_uv(tmp_path, script, arguments, listing_status=2)
+
+    assert run.returncode == 2, run.stdout + run.stderr
+    assert [call for call in calls if "pytest" in call] == []

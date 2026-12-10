@@ -483,12 +483,14 @@ def test_the_runner_exits_with_its_tests_result_when_run_as_ci_runs_it(
     assert (tmp_path / "engine-us-timings.md").read_text(encoding="utf-8") in run.stdout
 
 
-@pytest.mark.parametrize("status", [0, 1, 3])
+@pytest.mark.parametrize(
+    ("status", "arguments"), [(0, ()), (1, ()), (3, ()), (0, ("3",)), (1, ("3",))]
+)
 def test_the_us_engine_script_exits_with_its_runner_status(
-    tmp_path: Path, status: int
+    tmp_path: Path, status: int, arguments: tuple[str, ...]
 ) -> None:
-    """``engine-us`` runs ``bash tools/run_engine_us_tests.sh``, so the job
-    passes or fails on that script's exit status. This runs a copy of the
+    """Each ``engine-us`` leg runs ``bash tools/run_engine_us_tests.sh`` with
+    its shard, so the leg passes or fails on that script's exit status. This runs a copy of the
     script with a stand-in ``uv`` first on ``PATH``, so no engine runs. The
     stand-in exits with ``status`` when the script asks it to run the runner
     and with 0 for any other call. The copy drops ``/usr/bin/time -v``, since
@@ -516,7 +518,7 @@ def test_the_us_engine_script_exits_with_its_runner_status(
     assert bash is not None
 
     run = subprocess.run(
-        [bash, str(copy)],
+        [bash, str(copy), *arguments],
         cwd=tmp_path,
         env={"PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', os.defpath)}"},
         capture_output=True,
@@ -528,8 +530,108 @@ def test_the_us_engine_script_exits_with_its_runner_status(
 
     assert run.returncode == status, run.stdout + run.stderr
     calls = (tmp_path / "uv.calls").read_text(encoding="utf-8").splitlines()
+    shard = "".join(f" --shard {argument}" for argument in arguments)
     assert [call for call in calls if runner in call] == [
-        f"run --no-sync python {runner} "
+        f"run --no-sync python {runner}{shard} "
+        f"--test-reports {ci_test_plan.SHARD_REPORT_DIRECTORY} "
         "--json-report engine-us-timings.json "
         "--markdown-report engine-us-timings.md"
     ]
+
+
+@pytest.mark.parametrize("shard", range(1, ci_test_plan.SHARD_COUNTS["engine-us"] + 1))
+def test_a_shard_s_tasks_run_exactly_its_files(shard: int) -> None:
+    light, workflows = build_tasks(
+        contract_batch_size=10, scenario_batch_size=8, shard=shard
+    )
+    held = [path for task in (*light, *workflows) for path in task.paths]
+
+    assert sorted(held) == sorted(
+        ci_test_plan.selected_files_for_shard("engine-us", shard)
+    )
+    assert all(len(task.paths) == 1 for task in workflows)
+
+
+def test_the_runner_names_the_shard_whose_file_no_task_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A file the shard lists outside every category the runner runs."""
+
+    outside = ci_test_plan.ROOT / "packages/example/tests/elsewhere/test_other.py"
+    listed = (*ci_test_plan.selected_files_for_shard("engine-us", 2), outside)
+    monkeypatch.setattr(runner, "selected_files_for_shard", lambda job, shard: listed)
+
+    with pytest.raises(SystemExit) as refused:
+        build_tasks(contract_batch_size=10, scenario_batch_size=8, shard=2)
+
+    lines = str(refused.value).splitlines()
+    assert "the plan lists for shard 2 of engine-us exactly once" in lines[0]
+    assert lines[1:] == [
+        "  packages/example/tests/elsewhere/test_other.py: no task runs it"
+    ]
+
+
+class _FinishedProcess:
+    """A pytest process that printed nothing and exited with 0."""
+
+    def __init__(self) -> None:
+        self.stdout = self._lines()
+        self.returncode = 0
+
+    async def _lines(self):
+        for line in ():
+            yield line
+
+    async def wait(self) -> int:
+        return 0
+
+
+@pytest.mark.parametrize("report_directory", [None, Path("test-reports")])
+def test_each_task_writes_its_test_report_when_asked(
+    monkeypatch: pytest.MonkeyPatch, report_directory: Path | None
+) -> None:
+    started: list[tuple[str, ...]] = []
+
+    async def start(*arguments: str, **_options: object) -> _FinishedProcess:
+        started.append(arguments)
+        return _FinishedProcess()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+    spec = TaskSpec("contract", 1, (Path("contract.py"),))
+
+    asyncio.run(
+        runner.run_task(spec, suite_started=0.0, report_directory=report_directory)
+    )
+
+    (arguments,) = started
+    expected = (
+        ()
+        if report_directory is None
+        else ("--shard-report", str(report_directory / "contract-2.json"))
+    )
+    assert arguments[-len(runner.PYTEST_ARGUMENTS) - len(expected) :] == (
+        *runner.PYTEST_ARGUMENTS,
+        *expected,
+    )
+
+
+def test_main_runs_the_given_shard_and_writes_reports_where_asked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    built: dict[str, object] = {}
+    report_directories: list[Path | None] = []
+
+    def build(**options: object) -> tuple[tuple[TaskSpec, ...], tuple[TaskSpec, ...]]:
+        built.update(options)
+        return (), ()
+
+    async def run_suite(light, workflows, report_directory=None):
+        report_directories.append(report_directory)
+        return (), 0.0
+
+    monkeypatch.setattr(runner, "build_tasks", build)
+    monkeypatch.setattr(runner, "run_suite", run_suite)
+
+    assert runner.main(["--shard", "3", "--test-reports", str(tmp_path)]) == 0
+    assert built["shard"] == 3
+    assert report_directories == [tmp_path]

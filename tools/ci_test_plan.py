@@ -6,10 +6,13 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import math
 import os
 import re
+import statistics
 import sys
 import urllib.request
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -109,9 +112,10 @@ WORKFLOW_INFRASTRUCTURE_JOBS = {
 # after merge and the run is not a push to ``main``. A skipped
 # matrix job reports under its unexpanded name (``engine-uk``, not
 # ``engine-uk (3.13)``), so a ruleset cannot require ``engine-us`` or
-# ``engine-uk`` by name. The ruleset also names both ``engine-free`` legs, and
-# that job runs this plan's tests. A change that breaks ``ci`` therefore fails
-# a check the ruleset reads without ``ci``.
+# ``engine-uk`` by name. The ruleset also names the two ``engine-free`` legs
+# of shard PLAN_TESTS_SHARD (``engine-free (3.13, 1)`` and
+# ``engine-free (3.14, 1)``), which run this plan's tests. A change that breaks
+# ``ci`` therefore fails a check the ruleset reads without ``ci``.
 AGGREGATE_JOB = "ci"
 # The event an after-merge job runs on, and the ``if`` that says so. Such a job
 # waits on no selection: a push to ``main`` selects every country.
@@ -149,6 +153,31 @@ PLAN_TESTS_JOB = "engine-free"
 # refuses a group of the job that the runner never runs.
 US_RUNNER_JOB = "engine-us"
 US_RUNNER_CATEGORIES = ("contract", "scenario", "workflow")
+# Jobs whose test files are split across several legs of each Python version,
+# called shards, and into how many. The leg with matrix value ``shard: <i>``
+# runs the files that ``list-job <job> --shard <i>`` prints, and
+# ``shard_assignment`` decides which files those are.
+SHARD_COUNTS = {"engine-free": 6, "engine-us": 5, "engine-uk": 3}
+# For each sharded job, the job that checks its legs' test reports. It runs
+# after every leg passed, and fails unless each file the plan lists for the job
+# ran in exactly one shard of each Python version and every test those legs
+# collected finished.
+SHARD_CHECK_JOBS = {f"{job}-shards": job for job in SHARD_COUNTS}
+# The shard that runs PLAN_TESTS. The main ruleset names that shard's legs of
+# PLAN_TESTS_JOB, for the reason the comment on AGGREGATE_JOB gives.
+PLAN_TESTS_SHARD = 1
+# The seconds each test file took in CI, by repository path. The assignment
+# balances these; ``record-file-seconds`` rewrites the table from a run's
+# reports.
+FILE_SECONDS_PATH = ROOT / "tools" / "ci_test_file_seconds.json"
+# The directory a leg's pytest processes write their reports to (pytest's
+# ``--shard-report``), the directory the check job downloads every leg's
+# reports to, and the version of the reports' layout.
+SHARD_REPORT_DIRECTORY = "test-reports"
+SHARD_REPORTS_DOWNLOAD = "shard-reports"
+SHARD_REPORT_SCHEMA_VERSION = 1
+# Errors ``check-shards`` prints before it gives the count of the rest.
+SHOWN_ERRORS_LIMIT = 60
 # GitHub lists at most this many files of one pull request.
 LISTED_FILES_LIMIT = 3000
 
@@ -168,18 +197,28 @@ def plan_jobs() -> tuple[str, ...]:
     """Return every workflow job the plan declares, except the aggregate job."""
 
     return tuple(
-        name for name in (*WORKFLOW_INFRASTRUCTURE_JOBS, *JOBS) if name != AGGREGATE_JOB
+        name
+        for name in (*WORKFLOW_INFRASTRUCTURE_JOBS, *JOBS, *SHARD_CHECK_JOBS)
+        if name != AGGREGATE_JOB
     )
+
+
+def _tested_job(job: object) -> object:
+    """Return the job whose tests ``job`` runs: the sharded job that a shard
+    check job checks, or ``job`` itself."""
+
+    return SHARD_CHECK_JOBS.get(job, job) if isinstance(job, str) else job
 
 
 def after_merge_job(job: object) -> bool:
     """Say whether one job runs on pushes to ``main`` only, after merge.
 
     It does when it runs test groups and every one of them is marked
-    ``after_merge``. ``verify`` refuses a job whose groups disagree.
+    ``after_merge``, or when it checks the shards of such a job. ``verify``
+    refuses a job whose groups disagree.
     """
 
-    specs = [spec for spec in TEST_GROUPS.values() if spec.job == job]
+    specs = [spec for spec in TEST_GROUPS.values() if spec.job == _tested_job(job)]
     return bool(specs) and all(spec.after_merge for spec in specs)
 
 
@@ -201,12 +240,13 @@ def selection_output(job: object) -> str | None:
     A job whose every test group needs the same country's engine runs only
     when ``select-countries`` reports that country, unless it runs after
     merge: a push to ``main`` selects every country, so no output decides it.
-    Every other job always runs, and this returns ``None`` for both.
+    The job that checks a sharded job's shards runs when that job does. Every
+    other job always runs, and this returns ``None`` for both.
     """
 
     if after_merge_job(job):
         return None
-    specs = [spec for spec in TEST_GROUPS.values() if spec.job == job]
+    specs = [spec for spec in TEST_GROUPS.values() if spec.job == _tested_job(job)]
     countries = {spec.country for spec in specs}
     if len(countries) == 1 and all(spec.engine_module for spec in specs):
         return f"run_{countries.pop()}"
@@ -436,6 +476,41 @@ def _aggregate_errors(
     return errors
 
 
+def _sharded_job_errors(name: str, job: Mapping[object, object]) -> list[str]:
+    """Return an error unless a sharded job's matrix runs each of its shards."""
+
+    strategy = job.get("strategy")
+    matrix = strategy.get("matrix") if isinstance(strategy, Mapping) else None
+    shards = matrix.get("shard") if isinstance(matrix, Mapping) else None
+    wanted = list(range(1, SHARD_COUNTS[name] + 1))
+    if (
+        not isinstance(shards, list)
+        or [type(shard) for shard in shards] != [int] * len(wanted)
+        or shards != wanted
+    ):
+        return [
+            f"{name}: strategy.matrix.shard must list 1 to {SHARD_COUNTS[name]}, "
+            "the shards the plan splits its files into"
+        ]
+    return []
+
+
+def _shard_check_job_errors(
+    name: str, needs: Sequence[str], steps: Sequence[Mapping[object, object]]
+) -> list[str]:
+    """Return errors unless a shard check job waits for every leg of its
+    sharded job and runs the check of their reports."""
+
+    job = SHARD_CHECK_JOBS[name]
+    command = shard_check_command(job)
+    errors: list[str] = []
+    if job not in needs:
+        errors.append(f"{name}: needs must list {job}, whose reports it checks")
+    if not any(step.get("run") == command for step in steps):
+        errors.append(f"{name}: a step must run `{command}` on one line")
+    return errors
+
+
 def _selection_job_errors(
     job: Mapping[object, object], steps: Sequence[Mapping[object, object]]
 ) -> list[str]:
@@ -472,7 +547,9 @@ def workflow_document_errors(document: object) -> tuple[str, ...]:
     passes, every ``run`` step runs under ``bash -eo pipefail``, and no job sets
     ``name``. ``ci`` runs whatever the other jobs report, needs each of them,
     and does nothing but hand their results to ``require-results``. The
-    selection job publishes the outputs its ``plan`` step writes. Two more
+    selection job publishes the outputs its ``plan`` step writes. A sharded
+    job's matrix runs each of its shards, and the job that checks its shards
+    needs it and runs ``check-shards`` on their reports. Two more
     rules keep a run from failing for no fault of its
     pull request. Each other job carries the ``if`` the plan gives it, and
     needs ``select-countries`` when that ``if`` reads its outputs; an
@@ -545,6 +622,10 @@ def workflow_document_errors(document: object) -> tuple[str, ...]:
             )
         if name == SELECTION_JOB:
             errors.extend(_selection_job_errors(job, steps))
+        if name in SHARD_COUNTS:
+            errors.extend(_sharded_job_errors(name, job))
+        if name in SHARD_CHECK_JOBS:
+            errors.extend(_shard_check_job_errors(name, needs, steps))
         condition, output = selection_condition(name), selection_output(name)
         if condition is None and "if" in job:
             errors.append(
@@ -777,6 +858,366 @@ def reporting_groups_for_job(job: str) -> dict[str, str]:
     }
 
 
+def repository_path(path: Path) -> str:
+    """Return a test file's path from the repository root, as pytest's node IDs
+    and the file-seconds table spell it."""
+
+    return path.relative_to(ROOT).as_posix()
+
+
+def _shown_path(path: Path) -> Path:
+    """Return a path from the repository root when it lies inside it."""
+
+    return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+
+
+def file_seconds() -> dict[str, float]:
+    """Return the seconds ``FILE_SECONDS_PATH`` records for each test file."""
+
+    shown = _shown_path(FILE_SECONDS_PATH)
+    try:
+        recorded = json.loads(FILE_SECONDS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"{shown}: {error}") from error
+    if not isinstance(recorded, dict) or not all(
+        isinstance(path, str)
+        and type(seconds) in (int, float)
+        and math.isfinite(seconds)
+        and seconds >= 0
+        for path, seconds in recorded.items()
+    ):
+        raise SystemExit(
+            f"{shown}: must map each test file's path from the repository root "
+            "to the seconds its tests took, a number of at least 0"
+        )
+    return {path: float(seconds) for path, seconds in recorded.items()}
+
+
+def shard_assignment(job: str) -> tuple[tuple[Path, ...], ...]:
+    """Split one sharded job's files into ``SHARD_COUNTS[job]`` shards.
+
+    Each file goes whole to one shard. Files go in order of their recorded
+    seconds, the most first and then by path, each to the shard whose files
+    have the fewest seconds so far, the lowest-numbered of equal ones. A file
+    the table does not record counts as the median of the job's recorded
+    files, or as one second when the table records none of them. PLAN_TESTS
+    goes to ``PLAN_TESTS_SHARD`` before any other file. The split depends on
+    nothing but the plan, the table and the files in the checkout, so every
+    leg of a run computes the same one. Each shard's files are in path order.
+    """
+
+    count = SHARD_COUNTS.get(job)
+    if count is None:
+        raise SystemExit(f"{job}: the plan doesn't split this job into shards")
+    files = selected_files_for_job(job)
+    recorded = file_seconds()
+    measured = [
+        recorded[repository_path(path)]
+        for path in files
+        if repository_path(path) in recorded
+    ]
+    unmeasured = statistics.median(measured) if measured else 1.0
+    seconds = {path: recorded.get(repository_path(path), unmeasured) for path in files}
+    shards: list[list[Path]] = [[] for _ in range(count)]
+    loads = [0.0] * count
+    pinned = ROOT / PLAN_TESTS if job == PLAN_TESTS_JOB else None
+    if pinned in seconds:
+        shards[PLAN_TESTS_SHARD - 1].append(pinned)
+        loads[PLAN_TESTS_SHARD - 1] += seconds[pinned]
+    for path in sorted(seconds, key=lambda path: (-seconds[path], path)):
+        if path == pinned:
+            continue
+        lightest = min(range(count), key=lambda index: (loads[index], index))
+        shards[lightest].append(path)
+        loads[lightest] += seconds[path]
+    return tuple(tuple(sorted(shard)) for shard in shards)
+
+
+def selected_files_for_shard(job: str, shard: int) -> tuple[Path, ...]:
+    """Return the files one shard of a sharded job runs."""
+
+    count = SHARD_COUNTS.get(job)
+    if count is None:
+        raise SystemExit(f"{job}: the plan doesn't split this job into shards")
+    if not 1 <= shard <= count:
+        raise SystemExit(f"{job}: shard must be from 1 to {count}, not {shard}")
+    files = shard_assignment(job)[shard - 1]
+    if not files:
+        raise SystemExit(f"{job}: shard {shard} has no test files")
+    return files
+
+
+def shard_errors() -> tuple[str, ...]:
+    """Return errors unless each sharded job splits its files into two or more
+    shards that each hold a file, with PLAN_TESTS in ``PLAN_TESTS_SHARD``."""
+
+    errors: list[str] = []
+    for job, count in SHARD_COUNTS.items():
+        if job not in JOBS:
+            errors.append(f"{job}: the plan shards a job that runs no test group")
+        elif type(count) is not int or count < 2:
+            errors.append(f"{job}: a sharded job needs at least 2 shards")
+        elif job == PLAN_TESTS_JOB and not 1 <= PLAN_TESTS_SHARD <= count:
+            errors.append(f"{job}: PLAN_TESTS_SHARD must be from 1 to {count}")
+        else:
+            try:
+                shards = shard_assignment(job)
+            except SystemExit as error:
+                errors.append(str(error))
+                continue
+            errors.extend(
+                f"{job}: shard {index} holds no test file, so split the job "
+                "into fewer shards"
+                for index, files in enumerate(shards, start=1)
+                if not files
+            )
+    return tuple(errors)
+
+
+def shard_check_command(job: str) -> str:
+    """Return the one command the job that checks ``job``'s shards must run."""
+
+    return f"python3 tools/ci_test_plan.py check-shards {job} {SHARD_REPORTS_DOWNLOAD}"
+
+
+def shard_artifact_name(job: str, shard: object, python_version: object) -> str:
+    """Return the name of the artifact that holds one leg's test reports."""
+
+    return f"{job}-shard-{shard}-python-{python_version}"
+
+
+_SHARD_ARTIFACT = re.compile(
+    r"(?P<job>.+)-shard-(?P<shard>[0-9]+)-python-(?P<python>[0-9]+\.[0-9]+)"
+)
+# One leg's reports, by Python version and shard: each report's file and its
+# parsed contents.
+ShardReports = dict[tuple[str, int], list[tuple[Path, Mapping[str, Any]]]]
+
+
+def _shard_report_problem(report: object) -> str | None:
+    """Say how a parsed report breaks the layout ``--shard-report`` writes, or
+    return ``None`` when it follows it."""
+
+    if not isinstance(report, Mapping):
+        return "a report must hold a JSON object"
+    if report.get("schema_version") != SHARD_REPORT_SCHEMA_VERSION:
+        return f"schema_version must be {SHARD_REPORT_SCHEMA_VERSION}"
+    if not isinstance(report.get("python_version"), str):
+        return "python_version must be a string"
+    collected = report.get("collected")
+    if not isinstance(collected, list) or not all(
+        isinstance(node, str) for node in collected
+    ):
+        return "collected must list node IDs"
+    tests = report.get("tests")
+    if not isinstance(tests, Mapping) or not all(
+        isinstance(node, str)
+        and isinstance(entry, Mapping)
+        and isinstance(entry.get("phases"), Mapping)
+        and all(
+            isinstance(phase, str) and isinstance(outcome, str)
+            for phase, outcome in entry["phases"].items()
+        )
+        and type(entry.get("seconds")) in (int, float)
+        for node, entry in tests.items()
+    ):
+        return "tests must map node IDs to their phases' outcomes and seconds"
+    return None
+
+
+def read_shard_reports(job: str, directory: Path) -> tuple[ShardReports, list[str]]:
+    """Read every leg's reports of ``job`` below ``directory``.
+
+    ``actions/download-artifact`` puts each artifact it downloads by pattern
+    in a directory named after it, which ``shard_artifact_name`` gives. Return
+    the reports by Python version and shard, and an error for each report that
+    does not load or does not follow the layout.
+    """
+
+    reports: ShardReports = {}
+    errors: list[str] = []
+    for leg in sorted(directory.iterdir()) if directory.is_dir() else ():
+        match = _SHARD_ARTIFACT.fullmatch(leg.name)
+        if not leg.is_dir() or match is None or match["job"] != job:
+            continue
+        key = (match["python"], int(match["shard"]))
+        reports.setdefault(key, [])
+        for path in sorted(leg.rglob("*.json")):
+            try:
+                report = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                errors.append(f"{path}: {error}")
+                continue
+            problem = _shard_report_problem(report)
+            if problem is not None:
+                errors.append(f"{path}: {problem}")
+                continue
+            reports[key].append((path, report))
+    return reports, errors
+
+
+def _test_file(node: str) -> str:
+    return node.split("::", 1)[0]
+
+
+def shard_check_errors(job: str, reports: ShardReports) -> tuple[str, ...]:
+    """Return errors unless the reports show each test of ``job`` ran once.
+
+    For each Python version that sent a report, each of the plan's shards must
+    have sent one, and their reports must name only that version. Within one
+    shard, pytest collected each test once and every test it collected
+    finished (its teardown ran) without failing, and no test has results that
+    were not collected. Across the shards of a version, each file the plan
+    lists for ``job`` ran in exactly the shard the plan assigns it to.
+    """
+
+    count = SHARD_COUNTS[job]
+    assigned = {
+        repository_path(path): index
+        for index, shard in enumerate(shard_assignment(job), start=1)
+        for path in shard
+    }
+    versions = sorted({version for version, _ in reports})
+    if not versions:
+        return (f"{job}: no leg sent a test report",)
+    errors = [
+        f"{job}: python {version} shard {shard} is not one of the plan's {count} shards"
+        for version, shard in sorted(reports)
+        if not 1 <= shard <= count
+    ]
+    for version in versions:
+        ran_in: dict[str, set[int]] = defaultdict(set)
+        for shard in range(1, count + 1):
+            leg = f"python {version} shard {shard}"
+            legs_reports = reports.get((version, shard), [])
+            if not legs_reports:
+                errors.append(f"{leg}: sent no test report")
+                continue
+            collected = Counter(
+                node for _, report in legs_reports for node in report["collected"]
+            )
+            phases: dict[str, Mapping[str, str]] = {}
+            for path, report in legs_reports:
+                if report["python_version"] != version:
+                    errors.append(
+                        f"{path}: written by python {report['python_version']}, "
+                        f"in the leg of python {version}"
+                    )
+                for node, entry in report["tests"].items():
+                    if node in phases:
+                        errors.append(f"{leg}: {node} ran in two pytest processes")
+                    phases[node] = entry["phases"]
+            for node, times in collected.items():
+                ran_in[_test_file(node)].add(shard)
+                outcomes = phases.get(node, {})
+                if times > 1:
+                    errors.append(f"{leg}: pytest collected {node} {times} times")
+                if "teardown" not in outcomes:
+                    errors.append(f"{leg}: {node} did not finish")
+                elif "failed" in outcomes.values():
+                    errors.append(f"{leg}: {node} failed")
+            errors.extend(
+                f"{leg}: {node} has results, but pytest did not collect it"
+                for node in phases
+                if node not in collected
+            )
+        for test_file, shards in sorted(ran_in.items()):
+            planned = assigned.get(test_file)
+            if planned is None:
+                errors.append(
+                    f"python {version}: {test_file} ran, and the plan doesn't "
+                    f"list it for {job}"
+                )
+            elif shards != {planned}:
+                errors.append(
+                    f"python {version}: {test_file} ran in shard "
+                    f"{', '.join(map(str, sorted(shards)))}, and the plan "
+                    f"assigns it to shard {planned}"
+                )
+        errors.extend(
+            f"python {version}: no test of {test_file} ran, and the plan assigns "
+            f"it to shard {planned}"
+            for test_file, planned in assigned.items()
+            if test_file not in ran_in
+        )
+    return tuple(errors)
+
+
+def check_shards(job: str, directory: Path) -> None:
+    """Fail unless the legs' reports below ``directory`` show each test of
+    ``job`` ran once in each Python version (``shard_check_errors``)."""
+
+    reports, errors = read_shard_reports(job, directory)
+    for (version, shard), legs_reports in sorted(reports.items()):
+        tests = {
+            node: entry
+            for _, report in legs_reports
+            for node, entry in report["tests"].items()
+        }
+        files = {_test_file(node) for node in tests}
+        seconds = sum(entry["seconds"] for entry in tests.values())
+        print(
+            f"python {version} shard {shard}: {len(files)} files, {len(tests)} "
+            f"tests, {seconds / 60:.1f} minutes in tests",
+            flush=True,
+        )
+    errors.extend(shard_check_errors(job, reports))
+    if errors:
+        shown = errors[:SHOWN_ERRORS_LIMIT]
+        if len(errors) > len(shown):
+            shown.append(f"and {len(errors) - len(shown)} more")
+        raise SystemExit(
+            f"{job}: the shards did not run each test once:\n  " + "\n  ".join(shown)
+        )
+    print("shards=ok", flush=True)
+
+
+def record_file_seconds(directory: Path) -> None:
+    """Rewrite ``FILE_SECONDS_PATH`` from the shard reports below ``directory``.
+
+    A file's seconds are the sum of its tests' seconds in one Python version's
+    legs, the larger where both versions ran it. Files the reports leave out
+    keep their recorded seconds, and files no longer in the checkout lose
+    theirs.
+    """
+
+    measured: dict[str, float] = {}
+    for job in SHARD_COUNTS:
+        reports, errors = read_shard_reports(job, directory)
+        if errors:
+            raise SystemExit("unreadable shard reports:\n  " + "\n  ".join(errors))
+        by_version: dict[str, dict[str, float]] = defaultdict(
+            lambda: defaultdict(float)
+        )
+        for (version, _), legs_reports in reports.items():
+            for _, report in legs_reports:
+                for node, entry in report["tests"].items():
+                    by_version[version][_test_file(node)] += entry["seconds"]
+        for files in by_version.values():
+            for test_file, seconds in files.items():
+                measured[test_file] = max(measured.get(test_file, 0.0), seconds)
+    if not measured:
+        raise SystemExit(f"no shard reports below {directory}")
+    present = {repository_path(path) for path in test_files()}
+    table = {
+        path: seconds for path, seconds in file_seconds().items() if path in present
+    }
+    table.update(
+        {
+            path: round(seconds, 1)
+            for path, seconds in measured.items()
+            if path in present
+        }
+    )
+    FILE_SECONDS_PATH.write_text(
+        json.dumps(table, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    print(
+        f"recorded the seconds of {len(measured)} files in "
+        f"{_shown_path(FILE_SECONDS_PATH)}"
+    )
+
+
 def describe() -> str:
     """Return a human-readable description generated from the registry."""
 
@@ -856,6 +1297,9 @@ def verify() -> None:
     errors.extend(
         f"{name}: group is empty" for name, count in counts.items() if count == 0
     )
+    # The plan lists no file of a job with an empty group, so it cannot split one.
+    if all(counts.values()):
+        errors.extend(shard_errors())
     if errors:
         raise SystemExit("invalid test plan:\n  " + "\n  ".join(errors))
 
@@ -1087,8 +1531,16 @@ def main(argv: list[str] | None = None) -> int:
     list_parser.add_argument("group", choices=tuple(TEST_GROUPS))
     list_job_parser = commands.add_parser("list-job")
     list_job_parser.add_argument("job", choices=JOBS)
+    list_job_parser.add_argument(
+        "--shard", type=int, help="list only this shard's files, from 1"
+    )
     commands.add_parser("select-countries")
     commands.add_parser("require-results")
+    check_parser = commands.add_parser("check-shards")
+    check_parser.add_argument("job", choices=tuple(SHARD_COUNTS))
+    check_parser.add_argument("directory", type=Path)
+    record_parser = commands.add_parser("record-file-seconds")
+    record_parser.add_argument("directory", type=Path)
     args = parser.parse_args(argv)
 
     if args.command == "verify":
@@ -1101,12 +1553,21 @@ def main(argv: list[str] | None = None) -> int:
         for path in selected_files(args.group):
             print(path.relative_to(ROOT))
     elif args.command == "list-job":
-        for path in selected_files_for_job(args.job):
+        files = (
+            selected_files_for_job(args.job)
+            if args.shard is None
+            else selected_files_for_shard(args.job, args.shard)
+        )
+        for path in files:
             print(path.relative_to(ROOT))
     elif args.command == "select-countries":
         write_country_selection()
     elif args.command == "require-results":
         require_results()
+    elif args.command == "check-shards":
+        check_shards(args.job, args.directory)
+    elif args.command == "record-file-seconds":
+        record_file_seconds(args.directory)
     return 0
 
 
