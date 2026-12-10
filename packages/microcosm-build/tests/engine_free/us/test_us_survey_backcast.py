@@ -502,6 +502,20 @@ def test_survey_years_and_names_are_read_where_they_enter(frames):
         sb.survey_backcast_actuals(
             base, target, source=SOURCE, quantities="census_population_total"
         )
+    # Only registered quantities: a tax-unit or SPM-unit quantity reads raw
+    # columns the reader does not check.
+    for name in ("soi_wages", "fns_snap_households"):
+        with pytest.raises(BackcastInputError, match="only its registered quantities"):
+            sb.survey_backcast_actuals(
+                base,
+                target,
+                source=SOURCE,
+                quantities=("census_population_total", name),
+            )
+    some = sb.survey_backcast_actuals(
+        base, target, source=SOURCE, quantities=("census_population_total",)
+    )
+    assert {actual.quantity for actual in some} == {"census_population_total"}
 
 
 @pytest.mark.parametrize(
@@ -632,6 +646,44 @@ def test_raw_columns_are_refused_where_they_would_be_coerced(table, column, valu
         BackcastInputError, match=f"{table} {column} has 1 value that is"
     ):
         sb._require_raw_columns(tables)
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "values"),
+    [
+        ("person", "RESNSS1", np.array([0, 2**53 + 1], dtype=np.int64)),
+        ("person", "RESNSS2", np.array([0, 2**53 + 1], dtype=np.uint64)),
+        ("household", "GESTFIPS", np.array([6.0, 2.0**53 + 2])),
+        ("household", "HSUP_WGT", np.array([100, 2**53 + 1], dtype=np.int64)),
+        ("household", "H_SEQ", np.array([1.0, 2.0**53 + 2])),
+        ("person", "PH_SEQ", np.array([1, 2**53 + 1], dtype=np.int64)),
+    ],
+)
+def test_typed_raw_columns_are_refused_just_past_their_bounds(table, column, values):
+    """Each bound on the integer and float paths, just outside, with no cast
+    to object: a code or household id past 2**53, which its readers take
+    through float64, and an integer weight a float rounds."""
+    tables = _raw_tables()
+    tables[table][column] = values
+    with pytest.raises(
+        BackcastInputError, match=f"{table} {column} has 1 value that is"
+    ):
+        sb._require_raw_columns(tables)
+
+
+def test_household_ids_of_different_types_past_2_53_are_refused():
+    """Round-22b pre-review P0: unit construction joins persons to
+    households through float64 when PH_SEQ and H_SEQ differ in type, so a
+    person whose PH_SEQ is 2**53 + 1 took the weight and state of household
+    2**53 and the pool's orphan check passed. Ids past 2**53 are refused;
+    ids up to 2**53 of either type join exactly and pass."""
+    tables = _raw_tables()
+    tables["household"]["H_SEQ"] = np.array([2.0**53, 5.0])
+    tables["person"]["PH_SEQ"] = np.array([2**53 + 1, 5], dtype=np.int64)
+    with pytest.raises(BackcastInputError, match="person PH_SEQ has 1 value"):
+        sb._require_raw_columns(tables)
+    tables["person"]["PH_SEQ"] = np.array([2**53, 5], dtype=np.int64)
+    sb._require_raw_columns(tables)
 
 
 def test_raw_columns_accept_values_just_inside_their_bounds():

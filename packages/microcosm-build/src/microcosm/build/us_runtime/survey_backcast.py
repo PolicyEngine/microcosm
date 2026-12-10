@@ -341,9 +341,14 @@ def _is_code(value: object, allowed: set[int]) -> bool:
     return exact is not None and exact.denominator == 1 and exact.numerator in allowed
 
 
-#: The raw columns unit construction and the carried inputs coerce or fill,
-#: as (table, column, what each value must be, whole, least value), beside
-#: ``A_AGE`` and ``A_SEX`` (:data:`_RAW_CODES`). Unit construction reads the
+#: The raw columns that household membership, the household weight and
+#: state, the Social Security split and the person relationships read, which
+#: unit construction and the carried inputs coerce or fill, as (table,
+#: column, what each value must be, whole, least value), beside ``A_AGE`` and
+#: ``A_SEX`` (:data:`_RAW_CODES`). Unit construction joins persons to
+#: households by ``PH_SEQ`` and ``H_SEQ``, through float64 when their types
+#: differ, so both must be whole numbers of at most 2**53, where that join is
+#: exact. It reads the
 #: household weight as ``pd.to_numeric(errors="coerce")`` filled with 0 and
 #: the state code as int64; in every file its marital units read the line
 #: and spouse codes through float64, a missing or negative one as 0, and its
@@ -360,8 +365,14 @@ def _is_code(value: object, allowed: set[int]) -> bool:
 #: parent only from a code above 0, so -1 reads as no parent. No column here
 #: is an income that can be a loss: ``SS_VAL`` runs from 0 to 99999. Codes
 #: are bounded by 2**53, which every code reader's float64 holds exactly;
-#: the codebooks' largest code is 56.
+#: the codebooks' largest code is 56. Unit construction also coerces
+#: ``A_MARITL``, ``A_EXPRRP``, ``PF_SEQ`` and ``SPM_ID``, which only tax,
+#: family and SPM units read; they are not checked, since every registered
+#: survey-backcast quantity is a person count or amount weighted by the
+#: household weight, and :func:`survey_backcast_actuals` refuses any other.
 _RAW_NUMBERS = (
+    ("household", "H_SEQ", "a whole, nonnegative id of at most 2**53", True, 0),
+    ("person", "PH_SEQ", "a whole, nonnegative id of at most 2**53", True, 0),
     ("household", "HSUP_WGT", "a finite, nonnegative number", False, 0),
     ("household", "GESTFIPS", "a whole, nonnegative code", True, 0),
     ("person", "SS_VAL", "a finite, nonnegative amount", False, 0),
@@ -379,8 +390,10 @@ _LARGEST_CODE = 2**53
 
 
 def _require_raw_columns(tables: Mapping[str, pd.DataFrame]) -> None:
-    """Refuse a survey file whose raw columns unit construction or the
-    carried inputs would coerce or fill.
+    """Refuse a survey file whose raw columns, among those household
+    membership, weights and state, the Social Security split and person
+    relationships read, unit construction or the carried inputs would
+    coerce or fill.
 
     Each column :data:`_RAW_NUMBERS` and :data:`_RAW_RELATIONSHIP_NUMBERS`
     name must be present (``GESTFIPS`` only where present: unit construction
@@ -735,18 +748,29 @@ def survey_backcast_actuals(
     source: Source,
     quantities: Sequence[str] = SURVEY_BACKCAST_QUANTITIES,
 ) -> ActualSet:
-    """The registered quantities measured on both frames, one series.
+    """The registered quantities measured on both frames, one series. Only
+    registered quantities (or some of them) are measured; any other name is
+    refused, since the survey reader checks only the raw columns they read.
 
     Values are calendar-year receipt and amounts (the ASEC's income-year
     concept) and persons as surveyed in March of the following year; both
     years are measured the same way, so their growth compares like with like.
     """
-    chosen = [
-        us_quantity(name)
-        for name in _read_collection(
-            quantities, "quantities", BackcastInputError, item="quantity name"
+    names = _read_collection(
+        quantities, "quantities", BackcastInputError, item="quantity name"
+    )
+    # The reader checks the raw columns the registered quantities read
+    # (:func:`_require_raw_columns`): each counts or sums persons on the
+    # household weight. Another US quantity can read tax, family or SPM
+    # units, whose raw columns the reader does not check.
+    unregistered = [name for name in names if name not in SURVEY_BACKCAST_QUANTITIES]
+    if unregistered:
+        raise BackcastInputError(
+            f"The survey backcast measures only its registered quantities, not "
+            f"{', '.join(map(repr, unregistered))}: the survey reader checks "
+            "only the raw columns those read."
         )
-    ]
+    chosen = [us_quantity(name) for name in names]
     actuals: list[Actual] = []
     for survey in (_survey(base, "base"), _survey(target, "target")):
         actuals += actuals_from_frame(
