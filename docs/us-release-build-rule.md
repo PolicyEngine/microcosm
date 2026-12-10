@@ -368,7 +368,7 @@ The engine lock that also blocked it is fixed. Main resolved policyengine-us
 2.2.1, policyengine-core 3.32.5 and spm-calculator 1.0.0 from microcosm#936,
 and resolves policyengine-us 2.145.3, policyengine-core 3.36.1 and
 spm-calculator 1.1.0 for the next national build
-([runbook](us-national-build-runbook.md)).
+([runbook](national-build-runbook.md)).
 
 **16 November 2026:** all four causes are answered on the `--base-h5` arm,
 which route A (`tools/route_a/route_a.sh`) drives:
@@ -589,8 +589,8 @@ cache does not hold, which computes household `income_tax` with the reform's
 variable set to zero (11 reforms, so 12 passes). The build, and its export
 audit (`--audit-export-targets`), run these passes in the shared worker pool
 (`microcosm.build.worker_pool`, tracker task 2.3 · 1) when the machine has
-room; every other caller of `_materialize_target_frame` runs them in its own
-process, as before.
+room; every other caller of `_materialize_target_frame_and_rows` runs them
+in its own process, as before.
 
 - The build process writes each household batch once to its own file, with
   the SHA-256 of its bytes (`microcosm.build.us_runtime.household_batch_files`,
@@ -607,14 +607,17 @@ process, as before.
   the last reform it built until it gets a unit of another reform. It checks
   a reform's behavioral-response parameters where it builds the reform's
   rules, as the serial pass does.
-- The build process places each unit's values at its households' positions,
-  in unit order, as the serial loop does, and writes a reform's values to
-  the reform cache when the reform's last unit is placed. Reform values the
+- The build process takes each unit's values in unit order, as the serial
+  loop does: it adds a base unit's household columns to the target rows,
+  keeping only the base `income_tax` for every household (tracker task
+  2.4 · 4), and places a reform unit's `income_tax` at its households'
+  positions. It writes a reform's values to the reform cache when the
+  reform's last unit is placed. Reform values the
   cache holds run no unit. A unit that fails on every attempt stops the pool
   at once, so a reform whose last units finished but were not yet placed is
   not written to the cache, where the serial loop would have written every
   reform before the failing one; the next attempt compiles it again. The
-  target frame, the registry and the
+  target frame, the target rows, the registry and the
   compilation record are byte-identical to the serial loop's, apart from the
   record's `target_compilation_workers` block.
 - An exception in a unit is returned to the build process with the unit's
@@ -1144,8 +1147,8 @@ certification does, so its baseline is certification's shared pass.
 `post_export_scoring`. Poverty rows stay record-only. Before the export write
 the build frees the target frame and the calibration result's target tables.
 A result frame that `Frame.with_weights` builds from the target frame (the
-dense result, an L0 selection) shares every table's memory with it, target
-columns included, so the tables are freed only once both the target frame and
+dense result, an L0 selection) shares every table's memory with it, so the
+tables are freed only once both the target frame and
 those result frames are dropped. Dense and L0 results drop those frames; exact-k
 substitutes the clean export frame for its receipt's later household-count
 check. The fixture sweep does not measure

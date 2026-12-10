@@ -27,6 +27,7 @@ import pytest
 from microcosm.build.us_runtime.h5_io import write_nullable_us_h5
 from microcosm.calibrate import TargetRegistry
 from microcosm.calibrate.registry import TargetSpec
+from microcosm.calibrate.target_rows import target_rows_from_household_columns
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.paths import paths_for
 
@@ -220,14 +221,43 @@ def _patch_release_seams(module, monkeypatch) -> None:
     monkeypatch.setattr(release, "_with_base_population_mass_repair", _identity_repair)
     monkeypatch.setattr(release, "_base_population_scale_gate", _stub_gate)
     monkeypatch.setattr(release, "_health_input_signal_gate", _stub_gate)
-    monkeypatch.setattr(release, "_materialize_target_frame", _fixture_materialize)
+    monkeypatch.setattr(
+        release, "_materialize_target_frame_and_rows", _fixture_materialize
+    )
     monkeypatch.setattr(release, "_read_cd_vintage_support_provenance", _stub_cd_probe)
 
 
 def _fixture_materialize(frame, specs, **kwargs):
-    """The same engine-free materializer in the parent and spawned children."""
+    """The same engine-free materializer in the parent and spawned children.
+
+    As target compilation does, it returns each target measure the household
+    table holds as a target row, and leaves that column out of the target
+    frame.
+    """
+    household = frame.table("household")
+    measures = [
+        measure
+        for measure in dict.fromkeys(spec.measure for spec in specs)
+        if isinstance(measure, str)
+        and measure != "household_id"
+        and measure in household.columns
+    ]
+    target_frame = Frame(
+        {
+            entity: (
+                household.drop(columns=measures)
+                if entity == "household"
+                else frame.table(entity)
+            )
+            for entity in frame.entities
+        },
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        frame.strata,
+    )
     return (
-        frame,
+        target_frame,
+        target_rows_from_household_columns(household, measures),
         TargetRegistry(list(specs), country="us"),
         {
             "declared_targets": len(specs),
@@ -269,7 +299,7 @@ def _failing_fixture_materialize(frame, specs, **kwargs):
 def _initialize_failing_fixture_slice_worker(*args):
     state = _initialize_fixture_slice_worker(*args)
     module = _load_head_to_head_module()
-    module.release._materialize_target_frame = _failing_fixture_materialize
+    module.release._materialize_target_frame_and_rows = _failing_fixture_materialize
     return state
 
 

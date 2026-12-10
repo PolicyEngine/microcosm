@@ -15,10 +15,16 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
+from microcosm.build.us_runtime.local_materialize_pool import (
+    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
+)
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
+)
+from test_support.microcosm_build.us_local_materialize_pool import (
+    materialize_stand_in,
 )
 
 _HT2 = "irs_soi.historic_table_2.state_broad_totals.v1"
@@ -356,7 +362,10 @@ def test_no_county_materialization_matches_pre_county_surface(
             carrier_check={},
         )
 
-    monkeypatch.setattr(module, "materialize_chunked", materialize)
+    monkeypatch.setattr(
+        module, "prepare_materialize_chunks", materialize_stand_in(module, materialize)
+    )
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
     captured = {}
 
     def checkpoint(_struct, matrix, specs, roles, directory):

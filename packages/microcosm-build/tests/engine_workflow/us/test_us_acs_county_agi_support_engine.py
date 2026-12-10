@@ -19,6 +19,7 @@ import sys
 import numpy as np
 import pandas as pd
 
+from microcosm.calibrate.target_rows import household_values
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_batched_target_materialization import (
     _load_builder_module,
@@ -439,15 +440,13 @@ def test_household_agi_counts_only_heads_and_spouses_as_the_soi_row_does(
     }
 
     builder = _load_builder_module()
-    target_frame, _registry, compilation = builder._materialize_target_frame(
+    _, target_rows, _registry, compilation = builder._materialize_target_frame_and_rows(
         _frame(with_nulls=False),
         (_soi("agi_amount", "adjusted_gross_income"),),
         maximum_microsim_batch_size=None,
     )
     assert compilation["dropped_target_names"] == []
-    np.testing.assert_array_equal(
-        target_frame.table("household")["agi_amount"].to_numpy(dtype=np.float64), agi
-    )
+    np.testing.assert_array_equal(household_values(target_rows, "agi_amount"), agi)
 
 
 def test_r2s_own_agi_pass_stores_the_soi_rows_agi(tmp_path) -> None:
