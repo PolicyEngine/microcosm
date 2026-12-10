@@ -283,10 +283,18 @@ def _parent_pointers(
     the pointers differently — the release gate asserts the identity
     between them, and one normalization is what makes it hold.
     ``household_column`` names the household the line pointers resolve
-    within (see :func:`_own_children_in_household`).
+    within (see :func:`_own_children_in_household`). ``PH_SEQ`` is read as
+    a number, as it always was. Any other key is a frame membership id and
+    is compared by its own value, as the other post-clone pointer resolvers
+    compare ``person_household_id``: reading it as a number would merge the
+    ids ``"01"`` and ``"1"`` and give an id such as ``"household-a"`` no
+    household at all.
     """
 
-    household = pd.to_numeric(frame[household_column], errors="coerce").to_numpy()
+    if household_column == _PRE_CLONE_HOUSEHOLD_COLUMN:
+        household = pd.to_numeric(frame[household_column], errors="coerce").to_numpy()
+    else:
+        household = frame[household_column].to_numpy()
     pointers = [
         pd.to_numeric(frame[column], errors="coerce").to_numpy()
         for column in _PARENT_POINTER_COLUMNS
@@ -314,7 +322,7 @@ def _own_children_in_household(
     ``PH_SEQ`` key would count the children of every household sharing it.
     """
 
-    counts: dict[tuple[float, float], int] = {}
+    counts: dict[tuple[object, float], int] = {}
     household_key, pointers = _parent_pointers(frame, household_column=household_column)
     for pointer in pointers:
         for household, parent_line in zip(household_key, pointer, strict=True):

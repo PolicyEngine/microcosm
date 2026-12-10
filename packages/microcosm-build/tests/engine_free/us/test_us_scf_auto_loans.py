@@ -406,6 +406,47 @@ def test_reference_child_count_stays_inside_its_own_household_after_the_clone() 
     )
 
 
+def test_reference_child_count_compares_household_ids_by_their_own_value() -> None:
+    # A frame may carry its household ids as text. Reading them as numbers
+    # would merge "01" with "1" (two children each) and give "household-a"
+    # no household (no children).
+    household_ids = ["01", "1", "household-a"]
+    person = pd.concat([_person_rows(1)] * 3, ignore_index=True)
+    person["person_household_id"] = np.repeat(household_ids, 2).astype(object)
+    person["person_id"] = np.arange(1, 7)
+    person["PH_SEQ"] = np.repeat([5, 6, 7], 2)
+    person["age"] = [45.0, 12.0] * 3
+    person["A_MARITL"] = 7
+    person.loc[person["A_LINENO"] == 2, "PEPAR1"] = 1
+    ids = np.array(household_ids, dtype=object)
+    for group, prefix in (
+        ("tax_unit", "tu-"),
+        ("spm_unit", "spm-"),
+        ("family", "fam-"),
+    ):
+        person[f"person_{group}_id"] = prefix + person["person_household_id"]
+    person["person_marital_unit_id"] = np.arange(6) + 4_000
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame({"household_id": ids}),
+            "tax_unit": pd.DataFrame({"tax_unit_id": "tu-" + ids}),
+            "spm_unit": pd.DataFrame({"spm_unit_id": "spm-" + ids}),
+            "family": pd.DataFrame({"family_id": "fam-" + ids}),
+            "marital_unit": pd.DataFrame({"marital_unit_id": np.arange(6) + 4_000}),
+        },
+        US_SCHEMA,
+        {"household": Weights(values=np.full(3, 1_000_000.0), kind=WeightKind.DESIGN)},
+    )
+
+    features = _recipient_household_predictor_table(frame)
+
+    assert features.index.tolist() == household_ids
+    np.testing.assert_array_equal(
+        features["own_children_in_household"].to_numpy(), [1.0, 1.0, 1.0]
+    )
+
+
 def test_imputation_is_household_grain_nonnegative_and_deterministic() -> None:
     frame = _us_frame(_person_rows(80))
     donor = _ready_donor()
