@@ -2923,7 +2923,9 @@ def require_cell_coverage(
     Static aging matches cells by equality, so a person whose cell values
     the projection does not carry (an age of 82 against cells banded at 80)
     is left out of every fitted cell, and one in a cell whose base-year count
-    is zero has an undefined cell growth. Both are refused, naming examples.
+    is zero gets no growth from the projection (static aging raises if the
+    cell's count turns positive and otherwise keeps the frame's count). Both
+    are refused, naming examples.
     The method is named by a string, the projection read as the harness
     reads one (:func:`_read_projection`) and the base year as an integer.
     """

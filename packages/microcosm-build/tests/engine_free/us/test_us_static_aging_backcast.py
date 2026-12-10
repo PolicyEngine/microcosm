@@ -698,6 +698,17 @@ def test_methods_and_variants_are_named_and_checked():
     )
     assert [m.name for m in methods] == ["uniform_per_capita", "static_aging", "tight"]
     assert "max_weight_ratio=2" in methods[2].description
+    # A raking variant sets Adam's own settings to null; test_backcast runs
+    # one.
+    (raking,) = us.us_methods(
+        [],
+        [
+            'raking:method="raking",epochs=null,learning_rate=null,'
+            "l2_lambda=null,seed=null"
+        ],
+    )
+    for setting in ("method=raking", "epochs=None", "seed=None", "anchor=frame"):
+        assert setting in raking.description
     with pytest.raises(BackcastInputError, match="Unknown method"):
         us.us_methods(["raking"])
     with pytest.raises(BackcastInputError, match="NAME:key=value"):
@@ -1129,17 +1140,61 @@ def test_the_settings_guard_sees_every_binding():
 
 
 def test_static_aging_settings_are_the_annual_builders():
-    """Every keyword the annual builder passes to ``static_aging``, other than
-    the inputs the harness supplies, is in STATIC_AGING_SETTINGS with the
-    builder's value: a literal there, or the default of the builder parameter
-    it passes through unchanged. The builder's command line passes those
-    parameters explicitly, so its defaults must agree too."""
+    """Every setting the annual builder gives ``static_aging`` under its
+    default aging method (``adam``) is in STATIC_AGING_SETTINGS with the
+    builder's value: a literal there, a constant of the builder's module, or
+    the default of the builder parameter it passes, as the builder resolves
+    it (a ``max_weight_ratio`` of None, the default, is the builder's cap).
+    The builder's command line passes those parameters explicitly, so its
+    defaults must agree too. Its one ``static_aging`` call passes the
+    harness's inputs, those options and, with a marital margin only,
+    ``nested``."""
     from microcosm.build import us_annual_static_aging as builder_module
 
     builder = builder_module.build_annual_static_aging
     defaults = inspect.signature(builder).parameters
+    assert defaults["aging_method"].default == "adam"
     tree = ast.parse(inspect.getsource(builder))
     assigned = _bound_names(tree)
+    options = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["aging_options"]
+        and isinstance(node.value, ast.Dict)
+        and any(
+            isinstance(key, ast.Constant)
+            and key.value == "method"
+            and ast.unparse(value) == "ADAM"
+            for key, value in zip(node.value.keys, node.value.values, strict=True)
+        )
+    ]
+    assert len(options) == 1
+    settings = {}
+    for key, value in zip(options[0].keys, options[0].values, strict=True):
+        assert isinstance(key, ast.Constant), ast.unparse(options[0])
+        if isinstance(value, ast.Constant):
+            settings[key.value] = value.value
+            continue
+        assert isinstance(value, ast.Name), ast.unparse(value)
+        if value.id in defaults:
+            default = defaults[value.id].default
+            parser_default = builder_module.command_parser().get_default(value.id)
+            assert parser_default == default, value.id
+            if value.id == "max_weight_ratio":
+                assert default is None
+                # The builder's own resolution of None, for this method.
+                assert "max_weight_ratio = _DEFAULT_MAX_WEIGHT_RATIO" in (
+                    inspect.getsource(builder)
+                )
+                default = builder_module._DEFAULT_MAX_WEIGHT_RATIO
+            else:
+                assert value.id not in assigned, f"the builder reassigns {value.id}"
+            settings[key.value] = default
+        else:
+            settings[key.value] = getattr(builder_module, value.id)
+    assert settings == dict(us.STATIC_AGING_SETTINGS)
+    assert us.STATIC_AGING_SETTINGS["max_weight_ratio"] == 5.0
     calls = [
         node
         for node in ast.walk(tree)
@@ -1149,23 +1204,11 @@ def test_static_aging_settings_are_the_annual_builders():
     ]
     assert len(calls) == 1
     (call,) = calls
-    inputs = {"base_year", "years", "demographics", "series", "column_series"}
-    settings = {}
-    for keyword in call.keywords:
-        assert keyword.arg is not None, "the builder passes **kwargs to static_aging"
-        if keyword.arg in inputs:
-            continue
-        value = keyword.value
-        if isinstance(value, ast.Constant):
-            settings[keyword.arg] = value.value
-        else:
-            assert isinstance(value, ast.Name), ast.unparse(value)
-            assert value.id in defaults, ast.unparse(value)
-            assert value.id not in assigned, f"the builder reassigns {value.id}"
-            settings[keyword.arg] = defaults[value.id].default
-            parser_default = builder_module.command_parser().get_default(value.id)
-            assert parser_default == defaults[value.id].default, value.id
-    assert settings == dict(us.STATIC_AGING_SETTINGS)
+    named = {keyword.arg for keyword in call.keywords if keyword.arg is not None}
+    assert named == {"base_year", "years", "demographics", "series", "column_series"}
+    assert [
+        ast.unparse(keyword.value) for keyword in call.keywords if keyword.arg is None
+    ] == ["aging_options", "{'nested': nested} if nested else {}"]
     with pytest.raises(TypeError):
         us.STATIC_AGING_SETTINGS["epochs"] = 1  # type: ignore[index]
 

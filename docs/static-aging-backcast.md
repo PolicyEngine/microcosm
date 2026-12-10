@@ -14,8 +14,8 @@ published actuals and a command line.
 |---|---|---|
 | `uniform_per_capita` | Every weight × total population growth; a column on a national total × (total growth ÷ population growth); a column on an index × the index ratio | policyengine-us `data/economic_assumptions.py`, `tools/per_capita_uprating.py` |
 | `uniform_aggregate` | As above, but a column on a total × the total's full growth | policyengine-us before per-capita uprating |
-| `static_aging` | Weights recalibrated to demographic cells, then one factor per column against the reweighted total (one for each sign in a column of both signs) | `microcosm.calibrate.static_aging`, with the annual builder's settings |
-| variants | Static aging with other settings or another margin set | `static_aging_method(name, **settings)`; on the command line `--static-aging-variant NAME:key=value,...` |
+| `static_aging` | Weights recalibrated to demographic cells, then one factor per column against the reweighted total (one for each sign in a column of both signs) | `microcosm.calibrate.static_aging`, with the annual builder's settings for its default method, Adam |
+| variants | Static aging with other settings or another margin set | `static_aging_method(name, **settings)`; on the command line `--static-aging-variant NAME:key=value,...`, which starts from the Adam settings (a raking variant sets `epochs`, `learning_rate`, `l2_lambda` and `seed` to `null`, and `max_weight_ratio` too under `ratio_bounds="ladder"`) |
 
 A method is a `ProjectionMethod`: a name, a `project(frame, base_year,
 target_year, inputs)` function and a declaration of what it fits. New methods,
@@ -530,8 +530,9 @@ any frame:
   growth.
 - A targeted row scores an absolute log growth error of at most 2e-9, give
   or take rounding, so the gate needs no
-  tolerance of its own on targeted rows. A cell static aging could not reach
-  within its weight bounds shows in the held-out counts of its cells.
+  tolerance of its own on targeted rows. Under Adam, the default, a cell
+  static aging could not reach within its weight bounds shows in the
+  held-out counts of its cells; raking refuses the year instead.
 
 The planned gate:
 

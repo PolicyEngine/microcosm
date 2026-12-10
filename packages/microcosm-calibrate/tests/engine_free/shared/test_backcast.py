@@ -1039,6 +1039,22 @@ def test_static_aging_method_passes_settings_and_refuses_reserved_ones():
     result = _run(frame, inputs, actuals, methods=(chi_square,))
     assert set(result.table["method"]) == {"static_aging_chi_square"}
     assert "l2_basis=chi_square" in result.methods["static_aging_chi_square"]
+    # Static aging refuses Adam's own settings under raking: a variant that
+    # starts from them sets them to None, as the US command line's null does.
+    adam = {"epochs": 300, "learning_rate": 0.02, "l2_lambda": 0.0, "seed": 0}
+    raking = static_aging_method(
+        "static_aging_raking",
+        method="raking",
+        anchor="frame",
+        max_weight_ratio=5.0,
+        **dict.fromkeys(adam),
+    )
+    result = _run(frame, inputs, actuals, methods=(raking,))
+    assert set(result.table["method"]) == {"static_aging_raking"}
+    assert "method=raking" in result.methods["static_aging_raking"]
+    kept = static_aging_method("kept", method="raking", **adam)
+    with pytest.raises(ValueError, match="apply only to method='adam'"):
+        _run(frame, inputs, actuals, methods=(kept,))
 
 
 # --------------------------------------------------------------------------

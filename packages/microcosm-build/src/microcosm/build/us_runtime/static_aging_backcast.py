@@ -81,6 +81,7 @@ import pandas as pd
 
 from microcosm.build.us_annual_static_aging import (
     _AGE_CELL_COLUMN,
+    _DEFAULT_MAX_WEIGHT_RATIO,
     _SSA_AGE_BANDS,
     _SSA_AGE_TOP,
     age_cells,
@@ -220,21 +221,23 @@ AGE_BANDS: Mapping[int, int] = _SSA_AGE_BANDS
 
 _BUILDER_DEFAULTS = inspect.signature(build_annual_static_aging).parameters
 
-#: The annual builder's static-aging settings, which the CLI's
-#: ``static_aging`` method uses. ``epochs``, ``seed`` and ``max_weight_ratio``
-#: are the builder's defaults, read from its signature. ``anchor``,
-#: ``learning_rate`` and ``l2_lambda`` are literals the builder passes inline
-#: and exports nowhere, so they are copied here until the builder exports them
-#: (microcosm#1950: ``us_annual_static_aging`` is another change's file). A
-#: test reads the builder's ``static_aging`` call and its command-line
-#: defaults, and fails if any setting differs.
+#: The annual builder's static-aging settings under its default aging method
+#: (``adam``), which the CLI's ``static_aging`` method uses. ``epochs`` and
+#: ``seed`` are the builder's defaults, read from its signature;
+#: ``max_weight_ratio`` is the cap the builder applies when it is given none,
+#: its default. ``method``, ``anchor``, ``learning_rate`` and ``l2_lambda``
+#: are literals the builder passes inline and exports nowhere, so they are
+#: copied here until it exports them (``us_annual_static_aging`` is not this
+#: change's file). A test reads the builder's options for that method and
+#: its command-line defaults, and fails if any setting differs.
 STATIC_AGING_SETTINGS: Mapping[str, Any] = MappingProxyType(
     {
         "anchor": "frame",
         "epochs": _BUILDER_DEFAULTS["epochs"].default,
         "learning_rate": 0.02,
         "l2_lambda": 0.0,
-        "max_weight_ratio": _BUILDER_DEFAULTS["max_weight_ratio"].default,
+        "max_weight_ratio": _DEFAULT_MAX_WEIGHT_RATIO,
+        "method": "adam",
         "seed": _BUILDER_DEFAULTS["seed"].default,
     }
 )
@@ -2513,9 +2516,14 @@ def us_methods(
     """Methods by name, plus static-aging variants as ``NAME:key=value,...``.
 
     Names: ``uniform_per_capita``, ``uniform_aggregate``, ``static_aging``
-    (the annual builder's settings, :data:`STATIC_AGING_SETTINGS`). A
-    variant starts from those settings and overrides the given keys, for
-    example ``chi_square:l2_basis=\"chi_square\",l2_lambda=0.01``.
+    (the annual builder's settings for its default method, Adam:
+    :data:`STATIC_AGING_SETTINGS`). A variant starts from those settings
+    and overrides the given keys, for example
+    ``chi_square:l2_basis=\"chi_square\",l2_lambda=0.01``. Static aging
+    refuses Adam's own settings under raking, so a raking variant
+    (``method="raking"``) sets ``epochs``, ``learning_rate``,
+    ``l2_lambda`` and ``seed`` to ``null``, and ``max_weight_ratio`` too
+    under ``ratio_bounds="ladder"``.
     """
     builders = {
         "uniform_per_capita": lambda: uniform_growth(per_capita=True),
