@@ -1,8 +1,9 @@
 """The UK check file in the format that gives each check a group, with every
 result unchanged (tracker task 7b · 10).
 
-``fixtures/uk_gates_before_check_groups.json`` is ``uk/gates.json`` as it was
-before checks had groups, at commit 6264eb4b6. Every check must run as it
+``fixtures/uk_gates_before_check_groups.json`` is the UK check file as it was
+before checks had groups, at commit 6264eb4b6, when it was ``uk/gates.json``
+and listed its checks under ``gates``, each naming its ``gate``. Every check must run as it
 did: the same entries, the same digests, which every check report and the
 release contract pin, and the same verdict on any report.
 """
@@ -41,13 +42,18 @@ def _before() -> GatesManifest:
 
 
 def test_the_uk_check_file_differs_only_by_each_check_s_group() -> None:
+    """Besides the group, only the keys changed: ``checks`` for ``gates`` and
+    ``check`` for ``gate``."""
     after = json.loads(
         resources.files("microcosm.build.uk")
-        .joinpath("gates.json")
+        .joinpath("checks.json")
         .read_text(encoding="utf-8")
     )
-    for entry in after["gates"]:
+    entries = after.pop("checks")
+    for entry in entries:
         assert entry.pop("group") == "build"
+        entry["gate"] = entry.pop("check")
+    after["gates"] = entries
     assert after == _before_raw()
 
 

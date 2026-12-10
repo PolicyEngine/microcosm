@@ -548,7 +548,7 @@ def terminal_nodes(population):
             params={
                 **frame,
                 "country": "be",
-                **document("gates", "gates"),
+                **document("gates", "checks"),
                 "phase": "terminal",
                 "release_candidate": False,
             },
@@ -606,7 +606,7 @@ def evidence_nodes(graph, money, bindings, closure):
     spec = {
         "country": "be",
         "resources": {
-            "gates": read("gates"),
+            "checks": read("checks"),
             "money_normalization": money,
             "transport_graph": graph,
         },

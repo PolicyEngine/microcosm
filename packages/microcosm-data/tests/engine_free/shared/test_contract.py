@@ -5534,7 +5534,7 @@ def test_exact_k_uk_gate_battery_rejects_a_moved_manifest_digest(
     payload["gates_manifest_sha256"] = "b" * 64
     _rewrite_battery_report(directory, payload)
 
-    assert "committed uk/gates.json" in _battery_failures(directory)
+    assert "committed uk/checks.json" in _battery_failures(directory)
 
 
 def test_exact_k_uk_gate_battery_rejects_a_moved_spec_fingerprint(
@@ -7075,7 +7075,7 @@ def _uk_verification_report(directory: Path) -> dict:
             for check_id in checks
         },
         "check_file": {
-            "filename": "gates.json",
+            "filename": "checks.json",
             "sha256": "c" * 64,
             "gates_manifest_sha256": (contract._UK_GATE_BATTERY_GATES_MANIFEST_SHA256),
             "policy_sha256": contract._UK_GATE_BATTERY_POLICY_SHA256,

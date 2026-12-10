@@ -4,11 +4,11 @@ The verification command (``tools/verify_build.py``, tracker task 7b · 10)
 writes one report, :mod:`microcosm.data.verification_report`, for the build
 it verifies. Its check results come from the reports the check runner
 (:mod:`microcosm.build.gate_battery`) wrote while the build ran and while it
-was verified, and its check file is the country's ``gates.json``. This
+was verified, and its check file is the country's ``checks.json``. This
 module derives both, so each country's verification records them the same
 way:
 
-- :func:`check_file_reference` names the country's committed ``gates.json``
+- :func:`check_file_reference` names the country's committed ``checks.json``
   by the SHA-256 of its bytes and the two digests of its entries that each
   check report carries (``gates_manifest_sha256`` and ``policy_sha256``).
 - :func:`check_results` gives each check of the manifest its group, phase,
@@ -24,14 +24,11 @@ from collections.abc import Collection, Mapping
 from importlib import resources
 from typing import Any
 
-from microcosm.build.country_spec import GatesManifest
+from microcosm.build.country_spec import CHECK_FILE_NAME, GatesManifest
 from microcosm.build.gate_battery import gates_manifest_sha256, gates_policy_sha256
 from microcosm.data.verification_report import CHECK_GROUPS, combined_status
 
 __all__ = ["CHECK_FILE_NAME", "check_file_reference", "check_results"]
-
-#: The check file each country package holds.
-CHECK_FILE_NAME = "gates.json"
 
 
 def check_file_reference(country: str, gates: GatesManifest) -> dict[str, str]:

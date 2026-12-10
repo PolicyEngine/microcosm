@@ -411,7 +411,8 @@ def test_gate_details_must_be_plain_data_and_failure_text_loses_addresses() -> N
         extra=(
             {
                 "id": "toy_floor",
-                "gate": "support",
+                "check": "support",
+                "group": "build",
                 "phase": "terminal",
                 "criticality": "diagnostic",
                 "parameters": {"min_persons": 1},
@@ -517,7 +518,7 @@ def test_frameless_phase_names_its_missing_evidence() -> None:
 def test_configuration_errors_raise_rather_than_return_a_verdict() -> None:
     kernel = GateBatteryKernel(TOY_BINDINGS)
     typo = toy_gates()
-    typo["gates"][0]["parameters"] = {"max_ratoi": 2.0}
+    typo["checks"][0]["parameters"] = {"max_ratoi": 2.0}
     with pytest.raises(ValueError, match="does not route"):
         kernel.run(_context(_node(typo)))
     with pytest.raises(ValueError, match="not in the declared order"):
@@ -739,7 +740,8 @@ def _preflight_gates(*, min_persons: int, extra=()) -> dict:
         extra=(
             {
                 "id": "toy_support_floor",
-                "gate": "support",
+                "check": "support",
+                "group": "build",
                 "phase": "preflight",
                 "criticality": "release_blocking",
                 "parameters": {"min_persons": min_persons},
@@ -837,7 +839,7 @@ def test_upstream_must_share_the_manifest_document_not_just_its_policy_hash() ->
 
     lenient = _preflight_gates(min_persons=1000)
     strict = json.loads(json.dumps(lenient))
-    lenient["gates"][-1]["population_fact_check"] = True
+    lenient["checks"][-1]["population_fact_check"] = True
     smoke = _preflight_report(lenient, synthetic_smoke=True)
     assert decode_gate_report(smoke).artifact_permitted is True
     with pytest.raises(ValueError, match="different gate manifest"):
@@ -866,7 +868,8 @@ def test_an_earlier_phase_that_cannot_block_need_not_be_wired() -> None:
         extra=(
             {
                 "id": "toy_support_note",
-                "gate": "support",
+                "check": "support",
+                "group": "build",
                 "phase": "preflight",
                 "criticality": "diagnostic",
                 "parameters": {"min_persons": 1000},
@@ -880,7 +883,8 @@ def test_an_earlier_phase_that_cannot_block_need_not_be_wired() -> None:
 def test_a_blocked_upstream_leaves_not_applicable_entries_not_applicable() -> None:
     excused = {
         "id": "toy_excused",
-        "gate": "macro_realism",
+        "check": "macro_realism",
+        "group": "build",
         "phase": "terminal",
         "criticality": "release_blocking",
         "not_applicable": "Excused for the toy.",
@@ -926,7 +930,8 @@ def test_a_blocked_upstream_leaves_not_applicable_entries_not_applicable() -> No
                     extra=(
                         {
                             "id": "toy_macro",
-                            "gate": "macro_realism",
+                            "check": "macro_realism",
+                            "group": "build",
                             "phase": "terminal",
                             "criticality": "release_blocking",
                         },
@@ -1031,7 +1036,8 @@ def test_a_synthetic_smoke_build_records_but_does_not_block_a_fact_check(
 ) -> None:
     fact_check = {
         "id": "toy_population_floor",
-        "gate": "support",
+        "check": "support",
+        "group": "build",
         "phase": "terminal",
         "criticality": "release_blocking",
         "parameters": {"min_persons": 1000},

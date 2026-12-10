@@ -1,6 +1,6 @@
 {
   "country": "ca",
-  "fingerprint": "b377bae668b2b62ad011ea9b82976a67b9acc632ce401e752c63c2d186cee2e6",
+  "fingerprint": "bfd59edd305e8a8c8245d022b164739c99c60b3220d2d283532593db91ef4ff2",
   "gate_ids": [
     "weight_effective_sample_size",
     "weight_max_to_median_ratio",
@@ -11,8 +11,8 @@
   "geography_spine_stage": "assign_ca_provinces",
   "release": null,
   "resource_hashes": {
-    "country_package.json": "3854ccd1d3d0112bc745055aa126c1acd6fa0df17be055d8f972d78d2542493f",
-    "gates.json": "4dd72e1956a489ac46d4afe87033943b86f01fb74c3bc66099a7a911d06bc1cd",
+    "checks.json": "d41c5a6663cc780b2027247559b1ce880e47d23014f462ebe916407a9b4dd8d9",
+    "country_package.json": "8e50296f7bd735c354a85cdef7be567be9c1d22335fc0fb6cc035201e38d6891",
     "geography_spine.json": "d1b891f4d86c285722bb5d4ae4ab4f290c260043cf1e587548fba8f966747140",
     "mass_references.json": "73297274d2a6bc58c57b7f1826c9a24a2872f92db51e735fbbda8f1e937e6331",
     "source_stages.json": "999ca63258acd73ab90c9e516f93984dd0caa33f71c7b5c074e58ba6d85aa485",
@@ -31,7 +31,7 @@
     "spec/sources.yaml",
     "spec/spine.yaml",
     "spec/vintages.yaml",
-    "gates.json",
+    "checks.json",
     "geography_spine.json",
     "mass_references.json",
     "source_stages.json",

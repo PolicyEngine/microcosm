@@ -5,7 +5,7 @@ the frozen comparison register **and** the versioned invariant battery passes â€
 "machine-checked in one batched pass, and recorded in both manifests". This
 module is the one executor that makes that sentence true the same way for
 every country (microcosm#611): a country declares *which* gates run, *when*,
-and with *what* thresholds as pure data in its ``gates.json``
+and with *what* thresholds as pure data in its ``checks.json``
 (:class:`~microcosm.build.country_spec.GatesManifest`); the battery evaluates
 each phase's gates in one batch, writes the full report **before** any
 blocking decision, and leaves the block itself to a separate call so the

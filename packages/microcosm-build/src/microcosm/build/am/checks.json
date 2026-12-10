@@ -3,10 +3,10 @@
   "country": "am",
   "policy": "Armenia is greenfield and has no incumbent dataset, so parity, export_surface, and target_surface are deliberately absent. Public Armenian administrative and raw-survey margins govern the direct-column pool reweight; national accounts will provide broad macro backstops. CEQ and World Bank studies remain documented external validation-band candidates rather than gates until their facts are harvested into Ledger. Gates marked not_applicable are declarations awaiting evidence, not release blockers; active reference, coverage, support, audit, and output gates fail closed.",
   "phases": ["terminal"],
-  "gates": [
+  "checks": [
     {
       "id": "calibration_per_family_fit",
-      "gate": "per_family_fit",
+      "check": "per_family_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -15,7 +15,7 @@
     },
     {
       "id": "national_and_marz_admin_aggregates",
-      "gate": "aggregate_admin",
+      "check": "aggregate_admin",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -24,7 +24,7 @@
     },
     {
       "id": "community_assignment_fit",
-      "gate": "aggregate_admin",
+      "check": "aggregate_admin",
       "phase": "terminal",
       "criticality": "diagnostic",
       "group": "build",
@@ -33,7 +33,7 @@
     },
     {
       "id": "calibration_reference_inventory",
-      "gate": "calibration_reference_coverage",
+      "check": "calibration_reference_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -43,7 +43,7 @@
     },
     {
       "id": "target_profile_coverage",
-      "gate": "target_profile_coverage",
+      "check": "target_profile_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -63,7 +63,7 @@
     },
     {
       "id": "macro_realism_armstat_sna",
-      "gate": "macro_realism",
+      "check": "macro_realism",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -72,7 +72,7 @@
     },
     {
       "id": "donor_support_bounds",
-      "gate": "support",
+      "check": "support",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -82,7 +82,7 @@
     },
     {
       "id": "calibration_weights_audit",
-      "gate": "weights_audit",
+      "check": "weights_audit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -92,7 +92,7 @@
     },
     {
       "id": "exported_nonzero",
-      "gate": "exported_nonzero",
+      "check": "exported_nonzero",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -102,7 +102,7 @@
     },
     {
       "id": "nonnegative_columns",
-      "gate": "nonnegative_columns",
+      "check": "nonnegative_columns",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -112,7 +112,7 @@
     },
     {
       "id": "weight_effective_sample_size",
-      "gate": "weight_ess",
+      "check": "weight_ess",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -121,7 +121,7 @@
     },
     {
       "id": "weight_max_to_median_ratio",
-      "gate": "weight_ratio",
+      "check": "weight_ratio",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",

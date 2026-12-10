@@ -220,7 +220,7 @@ def test__given_greenfield_country_packages__then_canada_uses_the_typed_schema()
         "vintages",
     }
     assert legacy_paths == {
-        "gates.json",
+        "checks.json",
         "geography_spine.json",
         "mass_references.json",
         "source_stages.json",
@@ -290,9 +290,9 @@ def test__given_a_concept_mapping_module__then_only_a_rulespec_path_is_data(
     ("resource_path", "document", "refused"),
     [
         (
-            "packages/microcosm-build/src/microcosm/build/nz/gates.json",
+            "packages/microcosm-build/src/microcosm/build/nz/checks.json",
             {
-                "gates": [
+                "checks": [
                     {
                         "name": "exported_nonzero",
                         "parameters": {
@@ -308,9 +308,9 @@ def test__given_a_concept_mapping_module__then_only_a_rulespec_path_is_data(
             False,
         ),
         (
-            "packages/microcosm-build/src/microcosm/build/nz/gates.json",
+            "packages/microcosm-build/src/microcosm/build/nz/checks.json",
             {
-                "gates": [
+                "checks": [
                     {
                         "name": "exported_nonzero",
                         "parameters": {
@@ -328,7 +328,7 @@ def test__given_a_concept_mapping_module__then_only_a_rulespec_path_is_data(
         (
             "packages/microcosm-build/src/microcosm/build/nz/transport_graph.json",
             {
-                "gates": [
+                "checks": [
                     {
                         "parameters": {
                             "exemptions": {
@@ -345,7 +345,7 @@ def test__given_a_concept_mapping_module__then_only_a_rulespec_path_is_data(
         (
             "packages/microcosm-build/src/microcosm/build/nz/transport_graph.json",
             {
-                "pkg/nz/gates.json.gates[0].parameters.exemptions": {
+                "pkg/nz/checks.json.checks[0].parameters.exemptions": {
                     "social_security_only_temporary_entry_class_visa_holder": (
                         "Axiom input closure default (False): not observed."
                     ),
@@ -354,9 +354,9 @@ def test__given_a_concept_mapping_module__then_only_a_rulespec_path_is_data(
             True,
         ),
         (
-            "packages/microcosm-build/src/microcosm/build/nz/gates.json",
+            "packages/microcosm-build/src/microcosm/build/nz/checks.json",
             {
-                "gates[0].parameters.exemptions": {
+                "checks[0].parameters.exemptions": {
                     "social_security_only_temporary_entry_class_visa_holder": (
                         "Axiom input closure default (False): not observed."
                     ),
@@ -880,14 +880,14 @@ def _is_compiler_identity_field(
     # A gate's ``parameters.exemptions`` maps exported column names to plain
     # rationale strings (e.g. NZ's ``social_security_only_temporary_entry_class_visa_holder``
     # contains the statutory word ``entry``). Admit only identifier keys at the
-    # exact structural ``gates[i].parameters.exemptions`` path inside
-    # ``gates.json`` whose values are non-empty plain-text rationales that do
+    # exact structural ``checks[i].parameters.exemptions`` path inside
+    # ``checks.json`` whose values are non-empty plain-text rationales that do
     # not look like Python entrypoints.
     gate_exemption_column = (
         resource_path is not None
-        and PurePosixPath(resource_path).name == "gates.json"
+        and PurePosixPath(resource_path).name == "checks.json"
         and len(ancestry) == 4
-        and ancestry[0] == "gates"
+        and ancestry[0] == "checks"
         and type(ancestry[1]) is int
         and ancestry[2] == "parameters"
         and ancestry[3] == "exemptions"

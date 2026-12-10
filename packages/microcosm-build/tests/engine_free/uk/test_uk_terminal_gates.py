@@ -344,10 +344,10 @@ def test_export_surface_extras_are_not_exported_by_the_current_national_build() 
 
     gates = json.loads(
         (
-            Path(__file__).resolve().parents[3] / "src/microcosm/build/uk/gates.json"
+            Path(__file__).resolve().parents[3] / "src/microcosm/build/uk/checks.json"
         ).read_text()
     )
-    entry = next(gate for gate in gates["gates"] if gate["id"] == "uk_export_surface")
+    entry = next(gate for gate in gates["checks"] if gate["id"] == "uk_export_surface")
     assert entry["parameters"]["allowed_extra_columns"] == list(
         UK_ALLOWED_EXTRA_EXPORT_COLUMNS
     )

@@ -5,7 +5,7 @@ Invariants, each checked here:
 - every NZ gate resolves to a binding or a declared ``not_applicable``; none
   resolves to the battery's unregistered-gate gap, and the NZ manifest passes
   both parameter validators;
-- thresholds come only from ``gates.json``: the module holds no float literal
+- thresholds come only from ``checks.json``: the module holds no float literal
   and no integer other than 0 and 1, no bound evaluator has a non-``None``
   default, a manifest that omits a threshold is refused, and generated
   thresholds reach the verdict unchanged;
@@ -19,7 +19,7 @@ Invariants, each checked here:
   when the max-normalized ratio is unrepresentable; near the float64 maximum,
   normalization can round a finite exact ratio to an overflowing reciprocal,
   a refusal-only boundary pinned by a deterministic test (Hypothesis);
-- the declared surfaces in NZ ``gates.json`` equal the package resources
+- the declared surfaces in NZ ``checks.json`` equal the package resources
   they restate (differential checks against ``source_stages.json`` and
   ``export_contract.json``);
 - through ``gates.battery@1`` in the toy transport graph, the kernel's
@@ -137,7 +137,7 @@ PENDING: tuple[str, ...] = ()
 PENDING_ARTIFACTS: dict[str, tuple[str, ...]] = {}
 #: Bindings that check producer evidence against the battery's graph
 #: (``graph_evidence``) before they compare anything, with the artifacts
-#: their producers emit and their required ``gates.json`` parameters.
+#: their producers emit and their required ``checks.json`` parameters.
 EVIDENCE = ("release_input_coverage", "support")
 EVIDENCE_ARTIFACTS = {
     "release_input_coverage": ("axiom_input_closure", "donor_artifact_receipt"),
@@ -707,22 +707,22 @@ class TestNewZealandManifest:
             if entry.gate in UNBOUND:
                 assert entry.not_applicable is not None, entry.id
         by_gate = {entry.gate: entry for entry in gates.gates}
-        document = json.loads((NZ_ROOT / "gates.json").read_text())
+        document = json.loads((NZ_ROOT / "checks.json").read_text())
         for gate in PENDING:
             entry = by_gate[gate]
             assert entry.not_applicable is None
             assert entry.evidence_absent_blocks
-            raw = next(row for row in document["gates"] if row["gate"] == gate)
+            raw = next(row for row in document["checks"] if row["check"] == gate)
             assert raw["parameters"] == {}
         for gate in EVIDENCE:
             entry = by_gate[gate]
             assert entry.not_applicable is None
             assert entry.evidence_absent_blocks
-            raw = next(row for row in document["gates"] if row["gate"] == gate)
+            raw = next(row for row in document["checks"] if row["check"] == gate)
             assert set(raw["parameters"]) == set(EVIDENCE_PARAMETERS[gate])
             if gate != "support":
                 assert raw["parameters"] == EVIDENCE_PARAMETERS[gate]
-        raw = next(row for row in document["gates"] if row["gate"] == "weights_audit")
+        raw = next(row for row in document["checks"] if row["check"] == "weights_audit")
         assert raw["parameters"] == EVIDENCE_PARAMETERS["weights_audit"]
 
     @pytest.mark.parametrize("supplied", (False, True))
@@ -1941,7 +1941,7 @@ class TestWeightGates:
 # ---------------------------------------------------------------------------
 
 
-#: A gates.json-shaped document over the toy population that uses every
+#: A checks.json-shaped document over the toy population that uses every
 #: bound gate; ``required_families`` is the knob the failing run turns.
 def _toy_document(required_families) -> dict:
     gates = [
@@ -1977,7 +1977,16 @@ def _toy_document(required_families) -> dict:
         "version": 1,
         "policy": "Toy gates over the transport bindings (test only).",
         "phases": ["terminal"],
-        "gates": gates,
+        "checks": [
+            {
+                **{
+                    ("check" if key == "gate" else key): value
+                    for key, value in entry.items()
+                },
+                "group": "build",
+            }
+            for entry in gates
+        ],
     }
 
 

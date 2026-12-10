@@ -4,7 +4,7 @@ microcosm#1585 item 11 moves every US gate onto the country-agnostic battery
 (:mod:`microcosm.build.gate_battery`, microcosm#611) in four pull requests.
 This module is the second one's runtime. Each US build tool keeps gating
 exactly as it does today, and beside each gate it evaluates the gate's
-declared ``us/gates.json`` entry through one
+declared ``us/checks.json`` entry through one
 :class:`~microcosm.build.gate_battery.GateBatteryRun` per tool scope, on the
 same evidence, then compares the two verdicts.
 

@@ -207,12 +207,12 @@ def test_scenario_ids_agree_and_s4_appears_in_no_list():
     )
     required = [
         row["parameters"]["required_scenarios"]
-        for row in resources["gates"]["gates"]
+        for row in resources["checks"]["checks"]
         if "required_scenarios" in row.get("parameters", {})
     ]
     assert required
     assert all(set(ids) == scenarios for ids in required)
-    for name in ("scenarios", "gates", "reporting_classifiers"):
+    for name in ("scenarios", "checks", "reporting_classifiers"):
         assert '"S4"' not in json.dumps(resources[name])
 
 
@@ -287,7 +287,7 @@ def test_settings_export_and_receipt_profiles_declare_the_reviewed_scope():
         assert program["output"] in export["optional"]
         assert "assigns" in export["_assigned_receipt_inputs"][program["output"]]
     assert export["closed"] is True
-    release = {row["gate"]: row for row in resources["gates"]["gates"]}
+    release = {row["check"]: row for row in resources["checks"]["checks"]}
     for name in ("support", "release_input_coverage"):
         assert release[name]["criticality"] == "release_blocking"
 
@@ -1782,9 +1782,9 @@ def test_the_s5_guard_refuses_an_undeclared_nz_super_derived_output():
 def test_measurement_prefit_carries_r2c3s_frozen_numbers_and_six_aliases():
     from test_support.microcosm_build.reference_intervals import R2C3_PREFIT_THRESHOLDS
 
-    gates = {row["id"]: row for row in _spec()["resources"]["gates"]["gates"]}
+    gates = {row["id"]: row for row in _spec()["resources"]["checks"]["checks"]}
     entry = gates["measurement_prefit"]
-    assert (entry["gate"], entry["phase"], entry["criticality"]) == (
+    assert (entry["check"], entry["phase"], entry["criticality"]) == (
         "measurement_prefit",
         "terminal",
         "release_blocking",
@@ -1917,7 +1917,7 @@ def test_r2c18_wires_each_income_alias_from_its_real_producer():
             f"nz.v.{scenario}.gap",
             "gap",
         )
-    gates = {row["id"]: row for row in spec["resources"]["gates"]["gates"]}
+    gates = {row["id"]: row for row in spec["resources"]["checks"]["checks"]}
     required = gates["measurement_prefit"]["parameters"]["required_evidence"]
     assert len(required) == 6
     assert set(required) <= set(composed)
@@ -1998,7 +1998,7 @@ def test_the_composed_preparation_carries_both_ird_tables_for_the_native_report(
 
 
 def test_cell_support_gates_require_the_three_new_variants_and_income_lists_hold():
-    gates = {row["id"]: row for row in _spec()["resources"]["gates"]["gates"]}
+    gates = {row["id"]: row for row in _spec()["resources"]["checks"]["checks"]}
     for name in ("reported_cell_support", "reported_cell_support_target_a"):
         assert {"VSI", "VEX", "VPT"} <= set(
             gates[name]["parameters"]["required_scenarios"]
@@ -2035,7 +2035,7 @@ def test_vsi_review_triggers_and_the_wage_earner_count_stay_diagnostic():
         "0.05",
     ]
     assert document["diagnostics"]["wage_earner_count"]["ruling"] == "R2C-8"
-    gates = json.dumps(_spec()["resources"]["gates"])
+    gates = json.dumps(_spec()["resources"]["checks"])
     assert "wage_earner" not in gates
 
 

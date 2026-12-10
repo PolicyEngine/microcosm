@@ -35,7 +35,7 @@ country built it:
   summary last. The US options are refused for a UK build.
 
 ``--checks`` sets how each group of the check file's checks runs (``group``
-in ``gates.json``: ``build`` or ``promotion``):
+in ``checks.json``: ``build`` or ``promotion``):
 
 - ``enforce`` (the default) runs the checks, and a failed blocking check
   stops the command after the verification report recording it is written.

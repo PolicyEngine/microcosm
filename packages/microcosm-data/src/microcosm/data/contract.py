@@ -557,7 +557,7 @@ _UK_WEIGHT_SUMMARY_FIELDS = (
 _UK_MIN_ESS_FRACTION = 0.01
 _UK_MAX_TO_MEDIAN_WEIGHT_RATIO = 1_151.2542195939373
 _UK_MAX_TARGET_ABS_RELATIVE_ERROR = 0.25
-# Spec-armed weighted-integrity thresholds (uk/gates.json parameters; the
+# Spec-armed weighted-integrity thresholds (uk/checks.json parameters; the
 # input-mass pair from microcosm#630): passing reports must carry exactly the
 # committed values, so an edited report cannot loosen a fence the spec
 # armed. Held in lockstep with the committed spec by the build-shard sync
@@ -569,7 +569,7 @@ _UK_INPUT_MASS_MINIMUM_REFERENCE_TOTAL = 0.0
 _UK_INPUT_MASS_MAXIMUM_RELATIVE_DROP = 0.9
 # The reference kind the spec names (microcosm#1095): the current build of the
 # cut's own line. The report records which build that was; the data shard
-# cannot import the build shard, so keep this in lockstep with uk/gates.json.
+# cannot import the build shard, so keep this in lockstep with uk/checks.json.
 _UK_INPUT_MASS_ACTIVE_REFERENCE = "current_build"
 _UK_INPUT_MASS_REFERENCE_IDENTITY_FIELDS = frozenset(
     {"filename", "revision", "sha256", "vintage"}
@@ -703,7 +703,7 @@ _UK_GATE_BATTERY_STATUSES = frozenset(
     {"passed", "failed", "not_applicable", "evidence_absent", "unreached"}
 )
 _UK_GATE_BATTERY_SHIPPABLE_STATUSES = frozenset({"passed", "not_applicable"})
-# Vintage pins over the committed uk/gates.json: the manifest digest covers
+# Vintage pins over the committed uk/checks.json: the manifest digest covers
 # phase order and notes, the policy digest the reviewed thresholds, and the
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
@@ -3342,7 +3342,7 @@ def _check_uk_gate_battery_report(
     if report.get("gates_manifest_sha256") != _UK_GATE_BATTERY_GATES_MANIFEST_SHA256:
         failures.append(
             f"{file} gates_manifest_sha256 does not match the committed "
-            "uk/gates.json for this spec vintage."
+            "uk/checks.json for this spec vintage."
         )
     if report.get("spec_fingerprint") != _UK_GATE_BATTERY_SPEC_FINGERPRINT:
         failures.append(

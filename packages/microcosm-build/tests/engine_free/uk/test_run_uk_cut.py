@@ -143,7 +143,7 @@ def test_a_member_outside_the_conditioned_register_is_refused(tmp_path):
 def test_the_chronicle_path_follows_the_feed_pin(tmp_path):
     """A re-pin of chronicle_feed.json needs no edit to the inputs manifest."""
 
-    for name in ("source_stages.json", "frs_release.json", "gates.json"):
+    for name in ("source_stages.json", "frs_release.json", "checks.json"):
         (tmp_path / name).write_bytes((cut.UK_DIR / name).read_bytes())
     feed = json.loads((cut.UK_DIR / "chronicle_feed.json").read_text())
     feed["source_commit"] = "f" * 40
@@ -687,7 +687,7 @@ class FakeBuild:
             else "national",
             "score_uk_national_candidate.py": "score",
             "validate_uk_reforms.py": "reform-validation",
-            "verify_build.py": "certify",
+            "verify_build.py": "verify",
             "microcosm.build.release_publication": "publish",
         }[tool]
         if step == "publish" and "--preflight-only" in argv:
@@ -753,12 +753,12 @@ class FakeBuild:
             self.paths.reform_validation, dataset_sha256=_sha(b"candidate")
         )
 
-    def certify(self, log_path):
+    def verify(self, log_path):
         # What tools/verify_build.py writes for a UK build: the release-cut
         # report and the verification report in build/, then the assembled
         # release folder with the report in it. It prints the verification's
         # summary, then the assembly's, never a tag.
-        argv = self.argv["certify"]
+        argv = self.argv["verify"]
         assert argv[2:] == [str(self.paths.cut)]
         self.paths.release_cut_gates.write_text(self._report(shippable=True))
         validation = self.paths.reform_validation
@@ -850,7 +850,7 @@ def test_certification_chains_on_the_national_build_row(tmp_path):
     assert cut.national_logbook_row(runner.paths) == BUILD_ROW
     cut.run_reform_validation(runner)
     cut.run_certify(runner)
-    assert fake.argv["certify"][2:] == [str(runner.paths.cut)]
+    assert fake.argv["verify"][2:] == [str(runner.paths.cut)]
 
 
 def test_the_verification_step_is_named_verify(tmp_path):
@@ -878,7 +878,7 @@ def test_certification_needs_exactly_one_build_row(tmp_path, rows):
         (spool / f"{index:064x}.json").write_text("{}")
     with pytest.raises(cut.CutError, match=f"holds {rows} Logbook rows of the build"):
         cut.run_certify(runner)
-    assert "certify" not in fake.calls
+    assert "verify" not in fake.calls
 
 
 def test_a_complete_run_executes_each_step_once_and_resumes_to_nothing(tmp_path):
@@ -892,7 +892,7 @@ def test_a_complete_run_executes_each_step_once_and_resumes_to_nothing(tmp_path)
         "national",
         "score",
         "reform-validation",
-        "certify",
+        "verify",
     ]
     assert json.loads((runner.paths.cut / "assemble_summary.json").read_text()) == (
         summary
@@ -908,7 +908,7 @@ def test_a_complete_run_executes_each_step_once_and_resumes_to_nothing(tmp_path)
             "national",
             "score",
             "reform-validation",
-            "certify",
+            "verify",
         )
     }
 
@@ -939,7 +939,7 @@ def test_without_publish_only_the_publication_preflight_runs(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize(
-    "failing", ["spine", "national", "score", "reform-validation", "certify"]
+    "failing", ["spine", "national", "score", "reform-validation", "verify"]
 )
 def test_a_failed_step_stops_the_run_and_a_rerun_resumes_there(tmp_path, failing):
     runner, fake = _runner(tmp_path)
@@ -1047,7 +1047,7 @@ def test_a_comparison_with_another_reference_is_redone_then_refused(tmp_path):
     fake.score = other_reference_score
     with pytest.raises(cut.CutError, match="another reference"):
         cut.run_score(runner)
-    assert "certify" not in fake.calls
+    assert "verify" not in fake.calls
 
 
 def test_a_cut_without_a_reference_builds_nothing_that_compares(tmp_path):
@@ -1205,7 +1205,7 @@ def test_a_reform_validation_that_stays_incomplete_stops_the_cut(tmp_path):
         cut.run_reform_validation(runner)
     with pytest.raises(cut.CutError):
         _all(runner)
-    assert "certify" not in fake.calls
+    assert "verify" not in fake.calls
 
 
 def test_a_certification_of_another_reform_validation_is_not_done(tmp_path):
@@ -1229,7 +1229,7 @@ def test_a_certification_of_another_reform_validation_is_not_done(tmp_path):
         cut.CutError, match="the verification report names another reform validation"
     ):
         cut.run_certify(runner)
-    assert fake.calls.count("certify") == 1
+    assert fake.calls.count("verify") == 1
 
 
 def test_status_reports_the_reform_validation(tmp_path):
@@ -1376,7 +1376,7 @@ def test_every_step_gets_the_hub_token(tmp_path, monkeypatch):
         "national",
         "score",
         "reform-validation",
-        "certify",
+        "verify",
     } <= set(fake.env)
     assert all(env["HF_TOKEN"] == "hf-under-test" for env in fake.env.values())
 
@@ -1611,7 +1611,7 @@ def test_a_cut_re_resolved_after_assembly_refuses_to_certify_over_its_release(
         cut.CutError, match="the verification report names another reference"
     ):
         cut.run_certify(runner)
-    assert fake.calls.count("certify") == 1
+    assert fake.calls.count("verify") == 1
 
 
 def test_status_reads_a_state_that_recorded_the_old_assembly_step(tmp_path):
@@ -1788,7 +1788,7 @@ def test_a_reference_withdrawn_since_the_fetch_stops_certification(
     )
     with pytest.raises(cut.CutError, match="withdrawn since the cut resolved it"):
         cut.run_certify(runner)
-    assert "certify" not in fake.calls
+    assert "verify" not in fake.calls
     out = io.StringIO()
     with redirect_stdout(out):
         cut.status(

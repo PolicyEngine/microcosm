@@ -27,15 +27,16 @@ split:
   reviewed non-selection is a receipt (`not_applicable`), and entries a
   block left behind are `unreached`. Silence is not in the vocabulary.
 
-## Declaring gates: `gates.json`
+## Declaring gates: `checks.json`
 
-A country's gate policy is one JSON resource, `<cc>/gates.json`, inside
+A country's gate policy is one JSON resource, the check file
+`<cc>/checks.json` (named `gates.json` until tracker task 7b · 10), inside
 its spec-only country package. It must be listed in
 `<cc>/country_package.json` `resources` — `load_country_spec` refuses
 undeclared files on disk and missing declared ones — and it is parsed and
 validated by canonical filename into `CountrySpec.gates`. A tool that needs
 only its gate policy reads it with `load_gates_manifest("<cc>")`, which
-parses and validates `gates.json` alone, with no bundle load or file-closure
+parses and validates `checks.json` alone, with no bundle load or file-closure
 check, and returns the manifest `load_country_spec("<cc>").gates` returns.
 
 The header:
@@ -47,13 +48,16 @@ The header:
 | `policy` | Prose stating the selection's intent — why these gates, and what is deliberately not selected. |
 | `phases` | The country's phase order, first to last, drawn from the shared vocabulary `{preflight, assembled, transferred, simulated, terminal}`. Order is country data, never a global constant; `unreached` is only computable because the report knows this order. |
 
-Each entry in `gates`:
+Each entry in `checks` (`gates` until tracker task 7b · 10, which also renamed
+each entry's `gate` to `check`; a loader refuses a package that still
+declares `gates.json`, a file that lists `gates` and an entry that names its
+`gate`):
 
 | key | meaning |
 | --- | --- |
 | `id` | Unique, country-flavored (`uk_weight_ratio`). One gate function may be selected more than once under different ids and parameters. |
-| `gate` | Country-neutral, from `country_spec.ALLOWED_GATE_FUNCTIONS` (`weight_ratio`, `tail_concentration`, ...). The executor fails a gate closed if the evaluated result's name disagrees with this — one gate cannot impersonate another. |
-| `group` | `build` or `promotion`: the check group the entry belongs to, which the verification command's `--checks` option runs in `enforce`, `report` or `skip` mode, one mode for each group (tracker task 7b · 10). Every entry of a committed country package's `gates.json` must name its group; today every entry is in `build`. A check file that a graph node carries in its parameters may leave it out, and the entry is then in `build`. |
+| `check` | Country-neutral, from `country_spec.ALLOWED_GATE_FUNCTIONS` (`weight_ratio`, `tail_concentration`, ...). The executor fails a gate closed if the evaluated result's name disagrees with this — one gate cannot impersonate another. |
+| `group` | `build` or `promotion`: the check group the entry belongs to, which the verification command's `--checks` option runs in `enforce`, `report` or `skip` mode, one mode for each group (tracker task 7b · 10). Every entry of a committed country package's `checks.json` must name its group; today every entry is in `build`. The copy of the entries that a check report or graph node carries lists them under `gates`, each naming its `gate`, as before tracker task 7b · 10, so that the digests below are unchanged; that copy may leave out the group, and the entry is then in `build`. |
 | `phase` | A member of the manifest's declared `phases`. |
 | `criticality` | `release_blocking` or `diagnostic`: whether a failure of the entry blocks the build. At least one entry must be release-blocking — a country whose every gate is diagnostic has no release contract. |
 | `parameters` | Declarative gate inputs: tolerances, surfaces, exclusion registers, reference pins. Pure data, recursively frozen at load (mappings become read-only proxies, lists become tuples). Thresholds live *here*, covered by the policy hash — never in runner code. |
@@ -108,7 +112,7 @@ shaped like a dotted entry point. Name parameters accordingly.
 
 Three digests pin the declaration, all carried in every report:
 
-- `policy_sha256` — over each entry's `id`/`gate`/`phase`/`criticality`/
+- `policy_sha256` — over each entry's `id`/check function/`phase`/`criticality`/
   `parameters`/`not_applicable`, `evidence_absent_blocks` when it is true,
   and `group` when it is not `build`, sorted by id. **Excludes `notes`**:
   editing rationale does not move gate policy. Leaving out the default
@@ -245,7 +249,7 @@ current manifest, and `record_phase` persists it through the same
 write-then-block boundary as `run_phase` without running an evaluator. The UK
 graph replays its stored phase reports this way, and the transport graph's
 `gates.battery@1` kernel (`microcosm.build.transport.gate_kernels`) runs one
-phase of any country's `gates.json` as a graph gate node, whose report
+phase of any country's `checks.json` as a graph gate node, whose report
 artifact carries that payload.
 
 A build may also evaluate a phase's gates where each one's evidence appears
@@ -300,7 +304,7 @@ this document's runnable companion: a minimal country (`xx`) declares
 three terminal gates and runs them on the shared registry alone. CI keeps
 it honest; change it and this section together.
 
-The declaration inlines the `gates.json` shape: three entries —
+The declaration inlines the `checks.json` shape: three entries —
 `input_mass_parity` with a declared 10% tolerance, `tail_concentration`
 with declared `top_k`/`max_top_share`/`min_nonzero_records`, and
 `weights_audit` with no parameters. The build supplies totals and tail
@@ -354,7 +358,7 @@ local publication work in #146; they are evaluated in their own
 accounting.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/gates.json` now declares 145 entries, each US build tool's share of
+`us/checks.json` now declares 145 entries, each US build tool's share of
 them a scope of its own (`us_runtime/gate_scopes.py`): `us_base` (Route
 A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
 `us_national` (the national release, 76) and `us_local` (ACS local, 26). A
@@ -429,7 +433,7 @@ enhanced FRS, through a closed registry of named identities with
 
 ## The onboarding checklist: every input a country supplies
 
-1. **The spec**: `<cc>/gates.json` (header, phase order, entries per the
+1. **The spec**: `<cc>/checks.json` (header, phase order, entries per the
    anatomy above), listed in `<cc>/country_package.json` `resources`.
    Loaded via `load_country_spec("<cc>").gates`, or alone via
    `load_gates_manifest("<cc>")`; nothing else is needed for the spec to
@@ -454,7 +458,7 @@ enhanced FRS, through a closed registry of named identities with
    `synthetic_smoke` for a build on a fixture), and a `report_path` for the
    atomically-written report.
 6. **Regenerated pins** wherever the country's spec shape is asserted:
-   adding or editing `gates.json` moves `CountrySpec.fingerprint`,
+   adding or editing `checks.json` moves `CountrySpec.fingerprint`,
    `gates_manifest_sha256`, and (unless only `notes` changed)
    `policy_sha256`. Anything that pins them — golden spec files, resource
    tuples in tests, release contracts — is a reviewed diff in the same

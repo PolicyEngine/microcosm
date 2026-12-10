@@ -156,11 +156,11 @@ the spine and its digest (`spine/`), the build's reports and the reform
 validation (`build/`), the reference (`reference/`), the Chronicle facts and their pins
 (`inputs/chronicle_uk/`) and the conditioned supports
 (`inputs/atomic_area_supports/`). It runs the checks of the UK check file,
-`uk/gates.json`, writes the verification report and then, if every check
+`uk/checks.json`, writes the verification report and then, if every check
 group ran in `enforce` mode with none failed, assembles the release directory
 (§3).
 
-`--checks` sets how each check group runs. Each check in `uk/gates.json` has a
+`--checks` sets how each check group runs. Each check in `uk/checks.json` has a
 `group`, `build` or `promotion`; today every UK check is in `build`.
 
 - `--checks enforce`, the default, runs the checks; a failed blocking check
@@ -203,7 +203,7 @@ changed since. Each refusal names the field, the stage, the resource or the
 artifact.
 
 The input-mass, export-surface and input-coverage gates compare the candidate
-with the reference: its totals within the relative tolerance gates.json
+with the reference: its totals within the relative tolerance checks.json
 declares, no column losing more than its declared share of the reference's
 total (`maximum_relative_drop`), and each line's reviewed exclusions keyed
 `<release>@<build>`; its exported columns (a column only the candidate

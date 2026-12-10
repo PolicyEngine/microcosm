@@ -75,7 +75,7 @@ def _compose(**changes: Any) -> dict[str, Any]:
             "size_bytes": 10,
         },
         "check_file": {
-            "filename": "gates.json",
+            "filename": "checks.json",
             "sha256": _DIGEST,
             "gates_manifest_sha256": _DIGEST,
             "policy_sha256": _DIGEST,

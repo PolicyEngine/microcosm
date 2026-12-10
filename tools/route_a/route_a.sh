@@ -7,7 +7,7 @@
 # written, checked by its own gates and recorded, and nothing is publishable.
 # Before the release starts, its gates are dry-run on the fresh base
 # (ROUTE_A_DRY_RUN=1, the default), so a certain failure stops the run in
-# minutes, not hours. A build has no tier. --certify (or ROUTE_A_CERTIFY=1)
+# minutes, not hours. A build has no tier. --verify (or ROUTE_A_CERTIFY=1)
 # on the same RUN_ROOT then certifies that build at the tier
 # ROUTE_A_CERTIFY_TIER chooses (the release's post-export checks and its
 # manifests, tools/verify_build.py), runs the preflights (no Hub
@@ -18,7 +18,7 @@
 # it. Release and certification staging telemetry is enabled unless
 # ROUTE_A_STAGING=0.
 #
-# Usage: ./route_a.sh [--resolve|--rebuild|--probe|--certify|--sample]
+# Usage: ./route_a.sh [--resolve|--rebuild|--probe|--verify|--sample]
 #   (none)     builds: the base, its preflight, the release-gate dry run and
 #              the release, which calibrates, exports and checks the build,
 #              then stops with ROUTE_A_BUILT.json. Accepted stages are skipped.
@@ -28,7 +28,7 @@
 # --probe      probes the accepted build on a 5% household sample with
 #              certification's own post-export checks (about 10 hours), and
 #              stops. It certifies nothing.
-# --certify    runs every stage, certification included; accepted stages are
+# --verify     runs every stage, certification included; accepted stages are
 #              skipped, so after a build it certifies that build.
 # --sample     builds no base: draws a household sample (5% by default) of
 #              the base H5 SAMPLE_BASE_H5 names, which SAMPLE_BASE_SHA pins,
@@ -55,10 +55,12 @@ GIB=1073741824
 MODE=run
 CERTIFY_FLAG=0
 REBUILD=0
-USAGE="usage: $0 [--resolve|--rebuild|--probe|--certify|--sample]"
+USAGE="usage: $0 [--resolve|--rebuild|--probe|--verify|--sample]"
 case "${1:-}" in
   --resolve|--dry-run) MODE=resolve ;;
-  --certify) CERTIFY_FLAG=1 ;;
+  --verify) CERTIFY_FLAG=1 ;;
+  # Renamed --verify in tracker task 7b · 10.
+  --certify) echo "--certify is now --verify; $USAGE" >&2; exit 64 ;;
   --rebuild) REBUILD=1 ;;
   --probe) MODE=probe ;;
   --sample) MODE=sample ;;
@@ -530,7 +532,7 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
   else
     COMMIT_BLOCKERS+=("release parser at $full does not declare every driver flag")
   fi
-  # The build is certified at this commit (--certify), whatever the tier and
+  # The build is certified at this commit (--verify), whatever the tier and
   # whether or not this run certifies, so a commit that cannot certify is
   # refused before the build: check_flags.py refuses a source without
   # _certify_parser even when the tier passes no flag (review of #1681).
@@ -1513,7 +1515,7 @@ if [ "$MODE" = probe ]; then
   exit 0
 fi
 
-# --- 6b. Certification, only when asked (--certify or ROUTE_A_CERTIFY=1): the
+# --- 6b. Certification, only when asked (--verify or ROUTE_A_CERTIFY=1): the
 # release's post-export checks on the written H5 and the manifests publication
 # requires. Without it the run hands the build over and stops. ---
 if [ "$ROUTE_A_CERTIFY" != 1 ]; then
@@ -1541,14 +1543,14 @@ json.dump({
         "The build failed its release gates, which build_record.json lists; "
         "its H5 and record are kept, so it can be evaluated. A build has no "
         "tier, and only an evidence-tier certification can ship its failures: "
-        "rerun this driver with --certify and ROUTE_A_CERTIFY_TIER=evidence on "
+        "rerun this driver with --verify and ROUTE_A_CERTIFY_TIER=evidence on "
         "the same RUN_ROOT once each failure has an owner "
         "(ROUTE_A_EVIDENCE_FAILURE_OWNERS, or the standing register). To "
         "build again, rerun it with --rebuild."
         if failed
         else "The build is written and checked by its own gates; it is not "
         "publishable. A build has no tier. To check it first, rerun this "
-        "driver with --probe; to certify it, rerun it with --certify on the "
+        "driver with --probe; to certify it, rerun it with --verify on the "
         "same RUN_ROOT (ROUTE_A_CERTIFY_TIER chooses the tier), or run "
         "tools/verify_build.py on build_dir."
     ),
@@ -1562,7 +1564,7 @@ EOF
     log "ROUTE A BUILT, BLOCKED: build $RID at $REL_OUT; the release-gate preflight needs the new-lineage mode; not certified; nothing published"
     exit 4
   fi
-  log "ROUTE A BUILT: build $RID at $REL_OUT; not certified (rerun with --probe to probe it, --certify to certify it); nothing published"
+  log "ROUTE A BUILT: build $RID at $REL_OUT; not certified (rerun with --probe to probe it, --verify to certify it); nothing published"
   exit 0
 fi
 if [ "$BUILD_FAILED_GATES" = 1 ] && [ "$ROUTE_A_CERTIFY_TIER" != evidence ]; then
@@ -1582,7 +1584,7 @@ if ! stage_done certify; then
 fi
 [ -f "$REL_DIR/release_manifest.json" ] || fail "certify accepted but $REL_DIR/release_manifest.json is missing ($ROUTE_A_CERTIFY_TIER tier)"
 # The build is certified now, so the build-only hand-off an earlier run
-# without --certify left no longer holds, whatever the preflights find.
+# without --verify left no longer holds, whatever the preflights find.
 rm -f "$RUN_ROOT/ROUTE_A_BUILT.json"
 log "release candidate $RID at $REL_DIR ($ROUTE_A_CERTIFY_TIER tier)"
 

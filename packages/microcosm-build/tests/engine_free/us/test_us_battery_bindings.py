@@ -1,6 +1,6 @@
 """US gate scopes and bindings over today's gates (microcosm#1585 item 11).
 
-PR 2 of 4. ``us/gates.json`` declares every US gate the four build tools
+PR 2 of 4. ``us/checks.json`` declares every US gate the four build tools
 evaluate in shadow; these tests hold the spec to today's code. Each scope is
 a closed-world share of the spec with pinned digests; every declared
 threshold equals the constant or keyword default today's gate uses; every

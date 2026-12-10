@@ -52,6 +52,7 @@ from .compose import (
     _resource_param,
     _safe_node_id,
     _sequence,
+    check_file_entries,
     transport_resource,
 )
 from .evidence_contract import GRAPH_EVIDENCE
@@ -317,8 +318,8 @@ def _require_matching_cell_targets(spec, contract):
         ("required_scenarios", "required_scenarios"),
         ("aggregation_column", "aggregation_column"),
     )
-    for gate in transport_resource(spec, "gates")["gates"]:
-        if gate["gate"] != "cell_support_target" or not _applicable(gate):
+    for gate in check_file_entries(spec):
+        if gate["check"] != "cell_support_target" or not _applicable(gate):
             continue
         target = _mapping(gate.get("parameters"), "cell-support target parameters")
         for own, declared in pairs:
@@ -391,13 +392,10 @@ def _require_cell_contract_shape(gate, parameters):
 
 
 def _cell_contract(spec):
-    resources = spec.get("resources", {})
-    if not any(name in resources for name in ("gates", "gates.json")):
-        return None
     matches = [
         row
-        for row in transport_resource(spec, "gates")["gates"]
-        if row["gate"] == "cell_support" and _applicable(row)
+        for row in check_file_entries(spec)
+        if row["check"] == "cell_support" and _applicable(row)
     ]
     if not matches:
         return None

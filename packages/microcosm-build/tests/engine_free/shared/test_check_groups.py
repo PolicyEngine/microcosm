@@ -28,9 +28,20 @@ _ENFORCED = {"build": "enforce", "promotion": "enforce"}
 def _committed(country: str) -> dict:
     return json.loads(
         resources.files(f"microcosm.build.{country}")
-        .joinpath("gates.json")
+        .joinpath("checks.json")
         .read_text(encoding="utf-8")
     )
+
+
+def _payload(committed: dict) -> dict:
+    """The committed file's entries as a graph node or check report carries
+    them: under ``gates``, each naming its ``gate``."""
+    payload = {key: value for key, value in committed.items() if key != "checks"}
+    payload["gates"] = [
+        {("gate" if key == "check" else key): value for key, value in entry.items()}
+        for entry in committed["checks"]
+    ]
+    return payload
 
 
 def test_the_check_file_groups_are_the_verification_report_s() -> None:
@@ -40,28 +51,29 @@ def test_the_check_file_groups_are_the_verification_report_s() -> None:
 @pytest.mark.parametrize("country", _COUNTRIES)
 def test_every_committed_check_file_names_each_check_s_group(country: str) -> None:
     """Every check is a build check until promotion checks are written."""
-    entries = _committed(country)["gates"]
+    entries = _committed(country)["checks"]
     assert [entry.get("group") for entry in entries] == ["build"] * len(entries)
     assert {entry.group for entry in load_gates_manifest(country).gates} == {"build"}
 
 
 def test_a_committed_check_file_entry_without_a_group_is_refused() -> None:
     raw = _committed("uk")
-    first = raw["gates"][0]["id"]
-    del raw["gates"][0]["group"]
+    first = raw["checks"][0]["id"]
+    del raw["checks"][0]["group"]
 
     with pytest.raises(ValueError, match=f"gate '{first}': group must be declared"):
-        GatesManifest.from_mapping(raw, country="uk", require_group=True)
+        GatesManifest.from_check_file(raw, country="uk")
     # A manifest payload, as a graph node carries it, leaves the default
     # group out and reads back in it.
-    assert GatesManifest.from_mapping(raw, country="uk").gates[0].group == "build"
+    payload = _payload(raw)
+    assert GatesManifest.from_mapping(payload, country="uk").gates[0].group == "build"
 
 
 def test_a_check_in_an_unknown_group_is_refused() -> None:
     raw = _committed("uk")
-    raw["gates"][0]["group"] = "release"
+    raw["checks"][0]["group"] = "release"
     with pytest.raises(ValueError, match="group must be one of"):
-        GatesManifest.from_mapping(raw, country="uk", require_group=True)
+        GatesManifest.from_check_file(raw, country="uk")
 
 
 def test_only_a_check_outside_the_build_group_changes_the_digests() -> None:
@@ -70,14 +82,12 @@ def test_only_a_check_outside_the_build_group_changes_the_digests() -> None:
     cover."""
     committed = load_gates_manifest("uk")
     raw = _committed("uk")
-    for entry in raw["gates"]:
+    for entry in raw["checks"]:
         del entry["group"]
-    without_groups = GatesManifest.from_mapping(raw, country="uk")
+    without_groups = GatesManifest.from_mapping(_payload(raw), country="uk")
     promoted_raw = _committed("uk")
-    promoted_raw["gates"][0]["group"] = "promotion"
-    promoted = GatesManifest.from_mapping(
-        promoted_raw, country="uk", require_group=True
-    )
+    promoted_raw["checks"][0]["group"] = "promotion"
+    promoted = GatesManifest.from_check_file(promoted_raw, country="uk")
 
     assert gates_manifest_sha256(committed) == gates_manifest_sha256(without_groups)
     assert gates_policy_sha256(committed) == gates_policy_sha256(without_groups)
@@ -86,10 +96,10 @@ def test_only_a_check_outside_the_build_group_changes_the_digests() -> None:
 
 def test_the_check_file_is_named_by_its_bytes_and_its_entries_digests() -> None:
     gates = load_gates_manifest("uk")
-    raw = resources.files("microcosm.build.uk").joinpath("gates.json").read_bytes()
+    raw = resources.files("microcosm.build.uk").joinpath("checks.json").read_bytes()
 
     assert check_file_reference("uk", gates) == {
-        "filename": "gates.json",
+        "filename": "checks.json",
         "sha256": hashlib.sha256(raw).hexdigest(),
         "gates_manifest_sha256": data_contract._UK_GATE_BATTERY_GATES_MANIFEST_SHA256,
         "policy_sha256": data_contract._UK_GATE_BATTERY_POLICY_SHA256,

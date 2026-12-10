@@ -71,7 +71,7 @@ _TOOL = "tool"
 
 
 def declared_value(value: object) -> object:
-    """``value`` as a ``gates.json`` entry declares it (JSON's data model)."""
+    """``value`` as a ``checks.json`` entry declares it (JSON's data model)."""
 
     if isinstance(value, Mapping):
         return {str(key): declared_value(item) for key, item in value.items()}

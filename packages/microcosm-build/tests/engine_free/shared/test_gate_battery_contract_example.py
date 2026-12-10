@@ -25,7 +25,7 @@ from microcosm.build.gate_battery import (
 )
 
 #: The country's whole gate policy, as pure data. In a real country this is
-#: ``<cc>/gates.json`` declared in ``<cc>/country_package.json`` and loaded
+#: ``<cc>/checks.json`` declared in ``<cc>/country_package.json`` and loaded
 #: via ``load_country_spec``; the example inlines it so the shape is visible
 #: in one place.
 EXAMPLE_GATES = {
@@ -36,10 +36,11 @@ EXAMPLE_GATES = {
         "gate, one failing gate, one named evidence gap."
     ),
     "phases": ["terminal"],
-    "gates": [
+    "checks": [
         {
             "id": "xx_input_mass_parity",
-            "gate": "input_mass_parity",
+            "check": "input_mass_parity",
+            "group": "build",
             "phase": "terminal",
             "criticality": "release_blocking",
             "parameters": {"relative_tolerance": 0.1},
@@ -47,7 +48,8 @@ EXAMPLE_GATES = {
         },
         {
             "id": "xx_tail_concentration",
-            "gate": "tail_concentration",
+            "check": "tail_concentration",
+            "group": "build",
             "phase": "terminal",
             "criticality": "release_blocking",
             "parameters": {
@@ -61,7 +63,8 @@ EXAMPLE_GATES = {
         },
         {
             "id": "xx_weights_audit",
-            "gate": "weights_audit",
+            "check": "weights_audit",
+            "group": "build",
             "phase": "terminal",
             "criticality": "release_blocking",
             "parameters": {},
@@ -73,7 +76,7 @@ EXAMPLE_GATES = {
 
 class TestContractWorkedExample:
     def test_the_narrated_run(self, tmp_path) -> None:
-        manifest = GatesManifest.from_mapping(EXAMPLE_GATES, country="xx")
+        manifest = GatesManifest.from_check_file(EXAMPLE_GATES, country="xx")
         report_path = tmp_path / "terminal_gates.json"
         run = GateBatteryRun(
             manifest,

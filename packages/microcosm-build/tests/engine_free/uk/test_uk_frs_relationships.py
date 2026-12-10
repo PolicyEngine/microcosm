@@ -788,16 +788,16 @@ def test_operation_parameters_carry_their_source_documentation() -> None:
 
 
 def test_gates_declare_the_stage_health_and_enum_gates_and_export_columns() -> None:
-    gates = json.loads((UK_PACKAGE / "gates.json").read_text(encoding="utf-8"))
-    by_id = {gate["id"]: gate for gate in gates["gates"]}
+    gates = json.loads((UK_PACKAGE / "checks.json").read_text(encoding="utf-8"))
+    by_id = {gate["id"]: gate for gate in gates["checks"]}
     health = by_id["uk_stage_frs_relationships_composition"]
-    assert (health["gate"], health["phase"]) == ("stage_health", "assembled")
+    assert (health["check"], health["phase"]) == ("stage_health", "assembled")
     assert health["parameters"]["check"] == "household_composition"
     assert health["parameters"]["max_grid_reciprocity_mismatches"] == (
         FRS_RELATIONSHIPS_RECIPROCITY_MISMATCH_TOLERANCE
     )
     enum = by_id["uk_ons_household_type_enum_domain"]
-    assert (enum["gate"], enum["phase"]) == ("enum_domain", "assembled")
+    assert (enum["check"], enum["phase"]) == ("enum_domain", "assembled")
     assert enum["parameters"]["columns"] == ["ons_household_type"]
     # The columns leave with the release; the current national build exports
     # them, so since microcosm#1095 they are part of the reference surface

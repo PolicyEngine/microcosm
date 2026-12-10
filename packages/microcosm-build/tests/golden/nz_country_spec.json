@@ -1,6 +1,6 @@
 {
   "country": "nz",
-  "fingerprint": "f0b61318b63d89a4243e3f678c2995ca89b76de7be1aefe3c34b4df9c9744936",
+  "fingerprint": "c43910997ffe4211a521c8624c1c508b8fab84a9e572f3e451311e36dcc9d1b0",
   "gate_ids": [
     "calibration_per_family_fit",
     "demography_per_family_fit",
@@ -49,9 +49,10 @@
     "benefit_unit_rule.json": "50f6379bdd6e307ed2c7325662366d5f71b88c48a09efaa45a05af14de3d08dc",
     "calibration_bindings.json": "acb101a9b9cd35146061d9fb0e3789d253b06f36d124f2e953fa4a78e409d94a",
     "calibration_settings.json": "c9b114bdf435beaae93daa6ef2c273684287c22946cbcd152915f55083d8a3d5",
+    "checks.json": "12584e46cc3eb057fa6376fc1d9163a37239fb3bf31bb6c81226a86f16e1e5bd",
     "chronicle_feed.json": "7ee7ba5a4f865e9a4b78a7e1d0ac8574ea7102037254e508af050e20c0ab1622",
     "concept_mapping.json": "1d527c093870839cf535f34f8b4d4ad477547ed1aa57d7acb35087ce0ec974e8",
-    "country_package.json": "2ab5232bf49b45763908864235bb21f3979fa8e30e9e08033d75a5af8d497571",
+    "country_package.json": "210213847f8ebc45a9f0cc97a66545d1c2a350b5a076596d50af7ddadace35db",
     "currency_bridge.json": "ddf6fdb30ce2b930496fcfe18e1c2848443ae0a5dbb4100e109403ec3620c6aa",
     "donor_profile.json": "f8775a9c0c2904c2b209784bdf4109f04806eca37688bf57d86ed451691802b3",
     "earnings_bands.json": "6b94358638cd30a05167a7297cfdf145e0abe522fc51e2d09236d9e6b7646786",
@@ -60,7 +61,6 @@
     "export_replay_bindings.json": "bc2e8b8a838e02b76955cf22b735bfc172495b6918d3b7f6594da67d0a02a136",
     "family_reconciliation.json": "8e8f4b4268b0a5adbc7b06e456c46beeb50eae5f1deb2e53d62f25b4fa2f8f8b",
     "gap_annualisation.json": "54762c18c549d2f1f35a630358080e3d581abab901b52a62b4f279830f3f8536",
-    "gates.json": "e66d7e0b3bbcc1046109d7e3cfe191ba2af76d511e80114fe6771d46db6f33b2",
     "geography_assignment.json": "18a4a330f7c3fb00ce62d5fdac73d6c3998689e7d8ffad8ac0a4199b60ba4b20",
     "geography_spine.json": "5f2b1bdd9f8768249912ffd0fbcb2f7d4ed493b51c74306f793ec12441fd383f",
     "holdout_comparator_bindings.json": "bee86794af30953c4f7f922edd07900dbcad38f17ecb398be10bdd8b2d43297c",
@@ -93,7 +93,7 @@
     "spec/vintages.yaml": "1ecc1a3f952bd25b834c394314e8c933ddb5b095fd64ba492dddb03e3cdd803e",
     "target_references.json": "83ba655e8b3957a5c02df8649b2595b45261bc8f35173c388885fd562b1a3cd5",
     "transport_atomic_geography_support.json": "53465827f67c87aaf5a06c305c082cbf1e6cdf28f3843e853d1e012635517d10",
-    "transport_graph.json": "9141b3b73f266e52529631a50e7101093848d8819c9d244093d9b053d51ca06a",
+    "transport_graph.json": "872fdfda4a6def6e61b0ebdbad139fb322274855b245ea80115fde9c6ad4016f",
     "transport_inputs.json": "16d3957214d6305e3d3f41fe6343143a411d6055c75c43d3f171db3ee659ec2d"
   },
   "resources": [
@@ -115,7 +115,7 @@
     "currency_bridge.json",
     "export_contract.json",
     "family_reconciliation.json",
-    "gates.json",
+    "checks.json",
     "geography_spine.json",
     "holdout_references.json",
     "money_normalization.json",

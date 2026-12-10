@@ -2086,8 +2086,8 @@ def _packaged_split_gate_parameters() -> dict[str, object]:
     from importlib.resources import files
 
     gates = json.loads(
-        files("microcosm.build.uk").joinpath("gates.json").read_text(encoding="utf-8")
-    )["gates"]
+        files("microcosm.build.uk").joinpath("checks.json").read_text(encoding="utf-8")
+    )["checks"]
     (gate,) = [g for g in gates if g["id"] == "uk_stage_cgt_support_split_mass"]
     return dict(gate["parameters"])
 

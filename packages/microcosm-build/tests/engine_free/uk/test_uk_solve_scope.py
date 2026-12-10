@@ -457,7 +457,7 @@ def test_fingerprint_excluding_refuses_what_it_cannot_honour():
     with pytest.raises(ValueError, match="country_package.json"):
         spec.fingerprint_excluding({"country_package.json"})
     with pytest.raises(TypeError, match="collection"):
-        spec.fingerprint_excluding("gates.json")
+        spec.fingerprint_excluding("checks.json")
     # The excluded names are bound: another set is another fingerprint, and
     # excluding nothing is not the full fingerprint.
     assert spec.fingerprint_excluding(()) != spec.fingerprint
@@ -479,7 +479,7 @@ def test_fingerprint_excluding_refuses_what_it_cannot_honour():
     # every resource hashed by its bytes is another fingerprint.
     assert spec.fingerprint_excluding(excluded) != solve
     with pytest.raises(ValueError, match="have no content hash"):
-        spec.fingerprint_excluding(excluded, by_content={"gates.json"})
+        spec.fingerprint_excluding(excluded, by_content={"checks.json"})
     with pytest.raises(ValueError, match="both excluded and hashed by content"):
         spec.fingerprint_excluding(excluded | by_content, by_content=by_content)
     with pytest.raises(TypeError, match="collection"):

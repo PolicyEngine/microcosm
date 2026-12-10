@@ -136,10 +136,11 @@ def _cell_support_fixture(tmp_path):
         ],
     }
     resources["scenarios"]["gap_conventions"] = {"reporting_cells": grid}
-    resources["gates"]["gates"].append(
+    resources["checks"]["checks"].append(
         {
             "id": "toy_cell_support",
-            "gate": "cell_support",
+            "check": "cell_support",
+            "group": "build",
             "phase": "terminal",
             "criticality": "release_blocking",
             "evidence_absent_blocks": True,
@@ -336,8 +337,8 @@ def test_cell_support_collector_manifest_survives_a_raise_in_the_battery_checkpo
 def _with_cell_target(fixture, **overrides):
     """Return the fixture's spec with a tracked cell-target gate appended."""
     spec = copy.deepcopy(fixture.spec)
-    gates = spec["resources"]["gates"]["gates"]
-    contract = next(g for g in gates if g["gate"] == "cell_support")["parameters"]
+    gates = spec["resources"]["checks"]["checks"]
+    contract = next(g for g in gates if g["check"] == "cell_support")["parameters"]
     parameters = {
         "required_scenarios": list(contract["required_scenarios"]),
         "required_cells": list(contract["required_cells"]),
@@ -353,7 +354,8 @@ def _with_cell_target(fixture, **overrides):
     gates.append(
         {
             "id": "toy_cell_support_target",
-            "gate": "cell_support_target",
+            "check": "cell_support_target",
+            "group": "build",
             "phase": "terminal",
             "criticality": "diagnostic",
             "parameters": parameters,
@@ -389,7 +391,7 @@ def test_cell_support_contract_target_drift_is_refused(tmp_path):
     fixture = _cell_support_fixture(tmp_path)
     spec = _with_cell_target(fixture)
     contract = next(
-        g for g in spec["resources"]["gates"]["gates"] if g["gate"] == "cell_support"
+        g for g in spec["resources"]["checks"]["checks"] if g["check"] == "cell_support"
     )
     contract["parameters"]["target_minimum_cell_ess"] = 1_000_000
     with pytest.raises(ValueError, match="the two must agree"):
@@ -412,7 +414,7 @@ def test_cell_support_target_with_null_not_applicable_is_checked(tmp_path):
     # The gate parser treats "not_applicable": null as an active gate.
     fixture = _cell_support_fixture(tmp_path)
     spec = _with_cell_target(fixture, minimum_cell_ess=1_000_000)
-    spec["resources"]["gates"]["gates"][-1]["not_applicable"] = None
+    spec["resources"]["checks"]["checks"][-1]["not_applicable"] = None
     with pytest.raises(ValueError, match="the two must agree"):
         fixture.reprepare(spec).graph()
 
@@ -430,7 +432,7 @@ def test_cell_support_target_with_null_not_applicable_is_checked(tmp_path):
 def test_cell_support_target_omitting_a_shared_value_is_refused(tmp_path, key):
     fixture = _cell_support_fixture(tmp_path)
     spec = _with_cell_target(fixture)
-    del spec["resources"]["gates"]["gates"][-1]["parameters"][key]
+    del spec["resources"]["checks"]["checks"][-1]["parameters"][key]
     with pytest.raises(ValueError, match="must both declare"):
         fixture.reprepare(spec).graph()
 
@@ -462,9 +464,9 @@ def test_cell_support_target_malformed_lists_are_refused_by_name(tmp_path, malfo
 def test_cell_support_contract_with_null_not_applicable_is_the_contract(tmp_path):
     fixture = _cell_support_fixture(tmp_path)
     spec = copy.deepcopy(fixture.spec)
-    next(g for g in spec["resources"]["gates"]["gates"] if g["gate"] == "cell_support")[
-        "not_applicable"
-    ] = None
+    next(
+        g for g in spec["resources"]["checks"]["checks"] if g["check"] == "cell_support"
+    )["not_applicable"] = None
     nodes = {node.id: node.kernel for node in fixture.reprepare(spec).graph().nodes}
     assert nodes == {node.id: node.kernel for node in fixture.graph().nodes}
     assert "nz.as.bands.cell_diagnostics" in nodes
@@ -472,7 +474,7 @@ def test_cell_support_contract_with_null_not_applicable_is_the_contract(tmp_path
 
 def _cell_support_contract(spec):
     return next(
-        g for g in spec["resources"]["gates"]["gates"] if g["gate"] == "cell_support"
+        g for g in spec["resources"]["checks"]["checks"] if g["check"] == "cell_support"
     )["parameters"]
 
 

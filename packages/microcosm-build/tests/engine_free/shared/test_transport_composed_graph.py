@@ -14,7 +14,7 @@ executed check):
   config; composing twice gives equal ``graph_to_json``.
 - Resource locality: adding a key to one spec resource re-keys exactly the
   nodes that select that resource whole (or its digest) and their
-  descendants. A3 (a calibration reference) and C2 (a ``gates.json``
+  descendants. A3 (a calibration reference) and C2 (a ``checks.json``
   threshold, a hold-out reference) are executed instances.
 - A1 determinism, A2 memoization, A4 inert prose, A5 (one changed RuleSpec
   byte re-keys exactly the rules nodes and their descendants).
@@ -925,7 +925,7 @@ def test_c2_gate_and_holdout_edits_move_no_calibration_key(
     root = tmp_path_factory.mktemp("c2")
     spec = copy.deepcopy(composed.spec)
     if which == "gate":
-        gate = spec["resources"]["gates"]["gates"][0]["parameters"]
+        gate = spec["resources"]["checks"]["checks"][0]["parameters"]
         gate["maximum_max_to_median_ratio"] = 4.0 + marker
         start, reuse = {"nz.gates.terminal"}, None
     else:
@@ -7944,7 +7944,7 @@ def test_the_support_roster_needs_every_synthesized_partition_id(
     composed, keep_legacy_rule
 ):
     # Belgium's second partition adds CREATE-synthesized ids: a battery read
-    # of one is uncovered until gates.json lists it, with or without a stale
+    # of one is uncovered until checks.json lists it, with or without a stale
     # legacy benefit_unit_rule.json.
     from microcosm.build.transport import compose as compose_module
 
@@ -7976,10 +7976,11 @@ def test_the_support_roster_needs_every_synthesized_partition_id(
 
     assert row_for(spec)["class"] == "uncovered"
     listed = copy.deepcopy(spec)
-    listed["resources"]["gates"]["gates"].append(
+    listed["resources"]["checks"]["checks"].append(
         {
             "id": "toy_support",
-            "gate": "support",
+            "check": "support",
+            "group": "build",
             "phase": "terminal",
             "criticality": "release_blocking",
             "parameters": {

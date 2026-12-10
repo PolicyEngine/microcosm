@@ -724,7 +724,7 @@ class TestDerivedManifestProvenance:
                 report_path=tmp_path / "forged.json",
                 release_candidate=True,
                 spec_fingerprint=spec.fingerprint,
-                gates_manifest_sha256=spec.resource_hashes["gates.json"],
+                gates_manifest_sha256=spec.resource_hashes["checks.json"],
             )
 
         run = GateBatteryRun(

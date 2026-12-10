@@ -1,6 +1,6 @@
 {
   "country": "am",
-  "fingerprint": "3be14b6e25b46cd067a143a6cfa8e1781ea17acc71437d99cdc055b46bd5f318",
+  "fingerprint": "c758f54c33660f9ea5c96040f117000edcfb45a822b38386a68e10d724960192",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_marz_admin_aggregates",
@@ -33,8 +33,8 @@
     "staging_repo": "policyengine/populace-am-staging"
   },
   "resource_hashes": {
-    "country_package.json": "d16ce36bc7ea2fac4aaa43036cfea04b2c0f905a2e1682fe64665954bc1cd4b3",
-    "gates.json": "8599435eda61a80c8e731ee472441b39fa580884f478e061e674dbe0deb47254",
+    "checks.json": "502ef913788cc551232dd421ca7842eb57b8c626af93032ff62018d82cd76769",
+    "country_package.json": "493af0d0d798360e933b69a20d09331807b5e957ae33515c5288b2b98770ac17",
     "geography_spine.json": "12ee8607f1a222b642cbc251d3fe51c209786b24542084a06249aab8c7ab2fa1",
     "release_contract.json": "b100f504bd7a8f399ec6f83b39ad614676835d591a165a6e6e0a35cf6c16aa4c",
     "source_stages.json": "b18188b36fdb2f542487ddf271b95b12f77c19943c65dc801c4cc2e6af9e24aa",
@@ -53,7 +53,7 @@
     "spec/sources.yaml",
     "spec/spine.yaml",
     "spec/vintages.yaml",
-    "gates.json",
+    "checks.json",
     "geography_spine.json",
     "release_contract.json",
     "source_stages.json",

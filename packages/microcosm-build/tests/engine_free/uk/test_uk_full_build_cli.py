@@ -1779,10 +1779,10 @@ def _spine_weight_kinds_in_graph_order() -> tuple[str, str]:
     assert UK_GEOGRAPHIC_CLONES.weight_kinds == frozenset({WeightKind.DESIGN})
     ((_, operation),) = geographic_expand_operation_parameters()
     assert operation["weight_kind_out"] == WeightKind.DESIGN.value
-    gates = json.loads(files("microcosm.build.uk").joinpath("gates.json").read_text())
+    gates = json.loads(files("microcosm.build.uk").joinpath("checks.json").read_text())
     (channel,) = (
         gate["parameters"]
-        for gate in gates["gates"]
+        for gate in gates["checks"]
         if gate["id"] == "uk_stage_spi_support_channel_mass"
     )
     return WeightKind.DESIGN.value, channel["household_weight_kind"]

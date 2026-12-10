@@ -1,4 +1,4 @@
-"""Belgium's gates.json against the transport gate registry.
+"""Belgium's checks.json against the transport gate registry.
 
 Belgium's transport graph declares a terminal ``gates.battery@1`` node.
 These tests run the battery's parameter validators on the packaged manifest.

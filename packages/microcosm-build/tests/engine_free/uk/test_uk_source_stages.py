@@ -1497,9 +1497,9 @@ class TestE3ManifestLockstep:
             UK_ALLOWED_EXTRA_EXPORT_COLUMNS,
         )
 
-        gates = _load_json(UK_PACKAGE / "gates.json")
+        gates = _load_json(UK_PACKAGE / "checks.json")
         export_gate = next(
-            gate for gate in gates["gates"] if gate["id"] == "uk_export_surface"
+            gate for gate in gates["checks"] if gate["id"] == "uk_export_surface"
         )
         allowed_extra = set(export_gate["parameters"]["allowed_extra_columns"])
         allowed_extra.update(UK_ALLOWED_EXTRA_EXPORT_COLUMNS)

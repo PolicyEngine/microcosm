@@ -424,7 +424,7 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # facts into target specs and sums the stored person balances for
         # them; no population treatment.
         "fsa_student_loan_targets.py",
-        # The four tool scopes of us/gates.json (#1585 item 11): manifests and
+        # The four tool scopes of us/checks.json (#1585 item 11): manifests and
         # their pinned digests only; no population treatment.
         "gate_scopes.py",
         # The gate battery in shadow beside today's US gates (#1585 item 11):

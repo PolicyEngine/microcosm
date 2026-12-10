@@ -4956,12 +4956,12 @@
       "params": {
         "country": "nz",
         "gates": {
-          "resource": "gates",
+          "resource": "checks",
           "path": [],
           "encoding": "json"
         },
         "gates_sha256": {
-          "resource": "gates",
+          "resource": "checks",
           "path": [],
           "encoding": "sha256"
         },

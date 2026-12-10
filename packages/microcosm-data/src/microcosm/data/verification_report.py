@@ -9,7 +9,7 @@ contract and the UK reference lookup still read the older record of builds
 certified before this report existed.
 
 The report names the release and the build, the dataset it verified (its
-file name, SHA-256 and size), the check file whose checks ran (``gates.json``
+file name, SHA-256 and size), the check file whose checks ran (``checks.json``
 by the SHA-256 of its bytes, with the digests of its entries the check
 reports carry), the commit that verified the build and the commit that
 built it, the build record by the SHA-256 of its bytes, each check report by
@@ -78,7 +78,7 @@ VERIFICATION_REPORT_SCHEMA_VERSION = 1
 #: kind (the kind the UK assembler gives every evidence file).
 VERIFICATION_REPORT_ARTIFACT_KEY = "verification_report"
 VERIFICATION_REPORT_ARTIFACT_KIND = "diagnostics"
-#: The groups a check file puts each check in (``group`` in ``gates.json``):
+#: The groups a check file puts each check in (``group`` in ``checks.json``):
 #: the checks run before a build may be published, and the checks run before
 #: a published build becomes its release's current build. Every check is in
 #: the build group until promotion checks are written.

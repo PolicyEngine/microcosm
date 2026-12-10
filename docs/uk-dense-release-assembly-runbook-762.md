@@ -258,7 +258,7 @@ Input-mass entries are the exception: they are signed by hand in the same PR,
 with the contract's `_UK_GATE_BATTERY_INPUT_MASS_EVIDENCE_SHA256` re-pin.
 
 Draft the sign-off from build 1's run directory. Use a checkout whose
-`gates.json` matches build 1, because the tool decodes the full gate report
+`checks.json` matches build 1, because the tool decodes the full gate report
 against it and refuses one that moved:
 
 ```bash

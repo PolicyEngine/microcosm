@@ -2069,7 +2069,7 @@ class TestParameterVocabulary:
     ) -> None:
         # The whole shipped spec arms against the shipped registry: a
         # parameter either routes into its gate or the battery refuses to
-        # start. Guards the vocabulary against drifting behind gates.json.
+        # start. Guards the vocabulary against drifting behind checks.json.
         validate_gate_parameters(uk_gates, UK_GATE_REGISTRY)
 
     def test_a_stray_preflight_parameter_is_refused_at_arm_time(self) -> None:

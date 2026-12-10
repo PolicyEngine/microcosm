@@ -3174,7 +3174,7 @@ US_SAMPLE_MINIMUM_BATCHES = 3
 class _SampleInformationalCheck:
     """A check a sample build records as information instead of failing on.
 
-    ``entry`` is the check's ``us/gates.json`` entry in the ``us_national``
+    ``entry`` is the check's ``us/checks.json`` entry in the ``us_national``
     scope (the three target-fit parts of the release checks share theirs, and the
     QRF register mismatch shares the tail-concentration entry), or None when
     no entry declares it. ``classification`` is ``size_dependent`` when the
@@ -20374,7 +20374,7 @@ def _print_built_result(
     )
 
 
-#: This tool's scope of us/gates.json, evaluated in shadow beside today's
+#: This tool's scope of us/checks.json, evaluated in shadow beside today's
 #: gates (microcosm#1585 item 11, PR 2 of 4).
 US_NATIONAL_GATE_SCOPE = "us_national"
 _ACTIVE_GATE_SHADOW: GateBatteryShadow | None = None

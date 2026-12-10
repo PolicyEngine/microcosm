@@ -8,10 +8,10 @@
     "transferred",
     "terminal"
   ],
-  "gates": [
+  "checks": [
     {
       "id": "uk_release_input_coverage_manifest_current",
-      "gate": "release_input_coverage",
+      "check": "release_input_coverage",
       "phase": "preflight",
       "criticality": "release_blocking",
       "group": "build",
@@ -22,7 +22,7 @@
     },
     {
       "id": "uk_release_family_build_stages",
-      "gate": "source_coverage",
+      "check": "source_coverage",
       "phase": "preflight",
       "criticality": "release_blocking",
       "group": "build",
@@ -31,7 +31,7 @@
     },
     {
       "id": "uk_ledger_compile_parity_incumbent_2025",
-      "gate": "ledger_compile_parity",
+      "check": "ledger_compile_parity",
       "phase": "preflight",
       "criticality": "release_blocking",
       "group": "build",
@@ -44,7 +44,7 @@
     },
     {
       "id": "uk_ledger_compile_parity_local_incumbent_2025",
-      "gate": "ledger_compile_parity",
+      "check": "ledger_compile_parity",
       "phase": "preflight",
       "criticality": "release_blocking",
       "group": "build",
@@ -58,7 +58,7 @@
     },
     {
       "id": "uk_target_surface_local_default_2025",
-      "gate": "target_surface",
+      "check": "target_surface",
       "phase": "preflight",
       "criticality": "release_blocking",
       "group": "build",
@@ -73,7 +73,7 @@
     },
     {
       "id": "uk_stage_was_wealth_support",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -140,7 +140,7 @@
     },
     {
       "id": "uk_stage_was_wealth_coherence",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -154,7 +154,7 @@
     },
     {
       "id": "uk_stage_was_lisa_support",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -176,7 +176,7 @@
     },
     {
       "id": "uk_stage_was_lisa_anchor",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -191,7 +191,7 @@
     },
     {
       "id": "uk_stage_property_components",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -207,7 +207,7 @@
     },
     {
       "id": "uk_stage_nts_bus_travel_support",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -238,7 +238,7 @@
     },
     {
       "id": "uk_stage_nts_bus_travel_facts",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -255,7 +255,7 @@
     },
     {
       "id": "uk_stage_uc_deduction_attributes",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -268,7 +268,7 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_support",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -341,7 +341,7 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_energy_rake",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -371,7 +371,7 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_bus_pricing",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -386,7 +386,7 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_road_fuel_incidence",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -401,7 +401,7 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_road_fuel_level",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -417,7 +417,7 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_recomposed_totals",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -432,7 +432,7 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_excise_quantities",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -449,7 +449,7 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_gambling_participation",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -470,7 +470,7 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_basis",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -486,7 +486,7 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_decile_fit",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "diagnostic",
       "group": "build",
@@ -512,7 +512,7 @@
     },
     {
       "id": "uk_stage_etb_vat_support",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -534,7 +534,7 @@
     },
     {
       "id": "uk_stage_etb_services_support",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -563,7 +563,7 @@
     },
     {
       "id": "uk_stage_etb_services_support_pricing",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -578,7 +578,7 @@
     },
     {
       "id": "uk_stage_frs_hmrc_spine_leaves_signal",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -595,7 +595,7 @@
     },
     {
       "id": "uk_stage_frs_annual_income_spells",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -618,7 +618,7 @@
     },
     {
       "id": "uk_stage_spi_support_channel_mass",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -636,7 +636,7 @@
     },
     {
       "id": "uk_stage_hmrc_spi_income_spine_identity",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -653,7 +653,7 @@
     },
     {
       "id": "uk_stage_hmrc_spi_income_spine_hourly_pay",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -668,7 +668,7 @@
     },
     {
       "id": "uk_stage_spi_benefit_coherence",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -701,7 +701,7 @@
     },
     {
       "id": "uk_stage_uc_take_up",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -717,7 +717,7 @@
     },
     {
       "id": "uk_stage_pension_credit_take_up",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -733,7 +733,7 @@
     },
     {
       "id": "uk_stage_child_benefit_take_up",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -754,7 +754,7 @@
     },
     {
       "id": "uk_stage_cgt_incidence_clone_mass",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -768,7 +768,7 @@
     },
     {
       "id": "uk_stage_high_value_home_support_mass",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -784,7 +784,7 @@
     },
     {
       "id": "uk_stage_cgt_support_split_mass",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -801,7 +801,7 @@
     },
     {
       "id": "uk_stage_spi_income_band_donors_support",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -825,7 +825,7 @@
     },
     {
       "id": "uk_stage_hmrc_cgt_gains_spine_summary",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -839,7 +839,7 @@
     },
     {
       "id": "uk_stage_cgt_residential_split_mass",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -856,7 +856,7 @@
     },
     {
       "id": "uk_stage_hmrc_cgt_asset_type_spine_summary",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -870,7 +870,7 @@
     },
     {
       "id": "uk_stage_cgt_incidence_anchor_composition",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -886,7 +886,7 @@
     },
     {
       "id": "uk_stage_salary_sacrifice_realization",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -902,7 +902,7 @@
     },
     {
       "id": "uk_stage_student_loans_realization",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -920,7 +920,7 @@
     },
     {
       "id": "uk_stage_age_tail_targets",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -934,7 +934,7 @@
     },
     {
       "id": "uk_stage_frs_relationships_composition",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -949,7 +949,7 @@
     },
     {
       "id": "uk_stage_area_home_values_ranking",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -979,7 +979,7 @@
     },
     {
       "id": "uk_atomic_area_mapping_integrity",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -998,7 +998,7 @@
     },
     {
       "id": "uk_spi_copy_area_mapping_integrity",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1021,7 +1021,7 @@
     },
     {
       "id": "uk_high_value_copy_area_mapping_integrity",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1045,7 +1045,7 @@
     },
     {
       "id": "uk_copy_area_agreement",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1146,7 +1146,7 @@
     },
     {
       "id": "uk_council_tax_reduction_within_bill",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1170,7 +1170,7 @@
     },
     {
       "id": "uk_stage_property_purchases_fit",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1190,7 +1190,7 @@
     },
     {
       "id": "uk_stage_uc_legacy_closure_take_up_contract",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1208,7 +1208,7 @@
     },
     {
       "id": "uk_stage_frs_person_draws_apprentices",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1225,7 +1225,7 @@
     },
     {
       "id": "uk_stage_frs_take_up_signal",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1249,7 +1249,7 @@
     },
     {
       "id": "uk_stage_frs_person_draws_take_up_signal",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1268,7 +1268,7 @@
     },
     {
       "id": "uk_stage_frs_household_draws_take_up_signal",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1289,7 +1289,7 @@
     },
     {
       "id": "uk_stage_childcare_copy_take_up_signal",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1312,7 +1312,7 @@
     },
     {
       "id": "uk_stage_isa_subscriptions_invariants",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1326,7 +1326,7 @@
     },
     {
       "id": "uk_stage_isa_subscriptions",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1341,7 +1341,7 @@
     },
     {
       "id": "uk_stage_company_cars_invariants",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1355,7 +1355,7 @@
     },
     {
       "id": "uk_stage_spi_employment_shell_fit",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1377,7 +1377,7 @@
     },
     {
       "id": "uk_stage_aps_occupation_fit",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1400,7 +1400,7 @@
     },
     {
       "id": "uk_release_input_coverage",
-      "gate": "release_input_coverage",
+      "check": "release_input_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1409,7 +1409,7 @@
     },
     {
       "id": "uk_degenerate_release_surface",
-      "gate": "degenerate_release_surface",
+      "check": "degenerate_release_surface",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1420,7 +1420,7 @@
     },
     {
       "id": "uk_zero_weight_strata",
-      "gate": "zero_weight_strata",
+      "check": "zero_weight_strata",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1450,7 +1450,7 @@
     },
     {
       "id": "uk_weight_ess",
-      "gate": "weight_ess",
+      "check": "weight_ess",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1461,7 +1461,7 @@
     },
     {
       "id": "uk_weight_ratio",
-      "gate": "weight_ratio",
+      "check": "weight_ratio",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1472,7 +1472,7 @@
     },
     {
       "id": "uk_weights_audit",
-      "gate": "weights_audit",
+      "check": "weights_audit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1482,7 +1482,7 @@
     },
     {
       "id": "uk_nonnegative_columns",
-      "gate": "nonnegative_columns",
+      "check": "nonnegative_columns",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1491,7 +1491,7 @@
     },
     {
       "id": "uk_uc_capital_coherence",
-      "gate": "column_implication",
+      "check": "column_implication",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1540,7 +1540,7 @@
     },
     {
       "id": "uk_support",
-      "gate": "support",
+      "check": "support",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1560,7 +1560,7 @@
     },
     {
       "id": "uk_aggregate_admin",
-      "gate": "aggregate_admin",
+      "check": "aggregate_admin",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1583,7 +1583,7 @@
     },
     {
       "id": "uk_export_surface",
-      "gate": "export_surface",
+      "check": "export_surface",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1653,7 +1653,7 @@
     },
     {
       "id": "uk_take_up_signal",
-      "gate": "take_up_signal",
+      "check": "take_up_signal",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1665,7 +1665,7 @@
     },
     {
       "id": "uk_brma_enum_domain",
-      "gate": "enum_domain",
+      "check": "enum_domain",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1678,7 +1678,7 @@
     },
     {
       "id": "uk_local_authority_enum_domain",
-      "gate": "enum_domain",
+      "check": "enum_domain",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1691,7 +1691,7 @@
     },
     {
       "id": "uk_geography_ladder",
-      "gate": "spine_agreement",
+      "check": "spine_agreement",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1701,7 +1701,7 @@
     },
     {
       "id": "uk_ons_household_type_enum_domain",
-      "gate": "enum_domain",
+      "check": "enum_domain",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1714,7 +1714,7 @@
     },
     {
       "id": "uk_capital_gains_asset_type_enum_domain",
-      "gate": "enum_domain",
+      "check": "enum_domain",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1727,7 +1727,7 @@
     },
     {
       "id": "uk_council_tax_band_domain",
-      "gate": "enum_domain",
+      "check": "enum_domain",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -1777,7 +1777,7 @@
     },
     {
       "id": "uk_uc_deduction_combination_enum_domain",
-      "gate": "enum_domain",
+      "check": "enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1790,7 +1790,7 @@
     },
     {
       "id": "uk_student_loan_plan_enum_domain",
-      "gate": "enum_domain",
+      "check": "enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1803,7 +1803,7 @@
     },
     {
       "id": "uk_soc2020_major_group_enum_domain",
-      "gate": "enum_domain",
+      "check": "enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1816,7 +1816,7 @@
     },
     {
       "id": "uk_soc2020_sub_major_group_enum_domain",
-      "gate": "enum_domain",
+      "check": "enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1829,7 +1829,7 @@
     },
     {
       "id": "uk_council_tax_band_domain_terminal",
-      "gate": "enum_domain",
+      "check": "enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1879,7 +1879,7 @@
     },
     {
       "id": "uk_calibration_reference_coverage",
-      "gate": "calibration_reference_coverage",
+      "check": "calibration_reference_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1888,7 +1888,7 @@
     },
     {
       "id": "uk_target_surface",
-      "gate": "target_surface",
+      "check": "target_surface",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1897,7 +1897,7 @@
     },
     {
       "id": "uk_target_fit",
-      "gate": "target_fit",
+      "check": "target_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1909,7 +1909,7 @@
     },
     {
       "id": "uk_universal_credit_coverage",
-      "gate": "named_target_fit",
+      "check": "named_target_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1924,7 +1924,7 @@
     },
     {
       "id": "uk_cgt_projection_entrants",
-      "gate": "cgt_projection_entrants",
+      "check": "cgt_projection_entrants",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1961,7 +1961,7 @@
     },
     {
       "id": "uk_input_mass_parity",
-      "gate": "input_mass_parity",
+      "check": "input_mass_parity",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1982,7 +1982,7 @@
     },
     {
       "id": "uk_local_geography_ladder_post_calibration",
-      "gate": "spine_agreement",
+      "check": "spine_agreement",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -1991,7 +1991,7 @@
     },
     {
       "id": "uk_local_area_support",
-      "gate": "area_support",
+      "check": "area_support",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2010,7 +2010,7 @@
     },
     {
       "id": "uk_local_target_fit",
-      "gate": "target_fit",
+      "check": "target_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2023,7 +2023,7 @@
     },
     {
       "id": "uk_local_per_family_fit",
-      "gate": "per_family_fit",
+      "check": "per_family_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2037,7 +2037,7 @@
     },
     {
       "id": "uk_local_weight_ratio",
-      "gate": "weight_ratio",
+      "check": "weight_ratio",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2048,7 +2048,7 @@
     },
     {
       "id": "uk_local_weight_ess",
-      "gate": "weight_ess",
+      "check": "weight_ess",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2059,7 +2059,7 @@
     },
     {
       "id": "uk_high_value_homes_benchmarks",
-      "gate": "high_value_home_benchmarks",
+      "check": "high_value_home_benchmarks",
       "phase": "terminal",
       "criticality": "diagnostic",
       "group": "build",
@@ -2071,7 +2071,7 @@
     },
     {
       "id": "uk_high_value_homes_support",
-      "gate": "high_value_home_support",
+      "check": "high_value_home_support",
       "phase": "terminal",
       "criticality": "diagnostic",
       "group": "build",

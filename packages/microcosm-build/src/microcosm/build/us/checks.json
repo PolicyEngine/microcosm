@@ -8,10 +8,10 @@
     "transferred",
     "terminal"
   ],
-  "gates": [
+  "checks": [
     {
       "id": "us_base_relationship_inputs",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -38,7 +38,7 @@
     },
     {
       "id": "us_base_spm_independence_role",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -57,7 +57,7 @@
     },
     {
       "id": "us_base_medicare_take_up_pre_clone",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -76,7 +76,7 @@
     },
     {
       "id": "us_base_housing_inputs_pre_clone",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -95,7 +95,7 @@
     },
     {
       "id": "us_base_eligibility_inputs",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -122,7 +122,7 @@
     },
     {
       "id": "us_base_pregnancy",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -137,7 +137,7 @@
     },
     {
       "id": "us_base_wic_claim_pre_clone",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -174,7 +174,7 @@
     },
     {
       "id": "us_base_esi_premiums_pre_clone",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -193,7 +193,7 @@
     },
     {
       "id": "us_base_weights_audit",
-      "gate": "weights_audit",
+      "check": "weights_audit",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -202,7 +202,7 @@
     },
     {
       "id": "us_base_wic_claim_post_clone",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -239,7 +239,7 @@
     },
     {
       "id": "us_base_medicare_take_up_post_clone",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -258,7 +258,7 @@
     },
     {
       "id": "us_base_prior_year_income",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -277,7 +277,7 @@
     },
     {
       "id": "us_base_prior_year_income_source_reconciliation",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -288,7 +288,7 @@
     },
     {
       "id": "us_base_housing_inputs_post_clone",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -307,7 +307,7 @@
     },
     {
       "id": "us_base_qbi_inputs",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -383,7 +383,7 @@
     },
     {
       "id": "us_base_farm_business_income",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -404,7 +404,7 @@
     },
     {
       "id": "us_base_domestic_production_ald",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -419,7 +419,7 @@
     },
     {
       "id": "us_base_child_support",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -444,7 +444,7 @@
     },
     {
       "id": "us_base_disability_benefits",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -469,7 +469,7 @@
     },
     {
       "id": "us_base_workers_compensation",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -494,7 +494,7 @@
     },
     {
       "id": "us_base_weeks_unemployed",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -525,7 +525,7 @@
     },
     {
       "id": "us_base_educator_expense",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -544,7 +544,7 @@
     },
     {
       "id": "us_base_form_4952_election",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -563,7 +563,7 @@
     },
     {
       "id": "us_base_salt_refund_income",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -582,7 +582,7 @@
     },
     {
       "id": "us_base_capital_gain_details",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -615,7 +615,7 @@
     },
     {
       "id": "us_base_childcare",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -630,7 +630,7 @@
     },
     {
       "id": "us_base_adult_care",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -646,7 +646,7 @@
     },
     {
       "id": "us_base_energy_subsidy",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -671,7 +671,7 @@
     },
     {
       "id": "us_base_alimony",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -686,7 +686,7 @@
     },
     {
       "id": "us_base_casualty_loss",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -701,7 +701,7 @@
     },
     {
       "id": "us_base_misc_itemized",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -716,7 +716,7 @@
     },
     {
       "id": "us_base_retirement_contributions",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -731,7 +731,7 @@
     },
     {
       "id": "us_base_retirement_distributions",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -768,7 +768,7 @@
     },
     {
       "id": "us_base_education_inputs",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -787,7 +787,7 @@
     },
     {
       "id": "us_base_esi_premiums_post_clone",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -806,7 +806,7 @@
     },
     {
       "id": "us_base_geography_ladder",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -834,7 +834,7 @@
     },
     {
       "id": "us_base_block_location",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -845,7 +845,7 @@
     },
     {
       "id": "us_pool_puma_ladder",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -865,7 +865,7 @@
     },
     {
       "id": "us_pool_block_location",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -876,7 +876,7 @@
     },
     {
       "id": "us_pool_hours_worked",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -895,7 +895,7 @@
     },
     {
       "id": "us_pool_weights_audit",
-      "gate": "weights_audit",
+      "check": "weights_audit",
       "phase": "transferred",
       "criticality": "release_blocking",
       "group": "build",
@@ -904,7 +904,7 @@
     },
     {
       "id": "us_pool_stacked_completeness",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -915,7 +915,7 @@
     },
     {
       "id": "us_pool_by_origin_battery",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -940,7 +940,7 @@
     },
     {
       "id": "us_national_validation_input_coverage",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "preflight",
       "criticality": "release_blocking",
       "group": "build",
@@ -951,7 +951,7 @@
     },
     {
       "id": "us_national_register_consistency",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "preflight",
       "criticality": "release_blocking",
       "group": "build",
@@ -962,7 +962,7 @@
     },
     {
       "id": "us_national_esi_anchor_feed",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "preflight",
       "criticality": "release_blocking",
       "group": "build",
@@ -973,7 +973,7 @@
     },
     {
       "id": "us_national_target_parity",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "preflight",
       "criticality": "release_blocking",
       "group": "build",
@@ -984,7 +984,7 @@
     },
     {
       "id": "us_national_target_profile_coverage",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "preflight",
       "criticality": "release_blocking",
       "group": "build",
@@ -995,7 +995,7 @@
     },
     {
       "id": "us_national_capital_gains_tail_presence",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1006,7 +1006,7 @@
     },
     {
       "id": "us_national_weeks_unemployed",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1037,7 +1037,7 @@
     },
     {
       "id": "us_national_capital_gains_tail_retention",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1048,7 +1048,7 @@
     },
     {
       "id": "us_national_weeks_unemployed_post_selection",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1079,7 +1079,7 @@
     },
     {
       "id": "us_national_base_population_scale",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1091,7 +1091,7 @@
     },
     {
       "id": "us_national_qbi_inputs",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1167,7 +1167,7 @@
     },
     {
       "id": "us_national_farm_business_income",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1188,7 +1188,7 @@
     },
     {
       "id": "us_national_domestic_production_ald",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1203,7 +1203,7 @@
     },
     {
       "id": "us_national_child_support",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1228,7 +1228,7 @@
     },
     {
       "id": "us_national_disability_benefits",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1253,7 +1253,7 @@
     },
     {
       "id": "us_national_workers_compensation",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1278,7 +1278,7 @@
     },
     {
       "id": "us_national_educator_expense",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1297,7 +1297,7 @@
     },
     {
       "id": "us_national_form_4952_election",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1316,7 +1316,7 @@
     },
     {
       "id": "us_national_salt_refund_income",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1335,7 +1335,7 @@
     },
     {
       "id": "us_national_capital_gain_details",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1368,7 +1368,7 @@
     },
     {
       "id": "us_national_childcare",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1383,7 +1383,7 @@
     },
     {
       "id": "us_national_energy_subsidy",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1408,7 +1408,7 @@
     },
     {
       "id": "us_national_alimony",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1423,7 +1423,7 @@
     },
     {
       "id": "us_national_casualty_loss",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1438,7 +1438,7 @@
     },
     {
       "id": "us_national_misc_itemized",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1453,7 +1453,7 @@
     },
     {
       "id": "us_national_retirement_contributions",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1468,7 +1468,7 @@
     },
     {
       "id": "us_national_immigration_composition",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1487,7 +1487,7 @@
     },
     {
       "id": "us_national_take_up",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1508,7 +1508,7 @@
     },
     {
       "id": "us_national_hours_worked",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1527,7 +1527,7 @@
     },
     {
       "id": "us_national_snap_take_up",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1542,7 +1542,7 @@
     },
     {
       "id": "us_national_relationship_inputs",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1569,7 +1569,7 @@
     },
     {
       "id": "us_national_spm_independence_role",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1588,7 +1588,7 @@
     },
     {
       "id": "us_national_medicare_take_up",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1607,7 +1607,7 @@
     },
     {
       "id": "us_national_prior_year_income",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1626,7 +1626,7 @@
     },
     {
       "id": "us_national_housing_inputs",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1645,7 +1645,7 @@
     },
     {
       "id": "us_national_retirement_distributions",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1682,7 +1682,7 @@
     },
     {
       "id": "us_national_eligibility_inputs",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1709,7 +1709,7 @@
     },
     {
       "id": "us_national_education_inputs",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1728,7 +1728,7 @@
     },
     {
       "id": "us_national_pregnancy",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1743,7 +1743,7 @@
     },
     {
       "id": "us_national_reported_coverage_vintage",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1755,7 +1755,7 @@
     },
     {
       "id": "us_national_wic_claim",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1792,7 +1792,7 @@
     },
     {
       "id": "us_national_snap_discretionary_exemption",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1807,7 +1807,7 @@
     },
     {
       "id": "us_national_scf_wealth",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1847,7 +1847,7 @@
     },
     {
       "id": "us_national_ssi_disability_criteria",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1862,7 +1862,7 @@
     },
     {
       "id": "us_national_sipp_head_start",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1877,7 +1877,7 @@
     },
     {
       "id": "us_national_ssi_take_up",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1889,7 +1889,7 @@
     },
     {
       "id": "us_national_scf_auto_loans",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1904,7 +1904,7 @@
     },
     {
       "id": "us_national_scf_education_debt",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1919,7 +1919,7 @@
     },
     {
       "id": "us_national_sipp_vehicles",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1938,7 +1938,7 @@
     },
     {
       "id": "us_national_voluntary_filing",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1953,7 +1953,7 @@
     },
     {
       "id": "us_national_sipp_tips",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -1972,7 +1972,7 @@
     },
     {
       "id": "us_national_org_wages",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2045,7 +2045,7 @@
     },
     {
       "id": "us_national_health_input",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2056,7 +2056,7 @@
     },
     {
       "id": "us_national_medicaid_take_up",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2068,7 +2068,7 @@
     },
     {
       "id": "us_national_snap_state_take_up",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2080,7 +2080,7 @@
     },
     {
       "id": "us_national_other_health_insurance",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2095,7 +2095,7 @@
     },
     {
       "id": "us_national_esi_premiums",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2114,7 +2114,7 @@
     },
     {
       "id": "us_national_input_mass_reference",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2127,7 +2127,7 @@
     },
     {
       "id": "us_national_degenerate_input",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2138,7 +2138,7 @@
     },
     {
       "id": "us_national_ecps_parity",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2149,7 +2149,7 @@
     },
     {
       "id": "us_national_exact_k_puf_capital_gains_tail",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2160,7 +2160,7 @@
     },
     {
       "id": "us_national_ssi_take_up_final",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2172,7 +2172,7 @@
     },
     {
       "id": "us_national_ssi_take_up_delivery",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2184,7 +2184,7 @@
     },
     {
       "id": "us_national_health_input_export",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2195,7 +2195,7 @@
     },
     {
       "id": "us_national_reported_coverage_vintage_export",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2207,7 +2207,7 @@
     },
     {
       "id": "us_national_other_health_insurance_export",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2222,7 +2222,7 @@
     },
     {
       "id": "us_national_esi_premiums_export",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2241,7 +2241,7 @@
     },
     {
       "id": "us_national_exact_k_frozen_register_fit",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2253,7 +2253,7 @@
     },
     {
       "id": "us_national_release_gates",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2265,7 +2265,7 @@
     },
     {
       "id": "us_national_spm_composition",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2276,7 +2276,7 @@
     },
     {
       "id": "us_national_stored_inputs",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2287,7 +2287,7 @@
     },
     {
       "id": "us_national_release_input_coverage",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2298,7 +2298,7 @@
     },
     {
       "id": "us_national_esi_premiums_anchor",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2318,7 +2318,7 @@
     },
     {
       "id": "us_national_export_input_mass",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2331,7 +2331,7 @@
     },
     {
       "id": "us_national_qrf_tail_concentration",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2346,7 +2346,7 @@
     },
     {
       "id": "us_national_stored_inputs_written",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2357,7 +2357,7 @@
     },
     {
       "id": "us_local_hours_materialize",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2368,7 +2368,7 @@
     },
     {
       "id": "us_local_self_employment_identity_materialize",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2380,7 +2380,7 @@
     },
     {
       "id": "us_local_ssi_medicaid_take_up_materialize",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2395,7 +2395,7 @@
     },
     {
       "id": "us_local_aca_take_up_materialize",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "diagnostic",
       "group": "build",
@@ -2409,7 +2409,7 @@
     },
     {
       "id": "us_local_hours_calibrate",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2420,7 +2420,7 @@
     },
     {
       "id": "us_local_self_employment_identity_calibrate",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
       "group": "build",
@@ -2432,7 +2432,7 @@
     },
     {
       "id": "us_local_hours_finalize",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2443,7 +2443,7 @@
     },
     {
       "id": "us_local_puma_ladder",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2463,7 +2463,7 @@
     },
     {
       "id": "us_local_block_location",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2474,7 +2474,7 @@
     },
     {
       "id": "us_local_hours_worked",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2493,7 +2493,7 @@
     },
     {
       "id": "us_local_take_up",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2527,7 +2527,7 @@
     },
     {
       "id": "us_local_immigration",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2546,7 +2546,7 @@
     },
     {
       "id": "us_local_work_disability",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2557,7 +2557,7 @@
     },
     {
       "id": "us_local_income_transfer",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2572,7 +2572,7 @@
     },
     {
       "id": "us_local_ssi_disability",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2587,7 +2587,7 @@
     },
     {
       "id": "us_local_ssi_medicaid_take_up_finalize",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2602,7 +2602,7 @@
     },
     {
       "id": "us_local_receipt_anchors",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2617,7 +2617,7 @@
     },
     {
       "id": "us_local_esi_premiums_signal",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2640,7 +2640,7 @@
     },
     {
       "id": "us_local_esi_premiums_anchor",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2664,7 +2664,7 @@
     },
     {
       "id": "us_local_reviewed_fill_consumers_finalize",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2675,7 +2675,7 @@
     },
     {
       "id": "us_local_district_ess_collapse",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "diagnostic",
       "group": "build",
@@ -2688,7 +2688,7 @@
     },
     {
       "id": "us_local_stored_inputs",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2699,7 +2699,7 @@
     },
     {
       "id": "us_local_work_experience_inputs",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2710,7 +2710,7 @@
     },
     {
       "id": "us_local_spm_measurement",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2721,7 +2721,7 @@
     },
     {
       "id": "us_local_hours_package",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2732,7 +2732,7 @@
     },
     {
       "id": "us_local_self_employment_identity_package",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -2744,7 +2744,7 @@
     },
     {
       "id": "us_local_reviewed_fill_consumers_package",
-      "gate": "stage_health",
+      "check": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",

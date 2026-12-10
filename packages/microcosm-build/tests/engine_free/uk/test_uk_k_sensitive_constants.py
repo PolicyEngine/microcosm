@@ -102,8 +102,8 @@ class KSensitiveConstant:
 
 
 def _gates() -> list[dict]:
-    payload = files("microcosm.build.uk").joinpath("gates.json").read_text()
-    return json.loads(payload)["gates"]
+    payload = files("microcosm.build.uk").joinpath("checks.json").read_text()
+    return json.loads(payload)["checks"]
 
 
 def _declared_parameters(check: str, *keys: str) -> frozenset[tuple[str, str]]:

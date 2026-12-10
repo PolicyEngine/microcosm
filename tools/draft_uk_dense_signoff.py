@@ -9,7 +9,7 @@ take those sign-offs:
   ``target_fit_reviewed_exclusions.json``;
 * ``uk_local_target_fit``: local target cells (``family/area_code/metric``),
   in ``local_target_fit_reviewed_exclusions.json`` (microcosm#1301).
-  A checkout whose ``gates.json`` wires no such register cannot sign them;
+  A checkout whose ``checks.json`` wires no such register cannot sign them;
 * ``uk_local_area_support``: areas below the support floor, in
   ``local_area_support_exclusions.json``.
 
@@ -31,7 +31,7 @@ Draft, after build 1::
 
 It reads the build's full gate report, its local gate report, its
 ``*.targets.csv`` and ``*.area_support.csv`` and its Logbook row, and checks
-them against one another and against this checkout's ``gates.json``. It then
+them against one another and against this checkout's ``checks.json``. It then
 drafts a ``release_lines: ["local"]`` entry for every signable failure, the
 removal of every entry build 2 would fail (stale, unknown or out of its
 window), and the test pins those registers move (``test_uk_terminal_gates.py``
@@ -347,7 +347,7 @@ class RegisterSpec:
 
 
 #: The local target-fit register (microcosm#1301). Older checkouts
-#: have no such file, and their ``gates.json`` wires none, so local cells are
+#: have no such file, and their ``checks.json`` wires none, so local cells are
 #: unsignable there.
 LOCAL_TARGET_FIT_REGISTER = UK_RESOURCES / "local_target_fit_reviewed_exclusions.json"
 
@@ -442,10 +442,10 @@ def register_wiring(gates=None) -> dict[str, str | None]:
     for spec in REGISTERS:
         entry = entries.get(spec.gate_id)
         if entry is None:
-            wiring[spec.gate_id] = f"gates.json declares no {spec.gate_id}"
+            wiring[spec.gate_id] = f"checks.json declares no {spec.gate_id}"
         elif dict(entry.parameters or {}).get(spec.parameter) != spec.resource:
             wiring[spec.gate_id] = (
-                f"this checkout's gates.json wires no {spec.resource} into "
+                f"this checkout's checks.json wires no {spec.resource} into "
                 f"{spec.gate_id} ({spec.parameter}); its failures need a solve "
                 "change or a checkout that reads the register"
             )
@@ -827,7 +827,7 @@ def load_build(run_dir: Path, *, allow_dev_build: bool = False) -> BuildEvidence
     except (KeyError, TypeError, ValueError) as error:
         raise InputError(
             "the full gate report does not decode against this checkout's "
-            "gates.json; run the tool from a checkout whose gates.json matches "
+            "checks.json; run the tool from a checkout whose checks.json matches "
             f"the build ({type(error).__name__}: {error})"
         ) from error
     document = json.loads(payload)
@@ -2499,7 +2499,7 @@ def run_draft(args: argparse.Namespace) -> int:
             continue
         path = repo_root / spec.path
         if not path.is_file():
-            raise InputError(f"{spec.path} is wired into gates.json but missing.")
+            raise InputError(f"{spec.path} is wired into checks.json but missing.")
         texts[spec.gate_id] = path.read_text(encoding="utf-8")
         register = json.loads(texts[spec.gate_id])
         if spec.kind == "area":

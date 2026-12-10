@@ -96,7 +96,7 @@ REFERENCE_FILES = ("target_references.json", "mass_references.json")
 #: manifest declares.
 PACKAGE_DOCUMENTS = (
     "country_package.json",
-    "gates.json",
+    "checks.json",
     "geography_spine.json",
     "mass_references.json",
     "source_stages.json",
@@ -1008,27 +1008,27 @@ class TestCanadaTransportPackage:
     def test_no_gate_can_stop_a_run(self) -> None:
         gates = load_country_spec("ca").gates
         assert gates.phases == ("terminal",)
-        payload = _load("gates.json")
+        payload = _load("checks.json")
         blocking = [
             entry["id"]
-            for entry in payload["gates"]
+            for entry in payload["checks"]
             if entry["criticality"] == "release_blocking"
         ]
         assert blocking == ["reported_cell_support"]
         (cell_support,) = [
             entry
-            for entry in payload["gates"]
+            for entry in payload["checks"]
             if entry["id"] == "reported_cell_support"
         ]
         assert cell_support["not_applicable"].strip()
         assert "parameters" not in cell_support
-        for entry in payload["gates"]:
+        for entry in payload["checks"]:
             if entry["criticality"] == "diagnostic":
                 assert entry["evidence_absent_blocks"] is False
 
     def test_fit_gates_cover_exactly_the_calibration_families(self) -> None:
         families = {row["family"] for row in _rows("target_references.json")}
-        gates = {entry["id"]: entry for entry in _load("gates.json")["gates"]}
+        gates = {entry["id"]: entry for entry in _load("checks.json")["checks"]}
         assert set(gates["calibration_per_family_fit"]["parameters"]["families"]) == (
             families
         )

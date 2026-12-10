@@ -5,10 +5,10 @@
   "phases": [
     "terminal"
   ],
-  "gates": [
+  "checks": [
     {
       "id": "calibration_per_family_fit",
-      "gate": "per_family_fit",
+      "check": "per_family_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -32,7 +32,7 @@
     },
     {
       "id": "demography_per_family_fit",
-      "gate": "per_family_fit",
+      "check": "per_family_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -51,7 +51,7 @@
     },
     {
       "id": "national_and_region_admin_aggregates",
-      "gate": "aggregate_admin",
+      "check": "aggregate_admin",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -75,7 +75,7 @@
     },
     {
       "id": "calibration_reference_inventory",
-      "gate": "calibration_reference_coverage",
+      "check": "calibration_reference_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -85,7 +85,7 @@
     },
     {
       "id": "target_profile_coverage",
-      "gate": "target_profile_coverage",
+      "check": "target_profile_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -104,7 +104,7 @@
     },
     {
       "id": "measurement_prefit",
-      "gate": "measurement_prefit",
+      "check": "measurement_prefit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -137,7 +137,7 @@
     },
     {
       "id": "release_input_coverage",
-      "gate": "release_input_coverage",
+      "check": "release_input_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -149,7 +149,7 @@
     },
     {
       "id": "donor_support_bounds",
-      "gate": "support",
+      "check": "support",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -242,7 +242,7 @@
     },
     {
       "id": "calibration_weights_audit",
-      "gate": "weights_audit",
+      "check": "weights_audit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -254,7 +254,7 @@
     },
     {
       "id": "exported_nonzero",
-      "gate": "exported_nonzero",
+      "check": "exported_nonzero",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -343,7 +343,7 @@
     },
     {
       "id": "formula_owned_export",
-      "gate": "formula_owned_export",
+      "check": "formula_owned_export",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -379,7 +379,7 @@
     },
     {
       "id": "nonnegative_columns",
-      "gate": "nonnegative_columns",
+      "check": "nonnegative_columns",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -394,7 +394,7 @@
     },
     {
       "id": "weight_effective_sample_size",
-      "gate": "weight_ess",
+      "check": "weight_ess",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -409,7 +409,7 @@
     },
     {
       "id": "weight_max_to_median_ratio",
-      "gate": "weight_ratio",
+      "check": "weight_ratio",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -424,7 +424,7 @@
     },
     {
       "id": "reported_cell_support",
-      "gate": "cell_support",
+      "check": "cell_support",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
@@ -503,7 +503,7 @@
     },
     {
       "id": "weight_effective_sample_size_target_a",
-      "gate": "weight_ess",
+      "check": "weight_ess",
       "phase": "terminal",
       "criticality": "diagnostic",
       "group": "build",
@@ -517,7 +517,7 @@
     },
     {
       "id": "reported_cell_support_target_a",
-      "gate": "cell_support_target",
+      "check": "cell_support_target",
       "phase": "terminal",
       "criticality": "diagnostic",
       "group": "build",
@@ -592,7 +592,7 @@
     },
     {
       "id": "macro_realism_nz",
-      "gate": "macro_realism",
+      "check": "macro_realism",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",

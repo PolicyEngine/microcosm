@@ -5,10 +5,10 @@
   "phases": [
     "terminal"
   ],
-  "gates": [
+  "checks": [
     {
       "id": "weight_effective_sample_size",
-      "gate": "weight_ess",
+      "check": "weight_ess",
       "phase": "terminal",
       "criticality": "diagnostic",
       "group": "build",
@@ -23,7 +23,7 @@
     },
     {
       "id": "weight_max_to_median_ratio",
-      "gate": "weight_ratio",
+      "check": "weight_ratio",
       "phase": "terminal",
       "criticality": "diagnostic",
       "group": "build",
@@ -38,7 +38,7 @@
     },
     {
       "id": "calibration_per_family_fit",
-      "gate": "per_family_fit",
+      "check": "per_family_fit",
       "phase": "terminal",
       "criticality": "diagnostic",
       "group": "build",
@@ -60,7 +60,7 @@
     },
     {
       "id": "demography_per_family_fit",
-      "gate": "per_family_fit",
+      "check": "per_family_fit",
       "phase": "terminal",
       "criticality": "diagnostic",
       "group": "build",
@@ -79,7 +79,7 @@
     },
     {
       "id": "reported_cell_support",
-      "gate": "cell_support",
+      "check": "cell_support",
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",

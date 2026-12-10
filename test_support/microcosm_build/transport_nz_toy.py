@@ -960,10 +960,11 @@ def _income_standin(resources, rows, facts, problem):
         ),
         _slice("household", ["source_household_id"]),
     ]
-    resources["gates"]["gates"] += [
+    resources["checks"]["checks"] += [
         {
             "id": "toy_target_profile_coverage",
-            "gate": "target_profile_coverage",
+            "check": "target_profile_coverage",
+            "group": "build",
             "phase": "terminal",
             "criticality": "release_blocking",
             "evidence_absent_blocks": True,
@@ -1013,7 +1014,7 @@ def _pin_calibration_facts(resources, facts, root):
     return path
 
 
-#: The packaged gate's required_evidence list (N/gates.json measurement_prefit).
+#: The packaged gate's required_evidence list (N/checks.json measurement_prefit).
 TOY_PREFIT_EVIDENCE = (
     "native_band_report",
     "omission_register",
@@ -1434,10 +1435,11 @@ def _evidence(spec):
             }
         ],
     )
-    r["gates"]["gates"] += [
+    r["checks"]["checks"] += [
         {
             "id": "toy_release_input_coverage",
-            "gate": "release_input_coverage",
+            "check": "release_input_coverage",
+            "group": "build",
             "phase": "terminal",
             "criticality": "release_blocking",
             "evidence_absent_blocks": True,
@@ -1445,7 +1447,8 @@ def _evidence(spec):
         },
         {
             "id": "toy_donor_support_bounds",
-            "gate": "support",
+            "check": "support",
+            "group": "build",
             "phase": "terminal",
             "criticality": "release_blocking",
             "evidence_absent_blocks": True,
@@ -1458,7 +1461,8 @@ def _evidence(spec):
         },
         {
             "id": "toy_calibration_weights_audit",
-            "gate": "weights_audit",
+            "check": "weights_audit",
+            "group": "build",
             "phase": "terminal",
             "criticality": "release_blocking",
             "evidence_absent_blocks": True,
@@ -1984,10 +1988,11 @@ def _cell_gates(resources):
         ],
     }
     resources["scenarios"]["gap_conventions"] = {"reporting_cells": grid}
-    resources["gates"]["gates"] += [
+    resources["checks"]["checks"] += [
         {
             "id": "toy_weight_ess",
-            "gate": "weight_ess",
+            "check": "weight_ess",
+            "group": "build",
             "phase": "terminal",
             "criticality": "release_blocking",
             "parameters": {
@@ -1997,7 +2002,8 @@ def _cell_gates(resources):
         },
         {
             "id": "toy_cell_support",
-            "gate": "cell_support",
+            "check": "cell_support",
+            "group": "build",
             "phase": "terminal",
             "criticality": "release_blocking",
             "evidence_absent_blocks": True,

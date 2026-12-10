@@ -256,7 +256,7 @@ def test_each_activated_calibration_row_compiles_once_and_exempt_rows_stay_out(t
 
 
 def test_as_reporting_alias_and_count_dollar_comparators_use_declared_measures():
-    resources = {"scenarios": {}, "gates": {"gates": []}}
+    resources = {"scenarios": {}, "checks": {"checks": []}}
     _cell_gates(resources)
     reporting = resources["scenarios"]["gap_conventions"]["reporting_cells"]
     assert reporting["measure"] == "toy_as_weekly"
@@ -276,10 +276,11 @@ def test_count_dollar_comparators_execute_with_separate_native_factors(toy):
 def test_toy_support_gate_blocks_export_with_its_name(toy, tmp_path):
     fixture, run = toy
     spec = copy.deepcopy(fixture.spec)
-    spec["resources"]["gates"]["gates"].append(
+    spec["resources"]["checks"]["checks"].append(
         {
             "id": "synthetic_support_pending",
-            "gate": "support",
+            "check": "support",
+            "group": "build",
             "phase": "terminal",
             "criticality": "release_blocking",
             "evidence_absent_blocks": True,
@@ -828,10 +829,10 @@ def test_target_profile_coverage_passes_on_the_toy_with_income_required(toy):
     fixture, run = toy
     (entry,) = [
         row
-        for row in fixture.spec["resources"]["gates"]["gates"]
+        for row in fixture.spec["resources"]["checks"]["checks"]
         if row["id"] == "toy_target_profile_coverage"
     ]
-    assert entry["gate"] == "target_profile_coverage"
+    assert entry["check"] == "target_profile_coverage"
     assert "income" in entry["parameters"]["required_families"]
     row = _gate_row(run, "toy_target_profile_coverage")
     assert row["status"] == "passed", row["failures"]
@@ -868,14 +869,14 @@ def test_measurement_prefit_passes_the_toy_on_its_wired_evidence(toy):
     )
 
     fixture, run = toy
-    gates = json.loads((files("microcosm.build") / "nz" / "gates.json").read_text())
+    gates = json.loads((files("microcosm.build") / "nz" / "checks.json").read_text())
     (packaged,) = [
-        gate for gate in gates["gates"] if gate["gate"] == "measurement_prefit"
+        gate for gate in gates["checks"] if gate["check"] == "measurement_prefit"
     ]
     assert list(TOY_PREFIT_EVIDENCE) == packaged["parameters"]["required_evidence"]
     (entry,) = [
         gate
-        for gate in fixture.spec["resources"]["gates"]["gates"]
+        for gate in fixture.spec["resources"]["checks"]["checks"]
         if gate["id"] == "toy_measurement_prefit"
     ]
     assert entry["criticality"] == packaged["criticality"] == "release_blocking"

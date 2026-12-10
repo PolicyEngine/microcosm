@@ -46,7 +46,7 @@ fingerprint into its implementation hash.
   so the composer strips them from a whole-document selection (a `json`
   selection with no path). A selection with a path keeps every field it
   selects, and the resource's `sha256` selection is unchanged.
-- `gates` is a `gates.json` document. The kernel hands a gate its parameters
+- `gates` is a `checks.json` document. The kernel hands a gate its parameters
   only from this document; a binding that carries values of its own binds
   them into the kernel's hash (see "Gates").
 
@@ -258,7 +258,7 @@ that status.
 Put a gate node in a version that no calibration node's base contains: a
 structural node depends on every member of its base version, so a gate that
 is a member of the calibration base would re-key calibration on any
-`gates.json` edit. A preflight phase belongs on its own FILTER branch.
+`checks.json` edit. A preflight phase belongs on its own FILTER branch.
 
 ### Gate bindings
 
@@ -267,7 +267,7 @@ transport country passes to `gates.battery@1`: `DEFAULT_REGISTRY` plus a
 `FunctionBinding` for each implemented gate below and two frozen pending
 bindings. The implemented bindings read evidence the transport graph
 produces, under the alias of the producing output, and take their thresholds
-and declared surfaces only from the entry's `parameters` in `gates.json`.
+and declared surfaces only from the entry's `parameters` in `checks.json`.
 No tunable threshold has a Python default: an entry that omits one fails
 closed when it runs. A composer can call `validate_required_gate_parameters`
 (the converse of the battery's `validate_gate_parameters`, which the kernel
@@ -294,7 +294,7 @@ keep their fixed semantics: non-negative means at least zero, and
   entry.
 - `aggregate_admin` checks each compiled target of the surface against the
   diagnostics' final estimate, sign first. Every anchor uses `default_rtol`
-  from `gates.json`; a surface's `TargetSpec.tolerance` cannot change the gate
+  from `checks.json`; a surface's `TargetSpec.tolerance` cannot change the gate
   threshold. The diagnostics must record that surface (`build.surface_sha256`).
 - `calibration_reference_coverage` passes iff at least one reference is
   activated, the activated references, the resolved targets and the matrix

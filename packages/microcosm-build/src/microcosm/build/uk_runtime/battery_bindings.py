@@ -1,6 +1,6 @@
 """UK bindings for the country-agnostic gate battery (microcosm#611).
 
-The UK's gates are declared in ``uk/gates.json`` under the shared
+The UK's gates are declared in ``uk/checks.json`` under the shared
 country-neutral vocabulary; this module supplies the other half of the
 contract — the :class:`~microcosm.build.gate_battery.GateBinding`
 implementations that know where each gate's evidence lives in an
@@ -739,7 +739,7 @@ def _nation_partitioned_domains(
 
     A nation-partitioned gate names its row partition (the household's
     ``region``, whose nation the region tier fixes) and repeats the domains in
-    ``gates.json`` so the declaration is reviewable; the declaration must equal
+    ``checks.json`` so the declaration is reviewable; the declaration must equal
     the shared constant the stages draw from.
     """
 
@@ -1253,7 +1253,7 @@ def _evaluate_degenerate_release_surface(
     register = kwargs.pop("reviewed_exclusions_resource", None)
     if register != UK_DEGENERATE_EXCLUSION_REGISTER_RESOURCE:
         raise ValueError(
-            f"uk/gates.json names exclusion register {register!r} but the "
+            f"uk/checks.json names exclusion register {register!r} but the "
             f"runtime loads {UK_DEGENERATE_EXCLUSION_REGISTER_RESOURCE!r}."
         )
     resolved, _source = _resolve_degenerate_exclusions(context)
@@ -1774,7 +1774,7 @@ def _evaluate_target_fit(
         # fence for its cell only; the cell stays bound in the solve.
         if register != UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE:
             raise ValueError(
-                f"uk/gates.json names local exclusion register {register!r} but "
+                f"uk/checks.json names local exclusion register {register!r} but "
                 f"the runtime loads {UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE!r}."
             )
         errors = dict(
@@ -1792,7 +1792,7 @@ def _evaluate_target_fit(
         return _with_out_of_line(result, context, out_of_line)
     if register != UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE:
         raise ValueError(
-            f"uk/gates.json names exclusion register {register!r} but the "
+            f"uk/checks.json names exclusion register {register!r} but the "
             f"runtime loads {UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE!r}."
         )
     exclusions, _source = _resolve_target_fit_exclusions(context)
@@ -1841,28 +1841,28 @@ def _evaluate_input_mass_parity(
     maximum_relative_drop = kwargs.pop("maximum_relative_drop", None)
     if maximum_relative_drop is None:
         raise ValueError(
-            "uk/gates.json input_mass_parity declares no maximum_relative_drop; "
+            "uk/checks.json input_mass_parity declares no maximum_relative_drop; "
             "the drop limit is part of the reviewed policy (microcosm#1095)."
         )
     coerced_registry = coerce_input_mass_reference_registry(
-        declared_registry, label="uk/gates.json input_mass_parity"
+        declared_registry, label="uk/checks.json input_mass_parity"
     )
     if coerced_registry != dict(UK_INPUT_MASS_REFERENCE_REGISTRY):
         raise ValueError(
-            "uk/gates.json declares input-mass reference_registry that does "
+            "uk/checks.json declares input-mass reference_registry that does "
             "not match the runtime registry; the declared pins and enforced "
             "pins must move together."
         )
     if reference_name not in coerced_registry:
         raise ValueError(
-            f"uk/gates.json declares input-mass reference {reference_name!r} "
+            f"uk/checks.json declares input-mass reference {reference_name!r} "
             f"but known references are {sorted(coerced_registry)}."
         )
     reference = context.artifacts["input_mass_reference"]
     descriptor = coerced_registry[reference_name].descriptor_for(reference)
     if register != UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE:
         raise ValueError(
-            f"uk/gates.json names exclusion register {register!r} but the "
+            f"uk/checks.json names exclusion register {register!r} but the "
             f"runtime loads {UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE!r}."
         )
     exclusions, _source = _resolve_input_mass_exclusions(
@@ -2089,7 +2089,7 @@ def _ledger_compile_parity_required_artifacts(
 # ---------------------------------------------------------------------------
 
 #: The UK consumer registry: the shared defaults plus a binding for every
-#: gate ``uk/gates.json`` declares. ``weights_audit`` overrides the shared
+#: gate ``uk/checks.json`` declares. ``weights_audit`` overrides the shared
 #: binding to keep the legacy guard the shared one lacks — a fit stage
 #: that emitted an empty record set is a failed audit, not a vacuous pass.
 #: ``input_mass_parity`` overrides the generic data-in-artifacts binding

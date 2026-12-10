@@ -23,7 +23,8 @@ Typed resources, by canonical filename:
 - ``geography_spine.json`` — :class:`GeographySpineManifest` (this module)
 - ``target_references.json`` — Ledger references, validated as
   :class:`~microcosm.build.ledger_targets.LedgerTargetReference` rows
-- ``gates.json`` — :class:`GatesManifest` (this module)
+- ``checks.json`` — :class:`GatesManifest` (this module); it was ``gates.json``
+  until tracker task 7b · 10 (:meth:`GatesManifest.from_check_file`)
 - ``release_contract.json`` — :class:`ReleaseContractManifest` (this module)
 
 Generation-0 bare filenames are resolved to explicit ``legacy_json`` rows and
@@ -65,6 +66,7 @@ __all__ = [
     "ALLOWED_GATE_CRITICALITIES",
     "ALLOWED_GATE_GROUPS",
     "ALLOWED_GATE_PHASES",
+    "CHECK_FILE_NAME",
     "DEFAULT_GATE_GROUP",
     "ALLOWED_GEOGRAPHY_SPINE_METHODS",
     "ALLOWED_COUNTRY_RESOURCE_KINDS",
@@ -168,20 +170,32 @@ ALLOWED_GATE_FUNCTIONS = frozenset(
 
 ALLOWED_GATE_CRITICALITIES = frozenset({"release_blocking", "diagnostic"})
 
-#: The groups a check belongs to (``group`` in ``gates.json``): ``build``
+#: Each country's committed check file (tracker task 7b · 9's name; it was
+#: ``gates.json`` until tracker task 7b · 10). It lists its checks under
+#: ``checks``, each naming the check it runs under ``check``; the copy of the
+#: entries a check report or graph node carries keeps ``gates`` and ``gate``
+#: (:meth:`GatesManifest.from_check_file`).
+CHECK_FILE_NAME = "checks.json"
+#: The check file's name before tracker task 7b · 10, which the loaders refuse
+#: with a pointer to the new one rather than read as no check file at all.
+_RETIRED_CHECK_FILE_NAME = "gates.json"
+
+#: The groups a check belongs to (``group`` in ``checks.json``): ``build``
 #: checks run before a build may be published, ``promotion`` checks before a
 #: published build becomes its release's current build. The verification
 #: command sets each group's mode (``--checks``; ``CHECK_GROUPS`` in
 #: :mod:`microcosm.data.verification_report`).
 ALLOWED_GATE_GROUPS = frozenset({"build", "promotion"})
 #: The group of an entry a manifest payload carries without one. A committed
-#: ``gates.json`` declares every entry's group; the payload the check runner
+#: ``checks.json`` declares every entry's group; the payload the check runner
 #: writes into its digests and graph nodes leaves this default out, as it
 #: leaves out a false ``evidence_absent_blocks``, so a manifest whose checks
 #: are all ``build`` checks keeps the digests it had before groups existed.
 DEFAULT_GATE_GROUP = "build"
 
-#: The complete key vocabulary of one ``gates.json`` gate entry. Entries are
+#: The complete key vocabulary of one gate entry of a manifest payload (a
+#: committed ``checks.json`` entry names ``check`` where this names ``gate``:
+#: :data:`_CHECK_ENTRY_KEYS`). Entries are
 #: validated closed-world: an unknown key is refused rather than ignored,
 #: because a silently dropped key (a typo'd ``parameters``, a speculative
 #: extension) would run the gate on defaults while the declared intent
@@ -200,10 +214,12 @@ _GATE_ENTRY_KEYS = frozenset(
         "notes",
     }
 )
+#: The complete key vocabulary of one committed ``checks.json`` entry.
+_CHECK_ENTRY_KEYS = (_GATE_ENTRY_KEYS - {"gate"}) | {"check"}
 
 #: Build phases a gate selection may bind to — the shared vocabulary that
 #: keeps gate reports comparable across countries. The *order* phases run in
-#: is country data (the ``phases`` header of ``gates.json``), never a global
+#: is country data (the ``phases`` header of ``checks.json``), never a global
 #: constant: the UK national build gates at ``preflight`` and ``terminal``,
 #: while the US pool builder gates at its checkpoint boundaries
 #: (``assembled``/``transferred``/``simulated``). Same shape as
@@ -496,7 +512,7 @@ class GateSelectionSpec:
             failure but does not block on it, because a synthetic fixture is
             not the population the facts describe. Every other posture blocks.
         group: The check's group, from :data:`ALLOWED_GATE_GROUPS`. A
-            committed ``gates.json`` declares it on every entry; it does not
+            committed ``checks.json`` declares it on every entry; it does not
             change how the check runs, only which ``--checks`` mode of the
             verification command applies to it.
     """
@@ -545,22 +561,24 @@ class GateSelectionSpec:
     def from_mapping(
         cls, raw: Mapping[str, Any], *, require_group: bool = False
     ) -> GateSelectionSpec:
-        """One entry, from a committed ``gates.json`` or a manifest payload.
+        """One entry of a manifest payload (a committed ``checks.json`` entry
+        once :meth:`GatesManifest.from_check_file` has named its ``check``
+        ``gate``).
 
         ``require_group`` refuses an entry that declares no ``group``, as a
-        committed ``gates.json`` must; without it an entry without one is in
+        committed ``checks.json`` must; without it an entry without one is in
         :data:`DEFAULT_GATE_GROUP`, as the payloads the check runner writes
         leave that group out.
         """
 
-        raw = _require_mapping(raw, context="gates.json gate entry")
+        raw = _require_mapping(raw, context=f"{CHECK_FILE_NAME} gate entry")
         unknown = sorted(set(raw) - _GATE_ENTRY_KEYS)
         if unknown:
             label = raw.get("id")
             entry_context = (
-                f"gates.json gate entry {label!r}"
+                f"{CHECK_FILE_NAME} gate entry {label!r}"
                 if isinstance(label, str) and label
-                else "gates.json gate entry"
+                else f"{CHECK_FILE_NAME} gate entry"
             )
             raise ValueError(
                 f"{entry_context} has unknown keys "
@@ -568,7 +586,7 @@ class GateSelectionSpec:
                 "dropped key would ship outside the policy hash."
             )
         gate_id = _require_non_empty_string(
-            raw.get("id"), field_name="id", context="gates.json gate entry"
+            raw.get("id"), field_name="id", context=f"{CHECK_FILE_NAME} gate entry"
         )
         gate = _require_non_empty_string(
             raw.get("gate"), field_name="gate", context=f"gate {gate_id!r}"
@@ -606,7 +624,7 @@ class GateSelectionSpec:
         elif require_group:
             raise ValueError(
                 f"gate {gate_id!r}: group must be declared, one of "
-                f"{sorted(ALLOWED_GATE_GROUPS)}; a committed gates.json names "
+                f"{sorted(ALLOWED_GATE_GROUPS)}; a committed {CHECK_FILE_NAME} names "
                 "each check's group."
             )
         else:
@@ -661,7 +679,7 @@ class GateSelectionSpec:
 
 @dataclass(frozen=True)
 class GatesManifest:
-    """Country gate selection (``gates.json``).
+    """Country gate selection (``checks.json``).
 
     Attributes:
         phases: The country's phase order, first to last. Declared per
@@ -691,42 +709,45 @@ class GatesManifest:
         country: str | None = None,
         require_group: bool = False,
     ) -> GatesManifest:
-        """A manifest, from a committed ``gates.json`` or a manifest payload.
+        """A manifest, from a manifest payload: the copy of the entries a check
+        report or graph node carries, under ``gates``, each naming its
+        ``gate``. A committed ``checks.json`` is read with
+        :meth:`from_check_file`, which gives this its entries in that layout.
 
         ``require_group`` refuses an entry without a ``group``
-        (:meth:`GateSelectionSpec.from_mapping`): the country package loaders
-        pass it for the committed file, and a graph node re-reading the
+        (:meth:`GateSelectionSpec.from_mapping`): :meth:`from_check_file`
+        passes it for the committed file, and a graph node re-reading the
         payload it carries does not.
         """
 
-        raw = _require_mapping(raw, context="gates.json")
+        raw = _require_mapping(raw, context=CHECK_FILE_NAME)
         declared, version, policy = _require_header(
-            raw, resource="gates.json", country=country
+            raw, resource=CHECK_FILE_NAME, country=country
         )
         phases_field = raw.get("phases")
         if not isinstance(phases_field, list) or not phases_field:
             raise ValueError(
-                "gates.json: phases must be a non-empty list declaring the "
+                f"{CHECK_FILE_NAME}: phases must be a non-empty list declaring the "
                 "country's phase order."
             )
         phases = tuple(
             _require_non_empty_string(
-                phase, field_name="phases entry", context="gates.json"
+                phase, field_name="phases entry", context=f"{CHECK_FILE_NAME}"
             )
             for phase in phases_field
         )
         unknown_phases = sorted(set(phases) - ALLOWED_GATE_PHASES)
         if unknown_phases:
             raise ValueError(
-                f"gates.json: unknown phase(s) {unknown_phases}; allowed: "
+                f"{CHECK_FILE_NAME}: unknown phase(s) {unknown_phases}; allowed: "
                 f"{sorted(ALLOWED_GATE_PHASES)}."
             )
         if len(set(phases)) != len(phases):
             duplicated = sorted({name for name in phases if phases.count(name) > 1})
-            raise ValueError(f"gates.json: duplicate phase(s) {duplicated}.")
+            raise ValueError(f"{CHECK_FILE_NAME}: duplicate phase(s) {duplicated}.")
         entries = raw.get("gates")
         if not isinstance(entries, list) or not entries:
-            raise ValueError("gates.json: gates must be a non-empty list.")
+            raise ValueError(f"{CHECK_FILE_NAME}: gates must be a non-empty list.")
         gates = tuple(
             GateSelectionSpec.from_mapping(entry, require_group=require_group)
             for entry in entries
@@ -734,16 +755,16 @@ class GatesManifest:
         ids = [gate.id for gate in gates]
         if len(set(ids)) != len(ids):
             duplicated = sorted({name for name in ids if ids.count(name) > 1})
-            raise ValueError(f"gates.json: duplicate gate id(s) {duplicated}.")
+            raise ValueError(f"{CHECK_FILE_NAME}: duplicate gate id(s) {duplicated}.")
         undeclared = sorted({gate.phase for gate in gates if gate.phase not in phases})
         if undeclared:
             raise ValueError(
-                f"gates.json: gate phase(s) {undeclared} are not in the "
+                f"{CHECK_FILE_NAME}: gate phase(s) {undeclared} are not in the "
                 f"declared phase order {list(phases)}."
             )
         if not any(gate.criticality == "release_blocking" for gate in gates):
             raise ValueError(
-                "gates.json: at least one gate must be release_blocking; a "
+                f"{CHECK_FILE_NAME}: at least one gate must be release_blocking; a "
                 "country with only diagnostic gates has no release contract."
             )
         return cls(
@@ -753,6 +774,68 @@ class GatesManifest:
             phases=phases,
             gates=gates,
         )
+
+    @classmethod
+    def from_check_file(
+        cls, raw: Mapping[str, Any], *, country: str | None = None
+    ) -> GatesManifest:
+        """A manifest, from a country's committed ``checks.json``.
+
+        The file lists its checks under ``checks``, each naming the check it
+        runs under ``check`` and declaring its ``group`` (tracker task 7b · 9
+        named them; 7b · 10 renamed ``gates.json``, ``gates`` and ``gate``).
+        The entries are read as :meth:`from_mapping` reads a payload's, so a
+        manifest has one set of digests whichever layout it came from: the
+        check reports' copies keep ``gates`` and ``gate``, because the release
+        contract pins their digests and every published build records them.
+
+        Raises:
+            ValueError: If the file is in the old layout (``gates``), an
+                entry names its ``gate``, names no ``check``, carries a key
+                outside :data:`_CHECK_ENTRY_KEYS` or declares no ``group``,
+                or :meth:`from_mapping` refuses the manifest.
+        """
+
+        raw = _require_mapping(raw, context=CHECK_FILE_NAME)
+        if "gates" in raw:
+            raise ValueError(
+                f"{CHECK_FILE_NAME} lists its checks under 'checks'; this one "
+                f"names 'gates', the key of {_RETIRED_CHECK_FILE_NAME}, which "
+                "tracker task 7b · 10 renamed."
+            )
+        entries = raw.get("checks")
+        if not isinstance(entries, list) or not entries:
+            raise ValueError(f"{CHECK_FILE_NAME}: checks must be a non-empty list.")
+        payload_entries = []
+        for entry in entries:
+            entry = _require_mapping(entry, context=f"{CHECK_FILE_NAME} check entry")
+            label = entry.get("id")
+            if "gate" in entry:
+                raise ValueError(
+                    f"{CHECK_FILE_NAME} check entry {label!r} names its 'gate'; "
+                    "a committed entry names the check it runs under 'check' "
+                    "(tracker task 7b · 10)."
+                )
+            if "check" not in entry:
+                raise ValueError(
+                    f"{CHECK_FILE_NAME} check entry {label!r} names no 'check'."
+                )
+            unknown = sorted(set(entry) - _CHECK_ENTRY_KEYS)
+            if unknown:
+                raise ValueError(
+                    f"{CHECK_FILE_NAME} check entry {label!r} has unknown keys "
+                    f"{unknown}; allowed: {sorted(_CHECK_ENTRY_KEYS)}. A silently "
+                    "dropped key would ship outside the policy hash."
+                )
+            payload_entries.append(
+                {
+                    ("gate" if key == "check" else key): value
+                    for key, value in entry.items()
+                }
+            )
+        payload = {key: value for key, value in raw.items() if key != "checks"}
+        payload["gates"] = payload_entries
+        return cls.from_mapping(payload, country=country, require_group=True)
 
 
 # ---------------------------------------------------------------------------
@@ -2454,14 +2537,14 @@ def country_resource(country: str, name: str) -> Traversable:
 
 
 def load_gates_manifest(country: str | Path) -> GatesManifest:
-    """Load and validate only the country's ``gates.json``.
+    """Load and validate only the country's ``checks.json``.
 
     The narrow seam for a build tool that needs its gate policy and nothing
     else, as the US tools will (microcosm#1585 item 11). Like
     :func:`load_country_take_up_contract_projection`, it reads
     ``country_package.json`` only to find the declared row, then parses that
     one file with the validator :func:`load_country_spec` uses
-    (:meth:`GatesManifest.from_mapping`). It runs no bundle load, file-closure
+    (:meth:`GatesManifest.from_check_file`). It runs no bundle load, file-closure
     check or validation of any other resource, so an edit elsewhere in the
     package cannot break a tool's gates, and it returns the manifest
     ``load_country_spec(country).gates`` returns.
@@ -2471,11 +2554,12 @@ def load_gates_manifest(country: str | Path) -> GatesManifest:
             path to a country package directory.
 
     Raises:
-        FileNotFoundError: If the package or its declared ``gates.json`` is
+        FileNotFoundError: If the package or its declared ``checks.json`` is
             missing.
-        ValueError: If the package declares no ``legacy_json`` ``gates.json``
-            row, the file resolves outside the package or is not a file
-            holding a JSON mapping, or the manifest is malformed.
+        ValueError: If the package declares no ``legacy_json``
+            ``checks.json`` row or still declares ``gates.json``, the file
+            resolves outside the package or is not a file holding a JSON
+            mapping, or the manifest is malformed.
     """
 
     if isinstance(country, Path):
@@ -2497,35 +2581,49 @@ def load_gates_manifest(country: str | Path) -> GatesManifest:
             f"country_package.json declares country {declared_country!r} but "
             f"lives in directory {root.name!r}."
         )
-    rows = [
-        row
-        for row in _resolve_country_resource_rows(package.get("resources", []))
-        if row.path == "gates.json"
-    ]
+    declared_rows = _resolve_country_resource_rows(package.get("resources", []))
+    _refuse_retired_check_file(root.name, (row.path for row in declared_rows))
+    rows = [row for row in declared_rows if row.path == CHECK_FILE_NAME]
     if not rows or rows[0].kind != "legacy_json":
         raise ValueError(
             f"{root.name}: country_package.json declares no legacy_json "
-            "gates.json resource."
+            f"{CHECK_FILE_NAME} resource."
         )
     # The same checks, in the same order, as the full loader's resource loop.
-    resource_path = _country_resource_path(root, "gates.json")
+    resource_path = _country_resource_path(root, CHECK_FILE_NAME)
     if not resource_path.exists():
         raise FileNotFoundError(
-            f"{root.name}: declared resource 'gates.json' is missing."
+            f"{root.name}: declared resource {CHECK_FILE_NAME!r} is missing."
         )
     if not resource_path.resolve().is_relative_to(root.resolve()):
         raise ValueError(
-            f"{root.name}: declared resource 'gates.json' resolves outside the "
-            "country package."
+            f"{root.name}: declared resource {CHECK_FILE_NAME!r} resolves outside "
+            "the country package."
         )
     if not resource_path.is_file():
-        raise ValueError(f"{root.name}: declared resource 'gates.json' is not a file.")
+        raise ValueError(
+            f"{root.name}: declared resource {CHECK_FILE_NAME!r} is not a file."
+        )
     payload = _require_mapping(
-        json.loads(resource_path.read_text(encoding="utf-8")), context="gates.json"
+        json.loads(resource_path.read_text(encoding="utf-8")), context=CHECK_FILE_NAME
     )
-    return GatesManifest.from_mapping(
-        payload, country=declared_country, require_group=True
-    )
+    return GatesManifest.from_check_file(payload, country=declared_country)
+
+
+def _refuse_retired_check_file(package: str, declared_paths) -> None:
+    """Refuse a package that still declares ``gates.json``.
+
+    Read as an ordinary resource, it would leave the package with no checks
+    at all rather than fail, so a package or test fixture written before
+    tracker task 7b · 10 renamed the file is refused with its new name.
+    """
+
+    if _RETIRED_CHECK_FILE_NAME in set(declared_paths):
+        raise ValueError(
+            f"{package}: country_package.json declares {_RETIRED_CHECK_FILE_NAME}; "
+            f"the check file is {CHECK_FILE_NAME} (tracker task 7b · 10), listing "
+            "its checks under 'checks', each naming its 'check'."
+        )
 
 
 def load_country_spec(country: str | Path) -> ResolvedCountrySpec:
@@ -2724,11 +2822,12 @@ def _load_country_spec(root: Path) -> ResolvedCountrySpec:
         if "local_target_references.json" in payloads
         else ()
     )
+    _refuse_retired_check_file(declared_country, payloads)
     gates = (
-        GatesManifest.from_mapping(
-            payloads["gates.json"], country=declared_country, require_group=True
+        GatesManifest.from_check_file(
+            payloads[CHECK_FILE_NAME], country=declared_country
         )
-        if "gates.json" in payloads
+        if CHECK_FILE_NAME in payloads
         else None
     )
     release_contract = (

@@ -19,9 +19,9 @@ Since a build and its certification are two steps
 need both halves: the build from raw sources, its certification, and the two
 preflights on the certified build, the release-gate preflight on its release
 manifest and the publisher's `--preflight-only` check. A Route A run without
-`--certify` stops at `ROUTE_A_BUILT.json`, before the post-export checks and
+`--verify` (named `--certify` until tracker task 7b · 10) stops at `ROUTE_A_BUILT.json`, before the post-export checks and
 those two preflights, so it shows the build half only. The same run continued
-with `route_a.sh --certify` on its `RUN_ROOT` makes the receipt.
+with `route_a.sh --verify` on its `RUN_ROOT` makes the receipt.
 
 A dataset earns default status separately, by beating the incumbent. The rule
 main enforces is microcosm#578's: the candidate beats the incumbent on the
@@ -353,7 +353,7 @@ A US national build and its certification are two steps (microcosm#1585 item
   `microcosm.build.stage_resource_use` says how each figure is read on macOS
   and Linux.
 - **Drivers.** Route A (`tools/route_a/route_a.sh`) stops after the build with
-  `ROUTE_A_BUILT.json`; `route_a.sh --certify` on the same `RUN_ROOT` certifies
+  `ROUTE_A_BUILT.json`; `route_a.sh --verify` on the same `RUN_ROOT` certifies
   that build at the tier `ROUTE_A_CERTIFY_TIER` chooses (`certified` or
   `evidence`, with `ROUTE_A_EVIDENCE_FAILURE_OWNERS`), without hashing its raw
   inputs again, and runs the release-gate and publisher preflights. Its release
@@ -1333,7 +1333,7 @@ It differs from a full build in these ways:
   its reason. Every other check fails a sample build as it fails a full one.
   Each recorded check's verdict and failure lines go to the build record,
   not to `terminal_gate_failures`, and a check before the solve does not stop
-  the build. The second evaluation of the checks from `us/gates.json` still
+  the build. The second evaluation of the checks from `us/checks.json` still
   evaluates every entry, and its files name `--sample-receipt` beside each
   entry a recorded check belongs to, as they name an `--allow-*` option.
 - Build ID. The default ID is `populace-us-2024-sample-<digest>-<commit>-<time>`,

@@ -1694,7 +1694,7 @@ def _report_step_start(report_fd: int, step: str) -> None:
         message = message[os.write(report_fd, message) :]
 
 
-#: This tool's scope of us/gates.json, evaluated in shadow beside today's
+#: This tool's scope of us/checks.json, evaluated in shadow beside today's
 #: gates (microcosm#1585 item 11, PR 2 of 4).
 US_BASE_GATE_SCOPE = "us_base"
 _GEOGRAPHY_LADDER_WAIVER = "--allow-geography-ladder-gate-failures"

@@ -72,7 +72,7 @@ Then one command verifies either country's build
 cd <clean checkout of main>
 uv sync --all-packages --locked --extra uk
 export HF_TOKEN=…
-uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build and certify
+uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build and verify
 # add --publish to upload the build without making it current (step 2)
 ```
 
@@ -98,7 +98,7 @@ uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build and
    into one current-law simulation, and scores each reform in turn on a copy
    of that simulation with the reform applied, so while a reform is scored
    the step holds three copies of the file's arrays, one more than scoring.
-8. `certify`: `tools/verify_build.py` on the build folder
+8. `verify` (named `certify` until tracker task 7b · 10): `tools/verify_build.py` on the build folder
    ([Verifying the build](#verifying-the-build-both-countries)), which runs
    the UK check file's checks with every check group in `enforce` mode,
    writes the verification report, `verification_report.json`, and then
@@ -135,11 +135,11 @@ command again. Nothing is overwritten:
 - An existing release directory is never assembled again. If
   `--re-resolve-reference` changes the comparison build, or the reform
   validation is redone, after the release directory was assembled, the
-  certify step stops: move the release directory, `assemble_summary.json`
+  verify step stops: move the release directory, `assemble_summary.json`
   and the calibration weights aside, then run again.
   `tools/verify_build.py` also refuses calibration weights left in
   `artifacts/` before it verifies anything.
-- The certify step verifies and assembles in one command. If the assembly
+- The verify step verifies and assembles in one command. If the assembly
   refuses a build that verification passed, the next run repeats the whole
   verification, which adds another row to the Logbook (the record of one
   row for each build attempt that ends) and keeps the earlier report as
@@ -220,7 +220,7 @@ MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <
 `tools/uk_cut_inputs.json` says where each input lives. Every expected digest
 is read at run time from the pins the build already checks:
 `uk/source_stages.json`, `uk/frs_release.json`, `uk/chronicle_feed.json`,
-`uk/gates.json` and the register of conditioned atomic-area supports in
+`uk/checks.json` and the register of conditioned atomic-area supports in
 `uk/spec/sources.yaml`. A file is installed only if it is byte-identical to
 what the build accepts, and nothing unverified is ever left at an input's
 path.
@@ -315,7 +315,7 @@ uv run --no-sync python tools/resolve_uk_reference.py --release microcosm-uk-202
 `reference.superseded-<time>`) and resolves the current build again; the
 score and verification then run again against it. The step refuses to
 compare a build with itself, which becomes the current build once promoted.
-A comparison build withdrawn after the fetch stops the certify and publish
+A comparison build withdrawn after the fetch stops the verify and publish
 steps, even once the build is verified, and `status` says so; the build
 keeps its record until `--re-resolve-reference` replaces it, which verifies
 the build again.
@@ -367,7 +367,7 @@ them in.
 | Build stage | 50 GiB of free memory and 45 GiB of free disk to start; memory cap 110 GiB; 96-hour wall-clock cap | `route_a.sh` release configuration |
 | Dry run of the build's checks | the build stage's memory admission; about 35 minutes | `route_a.sh` dry-run configuration |
 | Probe | about 21 GiB at peak and 10 hours; memory cap 64 GiB | `route_a.sh` probe configuration |
-| Certification | the build stage's limits (`CERTIFY_WALL_SECONDS` sets its wall-clock cap) | `route_a.sh` certify configuration |
+| Verification | the build stage's limits (`CERTIFY_WALL_SECONDS` sets its wall-clock cap) | `route_a.sh` verification configuration |
 | Disk | about 50 GiB for the base, plus the build's checkpoints | |
 
 Keep the run alive after logout: launchd on macOS, or tmux or a systemd user
@@ -430,7 +430,7 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    before the build. The dry run grades every data-dependent register at
    base weights: exit 0 (clean) or 2 (at risk only) passes, and exit 1, a
    certain failure, stops the run with `ROUTE_A_FAILED`. Beside each check it
-   runs the same check from `gates.json` and records every difference in a
+   runs the same check from `checks.json` and records every difference in a
    comparison file (`gate_battery_shadow/`); that comparison never stops a
    run.
 3. **Read the quick check** (minutes): the dry run's verdict is in
@@ -460,7 +460,7 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    Success: `ROUTE A PROBED` in `route_a.log`, and
    `run-<12-character commit>/probe/report/probe_report.json` with every stage
    `completed` in `summary.stage_status`.
-6. **Certify** (about 48 hours): `bash tools/route_a/route_a.sh --certify`,
+6. **Verify** (about 48 hours): `bash tools/route_a/route_a.sh --verify`,
    once the release's owner agrees. On the same `RUN_ROOT` the driver skips
    the accepted stages and runs `tools/verify_build.py` on the build folder
    ([Verifying the build](#verifying-the-build-both-countries)), at the
@@ -469,7 +469,7 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    preflight of the build's checks on the release manifest and the upload
    preflight (`microcosm-publish-release-build --preflight-only`), and writes
    `ROUTE_A_DONE.json` or `ROUTE_A_BLOCKED.json` with `published: false`. A
-   failed certification reruns alone with `--certify`; the build is never
+   failed verification reruns alone with `--verify`; the build is never
    rerun. Success: the release manifest exists, the preflight of the build's
    checks exits 0 or 2, and the upload preflight prints
    `{"valid": true ...}`. `ROUTE_A_DONE.json` prints the upload and promotion commands for
@@ -515,9 +515,16 @@ dry = read("release-dry-run.gate_battery_shadow/us_national.gate_battery_shadow_
 for key in ("differences", "shadow_errors"):
     if dry.get(key):
         problems.append(f"dry run shadow {key}: {dry[key]}")
-manifest = "packages/microcosm-build/src/microcosm/build/us/gates.json"
-shown = subprocess.run(["git", "-C", main, "show", f"{commit}:{manifest}"], capture_output=True, text=True, check=True)
-phase = {gate["id"]: gate["phase"] for gate in json.loads(shown.stdout)["gates"]}
+# The US check file: checks.json, listing its checks under "checks"; a commit
+# before tracker task 7b · 10 has checks.json, listing them under "gates".
+package = "packages/microcosm-build/src/microcosm/build/us"
+for name, key in (("checks.json", "checks"), ("checks.json", "gates")):
+    shown = subprocess.run(["git", "-C", main, "show", f"{commit}:{package}/{name}"], capture_output=True, text=True)
+    if shown.returncode == 0:
+        break
+else:
+    raise SystemExit(f"commit {commit} has no US check file")
+phase = {gate["id"]: gate["phase"] for gate in json.loads(shown.stdout)[key]}
 before_solve = ("preflight", "assembled")
 if dry and not set(before_solve) <= set(dry.get("phases_recorded") or ()):
     problems.append(f"dry run shadow phases_recorded: {dry.get('phases_recorded')}")
@@ -558,8 +565,8 @@ uv run --no-sync python tools/verify_build.py <US build folder> \
     --evidence-release --evidence-failure-owners owners.json
 ```
 
-Each builder runs this for you (the UK `certify` step, Route A's
-`--certify`), and you can run it by hand on any finished build folder. The
+Each builder runs this for you (the UK `verify` step, Route A's
+`--verify`), and you can run it by hand on any finished build folder. The
 command reads `build_record.json` to find the country: a US record's `kind`
 is `microcosm_us_national_build_record`, and a UK record names the UK
 national pipeline, `uk-frs-calibration`. It refuses anything else.
@@ -595,7 +602,7 @@ the release's current build unless `--reference-build` names another listed
 build; `--ledger-facts` names the feed the build was calibrated with.
 
 **The UK's check groups and modes.** Each entry of the UK check file,
-`uk/gates.json`, names its check group, `build` or `promotion` (every check
+`uk/checks.json`, names its check group, `build` or `promotion` (every check
 is in `build` today). `--checks enforce`, the default, runs every check and
 stops at the phase whose blocking checks failed; `--checks report` runs
 every check and records each result without stopping; `--checks skip` runs

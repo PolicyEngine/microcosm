@@ -426,7 +426,7 @@ the manifests and prints both commands (microcosm#1585 item 11); a US
 release directory carries `release_certification.json` (kind
 `microcosm_release_certification`). On a UK national build, in the folder
 `tools/run_uk_cut.py` builds it in, the same command runs the checks of the
-UK check file (`uk/gates.json`) under `--checks enforce|report|skip`, writes
+UK check file (`uk/checks.json`) under `--checks enforce|report|skip`, writes
 `verification_report.json` (kind `microcosm_verification_report`), and
 assembles the release directory only when every check group ran in
 `enforce` mode with none failed; `report` and `skip` write the report, exit

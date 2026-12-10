@@ -436,38 +436,46 @@ def toy_gates(
     max_abs_relative_error: float = 0.5,
     extra: Sequence[Mapping[str, object]] = (),
 ) -> dict[str, object]:
-    """A ``gates.json``-shaped document with one ``terminal`` phase."""
+    """A ``checks.json``-shaped document with one ``terminal`` phase.
+
+    Each of ``extra`` is an entry in that layout: it names its ``check`` and
+    its ``group``.
+    """
 
     return {
         "country": COUNTRY,
         "version": 1,
         "policy": "Toy gates for the shared transport kernels (test only).",
         "phases": ["preflight", "terminal"],
-        "gates": [
+        "checks": [
             {
                 "id": "toy_weight_ratio",
-                "gate": "weight_ratio",
+                "check": "weight_ratio",
+                "group": "build",
                 "phase": "terminal",
                 "criticality": "release_blocking",
                 "parameters": {"max_ratio": max_ratio},
             },
             {
                 "id": "toy_fit",
-                "gate": "per_family_fit",
+                "check": "per_family_fit",
+                "group": "build",
                 "phase": "terminal",
                 "criticality": "release_blocking",
                 "parameters": {"max_abs_relative_error": max_abs_relative_error},
             },
             {
                 "id": "toy_nonnegative",
-                "gate": "nonnegative_columns",
+                "check": "nonnegative_columns",
+                "group": "build",
                 "phase": "terminal",
                 "criticality": "diagnostic",
                 "parameters": {"columns": ["employment_income"]},
             },
             {
                 "id": "toy_preflight_mass",
-                "gate": "input_mass_parity",
+                "check": "input_mass_parity",
+                "group": "build",
                 "phase": "preflight",
                 "criticality": "diagnostic",
                 "not_applicable": "The toy has no reference input mass.",

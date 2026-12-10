@@ -341,10 +341,10 @@ def test_each_soc_row_maps_on_its_own(rows) -> None:
 
 
 def test_gates_check_the_occupation_domain_and_export_the_column() -> None:
-    gates = json.loads((UK_PACKAGE / "gates.json").read_text(encoding="utf-8"))
-    by_id = {gate["id"]: gate for gate in gates["gates"]}
+    gates = json.loads((UK_PACKAGE / "checks.json").read_text(encoding="utf-8"))
+    by_id = {gate["id"]: gate for gate in gates["checks"]}
     enum = by_id["uk_soc2020_major_group_enum_domain"]
-    assert (enum["gate"], enum["phase"]) == ("enum_domain", "terminal")
+    assert (enum["check"], enum["phase"]) == ("enum_domain", "terminal")
     assert enum["parameters"]["columns"] == ["soc2020_major_group"]
     # The column leaves with the release; the current national build exports
     # it, so since microcosm#1095 it is part of the reference surface rather

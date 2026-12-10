@@ -1,4 +1,4 @@
-"""Build and certify a Microcosm UK national cut in one resumable command.
+"""Build and verify a Microcosm UK national cut in one resumable command.
 
 A cut used to be five commands run by hand on one machine (spine, national
 calibration, certify, assemble, publish; ``docs/uk-national-release-assembly-runbook-806.md``),
@@ -36,7 +36,8 @@ its outputs for inspection; nothing here deletes a spine, a calibration run
 or a release directory. Re-run ``all`` after fixing the cause; a failed
 national run is moved aside only with ``--retry-national``.
 
-The ``certify`` step runs ``tools/verify_build.py`` on the build folder: it
+The ``verify`` step (``certify`` until tracker task 7b · 10) runs
+``tools/verify_build.py`` on the build folder: it
 verifies the build, writing ``verification_report.json``, then assembles
 the release folder, ``<cut>/releases/<release>/``, in one step, every check
 group run in ``enforce`` mode.
@@ -372,7 +373,7 @@ def load_input_sources(
             else:
                 raise CutError(
                     f"{key}: no committed pin for {member}; every input must be "
-                    "pinned in source_stages.json, chronicle_feed.json or gates.json."
+                    "pinned in source_stages.json, chronicle_feed.json or checks.json."
                 )
         if raw.get("archive_sha256_pin") == "frs_release":
             acquisition = frs_release["acquisition"]
@@ -1992,10 +1993,10 @@ def national_logbook_row(paths: CutPaths) -> str:
 
 
 def _refuse_a_withdrawn_reference(paths: CutPaths) -> None:
-    """Refuse to certify or publish against a build withdrawn since the fetch.
+    """Refuse to verify or publish against a build withdrawn since the fetch.
 
     Withdrawal is checked at fetch; a build withdrawn since must neither
-    certify nor publish (the review of microcosm#1574). Read-only: the cut
+    be verified nor published (the review of microcosm#1574). Read-only: the cut
     keeps its record.
     """
 
@@ -2018,25 +2019,26 @@ def run_certify(runner: Runner) -> dict[str, Any]:
     _refuse_a_withdrawn_reference(paths)
     done, detail = certify_done(paths)
     if done:
-        runner.log(f"[certify] done: {detail}")
+        runner.log(f"[verify] done: {detail}")
         return _read_json(paths.cut / "assemble_summary.json") or {}
     if paths.release_dir.exists():
         raise CutError(
-            f"{paths.release_dir} exists, but {detail}; inspect it. Certification "
+            f"{paths.release_dir} exists, but {detail}; inspect it. Verification "
             "assembles the release directory and refuses an existing one, so "
             "move it aside, with assemble_summary.json and the calibration "
-            "weights beside the dataset, to certify the build again."
+            "weights beside the dataset, to verify the build again."
         )
     # Certification chains its Logbook row on the build's own row; refused
     # here before the step starts.
     national_logbook_row(paths)
-    _set_aside(runner, "certify", paths.release_cut_gates, paths.verification_report)
-    runner.run("certify", certify_argv(paths, python=runner.python))
+    # The step was named certify until tracker task 7b · 10.
+    _set_aside(runner, "verify", paths.release_cut_gates, paths.verification_report)
+    runner.run("verify", certify_argv(paths, python=runner.python))
     # tools/verify_build.py prints the assembly's summary last.
-    summary = _last_json_object((paths.logs / "certify.log").read_text())
+    summary = _last_json_object((paths.logs / "verify.log").read_text())
     build = summary.get("build")
     if not isinstance(build, str) or not build:
-        raise CutError("verification printed no assembled build; see logs/certify.log")
+        raise CutError("verification printed no assembled build; see logs/verify.log")
     (paths.cut / "assemble_summary.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True)
     )
@@ -2460,7 +2462,7 @@ def status(paths: CutPaths, *, check_current=None, check_withdrawal=None) -> Non
         ("national", national_done),
         ("score", score_done),
         ("reform-validation", reform_validation_done),
-        ("certify", certify_done),
+        ("verify", certify_done),
     ):
         try:
             done, detail = check(paths)

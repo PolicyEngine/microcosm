@@ -96,7 +96,8 @@ anything else.
   `releases/microcosm-uk-2024-25-national/`. A failed enforced check stops
   the command after the report is written; `report` and `skip` exit 0 and
   write no release folder. `tools/run_uk_cut.py` runs this as its one
-  `certify` step, after its `reform-validation` step.
+  `verify` step (named `certify` until tracker task 7b · 10), after its
+  `reform-validation` step.
 
 Either way the release folder holds both manifests and every check report,
 with `release_certification.json` for a US build and
@@ -110,7 +111,7 @@ The checks verification runs:
 | Check | US | UK |
 | --- | --- | --- |
 | The build's recorded release checks | the build record's failed release checks, which refuse the certified tier | every check in each of the three reports' scopes gets a result, and its status gives its group's verdict; only a build whose groups all ran in `enforce` mode with none failed is assembled. The scopes' spec SHA-256 values must match the pins in `contract.py` |
-| Universal Credit coverage (#1880) | none | `uk_universal_credit_coverage`, a release-blocking entry in `uk/gates.json` run in the national calibration step: Universal Credit benefit units and spend in Great Britain each within 10% of the figure the build calibrates to |
+| Universal Credit coverage (#1880) | none | `uk_universal_credit_coverage`, a release-blocking entry in `uk/checks.json` run in the national calibration step: Universal Credit benefit units and spend in Great Britain each within 10% of the figure the build calibrates to |
 | Reform validation (#1875 for the UK) | `reform_validation.json`, written by the build; required | `reform_validation.json`, from seven of HMRC's ready-reckoner changes; refused when missing, scored on another file, naming another release, or lacking a configured reform or a finite effect (`uk_reform_validation_record` in `microcosm.build.uk_runtime.release_certification`). No difference from HMRC's figure refuses a build |
 | Comparison with a build of the release (#1890 for the US) | `tools/score_us_release_head_to_head.py` scores the build and the release's current build (or the listed build `--reference-build` names) on one target registry; the scorecard is `us_certification_comparison.json`. No threshold applies | `score_vs_reference.json`, against the release's current build or a pinned one, and what changed since a fixed baseline build (`since_baseline`) |
 | The data checks upload used to run (#1882) | the US critical-target set (`_check_us_critical_target_fit`), source coverage (`_check_source_coverage_diagnostics`), stored inputs (`_check_us_stored_input_evidence`) | none |
@@ -506,7 +507,7 @@ changes `release` and `build`.
 composed by `compose_verification_report`
 (`microcosm.data.verification_report`). It names the release, the build and
 the dataset (file name, SHA-256 and size); the check file whose checks ran,
-`gates.json`, by the SHA-256 of its bytes and by the two digests of its
+`checks.json`, by the SHA-256 of its bytes and by the two digests of its
 entries the check reports carry (`gates_manifest_sha256`, `policy_sha256`);
 the commit that verified the build and the commit that built it; the build
 record by the SHA-256 of its bytes; each check report by file name and
@@ -732,7 +733,7 @@ US national builds carry the certification record. The US golden,
 manifests the US builder writes for a run given only its required arguments
 and a staging block, without a record, so it freezes a shape, not a
 conforming release. The US builders also evaluate the entries of
-`us/gates.json` beside their own checks and compare the results, without
+`us/checks.json` beside their own checks and compare the results, without
 acting on them.
 
 ### C2: loader compatibility

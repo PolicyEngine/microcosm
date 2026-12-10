@@ -23,7 +23,7 @@ weights, the mass log and the frame metadata, and a floating-point sum of
 each person's numeric values, so a frame passed in memory that differed
 from the one a checkpoint read gives would write different bytes.
 ``capital_gain_distributions`` runs its real code, and the stand-ins
-evaluate each step's ``us/gates.json`` check through the shadow evaluation,
+evaluate each step's ``us/checks.json`` check through the shadow evaluation,
 so the saved observations hold entries. One test runs the 16 steps in 16
 real step processes and in one real child, and compares every file they
 write. The parent-side tests replace ``subprocess.run`` and
@@ -255,7 +255,7 @@ def _read_from_everything(frame: Frame, extra: float) -> dict[str, np.ndarray]:
     }
 
 
-#: The ``us/gates.json`` entry each stand-in step evaluates, one per step that
+#: The ``us/checks.json`` entry each stand-in step evaluates, one per step that
 #: evaluates any in ``_post_qrf_frame_stage``.
 _CHECK_ENTRY_BY_STEP = {
     "wic_post_clone": "us_base_wic_claim_post_clone",

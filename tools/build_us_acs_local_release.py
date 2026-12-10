@@ -10839,7 +10839,7 @@ def _start_local_stage(telemetry, args, stage: str) -> None:
     telemetry.transition_stage(stage)
 
 
-#: This tool's scope of us/gates.json, evaluated in shadow beside today's
+#: This tool's scope of us/checks.json, evaluated in shadow beside today's
 #: gates (microcosm#1585 item 11, PR 2 of 4).
 US_LOCAL_GATE_SCOPE = "us_local"
 _LOCAL_GATE_SHADOW_STAGES = ("materialize", "calibrate", "qa", "finalize", "package")

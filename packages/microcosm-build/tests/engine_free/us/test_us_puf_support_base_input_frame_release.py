@@ -302,7 +302,7 @@ def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
     """At the checkpoint write, nothing holds the frame the step was given.
 
     The steps run their real ``_run_outer_stage`` branch with the shadow
-    check run on (the second evaluation of the ``us/gates.json`` validation
+    check run on (the second evaluation of the ``us/checks.json`` validation
     checks, which the package conftest turns off for every test); the capital
     gain distribution split and the post-QRF step dispatch also run their
     real step functions. Garbage collection is off

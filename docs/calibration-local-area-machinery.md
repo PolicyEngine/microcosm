@@ -20,7 +20,7 @@ Two rules hold for every piece:
 | L2 penalty anchor | `calibrate(l2_anchor=, l2_anchor_weights=)` | `uniform` on the refit stage (`UK_LOCAL_SIZE_REFIT_L2_ANCHOR`) | `--l2-anchor` (default `initial`), `--l2-anchor-weights` |
 | Target loss weights | `microcosm.calibrate.target_loss_rules` | `UK_LOCAL_TARGET_WEIGHT_RULE_DECLARATIONS` (`uk_runtime.target_weights`), `UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS` (`uk_runtime.national_doctrine`) | `US_ACS_LOCAL_TARGET_WEIGHT_RULES`, `--target-weight-rule` |
 | Loss cap for a level or a family | `target_loss_caps`, `single_cap_equivalent` | one number (`UK_LOCAL_TARGET_LOSS_CAP`) | one number; `--county-target-loss-cap-scope county_rows` |
-| Area support | `gates.area_support_gate`; measurement in `microcosm.build.area_support` | three absolute floors in `uk/gates.json` | `district_ess_collapse_gate` declares a relative and an absolute ESS floor |
+| Area support | `gates.area_support_gate`; measurement in `microcosm.build.area_support` | three absolute floors in `uk/checks.json` | `district_ess_collapse_gate` declares a relative and an absolute ESS floor |
 | Weight bound | `max_weight_ratio`, `max_weight_reference`; contract in `microcosm.calibrate.weight_bound` | `UK_LOCAL_MAX_WEIGHT_RATIO`, against each record's own weight | `--max-weight-ratio`, `--weight-bound-reference` (default `own`) |
 | Which rows carry each target | `microcosm.calibrate.spine_target_shares`, `tools/spine_target_shares.py` | not run | run on a checkpoint |
 
@@ -122,7 +122,7 @@ stood before the floors became optional, reviewed exclusions included.
 - `area_support_floor_table` gives the gate's verdict area by area, with one
   flag for each declared floor.
 
-The US district gate (`us_local_district_ess_collapse` in `us/gates.json`)
+The US district gate (`us_local_district_ess_collapse` in `us/checks.json`)
 declares a relative floor of 0.25 and an absolute floor of 15 to the shared
 gate. Its entry in `gate_summary.json` is the same as before. It is
 report-only unless a build passes the existing `--district-ess-gate-blocking`.
@@ -216,5 +216,5 @@ the next run instead of reading a cached result:
 
 The UK spine kernels are not among them.
 
-No `uk/gates.json` digest, gate replay or receipt moves. The calibrate parity
+No `uk/checks.json` digest, gate replay or receipt moves. The calibrate parity
 pin is re-recorded.

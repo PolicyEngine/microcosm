@@ -189,17 +189,17 @@ def _minimal_package(**overrides) -> dict[str, dict]:
             "schema_version": 1,
             "country": "xx",
             "policy": "spec-only test package",
-            "resources": ["gates.json"],
+            "resources": ["checks.json"],
         },
-        "gates.json": {
+        "checks.json": {
             "version": 1,
             "country": "xx",
             "policy": "test gates",
             "phases": ["terminal"],
-            "gates": [
+            "checks": [
                 {
                     "id": "fit",
-                    "gate": "per_family_fit",
+                    "check": "per_family_fit",
                     "phase": "terminal",
                     "criticality": "release_blocking",
                     "group": "build",
@@ -287,7 +287,7 @@ class TestArmenianPackage:
             "source_stages.json",
             "geography_spine.json",
             "target_references.json",
-            "gates.json",
+            "checks.json",
             "release_contract.json",
         }
         assert set(spec.resource_hashes) == set(spec.resources) | {
@@ -560,7 +560,7 @@ class TestBelgianPackage:
             "reference_intervals.json",
             "reference_inventory.json",
             "reference_profiles.json",
-            "gates.json",
+            "checks.json",
             "release_contract.json",
             "unit_declarations.json",
             "mass_references.json",
@@ -1131,7 +1131,7 @@ class TestUKCountryPackage:
             "efrs_parity_reference.json",
             "frs_release.json",
             "chronicle_feed.json",
-            "gates.json",
+            "checks.json",
             "brma_private_rented_households.json",
             "calibration_measure_exclusions.json",
             "hmrc_cgt_conditioning_facts.json",
@@ -1344,7 +1344,7 @@ class TestExistingPackagesGeneralize:
             "efrs_parity_reference.json",
             "frs_release.json",
             "chronicle_feed.json",
-            "gates.json",
+            "checks.json",
             "brma_private_rented_households.json",
             "calibration_measure_exclusions.json",
             "hmrc_cgt_conditioning_facts.json",
@@ -1549,7 +1549,7 @@ class TestResolvedCountrySpecSeam:
         files = _minimal_package()
         files["country_package.json"]["resources"] = [
             {
-                "path": "gates.json",
+                "path": "checks.json",
                 "kind": "legacy_json",
                 "schema_id": "legacy_json",
             },
@@ -1570,7 +1570,7 @@ class TestResolvedCountrySpecSeam:
 
         spec = load_country_spec(package_dir)
 
-        assert spec.resources == ("gates.json", "spec/bundle.yaml")
+        assert spec.resources == ("checks.json", "spec/bundle.yaml")
         assert spec.gates is not None
         assert spec.resource_rows[1] == CountryResourceRow(
             path="spec/bundle.yaml",
@@ -1579,7 +1579,7 @@ class TestResolvedCountrySpecSeam:
         )
         assert set(spec.resource_hashes) == {
             "country_package.json",
-            "gates.json",
+            "checks.json",
             "spec/bundle.yaml",
         }
         assert spec.resolved_spec is not None
@@ -1631,7 +1631,7 @@ class TestResolvedCountrySpecSeam:
         )
         spec = load_country_spec(_write_package(tmp_path, files))
 
-        assert set(spec.resource_hashes) == {"country_package.json", "gates.json"}
+        assert set(spec.resource_hashes) == {"country_package.json", "checks.json"}
         assert all("lock.json" not in resource for resource in spec.resources)
 
     @pytest.mark.parametrize(
@@ -1684,7 +1684,7 @@ class TestResolvedCountrySpecSeam:
     def test_duplicate_typed_paths_are_refused(self, tmp_path) -> None:
         files = _minimal_package()
         row = {
-            "path": "gates.json",
+            "path": "checks.json",
             "kind": "legacy_json",
             "schema_id": "legacy_json",
         }
@@ -1697,7 +1697,7 @@ class TestResolvedCountrySpecSeam:
 class TestUKGatesManifest:
     """The UK battery declared as data (microcosm#611 increment 1).
 
-    Every threshold in ``uk/gates.json`` is pinned against the module
+    Every threshold in ``uk/checks.json`` is pinned against the module
     constant the legacy battery still runs on, so spec and code cannot
     drift apart during the migration window (the constants retire when
     the national build swaps onto the battery executor).
@@ -2081,28 +2081,28 @@ class TestRefusals:
 
     def test_missing_declared_resource_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["country_package.json"]["resources"] = ["gates.json", "absent.json"]
+        files["country_package.json"]["resources"] = ["checks.json", "absent.json"]
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(FileNotFoundError, match="absent.json"):
             load_country_spec(package_dir)
 
     def test_country_mismatch_in_a_resource_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["country"] = "yy"
+        files["checks.json"]["country"] = "yy"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="declares country 'yy'"):
             load_country_spec(package_dir)
 
     def test_unknown_gate_function_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["gate"] = "vibes"
+        files["checks.json"]["checks"][0]["check"] = "vibes"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="unknown gate function 'vibes'"):
             load_country_spec(package_dir)
 
     def test_non_bool_evidence_absent_blocks_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["evidence_absent_blocks"] = "yes"
+        files["checks.json"]["checks"][0]["evidence_absent_blocks"] = "yes"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="evidence_absent_blocks must be"):
             load_country_spec(package_dir)
@@ -2111,7 +2111,7 @@ class TestRefusals:
         self, tmp_path
     ) -> None:
         files = _minimal_package()
-        entry = files["gates.json"]["gates"][0]
+        entry = files["checks.json"]["checks"][0]
         entry.pop("parameters", None)
         entry["not_applicable"] = "reviewed: no surface yet"
         entry["evidence_absent_blocks"] = True
@@ -2121,66 +2121,66 @@ class TestRefusals:
 
     def test_all_diagnostic_gates_are_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["criticality"] = "diagnostic"
+        files["checks.json"]["checks"][0]["criticality"] = "diagnostic"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="release_blocking"):
             load_country_spec(package_dir)
 
     def test_gate_without_a_phase_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        del files["gates.json"]["gates"][0]["phase"]
+        del files["checks.json"]["checks"][0]["phase"]
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="phase must be a non-empty string"):
             load_country_spec(package_dir)
 
     def test_unknown_gate_phase_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["phase"] = "someday"
+        files["checks.json"]["checks"][0]["phase"] = "someday"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="unknown phase 'someday'"):
             load_country_spec(package_dir)
 
     def test_missing_phase_order_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        del files["gates.json"]["phases"]
+        del files["checks.json"]["phases"]
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="phases must be a non-empty list"):
             load_country_spec(package_dir)
 
     def test_gate_phase_outside_the_declared_order_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["phase"] = "preflight"
+        files["checks.json"]["checks"][0]["phase"] = "preflight"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="not in the declared phase order"):
             load_country_spec(package_dir)
 
     def test_duplicate_phases_are_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["phases"] = ["terminal", "terminal"]
+        files["checks.json"]["phases"] = ["terminal", "terminal"]
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="duplicate phase"):
             load_country_spec(package_dir)
 
     def test_unknown_gate_entry_key_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["paramters"] = {"within": 0.1}
+        files["checks.json"]["checks"][0]["paramters"] = {"within": 0.1}
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(
-            ValueError, match=r"gate entry 'fit' has unknown keys \['paramters'\]"
+            ValueError, match=r"check entry 'fit' has unknown keys \['paramters'\]"
         ):
             load_country_spec(package_dir)
 
     def test_not_applicable_with_parameters_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["not_applicable"] = "no surface yet"
-        files["gates.json"]["gates"][0]["parameters"] = {"within": 0.1}
+        files["checks.json"]["checks"][0]["not_applicable"] = "no surface yet"
+        files["checks.json"]["checks"][0]["parameters"] = {"within": 0.1}
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="mutually exclusive"):
             load_country_spec(package_dir)
 
     def test_empty_not_applicable_reason_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["not_applicable"] = "  "
+        files["checks.json"]["checks"][0]["not_applicable"] = "  "
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(
             ValueError, match="not_applicable must be a non-empty string"

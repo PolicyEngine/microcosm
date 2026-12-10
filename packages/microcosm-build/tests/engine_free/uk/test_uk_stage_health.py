@@ -1730,10 +1730,10 @@ def test_cgt_incidence_anchor_gate_holds_the_composition_and_the_pairs() -> None
 
 def _gate_parameters(gate_id: str) -> dict:
     gates = json.loads(
-        (_TEST_PATHS.package / "src/microcosm/build/uk/gates.json").read_text("utf-8")
+        (_TEST_PATHS.package / "src/microcosm/build/uk/checks.json").read_text("utf-8")
     )
-    entry = next(g for g in gates["gates"] if g["id"] == gate_id)
-    assert entry["gate"] == "stage_health"
+    entry = next(g for g in gates["checks"] if g["id"] == gate_id)
+    assert entry["check"] == "stage_health"
     assert entry["population_fact_check"] is True
     assert entry["evidence_absent_blocks"] is True
     return dict(entry["parameters"])
@@ -2121,12 +2121,12 @@ def test_decile_fit_gate_reports_a_decile_off_the_donors_shape() -> None:
     from microcosm.build.uk_runtime.calibration_run import UK_SPINE_GATE_SCOPE
 
     gates = json.loads(
-        (_TEST_PATHS.package / "src/microcosm/build/uk/gates.json").read_text("utf-8")
+        (_TEST_PATHS.package / "src/microcosm/build/uk/checks.json").read_text("utf-8")
     )
     entry = next(
-        g for g in gates["gates"] if g["id"] == "uk_stage_lcfs_consumption_decile_fit"
+        g for g in gates["checks"] if g["id"] == "uk_stage_lcfs_consumption_decile_fit"
     )
-    assert entry["gate"] == "stage_health"
+    assert entry["check"] == "stage_health"
     assert entry["criticality"] == "diagnostic"
     assert "evidence_absent_blocks" not in entry
     assert entry["id"] in UK_SPINE_GATE_SCOPE
@@ -3188,10 +3188,10 @@ def test_uc_take_up_gate_holds_each_family_type_to_dwp() -> None:
 
 def test_spi_benefit_coherence_gate_holds_the_structural_zeros() -> None:
     gates = json.loads(
-        (_TEST_PATHS.package / "src/microcosm/build/uk/gates.json").read_text("utf-8")
+        (_TEST_PATHS.package / "src/microcosm/build/uk/checks.json").read_text("utf-8")
     )
     entry = next(
-        g for g in gates["gates"] if g["id"] == "uk_stage_spi_benefit_coherence"
+        g for g in gates["checks"] if g["id"] == "uk_stage_spi_benefit_coherence"
     )
     assert entry["criticality"] == "release_blocking"
     assert entry["evidence_absent_blocks"] is True
@@ -3760,8 +3760,8 @@ def test_consumption_basis_gate_checks_the_recorded_bridge_factor() -> None:
 
 def _packaged_parameters(gate_id: str) -> dict:
     gates = json.loads(
-        (_TEST_PATHS.package / "src/microcosm/build/uk/gates.json").read_text()
-    )["gates"]
+        (_TEST_PATHS.package / "src/microcosm/build/uk/checks.json").read_text()
+    )["checks"]
     (gate,) = [entry for entry in gates if entry["id"] == gate_id]
     return gate["parameters"]
 
@@ -4014,8 +4014,8 @@ def test_the_1308_fact_gates_record_without_blocking_a_synthetic_smoke_build() -
     gates = {
         entry["id"]: entry
         for entry in json.loads(
-            (_TEST_PATHS.package / "src/microcosm/build/uk/gates.json").read_text()
-        )["gates"]
+            (_TEST_PATHS.package / "src/microcosm/build/uk/checks.json").read_text()
+        )["checks"]
     }
     for gate_id in (
         "uk_stage_area_home_values_ranking",
@@ -4460,8 +4460,8 @@ def test_apprentice_gate_is_a_population_fact_check() -> None:
     gates = {
         entry["id"]: entry
         for entry in json.loads(
-            (_TEST_PATHS.package / "src/microcosm/build/uk/gates.json").read_text()
-        )["gates"]
+            (_TEST_PATHS.package / "src/microcosm/build/uk/checks.json").read_text()
+        )["checks"]
     }
     entry = gates["uk_stage_frs_person_draws_apprentices"]
     assert entry["population_fact_check"] is True

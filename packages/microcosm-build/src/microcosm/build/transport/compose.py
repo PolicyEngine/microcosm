@@ -2146,16 +2146,44 @@ RANK_ONLY_MESSAGE = (
 )
 
 
+#: The check file's resource in a transport spec: the country's
+#: ``checks.json``, which lists its checks under ``checks``, each naming its
+#: ``check`` (tracker task 7b · 10 renamed ``gates.json``).
+CHECK_FILE_RESOURCE = "checks"
+_RETIRED_CHECK_FILE_RESOURCE = "gates"
+
+
+def check_file_entries(spec: Mapping[str, object]) -> tuple[object, ...]:
+    """The entries of the spec's check file, or none when it has no check file.
+
+    A spec that still carries ``gates.json`` is refused: read as no check
+    file, it would drop the checks' support rows and cell contracts silently.
+    """
+
+    if _has_resource(spec, _RETIRED_CHECK_FILE_RESOURCE):
+        raise ValueError(
+            "Transport spec carries gates.json; the check file is checks.json "
+            "(tracker task 7b · 10), listing its checks under 'checks', each "
+            "naming its 'check'."
+        )
+    if not _has_resource(spec, CHECK_FILE_RESOURCE):
+        return ()
+    return tuple(
+        _sequence(
+            transport_resource(spec, CHECK_FILE_RESOURCE).get("checks", ()),
+            "checks.json checks",
+        )
+    )
+
+
 def support_structural_columns(spec: Mapping[str, object]) -> list[dict]:
     """The ``structural_columns`` rows of every applicable ``support`` entry."""
 
-    if not _has_resource(spec, "gates"):
-        return []
     rows = []
-    for entry in transport_resource(spec, "gates").get("gates", ()):
+    for entry in check_file_entries(spec):
         if (
             not isinstance(entry, Mapping)
-            or entry.get("gate") != "support"
+            or entry.get("check") != "support"
             or entry.get("not_applicable") is not None
         ):
             continue

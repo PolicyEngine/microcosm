@@ -2,7 +2,7 @@
 
 The gate reads the problem's interval diagnostics with their per-band
 support and the problem's matrix at the weights entering calibration. Every
-threshold comes from the ``gates.json`` entry. These tests drive each of the
+threshold comes from the ``checks.json`` entry. These tests drive each of the
 four checks to just inside and just outside its threshold, on each side.
 """
 
@@ -280,12 +280,12 @@ def test_a_country_without_the_entry_gets_no_gate():
     assert [entry.gate for entry in manifest.gates] == ["target_profile_coverage"]
 
 
-def test_a_gates_json_entry_naming_the_gate_loads():
+def test_a_check_file_entry_naming_the_check_loads():
     """Ruling R2C-12: the loader admits ``measurement_prefit``."""
     assert "measurement_prefit" in ALLOWED_GATE_FUNCTIONS
     entry = prefit_gate_entry()
-    manifest = GatesManifest.from_mapping(
-        {**_MANIFEST_HEADER, "gates": [entry]}, country="toy"
+    manifest = GatesManifest.from_check_file(
+        {**_MANIFEST_HEADER, "checks": [entry]}, country="toy"
     )
     (loaded,) = manifest.gates
     assert loaded.gate == "measurement_prefit"

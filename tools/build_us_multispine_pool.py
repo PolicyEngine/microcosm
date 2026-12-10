@@ -7013,7 +7013,7 @@ def main(argv: list[str] | None = None) -> int:
         return _main_stacked(args)
 
 
-#: This tool's scope of us/gates.json, evaluated in shadow beside the stacked
+#: This tool's scope of us/checks.json, evaluated in shadow beside the stacked
 #: path's gates (microcosm#1585 item 11, PR 2 of 4). The legacy two-spine path
 #: runs without it.
 US_POOL_GATE_SCOPE = "us_pool"

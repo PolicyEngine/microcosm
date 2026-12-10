@@ -2850,8 +2850,8 @@ def nz_spec():
 
 def _with_structural(spec, rows):
     spec = copy.deepcopy(spec)
-    for entry in spec["resources"]["gates"]["gates"]:
-        if entry["gate"] == "support":
+    for entry in spec["resources"]["checks"]["checks"]:
+        if entry["check"] == "support":
             entry["parameters"] = {
                 "structural_columns": [
                     {"entity": e, "column": c, "reason": "Synthetic."} for e, c in rows

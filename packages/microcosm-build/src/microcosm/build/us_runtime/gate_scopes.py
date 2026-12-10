@@ -2,7 +2,7 @@
 
 A :class:`~microcosm.build.gate_battery.GateBatteryRun` runs one manifest,
 each phase once and in order, so the US gives each build tool its own scope
-of ``us/gates.json``, as the UK does for its spine build, calibration seam,
+of ``us/checks.json``, as the UK does for its spine build, calibration seam,
 release cut and local candidate: the entries the tool evaluates, the phases
 it evaluates them in, and a policy suffix, so each scope has its own
 ``gates_manifest_sha256``, ``policy_sha256`` and ``spec_fingerprint`` to pin.
@@ -48,7 +48,7 @@ __all__ = [
 
 @dataclass(frozen=True)
 class USGateScope:
-    """One US build tool's share of ``us/gates.json``.
+    """One US build tool's share of ``us/checks.json``.
 
     Attributes:
         name: The scope's name; its entries' id prefix and policy suffix stem.
@@ -100,7 +100,7 @@ US_GATE_SCOPES: Mapping[str, USGateScope] = MappingProxyType(
 
 @cache
 def us_gates_manifest() -> GatesManifest:
-    """The committed ``us/gates.json``, read once per process."""
+    """The committed ``us/checks.json``, read once per process."""
 
     return load_gates_manifest("us")
 
@@ -134,7 +134,7 @@ def check_us_gate_scopes(gates: GatesManifest) -> None:
             stray.append(f"{entry.id} ({entry.phase})")
     if unowned or ambiguous or stray:
         raise RuntimeError(
-            "US gate scopes must partition us/gates.json: owned by no scope "
+            "US gate scopes must partition us/checks.json: owned by no scope "
             f"{sorted(unowned)}, by two {sorted(ambiguous)}, bound to a phase "
             f"their scope does not evaluate {sorted(stray)}."
         )
@@ -164,7 +164,7 @@ def _scope(scope: str) -> USGateScope:
 def us_scoped_gate_manifest(
     scope: str, *, source: GatesManifest | None = None
 ) -> GatesManifest:
-    """One tool's scope of ``us/gates.json``.
+    """One tool's scope of ``us/checks.json``.
 
     ``source`` lets a caller that already holds a manifest, or a hermetic
     test, supply it; the default is the committed package spec.

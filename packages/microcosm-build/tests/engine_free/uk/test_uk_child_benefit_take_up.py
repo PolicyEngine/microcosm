@@ -361,11 +361,11 @@ def test_the_stage_counts_child_rows_in_clone_zero_at_every_clone_count() -> Non
 
 
 def _packaged_child_benefit_gate_parameters() -> dict:
-    gates = json.loads(files("microcosm.build.uk").joinpath("gates.json").read_text())
+    gates = json.loads(files("microcosm.build.uk").joinpath("checks.json").read_text())
     return dict(
         next(
             gate
-            for gate in gates["gates"]
+            for gate in gates["checks"]
             if gate["id"] == "uk_stage_child_benefit_take_up"
         )["parameters"]
     )
