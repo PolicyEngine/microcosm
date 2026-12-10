@@ -553,6 +553,77 @@ columns compiled by the kernel from frame columns, and the carrier-split CSR
 through the checkpoint. It requires the identical constraint matrix and the
 identical calibrated weights.
 
+### Chunks in the worker pool
+
+The engine pass runs its household chunks (`--hh-chunk`, each in engine
+batches of `--batch` households) in worker processes of the shared pool
+(`microcosm.build.worker_pool`), unless `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`
+is `serial` (tracker task 2.5 · 1):
+
+- **Preparation.** The materialize process prepares the frame as a serial run
+  does (the input projection, the reviewed-null fill and, for several chunks,
+  the nesting checks), then writes each chunk's households, persons and groups
+  to its own file in `<checkpoint>/materialize_chunks/`, recording each
+  file's SHA-256. It then keeps only what the steps after the engine pass read
+  (`frame_for_later_steps`): the household table, each person's id and
+  memberships, the county validation's person earnings and income inputs
+  (`county_surface.VALIDATION_PERSON_COLUMNS`) and each group's id, the
+  person and group columns copied into new arrays so that no array of a
+  dropped column stays in memory. The chunk files are written when the stage
+  enters the prepared chunks and removed when it leaves them, also when it
+  fails; a run, serial or pooled, first removes chunk files an earlier run
+  left.
+- **Workers.** Each worker loads policyengine-us and the release tools itself
+  (refusing a local-area release tool whose bytes differ from the materialize
+  process's), reads only its chunk's file (refusing one whose bytes do not
+  hash to the recorded digest), runs the engine over it, and runs both
+  district-row checks on it: the comparison with the state parents, and in
+  chunk 0 the direct row per carrier. It returns the chunk's nonzero matrix
+  entries and the check counts.
+- **Assembly.** The materialize process adds the results in chunk order, as a
+  serial run does, so `target_matrix.npz`, the lean checkpoint, the roles,
+  the registry and `run_identity.json` are the serial run's, byte for byte.
+  A chunk that compiled a different target set is refused when its result
+  comes back. The first error to reach the materialize process from any
+  running chunk stops the run, so where a serial run reports an earlier
+  chunk's error, a pooled run can report a later chunk's; neither writes
+  outputs.
+- **How many workers** (`plan_local_materialize_workers` in
+  `microcosm.build.us_runtime.local_materialize_pool`), with the figures of
+  pooled post-export scoring: unset, blank or `auto` gives
+  min(cores − 1, ⌊(budget − 6 GiB) ÷ W⌋) workers, at least one, where the
+  budget is `--memory-budget` (75% of memory by default) and W, one worker's
+  planned peak, is 6 GiB for `--batch` of 2,000 or fewer and 8 GiB otherwise.
+  At the default `--batch` of 5,000 that is 2 workers on a 32 GiB machine;
+  the Modal stage (4 CPUs, 128 GiB) gives 3. A machine without room for one
+  worker is refused before the staging inputs are hashed, unless the variable
+  names a number of workers or `serial`. Each worker is capped at
+  max(W, (budget − 6 GiB) ÷ planned workers) of memory footprint (the planned
+  count, before it is lowered to the number of chunks) and replaced after 2
+  chunks, and inherits the materialize process's thread variables. New chunks
+  and worker starts, first starts and replacements, wait while the machine's
+  free memory, less what busy workers may still grow by to reach W each, is
+  below W, as in the build's other pools (tracker task 2.6 · 3); when no
+  worker is starting or running a chunk, the next one goes out anyway, so at
+  worst the chunks run one at a time. A worker replaced after its second
+  chunk may then still be exiting, and holding its memory, when its
+  replacement starts. The 6 GiB for the materialize process
+  while the workers run and the per-worker W are plan figures from
+  post-export scoring, not measurements of this stage.
+- **Records.** The stage prints the plan when it starts, and one line when
+  the pool starts holding chunks for lack of free memory and one when it
+  stops.
+  `materialize_rss.json` → `materialize_workers` records the plan and, for a
+  pooled run, the chunk count, the materialize process's footprint when the
+  pool started and the pool's report; a pooled run's `chunk_stats` entries
+  record each chunk's wall time in its worker, the worker's process id and its
+  footprint when the chunk ended. The pool's report includes the holds for
+  free memory, the seconds held, the lowest free-memory reading and the chunks
+  sent while held. Both are run metadata.
+  `materialize_peak_rss_gb` is the materialize process's own peak; in a
+  pooled run it leaves out the workers, whose footprints are in
+  `chunk_stats` and the pool's report.
+
 ## Where the chosen mode is recorded
 
 - `materialize_rss.json` in the checkpoint directory (`soi_mode`), written by
@@ -617,9 +688,13 @@ record one of the four modes, before any release directory exists.
 
 ## Operating notes
 
-- The default command calibrates to `state`. The dense admin matrix is gone,
-  so the materialize peak is the staging frame plus one engine chunk; the
-  calibrate stage's peak is the artifact write.
+- The default command calibrates to `state`. The dense admin matrix is gone.
+  Run serially, the materialize peak is the staging frame plus one engine
+  chunk. With pooled chunks (the default) it is the larger of the preparation
+  step (the staging frame and its prepared copy, while the chunk files are
+  written) and, while the chunks run, the kept frame beside one engine chunk
+  in each worker ("Chunks in the worker pool"). The calibrate stage's peak is
+  the artifact write.
 - A checkpoint written before the sparse matrix (measures as dense H5
   columns) is refused by `--stage calibrate`; re-run `--stage materialize`.
 - To reproduce the 2026-09-22 hours rebuild (#974), pass
