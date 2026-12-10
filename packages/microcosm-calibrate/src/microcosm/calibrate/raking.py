@@ -132,11 +132,12 @@ _HIGHS_LARGE_MATRIX_VALUE = 1e15
 _HIGHS_INFINITE_BOUND = 1e20
 #: The largest power of two below that (about ``7.4e19``).
 _HIGHS_BELOW_INFINITE = 2.0**66
-#: A phase-one linear program whose total violation is at most this (HiGHS's
-#: default primal feasibility tolerance) found ratios that come that close to
-#: the margins, summed over them; that is not a check at the caller's
-#: tolerance, which can be tighter. It only words the error message; it is
-#: no verdict.
+#: A phase-one linear program whose reported total violation is at most this
+#: (HiGHS's default primal feasibility tolerance, a per-row tolerance used
+#: here as a threshold on the summed objective) found ratios that come about
+#: that close to the margins, summed over them; that is not a check at the
+#: caller's tolerance, which can be tighter. It only words the error message;
+#: it is no verdict.
 _PHASE_ONE_MET = 1e-7
 #: The certificate's slack on the ratio bounds: the returned weights' ratio
 #: check allows a relative 1e-12, and float64 rounding of ``w / d`` and of the
@@ -241,10 +242,17 @@ def kl_distance(weights: np.ndarray, anchor: np.ndarray) -> float:
 
 def _as_matrix(matrix: object) -> sparse.csr_matrix:
     if sparse.issparse(matrix):
-        # A copy, made canonical (sorted indices, duplicates summed), so sums
-        # run in one order whatever the caller's storage and match dense input.
+        # Checked before converting: SciPy's tocsr of a one-dimensional COO
+        # array sums its duplicates in the caller's own arrays.
+        if matrix.ndim != 2:
+            raise ValueError("The constraint matrix must be two-dimensional.")
+        # A copy, made canonical (sorted indices, duplicates summed, stored
+        # zeros dropped), so sums run in one order whatever the caller's
+        # storage and match dense input, which stores no zeros (a stored zero
+        # times an overflowed weight would give a NaN margin sum).
         csr = sparse.csr_matrix(matrix, dtype=np.float64, copy=True)
         csr.sum_duplicates()
+        csr.eliminate_zeros()
     else:
         dense = np.asarray(matrix, dtype=np.float64)
         if dense.ndim != 2:
@@ -391,10 +399,10 @@ def _armijo_accepts(rest: float, step: float, slope: float) -> bool:
 
 def _relative_errors(estimates: np.ndarray, targets: np.ndarray) -> np.ndarray:
     """Each margin's relative error. An error past float64's range is ``inf``,
-    which every check reads as a miss, so the overflow is not warned about: a
-    solve that stops there (a ratio at a subnormal lower bound, at whose
-    weights ``2 ** 500`` entries overshoot ``2 ** -574`` targets) raises its
-    typed error under ``-W error`` too."""
+    which every check reads as a miss, so the overflow is not warned about,
+    and a solve that meets one raises its typed error under ``-W error`` too
+    (at a subnormal lower bound, a ``2 ** 500`` entry at a starting weight of
+    1.25 overshoots a ``2 ** -574`` target by more than float64's range)."""
     with np.errstate(over="ignore"):
         return np.abs(estimates - targets) / targets
 
@@ -967,9 +975,10 @@ def _fail(
             "bounds or pool the cells; raking never loosens them."
         )
     feasibility = (
-        "a linear program over the same bounds finds weights whose relative "
-        f"violations sum to at most {_PHASE_ONE_MET:g}, its feasibility "
-        "tolerance, not a check at the tolerance above"
+        "a linear program over the same bounds reports weights whose relative "
+        f"violations sum to at most {_PHASE_ONE_MET:g} (a threshold at "
+        "HiGHS's per-row feasibility tolerance), not a check at the "
+        "tolerance above"
         if verdict
         else "a linear program over the same bounds gave no verdict"
     )
@@ -1093,8 +1102,10 @@ def bounded_raking(
     Returns:
         A :class:`RakingResult` whose weights meet every margin to
         ``tolerance``, checked over the original matrix, with every ratio to
-        a positive starting weight inside ``[lower, upper]`` and every weight
-        for a positive starting weight positive. When the
+        a positive starting weight inside ``[lower, upper]`` (to a relative
+        ``1e-12`` in float64, and, where the ratio is subnormal, to about
+        ``2 ** -1074``) and every weight for a positive starting weight
+        positive. When the
         starting weights already meet every margin so, they are returned
         unchanged with no iteration, after the argument checks and, of the
         feasibility checks, only the supporting-record one: before the

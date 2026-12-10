@@ -811,8 +811,8 @@ def test_a_weight_whose_ratio_rounds_onto_a_subnormal_lower_bound_is_no_proof() 
             result = bounded_raking(matrix, targets, base, lower=lower)
     except RakingInfeasibleError as error:
         pytest.fail(f"a false infeasibility verdict: {error}")
-    except RakingError:
-        pass  # not proven infeasible: fails closed
+    except RakingConvergenceError as error:
+        assert "not proven infeasible" in str(error)
     else:
         assert result.max_relative_error <= DEFAULT_MARGIN_TOLERANCE
 
@@ -826,8 +826,9 @@ def test_a_stored_zero_gives_the_dense_verdict_and_leaves_the_rows_alone() -> No
     stored, ``T = [1.5, 1.2]``, ``d = 1``, bounds ``[0.5, 2]``: margin 0
     alone needs a ratio of 0.75 and margin 1 of 1.2, but jointly the first
     record needs 0.3. Stored and dense, the solve raises the same joint
-    ``RakingInfeasibleError``, and the program leaves its input's rows as
-    they were."""
+    ``RakingInfeasibleError`` (``_as_matrix`` now also drops stored zeros,
+    so the solve never sees one), and the program, called directly on a
+    matrix that stores one, leaves its input's rows as they were."""
     dense = np.array([[1.0, 0.0], [1.0, 1.0]])
     stored = sparse.csr_matrix(
         (np.array([1.0, 0.0, 1.0, 1.0]), np.array([0, 1, 0, 1]), np.array([0, 2, 4])),
@@ -848,6 +849,19 @@ def test_a_stored_zero_gives_the_dense_verdict_and_leaves_the_rows_alone() -> No
     assert raking_module._feasible(held, np.ones(2), targets, 0.5, 2.0) is False
     for kept, now in zip(before, (held.indptr, held.indices, held.data), strict=True):
         np.testing.assert_array_equal(now, kept)
+
+
+def test_a_one_dimensional_sparse_matrix_is_refused_before_conversion() -> None:
+    """Round 9's verifiers: SciPy's ``tocsr`` of a one-dimensional COO array
+    sums its duplicates in the caller's own arrays, so converting before the
+    shape check changed the caller's input and then refused it. The shape is
+    now checked first, and the input is left as it was."""
+    data, coords = np.array([2.0, 3.0]), np.array([1, 1])
+    vector = sparse.coo_array((data, (coords,)), shape=(3,))
+    with pytest.raises(ValueError, match="two-dimensional"):
+        bounded_raking(vector, np.ones(1), np.ones(3))
+    np.testing.assert_array_equal(vector.data, [2.0, 3.0])
+    np.testing.assert_array_equal(vector.coords[0], [1, 1])
 
 
 def test_a_feasible_problem_highs_called_infeasible_gets_no_verdict() -> None:

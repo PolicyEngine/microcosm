@@ -310,7 +310,10 @@ The solver does not trust its own arithmetic for the answer:
   and a direction whose slope overflows is refused before the line search.
   So a caller running with `RuntimeWarning` as an error no longer gets that
   overflow warning from the remainder in place of the solve's own result or
-  `RakingError`.
+  `RakingError`. The cells' relative errors are computed the same way: an
+  error past float64's range is infinite, which every check reads as a
+  miss (at a lower bound of `2 ** -1074`, a `2 ** 500` entry at a starting
+  weight of 1.25 overshoots a `2 ** -574` target that far).
 - The checks before the solve cannot be misled by float64's ends. Whether
   a record holds a cell is read from the matrix's entries, so entries of
   `1e-200` at weights of `1e-200`, whose weighted sum underflows to 0, still
