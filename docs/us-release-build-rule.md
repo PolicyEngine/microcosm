@@ -1310,43 +1310,48 @@ uv run --no-sync python tools/build_us_puf_support_base.py \
 
 The other options are the full build's.
 
-- **When.** Each pooled ASEC year is drawn on its own, after its Census person
-  columns are restored from its complete Census person file (the restoration
-  matches every person of the file by `PERIDNUM`, so it needs the whole file)
-  and after the relationship recode. The PUF, the ACS and the other donor
-  files stay whole.
-- **Unit.** The Census household (`H_SEQ`), which enters with every one of
-  its persons.
+- **When.** The pooled ASEC years are drawn together once every year is
+  prepared: after each year's Census person columns are restored from its
+  complete Census person file (the restoration matches every person of the
+  file by `PERIDNUM`, so it needs the whole file) and after the relationship
+  recode. The PUF, the ACS and the other donor files stay whole.
+- **Unit.** One Census household (`H_SEQ`), or the households of adjacent
+  pooled years that share a person's `PERIDNUM`, which enter together with
+  every one of their persons (tracker task 2.7 · 1's decision, question 4).
+  The Census interviews a housing unit in March in at most two consecutive
+  years, so a unit is a single household or a pair: the 19 October base held
+  38,459 pairs and 91,934 single households. The prior-year income step finds
+  a person's previous-year record by `PERIDNUM` in the previous pooled year,
+  so every sampled person keeps the record a full build finds. A sample
+  refuses a person without an exact 22-digit `PERIDNUM`, and a `PERIDNUM`
+  repeated within a year.
 - **Households kept whatever the draw.** Within each year, the export
   sampler's two rules (`tools/sample_us_export_households.py`, which the base
   sampler also applies), at its defaults, keep households by seven
   Census-reported amounts: wages (`WSAL_VAL`), self-employment (`SEMP_VAL`),
   interest (`INT_VAL`), dividends (`DIV_VAL`), capital gains (`CAP_VAL`),
-  rent (`RNT_VAL`) and farm income (`FRSE_VAL`). When fewer than 30 of an
-  amount's holders would be drawn, every holder is kept. A holder whose
-  weighted amount (its weight times the sum of its persons' absolute values)
-  is at least twice what one drawn holder stands for is kept, and that rule
-  repeats on the other holders until none qualifies. Kept households enter at
-  their own weight. The base build later ranks tax units by these amounts to
-  give them PUF tax detail, so a draw must not miss the largest ones. A
-  sampled year without one of the seven columns is refused.
-- **Count and draw.** Of a year's N other households,
+  rent (`RNT_VAL`) and farm income (`FRSE_VAL`); and by retirement
+  distributions for each account code (`DST_SC` 1 to 6: 401(k), 403(b),
+  Roth IRA, IRA, Keogh and SEP), a person's amount for a code being the sum
+  of the four `DST_VAL` slots holding that code. When fewer than 30 of an
+  amount's holders would be drawn, every holder is kept (Keogh distributions
+  sit on about 14 records). A holder whose weighted amount (its weight times
+  the sum of its persons' absolute values) is at least twice what one drawn
+  holder stands for is kept, and that rule repeats on the other holders until
+  none qualifies. A kept household's whole unit is kept, and each of its
+  households enters at its own weight. The base build later ranks tax units
+  by these amounts to give them PUF tax detail, so a draw must not miss the
+  largest ones. A sampled year without one of these columns is refused.
+- **Groups, count and draw.** Units are drawn within groups by the pooled
+  years they cover (with 2023, 2024 and 2025 pooled: each year alone,
+  2023 with 2024, and 2024 with 2025). Of a group's N units not kept,
   `min(N, max(2, floor(fraction * N)))` are drawn, the base sampler's count
-  rule. Each household gets a draw number from the seed and its Census
-  household identifier `H_IDNUM` (the first 20 digits of its persons'
-  `PERIDNUM`): the first 8 bytes of the SHA-256 of
-  `asec_household_sample:<seed>:<H_IDNUM>`, read as a big-endian unsigned
-  integer. A year draws its other households of smallest number, ties by
-  `H_SEQ`. Each year's draw is a simple random sample of its other
-  households and depends only on its file and the seed. The Census
-  interviews many households again the next year under the same `H_IDNUM`,
-  and the prior-year income step finds a person's previous-year record by
-  `PERIDNUM` in the previous pooled year, so a household interviewed in two
-  pooled years tends to be drawn in both, and a sample keeps about the full
-  build's share of persons with that record; independent draws per year
-  would keep it for about one person in `1 / fraction`. A sampled year
-  refuses persons without an exact 22-digit `PERIDNUM`, or whose `PERIDNUM`
-  disagree on their household's `H_IDNUM`.
+  rule, so each year keeps about the fraction of its households.
+  `numpy.random.default_rng([seed, 1, *the group's years])` chooses them
+  without replacement among the group's units ordered by their first
+  household's year and `H_SEQ` (1 numbers the Census draw), so a group's
+  draw depends only on the seed and its units. A sample refuses sources that
+  do not all take the same fraction and seed.
 - **Weights.** Every drawn household's `HSUP_WGT` is multiplied by one factor
   per year, so the drawn households carry the weighted person count of the
   households not kept, and the year's equals the whole file's. The pool then
@@ -1359,11 +1364,14 @@ The other options are the full build's.
   with `--base-h5`, which pools no ASEC file, and with
   `--asec-max-households`, which keeps each year's first households in file
   order. A seed without a fraction is refused.
-- **Records.** Each pooled year's entry in the pool metadata holds a `sample`
-  record: the fraction and seed; the year's household, person and weighted
-  person counts; the kept (`certainty_*`) and drawn ones, with the SHA-256 of
-  each list of household IDs; the weight factor; and, for each amount, its
-  holders and the households each rule kept. Each year in the source receipt
+- **Records.** The pool metadata holds a `sample` record: the fraction, seed
+  and numpy version, and each group's years and its units, kept units, units
+  not kept and drawn units. Each pooled year's entry holds a `sample` record:
+  the fraction and seed; the year's household, person and weighted person
+  counts; the kept (`certainty_*`, split into the households the rules keep
+  and their partners) and drawn ones, with the SHA-256 of each list of
+  household IDs; the weight factor; and, for each amount, its holders and the
+  households each rule kept. Each year in the source receipt
   names the fraction and seed. The run config locked in a `--checkpoint-dir` holds
   `sample`, so a sampled build's checkpoints never resume as a full
   build's, nor a full build's as a sampled one's. The resource plan records
