@@ -158,17 +158,43 @@ such as bounded raking or added margins, plug in the same way.
   to a series is read as floats, and a value that is not finite, or that a
   float does not hold exactly, is refused, whatever its factor: static aging
   scales each such column as floats, at a factor of 1 too, where uniform
-  growth leaves a column at factor 1 as stored. The harness's own classes
+  growth leaves a column at factor 1 as stored. Static aging matches every
+  person row to each cell by NumPy's equality; where that match differs
+  from the exact one (integers past 2**53 that collide when compared as
+  floats, against a float cell or in a sparse uint64 column pandas converts
+  to floats), or raises (a pandas NA in an object or nullable boolean
+  column, a decimal signalling NaN), the frame is refused before the fit,
+  as is a projection cell holding a missing value. A nullable numeric
+  column's NA reaches static aging as NaN and, like NaN, matches no cell.
+  After the fit, a column whose factor
+  would take a value past a float's range, or round a nonzero one below its
+  normal range, is refused, each sign of a signed factor checked, as
+  uniform growth refuses one. The projection must carry the target year,
+  and under `anchor="frame"` the base year too; under `anchor="projection"`
+  a method's own `demographics` may carry the target year alone. The
+  harness's own classes
   (`Actual`, `ActualSet`, `Quantity`, `Filter`, `Source`,
   `ProjectionInputs`, `ProjectionMethod`, `MethodOutput`) and the
   demographic and series projection classes are read only as themselves: a
   subclass is refused, except an `ActualSet` subclass, which `backcast`,
   `run_us_backcast` and `engine_outturn_identities` read once, through its
-  iteration, into an `ActualSet`. A method's output is read once. A frame's
-  ids and group memberships are compared exactly, whatever their integer
-  types or pandas column types (sparse, nullable, Arrow): as NumPy stores
-  them when it does, otherwise value by value, each number as the exact
-  value it holds, both where the harness matches members to their groups and
+  iteration, into an `ActualSet`. A method's output is read once. A
+  column of a pandas type NumPy does not store (sparse, nullable,
+  categorical, Arrow) is read value by value, as iterating it gives them, so
+  a sparse column of dates or durations is read as dates or durations, which
+  every reader refuses, not as the integer counts of their ticks. A frame's
+  ids and group memberships must be integers: a NumPy integer column, or a
+  column of another type whose every value is a Python or NumPy integer. A
+  float id (a whole one included), a boolean, a decimal, a date, a duration,
+  a string or a missing value is refused by name where members are matched
+  to their groups, and counts as another row where a projected frame's rows
+  are checked against the base frame's (a person id is read only there, so
+  an amount whose fit only that check could show is held out).
+  microcosm-frame's unit builders assign int64 ids and refuse any other.
+  Ids are compared exactly, whatever their integer
+  types or pandas column types (sparse, nullable, categorical, Arrow): as
+  NumPy stores them when it does, otherwise value by value, each as a
+  Python integer, both where the harness matches members to their groups and
   where it checks a projected frame's rows against the base frame's. The
   frame's own weights are placed by microcosm-frame, which matches ids as
   NumPy compares them: an int64 with a uint64, or a pandas column converted
@@ -329,7 +355,9 @@ finite number above the least normal float, 2**-1022 (uniform growth refuses
 such a population growth, weights it would scale past a float's range or
 below its normal range, amounts it would scale past its range or round below
 its normal range, and a column to scale with a value a float does not hold
-exactly; static aging, which does not read the population, runs), an input and an actual of one statistic and kind not
+exactly; static aging, which does not read the population, runs, and refuses
+a column whose fitted factor would scale a value past its range or round one
+below its normal range), an input and an actual of one statistic and kind not
 shown to grow alike, a series value, population or actual value that is not a real
 number a float holds to one part in 2**53 (a decimal 3e-324, which a float
 holds only as 5e-324, say), a series value that is not finite, a column of
@@ -337,10 +365,12 @@ dates, durations or strings, a column value a float does not hold exactly, a
 filter bound a float does not hold exactly, a quantity whose column the
 frame lacks, a filter
 column with missing values, a count margin that does not decide its count,
-and a person a reweighting method cannot place: one in no cell the
+a person a reweighting method cannot place: one in no cell the
 projection carries, or, under static aging's default `anchor="frame"`, in a
 cell with a zero base-year count (under `anchor="projection"` static aging
-fits that cell to the projection's target-year count).
+fits that cell to the projection's target-year count), and a frame whose
+cell columns static aging would match to the cells other than exactly. It
+refuses group ids and memberships that are not integers.
 
 ## US actuals
 
@@ -519,7 +549,11 @@ any frame:
   year and the later year with one `series` identifier, so growth compares
   like with like.
 - `with_age_cells(frame)` adds the SSA age cells the Census quantities and
-  static aging read.
+  static aging read. Each age is read by its exact value and must be a
+  whole, nonnegative number (a boolean, a missing value or a decimal just
+  under a whole number is refused); it is capped at 85 before the builder's
+  `age_cells` reads it as a float, so an age no float holds exactly is not
+  rounded into a cell.
 - Cells, population and series totals measured on the later survey are
   realized inputs from the same series as the actuals, so the population
   and amount rows they fit are tagged `targeted`, as they should be. A

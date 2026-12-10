@@ -2143,3 +2143,59 @@ def test_us_paths_are_read_once_as_characters(tmp_path):
         us.read_us_base_frame(str(tmp_path / "named.h5").encode(), BASE)
     with pytest.raises(BackcastInputError, match="The base H5 is a path, not"):
         us.read_us_base_frame(5, BASE)
+
+
+def test_ages_are_read_exactly_before_the_age_cells():
+    """The round-20 review's fifth finding. ``with_age_cells`` took
+    ``Decimal("17.9999999999999999999")`` to cell 18: the builder's
+    ``age_cells`` reads ages as floats before checking that each is whole.
+    Each age is now read by its exact value, must be whole and nonnegative,
+    and is capped at 85 before the builder reads it, so an age past a
+    float's integers (2**63, 1e300) is 85 and over, not an overflow."""
+    from decimal import Decimal
+    from fractions import Fraction
+
+    from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+
+    def aged(ages):
+        n = len(ages)
+        ids = np.arange(n, dtype="int64")
+        person = pd.DataFrame(
+            {"person_id": ids, "person_household_id": ids, "age": ages}
+        )
+        return Frame(
+            {"person": person, "household": pd.DataFrame({"household_id": ids})},
+            EntitySchema(group_entities=("household",)),
+            {"household": Weights(values=np.ones(n), kind=WeightKind.CALIBRATED)},
+        )
+
+    for bad in (
+        pd.Series([Decimal("17.9999999999999999999")], dtype=object),
+        pd.Series([True], dtype=object),
+        np.array([True]),
+        np.array([17.5]),
+        np.array([-1]),
+        pd.Series([np.nan]),
+        pd.Series([None], dtype=object),
+        pd.Series(["18"], dtype=object),
+        pd.array([18, None], dtype="Int64"),
+        np.array([0], dtype="m8[ns]"),
+    ):
+        with pytest.raises(BackcastInputError, match="age"):
+            us.with_age_cells(aged(bad))
+
+    def cells(ages):
+        return us.with_age_cells(aged(ages)).person[us.AGE_CELL_COLUMN].tolist()
+
+    given = [Decimal("17"), Fraction(18), 82, np.uint64(2**63), 1e300, np.float32(84)]
+    assert cells(pd.Series(given, dtype=object)) == [17, 18, 80, 85, 85, 80]
+    assert cells(np.array([0, 79, 80, 84, 85, 2**63], dtype=np.uint64)) == [
+        0,
+        79,
+        80,
+        80,
+        85,
+        85,
+    ]
+    assert cells(np.array([17.0, 1e300])) == [17, 85]
+    assert cells(pd.array([18, 90], dtype="Int64")) == [18, 85]

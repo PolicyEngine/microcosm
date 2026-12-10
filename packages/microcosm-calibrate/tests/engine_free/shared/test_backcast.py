@@ -3773,8 +3773,10 @@ def test_columns_of_pandas_own_types_are_read_value_by_value():
             )
         },
     )
+    # Iterated, a stored sparse uint64 value is a NumPy uint64, read exactly.
     with pytest.raises(
-        BackcastInputError, match="Column 'benefit' holds 9007199254740993"
+        BackcastInputError,
+        match=r"Column 'benefit' holds np\.uint64\(9007199254740993\)",
     ):
         measure_quantity(frame, BENEFITS)
     from microcosm.calibrate.backcast import _column_values
@@ -7656,12 +7658,14 @@ def test_ids_of_any_pandas_type_are_matched_exactly():
     from microcosm.calibrate.backcast import _id_values, _same_ids
 
     assert _id_values(frame.person["person_household_id"]).tolist() == [big + 1, 0]
-    # NumPy compares a NumPy float with a Python integer past 2**53 as
-    # floats; each id is read as the number it holds.
+    # Ids are integers (the round-21 narrowing): a float id, a whole one
+    # included, is refused by name, wherever it is read.
     floats = pd.Series([np.float64(big), np.float32(0.5)], dtype=object)
-    assert not _same_ids(floats, pd.Series([big + 1, 0.5], dtype=object))
-    assert _same_ids(floats, pd.Series([big, 0.5], dtype=object))
-    assert _id_values(floats).tolist() == [big, Fraction(1, 2)]
+    for given in (floats, pd.Series([float(big), 1.0])):
+        with pytest.raises(BackcastInputError, match="ids that are not integers"):
+            _id_values(given)
+        with pytest.raises(BackcastInputError, match="ids that are not integers"):
+            _same_ids(given, pd.Series([big, 1], dtype=object))
 
 
 def test_frames_whose_own_weights_join_through_floats_are_refused():
@@ -7782,3 +7786,508 @@ def test_cell_series_margins_and_decimal_bounds_are_read_as_given():
             context.traps[FloatOperation] = trapped
             assert Filter("x", low=2).mask(values).tolist() == [True, False]
             assert Filter("x", high=2).mask(values).tolist() == [False, True]
+
+
+def _cell_frame(codes, weights, *, benefit=None) -> Frame:
+    """One person per household, each holding ``codes`` in cell column
+    ``code``, with household ``weights``."""
+    n = len(weights)
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(n, dtype="int64"),
+            "person_household_id": np.arange(n, dtype="int64"),
+            "code": codes,
+            "benefit": np.zeros(n) if benefit is None else benefit,
+        }
+    )
+    household = pd.DataFrame({"household_id": np.arange(n, dtype="int64")})
+    return Frame(
+        {"person": person, "household": household},
+        SCHEMA,
+        {
+            "household": Weights(
+                values=np.array(weights, dtype=float), kind=WeightKind.CALIBRATED
+            )
+        },
+    )
+
+
+def _cell_inputs(cells, base, target, **overrides) -> ProjectionInputs:
+    """Inputs whose projection carries ``cells`` of column ``code`` with
+    ``base`` and ``target`` counts, and no mapped column unless given."""
+    counts = pd.DataFrame(
+        {
+            "year": [BASE] * len(cells) + [TARGET] * len(cells),
+            "code": list(cells) + list(cells),
+            "count": [float(c) for c in base] + [float(c) for c in target],
+        }
+    )
+    arguments = {
+        "demographics": DemographicProjection(
+            counts=counts, cells=("code",), source="synthetic"
+        ),
+        "population": {BASE: float(sum(base)), TARGET: float(sum(target))},
+        "vintage": REALIZED,
+        "source": "synthetic",
+        "demographics_series": SYNTHETIC,
+        "population_series": SYNTHETIC,
+    }
+    arguments.update(overrides)
+    return ProjectionInputs(**arguments)
+
+
+def test_static_aging_matches_cells_as_the_fitter_matches_them():
+    """The round-20 review's first finding. Exact coverage passed sparse
+    uint64 cells [0, 2**53, 2**53 + 1], but static aging compared the
+    column, converted to floats, with each cell by NumPy's equality, which
+    matched both large values to both cells: raking reported a perfect fit
+    to the wrong cells. An object pandas NA on a zero-weight row passed
+    coverage and then raised inside static aging. Both are refused before
+    the fit; a NumPy uint64 column, which NumPy compares exactly, and a NaN
+    on a zero-weight row, which matches no cell under either comparison,
+    are fitted. From the round-21 pre-review: a decimal signalling NaN on a
+    zero-weight row, on which static aging's comparison raises, is refused
+    by name; a nullable integer NA there, which static aging reads as NaN,
+    is fitted; and a projection cell holding None, which static aging's
+    comparison matches and the exact one does not, is refused."""
+    from pandas.arrays import SparseArray
+
+    big = 2**53
+    cells = [0, big, big + 1]
+    inputs = _cell_inputs(cells, [1, 1, 1], [1, 2, 2])
+    for options in ({"epochs": 5}, {"method": "raking"}):
+        method = static_aging_method(**options)
+        sparse = _cell_frame(
+            SparseArray(np.array(cells, dtype=np.uint64), fill_value=0), [1, 1, 1]
+        )
+        with pytest.raises(BackcastInputError, match="differs from the exact one"):
+            method.project(sparse, BASE, TARGET, inputs)
+        dense = _cell_frame(np.array(cells, dtype=np.uint64), [1, 1, 1])
+        assert method.project(dense, BASE, TARGET, inputs).frame.n("person") == 3
+
+    flat = _cell_inputs([0, 1], [1, 1], [1, 1])
+    missing = _cell_frame(pd.Series([0, 1, pd.NA], dtype=object), [1, 1, 0])
+    with pytest.raises(BackcastInputError, match="cannot compare the frame's cell"):
+        static_aging_method(epochs=5).project(missing, BASE, TARGET, flat)
+    floats = _cell_inputs([0.0, 1.0], [1, 1], [1, 1])
+    nan = _cell_frame(np.array([0.0, 1.0, np.nan]), [1, 1, 0])
+    output = static_aging_method(epochs=5).project(nan, BASE, TARGET, floats)
+    assert output.frame.n("person") == 3
+
+    # A decimal signalling NaN on a zero-weight row makes static aging's
+    # comparison raise; it is refused by name.
+    from decimal import Decimal
+
+    signalling = _cell_frame(
+        pd.Series([0, 1, Decimal("sNaN")], dtype=object), [1, 1, 0]
+    )
+    with pytest.raises(BackcastInputError, match="cannot compare the frame's cell"):
+        static_aging_method(epochs=5).project(signalling, BASE, TARGET, flat)
+    # A nullable integer column's NA reaches static aging as NaN, which
+    # matches no cell under both comparisons: a zero-weight holder is fitted.
+    nullable = _cell_frame(pd.array([0, 1, None], dtype="Int64"), [1, 1, 0])
+    output = static_aging_method(epochs=5).project(nullable, BASE, TARGET, flat)
+    assert output.frame.n("person") == 3
+    # A projection cell holding None, which static aging's comparison matches
+    # to a None in the frame and the exact one never does, is refused.
+    counts = pd.DataFrame(
+        {
+            "year": [BASE, BASE, TARGET, TARGET],
+            "code": pd.Series(["a", None, "a", None], dtype=object),
+            "count": [2.0, 1.0, 2.0, 1.0],
+        }
+    )
+    missing_cell = _cell_inputs(
+        ["a"],
+        [2],
+        [2],
+        demographics=DemographicProjection(
+            counts=counts, cells=("code",), source="synthetic"
+        ),
+        population={BASE: 3.0, TARGET: 3.0},
+    )
+    held = _cell_frame(pd.Series(["a", "a", None], dtype=object), [1, 1, 0])
+    with pytest.raises(BackcastInputError, match="holds a missing value"):
+        static_aging_method(epochs=5).project(held, BASE, TARGET, missing_cell)
+
+
+def test_static_aging_refuses_a_factor_that_rounds_a_value_away():
+    """The round-20 review's second finding. A payment of 2**-1074 on a
+    person of weight 2 passed the input check; static aging's index factor
+    of 0.5 then scaled it to 0, and the frame measured no recipients, where
+    uniform growth refuses the same product. Static aging now refuses it
+    too, each sign of a signed factor checked."""
+    tiny = 2.0**-1074
+    frame = _cell_frame(np.array([0], dtype=np.int64), [2], benefit=[tiny])
+    inputs = _cell_inputs(
+        [0],
+        [2],
+        [2],
+        series=SeriesProjection(indices={"payment_index": {BASE: 2.0, TARGET: 1.0}}),
+        column_series={"benefit": "payment_index"},
+    )
+    with pytest.raises(BackcastInputError, match="rounding one below its normal"):
+        static_aging_method(epochs=5).project(frame, BASE, TARGET, inputs)
+    with pytest.raises(BackcastInputError, match="rounding one below its normal"):
+        uniform_growth().project(frame, BASE, TARGET, inputs)
+    kept = _cell_inputs(
+        [0],
+        [2],
+        [2],
+        series=SeriesProjection(indices={"payment_index": {BASE: 1.0, TARGET: 2.0}}),
+        column_series={"benefit": "payment_index"},
+    )
+    output = static_aging_method(epochs=5).project(frame, BASE, TARGET, kept)
+    assert output.frame.person["benefit"].tolist() == [2 * tiny]
+
+    from microcosm.calibrate.backcast import _scaling_loses
+    from microcosm.frame import SignedScale
+
+    given = np.array([-tiny, 1.0])
+    assert _scaling_loses(given, SignedScale(positive=1.0, negative=0.5))
+    assert not _scaling_loses(given, SignedScale(positive=0.5, negative=1.0))
+    assert _scaling_loses(np.array([1e308]), 2.0)
+    assert not _scaling_loses(np.array([2.0**-1073]), 0.5)
+
+
+def test_sparse_dates_and_durations_are_not_read_as_numbers():
+    """The round-20 review's third finding. Converted whole, a sparse column
+    of durations of 0 and 1 ns became the integers 0 and 1, and measurement
+    counted one recipient paid 1. Read value by value, a sparse date is a
+    date and a duration a duration, each refused, as a NumPy column of them
+    is."""
+    from pandas.arrays import SparseArray
+
+    from microcosm.calibrate.backcast import _column_values
+
+    durations = SparseArray(
+        np.array([0, 1], dtype="m8[ns]"), fill_value=np.timedelta64(0, "ns")
+    )
+    dates = SparseArray(np.array([0, 1], dtype="M8[ns]"))
+    for column in (durations, dates):
+        frame = _cell_frame(np.array([0, 1]), [1, 1], benefit=column)
+        assert not any(
+            type(value) is int for value in _column_values(frame.person["benefit"])
+        )
+        with pytest.raises(BackcastInputError, match="'benefit'"):
+            measure_quantity(frame, RECIPIENTS)
+        with pytest.raises(BackcastInputError, match="cannot compare"):
+            measure_quantity(
+                frame,
+                Quantity(
+                    name="paid_one",
+                    family="synthetic",
+                    entity="person",
+                    metrics=(COUNT,),
+                    filters=(Filter("benefit", values=(1,)),),
+                ),
+            )
+
+
+def _id_frame(person_ids, members, household_ids) -> Frame:
+    person = pd.DataFrame(
+        {
+            "person_id": person_ids,
+            "person_household_id": members,
+            "age": [30, 40],
+            "is_female": [False, True],
+            "receives_benefit": [False, False],
+            "benefit": [0.0, 0.0],
+        }
+    )
+    household = pd.DataFrame({"household_id": household_ids, "rent": [7.0, 14.0]})
+    return Frame(
+        {"person": person, "household": household},
+        SCHEMA,
+        {"household": Weights(values=np.array([1.0, 1.0]), kind=WeightKind.CALIBRATED)},
+    )
+
+
+def test_ids_are_integers():
+    """The round-20 review's fourth and seventh findings. NumPy long double
+    household ids [0, 2**53] (a float64 on some platforms) and uint64
+    memberships [0, 2**53 + 1] passed both joins, and rent was measured for
+    a member with no household row; datetime64 person ids were read as the
+    counts of their ticks, so a frame whose ids changed to those integers
+    passed for the same frame; and decimal ids with float memberships were
+    refused only when the caller's decimal context trapped FloatOperation.
+    Ids are now integers: any other id is refused by name, whatever the
+    decimal context, and integer ids of any integer types still join."""
+    from decimal import Decimal, FloatOperation, localcontext
+
+    from microcosm.calibrate.backcast import _scales_uniformly
+
+    big = 2**53
+    rent = Quantity(
+        name="rent_paid",
+        family="synthetic",
+        entity="person",
+        metrics=(AMOUNT,),
+        amount_columns=("rent",),
+    )
+    person_ids = np.array([0, 1], dtype=np.int64)
+    wide = _id_frame(
+        person_ids,
+        np.array([0, big + 1], dtype=np.uint64),
+        np.array([0, big], dtype=np.longdouble),
+    )
+    with pytest.raises(BackcastInputError, match="ids that are not integers"):
+        measure_quantity(wide, rent)
+    decimal = _id_frame(
+        person_ids,
+        np.array([1.0, 2.0]),
+        pd.Series([Decimal(1), Decimal(2)], dtype=object),
+    )
+    for trapped in (False, True):
+        with localcontext() as context:
+            context.traps[FloatOperation] = trapped
+            with pytest.raises(BackcastInputError, match="ids that are not integers"):
+                measure_quantity(decimal, PEOPLE)
+    dated = _id_frame(
+        np.array([0, 1], dtype="M8[ns]"),
+        np.array([0, 1], dtype=np.int64),
+        np.array([0, 1], dtype=np.int64),
+    )
+    ticks = _id_frame(
+        person_ids, np.array([0, 1], dtype=np.int64), np.array([0, 1], dtype=np.int64)
+    )
+    assert not _scales_uniformly((dated, ticks), "rent")
+    assert _scales_uniformly((ticks, ticks), "rent")
+    mixed = _id_frame(
+        person_ids,
+        np.array([0, big + 1], dtype=np.uint64),
+        pd.Series([0, big + 1], dtype=object),
+    )
+    assert measure_quantity(mixed, rent)[AMOUNT] == 21.0
+
+
+def test_a_target_only_projection_is_fitted_under_the_projection_anchor():
+    """The round-20 review's sixth finding. Under anchor="projection" static
+    aging fits the target year's counts and needs no base-year row in a
+    method's own projection, but the harness refused one that carried the
+    target year alone. It is now fitted, its cells read from its first
+    year as static aging reads them; under anchor="frame" the base year is
+    still required."""
+    from microcosm.calibrate.backcast import require_cell_coverage
+
+    frame, inputs, _ = _small_case()
+    published = inputs.demographics
+    later = DemographicProjection(
+        counts=published.counts[published.counts["year"] == TARGET],
+        cells=published.cells,
+        source="synthetic",
+    )
+    own = {
+        "demographics": later,
+        "demographics_series": SYNTHETIC,
+        "demographics_projected": True,
+    }
+    levels = static_aging_method("levels", anchor="projection", epochs=5, **own)
+    output = levels.project(frame, BASE, TARGET, inputs)
+    assert output.frame.n("person") == frame.n("person")
+    require_cell_coverage(frame, later, BASE, "levels", anchor="projection")
+    with pytest.raises(BackcastInputError, match=f"have no year {BASE}"):
+        static_aging_method("aged", epochs=5, **own).project(
+            frame, BASE, TARGET, inputs
+        )
+    with pytest.raises(BackcastInputError, match=f"needs the base year {BASE}"):
+        require_cell_coverage(frame, later, BASE, "aged")
+
+
+def test_direct_uniform_projection_checks_the_join_first():
+    """The round-20 review's P2. ``uniform_growth().project`` scaled stored
+    weights before checking the frame's join of persons to households; it
+    now refuses a frame whose join goes through floats first, as
+    measurement does."""
+    big = 2**53
+    wrong = _id_frame(
+        np.array([0, 1], dtype=np.int64),
+        np.array([big + 1, big], dtype=np.uint64),
+        np.array([big, big + 1], dtype=np.int64),
+    )
+    inputs = ProjectionInputs(
+        demographics=_age_projection({30: 1.0, 40: 1.0}, {30: 1.0, 40: 1.0}),
+        population={BASE: 2.0, TARGET: 2.0},
+        vintage=REALIZED,
+        source="synthetic",
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+    )
+    with pytest.raises(BackcastInputError, match="through floats"):
+        uniform_growth().project(wrong, BASE, TARGET, inputs)
+
+
+def _storage(kind):
+    """One column of three values, stored as ``kind``, and what it holds."""
+    from decimal import Decimal
+
+    from pandas.arrays import SparseArray
+
+    big = 2**53
+    ints, floats, flags = [0, big + 1, 0], [0.0, 0.5, 0.0], [False, True, False]
+    arrow = None
+    if kind.startswith("arrow"):
+        arrow = pytest.importorskip("pyarrow")
+    columns = {
+        "int64": (np.array(ints, dtype=np.int64), "int"),
+        "uint64": (np.array(ints, dtype=np.uint64), "int"),
+        "object ints": (pd.Series(ints, dtype=object), "int"),
+        "sparse int64": (SparseArray(np.array(ints, dtype=np.int64)), "int"),
+        "sparse uint64": (
+            SparseArray(np.array(ints, dtype=np.uint64), fill_value=0),
+            "int",
+        ),
+        "Int64": (pd.array(ints, dtype="Int64"), "int"),
+        "UInt64": (pd.array(ints, dtype="UInt64"), "int"),
+        "categorical ints": (pd.Categorical(ints), "int"),
+        "float64": (np.array(floats), "float"),
+        "float32": (np.array(floats, dtype=np.float32), "float"),
+        "longdouble": (np.array(floats, dtype=np.longdouble), "float"),
+        "sparse float": (SparseArray(np.array(floats)), "float"),
+        "Float64": (pd.array(floats, dtype="Float64"), "float"),
+        "bool": (np.array(flags), "bool"),
+        "boolean": (pd.array(flags, dtype="boolean"), "bool"),
+        "sparse bool": (SparseArray(np.array(flags)), "bool"),
+        "datetime64": (np.array([0, 1, 0], dtype="M8[ns]"), "temporal"),
+        "timedelta64": (np.array([0, 1, 0], dtype="m8[ns]"), "temporal"),
+        "sparse datetime64": (
+            SparseArray(np.array([0, 1, 0], dtype="M8[ns]")),
+            "temporal",
+        ),
+        "sparse timedelta64": (
+            SparseArray(
+                np.array([0, 1, 0], dtype="m8[ns]"), fill_value=np.timedelta64(0, "ns")
+            ),
+            "temporal",
+        ),
+        "categorical dates": (
+            pd.Categorical(pd.to_datetime([0, 1, 0], unit="ns")),
+            "temporal",
+        ),
+        "datetime tz": (
+            pd.array(pd.to_datetime([0, 1, 0], unit="ns", utc=True)),
+            "temporal",
+        ),
+        "complex": (np.array([0, 1, 0], dtype=complex), "complex"),
+        "string": (pd.array(["a", "b", "a"], dtype="string"), "text"),
+        "Int64 with NA": (pd.array([0, None, 0], dtype="Int64"), "missing"),
+    }
+    if arrow is not None:
+        columns.update(
+            {
+                "arrow int64": (
+                    pd.array(ints, dtype=pd.ArrowDtype(arrow.int64())),
+                    "int",
+                ),
+                "arrow uint64": (
+                    pd.array(ints, dtype=pd.ArrowDtype(arrow.uint64())),
+                    "int",
+                ),
+                "arrow timestamp": (
+                    pd.array(
+                        pd.to_datetime([0, 1, 0], unit="ns"),
+                        dtype=pd.ArrowDtype(arrow.timestamp("ns")),
+                    ),
+                    "temporal",
+                ),
+                "arrow duration": (
+                    pd.array(
+                        pd.to_timedelta([0, 1, 0], unit="ns"),
+                        dtype=pd.ArrowDtype(arrow.duration("ns")),
+                    ),
+                    "temporal",
+                ),
+                "arrow decimal": (
+                    pd.array(
+                        [Decimal("0"), Decimal("1.5"), Decimal("0")],
+                        dtype=pd.ArrowDtype(arrow.decimal128(5, 1)),
+                    ),
+                    "decimal",
+                ),
+            }
+        )
+    values, holds = columns[kind]
+    return pd.Series(values, name="x"), holds
+
+
+_STORAGES = (
+    "int64",
+    "uint64",
+    "object ints",
+    "sparse int64",
+    "sparse uint64",
+    "Int64",
+    "UInt64",
+    "categorical ints",
+    "float64",
+    "float32",
+    "longdouble",
+    "sparse float",
+    "Float64",
+    "bool",
+    "boolean",
+    "sparse bool",
+    "datetime64",
+    "timedelta64",
+    "sparse datetime64",
+    "sparse timedelta64",
+    "categorical dates",
+    "datetime tz",
+    "complex",
+    "string",
+    "Int64 with NA",
+    "arrow int64",
+    "arrow uint64",
+    "arrow timestamp",
+    "arrow duration",
+    "arrow decimal",
+)
+
+
+@pytest.mark.parametrize("kind", _STORAGES)
+def test_every_reader_reads_each_column_type_exactly_or_refuses_it(kind):
+    """The round-21 matrix: each column type the harness may be given,
+    NumPy's, pandas' extension types and Arrow's, read by each reader (ids,
+    amounts, cells). Each reader gives the exact values or refuses by name;
+    no value is converted first (a sparse date read as its ticks, an id
+    past 2**53 rounded, a float id)."""
+    from microcosm.calibrate.backcast import _column_values, _float_values, _id_values
+
+    big = 2**53
+    column, holds = _storage(kind)
+    # Ids: integers only.
+    if holds == "int":
+        assert _id_values(column).tolist() == [0, big + 1, 0]
+    else:
+        with pytest.raises(BackcastInputError, match="ids that are not integers"):
+            _id_values(column)
+    # Amounts: the floats that hold the values exactly, or a refusal.
+    expected = {"float": [0.0, 0.5, 0.0], "bool": [0.0, 1.0, 0.0]}
+    expected["decimal"] = [0.0, 1.5, 0.0]
+    if holds in expected:
+        assert _float_values(_column_values(column), "x").tolist() == expected[holds]
+    else:
+        with pytest.raises(BackcastInputError, match="'x'"):
+            _float_values(_column_values(column), "x")
+    # Cells: each row's cell, compared exactly; a value that cannot be
+    # compared (a date, a duration, a complex number) raises.
+    from microcosm.calibrate.backcast import _cell_codes
+
+    table = pd.DataFrame({"x": column})
+    cells = {
+        "int": [(0,), (big + 1,)],
+        "float": [(0.0,), (0.5,)],
+        "bool": [(False,), (True,)],
+        "text": [("a",), ("b",)],
+        "missing": [(0,), (1,)],
+        "decimal": [(0,), (Fraction(3, 2),)],
+        "temporal": [(0,), (1,)],
+        "complex": [(0,), (1,)],
+    }[holds]
+    if holds in ("temporal", "complex"):
+        with pytest.raises(TypeError):
+            _cell_codes(table, ["x"], cells)
+    else:
+        rows, codes = _cell_codes(table, ["x"], cells)
+        assert codes == [0, 1]
+        assert rows.tolist() == ([0, -1, 0] if holds == "missing" else [0, 1, 0])

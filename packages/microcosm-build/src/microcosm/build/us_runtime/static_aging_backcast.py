@@ -116,6 +116,7 @@ from microcosm.calibrate.backcast import (
     _as_float,
     _checked_tables,
     _column_values,
+    _exact,
     _factor_text,
     _float_values,
     _is_integer,
@@ -1665,10 +1666,19 @@ def with_age_cells(frame: Frame) -> Frame:
     The raw ``age`` column is kept. Any US frame scored with the Census
     quantities or reweighted to Census or SSA cells needs this column: a
     survey frame for a survey-to-survey backcast as much as a release.
+    Each age is read by its exact value and capped at the age top before
+    the builder's ``age_cells`` reads it (:func:`_capped_ages`), which reads
+    ages as floats: a decimal age just under 18 would round to 18 and pass
+    for a whole number.
     """
     person = frame.person.copy()
+    if "age" not in person.columns:
+        raise BackcastInputError(
+            "Cannot place persons in age cells: the frame has no person age."
+        )
+    capped = _capped_ages(person["age"])
     try:
-        person[AGE_CELL_COLUMN] = age_cells(person["age"])
+        person[AGE_CELL_COLUMN] = age_cells(pd.Series(capped, index=person.index))
     except (KeyError, ValueError) as error:
         raise BackcastInputError(
             f"Cannot place persons in age cells: {error}"
@@ -1683,6 +1693,57 @@ def with_age_cells(frame: Frame) -> Frame:
         frame.strata,
         mass_log=frame.mass_log,
         metadata=frame.metadata,
+    )
+
+
+def _capped_ages(column: pd.Series) -> np.ndarray:
+    """Each person's age as an int64, read by its exact value and capped at
+    :data:`_SSA_AGE_TOP` (85 and over share a cell) before anything converts
+    it, so no age is rounded first. An age must be a whole, nonnegative
+    number: an integer of a NumPy integer column, a value of a NumPy float
+    column, or, in any other column (:func:`_column_values`), a value of a
+    type :func:`_exact` reads (a Python or NumPy integer or float, a
+    ``Fraction`` or a ``Decimal``). A boolean is not an age, nor is a
+    missing value, NaN, an infinity, a date, a duration or a string; each is
+    refused by name."""
+    values = _column_values(column)
+    kind = values.dtype.kind
+    bad: list[Any] = []
+    if kind in "iu":
+        if (values < 0).any():
+            bad = values[values < 0][:3].tolist()
+        else:
+            return np.minimum(values, _SSA_AGE_TOP).astype(np.int64)
+    elif kind == "f":
+        whole = np.isfinite(values) & (np.floor(values) == values) & (values >= 0)
+        if whole.all():
+            return np.minimum(values, _SSA_AGE_TOP).astype(np.int64)
+        bad = values[~whole][:3].tolist()
+    elif kind == "O":
+        capped = np.zeros(len(values), dtype=np.int64)
+        for at, value in enumerate(values):
+            exact = (
+                None
+                if type(value) is bool or type(value) is np.bool_
+                else _exact(value)
+            )
+            if exact is None or exact.denominator != 1 or exact < 0:
+                bad.append(value)
+                if len(bad) == 3:
+                    break
+                continue
+            capped[at] = min(exact.numerator, _SSA_AGE_TOP)
+        if not bad:
+            return capped
+    else:
+        raise BackcastInputError(
+            "Cannot place persons in age cells: age must be a whole "
+            f"nonnegative number for every person; its values are {values.dtype}."
+        )
+    shown = ", ".join(_typed(value) for value in bad)
+    raise BackcastInputError(
+        "Cannot place persons in age cells: age must be a whole nonnegative "
+        f"number for every person, not {shown}."
     )
 
 
