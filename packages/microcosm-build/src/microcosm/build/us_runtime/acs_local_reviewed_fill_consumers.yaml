@@ -1452,10 +1452,12 @@ entries:
           MAGI, benchmark co-share and zero-premium status, not the net premium
           alone: a higher premium share with a much lower co-share can raise
           take-up. Where the ACS flag is True the response could only turn take-up
-          off, and where it is False only on, so assigned_aca_ptc and the
-          filing-gated aca_ptc (files_return_for_aca_ptc) on ACS rows are overstated
-          where the combined response would induce exit and understated where it
-          would induce entry.
+          off, and where it is False only on, so assigned_aca_ptc on ACS rows is
+          overstated where the combined response would induce exit and understated
+          where it would induce entry. The filing-gated aca_ptc moves the same way
+          only where take-up changes whether the unit files for the credit
+          (files_return_for_aca_ptc is tax_unit_is_filer, or take-up with a
+          positive potential credit); a unit that files anyway keeps its aca_ptc.
       - programs: [chip, ctc, eitc, general_assistance, head_start, housing_assistance,
           lifeline, medicaid, school_meals, snap, ssi, state_benefits, tanf, wic]
         verdict: harmless

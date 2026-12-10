@@ -751,10 +751,11 @@ def test_a_changed_donor_only_output_is_refused(frame, monkeypatch) -> None:
 
 
 def test_a_changed_donor_only_step_is_refused(frame, monkeypatch) -> None:
-    """The skipped steps are closed too, with the outputs unchanged: the E1
-    derivation gone or doubled, the unsubsidized steps reordered, or a skipped
-    step on another draw or anchor stops here until this stage is reviewed
-    (microcosm#1985)."""
+    """The skipped steps are closed too, with the outputs and the kept steps
+    unchanged: the E1 derivation gone or doubled, the unsubsidized steps
+    reordered, the three moved together to another place among the kept steps,
+    or a skipped step naming another draw, anchor or take-up flag stops at the
+    donor-only check until this stage is reviewed (microcosm#1985)."""
 
     stage = us_runtime.US_SOURCE_MANIFEST.stage_map()[ACS_LOCAL_ACA_STAGE]
     ops = stage.operations
@@ -782,13 +783,30 @@ def test_a_changed_donor_only_step_is_refused(frame, monkeypatch) -> None:
 
     swapped = list(ops)
     swapped[assign], swapped[calibrate] = ops[calibrate], ops[assign]
+    skipped = (ops[assign], ops[calibrate], ops[derive])
+    kept = [
+        ops[index]
+        for index in range(len(ops))
+        if index not in {assign, calibrate, derive}
+    ]
+    (prepare,) = [
+        position
+        for position, operation in enumerate(kept)
+        if operation.kind == "prepare_aca_fpl_fill_draws"
+    ]
     for operations in (
         (*ops[:derive], *ops[derive + 1 :]),
         (*ops, ops[derive]),
         tuple(swapped),
+        (*kept[: prepare + 1], *skipped, *kept[prepare + 1 :]),
+        (*kept, *skipped),
         replaced(assign, draw="another_draw"),
         replaced(calibrate, preserve_true_anchor="another_anchor"),
         replaced(derive, base_draw="aca_fill_draw"),
+        replaced(derive, fill_draw="stable_tax_unit_draw"),
+        replaced(derive, subsidized_anchor="another_anchor"),
+        replaced(derive, unsubsidized_anchor="another_anchor"),
+        replaced(derive, takes_up_subsidized="another_flag"),
     ):
         changed = dataclasses.replace(stage, operations=tuple(operations))
         assert changed.outputs == stage.outputs
@@ -797,7 +815,7 @@ def test_a_changed_donor_only_step_is_refused(frame, monkeypatch) -> None:
             "US_SOURCE_MANIFEST",
             SimpleNamespace(stage_map=lambda changed=changed: {stage.stage: changed}),
         )
-        with pytest.raises(ValueError, match="review this stage"):
+        with pytest.raises(ValueError, match="donor-only steps are"):
             _assign(frame)
 
 

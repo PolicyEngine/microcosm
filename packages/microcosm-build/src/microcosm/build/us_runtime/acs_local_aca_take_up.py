@@ -231,9 +231,10 @@ _KNOWN_OPERATIONS = frozenset(
 #: takes_up_unsubsidized_aca_marketplace, aca_take_up_draw and three
 #: aca_take_up_reference_* entries of acs_local_reviewed_fill_consumers.yaml),
 #: so this stage skips the steps that write them: the derivation, and the
-#: assignment and calibration of the unsubsidized flag. Any other change to
-#: the stage's shape (its outputs, operation kinds, draws, anchor or draw
-#: stream) is still refused.
+#: assignment and calibration of the unsubsidized flag. The skipped steps
+#: must be exactly :data:`_DONOR_ONLY_STEPS`; the kept steps are checked as
+#: :func:`_stage_plan` lists (it does not check which column their one anchor
+#: names).
 _DONOR_ONLY_OUTPUTS = (
     "takes_up_unsubsidized_aca_marketplace",
     "aca_take_up_draw",
@@ -246,16 +247,44 @@ _UNSUBSIDIZED = "takes_up_unsubsidized_aca_marketplace"
 _UNSUBSIDIZED_ANCHOR = (
     "reported_has_unsubsidized_marketplace_health_coverage_at_interview"
 )
-#: The skipped steps, in manifest order, as (kind, column written, anchor): the
-#: unsubsidized flag's assignment and calibration on its reported anchor, then
-#: the Option E1 derivation. Each reads the stage's base draw and no other. A
-#: missing, extra or reordered donor-only step, or one with another draw or
-#: anchor, is refused (microcosm#1985).
+#: Stand-ins in :data:`_DONOR_ONLY_STEPS` for what the kept steps name: the
+#: base draw, the fill draw and the one reported anchor.
+_BASE_DRAW, _FILL_DRAW, _KEPT_ANCHOR = "<base draw>", "<fill draw>", "<kept anchor>"
+#: The kept step that every skipped step follows directly: the take-up flag's
+#: calibration.
+_DONOR_ONLY_AFTER = ("calibrate_binary_assignment", _TAKE_UP)
+#: The skipped steps, in manifest order, as (kind, column written, the string
+#: parameters that name a draw, an anchor or a take-up flag): the unsubsidized
+#: flag's assignment and calibration on its reported anchor and the base draw,
+#: then the Option E1 derivation, which reads both flags, both anchors and both
+#: draws. A missing, extra, moved or reordered donor-only step, or one that
+#: names another draw, anchor or flag, is refused (microcosm#1985).
 _DONOR_ONLY_STEPS = (
-    ("assign_binary_from_rate", _UNSUBSIDIZED, _UNSUBSIDIZED_ANCHOR),
-    ("calibrate_binary_assignment", _UNSUBSIDIZED, _UNSUBSIDIZED_ANCHOR),
-    ("derive_aca_price_response_inputs", "", None),
+    (
+        "assign_binary_from_rate",
+        _UNSUBSIDIZED,
+        (("draw", _BASE_DRAW), ("reported_true_anchor", _UNSUBSIDIZED_ANCHOR)),
+    ),
+    (
+        "calibrate_binary_assignment",
+        _UNSUBSIDIZED,
+        (("draw", _BASE_DRAW), ("preserve_true_anchor", _UNSUBSIDIZED_ANCHOR)),
+    ),
+    (
+        "derive_aca_price_response_inputs",
+        "",
+        (
+            ("takes_up_subsidized", _TAKE_UP),
+            ("takes_up_unsubsidized", _UNSUBSIDIZED),
+            ("subsidized_anchor", _KEPT_ANCHOR),
+            ("unsubsidized_anchor", _UNSUBSIDIZED_ANCHOR),
+            ("base_draw", _BASE_DRAW),
+            ("fill_draw", _FILL_DRAW),
+        ),
+    ),
 )
+#: Parameter-name parts that mark a skipped step's draw, anchor or flag.
+_STEP_READ_MARKS = ("draw", "anchor", "takes_up")
 #: The anchor parameters of an assignment or calibration step.
 _ANCHOR_PARAMETERS = ("reported_true_anchor", "preserve_true_anchor")
 #: A receipt's residual must be its count minus the donor contribution; the
@@ -341,7 +370,9 @@ def _stage_plan() -> _StagePlan:
             calibration counts; every draw one of those two; one reported
             anchor; the take-up flag's draw stream; and its person
             aggregates. Or if the skipped steps are not exactly
-            :data:`_DONOR_ONLY_STEPS`, each on the base draw.
+            :data:`_DONOR_ONLY_STEPS`, each directly after
+            :data:`_DONOR_ONLY_AFTER`. The anchor check counts anchors; it
+            does not check which column the one anchor names.
     """
 
     from microcosm.build.us_runtime import (  # local: package init owns the manifest
@@ -477,30 +508,40 @@ def _stage_plan() -> _StagePlan:
             "its person aggregates; review this stage."
         )
 
-    def step(operation: Any) -> tuple[str, str, tuple[str, ...], tuple[str, ...]]:
-        params = operation.parameters
-        anchors_read = tuple(
-            str(params[key])
-            for key in (*_ANCHOR_PARAMETERS, "anchor_column")
-            if params.get(key) is not None
-        )
-        draws_read = tuple(
-            str(params[key])
-            for key in ("draw", "base_draw")
-            if params.get(key) is not None
-        )
-        return str(operation.kind), written(operation), anchors_read, draws_read
+    anchor = next(iter(anchors))
+    stand_ins = {_BASE_DRAW: base, _FILL_DRAW: fill, _KEPT_ANCHOR: anchor}
 
-    observed_steps = [step(operation) for _, operation in skipped]
+    def step(index: int, operation: Any) -> tuple[Any, ...]:
+        before = [
+            kept_operation
+            for kept_operation in stage.operations[:index]
+            if not is_donor_only(kept_operation)
+        ]
+        follows = (str(before[-1].kind), written(before[-1])) if before else ()
+        reads = {
+            str(key): value
+            for key, value in operation.parameters.items()
+            if isinstance(value, str)
+            and any(mark in str(key) for mark in _STEP_READ_MARKS)
+        }
+        return str(operation.kind), written(operation), follows, reads
+
+    observed_steps = [step(index, operation) for index, operation in skipped]
     expected_steps = [
-        (kind, column, (anchor,) if anchor else (), (base,))
-        for kind, column, anchor in _DONOR_ONLY_STEPS
+        (
+            kind,
+            column,
+            _DONOR_ONLY_AFTER,
+            {key: stand_ins.get(value, value) for key, value in reads},
+        )
+        for kind, column, reads in _DONOR_ONLY_STEPS
     ]
     if observed_steps != expected_steps:
         raise ValueError(
             f"The {ACS_LOCAL_ACA_STAGE} stage's donor-only steps are "
             f"{observed_steps}, not {expected_steps} (kind, column written, "
-            "anchors, draws); review this stage."
+            "the kept step each follows, the draws, anchors and flags each "
+            "names); review this stage."
         )
     return _StagePlan(
         stage=replace(
@@ -518,7 +559,7 @@ def _stage_plan() -> _StagePlan:
         fill_draw=fill,
         draw_stream=stream,
         aggregates=aggregates,
-        anchor=next(iter(anchors)),
+        anchor=anchor,
         late_tables=frozenset(late),
         donor_only=tuple(
             (index, str(operation.kind), written(operation))
