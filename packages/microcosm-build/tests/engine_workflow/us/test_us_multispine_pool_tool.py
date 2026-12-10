@@ -388,7 +388,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # other_health_insurance moves it again through the seed protocol.
             # Calibration from stored target rows (target_rows on the
             # calibrate kernel's entries) moves it again.
-            "spec_sha256": 'c4f65ad8b24e87a230b2b08429076a9e6e94d0152ec988cb9ed95c28f36a42ce',
+            # Counting own children within person_household_id in scf_wealth
+            # and scf_auto_loans moves it again through the seed protocol.
+            "spec_sha256": 'cd5fb27ef4175bd2468a5379dd7234c3b74e5de9cc87a41ff2fce8d862fd5031',
         },
     }
 

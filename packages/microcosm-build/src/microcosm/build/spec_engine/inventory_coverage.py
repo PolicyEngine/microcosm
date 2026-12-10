@@ -447,8 +447,11 @@ EXPECTED_HASHES = {
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    "seed_map": 'bfcbe05146e542c4ac002610fa13e5f02bedb3c170acf02bfadfee24be98e11a',
-    "seed_protocol": 'd462f32acb6feceec72d7336e4d376aefea3044b3bd77a565fc60c4487ba80a5',
+    # Counting a head's own children within person_household_id, not PH_SEQ,
+    # moves both again: scf_wealth's and scf_auto_loans' attested bytes change,
+    # and so do their draws for households whose PH_SEQ repeats.
+    "seed_map": 'a08de7fdad6d1c7202d597666af76c69d6c2917fa1afa5053052ec44a7d56000',
+    "seed_protocol": 'fb32e81c6fa0a58140205fcc496b27da063abbae6168ff05aa32014cc02704c5',
     "source_manifest": '5faef4e012ac40fbf0c47a1567c215feffe2d7e6ffc4a86e015fe648dab377ae',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',

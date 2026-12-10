@@ -33,6 +33,7 @@ from microcosm.build.us_runtime import (
     with_us_scf_auto_loan_inputs,
 )
 from microcosm.build.us_runtime.scf_auto_loans import (
+    _recipient_household_predictor_table,
     _scf_reference_person_mask,
     _sha256_hexdigest,
 )
@@ -376,6 +377,32 @@ def test_reference_person_mask_matches_retired_scf_rules() -> None:
 
     np.testing.assert_array_equal(
         mask, [False, True, True, False, False, True, True, False]
+    )
+
+
+def test_reference_child_count_stays_inside_its_own_household_after_the_clone() -> None:
+    # A two-child household and its PUF support clone: the clone keeps the
+    # source's PH_SEQ and line numbers in its own person_household_id.
+    source = _person_rows(1)
+    child = source.iloc[[1]].copy()
+    child["A_LINENO"] = 3
+    child["person_id"] = 3
+    source = pd.concat([source, child], ignore_index=True)
+    source["PH_SEQ"] = 7
+    source["age"] = [45.0, 12.0, 9.0]
+    source["A_MARITL"] = 7
+    source.loc[source["A_LINENO"] > 1, "PEPAR1"] = 1
+    clone = source.copy()
+    clone["person_household_id"] = 2
+    clone["person_id"] = clone["person_id"] + 100
+    frame = _us_frame(pd.concat([source, clone], ignore_index=True))
+
+    features = _recipient_household_predictor_table(frame)
+
+    # Keying on PH_SEQ, which the clone shares with its source, would count
+    # four children for each reference person.
+    np.testing.assert_array_equal(
+        features["own_children_in_household"].to_numpy(), [2.0, 2.0]
     )
 
 
