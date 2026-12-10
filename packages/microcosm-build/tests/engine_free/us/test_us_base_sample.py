@@ -1,14 +1,18 @@
-"""The base build's seeded sample of whole Census households (tracker task 2.7 · 3).
+"""The base build's seeded sample (tracker task 2.7 · 3).
 
 ``tools/build_us_puf_support_base.py --sample-fraction F
-[--sample-seed S]`` keeps, in each pooled ASEC year, a seeded random draw
-of whole households after the Census person columns are restored from the
-year's complete Census person file, and keeps whole, at their own weight,
-the households the export sampler's two rules keep on seven Census-reported
-amounts (tracker task 2.7 · 1's decision). The drawn households' weights are
-scaled so the year's weighted person count equals the whole file's. The run
-records the sample in its plan and its run config, and writes a sample
-receipt beside the base H5 that the national release reads.
+[--sample-seed S]`` builds the base on a seeded sample, as tracker task
+2.7 · 1 decided. Once every pooled ASEC year's Census person columns are
+restored from its complete Census person file, it draws whole household
+units (a household, or the households of adjacent years that share a
+person) within groups by the years they cover, keeping whole, at their own
+weight, the units the export sampler's two rules keep on Census-reported
+amounts, and scaling drawn households' weights so each year's weighted
+person count equals the whole file's. It draws the PUF donor returns within
+filing status and the ACS rent-donor household heads within state by the
+same rules, keeping each group's total weight. The run records the sample
+in its plan, run config and summary, and writes a sample receipt beside the
+base H5 that the national release reads.
 """
 
 from __future__ import annotations
@@ -55,7 +59,7 @@ from test_support.paths import paths_for
 pytest.importorskip("tables")
 
 _TOOLS = paths_for("microcosm-build").repository / "tools"
-_RELEASE_SAMPLER_KIND = "us_base_source_household_sample"
+_BASE_SAMPLER_KIND = "us_base_source_household_sample"
 
 
 def _tool(file_name: str) -> ModuleType:
@@ -630,7 +634,7 @@ def _one_year(tmp_path: Path, households, **written) -> AsecSource:
     return AsecSource(year=2024, path=path)
 
 
-def test_the_keep_rules_are_the_release_samplers_on_seven_census_amounts() -> None:
+def test_the_keep_rules_are_the_export_samplers_on_seven_census_amounts() -> None:
     """Anthony's decision (2.7 · 1, question 1, answer (b)): the release
     sampler's two rules at its defaults, on Census-reported wages,
     self-employment, interest, dividends, capital gains, rent and farm
@@ -1562,7 +1566,7 @@ def test_a_sampled_build_writes_its_receipt_beside_the_base_h5(
     receipt = json.loads(receipt_path.read_text())
     assert BASE_SAMPLE_RECEIPT_FILENAME == "sample_receipt.json"
     assert receipt["kind"] == BASE_SAMPLE_RECEIPT_KIND
-    assert receipt["kind"] != _RELEASE_SAMPLER_KIND
+    assert receipt["kind"] != _BASE_SAMPLER_KIND
     assert receipt["schema_version"] == BASE_SAMPLE_RECEIPT_SCHEMA_VERSION
     assert receipt["tool"] == "tools/build_us_puf_support_base.py"
     # The fields the release reads, at the base sampler's paths.
@@ -1709,7 +1713,7 @@ def test_a_full_build_removes_an_earlier_sampled_builds_receipt(
     assert not receipt_path.exists()
     # Another tool's receipt, or one naming another H5, is left alone.
     for kept in (
-        {"kind": _RELEASE_SAMPLER_KIND, "output": {"path": str(output_h5)}},
+        {"kind": _BASE_SAMPLER_KIND, "output": {"path": str(output_h5)}},
         {
             "kind": BASE_SAMPLE_RECEIPT_KIND,
             "output": {"path": str(output_h5.parent / "other.h5")},
@@ -1749,7 +1753,7 @@ def test_a_sampled_build_refuses_an_out_holding_another_samples_receipt(
     other = tmp_path / "out" / "base_sampler_sample.h5"
     other.write_bytes(b"base sampler's sample")
     receipt_path.write_text(
-        json.dumps({"kind": _RELEASE_SAMPLER_KIND, "output": {"path": str(other)}})
+        json.dumps({"kind": _BASE_SAMPLER_KIND, "output": {"path": str(other)}})
     )
     message = _error_message(
         _parse_refusal(
