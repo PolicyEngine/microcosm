@@ -5510,9 +5510,13 @@ def _export_staged_result(
 def _summary_tail_metadata(metadata: Mapping[str, object]) -> Mapping[str, object]:
     """The tail step's metadata as the summary holds it.
 
-    The summary's sample_checks section holds the tail step's records.
+    On a sampled build the summary's sample_checks section holds the tail
+    step's records, so they are left out here; a full build's metadata has
+    none and is returned as it is.
     """
 
+    if "sample_checks" not in metadata:
+        return metadata
     return {key: value for key, value in metadata.items() if key != "sample_checks"}
 
 
