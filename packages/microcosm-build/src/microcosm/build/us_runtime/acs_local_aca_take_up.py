@@ -599,20 +599,6 @@ def _acs_draw_keys(frame: Frame, tax_unit_ids: np.ndarray) -> np.ndarray:
     return keys.to_numpy(dtype=object)
 
 
-def _with_tax_unit(frame: Frame, tax_unit: pd.DataFrame) -> Frame:
-    return Frame(
-        {
-            entity: tax_unit if entity == "tax_unit" else frame.table(entity)
-            for entity in frame.entities
-        },
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
-
-
 def _filled_flags(
     values: pd.Series, missing: np.ndarray, assigned: np.ndarray
 ) -> pd.Series:
@@ -1095,12 +1081,15 @@ def with_acs_local_aca_take_up(
         full_take_up[acs_units] = take_up
         full_ratio = np.full(len(tax_unit), _RATIO_DEFAULT, dtype=np.float64)
         full_ratio[acs_units] = ratio
-        updated = tax_unit.copy()
-        updated[_TAKE_UP] = _filled_flags(
-            tax_unit[_TAKE_UP], missing_take_up, full_take_up
+        result = frame.with_columns(
+            "tax_unit",
+            **{
+                _TAKE_UP: _filled_flags(
+                    tax_unit[_TAKE_UP], missing_take_up, full_take_up
+                ),
+                _RATIO: _filled_ratios(tax_unit[_RATIO], missing_ratio, full_ratio),
+            },
         )
-        updated[_RATIO] = _filled_ratios(tax_unit[_RATIO], missing_ratio, full_ratio)
-        result = _with_tax_unit(frame, updated)
 
     final = result.table("tax_unit").loc[acs_units, [_TAKE_UP, _RATIO]]
     final_flags, final_flag_present, _ = _boolean_cells(final[_TAKE_UP])
@@ -1319,10 +1308,13 @@ def with_recorded_acs_local_aca_take_up(
     full_flags[acs_units] = flags
     full_ratio = np.full(len(tax_unit), _RATIO_DEFAULT, dtype=np.float64)
     full_ratio[acs_units] = ratio
-    updated = tax_unit.copy()
-    updated[_TAKE_UP] = _filled_flags(tax_unit[_TAKE_UP], missing_take_up, full_flags)
-    updated[_RATIO] = _filled_ratios(tax_unit[_RATIO], missing_ratio, full_ratio)
-    return _with_tax_unit(frame, updated)
+    return frame.with_columns(
+        "tax_unit",
+        **{
+            _TAKE_UP: _filled_flags(tax_unit[_TAKE_UP], missing_take_up, full_flags),
+            _RATIO: _filled_ratios(tax_unit[_RATIO], missing_ratio, full_ratio),
+        },
+    )
 
 
 def _residual_failures(name: str, rows: object) -> list[str]:
