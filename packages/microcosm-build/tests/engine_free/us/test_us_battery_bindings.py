@@ -1,15 +1,17 @@
 """US gate scopes and bindings over today's gates (microcosm#1585 item 11).
 
 ``us/gates.json`` declares every US gate the four build tools evaluate; the
-battery decides the base builder's (PR 3b) and runs beside the other three
-tools' own gates in shadow (PR 2). These tests hold the spec to today's
-code. Each scope is a closed-world share of the spec with pinned digests;
-every declared threshold equals the constant or keyword default today's gate
-uses; every declared entry is wired at a site in its tool, a shadow site
-calling the gate its binding calls; and a fault injected into a shadowed gate
-fails it identically in today's code and in the battery, in the entry's own
-phase. The base builder's own fault injection, where the battery blocks, is
-in ``test_us_puf_support_base_gate_battery.py``.
+battery decides the base builder's (PR 3b) and the national release's (PR
+3d), and runs beside the other two tools' own gates in shadow (PR 2). These
+tests hold the spec to today's code. Each scope is a closed-world share of
+the spec with pinned digests; every declared threshold equals the constant
+or keyword default today's gate uses; every declared entry is wired at a
+site in its tool, a shadow site calling the gate its binding calls; and a
+fault injected into a shadowed gate fails it identically in today's code and
+in the battery, in the entry's own phase. The fault injection of the tools
+whose gates the battery decides, where it blocks, is in
+``test_us_puf_support_base_gate_battery.py`` and
+``test_us_fiscal_refresh_gate_battery.py``.
 """
 
 from __future__ import annotations
@@ -61,8 +63,9 @@ from test_support.microcosm_build.us_gate_shadow import (
 
 #: The scopes PR 2 has declared so far, each wired in its tool.
 WIRED_SCOPES = ("us_base", "us_pool", "us_national", "us_local")
-#: The scopes their tools still run in shadow; the battery decides us_base's.
-SHADOW_SCOPES = ("us_pool", "us_national", "us_local")
+#: The scopes their tools still run in shadow; the battery decides us_base's
+#: and us_national's.
+SHADOW_SCOPES = ("us_pool", "us_local")
 
 #: Each scope's pinned digests. They move only when the scope's entries,
 #: parameters, phases or the manifest's policy line do. The policy line's
@@ -101,17 +104,18 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # the QRF tail gate's notes, which now say it grades base weights, and
         # by the child-support channel floor (0.002 to 0.001, #1676), and by
         # the relationship gate's unmarried-partner share band (#38), by the
-        # CPS educational-attainment signal gate's entry (#1356), and by the
-        # removal of the base-versus-reference input-mass entry (#1585 item
-        # 11, PR 3d).
+        # CPS educational-attainment signal gate's entry (#1356), by the
+        # removal of the base-versus-reference input-mass entry, and by the
+        # six entries' run conditions, the waivable entries and their notes
+        # and the release checks' sample record (#1585 item 11, PR 3d).
         "gates_manifest_sha256": (
-            "519902c776b1626dcd91cc5fed97d8bfa4976bf703dac3e18b62a089c16b9316"
+            "dc0c7f07ca3133b8991c7f7f01de28a39882a9f351e9a6b2c82145209c8880a9"
         ),
         "policy_sha256": (
-            "2b52efd71317666697a897c2f91bcf7873b976430d8cb379a1016d963d5c374b"
+            "f001adaf17452399ced09854074fe0f652635b7d562d3867729c3f7c1f0f39a6"
         ),
         "spec_fingerprint": (
-            "b2efd5da2ee663aa5b491d5ec2f9835304a19290880d899f2451738d854641a9"
+            "5c2e251ad586f94038b9112f50f0fe328468da92f2cf472eaac719d44be3919c"
         ),
     },
     "us_local": {

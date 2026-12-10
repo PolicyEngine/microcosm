@@ -282,8 +282,10 @@ A US national build and its certification are two steps (microcosm#1585 item
   build or its staging run, whose files a reopened run would start afresh.
 - **A failed release gate.** A build whose terminal gates fail still writes
   its H5, its calibration weights, its #568 weight evidence and its record,
-  so it can be evaluated, and exits with the same "Release gates failed" error
-  once its record is written, with exit status 3, so a driver can tell it from
+  so it can be evaluated, and exits with the gate battery's message (each
+  blocked entry's id and lines, and the battery report's path) followed by
+  the "Release gates failed" line, once its record is written, with exit
+  status 3, so a driver can tell it from
   a refusal or a crash and keep it. Certification at the certified tier
   refuses a record that carries release-gate failures and any build whose
   directory holds the #568 weight evidence, which only a failed build writes;

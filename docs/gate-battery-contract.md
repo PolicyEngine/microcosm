@@ -419,7 +419,32 @@ whose outcomes are missing or unreadable leaves its entries
 `evidence_absent`, which stops a release candidate. The base reads no
 shadow switch.
 
-For the other three scopes the battery still runs **in shadow**: each tool
+The national release has switched too: the battery decides the
+`us_national` gates of `tools/build_us_fiscal_refresh_release.py`, by the
+same rule. A full build is a release candidate; a sample build
+(`--sample-receipt`) is not, and that flag waives the entries of the checks
+a sample build records as information (`US_SAMPLE_INFORMATIONAL_CHECKS`),
+but for the release checks' entry, whose target-fit parts its evaluation
+leaves out on a sample. A stage's gate stops the build at its site. The
+terminal batch evaluates its entries without stopping, and a failure joins
+the batched failures when the battery's rule blocks on it. The battery
+records every phase once the written file's own check has run, so a build it
+blocks there keeps its H5 and record and exits 3 with the battery's message.
+With earlier terminal failures on record, a terminal gate that raised is one
+more failure line, as before (microcosm#547). The frozen-support, exact-k,
+CPS educational-attainment and SCF education-debt entries apply when the
+run's arguments run their stages, and `_NATIONAL_GATE_WAIVERS` maps each
+`--allow-*` flag to the `waivable` entries it waives. The battery measures
+with the thresholds `us/gates.json` declares. A dry run
+(`--dry-run-gates-report`) records every phase without blocking and stops
+where a build would stop. The report is
+`<out>/gate_battery/us_national.gate_battery_report.json`, armed once the
+build has refused to reuse a certified build's `--out`, or, for a dry run,
+in `<report stem>.gate_battery/` beside its report. The dry run's checks at
+base weights, the post-export probe and the US scorers evaluate the same
+gates through the bindings, outside any run (`_national_gate_verdict`).
+
+For the other two scopes the battery still runs **in shadow**: each tool
 still gates as it did, and beside each gate it evaluates the declared entry
 through its scope's `GateBatteryRun` on the same evidence, with the
 record-without-enforce posture, then compares the verdicts
@@ -439,12 +464,7 @@ evaluated, but a scope rebuilt from stages run as separate processes
 (ACS local) holds only their outcomes, so each stage's saved observations
 also name every entry it reached, and a stage that ran and saved none
 leaves the stopped phase unrecorded. A finished run names that stage where
-it would otherwise call an unobserved entry unwired. The national
-release's shadow is armed before its preflight gates, which run ahead of
-the refusal to reuse a certified release directory, so it holds its files
-until that refusal has passed: a refused rerun leaves the certified
-build's shadow files as they were, and each
-release keeps its own, in `<out>/gate_battery_shadow/<release>`. Real
+it would otherwise call an unobserved entry unwired. Real
 builds always arm the shadow. The test suite turns it off for every test
 (`MICROCOSM_US_GATE_SHADOW=off`, in `packages/microcosm-build/tests/conftest.py`),
 because its tests stand stubs in for whole stages, and the shadow's own
@@ -457,7 +477,7 @@ where the site runs, so a test that patches one reaches both verdicts. A
 threshold the gate takes as a keyword is routed from the entry; one it
 reads from a module constant is declared at today's value and pinned equal
 to it, so an entry whose constant moves fails closed until the two agree.
-The other three scopes' switches, the verifier and head-to-head
+The other two scopes' switches, the verifier and head-to-head
 certification are the next steps.
 
 ## The reference rule

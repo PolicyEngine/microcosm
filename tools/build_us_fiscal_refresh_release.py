@@ -75,11 +75,10 @@ import tomllib
 import traceback
 import uuid
 import weakref
-from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from datetime import UTC, datetime
-from functools import partial
+from functools import cache, partial
 from importlib.resources import files as package_files
 from pathlib import PurePosixPath
 from types import ModuleType, SimpleNamespace
@@ -95,7 +94,12 @@ from microcosm.build.calibration_epoch_telemetry import (
     calibration_epoch_stride,
     forwards_calibration_epoch,
 )
-from microcosm.build.gate_battery import EvidenceContext
+from microcosm.build.gate_battery import (
+    EvidenceContext,
+    GateBatteryBlockedError,
+    GateOutcome,
+    GateStatus,
+)
 from microcosm.build.gates import (
     GateResult,
     TargetFitRequirement,
@@ -308,7 +312,8 @@ from microcosm.build.us_runtime.acs_release_predictors import (
     join_acs_release_predictors,
 )
 from microcosm.build.us_runtime.battery_bindings import (
-    us_flag_overrides,
+    GATE_RETURN_VALUE,
+    GateReturnValue,
     us_gate_registry,
     us_gate_specs,
 )
@@ -384,20 +389,15 @@ from microcosm.build.us_runtime.fsa_student_loan_targets import (
     fsa_student_loan_target_receipt,
     plan_fsa_student_loan_targets,
 )
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
-from microcosm.build.us_runtime.gate_shadow import (
-    GATE_BATTERY_SHADOW_DIRECTORY,
-    GateBatteryShadow,
-    LegacyVerdict,
-    arm_gate_shadow,
-    disarm_gate_shadow,
-    shadow_failures,
-    shadow_file_paths,
-    shadow_gate,
-    shadow_not_run,
-    shadow_value,
-    tool_gate_shadows_enabled,
+from microcosm.build.us_runtime.gate_enforcement import (
+    GATE_BATTERY_DIRECTORY,
+    GATE_BATTERY_REPORT_SUFFIX,
+    USGateEnforcement,
+    active_gate_enforcement,
+    current_gate_enforcement,
+    gate_battery_report_path,
 )
+from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 from microcosm.build.us_runtime.h5_io import (
     AuthenticatedPoolH5,
     assert_h5_unchanged,
@@ -3636,13 +3636,16 @@ def _sample_supported_targets(
 
 
 class _SampleInformationalChecks:
-    """Which failing checks fail this build, and the record of those that don't.
+    """The record of the checks a sample build reports as information.
 
     On a sample build (``enabled``) each check in
     :data:`US_SAMPLE_INFORMATIONAL_CHECKS` is recorded, with its verdict, its
-    failure lines and its reason, and never fails the build; every other
-    check fails it as before. Without the flag every check fails the build as
-    before and nothing is recorded.
+    failure lines and its reason, and never fails the build: the run's
+    ``--sample-receipt`` waivers (:data:`_NATIONAL_GATE_WAIVERS`) excuse its
+    entry's measured failure in the gate battery, and :meth:`enforced` drops
+    the lines of a check that is part of an entry or has none. Every other
+    check fails it as it fails a full build. Without the flag nothing is
+    recorded.
     """
 
     def __init__(self, *, enabled: bool) -> None:
@@ -3663,16 +3666,23 @@ class _SampleInformationalChecks:
             "reason": US_SAMPLE_INFORMATIONAL_CHECKS[check].reason,
         }
 
-    def fails(self, check: str, gate: GateResult) -> bool:
-        """Whether ``gate``'s verdict fails this build (False when recorded)."""
+    def note(self, check: str, gate: GateResult) -> None:
+        """Record ``gate``'s verdict when this build reports the check as
+        information; the gate battery decides whether it fails the build."""
 
-        if not self.is_informational(check):
-            return not gate.passed
-        self._record(check, passed=gate.passed, failures=gate.failures)
-        return False
+        if self.is_informational(check):
+            self._record(check, passed=gate.passed, failures=gate.failures)
+
+    def note_failures(self, check: str, failures: Sequence[str]) -> None:
+        """:meth:`note` for a check whose verdict is its failure lines."""
+
+        if self.is_informational(check):
+            self._record(check, passed=not failures, failures=failures)
 
     def enforced(self, check: str, failures: Sequence[str]) -> list[str]:
-        """The failure lines that fail this build (none when recorded)."""
+        """The failure lines that fail this build (none when recorded): a
+        part of an entry's check, which the entry's evaluation leaves out on
+        a sample build, or lines no entry carries."""
 
         if not self.is_informational(check):
             return list(failures)
@@ -3697,43 +3707,6 @@ class _SampleInformationalChecks:
             ),
             "not_run": sorted(set(US_SAMPLE_INFORMATIONAL_CHECKS) - set(self._results)),
         }
-
-
-def _without_sample_target_fit_failures(
-    gate_failures: Sequence[str],
-    sample_checks: _SampleInformationalChecks,
-    parts: Mapping[str, Sequence[str]],
-) -> list[str]:
-    """The release checks' failures less the target-fit lines a sample records.
-
-    ``parts`` is :func:`_release_gate_target_fit_failures` of the same
-    calibration, whose lines are among ``gate_failures``.
-    """
-
-    enforced = Counter(
-        [
-            *sample_checks.enforced(
-                "us_national_release_gates.zero_support_targets",
-                parts["zero_support_targets"],
-            ),
-            *sample_checks.enforced(
-                "us_national_release_gates.critical_target_fit",
-                parts["critical_target_fit"],
-            ),
-            *sample_checks.enforced(
-                "us_national_release_gates.soi_table_1_4_national_dollar_fit",
-                parts["soi_table_1_4_national_dollar_fit"],
-            ),
-        ]
-    )
-    recorded = Counter(line for lines in parts.values() for line in lines) - enforced
-    remaining: list[str] = []
-    for line in gate_failures:
-        if recorded[line] > 0:
-            recorded[line] -= 1
-            continue
-        remaining.append(line)
-    return remaining
 
 
 def _sample_audited_target_specs(
@@ -13056,74 +13029,69 @@ def _record_export_input_mass_gate(
     reference_h5: Path | None,
     reference_name: str,
     reference_record: dict[str, object],
-    relative_tolerance: float,
-    minimum_reference_total: float,
     terminal_gate_failures: list[str],
-) -> GateResult | None:
-    """Evaluate :func:`_export_input_mass_gate` against a reference H5 loaded here.
+    sample_checks: _SampleInformationalChecks | None = None,
+) -> _BatchedVerdict | None:
+    """Evaluate the gate battery's ``us_national_export_input_mass`` entry
+    (:func:`_export_input_mass_gate`) against a reference H5 loaded here.
 
     The reference is a full frame. Loaded in this function, it is freed when
     the check returns or raises; a ``del`` in the caller after the check
     would be skipped when the load or the check raised. Without a reference
-    H5 the check compares the export against ``base_frame``.
+    H5 the check compares the export against ``base_frame``. The battery
+    measures with the thresholds ``us/gates.json`` declares.
 
     The reference's sha256 goes into ``reference_record`` before the load.
     Only an evaluation crash escapes: it propagates on an otherwise-clean run,
     and under earlier failures it becomes one line in
-    ``terminal_gate_failures`` and the function returns ``None``.
+    ``terminal_gate_failures`` and the function returns ``None``. A reference
+    that did not load leaves the entry without an outcome, which the battery
+    records as absent evidence.
     """
-    reference_loaded = False
     try:
         if reference_h5 is not None:
             reference_record["sha256"] = _sha256(reference_h5)
         reference_frame = (
             load_us_frame(reference_h5) if reference_h5 is not None else None
         )
-        reference_loaded = True
-        # Build H (microcosm#299): the two SOI-identified columns whose true
-        # target level provably cannot sit inside the live-default reference
-        # band (estate_income, non_sch_d_capital_gains). miscellaneous_income
-        # and both mortgage columns are deliberately NOT excluded so the run
-        # adjudicates their actual gate outcome. See the constant's band-math
-        # rationale above.
-        return shadow_gate(
-            "us_national_export_input_mass",
-            lambda: _export_input_mass_gate(
-                export_frame,
-                base_frame,
-                relative_tolerance=relative_tolerance,
-                minimum_reference_total=minimum_reference_total,
-                reference_frame=reference_frame,
-                reference_name=reference_name,
-                reviewed_exclusions=US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
-            ),
-            lambda: EvidenceContext(
-                frame=export_frame,
-                artifacts={
-                    "base_frame": base_frame,
-                    "export_input_mass_reference_frame": reference_frame,
-                    "export_input_mass_reference_name": reference_name,
-                    "export_input_mass_reviewed_exclusions": (
-                        US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
-                    ),
-                },
-            ),
-        )
     except Exception as exc:
         # Same degraded-mode contract as the coverage gate in _main.
         if not terminal_gate_failures:
             raise
-        if not reference_loaded:
-            # As for the QRF tail register: the gate never ran.
-            shadow_not_run(
-                "us_national_export_input_mass",
-                f"its reference did not load: {type(exc).__name__}: {exc}",
-            )
         terminal_gate_failures.append(
             "Input mass parity failed: evaluation error under earlier gate "
             f"failures: {type(exc).__name__}: {exc}"
         )
         return None
+    # Build H (microcosm#299): the two SOI-identified columns whose true
+    # target level provably cannot sit inside the live-default reference
+    # band (estate_income, non_sch_d_capital_gains). miscellaneous_income
+    # and both mortgage columns are deliberately NOT excluded so the run
+    # adjudicates their actual gate outcome. See the constant's band-math
+    # rationale above.
+    checked = _national_batched_gate(
+        "us_national_export_input_mass",
+        EvidenceContext(
+            frame=export_frame,
+            artifacts={
+                "base_frame": base_frame,
+                "export_input_mass_reference_frame": reference_frame,
+                "export_input_mass_reference_name": reference_name,
+                "export_input_mass_reviewed_exclusions": (
+                    US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
+                ),
+            },
+        ),
+        sample_checks=sample_checks,
+        degraded=bool(terminal_gate_failures),
+    )
+    if checked.error is not None:
+        terminal_gate_failures.append(
+            "Input mass parity failed: evaluation error under earlier gate "
+            f"failures: {checked.error_text}"
+        )
+        return None
+    return checked
 
 
 def _export_input_mass_gate(
@@ -13536,14 +13504,17 @@ def _record_qrf_tail_concentration_gate(
     weight concentration is reported at final weights in
     ``final_weight_report`` and decides nothing (ruled 17 Nov 2026).
 
-    Appends the gate's failures (unless ``allow_concentration``) and any
-    register-mismatch line (always — the register must match whatever the
-    flag says) to ``terminal_gate_failures``, so the batched pre-export raise
-    refuses the run with the #568 weight sidecar on disk. Whenever the gate
-    evaluated, ``qrf_tail_concentration.json`` is written with the per-column
-    shares, carrier counts, single-record shares, and the mismatch. Only a
-    genuine evaluation crash escapes: it propagates on an otherwise-clean run
-    and becomes one unowned failure line under earlier failures.
+    The gate battery's ``us_national_qrf_tail_concentration`` entry decides
+    the gate: its failures join ``terminal_gate_failures`` when the battery's
+    rule blocks on them (``--allow-qrf-tail-concentration`` waives the entry).
+    Any register-mismatch line joins always — the register must match
+    whatever the flag says — so the batched pre-export raise refuses the run
+    with the #568 weight sidecar on disk. Whenever the gate evaluated,
+    ``qrf_tail_concentration.json`` is written with the per-column shares,
+    carrier counts, single-record shares, and the mismatch. Only a genuine
+    evaluation crash escapes: it propagates on an otherwise-clean run and
+    becomes one unowned failure line under earlier failures.
+    ``allow_concentration`` is the flag the file records as ``enforced``.
 
     Returns the register-mismatch failure lines (empty when the register
     matches); an evidence-tier certification refuses them by their prefix.
@@ -13551,22 +13522,28 @@ def _record_qrf_tail_concentration_gate(
     information instead: on a sample, columns drop below the check's minimum
     record count and the register written for full builds names them.
     """
-    register_loaded = False
     try:
         register = _load_qrf_tail_concentration_exclusions(exclusions_path)
-        register_loaded = True
-        gate, surface = shadow_value(
+        tail_value = GateReturnValue()
+        checked = _national_batched_gate(
             "us_national_qrf_tail_concentration",
-            lambda: _qrf_tail_concentration_gate(
-                base_frame,
-                reviewed_exclusions=register,
-            ),
-            lambda: EvidenceContext(
+            EvidenceContext(
                 frame=base_frame,
-                artifacts={"qrf_tail_reviewed_exclusions": register},
+                artifacts={
+                    "qrf_tail_reviewed_exclusions": register,
+                    GATE_RETURN_VALUE: tail_value,
+                },
             ),
-            verdict=lambda value: LegacyVerdict.from_result(value[0]),
+            sample_checks=sample_checks,
+            degraded=bool(terminal_gate_failures),
         )
+        if checked.error is not None:
+            terminal_gate_failures.append(
+                "QRF tail concentration failed: evaluation error under earlier "
+                f"gate failures: {checked.error_text}"
+            )
+            return []
+        gate, surface = tail_value.value
         mismatch = _qrf_tail_register_mismatch(register, gate)
         surface = {
             **surface,
@@ -13588,31 +13565,19 @@ def _record_qrf_tail_concentration_gate(
         # _qrf_tail_register_evidence_refusal.
         if not terminal_gate_failures:
             raise
-        if not register_loaded:
-            # The gate never ran, so the gate battery's shadow (microcosm#1585
-            # item 11) records that, or the finished build would call the
-            # entry unwired.
-            shadow_not_run(
-                "us_national_qrf_tail_concentration",
-                "its reviewed-exclusions register did not load: "
-                f"{type(exc).__name__}: {exc}",
-            )
         terminal_gate_failures.append(
             "QRF tail concentration failed: evaluation error under earlier "
             f"gate failures: {type(exc).__name__}: {exc}"
         )
         return []
+    # The battery decides the gate's own lines: none when it waives the
+    # entry or a sample build records the check as information.
     gate_failures, register_failures = _qrf_tail_gate_lines(
-        gate, mismatch, allow_concentration=allow_concentration
+        gate, mismatch, allow_concentration=not checked.blocks
     )
     informational = sample_checks is not None and sample_checks.is_informational(
         "us_national_qrf_tail_concentration"
     )
-    if informational:
-        # A sample build records the check's own verdict, whatever
-        # --allow-qrf-tail-concentration says, as at every other site.
-        sample_checks.fails("us_national_qrf_tail_concentration", gate)
-        gate_failures = []
     if sample_checks is not None:
         register_failures = sample_checks.enforced(
             "us_national_qrf_tail_concentration.register_mismatch", register_failures
@@ -14333,24 +14298,23 @@ def _enforce_ssi_take_up_delivery(
     terminal gates rather than raising here: an early raise destroyed the
     failed run's calibration diagnostics and skipped every other gate group
     (microcosm#547 — the 2026-07-25 sparsecd retest left no target-surface
-    evidence). Enforcement is unchanged: any returned failure still aborts
-    the release at the terminal batch and certification manifests are never
-    written.
+    evidence). The gate battery evaluates the gate, and the caller decides
+    from its rule whether the returned lines join the batch
+    (:func:`_national_blocks`).
     """
 
-    delivery_gate = shadow_gate(
+    delivery_gate = _national_batched_gate(
         "us_national_ssi_take_up_delivery",
-        lambda: us_ssi_take_up_delivery_gate(
-            diagnostics, targets=targets, enforcement_fences=enforcement_fences
-        ),
-        lambda: EvidenceContext(
+        EvidenceContext(
             artifacts={
                 "ssi_take_up_diagnostics": diagnostics,
                 "ssi_band_targets": targets,
                 "ssi_enforcement_fences": enforcement_fences,
             }
         ),
-    )
+        sample_checks=None,
+        degraded=False,
+    ).verdict
     if delivery_gate.passed:
         return [], delivery_gate
     # The gate failures are secured FIRST: the retry-artifact write and the
@@ -14811,7 +14775,15 @@ def _release_gate_failures(
     reported_coverage_vintage_gate: GateResult | None = None,
     snap_discretionary_exemption_gate: GateResult | None = None,
     target_registry: TargetRegistry | None = None,
+    sample_checks: _SampleInformationalChecks | None = None,
 ) -> list[str]:
+    """The release checks' failure lines.
+
+    A sample build's ``sample_checks`` records the three target-fit parts
+    (:func:`_release_gate_target_fit_failures`) as information instead of
+    returning their lines; the rest of the checks still fail it.
+    """
+
     failures: list[str] = _pre_solve_gate_failures(
         target_profile_gate=target_profile_gate,
         base_population_gate=base_population_gate,
@@ -14852,13 +14824,19 @@ def _release_gate_failures(
         failures.append(f"{len(skipped)} fiscal targets were skipped by calibration.")
     if not result.diagnostics:
         failures.append("No fiscal targets were compiled.")
-    for part_failures in _release_gate_target_fit_failures(
+    for part, part_failures in _release_gate_target_fit_failures(
         result,
         compilation,
         incumbent_diagnostics=incumbent_diagnostics,
         target_registry=target_registry,
-    ).values():
-        failures.extend(part_failures)
+    ).items():
+        failures.extend(
+            part_failures
+            if sample_checks is None
+            else sample_checks.enforced(
+                f"{_SAMPLE_PARTLY_INFORMATIONAL_ENTRY}.{part}", part_failures
+            )
+        )
     if not math.isfinite(result.initial_loss) or not math.isfinite(result.final_loss):
         failures.append("Calibration loss is non-finite.")
     elif result.final_loss > result.initial_loss:
@@ -15216,34 +15194,6 @@ def _diagnostic_relative_error(diagnostic, failures: list[str]) -> float | None:
     if target_value == 0.0:
         return final_estimate - target_value
     return (final_estimate - target_value) / target_value
-
-
-def _assert_release_gates(
-    result,
-    compilation: Mapping[str, object],
-    target_profile_gate: GateResult | None = None,
-    health_input_gate: GateResult | None = None,
-    base_population_gate: GateResult | None = None,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
-    immigration_gate: GateResult | None = None,
-    degenerate_input_gate: GateResult | None = None,
-    ecps_parity_gate: GateResult | None = None,
-    target_registry: TargetRegistry | None = None,
-) -> None:
-    failures = _release_gate_failures(
-        result,
-        compilation,
-        target_profile_gate,
-        health_input_gate,
-        base_population_gate,
-        incumbent_diagnostics,
-        immigration_gate,
-        degenerate_input_gate=degenerate_input_gate,
-        ecps_parity_gate=ecps_parity_gate,
-        target_registry=target_registry,
-    )
-    if failures:
-        raise RuntimeError("Release gates failed: " + "; ".join(failures))
 
 
 def _write_release_calibration_diagnostics(
@@ -17660,7 +17610,11 @@ def _close_run(error: BaseException, bundle: StagingRunBundleWriterV2) -> None:
     A build whose release checks failed once its record was written
     (:class:`_BuildFailedReleaseGatesError`, exit 3) reached a decision and
     the checks refused it, so its run is ``blocked``; any other ending is a
-    failure, classified as the hosted telemetry classifies it.
+    failure, classified as the hosted telemetry classifies it. A gate the
+    battery stops the build at, before the record is written, closes the run
+    as a failure, as the gates the build decided in code did: the
+    classification has no failure class for a gate block, so it keeps
+    theirs.
     """
     if isinstance(error, _BuildFailedReleaseGatesError):
         bundle.block(
@@ -17673,7 +17627,7 @@ def _close_run(error: BaseException, bundle: StagingRunBundleWriterV2) -> None:
     bundle.fail(
         error,
         error_code=classified.error_code or "BUILD_FAILED",
-        failure_class=classified.failure_class,
+        failure_class=classified.failure_class or "error",
     )
 
 
@@ -17932,13 +17886,17 @@ class _ReleaseDryRun:
     """One ``--dry-run-gates-report`` run.
 
     ``_main`` runs the release as it would build it, up to the point where the
-    staged frame goes to target materialization. It differs in four ways:
+    staged frame goes to target materialization. It differs in five ways:
 
     * Nothing is written under ``--out`` and staging run files stay off;
       hosted progress reporting remains active.
-    * The input-mass, degenerate-input and eCPS parity gates take their
-      degraded-mode branch and batch instead of raising, so one report
-      carries them with every register.
+    * The degenerate-input and eCPS parity gates take their degraded-mode
+      branch and batch instead of raising, so one report carries them with
+      every register.
+    * Its gate battery records every phase without blocking and writes its
+      report beside this report, in ``<report stem>.gate_battery/``. At a
+      gate a build stops at, the dry run stops with the block the build's
+      battery would raise, which :meth:`refused` reports.
     * A dirty worktree is recorded, not refused.
     * At the stop point :meth:`finish` grades the staged frame and returns
       the exit code.
@@ -18282,7 +18240,10 @@ def _release_dry_run_checks(
     ecps_parity_gate: GateResult,
     evidence_owner_patterns: Sequence[tuple[str, str]] = (),
 ) -> list[CheckResult]:
-    """Every dry-run check, each through this tool's own gate function.
+    """Every dry-run check, each through this tool's own gate function, which
+    a gate the battery declares reaches through its binding
+    (:func:`_national_gate_verdict`), with the thresholds the build's battery
+    measures with.
 
     The staged frame stands in for the export: on the full-pool path the
     export is this frame with calibrated household weights; on the L0 path it
@@ -18392,8 +18353,11 @@ def _release_dry_run_checks(
                     else None
                 ),
             )
-        gate, surface = _qrf_tail_concentration_gate(
-            base_frame, reviewed_exclusions=register
+        gate, surface = _national_gate_value(
+            "us_national_qrf_tail_concentration",
+            EvidenceContext(
+                frame=base_frame, artifacts={"qrf_tail_reviewed_exclusions": register}
+            ),
         )
         mismatch = _qrf_tail_register_mismatch(register, gate)
         gate_lines, register_lines = _qrf_tail_gate_lines(
@@ -18433,14 +18397,19 @@ def _release_dry_run_checks(
         reference_h5 = args.export_input_mass_reference_h5
         reference_frame = load_us_frame(reference_h5) if reference_h5 else None
         reference_name = reference_h5.name if reference_h5 else "base_frame"
-        gate = _export_input_mass_gate(
-            base_frame,
-            base_frame,
-            relative_tolerance=args.input_mass_relative_tolerance,
-            minimum_reference_total=args.input_mass_minimum_reference_total,
-            reference_frame=reference_frame,
-            reference_name=reference_name,
-            reviewed_exclusions=US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
+        gate = _national_gate_verdict(
+            "us_national_export_input_mass",
+            EvidenceContext(
+                frame=base_frame,
+                artifacts={
+                    "base_frame": base_frame,
+                    "export_input_mass_reference_frame": reference_frame,
+                    "export_input_mass_reference_name": reference_name,
+                    "export_input_mass_reviewed_exclusions": (
+                        US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
+                    ),
+                },
+            ),
         )
         input_variables = _engine_input_variables()
         candidate_totals = us_input_mass_totals(base_frame, columns=input_variables)
@@ -18502,7 +18471,10 @@ def _release_dry_run_checks(
 
     def input_coverage() -> CheckResult:
         engine = PolicyEngineUSEngine()
-        gate = us_release_input_coverage_gate(base_frame, engine)
+        gate = _national_gate_verdict(
+            "us_national_release_input_coverage",
+            EvidenceContext(frame=base_frame, artifacts={"release_engine": engine}),
+        )
         check = input_coverage_register_check(
             gate_passed=gate.passed,
             gate_failures=gate.failures,
@@ -18524,7 +18496,10 @@ def _release_dry_run_checks(
     def reported_coverage_details() -> Mapping[str, object]:
         reported = pre_solve_gates.get("reported_coverage_vintage_gate")
         if reported is None:
-            reported = us_reported_coverage_vintage_signal_gate(base_frame)
+            reported = _national_gate_verdict(
+                "us_national_reported_coverage_vintage_export",
+                EvidenceContext(frame=base_frame),
+            )
         return reported.details
 
     def export_signal_regrades() -> CheckResult:
@@ -18558,7 +18533,13 @@ def _release_dry_run_checks(
     def stored_inputs() -> CheckResult:
         # The export keeps every staged column (with_weights and select both
         # preserve them), so the release's verdict on the export is this one.
-        lines, details = _stored_input_gate_failures(base_frame, stage="export frame")
+        lines, details = _national_gate_value(
+            "us_national_stored_inputs",
+            EvidenceContext(
+                frame=base_frame,
+                artifacts={"stored_inputs_stage": US_FISCAL_STORED_INPUTS_STAGE},
+            ),
+        )
         release_lines["stored_inputs"] = list(lines)
         return certain_lines_check(
             "stored_inputs",
@@ -18572,8 +18553,11 @@ def _release_dry_run_checks(
         )
 
     def spm_composition() -> CheckResult:
-        lines, details = _spm_composition_gate_failures(
-            base_frame, stage="export frame"
+        lines, details = _national_gate_value(
+            "us_national_spm_composition",
+            EvidenceContext(
+                frame=base_frame, artifacts={"spm_composition_stage": "export frame"}
+            ),
         )
         release_lines["spm_composition"] = list(lines)
         return certain_lines_check(
@@ -18878,17 +18862,35 @@ def _is_release_refusal(error: BaseException) -> bool:
 US_BUILD_FAILED_RELEASE_GATES_EXIT = 3
 
 
+def _release_gate_refusal_message(
+    failures: Sequence[str], blocked: GateBatteryBlockedError | None = None
+) -> str:
+    """A finished build's refusal text: the gate battery's block, when it
+    blocked (its entry ids, their lines and its report), then every failure
+    the record carries."""
+
+    record = "Release gates failed: " + "; ".join(failures)
+    return record if blocked is None else f"{blocked}\n{record}"
+
+
 class _BuildFailedReleaseGatesError(RuntimeError):
     """A finished build's refusal: its record carries release-gate failures.
 
     Raised once the H5, the calibration weights and the record are written;
     run as a script, the build then exits
-    :data:`US_BUILD_FAILED_RELEASE_GATES_EXIT`. ``failures`` are the record's.
+    :data:`US_BUILD_FAILED_RELEASE_GATES_EXIT`. ``failures`` are the record's;
+    ``blocked`` is the gate battery's block, which the message leads with.
     """
 
-    def __init__(self, failures: Sequence[str]) -> None:
+    def __init__(
+        self,
+        failures: Sequence[str],
+        *,
+        blocked: GateBatteryBlockedError | None = None,
+    ) -> None:
         self.failures = tuple(failures)
-        super().__init__("Release gates failed: " + "; ".join(self.failures))
+        self.blocked = blocked
+        super().__init__(_release_gate_refusal_message(self.failures, blocked))
 
 
 #: The build record a build leaves beside ``artifacts/`` and ``build/``
@@ -20409,12 +20411,21 @@ def _print_built_result(
     )
 
 
-#: This tool's scope of us/gates.json, evaluated in shadow beside today's
-#: gates (microcosm#1585 item 11, PR 2 of 4).
+#: This tool's scope of us/gates.json. The shared gate battery decides it
+#: (microcosm#1585 item 11): each gate site evaluates its entry through the
+#: battery, which stops the build only where its rule blocks.
 US_NATIONAL_GATE_SCOPE = "us_national"
-_ACTIVE_GATE_SHADOW: GateBatteryShadow | None = None
 
-#: The waiver flags, each with the entries it waives today.
+#: The entry a sample build does not waive, although part of it is
+#: information there: the release checks' target-fit parts are recorded where
+#: the entry is evaluated (:func:`_release_gate_failures`), and its other
+#: lines fail a sample build as they fail a full one.
+_SAMPLE_PARTLY_INFORMATIONAL_ENTRY = "us_national_release_gates"
+
+#: The run's waivers: each waiver flag's parsed argument, the flag, and the
+#: entries it waives, each declared ``waivable`` in us/gates.json. A waived
+#: entry's failure that its gate measured is recorded ``failed`` and does
+#: not stop the build; a gate that could not measure still stops it.
 _NATIONAL_GATE_WAIVERS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "allow_input_mass_drift",
@@ -20459,29 +20470,80 @@ _NATIONAL_GATE_WAIVERS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
                     for check in US_SAMPLE_INFORMATIONAL_CHECKS.values()
                     if check.entry is not None
                 }
+                - {_SAMPLE_PARTLY_INFORMATIONAL_ENTRY}
             )
         ),
     ),
 )
 
 
-def _national_gate_shadow_directory(args: argparse.Namespace) -> Path:
-    """``<out>/gate_battery_shadow``: beside the build's outputs, never in a
-    release directory, as for the other US tools. A build has no tier
-    (microcosm#1585 item 11), so its shadow is not kept per release.
-
-    A dry run writes no output directory, so its shadow goes beside its
-    report instead.
-    """
-
-    if args.dry_run_gates_report is not None:
-        report = Path(args.dry_run_gates_report).resolve()
-        return report.parent / f"{report.stem}.{GATE_BATTERY_SHADOW_DIRECTORY}"
-    return Path(args.out).resolve() / GATE_BATTERY_SHADOW_DIRECTORY
+#: The gates the battery calls that no site here calls by name. Its bindings
+#: read each from this tool's namespace when they evaluate (``tool:``
+#: references in microcosm.build.us_runtime.battery_bindings), so a test that
+#: patches one here patches what the battery runs; naming them keeps their
+#: imports.
+_NATIONAL_GATE_BATTERY_CALLS = (
+    target_profile_coverage_gate,
+    us_alimony_signal_gate,
+    us_capital_gain_details_signal_gate,
+    us_casualty_loss_signal_gate,
+    us_child_support_signal_gate,
+    us_childcare_signal_gate,
+    us_cps_educational_attainment_signal_gate,
+    us_disability_benefits_signal_gate,
+    us_domestic_production_ald_signal_gate,
+    us_education_inputs_signal_gate,
+    us_educator_expense_signal_gate,
+    us_eligibility_inputs_signal_gate,
+    us_energy_subsidy_signal_gate,
+    us_esi_premiums_anchor_feed_mismatches,
+    us_esi_premiums_anchor_gate,
+    us_esi_premiums_signal_gate,
+    us_farm_business_income_signal_gate,
+    us_form_4952_election_signal_gate,
+    us_hours_worked_signal_gate,
+    us_housing_inputs_signal_gate,
+    us_immigration_composition_gate,
+    us_medicaid_take_up_gate,
+    us_medicare_take_up_signal_gate,
+    us_misc_itemized_signal_gate,
+    us_org_wages_signal_gate,
+    us_other_health_insurance_signal_gate,
+    us_pregnancy_signal_gate,
+    us_prior_year_income_signal_gate,
+    us_qbi_inputs_signal_gate,
+    us_register_consistency_gate,
+    us_relationship_inputs_signal_gate,
+    us_release_input_coverage_gate,
+    us_release_target_parity_gate,
+    us_reported_coverage_vintage_signal_gate,
+    us_retirement_contributions_signal_gate,
+    us_retirement_distributions_signal_gate,
+    us_salt_refund_income_signal_gate,
+    us_scf_auto_loans_signal_gate,
+    us_scf_education_debt_signal_gate,
+    us_scf_wealth_signal_gate,
+    us_sipp_head_start_signal_gate,
+    us_sipp_tips_signal_gate,
+    us_sipp_vehicles_signal_gate,
+    us_snap_discretionary_exemption_signal_gate,
+    us_snap_state_take_up_gate,
+    us_snap_take_up_signal_gate,
+    us_spm_independence_role_signal_gate,
+    us_ssi_disability_criteria_signal_gate,
+    us_ssi_take_up_delivery_gate,
+    us_ssi_take_up_gate,
+    us_take_up_signal_gate,
+    us_validation_input_coverage_gate,
+    us_voluntary_filing_signal_gate,
+    us_weeks_unemployed_signal_gate,
+    us_wic_claim_signal_gate,
+    us_workers_compensation_signal_gate,
+)
 
 
 def _national_gate_waivers(args: argparse.Namespace) -> dict[str, list[str]]:
-    """The entries each waiver flag of this run waives.
+    """The entries each waiver flag of this run waives, with the flags.
 
     A build has no tier (microcosm#1585 item 11): its terminal failures are
     recorded and refuse it as the certified tier's did, whatever tier its
@@ -20490,115 +20552,521 @@ def _national_gate_waivers(args: argparse.Namespace) -> dict[str, list[str]]:
 
     waivers: dict[str, list[str]] = {}
     for destination, flag, entry_ids in _NATIONAL_GATE_WAIVERS:
-        if getattr(args, destination, False):
+        if getattr(args, destination, None):
             for entry_id in entry_ids:
                 waivers.setdefault(entry_id, []).append(flag)
     return waivers
 
 
-def _start_national_gate_shadow(args: argparse.Namespace, *, release_id: str) -> None:
-    """Arm this run's gate battery in shadow (finished in :func:`main`).
+def _national_gate_conditions(args: argparse.Namespace) -> dict[str, bool]:
+    """The run's value of each condition the scope's entries apply under.
 
-    The preflight gates run before ``_main`` refuses to reuse a certified
-    release directory, so a build's shadow holds its files until
-    :func:`_release_national_gate_shadow_files`: a refused rerun leaves the
-    certified build's shadow files as they were. A dry run's files go beside
-    its own report and are not held.
+    The frozen-support pair is checked when the run gives a selection source
+    (``--selection-source-h5`` or ``--selection-source-manifest``), the
+    exact-k pair on the exact-k arm (``--exact-k``), and the two opt-in
+    stages' entries when their flags run them.
     """
 
-    global _ACTIVE_GATE_SHADOW
-    _finish_national_gate_shadow(stopped_at="a previous run in this process")
-    if not tool_gate_shadows_enabled():
-        return
-    gates = us_scoped_gate_manifest(US_NATIONAL_GATE_SCOPE)
-    report, comparison = shadow_file_paths(
-        _national_gate_shadow_directory(args), US_NATIONAL_GATE_SCOPE
-    )
-    shadow = GateBatteryShadow(
-        gates,
+    return {
+        "frozen_support_selection": (
+            getattr(args, "selection_source_h5", None) is not None
+            or getattr(args, "selection_source_manifest", None) is not None
+        ),
+        "exact_k_arm": getattr(args, "exact_k", None) is not None,
+        "cps_educational_attainment": bool(
+            getattr(args, "cps_educational_attainment", False)
+        ),
+        "scf_education_debt": bool(getattr(args, "scf_education_debt", False)),
+    }
+
+
+def _national_gate_battery_report_path(args: argparse.Namespace) -> Path:
+    """Where the run's battery writes its report.
+
+    ``<out>/gate_battery/us_national.gate_battery_report.json``: beside the
+    build's outputs, outside the build files certification places in a
+    release. A dry run writes nothing under ``--out``, so its report goes
+    beside the dry-run report, in ``<report stem>.gate_battery/``.
+    """
+
+    if getattr(args, "dry_run_gates_report", None) is not None:
+        report = Path(args.dry_run_gates_report).resolve()
+        return (
+            report.parent
+            / f"{report.stem}.{GATE_BATTERY_DIRECTORY}"
+            / f"{US_NATIONAL_GATE_SCOPE}{GATE_BATTERY_REPORT_SUFFIX}"
+        )
+    return gate_battery_report_path(Path(args.out).resolve(), US_NATIONAL_GATE_SCOPE)
+
+
+def _national_gate_battery(
+    args: argparse.Namespace, *, release_id: str
+) -> USGateEnforcement:
+    """This run's gate battery: the ``us_national`` scope, deciding.
+
+    A full build is a release candidate, and a sample build
+    (``--sample-receipt``) is not, so evidence a sample build lacks does not
+    stop it. A dry run (``--dry-run-gates-report``) records every phase
+    without blocking. The battery measures with the thresholds
+    ``us/gates.json`` declares.
+    """
+
+    return USGateEnforcement(
+        us_scoped_gate_manifest(US_NATIONAL_GATE_SCOPE),
         scope=US_NATIONAL_GATE_SCOPE,
         release_id=release_id,
-        report_path=report,
-        comparison_path=comparison,
+        report_path=_national_gate_battery_report_path(args),
         registry=us_gate_registry(US_NATIONAL_GATE_SCOPE, tool=globals()),
+        release_candidate=getattr(args, "sample", None) is None,
+        conditions=_national_gate_conditions(args),
         waivers=_national_gate_waivers(args),
-        overrides=us_flag_overrides(gates, us_gate_specs(US_NATIONAL_GATE_SCOPE), args),
-        hold_files=args.dry_run_gates_report is None,
-    )
-    arm_gate_shadow(shadow)
-    _ACTIVE_GATE_SHADOW = shadow
-
-
-def _release_national_gate_shadow_files() -> None:
-    """Let the armed shadow write, once no certified release dir is reused."""
-
-    if _ACTIVE_GATE_SHADOW is not None:
-        _ACTIVE_GATE_SHADOW.release_files()
-
-
-def _finish_national_gate_shadow(
-    *,
-    stopped_by: BaseException | None = None,
-    stopped_at: str | None = None,
-) -> None:
-    """Finish the armed shadow, if any. It never fails the build: a finished
-    build's differences are recorded and printed."""
-
-    global _ACTIVE_GATE_SHADOW
-    shadow, _ACTIVE_GATE_SHADOW = _ACTIVE_GATE_SHADOW, None
-    if shadow is None:
-        return
-    disarm_gate_shadow(shadow)
-    if stopped_by is not None:
-        shadow.stop(stopped_by)
-    elif stopped_at is not None:
-        shadow.finish(stopped_at=stopped_at)
-    else:
-        shadow.finish()
-
-
-def _shadow_frame_gate(
-    entry_id: str, evaluate: Callable[[], GateResult], frame: Frame
-) -> GateResult:
-    """Today's frame signal gate, with the battery's entry beside it."""
-
-    return shadow_gate(entry_id, evaluate, lambda: EvidenceContext(frame=frame))
-
-
-def _shadow_exact_k_puf_tail_support_gate(
-    frame: Frame, support: np.ndarray
-) -> GateResult:
-    """The exact-k arm's tail gate, with the battery's entry beside it."""
-
-    return shadow_gate(
-        "us_national_exact_k_puf_capital_gains_tail",
-        lambda: _exact_k_puf_tail_support_gate(frame, support),
-        lambda: EvidenceContext(frame=frame, artifacts={"exact_k_support": support}),
+        enforcing=getattr(args, "dry_run_gates_report", None) is None,
     )
 
 
-def _shadow_tail_survival(
-    entry_id: str, candidate: Frame, selected: Frame
-) -> dict[str, object]:
-    """Today's PUF tail survival check, observed: its refusal is its failure."""
+class _ArmedNationalGateBattery:
+    """The battery armed for this process's run, until :func:`main` disarms it."""
 
-    return shadow_value(
+    def __init__(self, battery: USGateEnforcement) -> None:
+        self.battery = battery
+        self.finished = False
+        self._armed = ExitStack()
+        self._armed.enter_context(active_gate_enforcement(battery))
+
+    def disarm(self) -> None:
+        self._armed.close()
+
+
+_ARMED_NATIONAL_GATE_BATTERY: _ArmedNationalGateBattery | None = None
+
+
+def _arm_national_gate_battery(
+    args: argparse.Namespace, *, release_id: str
+) -> USGateEnforcement:
+    """Build and arm this run's battery for its gate sites.
+
+    An earlier run's report at its path goes first, so a run that stops
+    before its battery writes leaves none that reads as its own. ``_main``
+    arms it once it has refused to reuse a certified build's ``--out``, so
+    the report never lands in a certified build's directory.
+    """
+
+    global _ARMED_NATIONAL_GATE_BATTERY
+    _disarm_national_gate_battery()
+    battery = _national_gate_battery(args, release_id=release_id)
+    battery.clear_report()
+    _ARMED_NATIONAL_GATE_BATTERY = _ArmedNationalGateBattery(battery)
+    return battery
+
+
+def _disarm_national_gate_battery() -> None:
+    global _ARMED_NATIONAL_GATE_BATTERY
+    armed, _ARMED_NATIONAL_GATE_BATTERY = _ARMED_NATIONAL_GATE_BATTERY, None
+    if armed is not None:
+        armed.disarm()
+
+
+def _national_gate_battery_in_use() -> USGateEnforcement:
+    """The battery armed for this run's gate sites."""
+
+    return current_gate_enforcement(US_NATIONAL_GATE_SCOPE)
+
+
+def _finish_national_gate_battery() -> GateBatteryBlockedError | None:
+    """Record the armed battery's every phase and write its report, once.
+
+    Returns the block, when a phase blocks on an enforcing run: the terminal
+    batch keeps it, since a build its release checks fail still writes its H5
+    and record (microcosm#1585 item 11, PR 4a). A dry run's battery records
+    and never blocks.
+    """
+
+    armed = _ARMED_NATIONAL_GATE_BATTERY
+    if armed is None or armed.finished:
+        return None
+    armed.finished = True
+    try:
+        armed.battery.finish()
+    except GateBatteryBlockedError as blocked:
+        return blocked
+    return None
+
+
+@cache
+def _national_gate_names() -> Mapping[str, str]:
+    """Each entry's gate name as the build's records give it: the name its
+    gate gives its result, which the battery's binding replaces with its own."""
+
+    legacy = {
+        spec.check: spec.legacy_name for spec in us_gate_specs(US_NATIONAL_GATE_SCOPE)
+    }
+    return {
+        entry.id: legacy[entry.parameters["check"]]
+        for entry in us_scoped_gate_manifest(US_NATIONAL_GATE_SCOPE).gates
+    }
+
+
+def _site_verdict(outcome: GateOutcome) -> GateResult:
+    """The verdict a site records for an outcome that let the build go on.
+
+    The gate's own result, under the name the build's records give it, or,
+    for an entry the battery could not evaluate and the run goes on past (a
+    sample build, a dry run), a failed one that says why.
+    """
+
+    name = _national_gate_names().get(outcome.entry.id, outcome.entry.gate)
+    if outcome.result is not None:
+        if outcome.result.name != outcome.entry.gate:
+            return outcome.result
+        return dataclasses.replace(outcome.result, name=name)
+    return GateResult(
+        name=name,
+        passed=False,
+        failures=(f"{outcome.status.value}: {outcome.reason}",),
+        details={"gate_battery_status": outcome.status.value},
+    )
+
+
+def _national_gate_verdict(
+    entry_id: str,
+    context: EvidenceContext,
+) -> GateResult:
+    """``entry_id``'s gate, evaluated through its gate battery binding outside
+    any build's battery: what a scorer, a probe or a dry run reports beside a
+    build's own verdict.
+
+    The binding calls the gate this tool's namespace holds, with the
+    thresholds ``us/gates.json`` declares, as the build's battery would.
+    The verdict carries the name the build's records give it. Nothing
+    is recorded and nothing blocks; a gate that raises raises here, and
+    evidence the context lacks raises ``KeyError``.
+    """
+
+    gates = us_scoped_gate_manifest(US_NATIONAL_GATE_SCOPE)
+    declared = {entry.id: entry for entry in gates.gates}
+    if entry_id not in declared:
+        raise KeyError(f"{entry_id!r} is not a {US_NATIONAL_GATE_SCOPE!r} entry.")
+    entry = declared[entry_id]
+    binding = us_gate_registry(US_NATIONAL_GATE_SCOPE, tool=globals())[entry.gate]
+    result = binding.evaluate(context, entry.parameters)
+    if result.name != entry.gate:
+        return result
+    return dataclasses.replace(result, name=_national_gate_names()[entry_id])
+
+
+def _national_gate_value(
+    entry_id: str,
+    context: EvidenceContext,
+) -> object:
+    """What ``entry_id``'s gate returned when :func:`_national_gate_verdict`
+    evaluated it: its receipt, surface or details with its verdict."""
+
+    kept = GateReturnValue()
+    _national_gate_verdict(
         entry_id,
-        lambda: assert_puf_capital_gains_tail_survives_selection(
-            candidate,
-            selected,
-            require_present=True,
+        dataclasses.replace(
+            context, artifacts={**context.artifacts, GATE_RETURN_VALUE: kept}
         ),
-        lambda: EvidenceContext(
+    )
+    return kept.value
+
+
+def _evaluation_error(outcome: GateOutcome) -> tuple[str, str] | None:
+    """The type and message of the error a crashed gate raised, if it crashed.
+
+    The battery records a gate that raised as failed, without a verdict it
+    measured (``evaluation_error``).
+    """
+
+    error = (
+        outcome.result.details.get("evaluation_error")
+        if outcome.result is not None
+        else None
+    )
+    if not isinstance(error, Mapping):
+        return None
+    return str(error.get("type")), str(error.get("message"))
+
+
+def _dry_run_gate_block(
+    battery: USGateEnforcement, blocking: Sequence[GateOutcome]
+) -> GateBatteryBlockedError:
+    """What a build's battery would raise on ``blocking``, for a dry run.
+
+    A dry run's battery records without blocking, so the dry run stops at the
+    gate a build would stop at with the block a build would raise, and
+    reports it as the release's refusal (:meth:`_ReleaseDryRun.refused`).
+    """
+
+    failures = [
+        line
+        for outcome in blocking
+        for line in (
+            [f"[{outcome.entry.id}] {failure}" for failure in outcome.result.failures]
+            if outcome.result is not None
+            else [f"[{outcome.entry.id}] {outcome.reason}"]
+        )
+    ]
+    return GateBatteryBlockedError(
+        blocking[0].entry.phase,
+        failures,
+        battery.report_path,
+        blocking_gate_ids=[outcome.entry.id for outcome in blocking],
+    )
+
+
+def _national_gates(
+    entry_ids: Sequence[str],
+    context: EvidenceContext,
+    *,
+    sample_checks: _SampleInformationalChecks | None,
+    hint: str | None = None,
+    telemetry: Any = None,
+    telemetry_stage: str | None = None,
+    telemetry_message: str | None = None,
+    on_block: Callable[[tuple[GateResult, ...]], str | None] | None = None,
+) -> tuple[GateResult, ...]:
+    """Evaluate ``entry_ids`` at their stage, through the battery, which stops
+    the build there when its rule blocks.
+
+    Returns each entry's verdict, in the order given; a sample build records
+    each check it reports as information. When one of ``entry_ids`` blocks,
+    ``on_block`` gets their verdicts and may write what the site writes on a
+    failure, returning a line to add; the telemetry stage, if named, is
+    marked failed with the entries' lines; and the build stops with the
+    battery's message, once the battery has written its report, followed by
+    ``hint`` and ``on_block``'s line. A dry run's battery does not block, so
+    the dry run stops here with the block a build would raise.
+    """
+
+    battery = _national_gate_battery_in_use()
+    try:
+        outcomes = battery.gate(entry_ids, context)
+        blocking = () if battery.enforcing else battery.run.blocking_outcomes(outcomes)
+        if blocking:
+            raise _dry_run_gate_block(battery, blocking)
+    except GateBatteryBlockedError as blocked:
+        if not set(entry_ids) & set(blocked.blocking_gate_ids):
+            raise
+        verdicts = tuple(
+            _site_verdict(outcome)
+            for entry_id in entry_ids
+            if (outcome := battery.outcome(entry_id)) is not None
+        )
+        notes = [] if hint is None else [hint]
+        if on_block is not None:
+            note = on_block(verdicts)
+            if note is not None:
+                notes.append(note)
+        if telemetry is not None and telemetry_stage is not None:
+            telemetry.stage(
+                telemetry_stage,
+                status="failed",
+                message=telemetry_message,
+                failures=[line for verdict in verdicts for line in verdict.failures],
+            )
+        if notes:
+            raise RuntimeError("\n".join([str(blocked), *notes])) from blocked
+        raise
+    verdicts = tuple(_site_verdict(outcome) for outcome in outcomes)
+    if sample_checks is not None:
+        for entry_id, verdict in zip(entry_ids, verdicts, strict=True):
+            sample_checks.note(entry_id, verdict)
+    return verdicts
+
+
+def _national_gate(
+    entry_id: str,
+    context: EvidenceContext,
+    *,
+    sample_checks: _SampleInformationalChecks | None,
+    hint: str | None = None,
+    telemetry: Any = None,
+    telemetry_stage: str | None = None,
+    telemetry_message: str | None = None,
+    on_block: Callable[[tuple[GateResult, ...]], str | None] | None = None,
+) -> GateResult:
+    """One entry's :func:`_national_gates`."""
+
+    (verdict,) = _national_gates(
+        (entry_id,),
+        context,
+        sample_checks=sample_checks,
+        hint=hint,
+        telemetry=telemetry,
+        telemetry_stage=telemetry_stage,
+        telemetry_message=telemetry_message,
+        on_block=on_block,
+    )
+    return verdict
+
+
+def _national_frame_gate(
+    entry_id: str,
+    frame: Frame,
+    *,
+    sample_checks: _SampleInformationalChecks | None,
+    telemetry: Any = None,
+    telemetry_stage: str | None = None,
+    telemetry_message: str | None = None,
+    on_block: Callable[[tuple[GateResult, ...]], str | None] | None = None,
+) -> GateResult:
+    """A frame signal gate's :func:`_national_gates`."""
+
+    return _national_gate(
+        entry_id,
+        EvidenceContext(frame=frame),
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage=telemetry_stage,
+        telemetry_message=telemetry_message,
+        on_block=on_block,
+    )
+
+
+def _national_tail_survival(
+    entry_id: str,
+    candidate: Frame,
+    selected: Frame,
+    *,
+    sample_checks: _SampleInformationalChecks | None,
+) -> dict[str, object]:
+    """The PUF capital-gains tail survival check, through the battery: its
+    receipt.
+
+    Its refusal is its failure, which stops the build where the battery's
+    rule blocks. A failure the run goes on past leaves the verdict in place
+    of the receipt.
+    """
+
+    kept = GateReturnValue()
+    verdict = _national_gate(
+        entry_id,
+        EvidenceContext(
             frame=selected,
             artifacts={
                 "tail_candidate_frame": candidate,
                 "tail_require_present": True,
+                GATE_RETURN_VALUE: kept,
             },
         ),
-        verdict=lambda receipt: LegacyVerdict.from_failures(()),
-        refusals=(ValueError,),
+        sample_checks=sample_checks,
     )
+    if kept.returned:
+        return dict(kept.value)
+    return {"passed": verdict.passed, "failures": list(verdict.failures)}
+
+
+class _BatchedVerdict:
+    """A batched entry's verdict, whether the battery's rule blocks on it, and
+    the error its gate raised, when it crashed.
+
+    ``blocks`` decides whether the entry's lines join the terminal batch: a
+    failure the run waives, a sample build reports as information or a
+    diagnostic entry records, does not.
+    """
+
+    def __init__(
+        self, verdict: GateResult, *, blocks: bool, error: tuple[str, str] | None
+    ) -> None:
+        self.verdict = verdict
+        self.blocks = blocks
+        self.error = error
+
+    @property
+    def enforced(self) -> GateResult | None:
+        """The verdict when the battery blocks on it, else None: what the
+        release checks read, as they read a check the run enforces."""
+
+        return self.verdict if self.blocks else None
+
+    @property
+    def error_message(self) -> str:
+        return "" if self.error is None else self.error[1]
+
+    @property
+    def error_text(self) -> str:
+        return "" if self.error is None else f"{self.error[0]}: {self.error[1]}"
+
+
+def _national_batched_gate(
+    entry_id: str,
+    context: EvidenceContext,
+    *,
+    sample_checks: _SampleInformationalChecks | None,
+    degraded: bool,
+) -> _BatchedVerdict:
+    """Evaluate ``entry_id`` without stopping: a check whose failure joins the
+    terminal batch, which the battery decides when it finishes.
+
+    A sample build records each check it reports as information. A gate
+    that raised is recorded failed by the battery. Off degraded mode, with no
+    earlier failure on record, the build stops on it as it stopped on the
+    crash before the battery decided; in degraded mode the site records its
+    own line for it instead of masking the earlier failures (microcosm#547).
+    """
+
+    battery = _national_gate_battery_in_use()
+    (outcome,) = battery.evaluate((entry_id,), context)
+    verdict = _site_verdict(outcome)
+    error = _evaluation_error(outcome)
+    if error is not None and not degraded:
+        raise RuntimeError(f"[{entry_id}] {'; '.join(verdict.failures)}")
+    blocks = bool(battery.run.blocking_outcomes((outcome,)))
+    if not blocks and sample_checks is not None:
+        sample_checks.note(entry_id, verdict)
+    return _BatchedVerdict(verdict, blocks=blocks, error=error)
+
+
+def _national_blocks(entry_id: str) -> bool:
+    """Whether the battery's rule blocks on the entry's outcome on this run."""
+
+    battery = _national_gate_battery_in_use()
+    outcome = battery.outcome(entry_id)
+    return outcome is not None and bool(battery.run.blocking_outcomes((outcome,)))
+
+
+def _national_enforced(entry_id: str, verdict: GateResult | None) -> GateResult | None:
+    """``verdict`` when the battery blocks on the entry's outcome, else None.
+
+    The release checks read a stage's verdict only when the run enforces it,
+    so a waived, informational or diagnostic failure joins no release line.
+    """
+
+    return verdict if verdict is not None and _national_blocks(entry_id) else None
+
+
+def _national_absent_evidence_lines(*, excluding: Collection[str] = ()) -> list[str]:
+    """The lines of each applicable entry still without an outcome, when the
+    battery's rule blocks on its absent evidence (a release candidate).
+
+    The terminal batch calls it before the H5 write, ``excluding`` the
+    entries it evaluates after it, so a build the battery will stop records
+    its weight evidence as every failed build does.
+    """
+
+    battery = _national_gate_battery_in_use()
+    conditions = battery.run.conditions
+    absent = [
+        GateOutcome(
+            entry=entry,
+            status=GateStatus.EVIDENCE_ABSENT,
+            reason="no outcome: the build reached its terminal batch without "
+            "evaluating this entry at its site",
+        )
+        for entry in battery.gates.gates
+        if entry.id not in excluding
+        and battery.outcome(entry.id) is None
+        and entry.not_applicable is None
+        and (
+            entry.applies_when is None
+            or conditions.get(entry.applies_when.condition, False)
+        )
+    ]
+    return [
+        f"[{outcome.entry.id}] {outcome.reason}"
+        for outcome in battery.run.blocking_outcomes(absent)
+    ]
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -20618,12 +21086,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     ``SystemExit`` with the report's exit code: 1 on any certain failure, 2 on
     AT-RISK only, 0 clean.
 
-    The gate battery's shadow (microcosm#1585 item 11) finishes after the
-    build's own handler, and never changes the program's exit: today's gates
-    decide until the flip, so a verdict difference is recorded in the
-    shadow's comparison file and printed as a warning. By then a finished
-    build's telemetry has completed its staging run and its emitter, which
-    closes on that outcome.
+    The shared gate battery decides the build's gates (microcosm#1585 item
+    11): ``_main`` arms it once the build's ID is known, and it is disarmed
+    here however the run ends. A dry run's battery records every phase
+    without blocking and writes its report beside the dry-run report, at the
+    stop point or when the release refuses before it.
     """
 
     with raise_on_sigterm():
@@ -20638,15 +21105,23 @@ def _main_with_close_out(argv: Sequence[str] | None) -> None:
 
     global _ACTIVE_DRY_RUN
     _ACTIVE_DRY_RUN = None
-    _finish_national_gate_shadow(stopped_at="a previous run in this process")
+    _disarm_national_gate_battery()
+    try:
+        _run_main_with_close_out(argv)
+    finally:
+        _disarm_national_gate_battery()
+
+
+def _run_main_with_close_out(argv: Sequence[str] | None) -> None:
     try:
         dry_run_exit = _main(argv)
     except BaseException as error:
-        _finish_national_gate_shadow(stopped_by=error)
         dry_run = _ACTIVE_DRY_RUN
         if dry_run is not None and _is_release_refusal(error):
             # A dry run the release refuses before its stop point: the
             # refusal is the report's certain failure (exit 1), not a crash.
+            # Its battery records every phase without blocking.
+            _finish_national_gate_battery()
             if _ACTIVE_EMITTER is not None and _ACTIVE_EMITTER.available:
                 _ACTIVE_EMITTER.fail(
                     error,
@@ -20663,22 +21138,6 @@ def _main_with_close_out(argv: Sequence[str] | None) -> None:
                     f"{type(telemetry_error).__name__}: {telemetry_error}",
                     file=sys.stderr,
                 )
-        if _ACTIVE_EMITTER is not None and _ACTIVE_EMITTER.available:
-            _fail_emitter(_ACTIVE_EMITTER, error)
-        raise
-    try:
-        _finish_national_gate_shadow(
-            stopped_at=(
-                "dry run: the release stops before target materialization"
-                if dry_run_exit is not None
-                else None
-            )
-        )
-    except BaseException as error:
-        # Only a fault in the wiring reaches here: the shadow reports a
-        # difference without raising. A finished release's telemetry has
-        # closed the emitter by now (see the docstring), so this records an
-        # outcome only on an emitter that something left open.
         if _ACTIVE_EMITTER is not None and _ACTIVE_EMITTER.available:
             _fail_emitter(_ACTIVE_EMITTER, error)
         raise
@@ -20797,26 +21256,14 @@ def _with_scf_education_debt_stage(
         time_period=PERIOD,
         scf_education_debt_donor=donor,
     )
-    gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_scf_education_debt",
-        lambda: us_scf_education_debt_signal_gate(base_frame),
         base_frame,
+        sample_checks=None,
+        telemetry=telemetry,
+        telemetry_stage="scf_education_debt_gate",
+        telemetry_message="SCF education-debt signal gate failed.",
     )
-    if not gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "scf_education_debt_gate",
-                status="failed",
-                message="SCF education-debt signal gate failed.",
-                failures=list(gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"SCF education-debt signal failed: {failure}"
-                for failure in gate.failures
-            )
-        )
     if fit_path is not None:
         # Design-weight fit of the staged frame against the SCF; the release
         # writes the same table at its calibrated weights after the solve
@@ -20877,35 +21324,31 @@ def _check_us_ledger_feed_row_contracts(
 
 def _check_us_esi_anchor_against_feed(
     facts: Sequence[Mapping[str, Any]],
-    *,
-    allow_unpinned_feed: bool,
-    allow_esi_premium_gaps: bool,
 ) -> list[str]:
     """Hold the ESI stage's pinned anchor to the feed's banked B4923C facts.
 
     microcosm#454 / d1317: the ``meps_esi_premiums`` stage scales to BEA
     B4923C values it pins itself, and the pinned feed banks the same series.
     On the committed pin a difference means the stage drifted from the feed,
-    so the build stops. A reviewed diagnostic run on another feed
-    (``--allow-unpinned-feed``) or with the ESI gates waived
-    (``--allow-esi-premium-gaps``) continues; the differences are returned
-    either way and written to ``esi_premiums.json``.
+    so the build stops, through the gate battery's
+    ``us_national_esi_anchor_feed`` entry. A reviewed diagnostic run on
+    another feed (``--allow-unpinned-feed``) or with the ESI gates waived
+    (``--allow-esi-premium-gaps``) waives the entry and continues; the
+    differences are returned either way and written to ``esi_premiums.json``.
+    The two flags reach the battery as the run's waivers
+    (:data:`_NATIONAL_GATE_WAIVERS`).
     """
 
-    mismatches = shadow_failures(
+    verdict = _national_gate(
         "us_national_esi_anchor_feed",
-        lambda: us_esi_premiums_anchor_feed_mismatches(facts),
-        lambda: EvidenceContext(artifacts={"ledger_facts": facts}),
+        EvidenceContext(artifacts={"ledger_facts": facts}),
+        sample_checks=None,
+        hint=(
+            "Pass --allow-unpinned-feed or --allow-esi-premium-gaps only for "
+            "an explicitly reviewed diagnostic run."
+        ),
     )
-    if mismatches and not (allow_unpinned_feed or allow_esi_premium_gaps):
-        raise SystemExit(
-            "error: the meps_esi_premiums anchor differs from the Chronicle "
-            "feed: "
-            + "; ".join(mismatches)
-            + "; pass --allow-unpinned-feed or --allow-esi-premium-gaps only "
-            "for an explicitly reviewed diagnostic run"
-        )
-    return mismatches
+    return list(verdict.failures)
 
 
 def _check_us_feed_carries_fsa_facts(
@@ -20966,19 +21409,13 @@ def _cps_educational_attainment_stage_if_requested(
     telemetry: Any,
     receipt_path: Path | None,
 ) -> Frame:
-    """Run the opt-in attainment stage, or record its gate not run (#297).
+    """Run the opt-in attainment stage when the flag asks for it (#297).
 
-    Without the call to ``shadow_not_run``, every national build that runs
-    without ``--cps-educational-attainment`` would leave the battery's entry
-    unobserved, and the Route A quick check's dry run would report it.
+    Without ``--cps-educational-attainment`` the battery's entry does not
+    apply: its run condition is false, so it records ``not_applicable``.
     """
 
     if not args.cps_educational_attainment:
-        shadow_not_run(
-            "us_national_cps_educational_attainment",
-            "the CPS educational-attainment stage runs only with "
-            "--cps-educational-attainment",
-        )
         return base_frame
     return _with_cps_educational_attainment_stage(
         base_frame, args=args, telemetry=telemetry, receipt_path=receipt_path
@@ -21012,27 +21449,14 @@ def _with_cps_educational_attainment_stage(
         _asec_attainment_source_paths(args.attainment_asec_source),
     )
     base_frame, record = with_us_cps_educational_attainment(base_frame, sources=sources)
-    gate = _shadow_frame_gate(
+    gate = _national_frame_gate(
         "us_national_cps_educational_attainment",
-        lambda: us_cps_educational_attainment_signal_gate(base_frame),
         base_frame,
+        sample_checks=None,
+        telemetry=telemetry,
+        telemetry_stage="cps_educational_attainment_gate",
+        telemetry_message="CPS educational-attainment signal gate failed.",
     )
-    if not gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "cps_educational_attainment_gate",
-                status="failed",
-                message="CPS educational-attainment signal gate failed.",
-                failures=list(gate.failures),
-                force_upload=True,
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"CPS educational-attainment signal failed: {failure}"
-                for failure in gate.failures
-            )
-        )
     if receipt_path is not None:
         receipt_path.parent.mkdir(parents=True, exist_ok=True)
         receipt_path.write_text(
@@ -21217,7 +21641,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "the H5 its --sample-receipt describes "
             f"(sha256 {args.sample.get('sampled_h5_sha256')})."
         )
-    _start_national_gate_shadow(args, release_id=release_id)
+    # The battery decides the build's gates from here (microcosm#1585 item
+    # 11). --out was refused above if a certified build holds it, so the
+    # battery's report never lands in a certified build's directory.
+    _arm_national_gate_battery(args, release_id=release_id)
     # The checks a sample build records as information instead of failing on
     # (US_SAMPLE_INFORMATIONAL_CHECKS); without --sample-receipt, none.
     sample_checks = _SampleInformationalChecks(enabled=args.sample is not None)
@@ -21264,19 +21691,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # checked against the live PolicyEngine-US graph so a stale entry cannot mask
     # a real gap.
     assert_validation_leaf_registry_current()
-    validation_input_coverage_gate = shadow_gate(
+    validation_input_coverage_gate = _national_gate(
         "us_national_validation_input_coverage",
-        lambda: us_validation_input_coverage_gate(),
         EvidenceContext(),
+        sample_checks=sample_checks,
     )
-    if not validation_input_coverage_gate.passed:
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Validation input coverage failed: {failure}"
-                for failure in validation_input_coverage_gate.failures
-            )
-        )
     # Preflight (microcosm#368): the release input-column coverage manifest must
     # still equal the pinned reference eCPS input surface, keep the SSI
     # countable-resource assets as hard requirements, and declare only live
@@ -21296,14 +21715,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # documented-absent). Such a pincer aborts every build AFTER the expensive
     # source stages — the stale TANF exclusion did exactly that on Build G and
     # Build I. Fail it here, in seconds.
-    register_consistency_gate = shadow_gate(
+    _national_gate(
         "us_national_register_consistency",
-        lambda: us_register_consistency_gate(
-            degenerate_reviewed_exclusions=US_DEGENERATE_INPUT_REVIEWED_EXCLUSIONS,
-            documented_absent_inputs=US_DOCUMENTED_ABSENT_INPUTS,
-            nonconstant_required_columns=US_HEALTH_INPUT_NONCONSTANT_COLUMNS,
-        ),
-        lambda: EvidenceContext(
+        EvidenceContext(
             artifacts={
                 "degenerate_reviewed_exclusions": (
                     US_DEGENERATE_INPUT_REVIEWED_EXCLUSIONS
@@ -21312,15 +21726,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "nonconstant_required_columns": US_HEALTH_INPUT_NONCONSTANT_COLUMNS,
             }
         ),
+        sample_checks=sample_checks,
     )
-    if not register_consistency_gate.passed:
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Register consistency failed: {failure}"
-                for failure in register_consistency_gate.failures
-            )
-        )
     # Preflight (microcosm#381): the checked-in take-up contract must still match
     # the installed policyengine-us (entity/default/engine_class of every
     # ``takes_up_*`` flag) and its curated treatments must not contradict the
@@ -21347,9 +21754,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         facts_sha256=ledger_artifact.facts_sha256,
     )
     esi_anchor_feed_mismatches = _check_us_esi_anchor_against_feed(
-        ledger_artifact.facts,
-        allow_unpinned_feed=args.allow_unpinned_feed,
-        allow_esi_premium_gaps=args.allow_esi_premium_gaps,
+        ledger_artifact.facts
     )
     if dry_run is not None:
         dry_run.esi_anchor_feed_mismatches = list(esi_anchor_feed_mismatches)
@@ -21428,19 +21833,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # off the one-surface parity contract until those stages are default.
     parity_registry = _without_opt_in_target_families(target_registry)
     assert_target_parity_manifest_current(registry=parity_registry)
-    target_parity_gate = shadow_gate(
+    _national_gate(
         "us_national_target_parity",
-        lambda: us_release_target_parity_gate(parity_registry),
-        lambda: EvidenceContext(artifacts={"target_parity_registry": parity_registry}),
+        EvidenceContext(artifacts={"target_parity_registry": parity_registry}),
+        sample_checks=sample_checks,
     )
-    if not target_parity_gate.passed:
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Target parity coverage failed: {failure}"
-                for failure in target_parity_gate.failures
-            )
-        )
     target_specs = target_registry.specs
     active_target_registry = TargetRegistry(target_specs, country="us")
     # SSI take-up wiring resolves as soon as the registry exists (fail-fast,
@@ -21453,27 +21850,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         targets=ssi_band_targets,
         expected_sha256=args.ssi_take_up_prior_weight_basis_sha256,
     )
-    target_profile_gate = shadow_gate(
+    target_profile_gate = _national_gate(
         "us_national_target_profile_coverage",
-        lambda: target_profile_coverage_gate(
-            target_specs,
-            US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
-        ),
-        lambda: EvidenceContext(
+        EvidenceContext(
             artifacts={
                 "target_specs": target_specs,
                 "target_coverage_requirements": US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
             }
         ),
+        sample_checks=sample_checks,
     )
-    if not target_profile_gate.passed:
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Target profile coverage failed: {failure}"
-                for failure in target_profile_gate.failures
-            )
-        )
     # The parity and profile-coverage gates above ran on the full compiled
     # surface; --target-surface only narrows what is calibrated.
     target_specs, target_surface_receipt = _select_target_surface(
@@ -21494,7 +21880,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # --checkpoint-root beneath releases/<release> must not mutate a certified
     # directory before the raise (microcosm#568 round 4).
     _refuse_reusing_a_certified_build(release_root)
-    _release_national_gate_shadow_files()
     checkpoint_root, target_materialization_cache_dir, target_frame_checkpoint_path = (
         _resolve_checkpoint_paths(args, artifact_root=artifact_root)
     )
@@ -21564,8 +21949,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"--base-h5 {base_h5} holds {base_frame.n('household')} households, "
             f"and its --sample-receipt sampled {args.sample['households']}."
         )
-    capital_gains_tail_presence = _shadow_tail_survival(
-        "us_national_capital_gains_tail_presence", base_frame, base_frame
+    capital_gains_tail_presence = _national_tail_survival(
+        "us_national_capital_gains_tail_presence",
+        base_frame,
+        base_frame,
+        sample_checks=sample_checks,
     )
     if telemetry is not None:
         telemetry.stage(
@@ -21606,26 +21994,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "Verified measured ASEC LKWEEKS before selection and target "
             "materialization."
         )
-    weeks_unemployed_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_weeks_unemployed",
-        lambda: us_weeks_unemployed_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="weeks_unemployed_input_gate",
+        telemetry_message="Weeks-unemployed input signal gate failed.",
     )
-    if not weeks_unemployed_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "weeks_unemployed_input_gate",
-                status="failed",
-                message="Weeks-unemployed input signal gate failed.",
-                failures=list(weeks_unemployed_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Weeks-unemployed input signal failed: " + failure
-                for failure in weeks_unemployed_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "weeks_unemployed_input",
@@ -21645,12 +22021,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # ~57k support instead of the ~338k pool.
     selection_source, _selection_join_key = _resolve_selection_source(args)
     selection_source_payload: dict | None = None
-    if selection_source is None:
-        for entry_id in (
-            "us_national_capital_gains_tail_retention",
-            "us_national_weeks_unemployed_post_selection",
-        ):
-            shadow_not_run(entry_id, "no frozen-support selection source was given")
     if selection_source is not None:
         if args.selection_mode != "frozen_support":
             raise ValueError(
@@ -21671,10 +22041,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
         selection_source_payload = selection_report.as_manifest()
         selection_source_payload["puf_capital_gains_tail_retention"] = (
-            _shadow_tail_survival(
+            _national_tail_survival(
                 "us_national_capital_gains_tail_retention",
                 selection_candidate_frame,
                 base_frame,
+                sample_checks=sample_checks,
             )
         )
         if telemetry is not None:
@@ -21685,29 +22056,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 n_base_candidates=selection_report.n_base_candidates,
                 n_unmapped=selection_report.n_unmapped,
             )
-        post_selection_weeks_unemployed_gate = _shadow_frame_gate(
+        _national_frame_gate(
             "us_national_weeks_unemployed_post_selection",
-            lambda: us_weeks_unemployed_signal_gate(base_frame),
             base_frame,
+            sample_checks=sample_checks,
+            telemetry=telemetry,
+            telemetry_stage="post_selection_weeks_unemployed_input_gate",
+            telemetry_message="Frozen-support selection collapsed weeks-unemployed "
+            "input signal.",
         )
-        if not post_selection_weeks_unemployed_gate.passed:
-            if telemetry is not None:
-                telemetry.stage(
-                    "post_selection_weeks_unemployed_input_gate",
-                    status="failed",
-                    message=(
-                        "Frozen-support selection collapsed weeks-unemployed "
-                        "input signal."
-                    ),
-                    failures=list(post_selection_weeks_unemployed_gate.failures),
-                )
-            raise RuntimeError(
-                "Release gates failed: "
-                + "; ".join(
-                    "Post-selection weeks-unemployed input signal failed: " + failure
-                    for failure in post_selection_weeks_unemployed_gate.failures
-                )
-            )
 
     if pool_frame is None:
         base_frame, base_population_repair = _with_base_population_mass_repair(
@@ -21764,242 +22121,99 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             target=non_sch_d_cgd_repair.get("target"),
             initial_estimate=non_sch_d_cgd_repair.get("initial_estimate"),
         )
-    base_population_gate = shadow_gate(
+    base_population_gate = _national_gate(
         "us_national_base_population_scale",
-        lambda: _base_population_scale_gate(
-            base_frame,
-            mass_repair=base_population_repair,
-        ),
-        lambda: EvidenceContext(
+        EvidenceContext(
             frame=base_frame,
             artifacts={"base_population_mass_repair": base_population_repair},
         ),
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="base_population_gate",
+        telemetry_message="Base population scale gate failed.",
     )
-    if not base_population_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "base_population_gate",
-                status="failed",
-                message="Base population scale gate failed.",
-                failures=list(base_population_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Base population scale failed: {failure}"
-                for failure in base_population_gate.failures
-            )
-        )
     if pool_frame is None:
         base_frame = with_us_qbi_input_reconciliation(base_frame)
-    qbi_inputs_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_qbi_inputs",
-        lambda: us_qbi_inputs_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="qbi_input_gate",
+        telemetry_message="QBI-input signal gate failed.",
     )
-    if sample_checks.fails("us_national_qbi_inputs", qbi_inputs_gate):
-        if telemetry is not None:
-            telemetry.stage(
-                "qbi_input_gate",
-                status="failed",
-                message="QBI-input signal gate failed.",
-                failures=list(qbi_inputs_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "QBI-input signal failed: " + failure
-                for failure in qbi_inputs_gate.failures
-            )
-        )
-    farm_business_income_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_farm_business_income",
-        lambda: us_farm_business_income_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="farm_business_income_gate",
+        telemetry_message="Farm-business-income signal gate failed.",
     )
-    if sample_checks.fails(
-        "us_national_farm_business_income", farm_business_income_gate
-    ):
-        if telemetry is not None:
-            telemetry.stage(
-                "farm_business_income_gate",
-                status="failed",
-                message="Farm-business-income signal gate failed.",
-                failures=list(farm_business_income_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Farm-business-income signal failed: " + failure
-                for failure in farm_business_income_gate.failures
-            )
-        )
-    domestic_production_ald_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_domestic_production_ald",
-        lambda: us_domestic_production_ald_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="domestic_production_ald_gate",
+        telemetry_message="Domestic-production-ALD signal gate failed.",
     )
-    if sample_checks.fails(
-        "us_national_domestic_production_ald", domestic_production_ald_gate
-    ):
-        if telemetry is not None:
-            telemetry.stage(
-                "domestic_production_ald_gate",
-                status="failed",
-                message="Domestic-production-ALD signal gate failed.",
-                failures=list(domestic_production_ald_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Domestic-production-ALD signal failed: " + failure
-                for failure in domestic_production_ald_gate.failures
-            )
-        )
-    child_support_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_child_support",
-        lambda: us_child_support_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="child_support_input_gate",
+        telemetry_message="Child-support input signal gate failed.",
     )
-    if sample_checks.fails("us_national_child_support", child_support_gate):
-        if telemetry is not None:
-            telemetry.stage(
-                "child_support_input_gate",
-                status="failed",
-                message="Child-support input signal gate failed.",
-                failures=list(child_support_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Child-support input signal failed: " + failure
-                for failure in child_support_gate.failures
-            )
-        )
-    disability_benefits_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_disability_benefits",
-        lambda: us_disability_benefits_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="disability_benefits_input_gate",
+        telemetry_message="Disability-benefits input signal gate failed.",
     )
-    if sample_checks.fails("us_national_disability_benefits", disability_benefits_gate):
-        if telemetry is not None:
-            telemetry.stage(
-                "disability_benefits_input_gate",
-                status="failed",
-                message="Disability-benefits input signal gate failed.",
-                failures=list(disability_benefits_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Disability-benefits input signal failed: " + failure
-                for failure in disability_benefits_gate.failures
-            )
-        )
-    workers_compensation_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_workers_compensation",
-        lambda: us_workers_compensation_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="workers_compensation_input_gate",
+        telemetry_message="Workers-compensation input signal gate failed.",
     )
-    if sample_checks.fails(
-        "us_national_workers_compensation", workers_compensation_gate
-    ):
-        if telemetry is not None:
-            telemetry.stage(
-                "workers_compensation_input_gate",
-                status="failed",
-                message="Workers-compensation input signal gate failed.",
-                failures=list(workers_compensation_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Workers-compensation input signal failed: " + failure
-                for failure in workers_compensation_gate.failures
-            )
-        )
-    educator_expense_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_educator_expense",
-        lambda: us_educator_expense_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="educator_expense_input_gate",
+        telemetry_message="Educator-expense input signal gate failed.",
     )
-    if sample_checks.fails("us_national_educator_expense", educator_expense_gate):
-        if telemetry is not None:
-            telemetry.stage(
-                "educator_expense_input_gate",
-                status="failed",
-                message="Educator-expense input signal gate failed.",
-                failures=list(educator_expense_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Educator-expense input signal failed: " + failure
-                for failure in educator_expense_gate.failures
-            )
-        )
-    form_4952_election_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_form_4952_election",
-        lambda: us_form_4952_election_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="form_4952_election_input_gate",
+        telemetry_message="Form 4952 election input signal gate failed.",
     )
-    if sample_checks.fails("us_national_form_4952_election", form_4952_election_gate):
-        if telemetry is not None:
-            telemetry.stage(
-                "form_4952_election_input_gate",
-                status="failed",
-                message="Form 4952 election input signal gate failed.",
-                failures=list(form_4952_election_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Form 4952 election signal failed: " + failure
-                for failure in form_4952_election_gate.failures
-            )
-        )
-    salt_refund_income_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_salt_refund_income",
-        lambda: us_salt_refund_income_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="salt_refund_income_input_gate",
+        telemetry_message="SALT-refund-income signal gate failed.",
     )
-    if not salt_refund_income_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "salt_refund_income_input_gate",
-                status="failed",
-                message="SALT-refund-income signal gate failed.",
-                failures=list(salt_refund_income_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "SALT-refund-income signal failed: " + failure
-                for failure in salt_refund_income_gate.failures
-            )
-        )
-    capital_gain_details_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_capital_gain_details",
-        lambda: us_capital_gain_details_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="capital_gain_details_input_gate",
+        telemetry_message="Capital-gain details input signal gate failed.",
     )
-    if sample_checks.fails(
-        "us_national_capital_gain_details", capital_gain_details_gate
-    ):
-        if telemetry is not None:
-            telemetry.stage(
-                "capital_gain_details_input_gate",
-                status="failed",
-                message="Capital-gain details input signal gate failed.",
-                failures=list(capital_gain_details_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Capital-gain details signal failed: " + failure
-                for failure in capital_gain_details_gate.failures
-            )
-        )
     if pool_frame is None:
         base_frame = with_us_childcare_inputs(
             base_frame,
@@ -22007,26 +22221,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             time_period=PERIOD,
             allow_existing_without_source=True,
         )
-    childcare_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_childcare",
-        lambda: us_childcare_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="childcare_input_gate",
+        telemetry_message="Childcare-input signal gate failed.",
     )
-    if not childcare_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "childcare_input_gate",
-                status="failed",
-                message="Childcare-input signal gate failed.",
-                failures=list(childcare_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Childcare-input signal failed: " + failure
-                for failure in childcare_gate.failures
-            )
-        )
     if pool_frame is None:
         base_frame = with_us_energy_subsidy_input(
             base_frame,
@@ -22034,84 +22236,38 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             time_period=PERIOD,
             allow_existing_without_source=True,
         )
-    energy_subsidy_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_energy_subsidy",
-        lambda: us_energy_subsidy_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="energy_subsidy_gate",
+        telemetry_message="Energy-subsidy signal gate failed.",
     )
-    if sample_checks.fails("us_national_energy_subsidy", energy_subsidy_gate):
-        if telemetry is not None:
-            telemetry.stage(
-                "energy_subsidy_gate",
-                status="failed",
-                message="Energy-subsidy signal gate failed.",
-                failures=list(energy_subsidy_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Energy-subsidy signal failed: " + failure
-                for failure in energy_subsidy_gate.failures
-            )
-        )
-    alimony_gate = _shadow_frame_gate(
-        "us_national_alimony", lambda: us_alimony_signal_gate(base_frame), base_frame
+    _national_frame_gate(
+        "us_national_alimony",
+        base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="alimony_input_gate",
+        telemetry_message="Alimony-input signal gate failed.",
     )
-    if not alimony_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "alimony_input_gate",
-                status="failed",
-                message="Alimony-input signal gate failed.",
-                failures=list(alimony_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Alimony-input signal failed: " + failure
-                for failure in alimony_gate.failures
-            )
-        )
-    casualty_loss_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_casualty_loss",
-        lambda: us_casualty_loss_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="casualty_loss_input_gate",
+        telemetry_message="Casualty-loss signal gate failed.",
     )
-    if sample_checks.fails("us_national_casualty_loss", casualty_loss_gate):
-        if telemetry is not None:
-            telemetry.stage(
-                "casualty_loss_input_gate",
-                status="failed",
-                message="Casualty-loss signal gate failed.",
-                failures=list(casualty_loss_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Casualty-loss signal failed: " + failure
-                for failure in casualty_loss_gate.failures
-            )
-        )
-    misc_itemized_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_misc_itemized",
-        lambda: us_misc_itemized_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="misc_itemized_input_gate",
+        telemetry_message="Miscellaneous-itemized signal gate failed.",
     )
-    if sample_checks.fails("us_national_misc_itemized", misc_itemized_gate):
-        if telemetry is not None:
-            telemetry.stage(
-                "misc_itemized_input_gate",
-                status="failed",
-                message="Miscellaneous-itemized signal gate failed.",
-                failures=list(misc_itemized_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Miscellaneous-itemized signal failed: " + failure
-                for failure in misc_itemized_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "retirement_contribution_inputs",
@@ -22123,26 +22279,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    retirement_contributions_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_retirement_contributions",
-        lambda: us_retirement_contributions_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="retirement_contribution_inputs_gate",
+        telemetry_message="Retirement-contribution signal gate failed.",
     )
-    if not retirement_contributions_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "retirement_contribution_inputs_gate",
-                status="failed",
-                message="Retirement-contribution signal gate failed.",
-                failures=list(retirement_contributions_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Retirement-contribution signal failed: " + failure
-                for failure in retirement_contributions_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "immigration_inputs",
@@ -22154,26 +22298,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    immigration_gate = _shadow_frame_gate(
+    immigration_gate = _national_frame_gate(
         "us_national_immigration_composition",
-        lambda: us_immigration_composition_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="immigration_gate",
+        telemetry_message="Immigration composition gate failed.",
     )
-    if not immigration_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "immigration_gate",
-                status="failed",
-                message="Immigration composition gate failed.",
-                failures=list(immigration_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Immigration composition failed: {failure}"
-                for failure in immigration_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "take_up_inputs",
@@ -22185,23 +22317,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    take_up_gate = _shadow_frame_gate(
-        "us_national_take_up", lambda: us_take_up_signal_gate(base_frame), base_frame
+    _national_frame_gate(
+        "us_national_take_up",
+        base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="take_up_gate",
+        telemetry_message="Take-up signal gate failed.",
     )
-    if not take_up_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "take_up_gate",
-                status="failed",
-                message="Take-up signal gate failed.",
-                failures=list(take_up_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Take-up signal failed: {failure}" for failure in take_up_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "hours_worked_inputs",
@@ -22213,26 +22336,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    hours_worked_gate = _shadow_frame_gate(
+    hours_worked_gate = _national_frame_gate(
         "us_national_hours_worked",
-        lambda: us_hours_worked_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="hours_worked_gate",
+        telemetry_message="Hours-worked signal gate failed.",
     )
-    if not hours_worked_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "hours_worked_gate",
-                status="failed",
-                message="Hours-worked signal gate failed.",
-                failures=list(hours_worked_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Hours-worked signal failed: {failure}"
-                for failure in hours_worked_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "snap_take_up_inputs",
@@ -22243,26 +22354,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         seed=args.seed,
         time_period=PERIOD,
     )
-    snap_take_up_gate = _shadow_frame_gate(
+    snap_take_up_gate = _national_frame_gate(
         "us_national_snap_take_up",
-        lambda: us_snap_take_up_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="snap_take_up_gate",
+        telemetry_message="SNAP take-up signal gate failed.",
     )
-    if not snap_take_up_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "snap_take_up_gate",
-                status="failed",
-                message="SNAP take-up signal gate failed.",
-                failures=list(snap_take_up_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"SNAP take-up signal failed: {failure}"
-                for failure in snap_take_up_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "relationship_inputs",
@@ -22276,26 +22375,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    relationship_inputs_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_relationship_inputs",
-        lambda: us_relationship_inputs_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="relationship_inputs_gate",
+        telemetry_message="Relationship-input signal gate failed.",
     )
-    if not relationship_inputs_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "relationship_inputs_gate",
-                status="failed",
-                message="Relationship-input signal gate failed.",
-                failures=list(relationship_inputs_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Relationship-input signal failed: {failure}"
-                for failure in relationship_inputs_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "spm_independence_role",
@@ -22310,28 +22397,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    spm_independence_role_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_spm_independence_role",
-        lambda: us_spm_independence_role_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="spm_independence_role_gate",
+        telemetry_message="SPM independence role signal gate failed.",
     )
-    if sample_checks.fails(
-        "us_national_spm_independence_role", spm_independence_role_gate
-    ):
-        if telemetry is not None:
-            telemetry.stage(
-                "spm_independence_role_gate",
-                status="failed",
-                message="SPM independence role signal gate failed.",
-                failures=list(spm_independence_role_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"SPM independence role signal failed: {failure}"
-                for failure in spm_independence_role_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "medicare_take_up_input",
@@ -22343,72 +22416,36 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    medicare_take_up_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_medicare_take_up",
-        lambda: us_medicare_take_up_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="medicare_take_up_input_gate",
+        telemetry_message="Medicare take-up input signal gate failed.",
     )
-    if not medicare_take_up_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "medicare_take_up_input_gate",
-                status="failed",
-                message="Medicare take-up input signal gate failed.",
-                failures=list(medicare_take_up_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Medicare take-up input signal failed: {failure}"
-                for failure in medicare_take_up_gate.failures
-            )
-        )
-    prior_year_income_gate = _shadow_frame_gate(
+    prior_year_income_gate = _national_frame_gate(
         "us_national_prior_year_income",
-        lambda: us_prior_year_income_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="prior_year_income_gate",
+        telemetry_message="Prior-year-income signal gate failed.",
     )
-    if sample_checks.fails("us_national_prior_year_income", prior_year_income_gate):
-        if telemetry is not None:
-            telemetry.stage(
-                "prior_year_income_gate",
-                status="failed",
-                message="Prior-year-income signal gate failed.",
-                failures=list(prior_year_income_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Prior-year-income signal failed: {failure}"
-                for failure in prior_year_income_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "prior_year_income_gate",
             message="Verified restored adjacent-ASEC prior-year income inputs.",
             details=dict(prior_year_income_gate.details),
         )
-    housing_inputs_gate = _shadow_frame_gate(
+    housing_inputs_gate = _national_frame_gate(
         "us_national_housing_inputs",
-        lambda: us_housing_inputs_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="housing_inputs_gate",
+        telemetry_message="Housing/tenure input signal gate failed.",
     )
-    if not housing_inputs_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "housing_inputs_gate",
-                status="failed",
-                message="Housing/tenure input signal gate failed.",
-                failures=list(housing_inputs_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Housing/tenure input signal failed: {failure}"
-                for failure in housing_inputs_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "housing_inputs_gate",
@@ -22428,15 +22465,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    retirement_distributions_gate = _shadow_frame_gate(
-        "us_national_retirement_distributions",
-        lambda: us_retirement_distributions_signal_gate(base_frame),
-        base_frame,
-    )
     early_terminal_gate_failures: list[str] = []
-    if sample_checks.fails(
-        "us_national_retirement_distributions", retirement_distributions_gate
-    ):
+    retirement_distributions = _national_batched_gate(
+        "us_national_retirement_distributions",
+        EvidenceContext(frame=base_frame),
+        sample_checks=sample_checks,
+        degraded=False,
+    )
+    retirement_distributions_gate = retirement_distributions.verdict
+    if retirement_distributions.blocks:
         # A selected support is consume-only at this boundary. Preserve the
         # gate's batched missing/degenerate leaf evidence and carry it to the
         # #548 terminal accumulator instead of refitting or raising early.
@@ -22468,26 +22505,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    eligibility_inputs_gate = _shadow_frame_gate(
+    eligibility_inputs_gate = _national_frame_gate(
         "us_national_eligibility_inputs",
-        lambda: us_eligibility_inputs_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="eligibility_inputs_gate",
+        telemetry_message="Eligibility-inputs signal gate failed.",
     )
-    if not eligibility_inputs_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "eligibility_inputs_gate",
-                status="failed",
-                message="Eligibility-inputs signal gate failed.",
-                failures=list(eligibility_inputs_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Eligibility-inputs signal failed: {failure}"
-                for failure in eligibility_inputs_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "education_inputs",
@@ -22502,26 +22527,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    education_inputs_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_education_inputs",
-        lambda: us_education_inputs_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="education_inputs_gate",
+        telemetry_message="Education-input signal gate failed.",
     )
-    if not education_inputs_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "education_inputs_gate",
-                status="failed",
-                message="Education-input signal gate failed.",
-                failures=list(education_inputs_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Education-input signal failed: {failure}"
-                for failure in education_inputs_gate.failures
-            )
-        )
     # microcosm#297: auxiliary attainment class for conditioning and the ACS
     # S1501 state attainment targets; no rule reads it.
     base_frame = _cps_educational_attainment_stage_if_requested(
@@ -22545,56 +22558,30 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    pregnancy_gate = _shadow_frame_gate(
+    pregnancy_gate = _national_frame_gate(
         "us_national_pregnancy",
-        lambda: us_pregnancy_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="pregnancy_gate",
+        telemetry_message="Pregnancy signal gate failed.",
     )
-    if not pregnancy_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "pregnancy_gate",
-                status="failed",
-                message="Pregnancy signal gate failed.",
-                failures=list(pregnancy_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Pregnancy signal failed: {failure}"
-                for failure in pregnancy_gate.failures
-            )
-        )
-    reported_coverage_vintage_gate = _shadow_frame_gate(
+    reported_coverage_vintage_gate = _national_frame_gate(
         "us_national_reported_coverage_vintage",
-        lambda: us_reported_coverage_vintage_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="reported_coverage_vintage_gate",
+        telemetry_message="Reported-coverage vintage signal gate failed.",
+        on_block=lambda verdicts: (
+            "Receipt: "
+            + str(
+                _write_reported_coverage_vintage_gate_receipt(release_dir, verdicts[0])
+                if dry_run is None
+                else "not written by a dry run"
+            )
+        ),
     )
-    if sample_checks.fails(
-        "us_national_reported_coverage_vintage", reported_coverage_vintage_gate
-    ):
-        receipt_path = (
-            _write_reported_coverage_vintage_gate_receipt(
-                release_dir, reported_coverage_vintage_gate
-            )
-            if dry_run is None
-            else "not written by a dry run"
-        )
-        if telemetry is not None:
-            telemetry.stage(
-                "reported_coverage_vintage_gate",
-                status="failed",
-                message="Reported-coverage vintage signal gate failed.",
-                failures=list(reported_coverage_vintage_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Reported-coverage vintage signal failed: {failure}"
-                for failure in reported_coverage_vintage_gate.failures
-            )
-            + f" (receipt: {receipt_path})"
-        )
     if telemetry is not None:
         telemetry.stage(
             "wic_claim_input",
@@ -22606,26 +22593,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    wic_claim_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_wic_claim",
-        lambda: us_wic_claim_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="wic_claim_input_gate",
+        telemetry_message="WIC-claim input signal gate failed.",
     )
-    if not wic_claim_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "wic_claim_input_gate",
-                status="failed",
-                message="WIC-claim input signal gate failed.",
-                failures=list(wic_claim_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"WIC-claim input signal failed: {failure}"
-                for failure in wic_claim_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "snap_discretionary_exemption_inputs",
@@ -22636,26 +22611,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         seed=args.seed,
         time_period=PERIOD,
     )
-    snap_discretionary_exemption_gate = _shadow_frame_gate(
+    snap_discretionary_exemption_gate = _national_frame_gate(
         "us_national_snap_discretionary_exemption",
-        lambda: us_snap_discretionary_exemption_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="snap_discretionary_exemption_gate",
+        telemetry_message="SNAP discretionary-exemption signal gate failed.",
     )
-    if not snap_discretionary_exemption_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "snap_discretionary_exemption_gate",
-                status="failed",
-                message="SNAP discretionary-exemption signal gate failed.",
-                failures=list(snap_discretionary_exemption_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"SNAP discretionary-exemption signal failed: {failure}"
-                for failure in snap_discretionary_exemption_gate.failures
-            )
-        )
     acs_predictor_join_result = join_acs_release_predictors(
         base_frame,
         person_zip=args.acs_person_zip,
@@ -22736,31 +22699,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         ),
         sipp_donor=build_sipp_2023_financial_asset_donor(sipp_december_person_rows),
     )
-    scf_wealth_gate = shadow_gate(
+    scf_wealth_gate = _national_gate(
         "us_national_scf_wealth",
-        lambda: us_scf_wealth_signal_gate(
-            base_frame,
-            require_sipp_blend=True,
-        ),
-        lambda: EvidenceContext(
-            frame=base_frame, artifacts={"scf_require_sipp_blend": True}
-        ),
+        EvidenceContext(frame=base_frame, artifacts={"scf_require_sipp_blend": True}),
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="scf_wealth_gate",
+        telemetry_message="SCF-wealth signal gate failed.",
     )
-    if sample_checks.fails("us_national_scf_wealth", scf_wealth_gate):
-        if telemetry is not None:
-            telemetry.stage(
-                "scf_wealth_gate",
-                status="failed",
-                message="SCF-wealth signal gate failed.",
-                failures=list(scf_wealth_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"SCF-wealth signal failed: {failure}"
-                for failure in scf_wealth_gate.failures
-            )
-        )
     scf_wealth_signal = _scf_wealth_gate_record(
         scf_wealth_gate, base_frame.table("household")["household_id"]
     )
@@ -22782,26 +22728,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             time_period=PERIOD,
         ),
     )
-    ssi_disability_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_ssi_disability_criteria",
-        lambda: us_ssi_disability_criteria_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="ssi_disability_criteria_gate",
+        telemetry_message="SSI disability-criteria signal gate failed.",
     )
-    if not ssi_disability_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "ssi_disability_criteria_gate",
-                status="failed",
-                message="SSI disability-criteria signal gate failed.",
-                failures=list(ssi_disability_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"SSI disability-criteria signal failed: {failure}"
-                for failure in ssi_disability_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "sipp_head_start",
@@ -22817,26 +22751,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         time_period=PERIOD,
         sipp_donor=build_sipp_2023_head_start_donor(sipp_december_person_rows),
     )
-    head_start_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_sipp_head_start",
-        lambda: us_sipp_head_start_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="sipp_head_start_gate",
+        telemetry_message="SIPP Head Start signal gate failed.",
     )
-    if not head_start_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "sipp_head_start_gate",
-                status="failed",
-                message="SIPP Head Start signal gate failed.",
-                failures=list(head_start_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"SIPP Head Start signal failed: {failure}"
-                for failure in head_start_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "ssi_take_up",
@@ -22878,33 +22800,19 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         reporter_source_ids=ssi_reporter_source_ids,
         prior_basis=ssi_take_up_prior_basis,
     )
-    ssi_take_up_gate = shadow_gate(
+    _national_gate(
         "us_national_ssi_take_up",
-        lambda: us_ssi_take_up_gate(
-            ssi_take_up_stage_diagnostics, targets=ssi_band_targets
-        ),
-        lambda: EvidenceContext(
+        EvidenceContext(
             artifacts={
                 "ssi_take_up_diagnostics": ssi_take_up_stage_diagnostics,
                 "ssi_band_targets": ssi_band_targets,
             }
         ),
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="ssi_take_up_gate",
+        telemetry_message="SSI take-up assignment gate failed.",
     )
-    if sample_checks.fails("us_national_ssi_take_up", ssi_take_up_gate):
-        if telemetry is not None:
-            telemetry.stage(
-                "ssi_take_up_gate",
-                status="failed",
-                message="SSI take-up assignment gate failed.",
-                failures=list(ssi_take_up_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"SSI take-up failed: {failure}"
-                for failure in ssi_take_up_gate.failures
-            )
-        )
     ssi_assignment_priors = _ssi_assignment_priors_from_diagnostics(
         ssi_take_up_stage_diagnostics
     )
@@ -22951,26 +22859,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             expected_full_member_sha256=SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
         ),
     )
-    scf_auto_loan_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_scf_auto_loans",
-        lambda: us_scf_auto_loans_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="scf_auto_loan_gate",
+        telemetry_message="SCF auto-loan signal gate failed.",
     )
-    if not scf_auto_loan_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "scf_auto_loan_gate",
-                status="failed",
-                message="SCF auto-loan signal gate failed.",
-                failures=list(scf_auto_loan_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"SCF auto-loan signal failed: {failure}"
-                for failure in scf_auto_loan_gate.failures
-            )
-        )
     if args.scf_education_debt:
         # microcosm#1073: federal student loan balances from the 2025 SCF. The
         # pinned engine does not define these inputs yet, so the stage is
@@ -22985,11 +22881,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 if dry_run is None
                 else None
             ),
-        )
-    else:
-        shadow_not_run(
-            "us_national_scf_education_debt",
-            "the SCF education-debt stage runs only with --scf-education-debt",
         )
     if telemetry is not None:
         telemetry.stage(
@@ -23006,26 +22897,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         time_period=PERIOD,
         sipp_donor=build_sipp_2023_vehicle_donor(sipp_december_person_rows),
     )
-    sipp_vehicles_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_sipp_vehicles",
-        lambda: us_sipp_vehicles_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="sipp_vehicles_gate",
+        telemetry_message="SIPP-vehicle signal gate failed.",
     )
-    if not sipp_vehicles_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "sipp_vehicles_gate",
-                status="failed",
-                message="SIPP-vehicle signal gate failed.",
-                failures=list(sipp_vehicles_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"SIPP-vehicle signal failed: {failure}"
-                for failure in sipp_vehicles_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "voluntary_filing_input",
@@ -23041,26 +22920,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         sipp_donor=build_sipp_2023_voluntary_filing_donor(sipp_december_person_rows),
     )
     del sipp_december_person_rows
-    voluntary_filing_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_voluntary_filing",
-        lambda: us_voluntary_filing_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="voluntary_filing_gate",
+        telemetry_message="Voluntary-filing signal gate failed.",
     )
-    if not voluntary_filing_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "voluntary_filing_gate",
-                status="failed",
-                message="Voluntary-filing signal gate failed.",
-                failures=list(voluntary_filing_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Voluntary-filing signal failed: {failure}"
-                for failure in voluntary_filing_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "sipp_tip_inputs",
@@ -23083,26 +22950,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             expected_sha256=SIPP_2023_TIP_DONOR_SHA256,
         ),
     )
-    sipp_tips_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_sipp_tips",
-        lambda: us_sipp_tips_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="sipp_tips_gate",
+        telemetry_message="SIPP-tip signal gate failed.",
     )
-    if not sipp_tips_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "sipp_tips_gate",
-                status="failed",
-                message="SIPP-tip signal gate failed.",
-                failures=list(sipp_tips_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"SIPP-tip signal failed: {failure}"
-                for failure in sipp_tips_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "org_wages_inputs",
@@ -23126,26 +22981,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             expected_content_sha256=ORG_2024_DONOR_CONTENT_SHA256,
         ),
     )
-    org_wages_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_org_wages",
-        lambda: us_org_wages_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="org_wages_gate",
+        telemetry_message="CPS ORG/FLSA signal gate failed.",
     )
-    if not org_wages_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "org_wages_gate",
-                status="failed",
-                message="CPS ORG/FLSA signal gate failed.",
-                failures=list(org_wages_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"CPS ORG/FLSA signal failed: {failure}"
-                for failure in org_wages_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "source_inputs",
@@ -23160,26 +23003,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         input_run_workers=first_input_run_request,
         diagnostics_out=aca_take_up_diagnostics,
     )
-    health_input_gate = _shadow_frame_gate(
+    health_input_gate = _national_frame_gate(
         "us_national_health_input",
-        lambda: _health_input_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="health_input_gate",
+        telemetry_message="Health input signal gate failed.",
     )
-    if not health_input_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "health_input_gate",
-                status="failed",
-                message="Health input signal gate failed.",
-                failures=list(health_input_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Health input signal failed: {failure}"
-                for failure in health_input_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "medicaid_take_up",
@@ -23216,28 +23047,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     medicaid_stage_take_up_diagnostics = medicaid_take_up_diagnostics
     medicaid_pass_record = medicaid_pass_records[0] if medicaid_pass_records else None
     del medicaid_pass_records
-    medicaid_take_up_gate = shadow_gate(
+    _national_gate(
         "us_national_medicaid_take_up",
-        lambda: us_medicaid_take_up_gate(medicaid_take_up_diagnostics),
-        lambda: EvidenceContext(
+        EvidenceContext(
             artifacts={"medicaid_take_up_diagnostics": medicaid_take_up_diagnostics}
         ),
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="medicaid_take_up_gate",
+        telemetry_message="Medicaid take-up gate failed.",
     )
-    if sample_checks.fails("us_national_medicaid_take_up", medicaid_take_up_gate):
-        if telemetry is not None:
-            telemetry.stage(
-                "medicaid_take_up_gate",
-                status="failed",
-                message="Medicaid take-up gate failed.",
-                failures=list(medicaid_take_up_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"Medicaid take-up failed: {failure}"
-                for failure in medicaid_take_up_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "snap_state_take_up",
@@ -23250,28 +23069,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
         input_run_workers=first_input_run_request,
     )
-    snap_state_take_up_gate = shadow_gate(
+    _national_gate(
         "us_national_snap_state_take_up",
-        lambda: us_snap_state_take_up_gate(snap_state_take_up_diagnostics),
-        lambda: EvidenceContext(
+        EvidenceContext(
             artifacts={"snap_state_take_up_diagnostics": snap_state_take_up_diagnostics}
         ),
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="snap_state_take_up_gate",
+        telemetry_message="SNAP state take-up gate failed.",
     )
-    if sample_checks.fails("us_national_snap_state_take_up", snap_state_take_up_gate):
-        if telemetry is not None:
-            telemetry.stage(
-                "snap_state_take_up_gate",
-                status="failed",
-                message="SNAP state take-up gate failed.",
-                failures=list(snap_state_take_up_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                f"SNAP state take-up failed: {failure}"
-                for failure in snap_state_take_up_gate.failures
-            )
-        )
     if telemetry is not None:
         telemetry.stage(
             "other_health_insurance_inputs",
@@ -23295,65 +23102,40 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             )
         ),
     )
-    other_health_insurance_gate = _shadow_frame_gate(
+    _national_frame_gate(
         "us_national_other_health_insurance",
-        lambda: us_other_health_insurance_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="other_health_insurance_input_gate",
+        telemetry_message="Other-health-insurance premium signal gate failed.",
     )
-    if not other_health_insurance_gate.passed:
-        if telemetry is not None:
-            telemetry.stage(
-                "other_health_insurance_input_gate",
-                status="failed",
-                message="Other-health-insurance premium signal gate failed.",
-                failures=list(other_health_insurance_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "Other-health-insurance premium signal failed: " + failure
-                for failure in other_health_insurance_gate.failures
-            )
-        )
     # microcosm#454: the meps_esi_premiums base stage owns the ESI employer
     # premium input; refuse a base that lacks or flattens it before the solve.
-    esi_premiums_base_gate = _shadow_frame_gate(
+    esi_premiums_base_gate = _national_frame_gate(
         "us_national_esi_premiums",
-        lambda: us_esi_premiums_signal_gate(base_frame),
         base_frame,
+        sample_checks=sample_checks,
+        telemetry=telemetry,
+        telemetry_stage="esi_premiums_input_gate",
+        telemetry_message="ESI premium signal gate failed on the base.",
     )
-    if not esi_premiums_base_gate.passed and not args.allow_esi_premium_gaps:
-        if telemetry is not None:
-            telemetry.stage(
-                "esi_premiums_input_gate",
-                status="failed",
-                message="ESI premium signal gate failed on the base.",
-                failures=list(esi_premiums_base_gate.failures),
-            )
-        raise RuntimeError(
-            "Release gates failed: "
-            + "; ".join(
-                "ESI premium signal failed: " + failure
-                for failure in esi_premiums_base_gate.failures
-            )
+    degenerate_input_context = EvidenceContext(
+        frame=base_frame,
+        artifacts={"policyengine_engine": PolicyEngineUSEngine()},
+    )
+    if early_terminal_gate_failures or dry_run is not None:
+        # The degraded contract (microcosm#547), as for the eCPS parity gate
+        # below: the gate object rides _release_gate_failures to the batch;
+        # no raise, no duplicate append, guarded telemetry.
+        degenerate_input = _national_batched_gate(
+            "us_national_degenerate_input",
+            degenerate_input_context,
+            sample_checks=sample_checks,
+            degraded=False,
         )
-    degenerate_input_engine = PolicyEngineUSEngine()
-    degenerate_input_gate = shadow_gate(
-        "us_national_degenerate_input",
-        lambda engine=degenerate_input_engine: _degenerate_input_signal_gate(
-            base_frame, engine
-        ),
-        lambda engine=degenerate_input_engine: EvidenceContext(
-            frame=base_frame, artifacts={"policyengine_engine": engine}
-        ),
-    )
-    # Today's call made the engine a temporary; it lives no longer here.
-    del degenerate_input_engine
-    if sample_checks.fails("us_national_degenerate_input", degenerate_input_gate):
-        # Same degraded contract as the input-mass gate above: the gate
-        # object rides _release_gate_failures to the batch; no raise, no
-        # duplicate append, guarded telemetry.
-        if early_terminal_gate_failures or dry_run is not None:
+        degenerate_input_gate = degenerate_input.verdict
+        if degenerate_input.blocks:
             try:
                 if telemetry is not None:
                     telemetry.stage(
@@ -23368,46 +23150,42 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     f"degraded mode; recorded instead of masking the "
                     f"diagnosis: {error}"
                 )
-        else:
-            if telemetry is not None:
-                telemetry.stage(
-                    "degenerate_input_gate",
-                    status="failed",
-                    message="Degenerate input signal gate failed.",
-                    failures=list(degenerate_input_gate.failures),
-                )
-            raise RuntimeError(
-                "Release gates failed: "
-                + "; ".join(
-                    f"Degenerate input signal failed: {failure}"
-                    for failure in degenerate_input_gate.failures
-                )
-            )
+    else:
+        degenerate_input_gate = _national_gate(
+            "us_national_degenerate_input",
+            degenerate_input_context,
+            sample_checks=sample_checks,
+            telemetry=telemetry,
+            telemetry_stage="degenerate_input_gate",
+            telemetry_message="Degenerate input signal gate failed.",
+        )
+    # The check's engine lives no longer than the check.
+    del degenerate_input_context
     # No combined pre-solve raise: a degraded run continues through the
     # solve so calibration_diagnostics.json and the single terminal batch
     # exist (the #547/#548 evidence contract — compute is cheaper than a
-    # destroyed failure record). The two gates above keep fail-fast raises
-    # on otherwise-green runs only.
+    # destroyed failure record). The two gates here stop at their site on
+    # otherwise-green runs only.
     if telemetry is not None:
         telemetry.stage(
             "ecps_parity_gate",
             message="Gating candidate layers against the incumbent eCPS reference.",
         )
-    ecps_parity_gate = _shadow_frame_gate(
-        "us_national_ecps_parity", lambda: _ecps_parity_gate(base_frame), base_frame
-    )
-    if (
-        sample_checks.fails("us_national_ecps_parity", ecps_parity_gate)
-        and not args.allow_ecps_parity_gaps
-    ):
-        # Same degraded contract as the input-mass/degenerate gates above
-        # (PR #557 round 3 finding 1): the pinned parity reference requires
-        # the retirement leaves, so a missing-leaf frame fails HERE too and
-        # an unconditional raise would supersede the retirement diagnosis
-        # before the solve. The gate object rides _release_gate_failures
-        # (as enforced_ecps_parity_gate) into the terminal batch; degraded
-        # runs continue, green runs keep the fail-fast raise.
-        if early_terminal_gate_failures or dry_run is not None:
+    if early_terminal_gate_failures or dry_run is not None:
+        # The same degraded contract (PR #557 round 3 finding 1): the pinned
+        # parity reference requires the retirement leaves, so a missing-leaf
+        # frame fails HERE too and a raise would supersede the retirement
+        # diagnosis before the solve. The gate object rides
+        # _release_gate_failures (as enforced_ecps_parity_gate) into the
+        # terminal batch; degraded runs continue.
+        ecps_parity = _national_batched_gate(
+            "us_national_ecps_parity",
+            EvidenceContext(frame=base_frame),
+            sample_checks=sample_checks,
+            degraded=False,
+        )
+        ecps_parity_gate = ecps_parity.verdict
+        if ecps_parity.blocks:
             try:
                 if telemetry is not None:
                     telemetry.stage(
@@ -23421,21 +23199,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     "eCPS parity gate failure telemetry crashed in degraded "
                     f"mode; recorded instead of masking the diagnosis: {error}"
                 )
-        else:
-            if telemetry is not None:
-                telemetry.stage(
-                    "ecps_parity_gate",
-                    status="failed",
-                    message="eCPS parity gate failed.",
-                    failures=list(ecps_parity_gate.failures),
-                )
-            raise RuntimeError(
-                "Release gates failed: "
-                + "; ".join(
-                    f"eCPS parity failed: {failure}"
-                    for failure in ecps_parity_gate.failures
-                )
-            )
+    else:
+        ecps_parity_gate = _national_frame_gate(
+            "us_national_ecps_parity",
+            base_frame,
+            sample_checks=sample_checks,
+            telemetry=telemetry,
+            telemetry_stage="ecps_parity_gate",
+            telemetry_message="eCPS parity gate failed.",
+        )
     # SPM measurement composition, hours before the engine would say so.
     #
     # Advisory, never a raise: the L0/refit export path *selects* a subset of
@@ -23543,7 +23315,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # The dry run's stop point. Everything above ran as the release runs
         # it, so base_frame is the staged frame the release would calibrate
         # and export. Grade it here instead of materializing targets.
-        return dry_run.finish(
+        dry_run_exit = dry_run.finish(
             base_frame=base_frame,
             target_specs=target_specs,
             early_terminal_gate_failures=early_terminal_gate_failures,
@@ -23580,6 +23352,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 ),
             },
         )
+        # Its battery records every phase without blocking and writes its
+        # report beside the dry-run report.
+        _finish_national_gate_battery()
+        return dry_run_exit
     target_frame, target_rows, registry, compilation = (
         _load_or_materialize_target_frame(
             base_frame,
@@ -23738,12 +23514,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     stored_target_rows = _stored_target_rows(target_rows)
     ladder_outcome = None
     exact_k_puf_tail_gate: GateResult | None = None
-    if args.exact_k is None:
-        for entry_id in (
-            "us_national_exact_k_puf_capital_gains_tail",
-            "us_national_exact_k_frozen_register_fit",
-        ):
-            shadow_not_run(entry_id, "the exact-k gates run on the exact-k arm only")
     if args.exact_k is not None:
         if (
             pool_original_household_ids is None
@@ -23787,16 +23557,23 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
         assert_exact_k_realized_count(ladder_outcome, args.exact_k)
         result = ladder_outcome.result
-        # A helper, not a lambda over target_frame: the frame is deleted
-        # below to free it, and a closure must not keep it alive.
-        exact_k_puf_tail_gate = _shadow_exact_k_puf_tail_support_gate(
-            target_frame,
-            ladder_outcome.support,
+        # The battery keeps no evidence once it has evaluated, so the frame
+        # deleted below to free it stays free.
+        exact_k_puf_tail = _national_batched_gate(
+            "us_national_exact_k_puf_capital_gains_tail",
+            EvidenceContext(
+                frame=target_frame,
+                artifacts={"exact_k_support": ladder_outcome.support},
+            ),
+            sample_checks=sample_checks,
+            degraded=False,
         )
-        early_terminal_gate_failures.extend(
-            f"Exact-k PUF capital-gains tail failed: {failure}"
-            for failure in exact_k_puf_tail_gate.failures
-        )
+        exact_k_puf_tail_gate = exact_k_puf_tail.verdict
+        if exact_k_puf_tail.blocks:
+            early_terminal_gate_failures.extend(
+                f"Exact-k PUF capital-gains tail failed: {failure}"
+                for failure in exact_k_puf_tail_gate.failures
+            )
         default_dataset = {
             "method": (
                 "full_pool_refit"
@@ -24008,22 +23785,24 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # weight-safe, so any downstream transform that corrupted the frozen
     # decisions fails the build here instead of shipping (PR #477 review
     # finding 3). The SSA-count miss itself stays scorecard-only.
-    final_ssi_take_up_gate = shadow_gate(
+    final_ssi_take_up = _national_batched_gate(
         "us_national_ssi_take_up_final",
-        lambda: us_ssi_take_up_gate(ssi_take_up_diagnostics, targets=ssi_band_targets),
-        lambda: EvidenceContext(
+        EvidenceContext(
             artifacts={
                 "ssi_take_up_diagnostics": ssi_take_up_diagnostics,
                 "ssi_band_targets": ssi_band_targets,
             }
         ),
+        sample_checks=sample_checks,
+        degraded=False,
     )
+    final_ssi_take_up_gate = final_ssi_take_up.verdict
     # SSI gate failures join the #437 batched terminal gates instead of
     # raising here: an early raise destroyed the failed run's calibration
     # diagnostics and skipped every other gate group (microcosm#547). A law
     # violation additionally quarantines SSI-dependent evaluations below.
     ssi_law_degraded = not final_ssi_take_up_gate.passed
-    if sample_checks.fails("us_national_ssi_take_up_final", final_ssi_take_up_gate):
+    if final_ssi_take_up.blocks:
         # Failures enter the list BEFORE any reporting: the telemetry stage
         # performs local writes and must not be able to mask the gate
         # failure by raising (microcosm#547, confirm round 2 finding 1).
@@ -24060,11 +23839,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             ),
         )
     )
-    early_terminal_gate_failures.extend(
-        sample_checks.enforced(
+    if _national_blocks("us_national_ssi_take_up_delivery"):
+        early_terminal_gate_failures.extend(ssi_delivery_failures)
+    else:
+        sample_checks.note_failures(
             "us_national_ssi_take_up_delivery", ssi_delivery_failures
         )
-    )
     medicaid_take_up_diagnostics, medicaid_guard_failures = (
         _final_medicaid_diagnostics_or_quarantine(
             ssi_law_degraded=ssi_law_degraded,
@@ -24124,94 +23904,84 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # Signal gates re-check the exported support: sparse selection can drop
     # rows, and a column nonconstant on the candidate base can flatten on the
     # selected support.
-    try:
-        health_input_gate = _shadow_frame_gate(
-            "us_national_health_input_export",
-            lambda: _health_input_signal_gate(export_frame),
-            export_frame,
-        )
-    except Exception as error:
-        # Degraded-mode guard (microcosm#547): record instead of masking; the
-        # downstream gate-failure evaluation is itself guarded, so a None
-        # gate cannot re-destroy the evidence. Green path raises as before.
-        if not early_terminal_gate_failures:
-            raise
+    # Each joins the terminal batch the battery decides when it finishes. A
+    # gate that crashed stops the green path as before; in degraded mode
+    # (microcosm#547) it records a line instead of masking the earlier
+    # failures, and its verdict is None, so the downstream gate-failure
+    # evaluation cannot re-destroy the evidence.
+    health_input_export = _national_batched_gate(
+        "us_national_health_input_export",
+        EvidenceContext(frame=export_frame),
+        sample_checks=sample_checks,
+        degraded=bool(early_terminal_gate_failures),
+    )
+    health_input_gate: GateResult | None = health_input_export.verdict
+    if health_input_export.error is not None:
         health_input_gate = None
         early_terminal_gate_failures.append(
             "Health-input signal evaluation crashed in degraded mode; "
-            f"recorded instead of masking earlier failures: {error}"
+            "recorded instead of masking earlier failures: "
+            f"{health_input_export.error_message}"
         )
-    try:
-        reported_coverage_vintage_gate = _shadow_frame_gate(
-            "us_national_reported_coverage_vintage_export",
-            lambda: us_reported_coverage_vintage_signal_gate(export_frame),
-            export_frame,
-        )
-    except Exception as error:
-        if not early_terminal_gate_failures:
-            raise
+    reported_coverage_vintage_export = _national_batched_gate(
+        "us_national_reported_coverage_vintage_export",
+        EvidenceContext(frame=export_frame),
+        sample_checks=sample_checks,
+        degraded=bool(early_terminal_gate_failures),
+    )
+    reported_coverage_vintage_gate: GateResult | None = (
+        reported_coverage_vintage_export.verdict
+    )
+    if reported_coverage_vintage_export.error is not None:
         reported_coverage_vintage_gate = None
         early_terminal_gate_failures.append(
             "Reported-coverage vintage signal evaluation crashed in degraded "
-            f"mode; recorded instead of masking earlier failures: {error}"
+            "mode; recorded instead of masking earlier failures: "
+            f"{reported_coverage_vintage_export.error_message}"
         )
-    # A sample build records the export frame's verdict as information, so
-    # the release checks below do not read it; its diagnostics still do.
-    enforced_reported_coverage_vintage_gate = reported_coverage_vintage_gate
-    if reported_coverage_vintage_gate is not None and sample_checks.is_informational(
-        "us_national_reported_coverage_vintage_export"
-    ):
-        sample_checks.fails(
-            "us_national_reported_coverage_vintage_export",
-            reported_coverage_vintage_gate,
-        )
-        enforced_reported_coverage_vintage_gate = None
-    try:
-        other_health_insurance_gate = _shadow_frame_gate(
-            "us_national_other_health_insurance_export",
-            lambda: us_other_health_insurance_signal_gate(export_frame),
-            export_frame,
-        )
-    except Exception as error:
-        if not early_terminal_gate_failures:
-            raise
-        other_health_insurance_gate = None
+    # The release checks below read the export frame's verdict only when the
+    # battery blocks on it: a sample build records it as information; its
+    # diagnostics still read it.
+    enforced_reported_coverage_vintage_gate = _national_enforced(
+        "us_national_reported_coverage_vintage_export", reported_coverage_vintage_gate
+    )
+    other_health_insurance_export = _national_batched_gate(
+        "us_national_other_health_insurance_export",
+        EvidenceContext(frame=export_frame),
+        sample_checks=sample_checks,
+        degraded=bool(early_terminal_gate_failures),
+    )
+    if other_health_insurance_export.error is not None:
         early_terminal_gate_failures.append(
             "Other-health signal evaluation crashed in degraded mode; "
-            f"recorded instead of masking earlier failures: {error}"
+            "recorded instead of masking earlier failures: "
+            f"{other_health_insurance_export.error_message}"
         )
-    if (
-        other_health_insurance_gate is not None
-        and not other_health_insurance_gate.passed
-    ):
+    elif other_health_insurance_export.blocks:
         # Batched, not raised: an in-place raise here masked co-occurring
         # SSI failures and destroyed the diagnostics artifact (microcosm#547).
         early_terminal_gate_failures.extend(
             f"Other health insurance signal failed on the export frame: {failure}"
-            for failure in other_health_insurance_gate.failures
+            for failure in other_health_insurance_export.verdict.failures
         )
-    try:
-        esi_premiums_export_gate = _shadow_frame_gate(
-            "us_national_esi_premiums_export",
-            lambda: us_esi_premiums_signal_gate(export_frame),
-            export_frame,
-        )
-    except Exception as error:
-        if not early_terminal_gate_failures:
-            raise
+    esi_premiums_export = _national_batched_gate(
+        "us_national_esi_premiums_export",
+        EvidenceContext(frame=export_frame),
+        sample_checks=sample_checks,
+        degraded=bool(early_terminal_gate_failures),
+    )
+    esi_premiums_export_gate: GateResult | None = esi_premiums_export.verdict
+    if esi_premiums_export.error is not None:
         esi_premiums_export_gate = None
         early_terminal_gate_failures.append(
             "ESI premium signal evaluation crashed in degraded mode; recorded "
-            f"instead of masking earlier failures: {error}"
+            "instead of masking earlier failures: "
+            f"{esi_premiums_export.error_message}"
         )
-    if (
-        esi_premiums_export_gate is not None
-        and not esi_premiums_export_gate.passed
-        and not args.allow_esi_premium_gaps
-    ):
+    elif esi_premiums_export.blocks:
         early_terminal_gate_failures.extend(
             f"ESI premium signal failed on the export frame: {failure}"
-            for failure in esi_premiums_export_gate.failures
+            for failure in esi_premiums_export.verdict.failures
         )
     if congressional_district_vintage_crosswalk_metadata is not None:
         compilation = {
@@ -24313,17 +24083,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             )
         if current_target_surface is None:
             current_target_surface = target_surface_payload(result)
-        exact_k_incumbent_fit_gate = shadow_gate(
+        exact_k_incumbent_fit_gate = _national_batched_gate(
             "us_national_exact_k_frozen_register_fit",
-            lambda: _exact_k_frozen_register_fit_gate(
-                result,
-                incumbent_diagnostics,
-                target_registry=registry,
-                target_loss_weights=target_loss_weights,
-                configured_loss_basis=target_loss_basis,
-                incumbent_loss_basis=incumbent_loss_basis,
-            ),
-            lambda: EvidenceContext(
+            EvidenceContext(
                 artifacts={
                     "calibration_result": result,
                     "incumbent_diagnostics": incumbent_diagnostics,
@@ -24333,7 +24095,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     "incumbent_loss_basis": incumbent_loss_basis,
                 }
             ),
-        )
+            sample_checks=sample_checks,
+            degraded=False,
+        ).verdict
         exact_k_ladder_provenance = _exact_k_ladder_manifest_payload(
             args=args,
             outcome=ladder_outcome,
@@ -24346,96 +24110,66 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             incumbent_fit_gate=exact_k_incumbent_fit_gate,
             puf_tail_gate=exact_k_puf_tail_gate,
         )
-    enforced_ecps_parity_gate = (
-        None
-        if args.allow_ecps_parity_gaps
-        or sample_checks.is_informational("us_national_ecps_parity")
-        else ecps_parity_gate
+    # The release checks read a stage's verdict only when the battery blocks
+    # on it: a waived or informational failure joins no release line.
+    enforced_ecps_parity_gate = _national_enforced(
+        "us_national_ecps_parity", ecps_parity_gate
     )
-    enforced_degenerate_input_gate = (
-        None
-        if sample_checks.is_informational("us_national_degenerate_input")
-        else degenerate_input_gate
+    enforced_degenerate_input_gate = _national_enforced(
+        "us_national_degenerate_input", degenerate_input_gate
     )
     # The summary the manifests' calibration gate block carries, recorded for
     # certification (microcosm#1585 item 11, PR 4a); None when it crashed.
     release_gate_summary: list[str] | None = None
-    try:
-        gate_failures = shadow_failures(
-            "us_national_release_gates",
-            # Today's call, argument for argument: callers read its
-            # positional arguments (the #547 corridor tests read args[8]).
-            lambda: _release_gate_failures(
-                result,
-                compilation,
-                target_profile_gate,
-                health_input_gate,
-                base_population_gate,
-                incumbent_diagnostics,
-                immigration_gate,
-                enforced_degenerate_input_gate,
-                ecps_parity_gate=enforced_ecps_parity_gate,
-                hours_worked_gate=hours_worked_gate,
-                snap_take_up_gate=snap_take_up_gate,
-                eligibility_inputs_gate=eligibility_inputs_gate,
-                pregnancy_gate=pregnancy_gate,
-                reported_coverage_vintage_gate=enforced_reported_coverage_vintage_gate,
-                snap_discretionary_exemption_gate=snap_discretionary_exemption_gate,
-                target_registry=registry,
-            ),
-            lambda: EvidenceContext(
-                artifacts={
-                    "calibration_result": result,
-                    "target_compilation": compilation,
-                    **{
-                        f"release_gates_{name}": value
-                        for name, value in {
-                            "target_profile_gate": target_profile_gate,
-                            "health_input_gate": health_input_gate,
-                            "base_population_gate": base_population_gate,
-                            "incumbent_diagnostics": incumbent_diagnostics,
-                            "immigration_gate": immigration_gate,
-                            "degenerate_input_gate": enforced_degenerate_input_gate,
-                            "ecps_parity_gate": enforced_ecps_parity_gate,
-                            "hours_worked_gate": hours_worked_gate,
-                            "snap_take_up_gate": snap_take_up_gate,
-                            "eligibility_inputs_gate": eligibility_inputs_gate,
-                            "pregnancy_gate": pregnancy_gate,
-                            "reported_coverage_vintage_gate": (
-                                enforced_reported_coverage_vintage_gate
-                            ),
-                            "snap_discretionary_exemption_gate": (
-                                snap_discretionary_exemption_gate
-                            ),
-                            "target_registry": registry,
-                        }.items()
-                    },
-                }
-            ),
-        )
-        if sample_checks.enabled:
-            gate_failures = _without_sample_target_fit_failures(
-                gate_failures,
-                sample_checks,
-                _release_gate_target_fit_failures(
-                    result,
-                    compilation,
-                    incumbent_diagnostics=incumbent_diagnostics,
-                    target_registry=registry,
-                ),
-            )
-        release_gate_summary = list(gate_failures)
-    except Exception as error:
+    # A sample build's evaluation records the three target-fit parts as
+    # information (sample_checks), and the rest of the checks still fail it.
+    release_gates = _national_batched_gate(
+        "us_national_release_gates",
+        EvidenceContext(
+            artifacts={
+                "calibration_result": result,
+                "target_compilation": compilation,
+                **{
+                    f"release_gates_{name}": value
+                    for name, value in {
+                        "target_profile_gate": target_profile_gate,
+                        "health_input_gate": health_input_gate,
+                        "base_population_gate": base_population_gate,
+                        "incumbent_diagnostics": incumbent_diagnostics,
+                        "immigration_gate": immigration_gate,
+                        "degenerate_input_gate": enforced_degenerate_input_gate,
+                        "ecps_parity_gate": enforced_ecps_parity_gate,
+                        "hours_worked_gate": hours_worked_gate,
+                        "snap_take_up_gate": snap_take_up_gate,
+                        "eligibility_inputs_gate": eligibility_inputs_gate,
+                        "pregnancy_gate": pregnancy_gate,
+                        "reported_coverage_vintage_gate": (
+                            enforced_reported_coverage_vintage_gate
+                        ),
+                        "snap_discretionary_exemption_gate": (
+                            snap_discretionary_exemption_gate
+                        ),
+                        "target_registry": registry,
+                        "sample_checks": sample_checks,
+                    }.items()
+                },
+            }
+        ),
+        sample_checks=sample_checks,
+        degraded=bool(early_terminal_gate_failures),
+    )
+    if release_gates.error is not None:
         # Degraded-mode guard (microcosm#547): the batch must still form and
         # the diagnostics artifact must still be written when earlier
         # terminal failures are pending. Green path raises as before.
-        if not early_terminal_gate_failures:
-            raise
         gate_failures = []
         early_terminal_gate_failures.append(
             "Release gate evaluation crashed in degraded mode; recorded "
-            f"instead of masking earlier failures: {error}"
+            f"instead of masking earlier failures: {release_gates.error_message}"
         )
+    else:
+        release_gate_summary = list(release_gates.verdict.failures)
+        gate_failures = release_gate_summary if release_gates.blocks else []
     # The early terminal failures (SSI gates, other-health signal, degraded-
     # mode guard lines) ride the same list as every other gate group, so the
     # diagnostics artifact records them and the terminal batch aborts on
@@ -24443,6 +24177,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     exact_k_fit_failures = (
         []
         if exact_k_incumbent_fit_gate is None
+        or not _national_blocks("us_national_exact_k_frozen_register_fit")
         else [
             f"Exact-k frozen-register fit failed: {failure}"
             for failure in exact_k_incumbent_fit_gate.failures
@@ -24556,13 +24291,22 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # certification reaches the engine's own refusal; that is the declared,
     # owner-checked, manifest-recorded choice an evidence release makes about
     # any pre-export gate, not a hole here.
-    spm_composition_failures, export_frame_spm_composition = shadow_value(
+    spm_composition_value = GateReturnValue()
+    spm_composition = _national_batched_gate(
         "us_national_spm_composition",
-        lambda: _spm_composition_gate_failures(export_frame, stage="export frame"),
-        lambda: EvidenceContext(
-            frame=export_frame, artifacts={"spm_composition_stage": "export frame"}
+        EvidenceContext(
+            frame=export_frame,
+            artifacts={
+                "spm_composition_stage": "export frame",
+                GATE_RETURN_VALUE: spm_composition_value,
+            },
         ),
-        verdict=lambda value: LegacyVerdict.from_failures(value[0]),
+        sample_checks=sample_checks,
+        degraded=False,
+    )
+    export_frame_spm_composition = spm_composition_value.value[1]
+    spm_composition_failures = (
+        list(spm_composition.verdict.failures) if spm_composition.blocks else []
     )
     terminal_gate_failures.extend(spm_composition_failures)
     terminal_batch_telemetry.stage(
@@ -24597,16 +24341,22 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # build.built_with_model_package. Column names only: no rows are read, and
     # the verdict joins the one batched pre-export raise below, so a refusal
     # names every other failing gate too and mints no H5.
-    stored_input_failures_, export_frame_stored_inputs = shadow_value(
+    stored_inputs_value = GateReturnValue()
+    stored_inputs = _national_batched_gate(
         "us_national_stored_inputs",
-        lambda: _stored_input_gate_failures(
-            export_frame, stage=US_FISCAL_STORED_INPUTS_STAGE
-        ),
-        lambda: EvidenceContext(
+        EvidenceContext(
             frame=export_frame,
-            artifacts={"stored_inputs_stage": US_FISCAL_STORED_INPUTS_STAGE},
+            artifacts={
+                "stored_inputs_stage": US_FISCAL_STORED_INPUTS_STAGE,
+                GATE_RETURN_VALUE: stored_inputs_value,
+            },
         ),
-        verdict=lambda value: LegacyVerdict.from_failures(value[0]),
+        sample_checks=sample_checks,
+        degraded=False,
+    )
+    export_frame_stored_inputs = stored_inputs_value.value[1]
+    stored_input_failures_ = (
+        list(stored_inputs.verdict.failures) if stored_inputs.blocks else []
     )
     terminal_gate_failures.extend(stored_input_failures_)
     terminal_batch_telemetry.stage(
@@ -24660,32 +24410,26 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # asset inputs ship as hard requirements with no exclusion, so this gate is
     # RED on today's asset-less artifacts by design (Deliverable 2 turns it
     # green); that is the gate doing its job, not a bug.
-    try:
-        input_coverage_gate = shadow_gate(
-            "us_national_release_input_coverage",
-            lambda: us_release_input_coverage_gate(export_frame, release_engine),
-            lambda: EvidenceContext(
-                frame=export_frame, artifacts={"release_engine": release_engine}
-            ),
-        )
-    except Exception as exc:
+    input_coverage = _national_batched_gate(
+        "us_national_release_input_coverage",
+        EvidenceContext(
+            frame=export_frame, artifacts={"release_engine": release_engine}
+        ),
+        sample_checks=sample_checks,
+        degraded=bool(terminal_gate_failures),
+    )
+    input_coverage_gate: GateResult | None = input_coverage.verdict
+    if input_coverage.error is not None:
         # Degraded mode only: with earlier pre-export failures on record, a
         # coverage-evaluation crash becomes one more failure line instead of
-        # masking them. On a clean run the exception propagates as before.
-        if not terminal_gate_failures:
-            raise
+        # masking them. On a clean run the build stops on it as before.
         terminal_gate_failures.append(
             "Input coverage failed: evaluation error under earlier gate "
-            f"failures: {type(exc).__name__}: {exc}"
+            f"failures: {input_coverage.error_text}"
         )
         input_coverage_gate = None
     if input_coverage_gate is not None:
-        input_coverage_failed = (
-            sample_checks.fails(
-                "us_national_release_input_coverage", input_coverage_gate
-            )
-            and not args.allow_input_coverage_gaps
-        )
+        input_coverage_failed = input_coverage.blocks
         if input_coverage_failed:
             terminal_gate_failures.extend(
                 f"Input coverage failed: {failure}"
@@ -24729,29 +24473,21 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # sparse default paths; the verdict ships as the esi_premiums gate
     # evidence, with the base and export signal verdicts beside it so a waived
     # assignment failure stays on the record.
-    try:
-        esi_premiums_anchor_gate = shadow_gate(
-            "us_national_esi_premiums_anchor",
-            lambda: us_esi_premiums_anchor_gate(export_frame, time_period=PERIOD),
-            lambda: EvidenceContext(
-                frame=export_frame, artifacts={"time_period": PERIOD}
-            ),
-        )
-    except Exception as exc:
-        if not terminal_gate_failures:
-            raise
+    esi_premiums_anchor = _national_batched_gate(
+        "us_national_esi_premiums_anchor",
+        EvidenceContext(frame=export_frame, artifacts={"time_period": PERIOD}),
+        sample_checks=sample_checks,
+        degraded=bool(terminal_gate_failures),
+    )
+    esi_premiums_anchor_gate: GateResult | None = esi_premiums_anchor.verdict
+    if esi_premiums_anchor.error is not None:
         terminal_gate_failures.append(
             "ESI premiums failed: evaluation error under earlier gate "
-            f"failures: {type(exc).__name__}: {exc}"
+            f"failures: {esi_premiums_anchor.error_text}"
         )
         esi_premiums_anchor_gate = None
     if esi_premiums_anchor_gate is not None:
-        esi_premiums_failed = (
-            sample_checks.fails(
-                "us_national_esi_premiums_anchor", esi_premiums_anchor_gate
-            )
-            and not args.allow_esi_premium_gaps
-        )
+        esi_premiums_failed = esi_premiums_anchor.blocks
         if esi_premiums_failed:
             terminal_gate_failures.extend(
                 f"ESI premiums failed: {failure}"
@@ -24825,24 +24561,22 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     }
     # The check loads the reference frame itself, so the frame is freed when
     # the check returns or raises.
-    export_input_mass_gate = _record_export_input_mass_gate(
+    # The battery measures with the thresholds us/gates.json declares.
+    export_input_mass = _record_export_input_mass_gate(
         export_frame,
         base_frame,
         reference_h5=args.export_input_mass_reference_h5,
         reference_name=export_reference_name,
         reference_record=export_input_mass_reference,
-        relative_tolerance=args.input_mass_relative_tolerance,
-        minimum_reference_total=args.input_mass_minimum_reference_total,
         terminal_gate_failures=terminal_gate_failures,
+        sample_checks=sample_checks,
     )
     # A reference the gate never evaluated is still named, but marked so no
     # reader takes its bytes as what the parity verdict saw.
-    export_input_mass_reference["evaluated"] = export_input_mass_gate is not None
-    if export_input_mass_gate is not None:
-        input_mass_parity_failed = (
-            sample_checks.fails("us_national_export_input_mass", export_input_mass_gate)
-            and not args.allow_input_mass_drift
-        )
+    export_input_mass_reference["evaluated"] = export_input_mass is not None
+    if export_input_mass is not None:
+        export_input_mass_gate = export_input_mass.verdict
+        input_mass_parity_failed = export_input_mass.blocks
         if input_mass_parity_failed:
             terminal_gate_failures.extend(
                 f"Input mass parity failed: {failure}"
@@ -24907,9 +24641,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     )
     # The tail gate above is base_frame's last reader; the export frame and the
     # written H5 carry everything later stages read. Rebinding the name frees
-    # the frame. A ``del`` would do the same, but ruff would then report the
-    # shadow-gate lambdas above, which read the name while they run, as reading
-    # an undefined name.
+    # the frame.
     base_frame = None
     # Batched pre-export raise: the calibration battery, SPM measurement
     # composition, stored model inputs, input coverage,
@@ -24924,6 +24656,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # certified tier while its failures stand, and only an evidence-tier
     # certification, which needs an owner for every failure, can ship them.
     build_refusal: RuntimeError | None = None
+    # An entry the build never evaluated, where the battery's rule blocks on
+    # its absent evidence, fails the build here with the others, so its
+    # weight evidence is written as every failed build's is. The written
+    # file's own check runs after the write.
+    terminal_gate_failures.extend(
+        _national_absent_evidence_lines(
+            excluding=("us_national_stored_inputs_written",)
+        )
+    )
     if terminal_gate_failures:
         # Gate-failure path ONLY (microcosm#568 review): the exact calibrated
         # weight vector — with the ordered household ids it aligns to, bound
@@ -24978,24 +24719,23 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # writer's output; the written bytes are graded whatever the gate reached
     # and must earn the same verdict (no refusal, if the gate could not
     # evaluate).
-    stored_input_premise_failure = shadow_value(
+    stored_inputs_written = _national_batched_gate(
         "us_national_stored_inputs_written",
-        lambda: _written_stored_input_verdict_mismatch(
-            dataset_path, export_frame_stored_inputs
-        ),
-        lambda: EvidenceContext(
+        EvidenceContext(
             artifacts={
                 "dataset_path": dataset_path,
                 "pre_export_stored_inputs": export_frame_stored_inputs,
             }
         ),
-        verdict=lambda mismatch: LegacyVerdict.from_failures(
-            [] if mismatch is None else [mismatch]
-        ),
+        sample_checks=sample_checks,
+        degraded=False,
     )
-    if stored_input_premise_failure is not None:
-        artifact_integrity_failures.append(stored_input_premise_failure)
-        terminal_gate_failures.append(stored_input_premise_failure)
+    if stored_inputs_written.blocks:
+        artifact_integrity_failures.extend(stored_inputs_written.verdict.failures)
+        terminal_gate_failures.extend(stored_inputs_written.verdict.failures)
+    # The build's last gate has run: the battery records every phase and
+    # writes its report, and keeps its block for the refusal below.
+    gate_battery_block = _finish_national_gate_battery()
     # The writer was the engine's last use; post-export scoring builds its own.
     # It is released here, not between the write and the written file's check,
     # which stays right after the write; that check reads column names and the
@@ -25040,16 +24780,27 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         release_root / f"base_{base_h5.name}",
         authenticated_pool_h5=authenticated_pool_h5,
     )
-    if build_refusal is not None or artifact_integrity_failures:
+    if (
+        build_refusal is not None
+        or artifact_integrity_failures
+        or gate_battery_block is not None
+    ):
         # The refusal names every failure the record carries, those found
-        # after the H5 write included. A build whose written file failed its
-        # own checks exits as a refusal (exit 1), not with
+        # after the H5 write included, after the battery's block: its entry
+        # ids, their lines and its report. A build whose written file failed
+        # its own checks exits as a refusal (exit 1), not with
         # US_BUILD_FAILED_RELEASE_GATES_EXIT: no tier certifies it, so a
         # driver must not keep it for certification.
         build_refusal = (
-            RuntimeError("Release gates failed: " + "; ".join(terminal_gate_failures))
+            RuntimeError(
+                _release_gate_refusal_message(
+                    terminal_gate_failures, gate_battery_block
+                )
+            )
             if artifact_integrity_failures
-            else _BuildFailedReleaseGatesError(terminal_gate_failures)
+            else _BuildFailedReleaseGatesError(
+                terminal_gate_failures, blocked=gate_battery_block
+            )
         )
     timing["build_seconds"] = time.perf_counter() - build_started
     build_record_path = _write_us_build_record(

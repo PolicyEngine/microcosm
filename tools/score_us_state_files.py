@@ -344,9 +344,19 @@ def score_state_files(
     )
     target_specs = target_registry.specs
 
-    target_profile_gate = release.target_profile_coverage_gate(
-        target_specs,
-        release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
+    from microcosm.build.gate_battery import EvidenceContext
+
+    # The release's gates, through the gate battery's bindings.
+    target_profile_gate = release._national_gate_verdict(
+        "us_national_target_profile_coverage",
+        EvidenceContext(
+            artifacts={
+                "target_specs": target_specs,
+                "target_coverage_requirements": (
+                    release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS
+                ),
+            }
+        ),
     )
     legacy_formula_owned_inputs: dict[str, list[str]] = {}
     if allow_legacy_formula_owned_inputs:
@@ -356,11 +366,16 @@ def score_state_files(
     base_frame, base_population_repair = release._with_base_population_mass_repair(
         base_frame
     )
-    base_population_gate = release._base_population_scale_gate(
-        base_frame,
-        mass_repair=base_population_repair,
+    base_population_gate = release._national_gate_verdict(
+        "us_national_base_population_scale",
+        EvidenceContext(
+            frame=base_frame,
+            artifacts={"base_population_mass_repair": base_population_repair},
+        ),
     )
-    health_input_gate = release._health_input_signal_gate(base_frame)
+    health_input_gate = release._national_gate_verdict(
+        "us_national_health_input", EvidenceContext(frame=base_frame)
+    )
     target_materialization_cache_context = (
         {
             "base_dataset_sha256": collection_sha256,

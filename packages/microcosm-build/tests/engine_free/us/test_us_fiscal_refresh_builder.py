@@ -14,7 +14,7 @@ import weakref
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from types import CodeType, SimpleNamespace
+from types import SimpleNamespace
 
 import h5py
 import hypothesis
@@ -52,6 +52,9 @@ from microcosm.frame import (
 from test_support.microcosm_build.published_target_surfaces import (
     published_national_build_ids,
     published_national_target_surfaces,
+)
+from test_support.microcosm_build.us_national_gate_battery import (
+    armed_national_gate_battery,
 )
 from test_support.microcosm_diagnostics.json_schema import (
     load_strict_json,
@@ -2694,12 +2697,13 @@ def test_scf_education_debt_stage_runs_its_gate_and_writes_its_fit(
         scf_2025_full_extract=Path("p25i6.dta"),
     )
     fit_path = tmp_path / "release" / "us_scf_education_debt_fit.json"
-    assert (
-        builder._with_scf_education_debt_stage(
+    with armed_national_gate_battery(
+        builder, tmp_path / "out", at_phase="assembled", scf_education_debt=True
+    ):
+        staged = builder._with_scf_education_debt_stage(
             frame, args=args, telemetry=None, fit_path=fit_path
         )
-        is frame
-    )
+    assert staged is frame
     assert calls == [
         f"load:{Path('rscfp2025.dta')}:{Path('p25i6.dta')}",
         f"impute:7:{builder.PERIOD}",
@@ -2717,7 +2721,16 @@ def test_scf_education_debt_stage_runs_its_gate_and_writes_its_fit(
             failures=("constant column",),
         ),
     )
-    with pytest.raises(RuntimeError, match="SCF education-debt signal failed"):
+    # The gate battery stops the build at the stage's entry.
+    with (
+        armed_national_gate_battery(
+            builder, tmp_path / "out", at_phase="assembled", scf_education_debt=True
+        ),
+        pytest.raises(
+            RuntimeError,
+            match=re.escape("[us_national_scf_education_debt] constant column"),
+        ),
+    ):
         builder._with_scf_education_debt_stage(
             frame, args=args, telemetry=None, fit_path=None
         )
@@ -3255,42 +3268,71 @@ def test_cli_result_names_the_build_and_its_publication_commands(
     assert builder.main.__annotations__["return"] in {None, "None"}
 
 
+def _national_battery_gate(entry_id: str) -> str:
+    """The gate the national gate battery's binding calls for ``entry_id``."""
+
+    from microcosm.build.us_runtime.battery_bindings import us_gate_specs
+    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+
+    (entry,) = [
+        entry
+        for entry in us_scoped_gate_manifest("us_national").gates
+        if entry.id == entry_id
+    ]
+    (spec,) = [
+        spec
+        for spec in us_gate_specs("us_national")
+        if spec.check == entry.parameters["check"]
+    ]
+    return spec.gate
+
+
 def test_frozen_support_selection_is_followed_by_weeks_unemployed_regate() -> None:
     builder = _load_builder_module()
     source = Path(builder.__file__).read_text(encoding="utf-8")
 
-    # The tail checks and the regate may run inside their gate battery shadow
-    # sites (microcosm#1585 item 11): `_shadow_tail_survival` makes today's
-    # tail call, and the regate runs in the lambda its site evaluates at once.
-    tail_check = (
-        r"(?:assert_puf_capital_gains_tail_survives_selection|_shadow_tail_survival)\("
+    # The tail checks and the regate are gate battery sites (microcosm#1585
+    # item 11): each evaluates its entry, whose binding calls the gate.
+    assert _national_battery_gate("us_national_capital_gains_tail_presence") == (
+        "tool:assert_puf_capital_gains_tail_survives_selection"
     )
-    if hasattr(builder, "_shadow_tail_survival"):
-        assert "assert_puf_capital_gains_tail_survives_selection(" in (
-            inspect.getsource(builder._shadow_tail_survival)
-        )
+    assert _national_battery_gate("us_national_capital_gains_tail_retention") == (
+        "tool:assert_puf_capital_gains_tail_survives_selection"
+    )
+    assert _national_battery_gate("us_national_weeks_unemployed_post_selection") == (
+        "tool:us_weeks_unemployed_signal_gate"
+    )
     base_load = source.index(
         "base_frame = _load_frame(base_h5, expected_sha256=base_dataset_sha256)"
     )
     tail_presence = (
-        re.compile(r"capital_gains_tail_presence = " + tail_check)
+        re.compile(
+            r"capital_gains_tail_presence = _national_tail_survival\(\s*"
+            r'"us_national_capital_gains_tail_presence"'
+        )
         .search(source, base_load)
         .start()
     )
     selection = source.index("base_frame, selection_report = select_frozen_support(")
-    tail_retention = re.compile(tail_check).search(source, selection).start()
-    regate = re.search(
-        r"post_selection_weeks_unemployed_gate = (?:_shadow_frame_gate\(\s*"
-        r'"us_national_weeks_unemployed_post_selection",\s*lambda: )?'
-        r"us_weeks_unemployed_signal_gate\(",
-        source,
-    ).start()
+    tail_retention = (
+        re.compile(
+            r'_national_tail_survival\(\s*"us_national_capital_gains_tail_retention"'
+        )
+        .search(source, selection)
+        .start()
+    )
+    regate = (
+        re.compile(
+            r'_national_frame_gate\(\s*"us_national_weeks_unemployed_post_selection"'
+        )
+        .search(source, selection)
+        .start()
+    )
     mass_repair = source.index(
         "base_frame, base_population_repair = _with_base_population_mass_repair("
     )
 
     assert base_load < tail_presence < selection < tail_retention < regate < mass_repair
-    assert "Post-selection weeks-unemployed input signal failed" in source
 
 
 def test_sipp_person_file_read_covers_every_donor_table_column() -> None:
@@ -6860,12 +6902,16 @@ def _assert_stored_input_abort(builder, *, captured, release_dir, mode) -> None:
     at the certified tier (microcosm#1585 item 11, PR 4a). A premise failure
     is recorded too, once the H5 is written, as a failure of the written
     artifact that no tier certifies (review of #1672). Neither mints a
-    manifest.
+    manifest. Either way the gate battery blocks at the terminal phase on the
+    verdict's entry, and its message comes first.
     """
 
     with pytest.raises(RuntimeError) as abort:
         builder.main()
 
+    block, separator, batched = str(abort.value).partition("\nRelease gates failed: ")
+    assert separator, str(abort.value)
+    assert block.startswith("Gate battery blocked at phase 'terminal' (report: ")
     assert captured["stored_input_gate_stages"] == ["export frame"]
     assert not (release_dir / "release_manifest.json").exists()
     assert not (release_dir / "build_manifest.json").exists()
@@ -6874,9 +6920,10 @@ def _assert_stored_input_abort(builder, *, captured, release_dir, mode) -> None:
     # the tool writes every gate's evidence before the batched raise.
     evidence = json.loads((release_dir / "stored_inputs.json").read_text())
     if mode == "stored_input_refused":
-        assert str(abort.value) == (
-            f"Release gates failed: {STORED_INPUT_REFUSAL_FIXTURE}"
+        assert block.endswith(
+            f"\n  - [us_national_stored_inputs] {STORED_INPUT_REFUSAL_FIXTURE}"
         )
+        assert batched == STORED_INPUT_REFUSAL_FIXTURE
         assert captured["stored_input_post_write_check"] == (
             captured["written_dataset"],
             captured["written_dataset"],
@@ -6894,9 +6941,10 @@ def _assert_stored_input_abort(builder, *, captured, release_dir, mode) -> None:
         # A green build's written file failing its premise is recorded too, so
         # its H5 never stands without a record marking it failed (review of
         # #1672); no tier certifies it, so it exits as a refusal.
-        assert str(abort.value) == (
-            f"Release gates failed: {STORED_INPUT_PREMISE_FIXTURE}"
+        assert block.endswith(
+            f"\n  - [us_national_stored_inputs_written] {STORED_INPUT_PREMISE_FIXTURE}"
         )
+        assert batched == STORED_INPUT_PREMISE_FIXTURE
         assert type(abort.value) is RuntimeError
         record = json.loads(
             (release_dir.parent / builder.US_BUILD_RECORD_FILENAME).read_text()
@@ -8602,7 +8650,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 == '{"stale": true}'
             )
             return builder.GateResult(
-                name="input_coverage",
+                name="us_release_input_coverage",
                 passed=True,
                 details={"checked": True},
             )
@@ -8611,7 +8659,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             captured["terminal_gate_events"].append("input_mass_parity")
             captured["export_input_mass_kwargs"] = kwargs
             return builder.GateResult(
-                name="export_input_mass_parity",
+                name="input_mass_parity",
                 passed=True,
                 details={"checked": True},
             )
@@ -8658,7 +8706,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 )
             return (
                 builder.GateResult(
-                    name="qrf_tail_concentration",
+                    name="tail_concentration",
                     passed=True,
                     details={"reviewed_exclusions": []},
                 ),
@@ -9222,7 +9270,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         builder,
         "us_take_up_signal_gate",
         lambda frame: builder.GateResult(
-            name="us_take_up_signal",
+            name="take_up_signal",
             passed=True,
             details={"checked": True},
         ),
@@ -9376,7 +9424,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         builder,
         "us_wic_claim_signal_gate",
         lambda frame: builder.GateResult(
-            name="wic_claim_signal",
+            name="wic_claim_input_signal",
             passed=True,
             details={"checked": True},
         ),
@@ -9915,7 +9963,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         builder,
         "_ecps_parity_gate",
         lambda frame: builder.GateResult(
-            name="ecps_parity",
+            name="parity",
             passed=True,
             details={"checked": True},
         ),
@@ -9980,7 +10028,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             eligibility_recorder(frame, eligibility)
         return frame, {}
 
-    def fake_medicaid_gate(diagnostics):
+    def fake_medicaid_gate(diagnostics, *, tolerance):
         captured["health_stage_events"].append("medicaid_gate")
         return builder.GateResult(
             name="medicaid_take_up",
@@ -10091,7 +10139,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_snap_state_take_up_gate",
-        lambda diagnostics: builder.GateResult(
+        lambda diagnostics, *, tolerance: builder.GateResult(
             name="snap_state_take_up",
             passed=True,
             details={"checked": True},
@@ -10376,7 +10424,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             # must arrive here, failures intact, and ride the single
             # terminal batch. Emitting from the argument (the real
             # function's contract) proves the un-raised object reached us.
-            degenerate_gate = args[7]
+            degenerate_gate = kwargs["degenerate_input_gate"]
             assert degenerate_gate is not None
             assert not degenerate_gate.passed
             return [
@@ -10467,9 +10515,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         # further lines after them.
         message = str(exc)
         if terminal_mode == "spm_missing_pool":
-            assert message == (
-                "Release gates failed: SPM independence role signal failed: "
-                "person columns missing: ['is_spm_independent_minor_role']."
+            # The gate battery stops the build at the stage's entry
+            # (microcosm#1585 item 11), with its message.
+            assert message.startswith(
+                "Gate battery blocked at phase 'assembled' (report: "
+            )
+            assert message.endswith(
+                "\n  - [us_national_spm_independence_role] person columns "
+                "missing: ['is_spm_independent_minor_role']."
             )
             assert not captured["spm_signal_gate"].passed
             assert captured["spm_signal_gate"].details == {
@@ -10482,7 +10535,15 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         assert captured["spm_stage_calls"] == (
             [] if prepared_pool else [{"seed": 0, "time_period": builder.PERIOD}]
         )
+        # The gate battery's block leads the refusal (microcosm#1585 item 11):
+        # the phase it stopped at, each blocking entry's lines and its
+        # report. The batched lines follow it, as before.
+        block, separator, batched = message.partition("\nRelease gates failed: ")
+        assert block.startswith("Gate battery blocked at phase "), message
+        assert separator, message
+        message = "Release gates failed: " + batched
         if terminal_mode == "puf_tail":
+            assert "\n  - [us_national_exact_k_puf_capital_gains_tail] " in block
             assert message.startswith(
                 "Release gates failed: Exact-k PUF capital-gains tail failed: "
                 "fixture PUF own-tail donor missing"
@@ -18523,22 +18584,19 @@ def test_main_runs_cross_register_and_take_up_contract_preflights() -> None:
     """
     builder = _load_builder_module()
     code = builder._main.__code__
-    # A preflight may run inside the lambda its gate battery shadow site
-    # evaluates at once (microcosm#1585 item 11), so main's lambdas count.
-    called = set(code.co_names).union(
-        *(
-            constant.co_names
-            for constant in code.co_consts
-            if isinstance(constant, CodeType) and constant.co_name == "<lambda>"
-        )
-    )
+    called = set(code.co_names)
     for preflight in (
         "assert_release_input_coverage_manifest_current",
-        "us_register_consistency_gate",
         "assert_take_up_contract_current",
         "assert_take_up_treatments_consistent",
     ):
         assert preflight in called, f"main() no longer calls {preflight}"
+    # The register-consistency preflight is a gate battery site (microcosm#1585
+    # item 11): main evaluates its entry, whose binding calls the gate.
+    assert "us_national_register_consistency" in code.co_consts
+    assert _national_battery_gate("us_national_register_consistency") == (
+        "tool:us_register_consistency_gate"
+    )
 
 
 def _spm_state_frame(states: list[str], *, split_unit: bool = False):
@@ -19888,16 +19946,21 @@ class _RecordingTelemetry:
 
 
 def _record_qrf_tail(builder, tmp_path, frame, *, register, allow, failures):
+    """The terminal tail check, under the run's gate battery: ``allow`` is
+    the run's --allow-qrf-tail-concentration, which waives the entry."""
     recorder = _RecordingTelemetry()
-    register_failures = builder._record_qrf_tail_concentration_gate(
-        frame,
-        base_frame=frame,
-        exclusions_path=register,
-        allow_concentration=allow,
-        terminal_gate_failures=failures,
-        release_dir=tmp_path,
-        telemetry=builder._TerminalBatchProgress(recorder, failures),
-    )
+    with armed_national_gate_battery(
+        builder, tmp_path / "out", allow_qrf_tail_concentration=allow
+    ):
+        register_failures = builder._record_qrf_tail_concentration_gate(
+            frame,
+            base_frame=frame,
+            exclusions_path=register,
+            allow_concentration=allow,
+            terminal_gate_failures=failures,
+            release_dir=tmp_path,
+            telemetry=builder._TerminalBatchProgress(recorder, failures),
+        )
     return register_failures, recorder
 
 
@@ -19922,15 +19985,16 @@ def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
     failures: list[str] = []
     recorder = _RecordingTelemetry()
 
-    register_failures = builder._record_qrf_tail_concentration_gate(
-        export,
-        base_frame=base,
-        exclusions_path=None,
-        allow_concentration=False,
-        terminal_gate_failures=failures,
-        release_dir=tmp_path,
-        telemetry=builder._TerminalBatchProgress(recorder, failures),
-    )
+    with armed_national_gate_battery(builder, tmp_path / "out"):
+        register_failures = builder._record_qrf_tail_concentration_gate(
+            export,
+            base_frame=base,
+            exclusions_path=None,
+            allow_concentration=False,
+            terminal_gate_failures=failures,
+            release_dir=tmp_path,
+            telemetry=builder._TerminalBatchProgress(recorder, failures),
+        )
 
     assert register_failures == []
     assert failures == []
@@ -20451,12 +20515,13 @@ def test_enforce_ssi_delivery_returns_batch_failures_and_writes_the_basis(
     release_dir = tmp_path / "release"
     release_dir.mkdir()
 
-    failures, gate_result = builder._enforce_ssi_take_up_delivery(
-        diagnostics,
-        targets=_SSI_BAND_TARGETS,
-        release_dir=release_dir,
-        telemetry=None,
-    )
+    with armed_national_gate_battery(builder, tmp_path / "out"):
+        failures, gate_result = builder._enforce_ssi_take_up_delivery(
+            diagnostics,
+            targets=_SSI_BAND_TARGETS,
+            release_dir=release_dir,
+            telemetry=None,
+        )
 
     assert failures
     # The returned gate result is the manifest receipt for this run.
@@ -20489,12 +20554,13 @@ def test_enforce_ssi_delivery_passes_in_tolerance_and_writes_nothing(
     release_dir = tmp_path / "release"
     release_dir.mkdir()
 
-    failures, gate_result = builder._enforce_ssi_take_up_delivery(
-        diagnostics,
-        targets=_SSI_BAND_TARGETS,
-        release_dir=release_dir,
-        telemetry=None,
-    )
+    with armed_national_gate_battery(builder, tmp_path / "out"):
+        failures, gate_result = builder._enforce_ssi_take_up_delivery(
+            diagnostics,
+            targets=_SSI_BAND_TARGETS,
+            release_dir=release_dir,
+            telemetry=None,
+        )
 
     assert failures == []
     assert gate_result.passed
@@ -20521,12 +20587,13 @@ def test_enforce_ssi_delivery_survives_unwritable_retry_artifact(
     release_dir = tmp_path / "release"
     release_dir.mkdir()
 
-    failures, gate_result = builder._enforce_ssi_take_up_delivery(
-        diagnostics,
-        targets=_SSI_BAND_TARGETS,
-        release_dir=release_dir,
-        telemetry=None,
-    )
+    with armed_national_gate_battery(builder, tmp_path / "out"):
+        failures, gate_result = builder._enforce_ssi_take_up_delivery(
+            diagnostics,
+            targets=_SSI_BAND_TARGETS,
+            release_dir=release_dir,
+            telemetry=None,
+        )
 
     assert failures
     assert not gate_result.passed
@@ -21297,28 +21364,29 @@ def _b4923c_facts(values: dict[int, int]) -> list[dict]:
     ]
 
 
-def test_the_esi_anchor_feed_check_passes_on_the_banked_series() -> None:
+def test_the_esi_anchor_feed_check_passes_on_the_banked_series(tmp_path) -> None:
     builder = _load_builder_module()
     facts = _b4923c_facts(
         {2023: 923_195_000_000, 2024: 977_034_000_000, 2025: 1_027_929_000_000}
     )
-    assert (
-        builder._check_us_esi_anchor_against_feed(
-            facts, allow_unpinned_feed=False, allow_esi_premium_gaps=False
-        )
-        == []
-    )
+    with armed_national_gate_battery(builder, tmp_path / "out"):
+        assert builder._check_us_esi_anchor_against_feed(facts) == []
 
 
-def test_the_esi_anchor_feed_check_refuses_a_feed_that_disagrees() -> None:
-    """A revised or missing B4923C fact stops a release build."""
+def test_the_esi_anchor_feed_check_refuses_a_feed_that_disagrees(tmp_path) -> None:
+    """A revised or missing B4923C fact stops a release build: the gate
+    battery blocks on the entry, with the flags that waive it."""
     builder = _load_builder_module()
     # BEA's pre-revision 2024 value, and no 2025 fact.
     facts = _b4923c_facts({2023: 923_195_000_000, 2024: 1_002_920_000_000})
-    with pytest.raises(SystemExit, match="anchor differs from the Chronicle feed"):
-        builder._check_us_esi_anchor_against_feed(
-            facts, allow_unpinned_feed=False, allow_esi_premium_gaps=False
-        )
+    with (
+        armed_national_gate_battery(builder, tmp_path / "out"),
+        pytest.raises(
+            RuntimeError, match=re.escape("[us_national_esi_anchor_feed]")
+        ) as stopped,
+    ):
+        builder._check_us_esi_anchor_against_feed(facts)
+    assert "--allow-unpinned-feed or --allow-esi-premium-gaps" in str(stopped.value)
 
 
 @pytest.mark.parametrize(
@@ -21326,16 +21394,18 @@ def test_the_esi_anchor_feed_check_refuses_a_feed_that_disagrees() -> None:
     [(True, False), (False, True), (True, True)],
 )
 def test_a_waived_esi_anchor_feed_mismatch_stays_on_the_record(
-    allow_unpinned_feed, allow_esi_premium_gaps
+    tmp_path, allow_unpinned_feed, allow_esi_premium_gaps
 ) -> None:
     """A diagnostic flag lets the build go on; the difference is recorded."""
     builder = _load_builder_module()
     facts = _b4923c_facts({2023: 923_195_000_000, 2024: 1_002_920_000_000})
-    mismatches = builder._check_us_esi_anchor_against_feed(
-        facts,
+    with armed_national_gate_battery(
+        builder,
+        tmp_path / "out",
         allow_unpinned_feed=allow_unpinned_feed,
         allow_esi_premium_gaps=allow_esi_premium_gaps,
-    )
+    ):
+        mismatches = builder._check_us_esi_anchor_against_feed(facts)
     assert len(mismatches) == 2
     evidence = builder._esi_anchor_feed_evidence(mismatches, enforced=False)
     assert evidence == {
@@ -21535,12 +21605,24 @@ def test__spm_composition_report__frame_without_spm_units__raises_for_the_adviso
         builder._spm_composition_report(frame)
 
 
+def _names_entry(call, entry_id: str) -> bool:
+    """Whether ``call``'s first argument is the gate battery entry ``entry_id``."""
+
+    import ast
+
+    return bool(call.args) and (
+        isinstance(call.args[0], ast.Constant) and call.args[0].value == entry_id
+    )
+
+
 def test_spm_composition_gate_rides_the_batched_pre_export_raise() -> None:
     """Pin the WIRING, not just the helper.
 
     Every other test here calls ``_spm_composition_gate_failures`` directly, so
-    deleting its call from ``_main()`` would leave them all green while the
-    release stopped refusing anything. This is the same AST ordering idiom
+    deleting its site from ``_main()`` would leave them all green while the
+    release stopped refusing anything. The site evaluates the gate battery's
+    ``us_national_spm_composition`` entry, whose binding calls the gate
+    (microcosm#1585 item 11). This is the same AST ordering idiom
     ``test_release_h5_write_sits_between_batched_raise_and_smoke`` uses, and it
     pins the three properties the placement exists for: the gate is evaluated
     exactly once, its verdict joins the single batched pre-export failure list,
@@ -21575,7 +21657,9 @@ def test_spm_composition_gate_rides_the_batched_pre_export_raise() -> None:
                 if isinstance(func, ast.Attribute)
                 else getattr(func, "id", None)
             )
-            if name == "_spm_composition_gate_failures":
+            if name == "_national_batched_gate" and _names_entry(
+                node, "us_national_spm_composition"
+            ):
                 gate_calls.append(node.lineno)
             elif name == "write_dataset":
                 writes.append(node.lineno)
@@ -21646,16 +21730,21 @@ def test_spm_composition_gate_is_not_guarded_by_skip_reform_validation() -> None
     assert guarded_lines(certify_source), (
         "expected at least one --skip-reform-validation guard"
     )
-    assert not _calls_named(
-        _builder_function(builder, "_certify_us_build"),
-        "_spm_composition_gate_failures",
-    )
+    certify = _builder_function(builder, "_certify_us_build")
+    assert not _calls_named(certify, "_spm_composition_gate_failures")
+    assert not [
+        node
+        for node in ast.walk(certify)
+        if isinstance(node, ast.Call)
+        and _names_entry(node, "us_national_spm_composition")
+    ]
     skipped_lines = guarded_lines(source)
     gate_calls = [
         node.lineno
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        and getattr(node.func, "id", None) == "_spm_composition_gate_failures"
+        and getattr(node.func, "id", None) == "_national_batched_gate"
+        and _names_entry(node, "us_national_spm_composition")
     ]
     assert gate_calls and not skipped_lines.intersection(gate_calls), (
         "--skip-reform-validation must not disable the SPM composition gate; "
@@ -22276,7 +22365,7 @@ def test_main_reports_actual_dry_run_outcome(
         assert run_events[0]["details"]["failure_class"] == "build_failure"
 
 
-def test_a_dry_run_reports_a_waived_esi_anchor_feed_mismatch() -> None:
+def test_a_dry_run_reports_a_waived_esi_anchor_feed_mismatch(tmp_path) -> None:
     """microcosm#454: a dry run stops before esi_premiums.json, so the report
     carries a B4923C difference that --allow-unpinned-feed let through."""
 
@@ -22304,9 +22393,12 @@ def test_a_dry_run_reports_a_waived_esi_anchor_feed_mismatch() -> None:
         "mismatches": [],
     }
     facts = _b4923c_facts({2023: 923_195_000_000, 2024: 1_002_920_000_000})
-    dry_run.esi_anchor_feed_mismatches = builder._check_us_esi_anchor_against_feed(
-        facts, allow_unpinned_feed=True, allow_esi_premium_gaps=False
-    )
+    with armed_national_gate_battery(
+        builder, tmp_path / "out", allow_unpinned_feed=True
+    ):
+        dry_run.esi_anchor_feed_mismatches = builder._check_us_esi_anchor_against_feed(
+            facts
+        )
     inputs = dry_run.inputs()
     assert inputs["waivers"]["allow_unpinned_feed"] is True
     assert inputs["esi_anchor_feed"]["enforced"] is False
@@ -23574,7 +23666,7 @@ def test_a_rerun_into_an_out_awaiting_certification_stops_before_any_work(
 ) -> None:
     """main refuses an --out holding a build awaiting certification with its
     first refusals, before the base download, any output directory or the
-    gate shadow's files, and leaves the build as it was (review of #1672)."""
+    gate battery's report, and leaves the build as it was (review of #1672)."""
     builder = _load_builder_module()
     path, _ = _build_record_fixture(builder, tmp_path)
     out = path.parent
@@ -25114,9 +25206,12 @@ def test_a_sample_run_records_its_household_count_checks_instead_of_failing() ->
 
     checks = builder._SampleInformationalChecks(enabled=True)
 
-    assert checks.fails("us_national_farm_business_income", farm) is False
-    assert checks.fails("us_national_casualty_loss", casualty) is False
-    assert checks.fails("us_national_pregnancy", pregnancy) is True
+    # The gate battery decides whether a check fails the build (the run's
+    # --sample-receipt waives the entries recorded here); the record keeps
+    # each informational check's verdict, and nothing of the others.
+    checks.note("us_national_farm_business_income", farm)
+    checks.note("us_national_casualty_loss", casualty)
+    checks.note("us_national_pregnancy", pregnancy)
     assert (
         checks.enforced("us_national_release_gates.zero_support_targets", zero_support)
         == []
@@ -25142,10 +25237,11 @@ def test_a_sample_run_records_its_household_count_checks_instead_of_failing() ->
     assert "us_national_qbi_inputs" in record["not_run"]
     assert "us_national_farm_business_income" not in record["not_run"]
     with pytest.raises(RuntimeError, match="recorded twice"):
-        checks.fails("us_national_farm_business_income", farm)
-    # Without the flag every check fails the build as before.
+        checks.note("us_national_farm_business_income", farm)
+    # Without the flag nothing is recorded, and every check fails the build
+    # as before.
     plain = builder._SampleInformationalChecks(enabled=False)
-    assert plain.fails("us_national_farm_business_income", farm) is True
+    plain.note("us_national_farm_business_income", farm)
     assert (
         plain.enforced("us_national_release_gates.zero_support_targets", zero_support)
         == zero_support
@@ -25175,13 +25271,47 @@ def test_a_sample_run_records_the_checks_the_survey_found_size_dependent() -> No
         if check.entry is not None:
             assert check.entry in declared, key
             assert key == check.entry or key.startswith(f"{check.entry}."), key
-    # Every one is routed through the sample record where the build runs it.
+    # Every one is routed through the sample record where the build runs it:
+    # an entry's own check where a gate battery site evaluates the entry with
+    # the build's record, which notes its verdict; a part of the release
+    # checks where the build records each part's lines; and a part of another
+    # entry's check, or a check no entry carries, where the build records
+    # its lines.
+    import ast
+
     source = (
         _TEST_PATHS.repository / "tools" / "build_us_fiscal_refresh_release.py"
     ).read_text()
+    noted = set()
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id.startswith("_national_")
+            and node.args
+            and any(
+                keyword.arg == "sample_checks"
+                and ast.unparse(keyword.value) == "sample_checks"
+                for keyword in node.keywords
+            )
+        ):
+            first = node.args[0]
+            for literal in first.elts if isinstance(first, ast.Tuple) else (first,):
+                if isinstance(literal, ast.Constant):
+                    noted.add(literal.value)
+    partly = f"{builder._SAMPLE_PARTLY_INFORMATIONAL_ENTRY}."
+    assert re.search(
+        r'sample_checks\.enforced\(\s*f"\{_SAMPLE_PARTLY_INFORMATIONAL_ENTRY\}\.\{part\}"',
+        source,
+    )
+    target_fit_parts = inspect.getsource(builder._release_gate_target_fit_failures)
     for key in checks:
-        assert re.search(
-            r"sample_checks\.(?:fails|enforced)\(\s*" + re.escape(f'"{key}"'), source
+        if key.startswith(partly):
+            assert f'"{key.removeprefix(partly)}":' in target_fit_parts, key
+            continue
+        assert key in noted or re.search(
+            r"sample_checks\.(?:enforced|note_failures)\(\s*" + re.escape(f'"{key}"'),
+            source,
         ), key
 
 
@@ -25225,15 +25355,18 @@ def test_the_release_gates_target_fit_part_is_what_the_release_gates_report() ->
     assert reported[start : start + len(in_order)] == in_order
 
 
-def test_the_gate_shadow_names_the_sample_receipt_beside_each_entry_it_waives(
+def test_the_sample_receipt_waives_each_entry_a_sample_records_but_the_release_checks(
     tmp_path: Path,
 ) -> None:
+    """The release checks are partly information on a sample build: the
+    entry records its target-fit parts and its other lines fail a sample
+    build, so the receipt does not waive it."""
     builder = _load_builder_module()
     entries = {
         check.entry
         for check in builder.US_SAMPLE_INFORMATIONAL_CHECKS.values()
         if check.entry is not None
-    }
+    } - {"us_national_release_gates"}
 
     waivers = builder._national_gate_waivers(
         SimpleNamespace(sample_receipt=tmp_path / "sample_receipt.json")
@@ -25522,16 +25655,25 @@ def test_a_sample_run_records_the_qrf_tail_verdict_whatever_the_option(
     for allow in (False, True):
         checks = builder._SampleInformationalChecks(enabled=True)
         failures: list[str] = []
-        builder._record_qrf_tail_concentration_gate(
-            frame,
-            base_frame=frame,
-            exclusions_path=None,
-            allow_concentration=allow,
-            terminal_gate_failures=failures,
-            release_dir=tmp_path,
-            telemetry=builder._TerminalBatchProgress(_RecordingTelemetry(), failures),
-            sample_checks=checks,
-        )
+        with armed_national_gate_battery(
+            builder,
+            tmp_path / "out",
+            sample={"households": 3000},
+            sample_receipt=tmp_path / "sample_receipt.json",
+            allow_qrf_tail_concentration=allow,
+        ):
+            builder._record_qrf_tail_concentration_gate(
+                frame,
+                base_frame=frame,
+                exclusions_path=None,
+                allow_concentration=allow,
+                terminal_gate_failures=failures,
+                release_dir=tmp_path,
+                telemetry=builder._TerminalBatchProgress(
+                    _RecordingTelemetry(), failures
+                ),
+                sample_checks=checks,
+            )
         recorded = checks.record()["checks"]["us_national_qrf_tail_concentration"]
 
         assert failures == [], allow

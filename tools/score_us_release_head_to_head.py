@@ -79,6 +79,7 @@ import numpy as np
 import pandas as pd
 import score_us_fiscal_targets as fiscal_scorer
 
+from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.head_to_head import (
     LOWER_CANDIDATE,
     LOWER_EQUAL,
@@ -791,9 +792,17 @@ def compile_yardstick(
     )
     loss_weights = release._fiscal_target_loss_weights(registry)
     loss_basis = release._fiscal_target_loss_basis(registry, loss_weights)
-    profile_gate = release.target_profile_coverage_gate(
-        registry.specs,
-        release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
+    # The release's gate, through the gate battery's binding.
+    profile_gate = release._national_gate_verdict(
+        "us_national_target_profile_coverage",
+        EvidenceContext(
+            artifacts={
+                "target_specs": registry.specs,
+                "target_coverage_requirements": (
+                    release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS
+                ),
+            }
+        ),
     )
     identity = {
         "country": registry.country,

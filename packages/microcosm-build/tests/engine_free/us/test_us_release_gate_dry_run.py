@@ -2312,7 +2312,7 @@ def test_a_sample_dry_run_report_names_the_sample_and_its_recorded_checks(
         ]
     )
     recorded = builder._SampleInformationalChecks(enabled=True)
-    recorded.fails(
+    recorded.note(
         "us_national_qbi_inputs",
         GateResult(name="qbi_inputs", passed=False, failures=("qbi fixture",)),
     )

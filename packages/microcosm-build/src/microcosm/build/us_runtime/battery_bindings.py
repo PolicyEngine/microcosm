@@ -54,6 +54,8 @@ from microcosm.build.gates import GateResult
 
 __all__ = [
     "FRAME",
+    "GATE_RETURN_VALUE",
+    "GateReturnValue",
     "ToolNamespace",
     "USCheckBinding",
     "USGateSpec",
@@ -66,6 +68,23 @@ __all__ = [
 
 #: The argument source that means "the phase's frame", not an artifact.
 FRAME = "frame"
+
+#: The artifact under which a site hands the battery a :class:`GateReturnValue`
+#: to keep what its gate returned beside the verdict (a receipt, a surface, the
+#: details the site writes), so the site needs no second evaluation.
+GATE_RETURN_VALUE = "gate_return_value"
+
+
+class GateReturnValue:
+    """What one gate returned, kept for the site that evaluated it.
+
+    ``returned`` stays False when the gate refused, raised or did not run.
+    """
+
+    def __init__(self) -> None:
+        self.value: object = None
+        self.returned = False
+
 
 _TOOL = "tool"
 
@@ -411,6 +430,9 @@ class USCheckBinding:
             )
         except spec.refusals as refusal:
             return GateResult(name=self.name, passed=False, failures=(str(refusal),))
+        kept = context.artifacts.get(GATE_RETURN_VALUE)
+        if isinstance(kept, GateReturnValue):
+            kept.value, kept.returned = value, True
         value = _verdict_of(
             spec,
             value,
@@ -1249,6 +1271,10 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                     "reported_coverage_vintage_gate",
                     "snap_discretionary_exemption_gate",
                     "target_registry",
+                    # A sample build's record of the checks it reports as
+                    # information, which takes the target-fit parts; None on
+                    # a full build.
+                    "sample_checks",
                 )
             },
             # The cap on a critical target that improves on the incumbent. Each
