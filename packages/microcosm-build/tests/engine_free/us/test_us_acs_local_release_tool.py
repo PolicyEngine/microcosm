@@ -41,6 +41,9 @@ from test_support.microcosm_build.us_acs_local_release_tool import (
     load_tool_module,
     save_passing_local_gate_outcomes,
 )
+from test_support.microcosm_build.us_local_gate_thresholds import (
+    with_declared_thresholds,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -3331,7 +3334,7 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(
     monkeypatch.setattr(
         module,
         "acs_local_aca_take_up_signal_gate",
-        lambda frame, *, receipt: GateResult(
+        lambda frame, *, receipt, **_thresholds: GateResult(
             name="acs_local_aca_take_up_signal",
             passed=False,
             failures=("state 06: invented miss.",),
@@ -3353,7 +3356,7 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(
     }
     assert recorded["engine_prepass"]["hh_chunk"] == 10
 
-    def broken(frame, *, receipt):
+    def broken(frame, *, receipt, **_thresholds):
         raise KeyError("tables")
 
     monkeypatch.setattr(module, "acs_local_aca_take_up_signal_gate", broken)
@@ -5185,7 +5188,7 @@ def _stub_local_take_up_gate(module, monkeypatch, *, passed=True) -> None:
     monkeypatch.setattr(
         module,
         "acs_local_take_up_signal_gate",
-        lambda frame: GateResult(
+        lambda frame, **_thresholds: GateResult(
             name="acs_local_take_up_signal",
             passed=passed,
             failures=() if passed else ("acs_2024_1yr: invented constant take-up",),
@@ -5281,7 +5284,7 @@ def _stub_local_ssi_medicaid_take_up_gate(
 
     from microcosm.build.gates import GateResult
 
-    def gate(frame, *, receipt):
+    def gate(frame, *, receipt, **_thresholds):
         if receipts is not None:
             receipts.append(receipt)
         return GateResult(
@@ -10175,7 +10178,9 @@ def _finalize_checks(module):
         "hours worked": lambda frame: us_hours_worked_signal_gate(
             frame, required_columns=US_HOURS_WORKED_POOL_OUTPUT_COLUMNS
         ),
-        "take-up": lambda frame: module.acs_local_take_up_signal_gate(frame),
+        "take-up": lambda frame: with_declared_thresholds(
+            module.acs_local_take_up_signal_gate, "us_local_take_up"
+        )(frame),
         "immigration": lambda frame: module.acs_local_immigration_signal_gate(frame),
         "work disability": lambda frame: module.acs_local_work_disability_signal_gate(
             frame, receipt=None, require_weeks_worked=False
@@ -10187,9 +10192,10 @@ def _finalize_checks(module):
             frame, receipt=None
         ),
         "SSI and Medicaid take-up": (
-            lambda frame: module.acs_local_ssi_medicaid_take_up_signal_gate(
-                frame, receipt=None
-            )
+            lambda frame: with_declared_thresholds(
+                module.acs_local_ssi_medicaid_take_up_signal_gate,
+                "us_local_ssi_medicaid_take_up_finalize",
+            )(frame, receipt=None)
         ),
         "receipt anchors": lambda frame: module.acs_local_receipt_anchor_signal_gate(
             frame, receipt=None

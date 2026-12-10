@@ -110,7 +110,6 @@ from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
     "ACS_LOCAL_ACA_PLAN_RATIO_COLUMN",
-    "ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE",
     "ACS_LOCAL_ACA_STAGE",
     "ACS_LOCAL_ACA_TAKE_UP_COLUMN",
     "ACS_LOCAL_ACA_TAKE_UP_COLUMNS",
@@ -139,12 +138,6 @@ ACS_LOCAL_ACA_TAKE_UP_COLUMNS: tuple[str, ...] = (
     ACS_LOCAL_ACA_TAKE_UP_COLUMN,
     ACS_LOCAL_ACA_PLAN_RATIO_COLUMN,
 )
-#: Grading only: where the ACS capacity exceeds a state's residual in the
-#: binding table, the delivered ACS count should be within this share of the
-#: residual (or within one unit's weight, the greedy fill's step). The lane
-#: reports the verdict and never stops on it.
-ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE = 0.02
-
 _TAKE_UP = ACS_LOCAL_ACA_TAKE_UP_COLUMN
 _RATIO = ACS_LOCAL_ACA_PLAN_RATIO_COLUMN
 #: The engine defaults a missing cell reads in the ACS pre-pass view.
@@ -221,12 +214,6 @@ _KNOWN_OPERATIONS = frozenset(
         "support_clip",
     }
 )
-#: A receipt's residual must be its count minus the donor contribution; the
-#: two are written from the same floats, so only a changed formula differs.
-_RESIDUAL_RELATIVE_TOLERANCE = 1e-9
-#: A saturated state assigns every unit in the domain: delivery equals
-#: capacity up to floating-point summation order.
-_SATURATED_RELATIVE_TOLERANCE = 1e-6
 _STATE_NUMBERS = ("target", "donor", "residual", "acs_capacity", "acs_delivered")
 
 #: The fiscal lane's ACA tax-unit table over a view of whole households,
@@ -1325,8 +1312,14 @@ def with_recorded_acs_local_aca_take_up(
     return _with_tax_unit(frame, updated)
 
 
-def _residual_failures(name: str, rows: object) -> list[str]:
-    """Each state's residual must be its count minus the donor contribution."""
+def _residual_failures(
+    name: str, rows: object, *, residual_relative_tolerance: float
+) -> list[str]:
+    """Each state's residual must be its count minus the donor contribution.
+
+    The two are written from the same floats, so only a changed formula
+    differs by more than ``residual_relative_tolerance`` of the count.
+    """
 
     if not isinstance(rows, list) or not rows:
         return [f"receipt: no state rows for {name}."]
@@ -1343,7 +1336,7 @@ def _residual_failures(name: str, rows: object) -> list[str]:
             continue
         target, donor, residual = numbers[:3]
         expected = max(target - donor, 0.0)
-        if abs(residual - expected) > _RESIDUAL_RELATIVE_TOLERANCE * max(target, 1.0):
+        if abs(residual - expected) > residual_relative_tolerance * max(target, 1.0):
             failures.append(
                 f"receipt: {name} state {state} targets {residual:.0f}, not the "
                 f"donor residual {expected:.0f}."
@@ -1367,11 +1360,23 @@ def _keep_probabilities(receipt: Mapping[str, Any]) -> dict[str, float]:
 
 
 def _binding_grades(
-    rows: list, keep: Mapping[str, float]
+    rows: list,
+    keep: Mapping[str, float],
+    *,
+    returns_relative_tolerance: float,
+    saturated_relative_tolerance: float,
 ) -> tuple[list[str], list[dict[str, Any]]]:
-    """Grade each state of the binding table; return failures and statuses."""
+    """Grade each state of the binding table; return failures and statuses.
 
-    tolerance = ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE
+    A saturated state assigns every unit in the domain, so its delivery must
+    equal its capacity within ``saturated_relative_tolerance`` of it, the
+    play of floating-point summation order. Where the capacity exceeds the
+    residual, the delivered count must be within
+    ``returns_relative_tolerance`` of the residual, or within one unit's
+    weight, the greedy fill's step.
+    """
+
+    tolerance = returns_relative_tolerance
     failures: list[str] = []
     graded: list[dict[str, Any]] = []
     for row in rows:
@@ -1401,7 +1406,7 @@ def _binding_grades(
             status = "no_acs_capacity"
         elif capacity <= residual:
             status = "saturated"
-            if abs(delivered - capacity) > _SATURATED_RELATIVE_TOLERANCE * capacity:
+            if abs(delivered - capacity) > saturated_relative_tolerance * capacity:
                 failures.append(
                     f"state {state}: ACS capacity {capacity:.0f} cannot reach the "
                     f"residual {residual:.0f}, so every eligible unit should "
@@ -1434,7 +1439,13 @@ def _binding_grades(
 
 
 def _receipt_failures(
-    receipt: object, acs_units: int, details: dict[str, Any]
+    receipt: object,
+    acs_units: int,
+    details: dict[str, Any],
+    *,
+    residual_relative_tolerance: float,
+    saturated_relative_tolerance: float,
+    returns_relative_tolerance: float,
 ) -> list[str]:
     if (
         not isinstance(receipt, Mapping)
@@ -1474,12 +1485,17 @@ def _receipt_failures(
         return failures
     for name, entry in tables.items():
         rows = entry.get("states") if isinstance(entry, Mapping) else None
-        failures += _residual_failures(str(name), rows)
+        failures += _residual_failures(
+            str(name), rows, residual_relative_tolerance=residual_relative_tolerance
+        )
     binding_entry = tables[binding]
     rows = binding_entry.get("states") if isinstance(binding_entry, Mapping) else None
     keep = _keep_probabilities(receipt)
     binding_failures, graded = _binding_grades(
-        rows if isinstance(rows, list) else [], keep
+        rows if isinstance(rows, list) else [],
+        keep,
+        returns_relative_tolerance=returns_relative_tolerance,
+        saturated_relative_tolerance=saturated_relative_tolerance,
     )
     failures += binding_failures
     details["binding_table"] = binding
@@ -1503,7 +1519,12 @@ def _receipt_failures(
 
 
 def acs_local_aca_take_up_signal_gate(
-    frame: Frame, *, receipt: Mapping[str, Any] | None
+    frame: Frame,
+    *,
+    receipt: Mapping[str, Any] | None,
+    residual_relative_tolerance: float,
+    saturated_relative_tolerance: float,
+    acs_local_aca_returns_relative_tolerance: float,
 ) -> GateResult:
     """Grade the ACS rows' ACA take-up and plan ratio. The lane only reports it.
 
@@ -1514,10 +1535,10 @@ def acs_local_aca_take_up_signal_gate(
     materialize assignment: no unfilled ACS unit, every table's residual
     equal to its count minus the donor contribution, and in the binding
     table (the CMS APTC recipient count, microcosm#1905) each state's
-    delivered ACS count within
-    :data:`ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE` of its residual, or of
-    one unit's weight, where the ACS capacity exceeds it, and equal to the
-    capacity where it does not. States whose reported anchors the receipt
+    delivered ACS count within ``acs_local_aca_returns_relative_tolerance`` of
+    its residual, or of one unit's weight, where the ACS capacity exceeds it,
+    and equal to the capacity (within ``saturated_relative_tolerance``) where
+    it does not. States whose reported anchors the receipt
     thinned to the residual (the keep draw meets it in expectation only),
     states the donor rows already meet, states whose stored anchors alone
     meet the residual, states without ACS capacity, shortfalls, excesses,
@@ -1526,12 +1547,16 @@ def acs_local_aca_take_up_signal_gate(
 
     The ACS local release records this verdict in its receipt and in its
     diagnostic gate battery entry, and never stops on it (microcosm#1720).
+    The three tolerances are that entry's in ``us/gates.json``, their only
+    source (microcosm#1585 item 11); ``residual_relative_tolerance`` bounds a
+    receipt residual's difference from its count minus the donor
+    contribution, relative to the count.
     """
 
     failures: list[str] = []
     details: dict[str, Any] = {
         "columns": list(ACS_LOCAL_ACA_TAKE_UP_COLUMNS),
-        "relative_tolerance": ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE,
+        "relative_tolerance": acs_local_aca_returns_relative_tolerance,
     }
     try:
         _, acs_units = _acs_masks(frame)
@@ -1572,7 +1597,14 @@ def acs_local_aca_take_up_signal_gate(
                 failures.append(
                     f"{ACS_2024_1YR_SPINE}: {count} {key.replace('_', ' ')}."
                 )
-    failures += _receipt_failures(receipt, int(acs_units.sum()), details)
+    failures += _receipt_failures(
+        receipt,
+        int(acs_units.sum()),
+        details,
+        residual_relative_tolerance=residual_relative_tolerance,
+        saturated_relative_tolerance=saturated_relative_tolerance,
+        returns_relative_tolerance=acs_local_aca_returns_relative_tolerance,
+    )
     open_states = [
         row
         for row in details.get("binding_states", [])

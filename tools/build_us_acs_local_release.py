@@ -323,7 +323,10 @@ from microcosm.build.us_runtime.acs_transfer import (
     ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
 )
 from microcosm.build.us_runtime.base_pool import spine_column
-from microcosm.build.us_runtime.battery_bindings import us_gate_registry
+from microcosm.build.us_runtime.battery_bindings import (
+    us_entry_thresholds,
+    us_gate_registry,
+)
 from microcosm.build.us_runtime.esi_premiums import (
     US_ESI_PREMIUMS_OUTPUT_COLUMNS,
     refuse_unassigned_us_esi_premiums,
@@ -3487,6 +3490,17 @@ def _local_stage_outcomes_path(args, stage: str) -> Path:
     return stage_outcomes_path(Path(args.checkpoint_dir), stage)
 
 
+def _local_entry_thresholds(entry_id: str) -> dict[str, object]:
+    """The thresholds one ``us_local`` entry declares in us/gates.json.
+
+    The check file is the only source of the lane's own thresholds: a stage
+    that records one in its receipt reads it here, from the entry whose gate
+    grades against it, and the battery hands that gate the same value.
+    """
+
+    return us_entry_thresholds(us_scoped_gate_manifest(US_LOCAL_GATE_SCOPE), entry_id)
+
+
 def _local_gate_battery(args, stage: str) -> USGateEnforcement:
     """One stage's gate battery: the ``us_local`` scope, deciding."""
 
@@ -4188,9 +4202,17 @@ def _package_columns() -> dict[str, tuple[str, ...]]:
 
 def _with_local_take_up(frame, *, seed: int):
     """Seed ACS-row SNAP/TANF take-up (#1019) and the engine-free fills
-    (#1022) before any reviewed-null fill."""
+    (#1022) before any reviewed-null fill. The receipt records the take-up
+    entry's thresholds for the fills."""
 
-    frame, receipt = with_acs_local_take_up_inputs(frame, seed=seed)
+    thresholds = _local_entry_thresholds("us_local_take_up")
+    frame, receipt = with_acs_local_take_up_inputs(
+        frame,
+        seed=seed,
+        discretionary_share_factors=thresholds["discretionary_share_factors"],
+        medicare_aged_share_floor=thresholds["medicare_aged_share_floor"],
+        head_start_share_factors=thresholds["head_start_share_factors"],
+    )
     for column, entry in receipt["programs"].items():
         log(
             f"ACS take-up {column}: filled {entry['filled_rows']:,} rows, "
@@ -4458,10 +4480,14 @@ def _with_local_ssi_medicaid_take_up(
     """
 
     started = time.time()
+    thresholds = _local_entry_thresholds("us_local_ssi_medicaid_take_up_materialize")
     try:
         frame, receipt = with_acs_local_ssi_medicaid_take_up(
             frame,
             seed=seed,
+            acs_local_ssi_band_relative_tolerance=thresholds[
+                "acs_local_ssi_band_relative_tolerance"
+            ],
             ssi_band_targets=targets["ssi_band_targets"],
             medicaid_state_targets=targets["medicaid_state_targets"],
             medicaid_substitutions=targets["medicaid_substitutions"],

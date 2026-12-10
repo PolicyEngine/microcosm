@@ -1143,14 +1143,20 @@ def test_the_real_take_up_step_gives_the_same_result_on_the_narrow_load(
     whole-frame load."""
 
     from microcosm.build.us_runtime.acs_local_take_up import (
-        with_acs_local_take_up_inputs,
+        with_acs_local_take_up_inputs as take_up_step,
     )
     from microcosm.build.us_runtime.h5_io import (
         LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
         load_legacy_calibrated_us_h5,
         write_nullable_us_h5,
     )
+    from test_support.microcosm_build.us_local_gate_thresholds import (
+        with_declared_thresholds,
+    )
 
+    with_acs_local_take_up_inputs = with_declared_thresholds(
+        take_up_step, "us_local_take_up"
+    )
     module = _load_tool_module()
     spec = importlib.util.spec_from_file_location(
         "acs_local_take_up_fixtures",

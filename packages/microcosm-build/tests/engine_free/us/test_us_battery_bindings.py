@@ -5,8 +5,9 @@ battery decides the base builder's (PR 3b) and the ACS local release tool's
 (PR 3c), and runs beside the other two tools' own gates in shadow (PR 2).
 These tests hold the spec to today's code. Each scope is a closed-world share
 of the spec with pinned digests; every declared threshold equals the
-constant or keyword default today's gate uses; every declared entry is wired
-at a site in its tool, a shadow site calling the gate its binding calls; and
+constant or keyword default today's gate uses, but for the ACS local
+release's own thresholds, which only the spec holds; every declared entry is
+wired at a site in its tool, a shadow site calling the gate its binding calls; and
 a fault injected into a shadowed gate fails it identically in today's code
 and in the battery, in the entry's own phase. The fault injection of the
 tools whose gates the battery decides, where it blocks, is in
@@ -37,6 +38,7 @@ from microcosm.build.us_runtime.battery_bindings import (
     USCheckBinding,
     declared_value,
     resolve_reference,
+    us_entry_thresholds,
     us_gate_registry,
     us_gate_specs,
 )
@@ -133,6 +135,35 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
             "b865c36a1d4835119403f476c68b24c0faf8dc6def3a4ec22f1ab9c4de26e23c"
         ),
     },
+}
+
+#: The ACS local release's own thresholds, by check: no other tool's code
+#: reads them, so their gates take them as keywords without a default and the
+#: check file is their only source (#1585 item 11, PR 3c). The thresholds the
+#: local gates share with another tool's code stay pinned.
+CHECK_FILE_ONLY_THRESHOLDS: dict[str, frozenset[str]] = {
+    "take_up_signal": frozenset(
+        {
+            "share_bands",
+            "discretionary_share_factors",
+            "medicare_aged_share_floor",
+            "head_start_share_factors",
+        }
+    ),
+    "ssi_medicaid_take_up_signal": frozenset(
+        {
+            "residual_relative_tolerance",
+            "saturated_relative_tolerance",
+            "acs_local_ssi_band_relative_tolerance",
+        }
+    ),
+    "aca_take_up_signal": frozenset(
+        {
+            "residual_relative_tolerance",
+            "saturated_relative_tolerance",
+            "acs_local_aca_returns_relative_tolerance",
+        }
+    ),
 }
 
 #: The arguments each tool's parser needs to report its defaults.
@@ -250,12 +281,73 @@ def test_every_routed_threshold_equals_todays_default(scope) -> None:
             binding.tool["_parse_args"](MINIMAL_ARGV[scope]) if spec.flags else None
         )
         for key in spec.parameters:
-            today = (
-                getattr(parsed, spec.flags[key])
-                if key in spec.flags
-                else defaults[key].default
-            )
+            if key in spec.flags:
+                today = getattr(parsed, spec.flags[key])
+            elif defaults[key].default is inspect.Parameter.empty:
+                # No value in code: the check file is the only source.
+                assert scope == "us_local", (entry.id, key)
+                assert key in CHECK_FILE_ONLY_THRESHOLDS[spec.check], (entry.id, key)
+                continue
+            else:
+                today = defaults[key].default
             assert _same(entry.parameters[key], today), (entry.id, key)
+
+
+def test_the_local_releases_own_thresholds_have_no_value_in_code() -> None:
+    binding = _check_binding("us_local")
+    for check, keys in CHECK_FILE_ONLY_THRESHOLDS.items():
+        spec = binding.checks[check]
+        assert keys <= spec.parameters, check
+        assert not keys & set(spec.pinned), check
+        gate = resolve_reference(spec.gate, tool=binding.tool)
+        parameters = inspect.signature(gate).parameters
+        for key in keys:
+            assert parameters[key].kind is inspect.Parameter.KEYWORD_ONLY, key
+            assert parameters[key].default is inspect.Parameter.empty, key
+
+
+def test_a_declared_local_threshold_is_the_one_its_gate_grades_with(
+    tmp_path, monkeypatch
+) -> None:
+    # Where a pinned threshold off today's constant fails its entry closed
+    # (below), the lane's own thresholds reach the gate as declared.
+    tool = load_us_gate_tool("us_local")
+    received: dict[str, object] = {}
+
+    def gate(frame, **thresholds):
+        received.update(thresholds)
+        return GateResult(name="acs_local_take_up_signal", passed=True)
+
+    monkeypatch.setattr(tool, "acs_local_take_up_signal_gate", gate)
+    scoped = us_scoped_gate_manifest("us_local")
+    altered = replace(
+        scoped,
+        gates=tuple(
+            replace(
+                entry,
+                parameters={**entry.parameters, "medicare_aged_share_floor": 0.5},
+            )
+            if entry.id == "us_local_take_up"
+            else entry
+            for entry in scoped.gates
+        ),
+    )
+    battery = USGateEnforcement(
+        altered,
+        scope="us_local",
+        release_id="us_local-declared-threshold",
+        report_path=tmp_path / "us_local.gate_battery_report.json",
+        registry=us_gate_registry("us_local", tool=vars(tool)),
+        release_candidate=True,
+        conditions={"staging_location_rule_block_v1": False},
+    )
+    battery.gate(["us_local_take_up"], EvidenceContext(frame=object()))
+    assert battery.outcome("us_local_take_up").status is GateStatus.PASSED
+    declared = us_entry_thresholds(altered, "us_local_take_up")
+    assert received == {
+        key: declared[key] for key in CHECK_FILE_ONLY_THRESHOLDS["take_up_signal"]
+    }
+    assert received["medicare_aged_share_floor"] == 0.5
 
 
 @pytest.mark.parametrize("scope", WIRED_SCOPES)

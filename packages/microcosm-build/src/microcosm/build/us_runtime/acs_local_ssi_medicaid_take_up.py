@@ -116,7 +116,6 @@ from microcosm.build.us_runtime.medicaid_take_up import (
 )
 from microcosm.build.us_runtime.ssi_take_up import (
     US_SSI_TAKE_UP_AGE_TARGETS,
-    US_SSI_TAKE_UP_BAND_DELIVERY_RELATIVE_TOLERANCE,
     US_SSI_TAKE_UP_ENFORCED_BAND_KEYS,
     US_SSI_TAKE_UP_OUTPUT_COLUMNS,
     _age_band_values,
@@ -130,7 +129,6 @@ from microcosm.frame.units import US_SCHEMA
 __all__ = [
     "ACS_LOCAL_MEDICAID_ELIGIBILITY_DEFINITION",
     "ACS_LOCAL_MEDICAID_TAKE_UP_COLUMN",
-    "ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE",
     "ACS_LOCAL_SSI_CANDIDATE_DEFINITION",
     "ACS_LOCAL_SSI_MEDICAID_TAKE_UP_COLUMNS",
     "ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME",
@@ -155,11 +153,6 @@ ACS_LOCAL_SSI_MEDICAID_TAKE_UP_COLUMNS: tuple[str, ...] = (
     ACS_LOCAL_SSI_TAKE_UP_COLUMN,
     ACS_LOCAL_MEDICAID_TAKE_UP_COLUMN,
 )
-#: An enforced SSI band whose prior was count-truthful (neither saturated nor
-#: met by its anchors) must deliver its residual count within this relative
-#: tolerance: the donor's delivery envelope. The expected delivery equals the
-#: residual by construction, so only a broken draw misses it.
-ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE = US_SSI_TAKE_UP_BAND_DELIVERY_RELATIVE_TOLERANCE
 ACS_LOCAL_SSI_CANDIDATE_DEFINITION = "uncapped_ssi > 0 at 2024-12"
 ACS_LOCAL_MEDICAID_ELIGIBILITY_DEFINITION = (
     "is_medicaid_eligible at 2024, with the ACS rows' SSI take-up assigned"
@@ -191,12 +184,6 @@ _HINS4_TREATMENT = (
     "probability (residual - stored anchored weight) / HINS4 anchored eligible "
     "weight, on a keyed draw; a record not kept is an ordinary non-anchor"
 )
-#: A receipt's residual must be its count minus the donor contribution; the
-#: two are written from the same floats, so only a changed formula differs.
-_RESIDUAL_RELATIVE_TOLERANCE = 1e-9
-#: A saturated band assigns every candidate: delivery equals capacity up to
-#: floating-point summation order.
-_SATURATED_RELATIVE_TOLERANCE = 1e-6
 _BAND_KEYS = tuple(band.key for band in US_SSI_TAKE_UP_AGE_TARGETS)
 _BAND_NUMBERS = (
     "national_target",
@@ -719,6 +706,7 @@ def with_acs_local_ssi_medicaid_take_up(
     medicaid_state_targets: pd.DataFrame,
     uncapped_ssi: EngineValues,
     medicaid_eligibility: EngineValues,
+    acs_local_ssi_band_relative_tolerance: float,
     medicaid_substitutions: Sequence[Mapping[str, object]] = (),
 ) -> tuple[Frame, dict[str, Any]]:
     """Fill missing ACS-row SSI and Medicaid take-up; keep every other cell.
@@ -744,6 +732,11 @@ def with_acs_local_ssi_medicaid_take_up(
             person of the view it is given: the donor households with their
             own SSI flags, then the ACS households with SSI take-up now
             assigned.
+        acs_local_ssi_band_relative_tolerance: The relative tolerance within
+            which an enforced SSI band whose prior was count-truthful must
+            deliver its residual count, as the SSI and Medicaid take-up
+            entries of ``us/gates.json`` declare it. The receipt records it;
+            it moves no draw.
         medicaid_substitutions: The reviewed CMS substitution records in
             effect, for the donor gate's staleness check.
 
@@ -941,7 +934,7 @@ def with_acs_local_ssi_medicaid_take_up(
                 f"{_SSIP_MINIMUM_AGE}, so a blank below it reads as no report"
             ),
             "reporter_rows": int(reporter.sum()),
-            "relative_tolerance": ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE,
+            "relative_tolerance": acs_local_ssi_band_relative_tolerance,
             "enforced_band_keys": list(US_SSI_TAKE_UP_ENFORCED_BAND_KEYS),
             "bands": ssi_bands,
             "weighted_take_up_share": _share(acs_weights, final_ssi),
@@ -1045,12 +1038,21 @@ def with_recorded_acs_local_ssi_medicaid_take_up(
 
 
 def _residual_failure(
-    label: str, count: float, donor: float, residual: float
+    label: str,
+    count: float,
+    donor: float,
+    residual: float,
+    *,
+    residual_relative_tolerance: float,
 ) -> list[str]:
-    """A receipt residual must be its count minus the donor contribution."""
+    """A receipt residual must be its count minus the donor contribution.
+
+    The two are written from the same floats, so only a changed formula
+    differs by more than ``residual_relative_tolerance`` of the count.
+    """
 
     expected = max(count - donor, 0.0)
-    if abs(residual - expected) <= _RESIDUAL_RELATIVE_TOLERANCE * max(count, 1.0):
+    if abs(residual - expected) <= residual_relative_tolerance * max(count, 1.0):
         return []
     return [
         f"receipt: {label} targets {residual:.0f}, not the donor residual "
@@ -1059,21 +1061,29 @@ def _residual_failure(
     ]
 
 
-def _grade_ssi_bands(bands: object) -> tuple[list[str], list[dict[str, Any]]]:
+def _grade_ssi_bands(
+    bands: object,
+    *,
+    band_relative_tolerance: float,
+    residual_relative_tolerance: float,
+    saturated_relative_tolerance: float,
+) -> tuple[list[str], list[dict[str, Any]]]:
     """Grade each recorded SSA band; return failures and per-band statuses.
 
     Every band's target must be its donor residual. Only an enforced band
-    whose prior was count-truthful is held to the tolerance: under-18 is
-    fenced as on the donor, a band the donor already meets or whose anchors
-    alone meet its residual keeps them, and a saturated band must have
-    assigned every candidate.
+    whose prior was count-truthful is held to ``band_relative_tolerance``:
+    under-18 is fenced as on the donor, a band the donor already meets or
+    whose anchors alone meet its residual keeps them, and a saturated band
+    must have assigned every candidate, its delivery equal to its capacity
+    within ``saturated_relative_tolerance`` of it, the play of floating-point
+    summation order.
     """
 
     if not isinstance(bands, Sequence) or [
         entry.get("age_band") if isinstance(entry, Mapping) else None for entry in bands
     ] != list(_BAND_KEYS):
         return [f"receipt: SSI bands must be exactly {list(_BAND_KEYS)}."], []
-    tolerance = ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE
+    tolerance = band_relative_tolerance
     failures: list[str] = []
     graded: list[dict[str, Any]] = []
     for entry in bands:
@@ -1085,7 +1095,13 @@ def _grade_ssi_bands(bands: object) -> tuple[list[str], list[dict[str, Any]]]:
             )
             continue
         count, donor, residual, capacity, floor, delivered = numbers
-        failures += _residual_failure(f"SSI band {key!r}", count, donor, residual)
+        failures += _residual_failure(
+            f"SSI band {key!r}",
+            count,
+            donor,
+            residual,
+            residual_relative_tolerance=residual_relative_tolerance,
+        )
         error = (delivered - residual) / residual if residual > 0 else None
         if key not in US_SSI_TAKE_UP_ENFORCED_BAND_KEYS:
             status = "fenced"
@@ -1101,7 +1117,7 @@ def _grade_ssi_bands(bands: object) -> tuple[list[str], list[dict[str, Any]]]:
             )
         elif capacity <= residual:
             status = "saturated"
-            if abs(delivered - capacity) > _SATURATED_RELATIVE_TOLERANCE * capacity:
+            if abs(delivered - capacity) > saturated_relative_tolerance * capacity:
                 failures.append(
                     f"SSI band {key!r}: candidate capacity {capacity:.0f} cannot "
                     f"reach the residual {residual:.0f}, so every candidate must "
@@ -1129,7 +1145,10 @@ def _grade_ssi_bands(bands: object) -> tuple[list[str], list[dict[str, Any]]]:
 
 
 def _medicaid_residual_failures(
-    medicaid: Mapping[str, Any], diagnostics: Mapping[str, Any]
+    medicaid: Mapping[str, Any],
+    diagnostics: Mapping[str, Any],
+    *,
+    residual_relative_tolerance: float,
 ) -> list[str]:
     """Each state's target must be its donor residual, and the donor gate
     must have graded exactly those residuals."""
@@ -1153,7 +1172,13 @@ def _medicaid_residual_failures(
             continue
         count, donor, residual, keep = numbers
         residuals[code] = residual
-        failures += _residual_failure(f"Medicaid state {code}", count, donor, residual)
+        failures += _residual_failure(
+            f"Medicaid state {code}",
+            count,
+            donor,
+            residual,
+            residual_relative_tolerance=residual_relative_tolerance,
+        )
         if not 0.0 <= keep <= 1.0:
             failures.append(
                 f"receipt: Medicaid state {code} HINS4 keep probability {keep!r} "
@@ -1164,7 +1189,7 @@ def _medicaid_residual_failures(
         target = state.get("target")
         if target is None or code not in residuals:
             continue
-        if abs(float(target) - residuals[code]) > _RESIDUAL_RELATIVE_TOLERANCE * max(
+        if abs(float(target) - residuals[code]) > residual_relative_tolerance * max(
             residuals[code], 1.0
         ):
             failures.append(
@@ -1191,7 +1216,13 @@ def _thinned_hins4(receipt: object) -> tuple[frozenset[str], int]:
 
 
 def _receipt_failures(
-    receipt: object, acs_rows: int, details: dict[str, Any]
+    receipt: object,
+    acs_rows: int,
+    details: dict[str, Any],
+    *,
+    band_relative_tolerance: float,
+    residual_relative_tolerance: float,
+    saturated_relative_tolerance: float,
 ) -> list[str]:
     """The materialize receipt must show a complete, graded assignment."""
 
@@ -1232,7 +1263,10 @@ def _receipt_failures(
             )
     ssi = receipt.get("ssi")
     band_failures, graded = _grade_ssi_bands(
-        ssi.get("bands") if isinstance(ssi, Mapping) else None
+        ssi.get("bands") if isinstance(ssi, Mapping) else None,
+        band_relative_tolerance=band_relative_tolerance,
+        residual_relative_tolerance=residual_relative_tolerance,
+        saturated_relative_tolerance=saturated_relative_tolerance,
     )
     failures += band_failures
     details["ssi_bands"] = graded
@@ -1250,14 +1284,23 @@ def _receipt_failures(
             details["medicaid_saturated_states"] = list(
                 diagnostics.get("saturated_states", [])
             )
-        failures += _medicaid_residual_failures(medicaid, diagnostics)
+        failures += _medicaid_residual_failures(
+            medicaid,
+            diagnostics,
+            residual_relative_tolerance=residual_relative_tolerance,
+        )
         details["medicaid_thinned_states"] = sorted(_thinned_hins4(receipt)[0])
     details["receipt"] = {"present": True, "failures": len(failures)}
     return failures
 
 
 def acs_local_ssi_medicaid_take_up_signal_gate(
-    frame: Frame, *, receipt: Mapping[str, Any] | None
+    frame: Frame,
+    *,
+    receipt: Mapping[str, Any] | None,
+    residual_relative_tolerance: float,
+    saturated_relative_tolerance: float,
+    acs_local_ssi_band_relative_tolerance: float,
 ) -> GateResult:
     """Require complete, anchored, count-faithful SSI and Medicaid take-up.
 
@@ -1270,14 +1313,24 @@ def acs_local_ssi_medicaid_take_up_signal_gate(
     assignment with no unfilled ACS row, every band's and state's target
     equal to its count minus the donor rows' pooled contribution, each
     enforced SSI band (18-64, 65+) within
-    :data:`ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE` of that residual wherever
-    the prior was count-truthful, every candidate assigned in a saturated
+    ``acs_local_ssi_band_relative_tolerance`` of that residual wherever the
+    prior was count-truthful, every candidate assigned in a saturated
     enforced band, and the donor Medicaid gate passing on the ACS state
     diagnostics at the residuals. The under-18 band, SSI bands the donor
     already meets or whose anchors exceed the residual, saturated Medicaid
     states, shortfalls, excesses and the weighted shares are reported, not
     failed. Donor cells are graded for completeness and variation only; the
     donor release's own gates graded their values.
+
+    The three tolerances are the entry's in ``us/gates.json``, their only
+    source (microcosm#1585 item 11). A count-truthful band's expected
+    delivery equals its residual by construction, so only a broken draw
+    misses the band tolerance. A receipt residual may
+    differ from its count minus the donor contribution by
+    ``residual_relative_tolerance`` of the count, since both are written from
+    the same floats, and a saturated band's delivery from its capacity by
+    ``saturated_relative_tolerance`` of it. The receipt's Medicaid re-grade
+    runs at the donor Medicaid gate's own tolerance.
     """
 
     person = frame.table("person")
@@ -1287,7 +1340,7 @@ def acs_local_ssi_medicaid_take_up_signal_gate(
     details: dict[str, Any] = {
         "columns": list(ACS_LOCAL_SSI_MEDICAID_TAKE_UP_COLUMNS),
         "per_spine": per_spine,
-        "ssi_relative_tolerance": ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE,
+        "ssi_relative_tolerance": acs_local_ssi_band_relative_tolerance,
     }
     if tag not in person or person[tag].isna().any():
         failures.append(f"Missing person origin tags: {tag}.")
@@ -1401,7 +1454,14 @@ def acs_local_ssi_medicaid_take_up_signal_gate(
                     else "."
                 )
             )
-    failures += _receipt_failures(receipt, int(acs.sum()), details)
+    failures += _receipt_failures(
+        receipt,
+        int(acs.sum()),
+        details,
+        band_relative_tolerance=acs_local_ssi_band_relative_tolerance,
+        residual_relative_tolerance=residual_relative_tolerance,
+        saturated_relative_tolerance=saturated_relative_tolerance,
+    )
     return GateResult(
         name=ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME,
         passed=not failures,
