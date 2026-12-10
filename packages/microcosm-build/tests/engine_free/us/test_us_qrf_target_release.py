@@ -13,13 +13,18 @@ Two kinds of comparison:
   own inputs. These run on every platform.
 - Against SHA-256 digests of every output table, recorded by running
   ``impute_us_org_wages`` and ``transfer_acs_inputs`` with scikit-learn 1.9.1
-  and quantile-forest 1.4.2 on these fixtures (microcosm#1893). Until then
-  they were origin/main 3b75cf151's, which fitted every target, then
+  and quantile-forest 1.5.0 on these fixtures (microcosm#1691). Before that
+  they were recorded with quantile-forest 1.4.2 (microcosm#1893), and until
+  then they were origin/main 3b75cf151's, which fitted every target, then
   predicted, under scikit-learn 1.8.0. scikit-learn 1.9 changed the imputed
   hourly wages, the paid-hourly flags and the ACS person and tax-unit values
   (the sign classifier's ``HistGradientBoostingClassifier`` bins its inputs
   at new edges, scikit-learn PR 29641, and some tree splits moved), so they
-  were recorded again. QRF draws are bitwise reproducible only within one
+  were recorded again. quantile-forest 1.5.0 then moved 16 of the 160 hourly
+  wages and, in the shared ACS run, 2 short-term capital gains, 5 private
+  pensions and 2 mortgage balances by floating-point rounding alone (at most
+  2.5e-15 of the value, none between zero and non-zero), so they were
+  recorded once more. QRF draws are bitwise reproducible only within one
   platform (see ``docs/graph-qrf-cross-platform.md``), so the digests are
   kept per operating system and machine. Only macOS arm64 is recorded:
   Linux x86_64 (CI's platform) had digests under scikit-learn 1.8.0, recorded
@@ -60,6 +65,7 @@ from microcosm.fit import RegimeGatedQRF
 from microcosm.frame import Frame
 from test_support.locked_versions import locked_versions
 from test_support.microcosm_build.qrf_chain_doubles import (
+    STORED_LEAF_ARRAYS,
     FitThenPredictQRF,
     table_bytes_digest,
     tracked_target_fits,
@@ -86,23 +92,23 @@ _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict]] = {
     ("Darwin", "arm64"): {
         "org": {
             "carried": _CARRIED,
-            "wages": "b752a61b06eed07496a737783f1846248a01d5d8654fcbb61290d9c7514e7ac8",
+            "wages": "2c739bb31cdc862be74503bbeb0cda3caf818ce603cd259c9bdd8176ed3dfd2f",
         },
         "acs": {
             "shared": {
-                "person": "86d8ea3486097865e8cbac7752d80c863c2d4ed3619470707cb7b970b0e75543",
+                "person": "00f2ebf01dda9c12080f95bfed93382b4bbadbcda234e7366544379d81d5ab3f",
                 "household": _HOUSEHOLD,
-                "tax_unit": "59ea97a1cc2d0188a6308851c713104cde30ec121b2215ebfc91121f4974f505",
+                "tax_unit": "692dad48a3af2d0fbf1fbdbd4502dce7c1d8990ef8fce60da35455380db7271f",
             },
             "extension": {
-                "person": "86867d4d68d0bc5ec7e31d962cad519d8f930b444cf575f0b4c237c80aa36507",
+                "person": "a6831589f6022681eef6fe529122d9c8316124668f07586addf08f89c5c85236",
                 "household": _HOUSEHOLD,
-                "tax_unit": "59ea97a1cc2d0188a6308851c713104cde30ec121b2215ebfc91121f4974f505",
+                "tax_unit": "692dad48a3af2d0fbf1fbdbd4502dce7c1d8990ef8fce60da35455380db7271f",
             },
             "two_targets_per_fit": {
-                "person": "7a6cab73fa0097b309406e3f2d7d1dd03c3a7bb7af366292150effc019f7cf09",
+                "person": "c180f8c176b1f34306bd84ade2a4f8bc6e7f2578cf4b071c335a8123f18beeea",
                 "household": _HOUSEHOLD,
-                "tax_unit": "59ea97a1cc2d0188a6308851c713104cde30ec121b2215ebfc91121f4974f505",
+                "tax_unit": "692dad48a3af2d0fbf1fbdbd4502dce7c1d8990ef8fce60da35455380db7271f",
             },
         },
     },
@@ -115,7 +121,7 @@ _RECORDED_DEPENDENCIES = {
     "pandas": "3.0.3",
     "scipy": "1.17.1",
     "scikit-learn": "1.9.1",
-    "quantile-forest": "1.4.2",
+    "quantile-forest": "1.5.0",
 }
 
 
@@ -365,12 +371,14 @@ def test_acs_transfer_refuses_a_target_drawn_under_another_regime(
 
 def _first_target_part(step: object, part: str) -> object:
     regressor = step.fitted._target_models["first"].positive.model
-    if part == "leaf array":
-        return regressor.forest_.y_train_leaves.base
-    return regressor.estimators_[0]
+    if part == "tree":
+        return regressor.estimators_[0]
+    stored = getattr(regressor.forest_, STORED_LEAF_ARRAYS[part], None)
+    assert stored is not None, f"the forest's leaf store has no {part}"
+    return stored.base
 
 
-@pytest.mark.parametrize("part", ["leaf array", "tree"])
+@pytest.mark.parametrize("part", [*STORED_LEAF_ARRAYS, "tree"])
 def test_lifetime_check_notices_a_kept_part_of_an_earlier_forest(
     part: str,
     monkeypatch: pytest.MonkeyPatch,

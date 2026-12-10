@@ -40,8 +40,10 @@ year ahead of ``health_savings_account_ald``, and the components ahead of
 production's declared ACS plan draws them. These tests pin that:
 
 - the outputs are byte-identical to the digests recorded on this fixture with
-  scikit-learn 1.9.1 (microcosm#1893), in memory and banked. Until then they
-  were what e89769879c (main before #1667) produced under scikit-learn 1.8.0,
+  scikit-learn 1.9.1 and quantile-forest 1.5.0 (microcosm#1691), in memory
+  and banked. Before that they were recorded with quantile-forest 1.4.2
+  (microcosm#1893), and until then they were what e89769879c (main before
+  #1667) produced under scikit-learn 1.8.0,
   where the in-memory path fitted every target and then predicted, while the
   banked path already drew target by target;
 - they equal ``FitThenPredictQRF``'s outputs, the real model run the old
@@ -109,7 +111,11 @@ scikit-learn 1.9 changed the imputed farm rent, the estate-income flag and
 the tax unit's mortgage balance, origination year and HSA deduction on this
 fixture (the sign classifier's ``HistGradientBoostingClassifier`` bins its
 inputs at new edges, scikit-learn PR 29641, and some tree splits moved), so
-the digests were recorded again. QRF draws are bitwise reproducible only
+the digests were recorded again. quantile-forest 1.5.0 then moved 22 of the
+1,200 farm rents, 23 of the 600 mortgage balances and 4 of the 600 HSA
+deductions by floating-point rounding alone (at most 4.4e-16 of the value,
+none between zero and non-zero), so they were recorded once more.
+QRF draws are bitwise reproducible only
 within one platform (see ``docs/graph-qrf-cross-platform.md``), so the
 digests are kept per operating system and machine. The two
 ``*_reproduces_the_recorded_bytes`` tests run only where both the platform and
@@ -186,12 +192,13 @@ from test_support.microcosm_build.qrf_raw_priors import (
 # ---------------------------------------------------------------------------
 
 #: ``table_bytes_digest`` of each output table, from ``transfer_acs_inputs``
-#: with scikit-learn 1.9.1 on this fixture, in memory and banked alike.
+#: with scikit-learn 1.9.1 and quantile-forest 1.5.0 on this fixture, in memory
+#: and banked alike.
 _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, str]] = {
     ("Darwin", "arm64"): {
-        "person": "f86649236841bffe30996930939515f1bebcf0f39283c8ef0b4944535f0f0923",
+        "person": "b01028e55f2410eacbd196f1b967d89682d35015eb6f4d37be2dbf3adcf4079b",
         "household": "548c8ba27511a28ea1b2a9717a296730aa4dc677f2010ad423e928d2d5172499",
-        "tax_unit": "c2bdb2c8d0abb5cb265b80b160e50a21753d5f36dce9bfde8bc863edf9e238d4",
+        "tax_unit": "07e8ae692d9c6f80610bfd1573978a48329c4dc5847b78aef2b860026a8f91e6",
     },
 }
 
@@ -201,7 +208,7 @@ _RECORDED_DEPENDENCIES = {
     "pandas": "3.0.3",
     "scipy": "1.17.1",
     "scikit-learn": "1.9.1",
-    "quantile-forest": "1.4.2",
+    "quantile-forest": "1.5.0",
 }
 
 #: The component the estate flag follows in the fixture.
