@@ -1705,18 +1705,31 @@ _GEOGRAPHY_LADDER_WAIVER = "--allow-geography-ladder-gate-failures"
 
 _ASEC_SAMPLE_WAIVER = "--asec-sample-fraction"
 
+#: The capital-gains tail transfer's refusal when the 100 selected donor
+#: returns with the largest weighted amounts hold more than the threshold
+#: share of a gain column among the donors (``transfer_puf_capital_gains_tail``).
+#: It has no us/gates.json entry, so the sampled base's record names it by
+#: this key.
+TAIL_DONOR_CONCENTRATION_CHECK = "puf_capital_gains_tail_donor_concentration"
+
 #: The capital-gains tail transfer's refusal of a transfer that worsened a
 #: capital-gains column's weighted top-100 concentration above the threshold
 #: (``transfer_puf_capital_gains_tail``). It has no us/gates.json entry, so
 #: the sampled base's record names it by this key.
 TAIL_TRANSFER_CONCENTRATION_CHECK = "puf_capital_gains_tail_transfer_concentration"
 
+#: The base checks that are not us/gates.json entries.
+_TAIL_TRANSFER_CHECKS = frozenset(
+    {TAIL_DONOR_CONCENTRATION_CHECK, TAIL_TRANSFER_CONCENTRATION_CHECK}
+)
+
 #: Base checks whose verdict can change on a base built from a sample of the
 #: ASEC households (``--asec-sample-fraction``) only because the base holds
 #: fewer records, each with the reason. A sampled build records their
 #: verdicts instead of failing on them; every other check fails it as on a
 #: full build (tracker task 2.7 · 4, approved by Anthony on 10 and 11
-#: December 2026). The counts are for a 5% sample of the households.
+#: December 2026). The counts are for a 5% sample of the households and of
+#: the PUF donor table.
 US_BASE_SAMPLE_INFORMATIONAL_CHECKS: dict[str, str] = {
     "us_base_prior_year_income": (
         "It needs a share of people matched to their record from the previous "
@@ -1758,6 +1771,13 @@ US_BASE_SAMPLE_INFORMATIONAL_CHECKS: dict[str, str] = {
         "A 5% sample holds about 17 people aged 15 to 17 with the role, so the "
         "share can fall below the 0.3% floor by chance."
     ),
+    TAIL_DONOR_CONCENTRATION_CHECK: (
+        "It refuses the transfer when the 100 selected donor returns with the "
+        "largest weighted amounts hold more than 75% of a gain column's total "
+        "among the donors, for columns with at least 500 donors; a 5% sample "
+        "of the PUF keeps about 730 short-term-gain donors instead of about "
+        "13,300, so 100 returns are a far larger part of them."
+    ),
     TAIL_TRANSFER_CONCENTRATION_CHECK: (
         "It refuses a transfer that raises the weighted share a capital-gains "
         "column's top 100 records hold above the threshold; a 5% sample keeps "
@@ -1771,9 +1791,7 @@ US_BASE_SAMPLE_INFORMATIONAL_CHECKS: dict[str, str] = {
 def _base_check_names() -> frozenset[str]:
     """Every name a base check can be recorded under."""
 
-    return frozenset(us_scope_entry_ids(US_BASE_GATE_SCOPE)) | {
-        TAIL_TRANSFER_CONCENTRATION_CHECK
-    }
+    return frozenset(us_scope_entry_ids(US_BASE_GATE_SCOPE)) | _TAIL_TRANSFER_CHECKS
 
 
 class _BaseSampleChecks:
@@ -1802,7 +1820,7 @@ class _BaseSampleChecks:
         if check not in _base_check_names():
             raise ValueError(
                 f"{check!r} is neither a {US_BASE_GATE_SCOPE!r} entry in "
-                f"us/gates.json nor {TAIL_TRANSFER_CONCENTRATION_CHECK!r}."
+                f"us/gates.json nor one of {sorted(_TAIL_TRANSFER_CHECKS)}."
             )
         return self.enabled and check in US_BASE_SAMPLE_INFORMATIONAL_CHECKS
 
@@ -1941,7 +1959,7 @@ def _base_gate_shadow(args: argparse.Namespace, directory: Path) -> GateBatteryS
             waivers[entry_id] = (_GEOGRAPHY_LADDER_WAIVER,)
     if _BaseSampleChecks.for_args(args).enabled:
         for entry_id in US_BASE_SAMPLE_INFORMATIONAL_CHECKS:
-            if entry_id != TAIL_TRANSFER_CONCENTRATION_CHECK:
+            if entry_id not in _TAIL_TRANSFER_CHECKS:
                 waivers[entry_id] = (*waivers.get(entry_id, ()), _ASEC_SAMPLE_WAIVER)
     target_year = getattr(args, "target_year", PERIOD)
     return GateBatteryShadow(
@@ -4681,6 +4699,9 @@ def _capital_gains_tail_transfer_stage(
     # A full build calls the transfer as before, which fails on every line.
     recording: dict[str, Callable[[list[str]], list[str]]] = {}
     if tail_checks.enabled:
+        recording["enforced_donor_concentration_failures"] = lambda failures: (
+            tail_checks.enforced(TAIL_DONOR_CONCENTRATION_CHECK, failures)
+        )
         recording["enforced_concentration_failures"] = lambda failures: (
             tail_checks.enforced(TAIL_TRANSFER_CONCENTRATION_CHECK, failures)
         )

@@ -673,12 +673,15 @@ def transfer_puf_capital_gains_tail(
 ) -> tuple[Frame, dict[str, object]]:
     """Split PUF households and transfer exact joint donor-tail vectors.
 
-    The transfer is refused when it worsened a capital-gains column's
-    weighted top-100 concentration above the threshold. A caller that passes
+    The transfer is refused when the selected donors' weighted top-100
+    concentration is above the threshold, and when the transfer worsened a
+    capital-gains column's weighted top-100 concentration above it. A caller
+    that passes ``enforced_donor_concentration_failures`` or
     ``enforced_concentration_failures`` receives that check's failure lines
     (an empty list when it passed) and returns the lines that still refuse
-    the transfer; a base built from a sample of the ASEC households records
-    them instead (tracker task 2.7 · 4). Without it every line refuses it.
+    the transfer; a base built from a sample of the ASEC households and the
+    PUF records them instead (tracker task 2.7 · 4). Without it every line
+    refuses it. The manifest records the donor check's verdict either way.
     """
 
     if frame.schema != US_SCHEMA:
@@ -721,10 +724,15 @@ def transfer_puf_capital_gains_tail(
         selected_tail,
         weights=selected_assigned_weights,
     )
-    if not concentration.passed:
+    refusing_donor_failures = (
+        list(concentration.failures)
+        if enforced_donor_concentration_failures is None
+        else list(enforced_donor_concentration_failures(list(concentration.failures)))
+    )
+    if refusing_donor_failures:
         raise ValueError(
             "PUF capital-gains tail fails the existing weighted concentration "
-            "gate:\n  " + "\n  ".join(concentration.failures)
+            "gate:\n  " + "\n  ".join(refusing_donor_failures)
         )
 
     candidates = _recipient_candidates(
