@@ -668,6 +668,22 @@ def draw_asec_household_units(
     return results, pool_record
 
 
+PUF_KEEP_AMOUNT_COLUMNS: tuple[str, ...] = ()
+ACS_KEEP_AMOUNT_COLUMNS: tuple[str, ...] = ()
+
+
+def draw_puf_donor_returns(
+    donor: pd.DataFrame, *, sample: BaseSample
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    return donor, {}
+
+
+def draw_acs_rent_donor_heads(
+    donor: pd.DataFrame, *, sample: BaseSample
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    return donor, {}
+
+
 def _design(sample: BaseSample) -> dict[str, object]:
     return {
         "unit": "asec_household_unit",

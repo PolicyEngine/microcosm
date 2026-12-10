@@ -5654,6 +5654,10 @@ def _base_sample(args: object) -> BaseSample | None:
     return BaseSample(fraction=fraction, seed=0 if seed is None else seed)
 
 
+def _load_acs_rent_donor(args: argparse.Namespace):
+    return load_acs_2022_rent_donor(args.acs_h5), None
+
+
 def _reset_base_sample_receipt(args: object, output_h5: Path) -> None:
     """Before the base H5 is written: mark a sampled build's H5 as a sample.
 

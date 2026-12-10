@@ -32,15 +32,24 @@ from microcosm.build.us_runtime.asec_pool import (
     pool_asec_sources,
 )
 from microcosm.build.us_runtime.base_sample import (
+    ACS_KEEP_AMOUNT_COLUMNS,
     ASEC_KEEP_AMOUNT_COLUMNS,
     BASE_SAMPLE_CERTAINTY_THRESHOLD,
     BASE_SAMPLE_RECEIPT_FILENAME,
     BASE_SAMPLE_RECEIPT_KIND,
     BASE_SAMPLE_RECEIPT_SCHEMA_VERSION,
     BASE_SAMPLE_SIZE_CERTAINTY_MULTIPLIER,
+    PUF_KEEP_AMOUNT_COLUMNS,
     BaseSample,
     base_sample_count,
+    draw_acs_rent_donor_heads,
+    draw_puf_donor_returns,
 )
+from microcosm.build.us_runtime.puf_support import (
+    PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+    PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+)
+from microcosm.build.us_runtime.qbi_inputs import US_QBI_BOOLEAN_OUTPUT_COLUMNS
 from test_support.paths import paths_for
 
 pytest.importorskip("tables")
@@ -816,6 +825,324 @@ def test_a_sampled_year_needs_its_census_amount_columns(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# The PUF donor and ACS rent-donor draws
+# ---------------------------------------------------------------------------
+
+
+#: The amounts the PUF models impute: the tax-detail outputs without the
+#: mortgage origination years and the QBI yes-no outputs.
+_PUF_IMPUTED_AMOUNTS = tuple(
+    column
+    for column in (
+        *PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+        *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    )
+    if column not in US_QBI_BOOLEAN_OUTPUT_COLUMNS
+    and not column.endswith("_origination_year")
+)
+
+
+def _puf_donor(
+    returns_per_status: int = 40, amounts: dict[int, dict[str, float]] | None = None
+) -> pd.DataFrame:
+    """A PUF donor table of four filing statuses, ``returns_per_status`` returns
+    each, with unequal weights, every amount 0 unless ``amounts`` gives a
+    return one; rows in reverse ``tax_unit_id`` order."""
+
+    rows = []
+    tax_unit_id = 1
+    for status in (1, 2, 3, 4):
+        for position in range(returns_per_status):
+            rows.append(
+                {
+                    "tax_unit_id": tax_unit_id,
+                    "filing_status_code": float(status),
+                    "puf_predictor_head_age": 30.0 + position,
+                    "weight": 50.0 + 7.0 * position + status,
+                    **dict.fromkeys(_PUF_IMPUTED_AMOUNTS, 0.0),
+                    **(amounts or {}).get(tax_unit_id, {}),
+                }
+            )
+            tax_unit_id += 1
+    return pd.DataFrame(rows).iloc[::-1].reset_index(drop=True)
+
+
+def _weight_by_group(table: pd.DataFrame, group: str, weight: str) -> dict:
+    return table.groupby(group)[weight].sum().to_dict()
+
+
+def test_the_puf_keep_rules_read_the_amounts_the_models_impute() -> None:
+    """Anthony's decision (2.7 · 1, question 2, "Sample them too (b)"): the
+    keep rules read every amount the PUF models impute, capital gains
+    included; the mortgage origination years and the QBI yes-no outputs are
+    not amounts."""
+
+    assert PUF_KEEP_AMOUNT_COLUMNS == _PUF_IMPUTED_AMOUNTS
+    assert "long_term_capital_gains_before_response" in PUF_KEEP_AMOUNT_COLUMNS
+    assert ACS_KEEP_AMOUNT_COLUMNS == ("rent", "real_estate_taxes")
+
+
+def test_the_puf_donor_draw_keeps_each_filing_statuss_weight() -> None:
+    """Returns are drawn within filing status; a return carrying a rare amount
+    is kept at its own weight; drawn returns' weights are scaled so each
+    filing status keeps its total."""
+
+    farm = {3: {"farm_income": 4_000.0}, 50: {"farm_income": -1_500.0}}
+    donor = _puf_donor(amounts=farm)
+    whole_weights = donor.set_index("tax_unit_id")["weight"]
+
+    for seed in range(4):
+        drawn, record = draw_puf_donor_returns(donor, sample=BaseSample(0.25, seed))
+        assert list(drawn.columns) == list(donor.columns), seed
+        assert drawn.index.equals(pd.RangeIndex(len(drawn))), seed
+        weights = drawn.set_index("tax_unit_id")["weight"]
+        for tax_unit_id in farm:
+            assert weights.get(tax_unit_id) == pytest.approx(
+                whole_weights[tax_unit_id], rel=1e-12
+            ), seed
+        # One kept and floor(0.25 * 39) drawn in statuses 1 and 2, and
+        # floor(0.25 * 40) in statuses 3 and 4.
+        assert drawn["filing_status_code"].value_counts().to_dict() == {
+            1.0: 10,
+            2.0: 10,
+            3.0: 10,
+            4.0: 10,
+        }, seed
+        whole_totals = _weight_by_group(donor, "filing_status_code", "weight")
+        drawn_totals = _weight_by_group(drawn, "filing_status_code", "weight")
+        assert drawn_totals == pytest.approx(whole_totals, rel=1e-12), seed
+        assert record.get("fraction") == 0.25
+        assert record.get("seed") == seed
+        assert record.get("rows") == 160
+        assert record.get("certainty_rows") == 2
+        assert record.get("drawn_rows") == 38
+
+
+def test_a_filing_status_draws_its_returns_with_its_own_generator() -> None:
+    """numpy.random.default_rng([seed, 2, filing status]) chooses among the
+    status's returns not kept, ordered by tax_unit_id (2 numbers the PUF
+    draw), so the draw does not depend on the table's row order."""
+
+    donor = _puf_donor()
+    drawn, _record = draw_puf_donor_returns(donor, sample=BaseSample(0.25, 7))
+    again, _record = draw_puf_donor_returns(
+        donor.iloc[::-1].reset_index(drop=True), sample=BaseSample(0.25, 7)
+    )
+
+    status_two = np.sort(
+        donor.loc[donor["filing_status_code"] == 2.0, "tax_unit_id"].to_numpy()
+    )
+    chosen = np.random.default_rng([7, 2, 2]).choice(40, size=10, replace=False)
+    drawn_status_two = drawn.loc[drawn["filing_status_code"] == 2.0, "tax_unit_id"]
+    assert set(drawn_status_two) == set(status_two[chosen].tolist())
+    assert set(again["tax_unit_id"]) == set(drawn["tax_unit_id"])
+
+
+def _acs_rent_donor(heads_per_state: int = 40) -> pd.DataFrame:
+    """ACS rent-donor household heads of two states, interleaved, with
+    unequal weights; rent and real estate taxes on two heads only."""
+
+    rows = []
+    for position in range(heads_per_state):
+        for state in ("06", "36"):
+            rows.append(
+                {
+                    "state_code_str": state,
+                    "tenure_type": "RENTED",
+                    "rent": 0.0,
+                    "real_estate_taxes": 0.0,
+                    "household_weight": 20.0 + 3.0 * position + int(state),
+                }
+            )
+    donor = pd.DataFrame(rows)
+    donor.loc[4, "rent"] = 2_400.0
+    donor.loc[9, "real_estate_taxes"] = 9_000.0
+    return donor
+
+
+def test_the_acs_rent_donor_draw_keeps_each_states_weight() -> None:
+    """Anthony's decision (2.7 · 1, question 2): ACS rent-donor heads are
+    drawn within state, heads carrying a rare rent or real estate tax are kept
+    at their own weight, and drawn heads' weights are scaled so each state
+    keeps its total."""
+
+    donor = _acs_rent_donor()
+
+    for seed in range(4):
+        drawn, record = draw_acs_rent_donor_heads(donor, sample=BaseSample(0.25, seed))
+        assert list(drawn.columns) == list(donor.columns), seed
+        assert drawn.index.equals(pd.RangeIndex(len(drawn))), seed
+        for amount in ("rent", "real_estate_taxes"):
+            carrier = donor.loc[donor[amount] > 0.0].iloc[0]
+            kept = drawn.loc[drawn[amount] > 0.0]
+            assert len(kept) == 1, (seed, amount)
+            assert kept["household_weight"].iloc[0] == pytest.approx(
+                carrier["household_weight"], rel=1e-12
+            )
+        # Row 4 is in state 06 and row 9 in state 36: one kept in each, and
+        # floor(0.25 * 39) drawn.
+        assert drawn["state_code_str"].value_counts().to_dict() == {
+            "06": 10,
+            "36": 10,
+        }, seed
+        whole_totals = _weight_by_group(donor, "state_code_str", "household_weight")
+        drawn_totals = _weight_by_group(drawn, "state_code_str", "household_weight")
+        assert drawn_totals == pytest.approx(whole_totals, rel=1e-12), seed
+        assert record.get("rows") == 80
+        assert record.get("certainty_rows") == 2
+
+
+def test_a_state_draws_its_heads_with_its_own_generator() -> None:
+    """numpy.random.default_rng([seed, 3, state FIPS code]) chooses among the
+    state's heads not kept, in file order (3 numbers the ACS draw; the
+    loader gives the heads no identifier)."""
+
+    donor = _acs_rent_donor()
+    donor["rent"] = 0.0
+    donor["real_estate_taxes"] = 0.0
+    donor["head"] = np.arange(len(donor))
+
+    drawn, _record = draw_acs_rent_donor_heads(donor, sample=BaseSample(0.25, 7))
+
+    state_36 = donor.loc[donor["state_code_str"] == "36", "head"].to_numpy()
+    chosen = np.random.default_rng([7, 3, 36]).choice(40, size=10, replace=False)
+    drawn_36 = drawn.loc[drawn["state_code_str"] == "36", "head"]
+    assert set(drawn_36) == set(state_36[chosen].tolist())
+
+
+@pytest.mark.parametrize(
+    ("table", "draw", "column"),
+    [
+        ("puf", draw_puf_donor_returns, "farm_income"),
+        ("puf", draw_puf_donor_returns, "filing_status_code"),
+        ("puf", draw_puf_donor_returns, "weight"),
+        ("acs", draw_acs_rent_donor_heads, "real_estate_taxes"),
+        ("acs", draw_acs_rent_donor_heads, "state_code_str"),
+    ],
+)
+def test_a_donor_draw_needs_its_columns(table: str, draw, column: str) -> None:
+    donor = _puf_donor() if table == "puf" else _acs_rent_donor()
+    with pytest.raises(ValueError, match=column):
+        draw(donor.drop(columns=[column]), sample=BaseSample(0.25, 0))
+
+
+def _donor_args(tmp_path: Path, **options) -> SimpleNamespace:
+    return SimpleNamespace(
+        puf_h5=tmp_path / "puf_2024.h5",
+        puf_source_year_csv=tmp_path / "puf_2015.csv",
+        acs_h5=tmp_path / "acs_2022.h5",
+        checkpoint_dir=tmp_path / "checkpoints",
+        out=tmp_path / "out",
+        target_year=2024,
+        seed=0,
+        n_estimators=1,
+        **options,
+    )
+
+
+def test_the_clone_stage_draws_the_puf_donor_after_its_reconciliation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Anthony's decision (2.7 · 1, section "Decision", item 3): the E01000
+    reconciliation basis is built on every return; the models train on the
+    drawn returns, and the stage records the draw only on a sampled build."""
+
+    builder = _tool("build_us_puf_support_base.py")
+    donor = _puf_donor()
+    seen: dict[str, pd.DataFrame] = {}
+    monkeypatch.setattr(builder, "clone_us_frame_for_puf_support", lambda base: base)
+    monkeypatch.setattr(
+        builder, "_puf_tax_unit_donor_from_h5", lambda *args, **kwargs: donor.copy()
+    )
+
+    def reconciliation_basis(args, table, summary):
+        seen["reconciliation"] = table
+        return {}
+
+    def chain(expanded, table, qrf_dir, **kwargs):
+        seen["models"] = table
+
+    monkeypatch.setattr(
+        builder, "_puf_e01000_reconciliation_basis", reconciliation_basis
+    )
+    monkeypatch.setattr(builder, "initialize_primary_puf_qrf_chain", chain)
+    monkeypatch.setattr(builder, "_sha256", lambda path: "0" * 64)
+
+    args = _donor_args(tmp_path, sample_fraction=0.25, sample_seed=3)
+    _expanded, metadata = builder._clone_feature_extraction_stage(args, object())
+    expected, expected_record = draw_puf_donor_returns(
+        donor, sample=BaseSample(0.25, 3)
+    )
+
+    assert len(seen["reconciliation"]) == len(donor)
+    assert len(seen["models"]) == 40
+    assert seen["models"]["tax_unit_id"].tolist() == expected["tax_unit_id"].tolist()
+    assert seen["models"]["weight"].tolist() == expected["weight"].tolist()
+    assert metadata["puf_donor_rows"] == len(expected)
+    assert metadata.get("puf_donor_sample") == expected_record
+
+    _expanded, full = builder._clone_feature_extraction_stage(
+        _donor_args(tmp_path), object()
+    )
+    assert len(seen["models"]) == len(donor)
+    assert "puf_donor_sample" not in full
+
+
+def test_the_capital_gains_step_reads_the_same_drawn_donor(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A staged build's capital-gains copy step reads the PUF donor again;
+    it draws the same returns the models trained on."""
+
+    builder = _tool("build_us_puf_support_base.py")
+    donor = _puf_donor()
+    seen: dict[str, pd.DataFrame] = {}
+
+    class TransferReachedError(Exception):
+        pass
+
+    def transfer(frame, table, **kwargs):
+        seen["donor"] = table
+        raise TransferReachedError
+
+    monkeypatch.setattr(
+        builder, "_puf_tax_unit_donor_from_h5", lambda *args, **kwargs: donor.copy()
+    )
+    monkeypatch.setattr(builder, "transfer_puf_capital_gains_tail", transfer)
+
+    args = _donor_args(tmp_path, sample_fraction=0.25, sample_seed=3)
+    with pytest.raises(TransferReachedError):
+        builder._capital_gains_tail_transfer_stage(args, object())
+    expected, _record = draw_puf_donor_returns(donor, sample=BaseSample(0.25, 3))
+
+    assert len(seen["donor"]) == 40
+    assert seen["donor"]["tax_unit_id"].tolist() == expected["tax_unit_id"].tolist()
+    assert seen["donor"]["weight"].tolist() == expected["weight"].tolist()
+
+
+def test_the_acs_rent_donor_is_drawn_where_it_is_loaded(
+    tmp_path: Path, monkeypatch
+) -> None:
+    builder = _tool("build_us_puf_support_base.py")
+    donor = _acs_rent_donor()
+    monkeypatch.setattr(builder, "load_acs_2022_rent_donor", lambda path: donor.copy())
+
+    drawn, record = builder._load_acs_rent_donor(
+        _donor_args(tmp_path, sample_fraction=0.25, sample_seed=3)
+    )
+    expected, expected_record = draw_acs_rent_donor_heads(
+        donor, sample=BaseSample(0.25, 3)
+    )
+    whole, no_record = builder._load_acs_rent_donor(_donor_args(tmp_path))
+
+    assert len(drawn) == 20
+    pd.testing.assert_frame_equal(drawn, expected)
+    assert record == expected_record
+    pd.testing.assert_frame_equal(whole, donor)
+    assert no_record is None
+
+
+# ---------------------------------------------------------------------------
 # The base build's options
 # ---------------------------------------------------------------------------
 
@@ -1134,7 +1461,8 @@ def _sampled_summary(tmp_path: Path, output_bytes: bytes) -> dict[str, object]:
                 "sources": [
                     {"year": year, "sample": record}
                     for year, record in year_records.items()
-                ]
+                ],
+                "sample": _POOL_SAMPLE_RECORD,
             },
         },
         "puf_h5": "/inputs/puf_2024.h5",
@@ -1143,10 +1471,72 @@ def _sampled_summary(tmp_path: Path, output_bytes: bytes) -> dict[str, object]:
         "puf_source_year_csv_sha256": "c" * 64,
         "acs_h5": "/inputs/acs_2022.h5",
         "acs_sha256": "a" * 64,
+        "puf_donor_sample": dict(_PUF_DONOR_RECORD),
+        "acs_rent_donor_sample": dict(_ACS_RENT_DONOR_RECORD),
         "output_h5": str(output_h5),
         "output_sha256": hashlib.sha256(output_bytes).hexdigest(),
         "expanded_rows": {"household": 12, "person": 30},
     }
+
+
+#: The pool's draw record in :func:`_sampled_summary`.
+_POOL_SAMPLE_RECORD = {
+    "fraction": 0.05,
+    "seed": 0,
+    "numpy_version": "9.9.9",
+    "groups": [
+        {
+            "years": [2023],
+            "units": 40,
+            "kept_units": 0,
+            "eligible_units": 40,
+            "drawn_units": 2,
+        },
+        {
+            "years": [2024],
+            "units": 60,
+            "kept_units": 1,
+            "eligible_units": 59,
+            "drawn_units": 3,
+        },
+    ],
+}
+#: The PUF donor and ACS rent-donor draw records in :func:`_sampled_summary`.
+_PUF_DONOR_RECORD = {
+    "fraction": 0.05,
+    "seed": 0,
+    "rows": 1_000,
+    "certainty_rows": 40,
+    "eligible_rows": 960,
+    "drawn_rows": 48,
+}
+_ACS_RENT_DONOR_RECORD = {
+    "fraction": 0.05,
+    "seed": 0,
+    "rows": 500,
+    "certainty_rows": 5,
+    "eligible_rows": 495,
+    "drawn_rows": 24,
+}
+
+
+@pytest.mark.parametrize(
+    "puf_donor_sample",
+    [None, {**_PUF_DONOR_RECORD, "seed": 1}],
+    ids=["missing", "another_seed"],
+)
+def test_a_receipt_needs_the_builds_puf_donor_draw(
+    tmp_path: Path, puf_donor_sample
+) -> None:
+    """A sampled build always draws the PUF donor, with the build's fraction
+    and seed; a summary without that draw, or with another, is refused."""
+
+    builder = _tool("build_us_puf_support_base.py")
+    summary = _sampled_summary(tmp_path, b"sampled base")
+    summary["puf_donor_sample"] = puf_donor_sample
+
+    with pytest.raises(ValueError, match="PUF donor"):
+        builder._write_base_sample_receipt(_sampled_args(tmp_path), summary)
 
 
 def _sampled_args(tmp_path: Path) -> SimpleNamespace:
@@ -1235,6 +1625,33 @@ def test_a_sampled_build_writes_its_receipt_beside_the_base_h5(
     assert receipt["strata"]["2024"]["drawn_households"] == 3
     assert receipt["strata"]["2024"]["certainty_households"] == 1
     assert receipt["strata"]["2024"]["weight_factor"] == 20.0
+    # The three draws (2.7 · 1's decision): the numpy version the generators
+    # ran on, the Census units' groups, and the PUF and ACS draws.
+    assert design.get("numpy_version") == "9.9.9"
+    assert receipt.get("census_groups") == _POOL_SAMPLE_RECORD["groups"]
+    without_sample = ("fraction", "seed")
+    assert receipt.get("puf_donor") == {
+        key: value
+        for key, value in _PUF_DONOR_RECORD.items()
+        if key not in without_sample
+    }
+    assert receipt.get("acs_rent_donor") == {
+        key: value
+        for key, value in _ACS_RENT_DONOR_RECORD.items()
+        if key not in without_sample
+    }
+    assert receipt["selection"].get("puf_donor_returns") == 40 + 48
+    assert receipt["selection"].get("acs_rent_donor_heads") == 5 + 24
+    puf_design = design.get("puf_donor", {})
+    assert puf_design.get("group_column") == "filing_status_code"
+    assert puf_design.get("weight_column") == "weight"
+    assert puf_design.get("amounts") == list(PUF_KEEP_AMOUNT_COLUMNS)
+    acs_design = design.get("acs_rent_donor", {})
+    assert acs_design.get("group_column") == "state_code_str"
+    assert acs_design.get("weight_column") == "household_weight"
+    assert acs_design.get("amounts") == list(ACS_KEEP_AMOUNT_COLUMNS)
+    for draw_design in (puf_design, acs_design):
+        assert isinstance(draw_design.get("draw_rule"), str), draw_design
     assert receipt["complete"] is True
     # Written from the build alone, so a resumed export writes the same bytes.
     first = receipt_path.read_bytes()
