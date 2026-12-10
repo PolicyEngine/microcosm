@@ -2121,6 +2121,10 @@ def _packaged_pin() -> dict:
     "change, match",
     [
         (lambda pin: pin.update(repository="someone/chronicle"), "schema 1"),
+        (lambda pin: pin.update(schema_version=True), "schema 1"),
+        (lambda pin: pin.update(note="x"), "exactly"),
+        (lambda pin: pin["registrations"]["cbo"].update(path=5), "nonempty text"),
+        (lambda pin: pin["registrations"]["ssa"].update(filename=""), "nonempty text"),
         (lambda pin: pin.update(commit="0015152"), "full Chronicle commit"),
         (lambda pin: pin["registrations"].pop("ssa"), "exactly"),
         (lambda pin: pin["registrations"]["cbo"].pop("vintage"), "exactly"),
@@ -2149,15 +2153,38 @@ def _chronicle_checkout(
 ) -> Path:
     """A Chronicle checkout holding ``ssa`` and ``cbo`` at the pinned paths,
     each with a manifest that registers it as the pin says. The synthetic
-    files take over the pinned digests. ``changes`` maps ``ssa`` or ``cbo``
-    to a function that edits that manifest before it is written."""
-    manifest_changes = changes or {}
+    files take over the pin's digests and sizes, in the pin and in the
+    digest constants taken from it. ``changes`` maps ``ssa`` or ``cbo`` to a
+    function that edits that manifest before it is written."""
+    from types import MappingProxyType
+
     import yaml
 
-    pins = annual.SS_AREA_POPULATION_PINS["registrations"]
+    manifest_changes = changes or {}
+    sources = {"ssa": ssa, "cbo": cbo}
+    pins = {
+        key: MappingProxyType(
+            {
+                **annual.SS_AREA_POPULATION_PINS["registrations"][key],
+                "sha256": sha256(source),
+                "size_bytes": source.stat().st_size,
+            }
+        )
+        for key, source in sources.items()
+    }
+    monkeypatch.setattr(
+        annual,
+        "SS_AREA_POPULATION_PINS",
+        MappingProxyType(
+            {
+                **annual.SS_AREA_POPULATION_PINS,
+                "registrations": MappingProxyType(pins),
+            }
+        ),
+    )
     monkeypatch.setattr(annual, "SSA_TR2024_SHA256", sha256(ssa))
     monkeypatch.setattr(annual, "CBO_JANUARY_2026_SHA256", sha256(cbo))
-    for key, source in (("ssa", ssa), ("cbo", cbo)):
+    for key, source in sources.items():
         pin = pins[key]
         target = root / pin["path"]
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -2169,8 +2196,8 @@ def _chronicle_checkout(
             "files": {
                 pin["file_key"]: {
                     "filename": pin["filename"],
-                    "sha256": sha256(source),
-                    "size_bytes": source.stat().st_size,
+                    "sha256": pin["sha256"],
+                    "size_bytes": pin["size_bytes"],
                     "vintage": pin["vintage"],
                 }
             },
@@ -2271,9 +2298,11 @@ def test_explicit_files_take_precedence_over_the_checkout(
     file, and inputs.chronicle names only the registrations the build took,
     with the arguments each supplied; with every file given explicitly it
     names none, though the checkout was still checked. The checkout's SSA
-    table differs from the explicit one; the explicit CBO files are copies
-    of the checkout's at another path, since only the January 2026 file
-    serves the comparison."""
+    table differs from the explicit one. The explicit comparison file is a
+    copy of the checkout's at another path, since only the January 2026
+    file serves the comparison. Under the CBO source the explicit weights'
+    file is another CBO table, and the comparison still comes from the
+    checkout: --cbo-csv never stands in for --vintage-cbo-csv there."""
     install_engine_stand_ins(monkeypatch)
     kwargs = local_build_kwargs(tmp_path)
     cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
@@ -2293,9 +2322,14 @@ def test_explicit_files_take_precedence_over_the_checkout(
         options.update(ssa_csv=kwargs["ssa_csv"], ssa_sha256=kwargs["ssa_sha256"])
     if explicit in ("vintage", "all"):
         options["vintage_cbo_csv"] = elsewhere
+    weights = write_cbo_csv(
+        tmp_path / "ss_area_population_2025-01.csv",
+        years=(2024, 2025, 2026, 2027, 2028),
+    )
+    assert sha256(weights) != sha256(cbo)
     if explicit == "cbo":
         options.update(
-            demographic_source="cbo", cbo_csv=elsewhere, cbo_sha256=sha256(cbo)
+            demographic_source="cbo", cbo_csv=weights, cbo_sha256=sha256(weights)
         )
     manifest = annual.build_annual_static_aging(**arguments, **options)
     inputs = manifest["inputs"]
@@ -2311,7 +2345,7 @@ def test_explicit_files_take_precedence_over_the_checkout(
     vintage = str(elsewhere) if explicit in ("vintage", "all") else from_checkout["cbo"]
     assert inputs["vintage_cbo"] == {"path": vintage, "sha256": sha256(cbo)}
     if explicit == "cbo":
-        assert inputs["cbo"] == {"path": str(elsewhere), "sha256": sha256(cbo)}
+        assert inputs["cbo"] == {"path": str(weights), "sha256": sha256(weights)}
     else:
         assert "cbo" not in inputs
     assert (
@@ -2364,7 +2398,8 @@ def _set_file(key, **fields):
         ({"cbo": lambda m: m.update(registration_kind="committed")}, "not the pinned"),
         (_set_file("cbo", sha256="0" * 64), "not the pinned"),
         (_set_file("ssa", filename="SSPopJul_TR2025.csv"), "not the pinned"),
-        (_set_file("ssa", size_bytes=1), "registers 1"),
+        (_set_file("ssa", size_bytes=1), "not the pinned"),
+        (_set_file("cbo", vintage="cbo_2026_02"), "not the pinned"),
         (
             {"cbo": lambda m: m["files"].update(extra={"filename": "x.csv"})},
             "exactly one file",
@@ -2440,6 +2475,170 @@ def test_a_missing_or_linked_checkout_file_is_refused(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="checkout of PolicyEngine/chronicle"):
         annual.build_annual_static_aging(**kwargs, years=[2026], chronicle_root=root)
     assert not kwargs["output_dir"].exists()
+
+
+def _pinned_build(kwargs: dict) -> dict:
+    """The local build's arguments without the SSA file, for a checkout to
+    supply."""
+    return {k: v for k, v in kwargs.items() if k not in ("ssa_csv", "ssa_sha256")}
+
+
+@pytest.mark.parametrize("source", ["ssa", "cbo"])
+def test_each_checkout_file_is_read_once(tmp_path, monkeypatch, source):
+    """The build checks and parses the bytes the checkout check read: each
+    checkout file is read once before it is parsed, whichever arguments it
+    supplies (under the CBO source, the CBO file is both the weights' file
+    and the comparison file). The end-of-build recheck streams each path
+    again; it does not read its bytes whole and is not counted here."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    root = _chronicle_checkout(
+        tmp_path / "chronicle", kwargs["ssa_csv"], cbo, monkeypatch
+    )
+    pins = annual.SS_AREA_POPULATION_PINS["registrations"]
+    watched = {root / pins[key]["path"]: key for key in ("ssa", "cbo")}
+    reads = dict.fromkeys(("ssa", "cbo"), 0)
+    read_bytes = Path.read_bytes
+
+    def counting(path):
+        if path in watched:
+            reads[watched[path]] += 1
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", counting)
+    manifest = annual.build_annual_static_aging(
+        **_pinned_build(kwargs),
+        years=[2026],
+        chronicle_root=root,
+        demographic_source=source,
+    )
+    assert reads == {"ssa": 1, "cbo": 1}
+    used = {
+        key: entry["used_as"]
+        for key, entry in manifest["inputs"]["chronicle"]["registrations"].items()
+    }
+    assert (
+        used
+        == {
+            "ssa": {"ssa": ["ssa_csv"], "cbo": ["vintage_cbo_csv"]},
+            "cbo": {"ssa": ["ssa_csv"], "cbo": ["cbo_csv", "vintage_cbo_csv"]},
+        }[source]
+    )
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    assert receipt["vintages"]["factor_demographics"]["compared"] is True
+
+
+def test_a_manifest_that_gives_a_key_twice_is_refused(tmp_path, monkeypatch):
+    """YAML's safe loader keeps the last of two values for one key, so a
+    manifest that registers its file twice would read as one registration;
+    the checkout check refuses it instead."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    root = _chronicle_checkout(
+        tmp_path / "chronicle", kwargs["ssa_csv"], cbo, monkeypatch
+    )
+    pin = annual.SS_AREA_POPULATION_PINS["registrations"]["cbo"]
+    manifest_path = root / pin["manifest_path"]
+    text = manifest_path.read_text()
+    assert f"files:\n  {pin['file_key']}:\n" in text
+    manifest_path.write_text(
+        text.replace(
+            "files:\n",
+            f"files:\n  {pin['file_key']}:\n    filename: other.csv\n",
+            1,
+        )
+    )
+    with pytest.raises(ValueError, match="given twice"):
+        annual.build_annual_static_aging(
+            **_pinned_build(kwargs), years=[2026], chronicle_root=root
+        )
+    manifest_path.write_text("- not\n- a mapping\n")
+    with pytest.raises(ValueError, match="not a YAML mapping"):
+        annual.build_annual_static_aging(
+            **_pinned_build(kwargs), years=[2026], chronicle_root=root
+        )
+    assert not kwargs["output_dir"].exists()
+
+
+def test_links_out_of_the_checkout_are_refused(tmp_path, monkeypatch):
+    """A linked manifest is refused, and so is a file whose folder links out
+    of the checkout; a checkout reached through a link is read as usual and
+    recorded by the path given."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    root = _chronicle_checkout(
+        tmp_path / "chronicle", kwargs["ssa_csv"], cbo, monkeypatch
+    )
+    pins = annual.SS_AREA_POPULATION_PINS["registrations"]
+    manifest_path = root / pins["ssa"]["manifest_path"]
+    moved = tmp_path / "ssa-manifest.yaml"
+    shutil.move(manifest_path, moved)
+    manifest_path.symlink_to(moved)
+    with pytest.raises(ValueError, match="regular file, not a link"):
+        annual.build_annual_static_aging(
+            **_pinned_build(kwargs), years=[2026], chronicle_root=root
+        )
+    manifest_path.unlink()
+    shutil.move(moved, manifest_path)
+    folder = (root / pins["cbo"]["path"]).parent
+    outside = tmp_path / "outside"
+    shutil.move(folder, outside)
+    folder.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="outside the checkout"):
+        annual.build_annual_static_aging(
+            **_pinned_build(kwargs), years=[2026], chronicle_root=root
+        )
+    assert not kwargs["output_dir"].exists()
+    folder.unlink()
+    shutil.move(outside, folder)
+    linked = tmp_path / "linked-checkout"
+    linked.symlink_to(root, target_is_directory=True)
+    manifest = annual.build_annual_static_aging(
+        **_pinned_build(kwargs), years=[2026], chronicle_root=linked
+    )
+    assert manifest["inputs"]["chronicle"]["root"] == str(linked)
+    assert manifest["inputs"]["ssa"]["path"] == str(linked / pins["ssa"]["path"])
+
+
+def test_a_checkout_file_of_another_size_is_refused(tmp_path, monkeypatch):
+    """A file that is not the pinned size is refused before it is read, even
+    when its manifest states the pinned size."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    root = _chronicle_checkout(
+        tmp_path / "chronicle", kwargs["ssa_csv"], cbo, monkeypatch
+    )
+    target = root / annual.SS_AREA_POPULATION_PINS["registrations"]["ssa"]["path"]
+    with target.open("a") as stream:
+        stream.write("\n")
+    with pytest.raises(ValueError, match="bytes, not the pinned"):
+        annual.build_annual_static_aging(
+            **_pinned_build(kwargs), years=[2026], chronicle_root=root
+        )
+    assert not kwargs["output_dir"].exists()
+
+
+def test_a_pin_changed_after_the_builder_loaded_it_is_refused(tmp_path, monkeypatch):
+    """The runtime record would otherwise attest a pin other than the one the
+    digests came from, so a build whose packaged pin changed after the
+    builder loaded it stops, at its start or at its end."""
+    monkeypatch.setattr(annual.importlib.metadata, "version", lambda name: "0")
+    assert (
+        annual._runtime_provenance()["source_sha256"][
+            annual.SS_AREA_POPULATION_PINS_RESOURCE
+        ]
+        == annual.SS_AREA_POPULATION_PINS_SHA256
+    )
+    pin = _packaged_pin()
+    pin["commit"] = "0" * 40
+    (tmp_path / annual.SS_AREA_POPULATION_PINS_RESOURCE).write_text(json.dumps(pin))
+    monkeypatch.setattr(annual, "files", lambda package: tmp_path)
+    with pytest.raises(ValueError, match="changed after the builder was imported"):
+        annual._runtime_provenance()
 
 
 def test_without_a_checkout_the_ssa_file_and_its_digest_are_required(tmp_path):

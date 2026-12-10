@@ -47,13 +47,52 @@ def sha256_of_file(path: Path | str) -> str:
     return digest.hexdigest()
 
 
-def manifest_files(manifest_path: Path) -> tuple[dict, dict[str, dict]]:
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """YAML's safe loader, refusing a mapping that gives a key twice (which
+    the safe loader would otherwise collapse to the last value)."""
+
+
+def _unique_mapping(loader: _UniqueKeyLoader, node: yaml.MappingNode, deep=False):
+    seen = set()
+    for key_node, _ in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            duplicate = key in seen
+        except TypeError:  # an unhashable key; construct_mapping refuses it
+            continue
+        if duplicate:
+            raise ValueError(
+                f"key {key!r} given twice (line {key_node.start_mark.line + 1})"
+            )
+        seen.add(key)
+    return loader.construct_mapping(node, deep=deep)
+
+
+_UniqueKeyLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping
+)
+
+
+def manifest_files(
+    manifest_path: Path, *, unique_keys: bool = False
+) -> tuple[dict, dict[str, dict]]:
     """A Chronicle manifest and its file entries, keyed by text.
 
     YAML reads a year key such as ``2026`` as an integer; the keys are
-    returned as text so that every caller sees one spelling.
+    returned as text so that every caller sees one spelling. With
+    ``unique_keys``, a manifest that gives any key twice, or that is not a
+    mapping, is refused rather than read with the last value of each key.
     """
-    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    text = manifest_path.read_text(encoding="utf-8")
+    if unique_keys:
+        try:
+            manifest = yaml.load(text, Loader=_UniqueKeyLoader)  # noqa: S506
+        except ValueError as exc:
+            raise ValueError(f"{manifest_path}: {exc}") from None
+        if not isinstance(manifest, dict):
+            raise ValueError(f"{manifest_path} is not a YAML mapping.")
+    else:
+        manifest = yaml.safe_load(text)
     files = manifest.get("files")
     if not isinstance(files, dict) or not files:
         raise ValueError(f"{manifest_path} declares no files.")

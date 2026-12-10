@@ -60,11 +60,14 @@ Chronicle's manifests at that commit): SSA's 2024 Trustees Report table
 `ss_area_population_2026-01.csv`). For each, the builder reads the
 checkout's manifest at the pinned path and refuses it unless it is the
 pinned registration (source and package ids, raw-only) of exactly one file
-with the pinned name and SHA-256. The file must be a regular file, not a
-link, of the size the manifest states, and its bytes must hash to the
-pinned digest. Both files are checked, whether or not the build uses them,
-so a checkout that differs from the pin is refused even when explicit
-arguments stand in for its files. The build then takes SSA's table as `--ssa-csv`
+with the pinned name, vintage, size and SHA-256, and gives no key twice.
+The manifest and the file must be regular files, not links, inside the
+checkout, and the file's bytes must have the pinned size and digest. Both
+files are checked, whether or not the build uses them, so a checkout that
+differs from the pin is refused even when explicit arguments stand in for
+its files. Each checkout file is read once: the build checks and parses
+those bytes, never reading the path again before its end-of-build
+recheck. The build then takes SSA's table as `--ssa-csv`
 with its pinned digest and CBO's file as `--vintage-cbo-csv` (and, under
 `--demographic-source cbo`, as `--cbo-csv` with its pinned digest). An
 argument given explicitly takes precedence over the checkout's file. A
@@ -138,12 +141,13 @@ CBO source; with the SSA source it is refused. One file feeds the weights
 the CBO source the SSA file is still needed (`--ssa-csv`, or the checkout's
 file under `--chronicle-root`): the build checks its SHA-256 at the start
 and the end and records it (`inputs.ssa`), but never parses it. The build checks the CBO file's SHA-256 at the start and the end, like
-SSA's. For the weights it reads the weights' file once at the start,
-checks the digest of those bytes and parses the same bytes, never the path
-again, so a file swapped after the check (and restored before the end)
+SSA's. For the weights it reads the weights' file once at the start (or
+takes the bytes read from the checkout), checks the digest of those bytes
+and parses the same bytes, never the path again, so a file swapped after the check (and restored before the end)
 cannot reach the weights. The comparison file below is read separately,
 for the receipts' comparison only, and never feeds the weights, even when
-it is the weights' own CBO file, read a second time.
+it is the weights' own CBO file, read a second time (a checkout's CBO file
+serving both is read once, and its bytes serve both).
 
 `--vintage-cbo-csv` names the file the receipts compare the weights' growth
 with: CBO's January 2026 Social Security area projection
@@ -158,9 +162,10 @@ registered), whatever `--cbo-sha256` says. `--chronicle-root` supplies this
 file unless `--vintage-cbo-csv` names one. The build reads the file once, checks
 those bytes before it parses them and parses the same bytes, and checks the
 path again at the end; any other file stops the build before it writes
-anything. Under the CBO source, `--cbo-csv` serves for the comparison
-when its `--cbo-sha256` is that digest; the build then reads that file a
-second time, for the comparison, and checks those bytes in the same way.
+anything. Without `--chronicle-root` or `--vintage-cbo-csv`, under the CBO
+source, `--cbo-csv` serves for the comparison when its `--cbo-sha256` is
+that digest; the build then reads that file a second time, for the
+comparison, and checks those bytes in the same way.
 Without such a file, each receipt records the comparison as not made, with
 the reason. The standard build above (`--chronicle-root`) makes the
 comparison. A build given `--ssa-csv` alone, with neither
