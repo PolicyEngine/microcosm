@@ -10,12 +10,15 @@ wrong method, does not. Nothing here reads a real ASEC file.
 from __future__ import annotations
 
 import math
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime import cps_carried
 from microcosm.build.us_runtime import static_aging_backcast as us
 from microcosm.build.us_runtime import survey_backcast as sb
 from microcosm.build.us_runtime.static_aging_backcast import (
@@ -24,6 +27,8 @@ from microcosm.build.us_runtime.static_aging_backcast import (
     us_quantity,
 )
 from microcosm.calibrate.backcast import (
+    _NUMPY_FLOAT_TYPES,
+    _NUMPY_INTEGER_TYPES,
     AMOUNT,
     AVERAGE,
     COUNT,
@@ -290,6 +295,8 @@ def test_the_reader_refuses_a_raw_age_or_sex_it_would_invent(tmp_path, column, v
         ("A_AGE", "30"),
         ("A_AGE", -1),
         ("A_AGE", 30.5),
+        ("A_AGE", Fraction(64)),
+        ("A_SEX", Decimal("2")),
     ],
     ids=[
         "sex-long-decimal-text",
@@ -300,6 +307,8 @@ def test_the_reader_refuses_a_raw_age_or_sex_it_would_invent(tmp_path, column, v
         "age-text",
         "age-negative",
         "age-fractional",
+        "age-whole-fraction",
+        "sex-whole-decimal",
     ],
 )
 def test_raw_codes_are_read_as_the_file_holds_them(column, value):
@@ -397,3 +406,60 @@ def test_is_female_is_read_by_its_exact_value():
 
     with pytest.raises(BackcastInputError, match=r"2023 \(a Year\)"):
         sb.read_asec_year_frame("/nonexistent.h5", Year(2023))
+
+
+def test_survey_years_and_names_are_read_where_they_enter(frames):
+    """The round-19 table. A survey year's income year, its class and the
+    quantity names were taken as given."""
+
+    class Year(int):
+        pass
+
+    base, target = frames
+    with pytest.raises(BackcastInputError, match="must be an integer"):
+        sb.SurveyYear(frame=base.frame, income_year=Year(BASE))
+    with pytest.raises(BackcastInputError, match="frame is a Frame"):
+        sb.SurveyYear(frame=None, income_year=BASE)
+
+    class Later(sb.SurveyYear):
+        pass
+
+    later = Later(frame=target.frame, income_year=target.income_year)
+    with pytest.raises(BackcastInputError, match="is a SurveyYear, not a Later"):
+        sb.survey_backcast_inputs(base, later)
+    with pytest.raises(BackcastInputError, match="not one string"):
+        sb.survey_backcast_actuals(
+            base, target, source=SOURCE, quantities="census_population_total"
+        )
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [int, float, *_NUMPY_INTEGER_TYPES, *_NUMPY_FLOAT_TYPES],
+    ids=lambda kind: kind.__name__,
+)
+def test_every_accepted_code_type_converts_unchanged(kind):
+    """The round-18 review's #1954 finding. The raw guard accepted a whole
+    Fraction(64) or Decimal("2"), which the carried inputs convert with
+    pandas. The guard now accepts only the types this test runs through the
+    carried inputs' own conversion (``pd.to_numeric`` and an integer cast)
+    and finds unchanged, in an object column and in a column of the type's
+    own dtype."""
+    for person in (
+        pd.DataFrame(
+            {
+                "A_AGE": pd.Series([kind(64), 30], dtype=object),
+                "A_SEX": pd.Series([kind(2), 1], dtype=object),
+            }
+        ),
+        pd.DataFrame(
+            {
+                "A_AGE": np.array([64, 30]).astype(kind),
+                "A_SEX": np.array([2, 1]).astype(kind),
+            }
+        ),
+    ):
+        sb._require_raw_age_and_sex(person)
+        assert cps_carried._integer_source(person, "A_AGE").tolist() == [64, 30]
+        assert cps_carried._integer_source(person, "A_SEX").tolist() == [2, 1]
+        assert cps_carried._source(person, "A_AGE").tolist() == [64.0, 30.0]

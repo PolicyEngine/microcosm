@@ -4,7 +4,11 @@ Both rows read committed captures of SSA publications (listed in the
 static-aging backcast's ``captures.json``, digests checked on read) and
 constants whose sources are stated beside them. Neither runs an engine or
 reads a frame, and neither is a registered test: no tolerance or pass rule is
-set, so each reports numbers, not a verdict.
+set, so each reports numbers, not a verdict. A captures mapping given to a
+row is read once, as the manifest is. The parsers and derivation helpers
+(the snapshot, AWI, COLA and by-age readers, :func:`fixed_age_growth`) take
+their arguments as given, as the harness's US file parsers do: the rows call
+them only with committed captures and the values read from them.
 
 * :func:`published_run_row` scores the retired-worker figures that #957
   published for 2025 (static aging, and the engine's uniform extension, both
@@ -32,6 +36,7 @@ import pandas as pd
 
 from microcosm.build.us_runtime.static_aging_backcast import (
     Capture,
+    _read_captures,
     load_captures,
     read_capture,
 )
@@ -222,7 +227,7 @@ def ssa_retired_worker_outturn(
       calendar-year mean, the concept of a survey's annual receipt, from two
       of its twelve months.
     """
-    captures = load_captures() if captures is None else captures
+    captures = load_captures() if captures is None else _read_captures(captures)
     value = {
         (year, month): snapshot_retired_workers(
             read_capture(snapshot_capture(year, month), captures), year, month
@@ -495,7 +500,7 @@ def fixed_age_growth_table(
     ``cola_only`` (the COLAs alone over the period), ``ssa`` (the ratio of
     Table 5.A1.1's averages) and ``log_gap`` = log(ssa / g).
     """
-    captures = load_captures() if captures is None else captures
+    captures = load_captures() if captures is None else _read_captures(captures)
     awi = awi_series(read_capture(AWI_CAPTURE, captures))
     cola = cola_series(read_capture(COLA_CAPTURE, captures))
     tables = {

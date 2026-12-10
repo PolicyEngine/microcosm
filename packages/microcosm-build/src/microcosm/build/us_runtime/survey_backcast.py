@@ -58,6 +58,8 @@ from microcosm.build.us_runtime.static_aging_backcast import (
     with_age_cells,
 )
 from microcosm.calibrate.backcast import (
+    _NUMPY_FLOAT_TYPES,
+    _NUMPY_INTEGER_TYPES,
     AMOUNT,
     COUNT,
     REALIZED,
@@ -70,9 +72,12 @@ from microcosm.calibrate.backcast import (
     _column_values,
     _exact,
     _is_integer,
+    _is_one_of,
     _member_key,
     _missing,
+    _read_collection,
     _shown,
+    _text,
     _typed,
     actuals_from_frame,
     measure_quantity,
@@ -153,6 +158,28 @@ class SurveyYear:
     income_year: int
     provenance: Mapping[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        # Read once, as the harness reads a year: an integer of its own type.
+        if not isinstance(self.frame, Frame):
+            raise BackcastInputError(
+                f"A survey year's frame is a Frame, not a {type(self.frame).__name__}."
+            )
+        if not _is_integer(self.income_year):
+            raise BackcastInputError(
+                f"The income year must be an integer: {_typed(self.income_year)}."
+            )
+        object.__setattr__(self, "income_year", int(self.income_year))
+
+
+def _survey(value: Any, what: str) -> SurveyYear:
+    """A survey year read as its own class, so its fields are the ones its
+    constructor read."""
+    if type(value) is not SurveyYear:
+        raise BackcastInputError(
+            f"The {what} survey year is a SurveyYear, not a {type(value).__name__}."
+        )
+    return value
+
 
 def read_asec_year_frame(
     path: str | Path,
@@ -186,6 +213,14 @@ def read_asec_year_frame(
             f"The income year must be an integer: {_typed(income_year)}."
         )
     income_year = int(income_year)
+    mode = _text(tax_unit_mode)
+    if mode is None:
+        raise BackcastInputError(
+            f"tax_unit_mode is a string, not {_typed(tax_unit_mode)}."
+        )
+    # The file is named once: the digest, the raw-code check, unit
+    # construction and the second digest all read this one path.
+    file = Path(path)
     # The raw codes are checked as the file holds them, before unit
     # construction reads A_AGE (its tax units read ages as integers) and
     # before the carried inputs read both. Census column restoration neither
@@ -193,27 +228,27 @@ def read_asec_year_frame(
     # disagrees with its member), so the file's own columns are the ones
     # every later step reads. Unit construction reads the file again: its
     # bytes must be the ones checked.
-    digest = _sha256(Path(path))
-    _require_raw_age_and_sex(load_asec_h5_tables(Path(path))["person"])
+    digest = _sha256(file)
+    _require_raw_age_and_sex(load_asec_h5_tables(file)["person"])
     frame, pooled = build_pooled_asec_unit_frame(
         [
             AsecSource(
                 year=income_year,
-                path=Path(path),
+                path=file,
                 census_person_source=census_person_source,
             )
         ],
         target_year=income_year,
-        tax_unit_mode=tax_unit_mode,
+        tax_unit_mode=mode,
     )
-    _require_unchanged(Path(path), digest)
+    _require_unchanged(file, digest)
     frame = derive_us_cps_carried_inputs(
         frame, public_assistance_type_source=public_assistance_type_source
     )
     return SurveyYear(
         frame=with_age_cells(frame),
         income_year=income_year,
-        provenance={"path": str(path), "pooling": dict(pooled)},
+        provenance={"path": str(file), "pooling": dict(pooled)},
     )
 
 
@@ -233,10 +268,14 @@ def _require_raw_age_and_sex(person: pd.DataFrame) -> None:
     unreadable value as 0, so a sex coded 3 reads as male), and the Social
     Security split reads ``A_AGE`` on its own, whatever derived age a file
     carries. Each code is read as the file holds it, never converted first:
-    an integer, or a float or decimal holding a whole number (64.0 is 64),
-    in the code's range. A string, a boolean, a duration, a complex number
-    or a fractional value (30.5, or Fraction(61, 2)) is refused, so no value
-    is rounded or truncated into a valid code (30.5 is not read as 30). A
+    a Python or NumPy integer, or a Python or NumPy float holding a whole
+    number (64.0 is 64), in the code's range. A string, a boolean, a
+    duration, a complex number, a fractional value (30.5 is not read as 30)
+    and a Fraction or decimal of any value are refused. The carried inputs
+    convert each code with ``pd.to_numeric`` and an integer cast; a test
+    runs each accepted type through that conversion and finds it unchanged,
+    and only those types are accepted, so no value is rounded, truncated or
+    zeroed into a valid code. A
     NumPy column of another kind (boolean, duration, date, complex or text)
     is refused whole; a pandas column of another type is read value by
     value, as an object column is. Age and sex are refused separately, each
@@ -271,8 +310,16 @@ def _require_raw_age_and_sex(person: pd.DataFrame) -> None:
 
 def _is_code(value: object, allowed: set[int]) -> bool:
     """Whether one stored value is a whole number in ``allowed``, read
-    exactly (a boolean is not a code)."""
-    if type(value) in (bool, np.bool_):
+    exactly, of a type the carried inputs read as that number: a Python or
+    NumPy integer or float, matched by identity (a boolean, a Fraction and a
+    decimal are not codes)."""
+    kind = type(value)
+    if not (
+        kind is int
+        or kind is float
+        or _is_one_of(kind, _NUMPY_INTEGER_TYPES)
+        or _is_one_of(kind, _NUMPY_FLOAT_TYPES)
+    ):
         return False
     exact = _exact(value)
     return exact is not None and exact.denominator == 1 and exact.numerator in allowed
@@ -353,6 +400,7 @@ def survey_backcast_inputs(
     population, and the Social Security total (the four type columns summed,
     which every type column follows).
     """
+    base, target = _survey(base, "base"), _survey(target, "target")
     base_year, target_year = base.income_year, target.income_year
     if target_year <= base_year:
         raise BackcastInputError(
@@ -404,9 +452,14 @@ def survey_backcast_actuals(
     concept) and persons as surveyed in March of the following year; both
     years are measured the same way, so their growth compares like with like.
     """
-    chosen = [us_quantity(name) for name in quantities]
+    chosen = [
+        us_quantity(name)
+        for name in _read_collection(
+            quantities, "quantities", BackcastInputError, item="quantity name"
+        )
+    ]
     actuals: list[Actual] = []
-    for survey in (base, target):
+    for survey in (_survey(base, "base"), _survey(target, "target")):
         actuals += actuals_from_frame(
             survey.frame,
             chosen,
