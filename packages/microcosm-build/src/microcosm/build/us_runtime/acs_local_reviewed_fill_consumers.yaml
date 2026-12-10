@@ -486,7 +486,6 @@ entries:
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
   - entity: person
-  - entity: person
     column: home_equity
     fill_value: "0"
     spines: [acs_2024_1yr]

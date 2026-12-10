@@ -490,9 +490,7 @@ def test_qrf_multi_regime_chain_has_golden_shared_draw_state() -> None:
     )
 
 
-def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_immutable() -> (
-    None
-):
+def test_legacy_v1_1_retires_one_site_and_redraws_only_net_worth() -> None:
     from microcosm.build.spec_engine.seeds import (
         F0_SEED_PROTOCOLS,
         LEGACY_V1_1_PROTOCOL,
@@ -505,9 +503,18 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
+    # Every kept site is unchanged except the net-worth draw, which draws a
+    # household balance sheet on its own seed stream since microcosm#49.
+    v1_sites = {site.id: site.to_wire() for site in LEGACY_V1_PROTOCOL.sites}
+    changed = {
+        site.id
+        for site in LEGACY_V1_1_PROTOCOL.sites
+        if site.to_wire() != v1_sites[site.id]
+    }
+    assert changed == {"scf_net_worth_qrf_model"}
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "c978011a170ded49491a48d0179fe56826d9a90310f5c41995ad050cfdfa185e"
+        == "4f9a6559ec88e119f28dcfbc927b5982d0add82a3bc6468c23d60dd85c3c338d"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

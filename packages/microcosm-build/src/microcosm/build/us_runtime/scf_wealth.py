@@ -133,6 +133,11 @@ import pandas as pd
 from microcosm.build.gates import GateResult
 from microcosm.build.source_manifest import SourceStageSpec, load_source_manifest
 from microcosm.build.us_runtime.eligibility_inputs import _own_children_in_household
+from microcosm.build.us_runtime.housing_inputs import (
+    _HOUSEHOLD_TENURE_VALUES,
+    _SPM_TENURE_VALUES,
+    _decode_text_series,
+)
 from microcosm.build.us_runtime.sipp_financial_assets import (
     SIPP_2023_FINANCIAL_ASSET_DONOR_REPOSITORY_ID_PARTS,
     SIPP_2023_FINANCIAL_ASSET_DONOR_REPOSITORY_TYPE,
@@ -410,6 +415,24 @@ _BALANCE_SHEET_AUDIT_SCHEMA_VERSION = 1
 _OWNER_TENURE_TYPES = frozenset({"OWNED_WITH_MORTGAGE", "OWNED_OUTRIGHT"})
 #: SPM-unit ``spm_unit_tenure_type`` value that means a mortgage is owed.
 _MORTGAGE_SPM_TENURE_TYPE = "OWNER_WITH_MORTGAGE"
+#: The manifest's balance-sheet component step. The terms are signed
+#: (``bus`` and ``nnresre`` may be negative) and the loader reads them as the
+#: extract reports them, checking instead that each row's terms sum to
+#: ``networth`` within ``_DONOR_IDENTITY_TOLERANCE``; so the step neither
+#: floors them nor replaces sentinel codes.
+_BALANCE_SHEET_COMPONENT_STEP: dict[str, object] = {
+    "outputs": ["balance_sheet_components", "tenure_flags"],
+    "method": "signed_summary_extract_networth_terms",
+    "net_worth_identity_column": "networth",
+    "tenure_flags": {"is_homeowner": "houses > 0", "has_mortgage": "mrthel > 0"},
+    "floor_negative_source_values": False,
+    "replace_sentinels": False,
+}
+#: The components the identity step zeroes by tenure, in manifest order.
+_STRUCTURAL_ZERO_COMPONENTS: tuple[str, ...] = (
+    "scf_primary_residence_value",
+    "scf_primary_residence_debt",
+)
 #: Largest per-row gap, in dollars, the donor may show between the summed
 #: components and SCF ``networth`` (conversion rounding only).
 _DONOR_IDENTITY_TOLERANCE = 1.0
@@ -696,6 +719,48 @@ def us_scf_wealth_stage_spec() -> SourceStageSpec:
     ):
         raise ValueError(
             f"{US_SCF_WEALTH_STAGE_NAME!r} SCF balance-sheet mapping has drifted."
+        )
+    component_steps = [
+        operation
+        for operation in spec.operations
+        if operation.kind == "derive"
+        and "balance_sheet_components" in operation.parameters.get("outputs", ())
+    ]
+    if (
+        len(component_steps) != 1
+        or {
+            key: component_steps[0].parameters.get(key)
+            for key in _BALANCE_SHEET_COMPONENT_STEP
+        }
+        != _BALANCE_SHEET_COMPONENT_STEP
+    ):
+        raise ValueError(
+            f"{US_SCF_WEALTH_STAGE_NAME!r} SCF balance-sheet component step has "
+            "drifted: the terms are signed and read as the extract reports "
+            "them, so one step derives them, without flooring or sentinel "
+            "replacement."
+        )
+    identity_steps = [
+        operation
+        for operation in spec.operations
+        if operation.kind == "derive"
+        and operation.parameters.get("method") == "household_balance_sheet_identity"
+    ]
+    identity = identity_steps[0].parameters if len(identity_steps) == 1 else {}
+    if (
+        tuple(identity.get("outputs", ()))
+        != (
+            *US_SCF_NET_WORTH_OUTPUT_COLUMNS,
+            *US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS,
+            *US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS,
+        )
+        or tuple(identity.get("structural_zeros", {})) != _STRUCTURAL_ZERO_COMPONENTS
+        or set(identity.get("identity_formulas", {}))
+        != set(identity.get("outputs", ()))
+    ):
+        raise ValueError(
+            f"{US_SCF_WEALTH_STAGE_NAME!r} household balance-sheet identity step "
+            "has drifted."
         )
     blends = [
         operation
@@ -1780,6 +1845,38 @@ def balance_sheet_model_seed(seed: int) -> int:
     return int(sequence.generate_state(1, dtype=np.uint32)[0])
 
 
+def _decoded_tenure(values: pd.Series, allowed: frozenset[str], name: str) -> pd.Series:
+    """Decode a tenure column (bytes or text) and refuse unknown values.
+
+    Nulls stay null. Any other value outside ``allowed`` (the housing stage's
+    own vocabulary) raises: read as text it would match no owner value, and
+    the draw would silently treat the household as renting.
+    """
+
+    decoded = _decode_text_series(values)
+    unknown = sorted(set(decoded.dropna()) - allowed)
+    if unknown:
+        raise ValueError(
+            f"US SCF balance sheet found unknown {name} value(s) {unknown[:5]}; "
+            f"expected one of {sorted(allowed)} or null."
+        )
+    return decoded
+
+
+def _unique_ids(values: pd.Series, name: str) -> np.ndarray:
+    """Numeric entity ids, refusing missing or duplicate ones."""
+
+    ids = pd.to_numeric(values, errors="coerce")
+    if ids.isna().any():
+        raise ValueError(f"US SCF balance sheet found missing {name} value(s).")
+    duplicated = ids[ids.duplicated()].unique()[:5].tolist()
+    if duplicated:
+        raise ValueError(
+            f"US SCF balance sheet found duplicate {name} value(s) {duplicated}."
+        )
+    return ids.to_numpy()
+
+
 def _recipient_tenure_flags(
     person: pd.DataFrame,
     household: pd.DataFrame,
@@ -1803,15 +1900,22 @@ def _recipient_tenure_flags(
             raise ValueError(
                 f"US SCF balance sheet requires {name} column(s): {missing}."
             )
+    household_tenure = _decoded_tenure(
+        household["tenure_type"], _HOUSEHOLD_TENURE_VALUES, "household tenure_type"
+    )
+    unit_tenure = _decoded_tenure(
+        spm_unit["spm_unit_tenure_type"],
+        _SPM_TENURE_VALUES,
+        "spm_unit_tenure_type",
+    )
+    household_index = _unique_ids(household["household_id"], "household_id")
+    unit_index = _unique_ids(spm_unit["spm_unit_id"], "spm_unit_id")
+    # A null tenure (no tenure recorded) reads as not owning and no mortgage.
     owner_by_household = pd.Series(
-        household["tenure_type"].astype(str).isin(_OWNER_TENURE_TYPES).to_numpy(),
-        index=pd.to_numeric(household["household_id"], errors="coerce").to_numpy(),
+        household_tenure.isin(_OWNER_TENURE_TYPES).to_numpy(), index=household_index
     )
     mortgage_by_unit = pd.Series(
-        (
-            spm_unit["spm_unit_tenure_type"].astype(str) == _MORTGAGE_SPM_TENURE_TYPE
-        ).to_numpy(),
-        index=pd.to_numeric(spm_unit["spm_unit_id"], errors="coerce").to_numpy(),
+        unit_tenure.eq(_MORTGAGE_SPM_TENURE_TYPE).to_numpy(), index=unit_index
     )
     owner = owner_by_household.reindex(
         pd.to_numeric(person[_HOUSEHOLD_ID_COLUMN], errors="coerce").to_numpy()
@@ -1900,10 +2004,10 @@ def impute_us_scf_balance_sheet(
     household_ids = pd.to_numeric(person[_HOUSEHOLD_ID_COLUMN], errors="coerce")
     liquid_columns = US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS
     missing_liquid = [c for c in liquid_columns if c not in financial_assets.columns]
-    if missing_liquid or len(financial_assets) != len(person):
+    if missing_liquid or not financial_assets.index.equals(person.index):
         raise ValueError(
-            "US SCF balance sheet needs the three liquid leaves for every person: "
-            f"missing {missing_liquid}."
+            "US SCF balance sheet needs the three liquid leaves for every person, "
+            f"indexed like the person table: missing {missing_liquid}."
         )
     liquid = (
         financial_assets.loc[:, list(liquid_columns)]
@@ -1959,10 +2063,6 @@ def impute_us_scf_balance_sheet(
         - sheet["scf_other_residential_real_estate_debt"]
         + sheet["scf_nonresidential_real_estate_equity"]
     )
-    if sheet.index.duplicated().any():
-        raise ValueError(
-            "US SCF balance sheet produced duplicate reference households."
-        )
     target_ids = pd.to_numeric(household["household_id"], errors="coerce").to_numpy()
     aligned = sheet.reindex(target_ids)
     if aligned["net_worth"].isna().any():
@@ -1980,10 +2080,59 @@ def impute_us_scf_balance_sheet(
     return household_result, person_result
 
 
+def _balance_sheet_state_sha256(person: pd.DataFrame, household: pd.DataFrame) -> str:
+    """Digest of every household's balance-sheet state, in household-id order.
+
+    It covers the three liquid leaves and ``home_equity``, each summed over
+    the household's members, and the household's signed ``net_worth`` and two
+    equity inputs. Changing any household's value, or swapping values between
+    households, changes it; reordering rows does not.
+    """
+
+    ids = _unique_ids(household["household_id"], "household_id")
+    person_ids = pd.to_numeric(person[_HOUSEHOLD_ID_COLUMN], errors="coerce")
+    person_sums = (
+        person.loc[
+            :,
+            [
+                *US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS,
+                *US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS,
+            ],
+        ]
+        .apply(pd.to_numeric, errors="coerce")
+        .fillna(0.0)
+        .set_axis(person_ids.to_numpy(), axis=0)
+        .groupby(level=0)
+        .sum()
+        .reindex(ids)
+    )
+    household_values = (
+        household.loc[
+            :,
+            [
+                *US_SCF_NET_WORTH_OUTPUT_COLUMNS,
+                *US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS,
+            ],
+        ]
+        .apply(pd.to_numeric, errors="coerce")
+        .set_axis(ids, axis=0)
+    )
+    state = pd.concat([person_sums, household_values], axis=1).sort_index()
+    return _sha256_hexdigest(
+        state.index.to_numpy(dtype="<f8").tobytes()
+        + np.ascontiguousarray(state.to_numpy(dtype="<f8")).tobytes()
+    )
+
+
 def _balance_sheet_audit(
-    household_result: pd.DataFrame, *, seed: int
+    household_result: pd.DataFrame, *, seed: int, state_sha256: str
 ) -> dict[str, object]:
-    """Scalar identity of a balance-sheet draw, kept in household ``attrs``."""
+    """Identity of a balance-sheet draw, kept in household ``attrs``.
+
+    ``state_sha256`` (:func:`_balance_sheet_state_sha256` of the tables as
+    written) lets a later reader tell whether any household's balance sheet
+    or liquid leaves changed after the draw.
+    """
 
     net_worth = household_result["net_worth"].to_numpy(dtype=np.float64)
     liquid = household_result["liquid_assets"].to_numpy(dtype=np.float64)
@@ -2001,6 +2150,7 @@ def _balance_sheet_audit(
         ),
         "liquid_sum": float(liquid.sum()),
         "net_worth_sum": float(net_worth.sum()),
+        "state_sha256": state_sha256,
         "component_sums": {
             column: float(household_result[column].sum())
             for column in SCF_BALANCE_SHEET_COMPONENTS
@@ -2056,9 +2206,11 @@ def _balance_sheet_carries_signal(
 ) -> bool:
     """Whether household net worth comes from a current balance-sheet draw.
 
-    Like the SCF-only liquid draw, a kept draw is not tied to the seed: a
-    changed seed redraws the blend, and a redrawn blend redraws the balance
-    sheet (see :func:`with_us_scf_wealth_inputs`).
+    The audit's digest must match the frame's current liquid leaves and
+    balance-sheet columns, household by household. Like the SCF-only liquid
+    draw, a kept draw is not tied to the seed: a changed seed redraws the
+    blend, and a redrawn blend redraws the balance sheet (see
+    :func:`with_us_scf_wealth_inputs`).
     """
 
     audit = household.attrs.get(BALANCE_SHEET_AUDIT_KEY)
@@ -2079,6 +2231,9 @@ def _balance_sheet_carries_signal(
         and isinstance(audit.get("components"), (list, tuple))
         and tuple(audit["components"]) == tuple(SCF_BALANCE_SHEET_COMPONENTS)
         and audit.get("household_count") == len(household)
+        # Leaves or a balance-sheet column changed after the draw (a scaled
+        # leaf, an edited or swapped net worth) make the kept draw stale.
+        and audit.get("state_sha256") == _balance_sheet_state_sha256(person, household)
     )
 
 
@@ -2235,7 +2390,9 @@ def _write_balance_sheet(
     for column in US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS:
         tables["person"][column] = person_result[column].to_numpy(dtype=np.float64)
     tables["household"].attrs[BALANCE_SHEET_AUDIT_KEY] = _balance_sheet_audit(
-        household_result, seed=int(seed)
+        household_result,
+        seed=int(seed),
+        state_sha256=_balance_sheet_state_sha256(tables["person"], tables["household"]),
     )
 
 
@@ -2392,9 +2549,10 @@ def us_scf_wealth_signal_gate(
     the everyone-has-$0-resources failure of microcosm #356 (SSI resource-test
     reforms silently score $0).
 
-    A balance-sheet audit in the household ``attrs`` must close: its liquid
-    and signed component sums must equal its net-worth sum, and that sum must
-    equal the household ``net_worth`` column (microcosm#49). The H5 writer
+    A balance-sheet audit in the household ``attrs`` must close (its liquid
+    and signed component sums equal its net-worth sum), and its digest must
+    match the frame's liquid leaves, ``net_worth``, ``home_equity`` and equity
+    inputs household by household (microcosm#49). The H5 writer
     drops ``attrs``, so a missing audit fails only with ``require_sipp_blend``,
     which the build passes for the stage's own output frame; that frame
     carries both stage audits.
@@ -2491,9 +2649,6 @@ def us_scf_wealth_signal_gate(
                 "microcosm#49 balance sheet."
             )
     else:
-        household_net_worth = pd.to_numeric(
-            frame.table("household")["net_worth"], errors="coerce"
-        ).to_numpy(dtype=np.float64)
         recorded = balance_sheet.get("component_sums", {})
         try:
             implied = float(balance_sheet["liquid_sum"]) + sum(
@@ -2511,12 +2666,18 @@ def us_scf_wealth_signal_gate(
                     f"components sum to {implied:,.0f}, net worth to "
                     f"{recorded_net_worth:,.0f}."
                 )
-            if abs(float(np.nansum(household_net_worth)) - recorded_net_worth) > (
-                1e-6 * scale
-            ):
+        try:
+            current_state = _balance_sheet_state_sha256(
+                person, frame.table("household")
+            )
+        except ValueError as error:
+            failures.append(f"Balance-sheet state cannot be read: {error}")
+        else:
+            if balance_sheet.get("state_sha256") != current_state:
                 failures.append(
-                    "Household net_worth no longer matches its balance-sheet "
-                    "draw: a later stage changed it."
+                    "Household balance sheet no longer matches its draw: a "
+                    "later stage changed net_worth, an equity input, "
+                    "home_equity or a liquid leaf."
                 )
     if require_sipp_blend:
         audit = summary["financial_asset_blend"]

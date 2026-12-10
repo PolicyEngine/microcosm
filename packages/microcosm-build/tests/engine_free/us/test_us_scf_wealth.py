@@ -1089,7 +1089,7 @@ def test_with_inputs_heals_nonfinite_net_worth_without_redrawing_assets() -> Non
     assert healed.table("household").attrs[BALANCE_SHEET_AUDIT_KEY]["seed"] == 99
 
 
-@pytest.mark.parametrize("damage", ["audit", "equity"])
+@pytest.mark.parametrize("damage", ["audit", "equity", "leaf_scaled", "swapped"])
 def test_with_inputs_redraws_a_stale_balance_sheet_without_redrawing_assets(
     damage: str,
 ) -> None:
@@ -1100,6 +1100,15 @@ def test_with_inputs_redraws_a_stale_balance_sheet_without_redrawing_assets(
         scf_donor=_donor_table(),
     )
     tables = {entity: once.table(entity).copy() for entity in once.entities}
+    if damage == "leaf_scaled":
+        # A later stage scales a liquid leaf and keeps the audit.
+        tables["person"]["bank_account_assets"] *= 1.5
+    if damage == "swapped":
+        # Offsetting edits: the net-worth total is unchanged.
+        household = tables["household"]
+        household.loc[household.index[[0, 1]], "net_worth"] = household[
+            "net_worth"
+        ].to_numpy()[[1, 0]]
     original_assets = tables["person"]["bank_account_assets"].to_numpy().copy()
     if damage == "audit":
         # A frame from before #49: a direct net-worth draw and no audit.
@@ -1124,6 +1133,7 @@ def test_with_inputs_redraws_a_stale_balance_sheet_without_redrawing_assets(
     assert healed.table("household").attrs[BALANCE_SHEET_AUDIT_KEY]["seed"] == seed
     for column in US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS:
         assert column in healed.table("household").columns
+    assert us_scf_wealth_signal_gate(healed).passed
 
 
 def test_signal_gate_passes_on_imputed_surface() -> None:
@@ -1200,9 +1210,16 @@ def test_signal_gate_fails_on_constant_zero_surface() -> None:
     person["bank_account_assets"] = 0.0
     person["stock_assets"] = 0.0
     person["bond_assets"] = 0.0
+    person["home_equity"] = 0.0
     frame = _us_frame(
         person,
-        household_extra={"net_worth": np.zeros(20, dtype=np.float64)},
+        household_extra={
+            column: np.zeros(20, dtype=np.float64)
+            for column in (
+                *US_SCF_NET_WORTH_OUTPUT_COLUMNS,
+                *US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS,
+            )
+        },
     )
     gate = us_scf_wealth_signal_gate(frame)
     assert not gate.passed
@@ -1231,7 +1248,10 @@ def test_signal_gate_requires_signed_net_worth_support() -> None:
     assert any("net_worth negative share" in failure for failure in gate.failures)
 
 
-@pytest.mark.parametrize("damage", ["no_audit", "net_worth_changed", "open_sums"])
+@pytest.mark.parametrize(
+    "damage",
+    ["no_audit", "net_worth_changed", "net_worth_swapped", "leaf_scaled", "open_sums"],
+)
 def test_signal_gate_checks_the_balance_sheet_audit(damage: str) -> None:
     out = with_us_scf_wealth_inputs(
         _us_frame(_person_rows(200)),
@@ -1247,7 +1267,16 @@ def test_signal_gate_checks_the_balance_sheet_audit(damage: str) -> None:
         message = "Balance-sheet audit is missing"
     if damage == "net_worth_changed":
         household["net_worth"] = household["net_worth"] * 1.1
-        message = "a later stage changed it"
+        message = "no longer matches its draw"
+    if damage == "net_worth_swapped":
+        # The total is unchanged, so only a per-household check sees it.
+        household.loc[household.index[[0, 1]], "net_worth"] = household[
+            "net_worth"
+        ].to_numpy()[[1, 0]]
+        message = "no longer matches its draw"
+    if damage == "leaf_scaled":
+        tables["person"]["bank_account_assets"] *= 1.5
+        message = "no longer matches its draw"
     if damage == "open_sums":
         audit = dict(household.attrs[BALANCE_SHEET_AUDIT_KEY])
         audit["component_sums"] = {
@@ -1266,6 +1295,9 @@ def test_signal_gate_checks_the_balance_sheet_audit(damage: str) -> None:
         # The H5 writer drops attrs, so only the stage's own frame (the build
         # passes require_sipp_blend) must carry the audit.
         assert us_scf_wealth_signal_gate(damaged).passed
+    else:
+        # A present audit is checked whether or not the blend is required.
+        assert not us_scf_wealth_signal_gate(damaged).passed
     gate = us_scf_wealth_signal_gate(damaged, require_sipp_blend=True)
     assert not gate.passed
     assert any(message in failure for failure in gate.failures), gate.failures
@@ -2164,8 +2196,11 @@ def test_route_a_names_the_pinned_summary_member() -> None:
     assert defaults == [pin]
 
 
-# The nine columns the Fed restated in 2025 dollars, stated here so that a
-# column dropped from the module's list fails the conversion test.
+# The columns the Fed restated in 2025 dollars that Microcosm reads, stated
+# here so that a column dropped from the module's list fails the conversion
+# test: the liquid leaves, net worth, the income predictors and the 20
+# balance-sheet component columns (#49), which must convert with networth for
+# the loader's identity to hold.
 _DOLLAR_COLUMNS = (
     "liq",
     "stocks",
@@ -2176,6 +2211,26 @@ _DOLLAR_COLUMNS = (
     "intdivinc",
     "ssretinc",
     "bussefarminc",
+    "houses",
+    "mrthel",
+    "retqliq",
+    "bus",
+    "oresre",
+    "resdbt",
+    "nnresre",
+    "vehic",
+    "veh_inst",
+    "edn_inst",
+    "ccbal",
+    "cds",
+    "savbnd",
+    "cashli",
+    "othma",
+    "othfin",
+    "othnfin",
+    "oth_inst",
+    "othloc",
+    "odebt",
 )
 
 _PIN_BY_READ_CASE = {
@@ -2327,3 +2382,214 @@ def test_read_infers_compression_from_the_file_name(tmp_path) -> None:
     # The digests differ, since the bytes on disk differ; the data do not.
     from_compressed.attrs, from_plain.attrs = {}, {}
     pd.testing.assert_frame_equal(from_compressed, from_plain)
+
+
+def _balance_sheet_tables(n_households: int = 40) -> dict[str, pd.DataFrame]:
+    frame = _us_frame(_person_rows(n_households))
+    return {entity: frame.table(entity).copy() for entity in frame.entities}
+
+
+def test_balance_sheet_follows_household_ids_when_heads_are_not_first() -> None:
+    tables = _balance_sheet_tables()
+    donor = _donor_table()
+    # Shuffle the person rows: a head is no longer its household's first row,
+    # and households interleave.
+    person = tables["person"].sample(frac=1.0, random_state=3)
+    assert not (person["A_LINENO"].to_numpy()[::2] == 1).all()
+    assets = impute_us_scf_financial_assets(person, donor, seed=0, n_estimators=5)
+    household_result, person_result = impute_us_scf_balance_sheet(
+        person,
+        tables["household"],
+        tables["spm_unit"],
+        donor,
+        assets,
+        seed=0,
+        n_estimators=5,
+    )
+    ids = tables["household"]["household_id"].to_numpy()
+    liquid = (
+        assets[list(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)]
+        .sum(axis=1)
+        .groupby(person["person_household_id"].to_numpy())
+        .sum()
+        .reindex(ids)
+        .to_numpy()
+    )
+    signed = sum(
+        sign * household_result[column].to_numpy()
+        for column, (_, sign) in SCF_BALANCE_SHEET_COMPONENTS.items()
+    )
+    np.testing.assert_allclose(
+        household_result["net_worth"].to_numpy(), liquid + signed, rtol=1e-12
+    )
+    # home_equity sits on each household's line-1 person, for that household.
+    heads = person["A_LINENO"].to_numpy() == 1
+    assert (person_result.loc[~heads, "home_equity"] == 0.0).all()
+    by_household = household_result.set_axis(ids, axis=0)
+    expected = (
+        by_household["scf_primary_residence_value"]
+        - by_household["scf_primary_residence_debt"]
+    ).reindex(person.loc[heads, "person_household_id"].to_numpy())
+    np.testing.assert_array_equal(
+        person_result.loc[heads, "home_equity"].to_numpy(), expected.to_numpy()
+    )
+
+
+def test_balance_sheet_refuses_leaves_indexed_unlike_the_person_table() -> None:
+    tables = _balance_sheet_tables()
+    donor = _donor_table()
+    person = tables["person"]
+    assets = impute_us_scf_financial_assets(person, donor, seed=0, n_estimators=5)
+    with pytest.raises(ValueError, match="indexed like the person table"):
+        impute_us_scf_balance_sheet(
+            person,
+            tables["household"],
+            tables["spm_unit"],
+            donor,
+            assets.iloc[::-1],
+            seed=0,
+            n_estimators=5,
+        )
+
+
+def test_balance_sheet_refuses_a_household_without_members() -> None:
+    tables = _balance_sheet_tables()
+    donor = _donor_table()
+    household = tables["household"]
+    extra = household.iloc[[0]].assign(household_id=10_000)
+    household = pd.concat([household, extra], ignore_index=True)
+    assets = impute_us_scf_financial_assets(
+        tables["person"], donor, seed=0, n_estimators=5
+    )
+    with pytest.raises(ValueError, match="does not cover household id"):
+        impute_us_scf_balance_sheet(
+            tables["person"],
+            household,
+            tables["spm_unit"],
+            donor,
+            assets,
+            seed=0,
+            n_estimators=5,
+        )
+
+
+@pytest.mark.parametrize(
+    ("household_tenure", "unit_tenure", "owner", "mortgage"),
+    [
+        ("OWNED_WITH_MORTGAGE", "OWNER_WITH_MORTGAGE", 1.0, 1.0),
+        ("OWNED_WITH_MORTGAGE", "OWNER_WITHOUT_MORTGAGE", 1.0, 0.0),
+        ("OWNED_OUTRIGHT", "OWNER_WITHOUT_MORTGAGE", 1.0, 0.0),
+        (b"OWNED_WITH_MORTGAGE", b"OWNER_WITH_MORTGAGE", 1.0, 1.0),
+        ("RENTED", "RENTER", 0.0, 0.0),
+        ("NONE", "RENTER", 0.0, 0.0),
+        # A renting household cannot hold its unit's mortgage.
+        ("RENTED", "OWNER_WITH_MORTGAGE", 0.0, 0.0),
+        (None, None, 0.0, 0.0),
+    ],
+)
+def test_tenure_flags_decode_the_housing_vocabulary(
+    household_tenure, unit_tenure, owner: float, mortgage: float
+) -> None:
+    tables = _balance_sheet_tables(3)
+    household = tables["household"].astype({"tenure_type": object})
+    spm_unit = tables["spm_unit"].astype({"spm_unit_tenure_type": object})
+    household["tenure_type"] = [household_tenure] * len(household)
+    spm_unit["spm_unit_tenure_type"] = [unit_tenure] * len(spm_unit)
+    flags = _recipient_tenure_flags(tables["person"], household, spm_unit)
+    assert (flags["is_homeowner"] == owner).all()
+    assert (flags["has_mortgage"] == mortgage).all()
+
+
+@pytest.mark.parametrize("table", ["household", "spm_unit"])
+def test_tenure_flags_refuse_an_unknown_value(table: str) -> None:
+    tables = _balance_sheet_tables(3)
+    column = "tenure_type" if table == "household" else "spm_unit_tenure_type"
+    tables[table] = tables[table].astype({column: object})
+    tables[table].loc[tables[table].index[0], column] = "OWNED"
+    with pytest.raises(ValueError, match="unknown"):
+        _recipient_tenure_flags(
+            tables["person"], tables["household"], tables["spm_unit"]
+        )
+
+
+def test_tenure_flags_refuse_duplicate_household_ids() -> None:
+    tables = _balance_sheet_tables(3)
+    household = pd.concat([tables["household"], tables["household"].iloc[[0]]])
+    with pytest.raises(ValueError, match="duplicate household_id"):
+        _recipient_tenure_flags(tables["person"], household, tables["spm_unit"])
+
+
+def test_state_digest_ignores_row_order_but_not_values() -> None:
+    out = with_us_scf_wealth_inputs(
+        _us_frame(_person_rows(30)),
+        seed=42,
+        time_period=TIME_PERIOD,
+        scf_donor=_donor_table(),
+    )
+    person = out.table("person")
+    household = out.table("household")
+    digest = _balance_sheet_state_sha256(person, household)
+    assert household.attrs[BALANCE_SHEET_AUDIT_KEY]["state_sha256"] == digest
+    assert (
+        _balance_sheet_state_sha256(
+            person.iloc[::-1], household.sample(frac=1.0, random_state=1)
+        )
+        == digest
+    )
+    moved = household.copy()
+    moved.loc[moved.index[0], "household_other_real_estate_equity"] += 1.0
+    assert _balance_sheet_state_sha256(person, moved) != digest
+
+
+def test_load_donor_identity_holds_on_the_converted_read(tmp_path, monkeypatch) -> None:
+    from microcosm.build.us_runtime import scf_wealth
+
+    raw = _raw_scf_summary()
+    path = tmp_path / "rscfp2022.dta"
+    raw.to_stata(path, write_index=False)
+    monkeypatch.setattr(
+        scf_wealth,
+        "SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256",
+        scf_wealth._sha256_hexdigest(path.read_bytes()),
+    )
+    donor = load_scf_2022_financial_asset_donor(path)
+    factor = scf_wealth.SCF_2022_SUMMARY_EXTRACT_2025_DOLLAR_FACTOR
+    np.testing.assert_allclose(
+        donor["scf_primary_residence_value"].to_numpy(),
+        raw["houses"].to_numpy(dtype=np.float64) / factor,
+        rtol=1e-9,
+    )
+    liquid = donor[list(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)].sum(axis=1)
+    signed = sum(
+        sign * donor[column]
+        for column, (_, sign) in SCF_BALANCE_SHEET_COMPONENTS.items()
+    )
+    np.testing.assert_allclose(donor["net_worth"], liquid + signed, atol=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("floor_negative_source_values", True),
+        ("replace_sentinels", True),
+        ("outputs", ["balance_sheet_components"]),
+    ],
+)
+def test_stage_spec_refuses_a_floored_or_split_component_step(
+    monkeypatch, key: str, value: object
+) -> None:
+    from microcosm.build.us_runtime import scf_wealth
+
+    real = scf_wealth.load_source_manifest
+
+    def drifted(path):
+        manifest = real(path)
+        spec = manifest.stage_map()[US_SCF_WEALTH_STAGE_NAME]
+        for operation in spec.operations:
+            if "balance_sheet_components" in operation.parameters.get("outputs", ()):
+                operation.parameters[key] = value
+        return manifest
+
+    monkeypatch.setattr(scf_wealth, "load_source_manifest", drifted)
+    with pytest.raises(ValueError, match="component step has drifted"):
+        us_scf_wealth_stage_spec()

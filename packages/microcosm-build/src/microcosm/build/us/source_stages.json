@@ -1050,13 +1050,9 @@
           "outputs": [
             "auto_loan_interest",
             "auto_loan_balance",
-            "balance_sheet_components",
-            "tenure_flags",
             "financial_asset_components",
             "household_asset_components"
           ],
-          "net_worth_identity_column": "networth",
-          "tenure_flags": {"is_homeowner": "houses > 0", "has_mortgage": "mrthel > 0"},
           "auto_loan_amount_columns": [
             "x2209",
             "x2309",
@@ -1071,6 +1067,18 @@
           ],
           "rate_divisor": 10000,
           "floor_negative_source_values": true
+        },
+        {
+          "kind": "derive",
+          "outputs": [
+            "balance_sheet_components",
+            "tenure_flags"
+          ],
+          "method": "signed_summary_extract_networth_terms",
+          "net_worth_identity_column": "networth",
+          "tenure_flags": {"is_homeowner": "houses > 0", "has_mortgage": "mrthel > 0"},
+          "floor_negative_source_values": false,
+          "replace_sentinels": false
         },
         {
           "kind": "derive",
@@ -1182,7 +1190,6 @@
             "interest_dividend_income",
             "social_security_pension_income",
             "business_farm_rental_income",
-            "market_income",
             "is_homeowner",
             "has_mortgage",
             "bank_account_assets",

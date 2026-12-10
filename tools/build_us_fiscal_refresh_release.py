@@ -22806,8 +22806,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # microcosm#49/#356/#368/#374: restore signed household net_worth plus the three
     # SSI countable-resource asset inputs (bank_account_assets / stock_assets /
     # bond_assets). One seeded household source draw selects all three leaves
-    # from either the SCF or SIPP donor; SCF still anchors signed net worth.
-    # Without the leaves, ssi_countable_resources is 0 for every record and SSI
+    # from either the SCF or SIPP donor. Net worth is then the signed sum of an
+    # SCF balance sheet drawn on those leaves (microcosm#49). Without the leaves, ssi_countable_resources is 0 for every record and SSI
     # resource-limit reforms silently score $0.
     scf_summary_extract_path = (
         Path(args.scf_summary_extract)

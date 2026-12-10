@@ -56,11 +56,13 @@ from microcosm.build.us_runtime import (
 from microcosm.build.us_runtime.scf_wealth import (
     SCF_2022_INCOME_LAG_FACTOR,
     SCF_MASKED_BUSINESS_LOSS,
-    _decode_scf_business_farm_rental_income,
     _balance_sheet_carries_signal,
+    _balance_sheet_state_sha256,
+    _decode_scf_business_farm_rental_income,
     _household_head_mask,
     _household_head_predictor_table,
     _recipient_cps_race,
+    _recipient_tenure_flags,
     _replace_sentinels,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
@@ -235,6 +237,34 @@ def _with_donor_balance_sheet(frame: pd.DataFrame) -> pd.DataFrame:
     columns["scf_other_debt"] = np.where(
         rng.random(n) < 0.10, rng.gamma(1.0, 10_000.0, n), 0.0
     )
+    # Debtors the forest can learn: half the bottom fifth of earners rent,
+    # hold no retirement, business or property wealth, and carry education
+    # and other debt. Without them, negative net worth comes only from chance
+    # combinations of independent terms (about 4% of donors), so a
+    # 60-household recipient frame can draw none and miss the signal gate's
+    # negative-share band. From their own stream, so the columns above keep
+    # their values.
+    debt_rng = np.random.default_rng(4_901)
+    earnings = frame["employment_income"].to_numpy(dtype=np.float64)
+    debtor = (earnings < np.quantile(earnings, 0.2)) & (debt_rng.random(n) < 0.5)
+    for column in (
+        "scf_primary_residence_value",
+        "scf_primary_residence_debt",
+        "scf_retirement_assets",
+        "scf_business_equity",
+        "scf_other_residential_real_estate_value",
+        "scf_other_residential_real_estate_debt",
+        "scf_nonresidential_real_estate_equity",
+    ):
+        columns[column] = np.where(debtor, 0.0, columns[column])
+    columns["scf_education_debt"] = np.where(
+        debtor, debt_rng.gamma(2.0, 30_000.0, n), columns["scf_education_debt"]
+    )
+    columns["scf_other_debt"] = np.where(
+        debtor, debt_rng.gamma(1.0, 15_000.0, n), columns["scf_other_debt"]
+    )
+    owner = owner & ~debtor
+    mortgage = mortgage & ~debtor
     for column in SCF_BALANCE_SHEET_COMPONENTS:
         frame[column] = columns[column]
     frame["is_homeowner"] = owner.astype(np.float64)

@@ -940,6 +940,13 @@ LEGACY_V1_1_KERNELS = (
 # sheet, so its QRF chain draws these 14 components, in this order, after the
 # blended liquid leaves (``scf_wealth.SCF_BALANCE_SHEET_COMPONENTS``; a test
 # keeps the two lists equal, since this module may not import us_runtime).
+# legacy-v1.1 is the protocol the US bundle runs, so its sites follow the US
+# draws as the code makes them, and this site changed in place. A protocol id
+# names a family of implementations; ``implementation_sha256`` names one. It
+# covers the site list and the kernel modules' source (``scf_wealth`` among
+# them, so any edit there moves it, for legacy-v1 too), and a lock records it,
+# so a lock made before this change no longer verifies. legacy-v1 keeps the
+# direct draw in its site list; no bundle that runs the US SCF stage uses it.
 _SCF_BALANCE_SHEET_DRAW_ORDER = (
     "scf_primary_residence_value",
     "scf_primary_residence_debt",

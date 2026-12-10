@@ -361,12 +361,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": '7c8d3cd358e4e3a990c8051d34ecbfec0be67f9f66ddd07225ef68ad5f31467a',
     "early_families": 'acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed',
-    "full_checkpoint": 'f25fdeb869659476c0b7f04d94968671df7a38f700c264c55d4d6ca1e18ca669',
+    "full_checkpoint": 'f7c06c388b9605f2bec97fe694c4284b7c8ae753ac31118684735f6ebf5f4657',
     "gap_fill_schedule": '153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358',
     "graph_nodes": 'c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": 'ea0d2c6bfcb7a38cee3832bb1513e138ed07b446777e64c4f6a39578fd97a470',
+    "late_resource_semantics": '8a9eff60005e03956ea7c12eb22b4a1b0124185172fa1ef64db21044bc6fb3cd',
     "late_schedule": '35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": '453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a',
@@ -447,11 +447,11 @@ EXPECTED_HASHES = {
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    "seed_map": 'bfcbe05146e542c4ac002610fa13e5f02bedb3c170acf02bfadfee24be98e11a',
-    "seed_protocol": 'd462f32acb6feceec72d7336e4d376aefea3044b3bd77a565fc60c4487ba80a5',
-    "source_manifest": '5faef4e012ac40fbf0c47a1567c215feffe2d7e6ffc4a86e015fe648dab377ae',
+    "seed_map": '88ce146c48cf9e69aa42ba458fb3730b55680a9357c01f46dc5edc0115b9834d',
+    "seed_protocol": '502278963febba476e78893ad28c0800724a3cd5000b26d8da30da8f60a3381b',
+    "source_manifest": '2f177663e0664d1d80e5694f1213ee850819e3999774cbc731a602511fa075d3',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
-    "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',
+    "tail": 'cb782c95569eeedf667ebabd2dcffbbb8dfffe3f25ae3e663490948d52ef7d4e',
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1
@@ -531,7 +531,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 19,
     "stacked_checkpoint_static_components": 10,
-    "tail_control_fields": 939,
+    "tail_control_fields": 923,
     "take_up_pipeline_steps": 32,
     "take_up_programs": 21,
     "typed_artifacts": 84,
@@ -1500,7 +1500,7 @@ def build_inventory_coverage(
     add(
         "capital_gains_tail_contract_exact",
         clauses={
-            "tail terminal field count differs": tail_count == 939,
+            "tail terminal field count differs": tail_count == 923,
             "resolved calibration tails differ": _json_equal(
                 legacy.get("calibration_tail_contracts"),
                 expected_legacy["calibration_tail_contracts"],
@@ -1528,7 +1528,7 @@ def build_inventory_coverage(
             "legacy_adapter.stacked_checkpoint_static_components",
         ),
         observed={"terminal_fields": tail_count, "sha256": sha256_json(tail_bundle)},
-        expected={"terminal_fields": 939, "sha256": EXPECTED_HASHES["tail"]},
+        expected={"terminal_fields": 923, "sha256": EXPECTED_HASHES["tail"]},
     )
 
     add(

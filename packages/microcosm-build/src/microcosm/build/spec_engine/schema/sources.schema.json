@@ -1489,6 +1489,9 @@
       "raw_total": {
        "type": "string"
       },
+      "replace_sentinels": {
+       "type": "boolean"
+      },
       "rotation_groups": {
        "type": "array",
        "items": {
