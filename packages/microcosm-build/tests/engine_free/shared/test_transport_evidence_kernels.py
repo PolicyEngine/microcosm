@@ -175,6 +175,11 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1722: us_runtime.reform_coverage_smoke imports
         # RECORDS_REQUESTS_ONLY from us_runtime.post_export_requests.
         "microcosm.build.us_runtime.post_export_requests",
+        # microcosm#2029: us_runtime.asec_pool imports the base build's
+        # sample (us_runtime.base_sample), which writes its receipt through
+        # microcosm.build.artifact_files.
+        "microcosm.build.us_runtime.base_sample",
+        "microcosm.build.artifact_files",
         # microcosm#1686: the five SIPP donor modules import the shared read
         # of the SIPP person file.
         "microcosm.build.us_runtime.sipp_december_person_rows",
