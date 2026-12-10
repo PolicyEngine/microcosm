@@ -25061,9 +25061,12 @@ def test_a_sample_build_reads_the_base_builds_sample_receipt_for_its_own_h5(
     other_h5.write_bytes(b"another base")
     with pytest.raises(ValueError, match="not the H5 the receipt"):
         builder._read_sample_receipt(receipt, base_h5=other_h5)
-    # A base build that did not load the ACS records no ACS digest.
+    # A base build given no ACS file (--acs-h5) records no ACS digest, and
+    # draws no ACS rent donors.
     without_acs = _base_build_sample_receipt(sampled_h5)
     without_acs["source"]["acs_h5"] = {"path": None, "sha256": None}
+    without_acs["acs_rent_donor"] = None
+    without_acs["selection"]["acs_rent_donor_heads"] = None
     receipt.write_text(json.dumps(without_acs))
     assert builder._read_sample_receipt(receipt, base_h5=sampled_h5)[
         "source_inputs"
@@ -25135,6 +25138,20 @@ def test_a_sample_build_refuses_a_base_build_receipt_it_cannot_read_whole(
         ),
         (with_source(asec=[{"year": 2024, "sha256": "not a digest"}]), "SHA-256"),
         ({**complete, "schema_version": 2}, "base sample receipt"),
+        # Review round 1: the base build drew ACS rent donors, so it read an
+        # ACS file, yet the receipt gives that file no SHA-256.
+        (with_source(acs_h5={"path": None, "sha256": None}), "ACS"),
+        (
+            {
+                **with_source(acs_h5={"path": None, "sha256": None}),
+                "selection": {
+                    **complete["selection"],
+                    "acs_rent_donor_heads": None,
+                },
+                "acs_rent_donor": {"drawn_rows": 300},
+            },
+            "ACS",
+        ),
     )
     for changed, message in unreadable:
         receipt.write_text(json.dumps(changed))
