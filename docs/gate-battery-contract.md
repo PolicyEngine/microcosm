@@ -57,7 +57,9 @@ Each entry in `gates`:
 | `criticality` | `release_blocking` or `diagnostic`. At least one entry must be release-blocking — a country whose every gate is diagnostic has no release contract. |
 | `parameters` | Declarative gate inputs: tolerances, surfaces, exclusion registers, reference pins. Pure data, recursively frozen at load (mappings become read-only proxies, lists become tuples). Thresholds live *here*, covered by the policy hash — never in runner code. |
 | `not_applicable` | Reviewed reason this gate deliberately does not run for this country. Mutually exclusive with a non-empty `parameters`; the entry appears in every report as `not_applicable` and never evaluates. |
+| `applies_when` | `{"condition": "<name>", "otherwise": "<reason>"}`: the entry applies only on a run whose named condition is true. On a run where it is false, the entry is `not_applicable` with the `otherwise` reason and never evaluates. Names are lowercase snake case. Mutually exclusive with `not_applicable`; it combines with `parameters` and `evidence_absent_blocks`, which hold on a run where the entry applies (see [run conditions and waivers](#run-conditions-and-waivers)). |
 | `evidence_absent_blocks` | `true` makes an `evidence_absent` outcome block every posture, not only release candidates (see [outcomes and blocking](#outcomes-and-blocking)). Mutually exclusive with `not_applicable`. |
+| `waivable` | `true` lets a build waive the entry: a failure its gate measured is recorded and does not block (see [run conditions and waivers](#run-conditions-and-waivers)). Mutually exclusive with `not_applicable`. |
 | `population_fact_check` | `true` marks a gate that checks the frame against published population statistics. A synthetic smoke build records its failure without blocking on it; every other posture blocks. |
 | `notes` | Free-text rationale and provenance. |
 
@@ -89,9 +91,11 @@ shaped like a dotted entry point. Name parameters accordingly.
 Three digests pin the declaration, all carried in every report:
 
 - `policy_sha256` — over each entry's `id`/`gate`/`phase`/`criticality`/
-  `parameters`/`not_applicable`, and `evidence_absent_blocks` when it is
-  true, sorted by id. **Excludes `notes`**: editing rationale does not move
-  gate policy.
+  `parameters`/`not_applicable`, with `applies_when` when declared and
+  `evidence_absent_blocks` and `waivable` when true, sorted by id.
+  **Excludes `notes`**: editing rationale does not move gate policy. An
+  entry that declares none of the three keeps the digest it had before they
+  existed.
 - `gates_manifest_sha256` — over the full manifest including `notes` and
   the phase order.
 - `spec_fingerprint` — the composition fingerprint of `gates.json` only.
@@ -180,7 +184,7 @@ Five statuses, one per declared entry per report:
 | `passed` | Evaluated, passed. |
 | `failed` | Evaluated and failed — including evaluator crashes, wrong-name results, and unattestable evidence, all failed closed. |
 | `evidence_absent` | Declared, but a required artifact, frame, or binding was missing; the gap is named. |
-| `not_applicable` | Declared with a reviewed reason not to run. Reported even if its phase never ran. |
+| `not_applicable` | Declared with a reviewed reason not to run, or an `applies_when` entry whose condition is false on this run. Reported even if its phase never ran. |
 | `unreached` | Its phase never ran because an earlier phase blocked, or, in a phase evaluated stage by stage, an earlier stage of the same phase blocked before this entry's stage ran. Its reason then names the entry that blocked, and `blocked_at_phase` is that phase. An entry the run itself evaluated at its stage is never `unreached`. |
 
 `passed` and `not_applicable` are the only shippable statuses.
@@ -202,6 +206,11 @@ Blocking is a two-axis decision at each phase boundary:
   the population. It can never be a release candidate, its report and
   attestation say so, and a failed entry declaring `population_fact_check`
   does not block it.
+- A waived entry (the run's `waivers`) does not block on a failure its
+  gate measured. A failure the battery failed closed still blocks: the
+  evaluator raised, returned no `GateResult` or one under another name, or
+  the evidence of a passing gate could not be attested. A waiver never
+  excuses absent evidence.
 
 The battery run (`GateBatteryRun`) executes phases in declared order:
 `run_phase` evaluates the batch and persists the full report atomically
@@ -268,6 +277,49 @@ written for failed runs too, so a blocked build's evidence is still kept. A
 UK report is tied to its build by its SHA-256: the release manifest lists
 it with that digest, a national release's certification records it, and the
 release contract compares both with the file's bytes.
+
+## Run conditions and waivers
+
+Some gates run only when a build uses an optional stage or input: an
+optional calibration arm, an optional reference file. On a build that
+leaves it out, the gate never runs, and that is not missing evidence. An
+entry says so with `applies_when`, naming the condition and the reviewed
+reason it does not apply otherwise. The run states each condition its
+manifest uses, as a bool: `GateBatteryRun(conditions={"exact_k": False})`.
+`run_conditions` checks them. A condition the manifest uses but the run
+leaves out is refused, because a forgotten condition must neither excuse an
+entry nor apply it silently. A condition no entry uses is refused too,
+since it would govern nothing.
+
+On a run where an entry's condition is false, the entry resolves
+`not_applicable` with the `otherwise` reason. It never evaluates, it is
+reported even if its phase never ran, and it counts as shippable, like a
+declared exemption. Where the condition is true, the entry is evaluated as
+any other, so a build that uses the stage without its evidence records
+`evidence_absent`, which blocks a release candidate. The module-level
+`evaluate_phase`, `evaluate_entries` and `assemble_phase_report` take the
+same `conditions`. An outcome for an `applies_when` entry that comes from
+elsewhere, a stage or another process, must agree with the run's
+conditions: `assemble_phase_report` and `record_phase` refuse an evaluated
+outcome for an entry whose condition is false, and a `not_applicable` one
+for an entry whose condition is true. The transport graph's
+`gates.battery@1` kernel states no conditions, so it refuses a manifest
+that uses `applies_when`.
+
+A build may also continue past a named gate on purpose, as with an allow
+flag. The entry is declared `waivable`, and the run names the entries it
+waives with the flags or reasons that waive them:
+`GateBatteryRun(waivers={"xx_input_mass": ["--allow-input-mass-drift"]})`.
+The run refuses an entry that is not declared waivable. It passes its
+waivers to `blocking_outcomes` (`waived`), `enforce` and `record_phase`;
+its own `blocking_outcomes(outcomes)` applies them, with its posture, to the
+outcomes of a stage. A waived failure stays `failed` in the report, so the
+report is not shippable: the waiver lets the build go on, and the report
+still says the gate failed.
+
+The report and its attestation carry `conditions` when the manifest uses
+any, and `waivers` when one is in force. A report of a run with neither
+keeps its shape.
 
 ## The worked example
 
