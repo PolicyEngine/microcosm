@@ -230,7 +230,7 @@ approval is what admits a builder to the licensed inputs.
 | Input | Hosted at | Pinned by |
 | --- | --- | --- |
 | FRS 2024-25 (14 tabs) | `policyengine/policyengine-uk-data-private` `frs_2024_25.zip` (gated) | each member's digest |
-| SPI 2022-23, WAS round 8, ETB 1977-2024 | the same repository's `spi_2022_23.zip`, `was_2006_22.zip`, `etb_1977_24.zip` | each member's digest |
+| SPI 2023-24, WAS round 8, ETB 1977-2024 | the same repository's `spi_2023_24.zip`, `was_2006_22.zip`, `etb_1977_24.zip` | each member's digest |
 | HMRC personal incomes ODS | the gov.uk address in `source_stages.json` | its digest |
 | Chronicle UK consumer artifact (about 8 GB) | `policyengine/microcosm-uk-build-inputs` `chronicle-uk/<the feed's source commit>/` | both digests in `chronicle_feed.json`; each new pin needs its artifact hosted ([Rebuilding the Chronicle artifact](#rebuilding-the-chronicle-artifact)) |
 | NTS 2002-2024 (6 tabs) | `policyengine-uk-data-private` `nts_2002_24.zip` | revision and archive digest in `tools/uk_cut_inputs.json` |

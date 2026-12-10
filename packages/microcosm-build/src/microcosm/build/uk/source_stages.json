@@ -2073,7 +2073,7 @@
   },
   {
    "stage": "spi_income_band_donors",
-   "survey": "Survey of Personal Incomes Public Use Tape 2022-23 and HMRC Income Tax liabilities statistics July 2026 Table 2.5",
+   "survey": "Survey of Personal Incomes Public Use Tape 2023-24 and HMRC Income Tax liabilities statistics July 2026 Table 2.5",
    "source": "Reserved SPI support households for the HMRC Table 2.5 total-income bands from GBP 200,000, stacked at the published band taxpayer count over the donors per band (PolicyEngine/chronicle#280 lane).",
    "grain": "household",
    "artifacts": [
@@ -2081,15 +2081,15 @@
      "role": "qrf_donor",
      "kind": "private_microdata",
      "format": "tab_delimited",
-     "survey": "Survey of Personal Incomes Public Use Tape 2022-23",
-     "vintage": "2022-23",
-     "tax_year_start": 2022,
-     "ukds_study_number": "SN 9422",
-     "doi": "10.5255/UKDA-SN-9422-1",
-     "filename": "put2223uk.tab",
-     "sha256": "5ef829461060c91a2a47be59ad541d9b519fc3976d66ca80d4920f711bb96f66",
-     "size_bytes": 141323762,
-     "reviewed_source": "PolicyEngine licensed UKDS mirror (private Hugging Face repository), spi_2022_23.zip",
+     "survey": "Survey of Personal Incomes Public Use Tape 2023-24",
+     "vintage": "2023-24",
+     "tax_year_start": 2023,
+     "ukds_study_number": "SN 9638",
+     "doi": "10.5255/UKDA-SN-9638-1",
+     "filename": "put2324uk.tab",
+     "sha256": "89593e8b0907b7c8341cee389eae60ce54d9048e12f65991b6410bd25c06c954",
+     "size_bytes": 173538265,
+     "reviewed_source": "PolicyEngine licensed UKDS mirror (private Hugging Face repository), spi_2023_24.zip",
      "access": "private_local_input",
      "locator": "caller-supplied local input",
      "runtime_sha256_required": true
@@ -2122,7 +2122,7 @@
      "candidate_population": "raw FRS base channel claimants and partners (is_uc_claimant) aged 16 and over",
      "candidate_order": "person_id ascending breaks equal draw keys",
      "draw": "weighted_without_replacement_identity_keyed within each geographic clone (a spine without household_clone_index is one clone): Efraimidis-Spirakis keys log(u) / (household weight x propensity) on stable_identity_uniforms(person_id, seed, salt:band); the largest keys are seated, one carrier per household, the highest band first",
-     "propensity": "SPI 2022-23 FACT-weighted band share by region, sex and age band",
+     "propensity": "SPI 2023-24 FACT-weighted band share by region, sex and age band",
      "tape_preparation": "as hmrc_spi_income_spine prepares the tape: its stage-1 seed and draw_spi_donor_ages_by_population",
      "tape_preparation_seed": 42,
      "seed": 3,
@@ -2171,7 +2171,7 @@
   },
   {
    "stage": "hmrc_spi_income_spine",
-   "survey": "Survey of Personal Incomes Public Use Tape 2022-23 and HMRC Personal Incomes Tables 3.6/3.7 2023-24",
+   "survey": "Survey of Personal Incomes Public Use Tape 2023-24 and HMRC Personal Incomes Tables 3.6/3.7 2023-24",
    "source": "https://assets.publishing.service.gov.uk/media/69f1f12d2fae53a03709682f/Collated_Tables_3_1_to_3_11_2324.ods",
    "grain": "person",
    "artifacts": [
@@ -2179,15 +2179,15 @@
      "role": "qrf_donor",
      "kind": "private_microdata",
      "format": "tab_delimited",
-     "survey": "Survey of Personal Incomes Public Use Tape 2022-23",
-     "vintage": "2022-23",
-     "tax_year_start": 2022,
-     "ukds_study_number": "SN 9422",
-     "doi": "10.5255/UKDA-SN-9422-1",
-     "filename": "put2223uk.tab",
-     "sha256": "5ef829461060c91a2a47be59ad541d9b519fc3976d66ca80d4920f711bb96f66",
-     "size_bytes": 141323762,
-     "reviewed_source": "PolicyEngine licensed UKDS mirror (private Hugging Face repository), spi_2022_23.zip",
+     "survey": "Survey of Personal Incomes Public Use Tape 2023-24",
+     "vintage": "2023-24",
+     "tax_year_start": 2023,
+     "ukds_study_number": "SN 9638",
+     "doi": "10.5255/UKDA-SN-9638-1",
+     "filename": "put2324uk.tab",
+     "sha256": "89593e8b0907b7c8341cee389eae60ce54d9048e12f65991b6410bd25c06c954",
+     "size_bytes": 173538265,
+     "reviewed_source": "PolicyEngine licensed UKDS mirror (private Hugging Face repository), spi_2023_24.zip",
      "access": "private_local_input",
      "locator": "caller-supplied local input",
      "runtime_sha256_required": true
@@ -2234,7 +2234,7 @@
     {
      "kind": "strict_read_private_table",
      "artifact_role": "qrf_donor",
-     "filename": "put2223uk.tab",
+     "filename": "put2324uk.tab",
      "delimiter": "\t",
      "weight": "FACT",
      "required_columns": [
@@ -2291,7 +2291,7 @@
      "recipient_minimum_age": 16,
      "recipient_role_column": "is_uc_claimant",
      "rebase_income_to_build_period": true,
-     "donor_income_period": 2022,
+     "donor_income_period": 2023,
      "income_uprating_variables": {
       "self_employment_income": "self_employment_income",
       "savings_interest_income": "savings_interest_income",
@@ -2334,7 +2334,7 @@
       "main_source": {
        "tape": "largest of employment_income (PAY + EPB + TAXTERM), private_pension_income + hmrc_spi_state_pension_income (PENSION + SRP) and self_employment_income (max(0, PROFITS - CAPALL - LOSSBF)); other when none is positive",
        "twin": "largest of employment_income, private_pension_income + state_pension_reported and self_employment_income; other when none is positive",
-       "validation": "weighted agreement with the published MAINSRCE code (1 pay; 2 occupational pension; 3 sole trader and 4 partnership, trade; 5 other and 6 claims case, other) at least 0.95 over the classified records, reported by code; composites (-1) carry no code"
+       "validation": "weighted agreement with the published MAINSRCE code (1 pay; 2 occupational pension; 3 sole trader and 4 partnership, trade; 5 other and 6 claims case, other) at least 0.95 over the classified records that are not State-Pension-led (main_source pension with private_pension_income (PENSION) zero, which HMRC's code mostly reads as other, since it counts the State Pension as pension only beside a private pension), reported by code, with the State-Pension-led records' share and codes; composites (-1) carry no code"
       },
       "has_pay": {
        "tape": "employment_income > 0",
@@ -2353,7 +2353,7 @@
       }
      },
      "recipient_income_rule": {
-      "drawn": "the twin reports pay, a trade (self_employment_income > 0 or a self-employed main job) or a pension (private_pension_income + state_pension_reported > 0), or more than the floor of taxable interest (savings_interest_income, the interest outside ISAs), dividend_income, property_income and miscellaneous_income together; a reserved band carrier is always drawn; a twin whose only record is the State Pension is drawn, against a tape that mostly holds taxpayers, which can lift its pension leaves",
+      "drawn": "the twin reports pay, a trade (self_employment_income > 0 or a self-employed main job) or a pension (private_pension_income + state_pension_reported > 0), or more than the floor of taxable interest (savings_interest_income, the interest outside ISAs), dividend_income, property_income and miscellaneous_income together; a reserved band carrier is always drawn; a twin whose only record is the State Pension is drawn, against a tape whose 2023-24 supplementary sample covers State Pension recipients without other income",
       "undrawn": "the twin has no tax record for the tape to condition on; the copy keeps the twin's values at stage 1 and stage 2 (a declared modelling boundary like the under-16 one, microcosm#840)",
       "unearned_income_floor_gbp": 1000
      },
@@ -2521,7 +2521,7 @@
       "TII"
      ],
      "source_leaf_reconciliation": {
-      "documentation_url": "https://doc.ukdataservice.ac.uk/doc/9422/mrdoc/pdf/9422_put_2223_full_documentation.pdf",
+      "documentation_url": "https://doc.ukdataservice.ac.uk/doc/9638/mrdoc/pdf/9638_put_23-24_full_documentation.pdf",
       "composite_indicator": "AGERANGE == -1",
       "formulas": {
        "TEI": "max(0, PAY + EPB - EXPS) + INCPBEN + OSSBEN + TAXTERM + UBISJA + MOTHINC + OTHERINC + SRP + PENSION + max(0, PROFITS - CAPALL - LOSSBF)",
@@ -2535,12 +2535,12 @@
         "TI": 20
        },
        "composite": {
-        "TEI": 180,
+        "TEI": 15,
         "TII": 10,
-        "TI": 180
+        "TI": 20
        }
       },
-      "rationale": "The official PUT rounds source fields, averages documented composite records, then rounds remaining income fields to GBP 5. These are the observed envelopes in the exact sha-pinned donor; post-draw synthetic identities remain exact."
+      "rationale": "The official PUT rounds source fields, averages documented composite records, then rounds remaining income fields to GBP 5. Every record agrees with the formulas within the rounding envelope. A composite record's TEI and TI may also exceed the formulas, never fall short of them, by the slack of the two max(0, ...) terms, which do not commute with the averaging: min(PAY + EPB, EXPS) + min(max(0, PROFITS), max(0, CAPALL) + LOSSBF), from the composite's own leaves, where no member carries a net balancing charge. Post-draw synthetic identities remain exact."
      },
      "ti_identity_absolute_tolerance_gbp": 5,
      "stochastic_aggregates_forbidden": [
@@ -4925,7 +4925,7 @@
   },
   {
    "stage": "property_components",
-   "survey": "Survey of Personal Incomes Public Use Tape 2022-23 and HMRC Property Rental Income Statistics 2026 (tax year 2024-25)",
+   "survey": "Survey of Personal Incomes Public Use Tape 2023-24 and HMRC Property Rental Income Statistics 2026 (tax year 2024-25)",
    "source": "https://www.gov.uk/government/statistics/property-rental-income-statistics",
    "grain": "person",
    "artifacts": [
@@ -4933,15 +4933,15 @@
      "role": "qrf_donor",
      "kind": "private_microdata",
      "format": "tab_delimited",
-     "survey": "Survey of Personal Incomes Public Use Tape 2022-23",
-     "vintage": "2022-23",
-     "tax_year_start": 2022,
-     "ukds_study_number": "SN 9422",
-     "doi": "10.5255/UKDA-SN-9422-1",
-     "filename": "put2223uk.tab",
-     "sha256": "5ef829461060c91a2a47be59ad541d9b519fc3976d66ca80d4920f711bb96f66",
-     "size_bytes": 141323762,
-     "reviewed_source": "PolicyEngine licensed UKDS mirror (private Hugging Face repository), spi_2022_23.zip",
+     "survey": "Survey of Personal Incomes Public Use Tape 2023-24",
+     "vintage": "2023-24",
+     "tax_year_start": 2023,
+     "ukds_study_number": "SN 9638",
+     "doi": "10.5255/UKDA-SN-9638-1",
+     "filename": "put2324uk.tab",
+     "sha256": "89593e8b0907b7c8341cee389eae60ce54d9048e12f65991b6410bd25c06c954",
+     "size_bytes": 173538265,
+     "reviewed_source": "PolicyEngine licensed UKDS mirror (private Hugging Face repository), spi_2023_24.zip",
      "access": "private_local_input",
      "locator": "caller-supplied local input",
      "runtime_sha256_required": true
@@ -4981,12 +4981,12 @@
      "population": "FRS-concept landlords: rows whose income leaves the income stage did not draw from the SPI tape (the FRS base channel, and the SPI channel's dependants on their twin values) with property income other than the household reference person's sub-letting rent above zero",
      "tape_preparation": "as hmrc_spi_income_spine prepares the tape: its stage-1 seed and draw_spi_donor_ages_by_population",
      "tape_preparation_seed": 42,
-     "donor_income_period": 2022,
+     "donor_income_period": 2023,
      "income_uprating_variables": {
       "property_income": "property_income",
       "property_finance_costs": "property_finance_costs"
      },
-     "donor": "SPI 2022-23 landlords (INCPROP above zero) at build-period prices whose profit after restricted finance costs (INCPROP less LLIR_RESTRICT_AMT_TOT) is above zero: the analog of an FRS landlord reporting a profit, since show card K6 nets loan interest from ROYYR1",
+     "donor": "SPI 2023-24 landlords (INCPROP above zero) at build-period prices whose profit after restricted finance costs (INCPROP less LLIR_RESTRICT_AMT_TOT) is above zero: the analog of an FRS landlord reporting a profit, since show card K6 nets loan interest from ROYYR1",
      "incidence_cells": 10,
      "incidence": "a person-keyed uniform below the tape's FACT-weighted share of analog landlords with finance costs in the landlord's cell of profit after finance costs; the cells are the FACT-weighted deciles of the analog landlords' profit after finance costs, so every cell has tape support",
      "incidence_seed": 0,
@@ -5051,7 +5051,7 @@
    "nonnegative_outputs": [
     "property_rental_income"
    ],
-   "notes": "Fills the two landlord inputs policyengine-uk 2.123.0 adds beside property_income (microcosm#1106; PolicyEngine/policyengine-uk#2172). FRS landlords report ROYYR1 after show card K6, which nets mortgage payments and loan interest, so their profit sits below the SPI concept; the stage draws their restricted finance costs from the SPI 2022-23 tape at build-period prices (incidence by band of profit after finance costs, amount from the regime-gated QRF on the analog landlords with costs, both keyed on person_id) and adds them back to property_income, so the engine relieves the interest once as a tax reduction (decision 6, to be confirmed with Max before merge). The SPI channel keeps the costs the income stage drew. Receipts for every landlord come from PRIS 2024-25: ranked by profit, walked into Table 13's bands at their shares of the individuals-basis landlords times the spine's landlord weight, linear within a band, never below profit, the open top band proportional to profit with the multiplier solved to the individuals' receipts per landlord, or held at 1 with the overshoot recorded where the floor at profit already exceeds them; receipts less profit are the deductible expenses (PRIS allowable expenses other than residential finance costs). Sub-letting rent keeps equal receipts and no expenses until Rent a Room is released. Household weights are unchanged; the receipt records the tape incidence and its realisation, the band fit, the totals against PRIS, the channel split, the residuals and the share of landlords whose household holds rental property."
+   "notes": "Fills the two landlord inputs policyengine-uk 2.123.0 adds beside property_income (microcosm#1106; PolicyEngine/policyengine-uk#2172). FRS landlords report ROYYR1 after show card K6, which nets mortgage payments and loan interest, so their profit sits below the SPI concept; the stage draws their restricted finance costs from the SPI 2023-24 tape at build-period prices (incidence by band of profit after finance costs, amount from the regime-gated QRF on the analog landlords with costs, both keyed on person_id) and adds them back to property_income, so the engine relieves the interest once as a tax reduction (decision 6, to be confirmed with Max before merge). The SPI channel keeps the costs the income stage drew. Receipts for every landlord come from PRIS 2024-25: ranked by profit, walked into Table 13's bands at their shares of the individuals-basis landlords times the spine's landlord weight, linear within a band, never below profit, the open top band proportional to profit with the multiplier solved to the individuals' receipts per landlord, or held at 1 with the overshoot recorded where the floor at profit already exceeds them; receipts less profit are the deductible expenses (PRIS allowable expenses other than residential finance costs). Sub-letting rent keeps equal receipts and no expenses until Rent a Room is released. Household weights are unchanged; the receipt records the tape incidence and its realisation, the band fit, the totals against PRIS, the channel split, the residuals and the share of landlords whose household holds rental property."
   },
   {
    "stage": "property_purchases",

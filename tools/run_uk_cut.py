@@ -139,7 +139,7 @@ BUILD_INPUTS_REPO = "policyengine/microcosm-uk-build-inputs"
 SPINE_INPUT_KEYS = frozenset(
     {
         "frs_2024_25",
-        "spi_2022_23",
+        "spi_2023_24",
         "was_round_8",
         "etb_1977_2024",
         "nts_2002_2024",
@@ -859,7 +859,7 @@ def spine_argv(
         python,
         str(REPO_ROOT / "tools/build_uk_frs_spine.py"),
         "--frs-raw-dir", str(paths.inputs / "frs_2024_25"),
-        "--spi-tab", tab("spi_2022_23", "put2223uk.tab"),
+        "--spi-tab", tab("spi_2023_24", "put2324uk.tab"),
         "--hmrc-ods", tab("hmrc", "Collated_Tables_3_1_to_3_11_2324.ods"),
         "--was-tab", tab("was_round_8", "was_round_8_hhold_eul_may_2025_230525.tab"),
         "--was-person-tab",

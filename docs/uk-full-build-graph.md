@@ -56,7 +56,7 @@ To include raw spine construction in the same execution, pass `--spine-request /
 ```json
 [
   "--frs-raw-dir", "/data/frs/2024-25",
-  "--spi-tab", "/data/spi/put2223uk.tab",
+  "--spi-tab", "/data/spi/put2324uk.tab",
   "--hmrc-ods", "/data/hmrc/collated.ods",
   "--was-tab", "/data/was/household.tab",
   "--was-person-tab", "/data/was/person.tab",

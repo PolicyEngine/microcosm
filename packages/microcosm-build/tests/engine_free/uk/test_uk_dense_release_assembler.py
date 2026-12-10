@@ -658,7 +658,7 @@ def test_assembler_stages_a_contract_valid_dense_release(
     # The fixture's spine ran frs_spine alone, which reads no SPI tape; the
     # marker is rederived from the stages the provenance names (#1095).
     assert manifest["licensed_data"]["spi_public_use_tape"] == {
-        "study": "SN 9422",
+        "study": "SN 9638",
         "dependent": False,
         "stages": [],
         "conditions": [],

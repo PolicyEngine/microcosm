@@ -120,7 +120,7 @@ membership carries the uprated value with its receipt.
   band the tape carries none of is left as it is, a band whose tape amount is
   under a tenth of its published amount takes the factor of all bands, and a
   column whose tape does not gross to the published amounts is left as it is
-  and grows on its engine index from 2022-23. From the frame's year on, the
+  and grows on its engine index from the tape's year. From the frame's year on, the
   engine projects the two columns on their own indices.
 - Count rows: `hmrc.itl_2026.taxpayer_count_growth_by_total_income_band`, HMRC's
   own projected growth in Income Tax payers for the Table 2.5 band that contains
@@ -218,7 +218,7 @@ and over. Each is a whole FRS household copied at clone index 2, flagged
 `household_is_spi_income_band_donor` with its band in
 `spi_income_band_donor_lower_bound`, with one carrier adult
 (`person_is_spi_income_band_carrier`) drawn without replacement by the SPI
-2022-23 tape's FACT-weighted propensity for the band given region, sex and
+2023-24 tape's FACT-weighted propensity for the band given region, sex and
 age band. The copy starts at the build tax year's published band taxpayers
 over 120 (359k/120 = 2,992 for 200k-500k on the 2024-25 projection, 61k/120
 = 508, 20k/120 = 167 and 10k/120 = 83), mass added and receipted as the CGT
@@ -411,11 +411,17 @@ which the tape takes from its published indicator codes (SEINC_NUM, the
 self-employment pages filed, and SPA; the leaf formulas serve only a
 composite record without codes) and the twin from its trade leaf or
 self-employed status and its age against State Pension age. The published
-MAINSRCE code validates the leaf-defined main source (0.969 of the classified
-weight on the full 2022-23 tape with the stage's preparation: pay 0.983,
-occupational pension 0.987, sole trader 0.851, partnership 0.744, other 0.916;
-the floor is 0.95) and the receipt reports each indicator code against its
-leaf both ways. An employee therefore draws from earners and a pensioner from
+MAINSRCE code validates the leaf-defined main source (0.976 of the classified
+weight outside the State-Pension-led records on the full 2023-24 tape with the
+stage's preparation: pay 0.984, occupational pension 0.988, sole trader 0.878,
+partnership 0.793, other 0.981; the floor is 0.95) and the receipt reports
+each indicator code against its leaf both ways. HMRC's code counts the State
+Pension as pension only beside a private pension, so a record whose income the
+State Pension leads, with no private pension, is mostly "other" there and
+pension on the tape and the twin alike. Those records, 7.4 percent of the
+classified weight on the 2023-24 tape with its supplementary sample of State
+Pension recipients (1.2 percent on 2022-23), are reported with their codes and
+left out of the agreement (microcosm#1879). An employee therefore draws from earners and a pensioner from
 pensioners.
 
 Second, the quantile is the twin's. Reference forests fitted on the FRS base
@@ -468,9 +474,9 @@ no income tax record, so the tape holds no population to condition on; its
 copy keeps the twin's values at stage 1 and stage 2, and the recipient-domain
 receipt counts the rows and weight so kept. Reserved band carriers are always
 drawn, since their leaves come from the band pools. A twin whose only record
-is the State Pension counts as having one and is drawn against a tape that
-mostly holds taxpayers, which can lift its pension leaves. FRS rows are
-byte-unchanged.
+is the State Pension counts as having one and is drawn against a tape whose
+2023-24 supplementary sample covers State Pension recipients without other
+income (microcosm#1879). FRS rows are byte-unchanged.
 
 **After the rebase onto #1145 and #1200.** The restricted finance costs
 (`property_finance_costs`, the last stage-1 target) reach the FRS rows only

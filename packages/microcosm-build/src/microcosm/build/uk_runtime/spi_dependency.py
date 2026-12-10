@@ -1,4 +1,4 @@
-"""Mark the UK outputs that rest on the SPI Public Use Tape (SN 9422; microcosm#1095).
+"""Mark the UK outputs that rest on the SPI Public Use Tape (microcosm#1095).
 
 The tape's Special Conditions add two obligations to the End User Licence
 (see :mod:`microcosm.build.uk_runtime.receipt_counts`): no attempt may be made
@@ -22,8 +22,9 @@ from microcosm.build.uk_runtime.spi_income import SPI_DONOR_UKDS_STUDY
 
 #: The key the spine's build record and the spine provenance carry it under.
 UK_SPI_PUBLIC_USE_TAPE_KEY = "spi_public_use_tape"
-#: The tape's Special Conditions beyond the End User Licence (checked
-#: 2026-10-16, microcosm#1278).
+#: The tape's Special Conditions beyond the End User Licence (SN 9422's checked
+#: 2026-10-16, microcosm#1278; SN 9638's, word for word the same, checked
+#: 2026-12-10, microcosm#1879).
 UK_SPI_PUBLIC_USE_TAPE_CONDITIONS = (
     "No attempt may be made to attribute a record to a named individual.",
     "Material that includes analyses of the tape goes to HMRC at least ten "
@@ -34,7 +35,7 @@ UK_SPI_PUBLIC_USE_TAPE_CONDITIONS = (
 def uk_ukds_study_number(value: object) -> str:
     """A declared UK Data Service study number as ``SN <number>``.
 
-    The spec writes most numbers bare (9563) and the tape's as ``SN 9422``.
+    The spec writes most numbers bare (9563) and the tape's as ``SN 9638``.
     """
 
     text = str(value).strip()

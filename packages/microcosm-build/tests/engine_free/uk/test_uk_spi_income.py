@@ -3,6 +3,9 @@
 # ruff: noqa: F403, F405
 from dataclasses import replace as _replace
 
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
 from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime.national_frame import uk_national_frame as _uk_frame
 from microcosm.build.uk_runtime.spi_rank_transport import (
@@ -786,20 +789,107 @@ def test_spi_donor_rejects_leaf_reconciliation_drift(tmp_path) -> None:
         spi_income._prepare_spi_donor(raw, seed=7)
 
 
-def test_spi_donor_accepts_reviewed_composite_reconciliation_envelope(
+def test_spi_donor_accepts_a_composite_within_its_clipped_term_slack(
     tmp_path,
 ) -> None:
     donor_path = tmp_path / SPI_DONOR_FILENAME
     _write_donor(donor_path)
     raw = pd.read_csv(donor_path, delimiter="\t")
+    # Record 0 as a composite whose averaged EXPS is 1,000: averaged after the
+    # floor, its published TEI and TI may stand up to min(PAY + EPB, EXPS) =
+    # 1,000 above the formulas on its averaged leaves (microcosm#1879).
     raw.loc[0, "AGERANGE"] = -1
-    raw.loc[0, ["TEI", "TI"]] += 180.0
-
+    raw.loc[0, "EXPS"] = 1_000.0
     spi_income._prepare_spi_donor(raw, seed=7)
-
-    raw.loc[0, ["TEI", "TI"]] += 5.0
+    # Not further above them than the slack and the £15 rounding envelope,
+    over = raw.copy()
+    over.loc[0, ["TEI", "TI"]] += 20.0
     with pytest.raises(ValueError, match="composite TEI"):
-        spi_income._prepare_spi_donor(raw, seed=7)
+        spi_income._prepare_spi_donor(over, seed=7)
+    # never below them by more than the rounding envelope,
+    under = raw.copy()
+    under.loc[0, "EXPS"] = 0.0
+    under.loc[0, ["TEI", "TI"]] -= 20.0
+    with pytest.raises(ValueError, match="composite TEI"):
+        spi_income._prepare_spi_donor(under, seed=7)
+    # and an ordinary record carries no slack.
+    ordinary = raw.copy()
+    ordinary.loc[0, "AGERANGE"] = 2
+    with pytest.raises(ValueError, match="ordinary TEI"):
+        spi_income._prepare_spi_donor(ordinary, seed=7)
+
+
+_SPI_SOURCE_LEAVES = (
+    "PAY",
+    "EPB",
+    "EXPS",
+    "INCPBEN",
+    "OSSBEN",
+    "TAXTERM",
+    "UBISJA",
+    "OTHERINC",
+    "SRP",
+    "PENSION",
+    "PROFITS",
+    "CAPALL",
+    "LOSSBF",
+    "OTHERINV",
+    "DIVIDENDS",
+    "INCPROP",
+    "INCBBS",
+)
+_SPI_AMOUNT = st.one_of(
+    st.just(0.0), st.floats(min_value=0.0, max_value=250_000.0, allow_nan=False)
+)
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    members=st.lists(
+        st.fixed_dictionaries(
+            {
+                **{leaf: _SPI_AMOUNT for leaf in _SPI_SOURCE_LEAVES},
+                "MOTHINC": st.floats(min_value=-5_000.0, max_value=5_000.0),
+            }
+        ),
+        min_size=2,
+        max_size=12,
+    )
+)
+def test_a_composite_of_exact_records_reconciles_within_its_clipped_term_slack(
+    members,
+) -> None:
+    # SN 9638 Annex B: a composite record averages the records it stands for,
+    # each exact against Annex A's formulas. max(0, x) does not commute with
+    # the average, so the composite's TEI and TI exceed the formulas on its
+    # averaged leaves, never fall short of them, by at most the slack its own
+    # leaves give (microcosm#1879).
+    composite = (
+        _with_exact_spi_totals(pd.DataFrame(members)).mean().to_frame().T
+    ).assign(AGERANGE=-1)
+    formula = _with_exact_spi_totals(composite)
+    slack = float(spi_income._spi_composite_clipped_term_slack(composite)[0])
+    gap = float(composite.loc[0, "TEI"] - formula.loc[0, "TEI"])
+    assert -1e-6 <= gap <= slack + 1e-6
+    assert composite.loc[0, "TI"] - formula.loc[0, "TI"] == pytest.approx(gap, abs=1e-6)
+    assert composite.loc[0, "TII"] == pytest.approx(formula.loc[0, "TII"], abs=1e-6)
+    spi_income._validate_spi_source_leaf_reconciliation(composite)
+    tolerance = spi_income.SPI_SOURCE_LEAF_RECONCILIATION_ABS_TOLERANCE_GBP[
+        "composite"
+    ]["TEI"]
+    for shift in (slack + tolerance + 1.0, -tolerance - 1.0):
+        moved = composite.copy()
+        moved["TEI"] = formula["TEI"] + shift
+        moved["TI"] = moved["TEI"] + moved["TII"]
+        with pytest.raises(ValueError, match="composite TEI"):
+            spi_income._validate_spi_source_leaf_reconciliation(moved)
+    # The same leaves on an ordinary record carry no slack.
+    ordinary = composite.assign(AGERANGE=1)
+    if gap > tolerance + 1e-6:
+        with pytest.raises(ValueError, match="ordinary TEI"):
+            spi_income._validate_spi_source_leaf_reconciliation(ordinary)
+    elif gap < tolerance - 1e-6:
+        spi_income._validate_spi_source_leaf_reconciliation(ordinary)
 
 
 @pytest.mark.skipif(
@@ -808,11 +898,28 @@ def test_spi_donor_accepts_reviewed_composite_reconciliation_envelope(
 )
 def test_real_pinned_spi_donor_reconciles_documented_source_leaves() -> None:
     spi_income._verify_spi_donor_identity(_PINNED_SPI_DONOR_PATH)
-    raw = pd.read_csv(_PINNED_SPI_DONOR_PATH, delimiter="\t")
+    raw = spi_income.read_spi_donor_tape(_PINNED_SPI_DONOR_PATH)
 
     donor = spi_income._prepare_spi_donor(raw, seed=42)
 
-    assert len(donor) == 836_850
+    assert len(donor) == 1_039_943
+
+
+def test_the_tape_reader_takes_the_documented_names_in_any_case(tmp_path) -> None:
+    # The 2023-24 tape's header is lower case and the 2022-23 tape's upper
+    # case (microcosm#1879); every reader of the tape takes the documented
+    # names, in upper case, from read_spi_donor_tape.
+    path = tmp_path / SPI_DONOR_FILENAME
+    _write_donor(path)
+    upper = pd.read_csv(path, sep="\t")
+    lower = upper.rename(columns=lambda name: f" {name.lower()}")
+    lower.to_csv(path, sep="\t", index=False)
+    pd.testing.assert_frame_equal(spi_income.read_spi_donor_tape(path), upper)
+    # Two names that differ only in case or spacing are refused, not merged.
+    lower.insert(0, "Sex", lower[" sex"])
+    lower.to_csv(path, sep="\t", index=False)
+    with pytest.raises(ValueError, match="differ only in case or spacing"):
+        spi_income.read_spi_donor_tape(path)
 
 
 def test_spi_donor_rejects_undocumented_sex_code(tmp_path) -> None:
@@ -1179,6 +1286,41 @@ def test_spi_donor_bridge_is_validated_against_the_published_codes(tmp_path) -> 
     disagreeing["MAINSRCE"] = 2
     with pytest.raises(ValueError, match="no longer translates"):
         spi_income.prepare_spi_donor_table(disagreeing, seed=1)
+
+
+def test_state_pension_led_records_are_reported_not_validated(tmp_path) -> None:
+    # HMRC's MAINSRCE counts the State Pension as pension only beside a
+    # private pension, so a record whose largest source is the State Pension
+    # alone is mostly coded other, where the bridge, as the FRS twin, counts
+    # it as pension. Such records are reported with their published codes and
+    # left out of the agreement (microcosm#1879).
+    donor_path = tmp_path / SPI_DONOR_FILENAME
+    _write_donor(donor_path)
+    raw = pd.read_csv(donor_path, sep="\t")
+    led = raw.copy()
+    led.loc[3, ["PAY", "EPB", "EXPS", "PENSION", "PROFITS", "CAPALL", "LOSSBF"]] = 0.0
+    led.loc[3, "SRP"] = 10_000.0
+    led.loc[3, ["MAINSRCE", "SEINC_NUM"]] = [5, 0]
+    led = _with_exact_spi_totals(led)
+    prepared = spi_income.prepare_spi_donor_table(led, seed=1)
+    assert prepared.loc[3, "main_source"] == "pension"
+    main_source = prepared.attrs["bridge"]["main_source"]
+    # Records 0 to 2 carry 6 of the 10 weight, all of it agreeing.
+    assert main_source["weighted_agreement"] == 1.0
+    assert main_source["by_published_code"]["main source other"]["agreement"] is None
+    state_pension_led = main_source["state_pension_led"]
+    assert state_pension_led["excluded_from_agreement"] is True
+    assert state_pension_led["classified_weighted_share"] == pytest.approx(0.4)
+    assert state_pension_led["published_code_shares"] == {
+        "main source pay": 0.0,
+        "main source other": 1.0,
+    }
+    # Beside a private pension the record is validated, and disagrees.
+    private = led.copy()
+    private.loc[3, "PENSION"] = 100.0
+    private = _with_exact_spi_totals(private)
+    with pytest.raises(ValueError, match="no longer translates"):
+        spi_income.prepare_spi_donor_table(private, seed=1)
 
 
 class _Tape:

@@ -464,7 +464,7 @@ def test_assemble_green_release_dir(assembler_inputs, capsys) -> None:
         "spi_public_use_tape_dependent"
     ]
     tape = release_manifest["licensed_data"]["spi_public_use_tape"]
-    assert tape["study"] == "SN 9422"
+    assert tape["study"] == "SN 9638"
     assert tape["dependent"] is True
     assert "spi_income_band_donors" in tape["stages"]
     assert len(tape["conditions"]) == 2
@@ -1117,7 +1117,7 @@ def test_assemble_refuses_a_recorded_spi_marker_its_stages_contradict(
         spine_provenance={
             "stages": list(_SPINE_STAGES),
             "spi_public_use_tape": {
-                "study": "SN 9422",
+                "study": "SN 9638",
                 "dependent": False,
                 "stages": [],
                 "conditions": [],

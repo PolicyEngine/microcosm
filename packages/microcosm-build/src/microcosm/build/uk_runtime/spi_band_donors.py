@@ -68,12 +68,14 @@ from microcosm.build.uk_runtime.receipt_counts import (
     source_household_ids,
 )
 from microcosm.build.uk_runtime.spi_income import (
+    SPI_DONOR_VINTAGE,
     SPI_MINIMUM_RECIPIENT_AGE,
     SPI_RECIPIENT_ROLE_COLUMN,
     SPIDonorAgeModel,
     VerifiedSPIDonorIdentity,
     load_spi_donor_age_model,
     prepare_spi_donor_table,
+    read_spi_donor_tape,
     verify_spi_donor_identity,
 )
 from microcosm.build.uk_runtime.spi_support import (
@@ -156,7 +158,7 @@ SPI_INCOME_BAND_DONOR_CANDIDATES = (
     "raw FRS base channel claimants and partners (is_uc_claimant) aged 16 and over"
 )
 SPI_INCOME_BAND_DONOR_PROPENSITY = (
-    "SPI 2022-23 FACT-weighted band share by region, sex and age band"
+    f"SPI {SPI_DONOR_VINTAGE} FACT-weighted band share by region, sex and age band"
 )
 SPI_INCOME_BAND_DONOR_COUNT_RULE = (
     "max(minimum_donors_per_band, ceil(published band taxpayers / "
@@ -1325,7 +1327,7 @@ class UKSPIIncomeBandDonorStageTransform:
         _assert_band_donor_stage_parameters(self.stage, seed=self.seed)
         if self.donor_table is None:
             identity = verify_spi_donor_identity(self.spi_tab_path)
-            raw = pd.read_csv(identity.path, delimiter="\t")
+            raw = read_spi_donor_tape(identity.path)
             if not isinstance(identity, VerifiedSPIDonorIdentity):
                 raise TypeError("SPI donor identity verification returned no proof.")
         else:

@@ -479,7 +479,7 @@ class _FakeQRF(SPIChainDouble):
 
 
 def _donor_file(tmp_path: Path) -> Path:
-    path = tmp_path / "put2223uk.tab"
+    path = tmp_path / "put2324uk.tab"
     row = {column: 0.0 for column in SPI_DONOR_REQUIRED_COLUMNS}
     row.update(
         {
@@ -716,7 +716,7 @@ def test_spi_spine_parsed_inputs_match_the_path_resolution(
     def uprating_factors(year, *, rebased_columns=None):
         return (
             {column: 1.25 for column in SPI_INCOME_QRF_OUTPUT_COLUMNS},
-            {"from_period": 2022, "to_period": year, "basis": "synthetic_test"},
+            {"from_period": 2023, "to_period": year, "basis": "synthetic_test"},
         )
 
     monkeypatch.setattr(spi_income, "_spi_income_uprating_factors", uprating_factors)
@@ -869,11 +869,11 @@ def test_spi_spine_parsed_inputs_match_the_path_resolution(
         "has_trade",
     ]
     offsets = gate_level_evidence["offset_levels"]
-    assert any(key.startswith("uk_spi_2022_23_income:") for key in offsets)
+    assert any(key.startswith("uk_spi_2023_24_income:") for key in offsets)
     assert any(key.startswith("uk_frs_reference_conditional:") for key in offsets)
     # So does what each level fit came to, and the settings behind them.
     fits = gate_level_evidence["level_fits"]
-    assert any(key.startswith("uk_spi_2022_23_income:") for key in fits)
+    assert any(key.startswith("uk_spi_2023_24_income:") for key in fits)
     assert any(key.startswith("uk_frs_reference_conditional:") for key in fits)
     assert set(gate_level_evidence["settings"]) == {
         "min_rows_per_sign_class",
@@ -1496,7 +1496,7 @@ def _income_stage_evidence(
         "_spi_income_uprating_factors",
         lambda year, *, rebased_columns=None: (
             {column: 1.25 for column in SPI_INCOME_QRF_OUTPUT_COLUMNS},
-            {"from_period": 2022, "to_period": year, "basis": "synthetic_test"},
+            {"from_period": 2023, "to_period": year, "basis": "synthetic_test"},
         ),
     )
     monkeypatch.setattr(

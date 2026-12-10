@@ -77,6 +77,7 @@ from microcosm.build.uk_runtime.spi_income import (
     SPI_DONOR_FRAME_FACT_BOOTSTRAP,
     SPI_DONOR_FRAME_FIT_WEIGHT,
     SPI_DONOR_INCOME_YEAR,
+    SPI_DONOR_VINTAGE,
     SPI_EMPLOYMENT_PAY_FLOOR_ANNUAL_RULE,
     SPI_EMPLOYMENT_PAY_FLOOR_EMPLOYEE_STATUSES,
     SPI_EMPLOYMENT_PAY_FLOOR_PARAMETER,
@@ -460,7 +461,7 @@ class UKSPIIncomeSpineResult:
         evidence: dict[str, object] = {
             "stage": UK_HMRC_SPI_INCOME_SPINE_STAGE_NAME,
             "source_vintages": {
-                "spi_donor": "2022-23",
+                "spi_donor": SPI_DONOR_VINTAGE,
                 "hmrc_surface": self.source_targets.source.source_vintage,
                 "mapped_build_period": self.source_targets.source.build_period,
             },
@@ -1196,7 +1197,7 @@ def _build_spine_replay_report(
 ) -> HMRCReplayReport:
     source_evidence = {
         "spi_donor": {
-            "release": "2022-23",
+            "release": SPI_DONOR_VINTAGE,
             "sha256": imputation.donor_sha256,
             "size_bytes": imputation.donor_size_bytes,
             "rows_used": imputation.donor_rows,

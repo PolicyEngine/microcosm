@@ -38,7 +38,7 @@ def test_every_declared_input_resolves_to_a_committed_pin():
     sources = {source.key: source for source in cut.load_input_sources()}
     assert set(sources) == {
         "frs_2024_25",
-        "spi_2022_23",
+        "spi_2023_24",
         "was_round_8",
         "etb_1977_2024",
         "nts_2002_2024",
@@ -84,7 +84,7 @@ def test_the_runner_pins_are_the_build_pins():
     stage_pins = cut.committed_source_pins()
     for key in (
         "frs_2024_25",
-        "spi_2022_23",
+        "spi_2023_24",
         "was_round_8",
         "etb_1977_2024",
         "nts_2002_2024",
@@ -2301,6 +2301,6 @@ def test_the_dense_spine_command_fetches_only_the_spine_inputs(tmp_path, monkeyp
     work = ["--label", "t", "--work-dir", str(tmp_path)]
     assert cut.main(["dense-spine", *work]) == 0
     assert seen["only"] == set(cut.SPINE_INPUT_KEYS)
-    assert cut.main(["dense-spine", *work, "--only", "spi_2022_23"]) == 0
-    assert seen["only"] == {"spi_2022_23"}
+    assert cut.main(["dense-spine", *work, "--only", "spi_2023_24"]) == 0
+    assert seen["only"] == {"spi_2023_24"}
     assert cut.main(["dense-spine", *work, "--only", "chronicle_uk"]) == 2

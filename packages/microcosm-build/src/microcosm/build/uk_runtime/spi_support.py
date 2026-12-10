@@ -81,7 +81,7 @@ SPI_REPLACEMENT_STRATA_COLUMNS = (
 )
 SPI_PRIOR_MASS_CHANGE_REASON = (
     "Allocate 50% of certified UK national household prior mass to the "
-    "rebuilt 2022-23 SPI support channel; total national mass is conserved."
+    "rebuilt 2023-24 SPI support channel; total national mass is conserved."
 )
 #: The allocation stratum that separates households with a member at or over
 #: State Pension age (microcosm#1069). It is derived for the allocation only and
@@ -147,9 +147,9 @@ SPI_HMRC_DERIVED_AUXILIARY_COLUMNS = (
 )
 #: Residential finance costs restricted by ITTOIA 2005 s. 272A: the tape's
 #: LLIR_RESTRICT_AMT_TOT, "restricted land property finance cost (tax relief is
-#: included in TAX_CRED)" (SPI Public Use Tape 2022-23 documentation). Drawn
-#: last, so it conditions on every income leaf and leaves every earlier draw
-#: where it was (microcosm#1106).
+#: included in TAX_CRED)" (SPI Public Use Tape documentation, 2022-23 and
+#: 2023-24). Drawn last, so it conditions on every income leaf and leaves every
+#: earlier draw where it was (microcosm#1106).
 SPI_PROPERTY_FINANCE_COSTS_COLUMN = "property_finance_costs"
 #: The year's trading profit before losses brought forward (PROFITS less
 #: CAPALL, floored at zero) and the losses brought forward themselves (LOSSBF),
@@ -1469,14 +1469,14 @@ def _spi_prior_mass_change_reason(
             f"Allocate {share:.12g} of certified UK national household prior mass "
             "in households without, and "
             f"{pension_age_share:.12g} in households with, a member at or over "
-            "State Pension age to the rebuilt 2022-23 SPI support channel; total "
+            "State Pension age to the rebuilt 2023-24 SPI support channel; total "
             "national mass is conserved."
         )
     if np.isclose(share, DEFAULT_SPI_PRIOR_MASS_SHARE, rtol=0.0, atol=0.0):
         return SPI_PRIOR_MASS_CHANGE_REASON
     return (
         f"Allocate {share:.12g} of certified UK national household prior mass "
-        "to the rebuilt 2022-23 SPI support channel; total national mass is "
+        "to the rebuilt 2023-24 SPI support channel; total national mass is "
         "conserved."
     )
 

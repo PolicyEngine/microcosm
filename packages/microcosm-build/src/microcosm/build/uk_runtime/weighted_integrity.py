@@ -82,7 +82,7 @@ reintroduces the US constants by default:
   those are stage-1 QRF outputs. Comparing the two therefore reproduces the
   #327 failure mode on the restoration surface, exactly as #609 predicted.
   Both thresholds must come from a staged candidate, whose licensed UKDS
-  inputs (SPI donor SN 9422, the HMRC surface, and a raw FRS directory) are
+  inputs (the SPI donor tape, the HMRC surface, and a raw FRS directory) are
   the remaining blocker.
 
 The comparison production actually runs — the shipped release against the

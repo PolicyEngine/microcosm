@@ -1050,7 +1050,7 @@ def test_stage_transform_runs_on_a_synthetic_tape_and_receipts() -> None:
     spec = load_country_spec("uk")
     stage = spec.sources.stage_map()["spi_income_band_donors"]
     transform = UKSPIIncomeBandDonorStageTransform(
-        "put2223uk.tab",
+        "put2324uk.tab",
         stage=stage,
         seed=SPI_INCOME_BAND_DONOR_SEED,
         sample_fraction=0.01,
