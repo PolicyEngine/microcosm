@@ -424,6 +424,37 @@ def _load_generator():
     return module
 
 
+class TestS1501AttainmentAdjudication:
+    """microcosm#297: the ACS S1501 attainment cells ride a future feed cut and
+    bind only in a --cps-educational-attainment build, so the generator must
+    already carry their fenced off-by-default exclusion."""
+
+    def test_s1501_fact_ids_familize_to_the_adjudicated_family(self) -> None:
+        from microcosm.build.us_runtime.release_target_parity import (
+            us_target_family_id,
+        )
+
+        assert (
+            us_target_family_id(
+                "census_acs.acs1_2024.s1501.state_attainment_25_plus.06."
+                "bachelors_degree.population"
+            )
+            == "census_acs.acs1_2024"
+        )
+
+    def test_s1501_family_has_fenced_off_by_default_exclusion(self) -> None:
+        generator = _load_generator()
+        classification, reason, evidence, fence = generator._exclusion_for(
+            "census_acs.acs1_2024"
+        )
+        assert classification == "off_by_default"
+        assert "--cps-educational-attainment" in reason
+        assert "attainment_targets=True" in evidence
+        for key in ("origin", "purpose", "verdict_basis"):
+            assert fence[key]
+        assert "require_complete_us_s1501_attainment_cells" in fence["verdict_basis"]
+
+
 class TestJctObbbaAdjudication:
     """microcosm#451 items 3-4: the JCX-35-25 no-tax anchors' parity disposition.
 

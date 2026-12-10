@@ -43,6 +43,9 @@ from microcosm.build.us_runtime.fiscal_targets import (
     is_us_state_age_band_fact,
     us_state_age_band_population_totals,
 )
+from microcosm.build.us_runtime.local_materialize_pool import (
+    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
+)
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_NAME
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
@@ -51,6 +54,9 @@ from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
 from test_support.microcosm_build.us_fiscal_targets import (
     _dynamic_ledger_fact,
     packaged_reference_facts,
+)
+from test_support.microcosm_build.us_local_materialize_pool import (
+    materialize_stand_in,
 )
 from test_support.paths import paths_for
 
@@ -977,7 +983,12 @@ def test_materialize_binds_age_groups_and_census_state_totals(
             carrier_check={},
         )
 
-    monkeypatch.setattr(module, "materialize_chunked", materialize)
+    # Tracker task 2.5 · 1: the engine pass runs through
+    # prepare_materialize_chunks, here in this process.
+    monkeypatch.setattr(
+        module, "prepare_materialize_chunks", materialize_stand_in(module, materialize)
+    )
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
     captured = {}
 
     def checkpoint(_struct, _matrix, specs, roles, _directory):

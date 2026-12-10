@@ -60,7 +60,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # the seed protocol: each QRF seed site's rng_version names the installed
     # scikit-learn.
     assert first.spec_sha256 == (
-        "d2869dca7de470b3214b6beb292ee6f421e8a648c1d834f4c40a7b49d5937c2d"
+        "961d68a3e8f880969da6992a5e77845af65b826f90fa14e34e6c2140375ad7d5"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

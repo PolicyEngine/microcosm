@@ -162,6 +162,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # level check of the declared US level rule, which the US adapter of
         # the declared target sets gives it.
         "microcosm.build.us_runtime.target_sets",
+        # microcosm#297: us_runtime.fiscal_targets imports the educational
+        # attainment target helpers.
+        "microcosm.build.us_runtime.educational_attainment",
         # microcosm#1585: the US keyed draws call
         # stochastic_assignment.stable_identity_uniforms.
         "microcosm.build.stochastic_assignment",
@@ -227,6 +230,10 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # Review of microcosm#1791: us_runtime.fiscal_targets ends its compile
         # with the shared rule of one value for each calibration cell.
         "microcosm.build.ledger_cells",
+        # microcosm#1950: the microcosm.calibrate package's __init__ exports
+        # bounded raking for static aging, so a binding that imports the
+        # package reaches it.
+        "microcosm.calibrate.raking",
     ]
 )
 BATTERY = "toy.gates.terminal"
