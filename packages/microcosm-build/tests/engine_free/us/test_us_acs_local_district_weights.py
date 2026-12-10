@@ -243,6 +243,10 @@ def test_district_summary_counts_districts_under_each_threshold(seed) -> None:
             np.quantile(values, 0.1), rel=1e-10
         )
         assert summary[label]["median"] == pytest.approx(np.median(values), rel=1e-10)
+        assert summary[label]["p90"] == pytest.approx(
+            np.quantile(values, 0.9), rel=1e-10
+        )
+        assert summary[label]["highest"] == pytest.approx(values.max(), rel=1e-10)
         for threshold in (100, 150, 200):
             assert summary[label][f"under_{threshold}"] == int(
                 (values < threshold).sum()
@@ -251,17 +255,31 @@ def test_district_summary_counts_districts_under_each_threshold(seed) -> None:
 
 def test_ess_floor_summary_counts_strictly_under_each_threshold() -> None:
     by_area = {"a": 99.5, "b": 100.0, "c": 149.0, "d": 150.0, "e": 260.0}
+    values = list(by_area.values())
     summary = _CD.ess_floor_summary(by_area, thresholds=(100, 150, 200, 99.75))
     assert summary == {
         "n": 5,
         "lowest": 99.5,
-        "p10": pytest.approx(np.quantile(list(by_area.values()), 0.1)),
+        "p10": pytest.approx(np.quantile(values, 0.1)),
         "median": 149.0,
+        "p90": pytest.approx(np.quantile(values, 0.9)),
+        "highest": 260.0,
         "under_100": 1,
         "under_150": 3,
         "under_200": 4,
         "under_99.75": 1,
     }
+    # The key is the threshold as given, so a float threshold keeps its form.
+    assert "under_100.0" in _CD.ess_floor_summary(by_area, thresholds=(100.0,))
+    # With no thresholds it is the distribution alone, as for shares.
+    assert list(_CD.ess_floor_summary(by_area, thresholds=())) == [
+        "n",
+        "lowest",
+        "p10",
+        "median",
+        "p90",
+        "highest",
+    ]
     assert _CD.ess_floor_summary({}) == {"n": 0}
 
 

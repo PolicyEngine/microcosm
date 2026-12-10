@@ -531,9 +531,10 @@ each map with its distribution across districts beside it
   rows of the donor spine (`donor_spine`, `asec_puf`).
 
 `district_effective_sample_size_summary` gives the lowest, the 10th
-percentile and the median district ESS, over rows and over distinct
-households, and how many districts are under 100, 150 and 200. These
-thresholds are for reading the evidence: no gate reads them.
+percentile, the median, the 90th percentile and the highest district ESS,
+over rows and over distinct households, and how many districts are under
+100, 150 and 200. These thresholds are for reading the evidence: no gate
+reads them.
 
 All of it is report-only. The measures are functions of the lean frame's
 household columns (`congressional_district_geoid`, `household_spine`,

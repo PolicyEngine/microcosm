@@ -1134,8 +1134,13 @@ def ess_floor_summary(
     by_area: Mapping[str, float],
     thresholds: Sequence[float] = DISTRICT_ESS_REPORT_THRESHOLDS,
 ) -> dict[str, float | int]:
-    """The lowest, the 10th percentile and the median of areas' ESS, and how
-    many areas are under each threshold (``under_<threshold>``)."""
+    """The distribution of areas' figures and how many are under each threshold.
+
+    The number of areas, the lowest, the 10th percentile, the median, the
+    90th percentile and the highest, then for each threshold how many areas
+    are strictly under it (``under_<threshold>``). With no thresholds it is
+    the distribution alone, for figures other than ESS, such as shares.
+    """
 
     values = np.asarray(list(by_area.values()), dtype=np.float64)
     if not len(values):
@@ -1145,9 +1150,11 @@ def ess_floor_summary(
         "lowest": float(values.min()),
         "p10": float(np.quantile(values, 0.1)),
         "median": float(np.median(values)),
+        "p90": float(np.quantile(values, 0.9)),
+        "highest": float(values.max()),
     }
     for threshold in thresholds:
-        summary[f"under_{threshold:g}"] = int((values < threshold).sum())
+        summary[f"under_{threshold}"] = int((values < threshold).sum())
     return summary
 
 
@@ -1182,9 +1189,10 @@ def district_weight_measures(
 
     Each map has its distribution across districts beside it
     (``..._distribution``). ``district_effective_sample_size_summary`` gives
-    the lowest, the 10th percentile and the median district ESS over rows and
-    over distinct households, and how many districts are under each of
-    :data:`DISTRICT_ESS_REPORT_THRESHOLDS`.
+    the lowest, the 10th percentile, the median, the 90th percentile and the
+    highest district ESS over rows and over distinct households, and how many
+    districts are under each of :data:`DISTRICT_ESS_REPORT_THRESHOLDS`
+    (:func:`ess_floor_summary`).
     """
 
     from microcosm.build.area_support import effective_sample_size_by_group
