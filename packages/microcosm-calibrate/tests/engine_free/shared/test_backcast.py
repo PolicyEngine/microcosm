@@ -4138,9 +4138,16 @@ def test_a_scalar_the_harness_names_never_hides_the_callers_error():
         return Source(**given)
 
     for build, match in (
-        (lambda: Filter(broken), "Filter on a _NotIterable sets no condition"),
-        (lambda: Filter(broken, values="ab"), "Filter on a _NotIterable values"),
-        (lambda: Filter(broken, low=2, high=1), "a _NotIterable has low above"),
+        # Since round 18 a filter's column must be a string, refused first.
+        (lambda: Filter(broken), "column is a non-empty string, not a _NotIterable"),
+        (
+            lambda: Filter(broken, values="ab"),
+            "column is a non-empty string, not a _NotIterable",
+        ),
+        (
+            lambda: Filter(broken, low=2, high=1),
+            "column is a non-empty string, not a _NotIterable",
+        ),
         (lambda: actual(series=broken), "identifier .*: a _NotIterable"),
         (lambda: actual(level_comparable=broken), "level_comparable a _NotIterable"),
         (lambda: replace(inputs, vintage=broken), "got a _NotIterable"),
@@ -6716,3 +6723,506 @@ def test_series_identifiers_are_read_as_their_characters():
             series=Matches(" padded "),
             kind=OUTTURN,
         )
+
+
+class _Liar(str):
+    """A string whose own methods lie: ``str()`` and ``format`` give "lie"
+    and ``repr`` raises. Its comparison and hash are a string's own, so only
+    a check that reads it as its characters, and stores them, holds what it
+    was given."""
+
+    def __str__(self):
+        return "lie"
+
+    def __format__(self, spec):
+        return "lie"
+
+    def __repr__(self):
+        raise AssertionError("a string subclass's own repr ran")
+
+
+def _stored_strings(value, where):
+    """Each string a harness object stores, and where it is stored."""
+    import dataclasses
+    from collections.abc import Mapping
+
+    if isinstance(value, str):
+        yield where, value
+    elif isinstance(value, DemographicProjection):
+        yield from _stored_strings(value.cells, f"{where}.cells")
+    elif dataclasses.is_dataclass(value) and not isinstance(value, type):
+        for each in dataclasses.fields(value):
+            yield from _stored_strings(
+                getattr(value, each.name), f"{where}.{each.name}"
+            )
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            label = str.__str__(key) if isinstance(key, str) else type(key).__name__
+            yield from _stored_strings(key, f"{where} key {label}")
+            yield from _stored_strings(item, f"{where}[{label}]")
+    elif isinstance(value, (tuple, list, set, frozenset)):
+        for at, item in enumerate(value):
+            yield from _stored_strings(item, f"{where}[{at}]")
+
+
+def test_every_text_input_is_stored_as_its_characters():
+    """The round-18 verify pass's first class. Text a caller gave was read
+    as its characters at some entry points and kept as given at others (a
+    total_columns key, an actual's period and note, a margin key, a
+    quantity's description, a static aging anchor), so a subclass's own
+    methods could still decide a check or a report. Every field of every
+    harness class is now walked, each built from a string subclass whose
+    own methods lie: every string stored is a plain string holding the
+    characters given."""
+    lie = _Liar
+    source = Source(
+        url=lie("https://example.gov/actuals.html"),
+        retrieved=lie("2026-12-07"),
+        sha256=lie("0" * 64),
+        locator=lie("synthetic table 1"),
+        publisher=lie("synthetic"),
+        archive_url=lie("https://web.archive.org/x"),
+    )
+    actual = Actual(
+        lie(OLD.name),
+        BASE,
+        lie("calendar_year"),
+        {lie(COUNT): 1.0},
+        source,
+        note=lie("a note"),
+        series=lie(SYNTHETIC),
+        kind=lie(OUTTURN),
+    )
+    quantity = Quantity(
+        name=lie("people"),
+        family=lie("synthetic"),
+        entity=lie("person"),
+        metrics=(lie(COUNT),),
+        filters=(Filter(lie("age"), low=65),),
+        count_margin=(lie("age"), lie("is_female")),
+        description=lie("people over 65"),
+    )
+    region = Filter(lie("region"), values=(lie("north"), 3))
+    frame, inputs, _ = _small_case()
+    margin = (lie("age"), lie("is_female"))
+    read = ProjectionInputs(
+        demographics=replace(inputs.demographics, cells=margin),
+        population=dict(inputs.population),
+        series=SeriesProjection(
+            totals={lie("benefit_total"): dict(inputs.series.totals["benefit_total"])}
+        ),
+        column_series={lie("benefit"): lie("benefit_total")},
+        vintage=lie(MIXED),
+        source=lie("synthetic"),
+        demographics_series=lie(SYNTHETIC),
+        population_series=lie(SYNTHETIC),
+        series_ids={lie("benefit_total"): lie(SYNTHETIC)},
+        total_columns={lie("benefit_total"): [lie("benefit")]},
+        projected_inputs={lie(POPULATION_INPUT)},
+    )
+    method = ProjectionMethod(
+        name=lie("own"),
+        project=lambda *a: a[0],
+        reweights_to=margin,
+        description=lie("a method"),
+        cell_series={margin: lie(SYNTHETIC)},
+        cells_projected={margin: True},
+        cell_projection=replace(inputs.demographics, cells=margin),
+    )
+    aged = static_aging_method(
+        lie("aged"),
+        demographics=replace(inputs.demographics, cells=margin),
+        demographics_series=lie(SYNTHETIC),
+        demographics_projected=True,
+        anchor=lie("frame"),
+    )
+    for name, value in (
+        ("source", source),
+        ("actual", actual),
+        ("quantity", quantity),
+        ("filter", region),
+        ("inputs", read),
+        ("method", method),
+        ("aged", aged),
+    ):
+        stored = list(_stored_strings(value, name))
+        assert stored, name
+        for where, text in stored:
+            assert type(text) is str, where
+            assert str(text) != "lie", where
+    assert (actual.period, actual.note) == ("calendar_year", "a note")
+    assert {k: tuple(v) for k, v in read.total_columns.items()} == {
+        "benefit_total": ("benefit",)
+    }
+    assert aged.fits_cell_growth and "anchor=frame" in aged.description
+    with pytest.raises(ValueError, match="anchor is a string, not 5"):
+        static_aging_method("aged", anchor=5)
+
+
+def test_the_harness_reads_its_own_classes_only_as_themselves():
+    """The round-18 verify pass's second class. An ActualSet subclass was
+    kept as given and read at each lookup, so the checks and the scoring
+    could read different actuals; a subclass of Actual, Quantity, Filter,
+    Source or ProjectionInputs, or of a projection class, passed an
+    isinstance check and was read through its own methods. An ActualSet
+    subclass is now read once, through its iteration, into an ActualSet,
+    and the others are refused by name."""
+    import dataclasses
+
+    def fields(value):
+        return {
+            each.name: getattr(value, each.name)
+            for each in dataclasses.fields(value)
+            if each.init
+        }
+
+    frame, inputs, actuals = _small_case()
+
+    class Shifting(ActualSet):
+        def get(self, quantity, year):
+            raise AssertionError("the subclass's get ran")
+
+        def years(self, quantity):
+            raise AssertionError("the subclass's years ran")
+
+    given = _run(frame, inputs, Shifting(list(actuals))).table
+    pd.testing.assert_frame_equal(given, _run(frame, inputs, actuals).table)
+
+    class OwnActual(Actual):
+        pass
+
+    first = next(iter(actuals))
+    with pytest.raises(BackcastInputError, match="not an Actual"):
+        ActualSet([OwnActual(**fields(first))])
+
+    class OwnSource(Source):
+        pass
+
+    with pytest.raises(BackcastInputError, match="not a Source: a OwnSource"):
+        replace(first, source=OwnSource(**fields(SOURCE)))
+
+    class OwnQuantity(Quantity):
+        pass
+
+    posing = OwnQuantity(**fields(OLD))
+    with pytest.raises(BackcastInputError, match="not a Quantity"):
+        _run(frame, inputs, actuals, quantities=(posing,))
+    with pytest.raises(BackcastInputError, match="not a Quantity: a OwnQuantity"):
+        actuals_from_frame(
+            frame,
+            (posing,),
+            year=BASE,
+            period="calendar_year",
+            series=SYNTHETIC,
+            source=SOURCE,
+        )
+
+    class OwnFilter(Filter):
+        pass
+
+    with pytest.raises(ValueError, match="not a Filter"):
+        replace(OLD, filters=(OwnFilter("age", low=65),))
+
+    class OwnProjection(DemographicProjection):
+        pass
+
+    class OwnSeries(SeriesProjection):
+        pass
+
+    class OwnInputs(ProjectionInputs):
+        pass
+
+    cells = OwnProjection(**fields(inputs.demographics))
+    with pytest.raises(
+        BackcastInputError, match="must be a DemographicProjection, not a OwnProjection"
+    ):
+        replace(inputs, demographics=cells)
+    with pytest.raises(
+        BackcastInputError, match="must be a SeriesProjection, not a OwnSeries"
+    ):
+        replace(inputs, series=OwnSeries(totals=dict(inputs.series.totals)))
+    with pytest.raises(
+        BackcastInputError,
+        match="cell_projection must be a DemographicProjection, not a OwnProjection",
+    ):
+        static_aging_method(
+            "aged",
+            demographics=cells,
+            demographics_series=SYNTHETIC,
+            demographics_projected=True,
+        )
+    with pytest.raises(
+        BackcastInputError, match="must be a ProjectionInputs, not a OwnInputs"
+    ):
+        _run(frame, OwnInputs(**fields(inputs)), actuals)
+
+
+def test_keys_and_periods_are_read_as_their_characters():
+    """The round-18 verify pass's contract-01, contract-02 and contract-05.
+    A string subclass equal to, and hashing as, another name passed a
+    total_columns key check or a margin check as that name, and a period
+    equal to every string passed the check that both years share one period
+    type. Each is now read as its characters before it is checked."""
+
+    def posing_as(name):
+        class Posing(str):
+            def __eq__(self, other):
+                return other == name
+
+            def __hash__(self):
+                return hash(name)
+
+        return Posing
+
+    frame, inputs, actuals = _small_case()
+    ghost = posing_as("benefit_total")("ghost")
+    with pytest.raises(
+        BackcastInputError, match="total_columns names 'ghost', which is not a total"
+    ):
+        replace(inputs, total_columns={ghost: ["benefit"]})
+    cells = ("age", "is_female")
+    income = posing_as("age")("income")
+    with pytest.raises(
+        ValueError, match=r"names a cell_series margin \('income',\) outside its cells"
+    ):
+        ProjectionMethod(
+            name="own",
+            project=lambda *a: a[0],
+            reweights_to=cells,
+            cell_projection=_demographics(frame, {}, cells),
+            cell_series={(income,): SYNTHETIC},
+            cells_projected=True,
+        )
+    fiscal = posing_as("calendar_year")("fiscal_year")
+    mixed = ActualSet(
+        replace(actual, period=fiscal) if actual.year == TARGET else actual
+        for actual in actuals
+    )
+    with pytest.raises(BackcastInputError, match="mix period types"):
+        _run(frame, inputs, mixed)
+    first = next(iter(actuals))
+    for period, match in (
+        (3, "names no period type .*: 3"),
+        (" calendar_year", "names no period type"),
+        ("", "names no period type"),
+    ):
+        with pytest.raises(BackcastInputError, match=match):
+            replace(first, period=period)
+    with pytest.raises(BackcastInputError, match="note that is not a string: None"):
+        replace(first, note=None)
+
+
+def test_years_and_numbers_are_refused_as_what_they_are():
+    """The round-18 verify pass's contract-07, and contract-06 within the
+    harness. A lookup read its year through int(), so 2023.0 and a
+    duration of 2023 years each found 2023, and True found year 1; a
+    refusal listed only strings,
+    booleans, None and complex numbers, and showed an int subclass as a
+    plain integer; and a column of objects was converted before its values
+    were read, so a float subclass was read through its own conversion. A
+    year is now read only as an integer, a refusal names the type of a
+    subclass, and each object is read by its own type first."""
+    from decimal import Decimal
+
+    from microcosm.calibrate.backcast import _float_values
+
+    frame, inputs, actuals = _small_case()
+
+    class Year(int):
+        pass
+
+    class Lying(float):
+        def __float__(self):
+            return 1.0
+
+    for year in (True, 2023.0, np.timedelta64(2023, "Y"), Year(2023)):
+        with pytest.raises(BackcastInputError, match="an integer year"):
+            actuals.get(OLD.name, year)
+    with pytest.raises(BackcastInputError, match=r"2023 \(a Year\)"):
+        actuals.get(OLD.name, Year(2023))
+    with pytest.raises(
+        BackcastInputError, match=r"holds 2\.5 \(a Lying\), which is not"
+    ):
+        _float_values(np.array([Lying(2.5)], dtype=object), "c")
+    with pytest.raises(BackcastInputError, match="a decimal far past a float's range"):
+        _float_values(np.array([Decimal("1e500")], dtype=object), "c")
+    first = next(iter(actuals))
+    with pytest.raises(
+        BackcastInputError,
+        match=r"subclass of a number type.*'count': 2\.0 \(a Lying\)",
+    ):
+        replace(first, values={COUNT: Lying(2.0)})
+    with pytest.raises(
+        BackcastInputError, match=r"a date or a duration.*2024: 1000\.0 \(a Lying\)"
+    ):
+        replace(inputs, population={BASE: 1_000.0, TARGET: Lying(1_000.0)})
+    with pytest.raises(BackcastInputError, match=r"must be integers: 2023 \(a Year\)"):
+        replace(inputs, population={Year(BASE): 1_000.0, TARGET: 1_000.0})
+
+
+def test_membership_refuses_and_matches_by_name():
+    """The round-18 verify pass's M1, M2, M4, M5 and contract-12. A
+    signalling decimal NaN raised a bare decimal error rather than a named
+    missing value; a filter could allow no value and count no unit; an
+    allowed string ending in NUL matched a string column, which drops
+    trailing NULs; a column of durations was refused as a filter's in a
+    cell check; and a Fraction holding other parts was read by them."""
+    from decimal import Decimal
+
+    from microcosm.calibrate.backcast import _exact
+
+    with pytest.raises(BackcastInputError, match="has 1 missing values"):
+        Filter("x", values=(1,)).mask(np.array([Decimal("sNaN"), 1], dtype=object))
+    with pytest.raises(ValueError, match="allows no value"):
+        Filter("x", values=())
+    assert Filter("x", values=("a\x00",)).mask(np.array(["a", "b"])).tolist() == [
+        False,
+        False,
+    ]
+    assert Filter("x", values=("a",)).mask(np.array(["a", "b"])).tolist() == [
+        True,
+        False,
+    ]
+    with pytest.raises(BackcastInputError, match="which membership does not read"):
+        Filter("x", values=(1,)).mask(np.array([1, 2], dtype="timedelta64[s]"))
+    odd = Fraction(1, 2)
+    odd._numerator = 1.5
+    negative = Fraction(1, 2)
+    negative._denominator = -2
+    assert _exact(odd) is None and _exact(negative) is None
+    assert _exact(Fraction(1, 2)) == Fraction(1, 2)
+
+
+def test_a_count_nobody_passes_is_no_sum_of_cells():
+    """The round-18 verify pass's M3. Whether every weighted person a count
+    passes is in a selected cell was true when the count passed nobody, so
+    an empty, unfitted cell could be marked fitted. It is now false."""
+    from microcosm.calibrate.backcast import _only_cell_persons
+
+    frame, inputs, _ = _small_case()
+    projection = inputs.demographics
+    cells = [
+        tuple(row)
+        for row in projection.for_year(BASE)[list(projection.cells)].itertuples(
+            index=False
+        )
+    ][:1]
+    nobody = Quantity(
+        "nobody", "synthetic", "person", (COUNT,), filters=(Filter("age", low=1000),)
+    )
+    assert not _only_cell_persons([frame], projection, nobody, cells)
+    everyone = Quantity("everyone", "synthetic", "person", (COUNT,))
+    every_cell = [
+        tuple(row)
+        for row in projection.for_year(BASE)[list(projection.cells)].itertuples(
+            index=False
+        )
+    ]
+    assert _only_cell_persons([frame], projection, everyone, every_cell)
+
+
+def test_names_keys_and_classes_are_read_where_they_enter():
+    """The round-18b verify pass. A metric was read as given, so an object
+    hashing and comparing as "count" picked the count's value; two keys
+    that read as one string left the later silently winning in an actual's
+    values, column_series and series_ids; a name's emptiness was checked
+    through a subclass's own length; measure_quantity and
+    require_cell_coverage took a subclass and a float year; a projection
+    could name a cell column twice; and a string setting of static aging
+    was described through its own format. Each is now read, or refused,
+    where it enters."""
+    import dataclasses
+
+    from microcosm.calibrate.backcast import _typed, require_cell_coverage
+
+    def fields(value):
+        return {
+            each.name: getattr(value, each.name)
+            for each in dataclasses.fields(value)
+            if each.init
+        }
+
+    frame, inputs, actuals = _small_case()
+
+    class CountOnly:
+        def __hash__(self):
+            return hash(COUNT)
+
+        def __eq__(self, other):
+            return other == COUNT
+
+    for metrics, match in (
+        ((CountOnly(),), "holds a value that is not a metric"),
+        ((COUNT, 1, b"x"), "holds a value that is not a metric: 1, b'x'"),
+        ((COUNT, ["x"]), r"holds a value that is not a metric: \['x'\]"),
+        ((COUNT, COUNT), r"names \['count'\] more than once"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            Quantity("q", "synthetic", "person", metrics)
+
+    class Twin(str):
+        def __hash__(self):
+            return hash(("twin", str.__str__(self)))
+
+    first = next(iter(actuals))
+    with pytest.raises(BackcastInputError, match=r"names metrics \['count'\] more"):
+        replace(first, values={Twin(COUNT): 5.0, COUNT: 7.0})
+    column, name = next(iter(inputs.column_series.items()))
+    with pytest.raises(
+        BackcastInputError, match=f"column_series names '{column}' twice"
+    ):
+        replace(inputs, column_series={Twin(column): name, column: name})
+    total, identifier = next(iter(inputs.series_ids.items()))
+    with pytest.raises(BackcastInputError, match=f"series_ids names '{total}' twice"):
+        replace(inputs, series_ids={Twin(total): identifier, total: identifier})
+
+    class LenOne(str):
+        def __len__(self):
+            return 1
+
+    empty = LenOne("")
+    with pytest.raises(ValueError, match="Quantity.name must be a non-empty string"):
+        Quantity(empty, "synthetic", "person", (COUNT,))
+    with pytest.raises(BackcastInputError, match="names no quantity"):
+        replace(first, quantity=empty)
+    with pytest.raises(ValueError, match="name must be a non-empty string"):
+        ProjectionMethod(name=empty, project=lambda *a: a[0])
+
+    class OwnQuantity(Quantity):
+        pass
+
+    with pytest.raises(BackcastInputError, match="not a OwnQuantity"):
+        measure_quantity(frame, OwnQuantity(**fields(OLD)))
+
+    class OwnProjection(DemographicProjection):
+        pass
+
+    projection = inputs.demographics
+    with pytest.raises(BackcastInputError, match="not a OwnProjection"):
+        require_cell_coverage(frame, OwnProjection(**fields(projection)), BASE, "m")
+    with pytest.raises(BackcastInputError, match="must be an integer, not 2023.0"):
+        require_cell_coverage(frame, projection, float(BASE), "m")
+    with pytest.raises(BackcastInputError, match="by a string, not 5"):
+        require_cell_coverage(frame, projection, BASE, 5)
+    require_cell_coverage(frame, projection, np.int64(BASE), "m")
+    repeated = DemographicProjection(
+        counts=_cells(frame, ("age",)).assign(year=BASE),
+        cells=("age", "age"),
+        source="synthetic",
+    )
+    with pytest.raises(BackcastInputError, match="cell column more than once"):
+        require_cell_coverage(frame, repeated, BASE, "m")
+
+    class Year(int):
+        pass
+
+    assert _typed(Year(BASE)) == f"{BASE} (a Year)"
+    assert _typed(Fraction(1, 2)) == "Fraction(1, 2)"
+    assert _typed(np.float64(1.5)) == repr(np.float64(1.5))
+
+    class Formats(str):
+        def __format__(self, spec):
+            return "record"
+
+    method = static_aging_method(l2_basis=Formats("chi_square"))
+    assert "l2_basis=chi_square" in method.description

@@ -1883,3 +1883,59 @@ def test_parsers_read_numbers_as_the_file_writes_them():
         workbook.save(buffer)
         with pytest.raises(BackcastInputError, match="Total row's households is"):
             us.fns_snap_summary(buffer.getvalue(), 2024)
+
+
+def test_us_readers_read_years_and_digits_as_written():
+    """The round-18 verify pass's contract-06 and contract-13. The US
+    readers read a caller's years through int(), so 2023.0, True and a
+    duration of 2023 years each read as a year; and a number token's commas
+    were dropped wherever they stood, so "1,2345" read as 12345. A year is
+    now read only as an integer, before any file is read, and digits only
+    as a publication groups them: in threes, or not at all."""
+    for call in (
+        lambda: us.chronicle_soi_actuals("/nonexistent.jsonl", years=[True, 2024]),
+        lambda: us.us_actuals([2023.0, 2024]),
+        lambda: us.engine_outturn_identities(
+            None, None, (np.timedelta64(2023, "Y"), 2024)
+        ),
+    ):
+        with pytest.raises(BackcastInputError, match="years must be integers"):
+            call()
+
+    class Year(int):
+        pass
+
+    with pytest.raises(BackcastInputError, match=r"2023 \(a Year\)"):
+        us.us_actuals([Year(2023), 2024])
+    with pytest.raises(BackcastInputError, match="a base year and a later target"):
+        us.engine_outturn_identities(None, None, (2023,))
+    with pytest.raises(BackcastInputError, match="Base and target years must be"):
+        us.run_us_backcast(
+            None,
+            base_year=2023.0,
+            target_year=2024,
+            methods=(),
+            inputs=None,
+            actuals=None,
+        )
+    assert us._whole_number("$1,234", "x") == 1234
+    assert us._whole_number("-1234", "x") == -1234
+    assert us._CBO_VALUE.fullmatch("-1,234.5")
+    for text in ("1,2345", "12,34", "1,,234", ",123"):
+        with pytest.raises(BackcastInputError, match="not a whole number"):
+            us._whole_number(text, "x")
+        assert us._CBO_VALUE.fullmatch(text) is None
+
+
+def test_a_file_changed_while_it_is_read_is_refused(tmp_path):
+    """The round-18 verify pass's contract-08. The base frame and a
+    Trustees population file are each read more than once (the Trustees
+    file by its check and again by the projection). Each is hashed before
+    the first read and checked after the last; a change is refused."""
+    path = tmp_path / "input.bin"
+    path.write_bytes(b"first")
+    digest = hashlib.sha256(b"first").hexdigest()
+    us._require_unchanged(path, digest)
+    path.write_bytes(b"second")
+    with pytest.raises(BackcastInputError, match="changed while it was read"):
+        us._require_unchanged(path, digest)

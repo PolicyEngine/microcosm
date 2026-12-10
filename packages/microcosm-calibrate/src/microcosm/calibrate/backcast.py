@@ -136,18 +136,33 @@ input's, and its input's of its actual's, whose levels are finite and
 positive, so its absolute log growth error is at most twice that, give or
 take rounding.
 
-What the harness reads, and what it trusts. A number is read only when its
-type is exactly a Python ``bool``, ``int``, ``float``, ``Fraction`` or
-``Decimal``, or one of NumPy's own boolean, integer or float scalar types;
-a subclass of any of them is refused, since its own operations could give
-another value on each read. A string is read as its characters before any
-check, so a subclass's comparison or ``repr`` never decides one. Each input
-mapping or collection is read once and stored as read: series names as
-strings, years as integers and values as the floats the checks read. The
-harness trusts the code it runs and the containers it is given (the method
-callables, the frame and its tables, and the demographic and series
-projection classes): it validates the values they hold, not their methods.
-It does not guard against a value changed after it was given.
+What the harness reads, and what it trusts. Where a caller's values enter
+(the constructors of its classes, :func:`backcast`,
+:func:`actuals_from_frame`, :func:`measure_quantity`,
+:func:`require_cell_coverage` and :func:`static_aging_method`), a number is
+read only when its type is exactly a Python ``bool``, ``int``, ``float``,
+``Fraction`` or ``Decimal``, or one of NumPy's own boolean, integer or float
+scalar types; a subclass of any of them is refused, since its own
+operations could give another value on each read. A string is read as its
+characters before it is checked, so a subclass's comparison or ``repr``
+never decides it. A year is read only as an integer of those types. Each
+input mapping or collection is read once and stored as read: series names
+as strings, years as integers and values as the floats the checks read.
+The harness's own classes (:class:`Actual`, :class:`ActualSet`,
+:class:`Quantity`, :class:`Filter`, :class:`Source`,
+:class:`ProjectionInputs`, :class:`ProjectionMethod`) and the demographic
+and series projection classes are read only as themselves: a subclass of
+any of them is refused, since its methods could read otherwise than its
+fields, except an :class:`ActualSet` subclass, which :func:`backcast`
+reads once, through its iteration, into an :class:`ActualSet`. Past those
+entry points the harness reads values it has already checked; a direct
+call to a query method (:meth:`ActualSet.years`,
+:meth:`ProjectionInputs.input_series` and the like) takes its arguments as
+given, and a value that misstates its own class is outside these rules.
+The harness trusts the code it runs and the containers it is given (the
+method callables, the frame and its tables, and those projection
+classes): it validates the values they hold, not their methods. It does
+not guard against a value changed after it was given.
 """
 
 from __future__ import annotations
@@ -159,7 +174,7 @@ import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from types import MappingProxyType
 from typing import Any
@@ -329,6 +344,39 @@ def _shown(value: Any) -> str:
         return f"a {type(value).__name__}"
 
 
+def _text(value: Any) -> str | None:
+    """``value`` read as its characters, a plain string, when it is a string;
+    None otherwise. A subclass's own methods never run: its comparison, hash,
+    ``repr`` or ``__str__`` could each say something else."""
+    return str.__str__(value) if isinstance(value, str) else None
+
+
+#: Types whose ``repr`` names what a value is.
+_PLAIN_TYPES = frozenset(
+    {str, bytes, int, float, complex, bool, type(None), Fraction, Decimal}
+)
+
+
+def _typed(value: Any) -> str:
+    """``value`` as :func:`_shown` names it, with its type when it is a
+    subclass of a built-in number or string type, a ``Fraction`` or a
+    ``Decimal``, whose ``repr`` would read as that type's (an ``int``
+    subclass holding 2023 shows as 2023). NumPy's own scalars name
+    themselves. Like :func:`_shown`, it never raises."""
+    shown = _shown(value)
+    try:
+        kind = type(value)
+        if (
+            kind not in _PLAIN_TYPES
+            and not issubclass(kind, np.generic)
+            and issubclass(kind, (str, bytes, int, float, complex, Fraction, Decimal))
+        ):
+            return f"{shown} (a {kind.__name__})"
+    except Exception:  # noqa: BLE001 - a failure leaves the value as shown.
+        pass
+    return shown
+
+
 def _read_collection(
     value: Any,
     what: str,
@@ -362,17 +410,17 @@ def _read_collection(
     # An error raised while reading the items is the iterable's own, and
     # propagates as itself.
     items = tuple(iterator)
+    # Strings are kept as plain strings, read before anything compares or
+    # orders them, so a subclass's own comparison or repr never decides one.
+    items = tuple(
+        str.__str__(entry) if isinstance(entry, str) else entry for entry in items
+    )
     if isinstance(value, (set, frozenset)) and all(
         isinstance(entry, str) for entry in items
     ):
         # An unordered collection is stored in a fixed order, so the report
         # names it the same way on every run.
         items = tuple(sorted(items))
-    # Strings are kept as plain strings, so a subclass's own repr never
-    # reaches a later message.
-    items = tuple(
-        str.__str__(entry) if isinstance(entry, str) else entry for entry in items
-    )
     if names:
         invalid = [entry for entry in items if not (isinstance(entry, str) and entry)]
         if invalid:
@@ -402,8 +450,12 @@ class Filter:
     high: float | None = None
 
     def __post_init__(self) -> None:
-        if isinstance(self.column, str):
-            object.__setattr__(self, "column", str.__str__(self.column))
+        column = _text(self.column)
+        if not column:
+            raise ValueError(
+                f"A filter's column is a non-empty string, not {_shown(self.column)}."
+            )
+        object.__setattr__(self, "column", column)
         if self.values is None and self.low is None and self.high is None:
             raise ValueError(f"Filter on {_shown(self.column)} sets no condition.")
         if self.values is not None:
@@ -414,6 +466,9 @@ class Filter:
                     self.values, f"Filter on {_shown(self.column)} values", names=False
                 ),
             )
+            if not self.values:
+                # A filter nothing can pass would count no unit, silently.
+                raise ValueError(f"Filter on {self.column!r} allows no value.")
             # Each allowed value is one a unit's value can equal: a string,
             # a boolean or a number read exactly (:func:`_member_key`).
             for value in self.values:
@@ -452,7 +507,7 @@ class Filter:
 
     def mask(self, values: np.ndarray) -> np.ndarray:
         values = _given_values(values)
-        missing = int(np.count_nonzero(pd.isna(values)))
+        missing = int(np.count_nonzero(_missing(values)))
         if missing:
             # NaN, None, NA or NaT passes no bound and matches no allowed
             # value: refused here, for every caller, rather than dropped.
@@ -501,6 +556,21 @@ def _given_values(values: Any) -> np.ndarray:
     return _object_array(list(values))
 
 
+def _missing(values: np.ndarray) -> np.ndarray:
+    """Which values are missing: None, NA, NaT or a NaN, a signalling
+    decimal NaN among them (pandas' own test raises on one)."""
+    try:
+        return np.asarray(pd.isna(values), dtype=bool)
+    except InvalidOperation:
+        return np.array(
+            [
+                value.is_nan() if type(value) is Decimal else bool(pd.isna(value))
+                for value in values
+            ],
+            dtype=bool,
+        )
+
+
 def _object_array(items: Sequence[Any]) -> np.ndarray:
     """``items`` as a one-dimensional object array, each element as given."""
     array = np.empty(len(items), dtype=object)
@@ -513,7 +583,8 @@ def _member_key(value: Any) -> tuple[str, Any] | None:
     an allowed or cell value: a string as its characters, a number of a type
     :func:`_exact` reads by its exact value (a boolean as 0 or 1), and an
     infinity of a float or decimal type by its sign. None for a missing
-    value (None, NA, NaT or NaN), which matches nothing. Anything else
+    value (None, pandas' NA or NaT, or a float or decimal NaN), which matches
+    nothing. Anything else (NumPy's NaT among them, a date)
     raises TypeError, naming it: a complex number, a date, a duration, a
     byte string, a subclass of a number type, or a decimal whose adjusted
     exponent passes :data:`_DECIMAL_EXPONENT_LIMIT` (its exact value is not
@@ -599,13 +670,17 @@ def _member_codes(
                 positions.append(at)
         lookup = np.array(typed, dtype=np.float64)
     elif kind == "U":
+        # NumPy drops a string's trailing NULs when it stores it, so no
+        # value of a string column equals a key that ends in one.
         for at, key in enumerate(keys):
-            if key is not None and key[0] == "text":
+            if key is not None and key[0] == "text" and not key[1].endswith("\x00"):
                 typed.append(key[1])
                 positions.append(at)
         lookup = np.array(typed, dtype=str)
     else:
-        raise TypeError(f"its values are {values.dtype}, which a filter does not read")
+        raise TypeError(
+            f"its values are {values.dtype}, which membership does not read"
+        )
     if not len(lookup) or not len(values):
         return codes
     order = np.argsort(lookup, kind="stable")
@@ -718,26 +793,36 @@ class Quantity:
     description: str = ""
 
     def __post_init__(self) -> None:
-        if not isinstance(self.name, str) or not self.name:
+        # Read as its characters before it is checked, so a subclass's own
+        # length or repr never decides it.
+        name = _text(self.name)
+        if not name:
             raise ValueError(
-                f"Quantity.name must be a non-empty string: {_shown(self.name)}."
+                "Quantity.name must be a non-empty string: "
+                f"{_typed(self.name if name is None else name)}."
             )
-        # Plain strings, so a subclass's own repr never reaches a message.
-        object.__setattr__(self, "name", str.__str__(self.name))
-        for label in ("family", "entity"):
-            if isinstance(getattr(self, label), str):
-                object.__setattr__(self, label, str.__str__(getattr(self, label)))
+        object.__setattr__(self, "name", name)
+        for label in ("family", "entity", "description"):
+            plain = _text(getattr(self, label))
+            if plain is None:
+                raise ValueError(
+                    f"Quantity {self.name!r} {label} is a string, not "
+                    f"{_shown(getattr(self, label))}."
+                )
+            object.__setattr__(self, label, plain)
         # Each sequence is read once, so a one-shot iterable is checked as
         # what is stored. The amount sums each column as often as it is
         # named, while a total's statistic is a set of columns: a repeat
         # would measure another statistic under the same names.
         what = f"Quantity {self.name!r}"
-        metrics = _read_collection(self.metrics, f"{what} metrics", names=False)
+        # Each metric is a name, read as its characters and named once, so
+        # its own comparison or hash never picks another metric's value.
+        metrics = _read_collection(self.metrics, f"{what} metrics", item="metric")
         amount_columns = _read_collection(self.amount_columns, f"{what} amount_columns")
         filters = _read_collection(self.filters, f"{what} filters", names=False)
         count_margin = _read_collection(self.count_margin, f"{what} count_margin")
-        if not all(isinstance(condition, Filter) for condition in filters):
-            shown = ", ".join(_shown(c) for c in filters if not isinstance(c, Filter))
+        if not all(type(condition) is Filter for condition in filters):
+            shown = ", ".join(_shown(c) for c in filters if type(c) is not Filter)
             raise ValueError(
                 f"{what} filters holds a value that is not a Filter: {shown}."
             )
@@ -842,7 +927,12 @@ def _exact(value: Any) -> Fraction | None:
     if kind is bool or kind is np.bool_ or kind in _NUMPY_INTEGER_TYPES:
         return Fraction(int(value))
     if kind is Fraction:
-        return value
+        # Its parts as Fraction builds them: integers, the denominator
+        # positive (a Fraction built around other parts is not a fraction).
+        parts = (value.numerator, value.denominator)
+        if type(parts[0]) is int and type(parts[1]) is int and parts[1] > 0:
+            return value
+        return None
     if kind is Decimal:
         if (
             value.is_finite()
@@ -886,6 +976,20 @@ def _float_values(
             f"Column {column!r} holds a value that is not a real number a "
             f"float can hold: its values are {values.dtype}."
         )
+    if kind == "O":
+        # Each object is read by its own type before any conversion, so a
+        # subclass's own conversion never runs; a missing or non-finite value
+        # is refused below.
+        for each in values:
+            if _exact(each) is None and not _missing_or_infinite(each):
+                kind_text = (
+                    "a decimal far past a float's range or below its least subnormal"
+                    if type(each) is Decimal
+                    else "not a real number a float can hold"
+                )
+                raise BackcastInputError(
+                    f"Column {column!r} holds {_typed(each)}, which is {kind_text}."
+                )
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
@@ -920,6 +1024,17 @@ def _float_values(
                 f"only as {converted!r}; {purpose}."
             )
     return floats
+
+
+def _missing_or_infinite(value: Any) -> bool:
+    """A missing value, or a float or decimal NaN or infinity: the values
+    :func:`_float_values` refuses as missing or not finite."""
+    kind = type(value)
+    if value is None or value is pd.NA or value is pd.NaT:
+        return True
+    if kind is float or kind in _NUMPY_FLOAT_TYPES:
+        return not math.isfinite(value)
+    return kind is Decimal and not value.is_finite()
 
 
 def _column_values(column: pd.Series) -> np.ndarray:
@@ -1072,14 +1187,15 @@ def _measure(
                 f"Quantity {quantity.name!r} filters on {condition.column!r}, "
                 f"which lives on {owner!r}, not {quantity.entity!r}."
             )
-        column = frame.table(owner)[condition.column]
-        if column.isna().any():
+        column = _column_values(frame.table(owner)[condition.column])
+        missing = int(np.count_nonzero(_missing(column)))
+        if missing:
             raise BackcastInputError(
                 f"Quantity {quantity.name!r} filters on {condition.column!r}, "
-                f"which is missing for {int(column.isna().sum())} rows; a filter "
+                f"which is missing for {missing} rows; a filter "
                 "would silently drop them."
             )
-        keep &= condition.mask(_column_values(column))
+        keep &= condition.mask(column)
     if not quantity.amount_columns:
         return {COUNT: _exact_sum(weights[keep])}, frozenset()
     terms = [
@@ -1112,6 +1228,10 @@ def measure_quantity(frame: Frame, quantity: Quantity) -> dict[str, float]:
     moves by more than :data:`MEASUREMENT_RTOL` of it is not measured at
     full precision, and it, and the average read from it, are NaN.
     """
+    if type(quantity) is not Quantity:
+        raise BackcastInputError(
+            f"measure_quantity measures a Quantity, not a {type(quantity).__name__}."
+        )
     values, imprecise = _measure(frame, quantity)
     return {
         metric: math.nan if metric in imprecise else value
@@ -1183,8 +1303,10 @@ class Source:
 
 #: What :func:`_is_number` refuses, for the refusals that name it.
 _NOT_A_NUMBER = (
-    "(a string, a boolean, None, a complex number, or a value a float holds "
-    "only past its range or rounded below its normal range)"
+    "(a string, a boolean, None, a complex number, a date or a duration, a "
+    "subclass of a number type or a value of any type other than a Python or "
+    "NumPy integer or float, a Fraction or a Decimal, or a value a float "
+    "holds only past its range or rounded below its normal range)"
 )
 
 
@@ -1201,7 +1323,7 @@ def _checked_floats(name: str, table: Any) -> dict[int, Any]:
     for year, value in list(table.items()):
         if not _is_integer(year):
             raise BackcastInputError(
-                f"Series {name!r} has a year that is not an integer: {_shown(year)}."
+                f"Series {name!r} has a year that is not an integer: {_typed(year)}."
             )
         key = int(year)
         if key in checked:
@@ -1248,6 +1370,33 @@ def _check_demographic_counts(projection: Any, what: str) -> None:
             "the harness cannot establish its original precision, and growth "
             "from it could be rounded."
         )
+
+
+def _read_projection(projection: Any, what: str) -> DemographicProjection:
+    """A demographic projection as the harness reads one: of its class
+    exactly, its cell columns plain strings (the projection rebuilt with
+    them, when any was given as a subclass), and no nonzero cell count below
+    a float's normal range (:func:`_check_demographic_counts`)."""
+    if type(projection) is not DemographicProjection:
+        raise BackcastInputError(
+            f"{what} must be a DemographicProjection, not a {type(projection).__name__}."
+        )
+    given = tuple(projection.cells)
+    cells = tuple(_text(cell) for cell in given)
+    if not all(cells):
+        raise BackcastInputError(
+            f"{what} names a cell column that is not a non-empty string: "
+            f"{', '.join(_shown(cell) for cell, plain in zip(given, cells, strict=True) if not plain)}."
+        )
+    repeated = sorted({cell for cell in cells if cells.count(cell) > 1})
+    if repeated:
+        raise BackcastInputError(
+            f"{what} names a cell column more than once: {repeated}."
+        )
+    if any(type(cell) is not str for cell in given):
+        projection = replace(projection, cells=cells)
+    _check_demographic_counts(projection, what)
+    return projection
 
 
 def _identifier(value: Any) -> str | None:
@@ -1354,13 +1503,14 @@ class Actual:
     kind: str = field(kw_only=True)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.quantity, str) or not self.quantity:
+        quantity = _text(self.quantity)
+        if not quantity:
             raise BackcastInputError(
                 f"An actual names no quantity (a non-empty string): "
-                f"{_shown(self.quantity)}."
+                f"{_typed(self.quantity if quantity is None else quantity)}."
             )
-        # Plain strings, so a subclass's own repr never reaches a message.
-        object.__setattr__(self, "quantity", str.__str__(self.quantity))
+        # A plain string, so a subclass's own repr never reaches a message.
+        object.__setattr__(self, "quantity", quantity)
         series = _identifier(self.series)
         if series is None:
             raise BackcastInputError(
@@ -1382,8 +1532,26 @@ class Actual:
                 f"{_shown(self.year)}."
             )
         object.__setattr__(self, "year", int(self.year))
-        if not self.period:
-            raise BackcastInputError(f"Actual for {self.quantity!r} has no period.")
+        # Read as its characters: the period type is compared across years.
+        period = _identifier(self.period)
+        if period is None:
+            raise BackcastInputError(
+                f"Actual for {self.quantity!r} names no period type (a non-empty "
+                f"string with no surrounding spaces): {_shown(self.period)}."
+            )
+        object.__setattr__(self, "period", period)
+        note = _text(self.note)
+        if note is None:
+            raise BackcastInputError(
+                f"Actual for {self.quantity!r} has a note that is not a string: "
+                f"{_shown(self.note)}."
+            )
+        object.__setattr__(self, "note", note)
+        if type(self.source) is not Source:
+            raise BackcastInputError(
+                f"Actual for {self.quantity!r} has a source that is not a Source: "
+                f"a {type(self.source).__name__}."
+            )
         if not isinstance(self.level_comparable, bool):
             raise BackcastInputError(
                 f"Actual for {self.quantity!r} has level_comparable "
@@ -1393,28 +1561,34 @@ class Actual:
             raise BackcastInputError(
                 f"Actual for {self.quantity!r} values maps metrics to numbers."
             )
-        # Read once; each value as the float of its exact value.
+        # Read once: each metric as its characters, not its own __str__,
+        # and each value as the float of its exact value.
         items = list(self.values.items())
-        exacts = [_exact(value) for _, value in items]
-        converted = [_as_float(value) for _, value in items]
-        if any(value is None for value in converted):
-            raise BackcastInputError(
-                f"Actual for {self.quantity!r} {self.year} has a value that is not "
-                f"a real number a float can hold {_NOT_A_NUMBER}."
-            )
-        if not all(isinstance(metric, str) for metric, _ in items):
+        metrics = [_text(metric) for metric, _ in items]
+        if any(metric is None for metric in metrics):
             raise BackcastInputError(
                 f"Actual for {self.quantity!r} has a metric name that is not a string."
             )
-        # A string subclass is read as its characters, not its own __str__.
-        values = {
-            str.__str__(metric): value
-            for (metric, _), value in zip(items, converted, strict=True)
-        }
-        exact = {
-            str.__str__(metric): each
-            for (metric, _), each in zip(items, exacts, strict=True)
-        }
+        repeated = sorted({metric for metric in metrics if metrics.count(metric) > 1})
+        if repeated:
+            # Two keys that read as one name: the later would silently win.
+            raise BackcastInputError(
+                f"Actual for {self.quantity!r} names metrics {repeated} more than once."
+            )
+        exacts = [_exact(value) for _, value in items]
+        converted = [_as_float(value) for _, value in items]
+        bad = [
+            f"{_shown(metric)}: {_typed(value)}"
+            for metric, (_, value), held in zip(metrics, items, converted, strict=True)
+            if held is None
+        ]
+        if bad:
+            raise BackcastInputError(
+                f"Actual for {self.quantity!r} {self.year} has a value that is not "
+                f"a real number a float can hold {_NOT_A_NUMBER}: {', '.join(bad)}."
+            )
+        values = dict(zip(metrics, converted, strict=True))
+        exact = dict(zip(metrics, exacts, strict=True))
         unknown = sorted(set(values) - set(METRICS))
         if unknown:
             raise BackcastInputError(
@@ -1459,7 +1633,9 @@ class ActualSet:
         for actual in _read_collection(
             actuals, "actuals", BackcastInputError, names=False
         ):
-            if not isinstance(actual, Actual):
+            # Of the class exactly: a subclass's methods could read
+            # otherwise than its fields.
+            if type(actual) is not Actual:
                 raise BackcastInputError(
                     f"actuals holds a value that is not an Actual: {_shown(actual)}."
                 )
@@ -1478,8 +1654,15 @@ class ActualSet:
         return len(self._table)
 
     def get(self, quantity: str, year: int) -> Actual:
+        name = _text(quantity)
+        if name is None or not _is_integer(year):
+            raise BackcastInputError(
+                "Actuals are looked up by a quantity's name and an integer year, "
+                f"not {_shown(quantity)} and {_typed(year)}."
+            )
+        quantity, year = name, int(year)
         try:
-            return self._table[(quantity, int(year))]
+            return self._table[(quantity, year)]
         except KeyError:
             years = sorted(y for q, y in self._table if q == quantity)
             raise BackcastInputError(
@@ -1521,7 +1704,7 @@ def actuals_from_frame(
     """
     if not _is_integer(year):
         raise BackcastInputError(
-            f"The observed year must be an integer: {_shown(year)}."
+            f"The observed year must be an integer: {_typed(year)}."
         )
     year = int(year)
     projected = [key for key in PROJECTION_YEAR_KEYS if key in frame.metadata]
@@ -1539,6 +1722,11 @@ def actuals_from_frame(
     for quantity in _read_collection(
         quantities, "quantities", BackcastInputError, names=False
     ):
+        if type(quantity) is not Quantity:
+            raise BackcastInputError(
+                f"quantities holds a value that is not a Quantity: a "
+                f"{type(quantity).__name__}."
+            )
         measured, imprecise = _measure(frame, quantity)
         given = set(quantity.metrics)
         if AVERAGE in given:
@@ -1654,19 +1842,33 @@ class ProjectionInputs:
         # names as plain strings, years as integers, each value a float holds
         # as the float of its exact value, so a method reads the float the
         # checks read, never a second conversion of the value given. Any
-        # other value is kept as given, for the checks that refuse it.
-        if isinstance(self.series, SeriesProjection):
-            object.__setattr__(
-                self,
-                "series",
-                replace(
-                    self.series,
-                    totals=_checked_tables(self.series.totals, "totals"),
-                    indices=_checked_tables(self.series.indices, "indices"),
-                ),
+        # other value is kept as given, for the checks that refuse it. The
+        # projections are read only as their own classes.
+        if type(self.series) is not SeriesProjection:
+            raise BackcastInputError(
+                f"ProjectionInputs.series must be a SeriesProjection, not a "
+                f"{type(self.series).__name__}."
             )
-        if isinstance(self.demographics, DemographicProjection):
-            _check_demographic_counts(self.demographics, "The demographic projection")
+        object.__setattr__(
+            self,
+            "series",
+            replace(
+                self.series,
+                totals=_checked_tables(self.series.totals, "totals"),
+                indices=_checked_tables(self.series.indices, "indices"),
+            ),
+        )
+        object.__setattr__(
+            self,
+            "demographics",
+            _read_projection(self.demographics, "The demographic projection"),
+        )
+        source = _text(self.source)
+        if source is None:
+            raise BackcastInputError(
+                f"ProjectionInputs.source is a string, not {_shown(self.source)}."
+            )
+        object.__setattr__(self, "source", source)
         for label, value in (
             ("demographics_series", self.demographics_series),
             ("population_series", self.population_series),
@@ -1695,21 +1897,19 @@ class ProjectionInputs:
         # Read once: each total checked and stored from one snapshot.
         given = list(self.population.items())
         bad = [
-            f"{_shown(year)}: {_shown(value)}"
+            f"{_typed(year)}: {_typed(value)}"
             for year, value in given
             if not _is_number(value)
         ]
         if bad:
             raise BackcastInputError(
-                "Population totals must be real numbers a float can hold, not "
-                "strings, booleans, None, complex numbers, or values a float "
-                "holds only past its range or rounded below its normal range: "
-                f"{', '.join(bad)}."
+                "Population totals must be real numbers a float can hold, which "
+                f"these are not {_NOT_A_NUMBER}: {', '.join(bad)}."
             )
         if any(not _is_integer(year) for year, _ in given):
             raise BackcastInputError(
                 "Population years must be integers: "
-                f"{', '.join(_shown(year) for year, _ in given)}."
+                f"{', '.join(_typed(year) for year, _ in given)}."
             )
         population = {int(year): _as_float(value) for year, value in given}
         if len(population) != len(given):
@@ -1724,7 +1924,11 @@ class ProjectionInputs:
                     "column_series maps column names to series names, both "
                     f"strings: {_shown(column)}: {_shown(name)}."
                 )
-            column_series[str.__str__(column)] = str.__str__(name)
+            plain = str.__str__(column)
+            if plain in column_series:
+                # Two keys that read as one column: the later would win.
+                raise BackcastInputError(f"column_series names {plain!r} twice.")
+            column_series[plain] = str.__str__(name)
         object.__setattr__(self, "column_series", MappingProxyType(column_series))
         series_ids = {}
         for name, value in list(self.series_ids.items()):
@@ -1734,7 +1938,10 @@ class ProjectionInputs:
                     "series_ids maps each total's name to a non-empty string "
                     "identifier with no surrounding spaces; it holds another value."
                 )
-            series_ids[str.__str__(name)] = plain
+            key = str.__str__(name)
+            if key in series_ids:
+                raise BackcastInputError(f"series_ids names {key!r} twice.")
+            series_ids[key] = plain
         totals = set(self.series.totals)
         unnamed = sorted(totals - set(series_ids))
         if unnamed:
@@ -1807,12 +2014,16 @@ class ProjectionInputs:
             raise BackcastInputError(
                 "total_columns maps total names to lists of column names."
             )
-        for name, columns in self.total_columns.items():
-            if name not in totals:
+        for given, columns in list(self.total_columns.items()):
+            # Read as its characters before it is checked or stored.
+            name = _text(given)
+            if name is None or name not in totals:
                 raise BackcastInputError(
-                    f"total_columns names {_shown(name)}, which is not a total in "
-                    "series."
+                    f"total_columns names {_shown(given if name is None else name)}, "
+                    "which is not a total in series."
                 )
+            if name in declared:
+                raise BackcastInputError(f"total_columns names {name!r} twice.")
             # A total's statistic sums each column once.
             listed = _read_collection(
                 columns, f"total_columns[{name!r}]", BackcastInputError
@@ -2026,12 +2237,21 @@ class ProjectionMethod:
     scales_columns_uniformly: bool = False
 
     def __post_init__(self) -> None:
-        if not isinstance(self.name, str) or not self.name:
+        name = _text(self.name)
+        if not name:
             raise ValueError(
-                f"A method's name must be a non-empty string: {_shown(self.name)}."
+                "A method's name must be a non-empty string: "
+                f"{_typed(self.name if name is None else name)}."
             )
         # A plain string, so a subclass's own repr never reaches a message.
-        object.__setattr__(self, "name", str.__str__(self.name))
+        object.__setattr__(self, "name", name)
+        description = _text(self.description)
+        if description is None:
+            raise ValueError(
+                f"Method {self.name!r} description is a string, not "
+                f"{_shown(self.description)}."
+            )
+        object.__setattr__(self, "description", description)
         flags = (
             "preserves_series_totals",
             "targets_population",
@@ -2104,6 +2324,14 @@ class ProjectionMethod:
                 f"{list(self.reweights_to)}; say in cells_projected whether "
                 "they are projections or outturns."
             )
+        if self.cell_projection is not None:
+            object.__setattr__(
+                self,
+                "cell_projection",
+                _read_projection(
+                    self.cell_projection, f"Method {self.name!r} cell_projection"
+                ),
+            )
         projection_cells = (
             () if self.cell_projection is None else tuple(self.cell_projection.cells)
         )
@@ -2126,13 +2354,9 @@ class ProjectionMethod:
                     f"{_shown(self.cell_series)}."
                 )
             object.__setattr__(self, "cell_series", plain)
-        if self.cell_projection is not None:
-            _check_demographic_counts(
-                self.cell_projection, f"Method {self.name!r} cell_projection"
-            )
         if isinstance(self.cell_series, Mapping):
             margins = {}
-            for margin, series in self.cell_series.items():
+            for margin, series in list(self.cell_series.items()):
                 key = self._margin(margin, "cell_series", margins)
                 outside = sorted(set(key) - set(self.reweights_to or ()))
                 if not key or outside:
@@ -2156,7 +2380,7 @@ class ProjectionMethod:
                     "flag."
                 )
             flags = {}
-            for margin, flag in self.cells_projected.items():
+            for margin, flag in list(self.cells_projected.items()):
                 key = self._margin(margin, "cells_projected", flags)
                 if not isinstance(flag, bool):
                     raise ValueError(
@@ -2192,25 +2416,28 @@ class ProjectionMethod:
         a column or names the same margin as an earlier key: a margin is a
         set of columns, so ``"age"`` and ``("age",)``, or ``("age", "sex")``
         and ``("sex", "age")``, name one margin, and a second key would
-        silently overwrite or contradict the first."""
+        silently overwrite or contradict the first. Each column is read as
+        its characters before anything compares it."""
         if isinstance(margin, str):
-            key = (margin,)
-        elif isinstance(margin, (set, frozenset)):
-            # An unordered margin is named in a fixed order, so the report
-            # names it the same way on every run.
-            key = tuple(sorted(margin, key=str))
-        elif isinstance(margin, Iterable):
-            key = tuple(margin)
+            columns: tuple[Any, ...] = (margin,)
+        elif isinstance(margin, Iterable) and not isinstance(
+            margin, (bytes, bytearray, memoryview, Mapping)
+        ):
+            columns = tuple(margin)
         else:
             raise ValueError(
                 f"Method {self.name!r} names a {label} margin that is not a "
                 f"tuple of column names: {_shown(margin)}."
             )
-        if not all(isinstance(column, str) and column for column in key):
+        plain = tuple(_text(column) for column in columns)
+        if not all(plain):
             raise ValueError(
                 f"Method {self.name!r} names a {label} margin that is not a "
                 f"tuple of column names: {_shown(margin)}."
             )
+        # An unordered margin is named in a fixed order, so the report names
+        # it the same way on every run.
+        key = tuple(sorted(plain)) if isinstance(margin, (set, frozenset)) else plain
         if len(set(key)) != len(key):
             raise ValueError(
                 f"Method {self.name!r} names a {label} margin {key} that repeats "
@@ -2450,7 +2677,22 @@ def require_cell_coverage(
     the projection does not carry (an age of 82 against cells banded at 80)
     is left out of every fitted cell, and one in a cell whose base-year count
     is zero has an undefined cell growth. Both are refused, naming examples.
+    The method is named by a string, the projection read as the harness
+    reads one (:func:`_read_projection`) and the base year as an integer.
     """
+    plain = _text(method)
+    if plain is None:
+        raise BackcastInputError(
+            f"require_cell_coverage names its method by a string, not {_typed(method)}."
+        )
+    method = plain
+    projection = _read_projection(projection, f"Method {method!r} cell projection")
+    if not _is_integer(base_year):
+        raise BackcastInputError(
+            f"Method {method!r}: the base year must be an integer, not "
+            f"{_typed(base_year)}."
+        )
+    base_year = int(base_year)
     person = frame.person
     columns = list(projection.cells)
     missing = [column for column in columns if column not in person.columns]
@@ -2461,7 +2703,7 @@ def require_cell_coverage(
         )
     weights = frame.resolve_weights(frame.schema.person_entity).values
     occupied = person.loc[weights > 0, columns].reset_index(drop=True)
-    if occupied.isna().any().any():
+    if any(_missing(_column_values(occupied[column])).any() for column in columns):
         raise BackcastInputError(
             f"Method {method!r}: weighted persons have missing cell values in "
             f"{columns}."
@@ -2508,6 +2750,27 @@ def static_aging_method(
     Before fitting, every weighted person must fall in a projection cell with
     a positive base-year count (:func:`require_cell_coverage`).
     """
+    # Read once, as the method will use them: the name and the anchor as
+    # their characters, the projection as the harness reads one.
+    if isinstance(name, str):
+        name = str.__str__(name)
+    anchor = _text(static_aging_kwargs.get("anchor", "frame"))
+    if anchor is None:
+        raise ValueError(
+            f"static_aging_method's anchor is a string, not "
+            f"{_shown(static_aging_kwargs['anchor'])}."
+        )
+    if "anchor" in static_aging_kwargs:
+        static_aging_kwargs["anchor"] = anchor
+    # Every string setting passes on, and is described, as its characters.
+    for key, value in list(static_aging_kwargs.items()):
+        plain = _text(value)
+        if plain is not None:
+            static_aging_kwargs[key] = plain
+    if demographics is not None:
+        demographics = _read_projection(
+            demographics, f"Method {_shown(name)} cell_projection"
+        )
     reserved = {"base_year", "years", "demographics", "series", "column_series"}
     clash = sorted(reserved & set(static_aging_kwargs))
     if clash:
@@ -2579,7 +2842,7 @@ def static_aging_method(
         cell_projection=demographics,
         preserves_series_totals=True,
         preserves_each_column=True,
-        fits_cell_growth=static_aging_kwargs.get("anchor", "frame") == "frame",
+        fits_cell_growth=anchor == "frame",
         description=description
         or (
             "Static aging"
@@ -3108,8 +3371,12 @@ def _only_cell_persons(
     cells: Sequence[tuple[Any, ...]],
 ) -> bool:
     """Whether every weighted person the count's filters pass, in every
-    frame, carries the values of one of ``cells``: then the count is the
-    sum of those cells' counts.
+    frame, carries the values of one of ``cells``, and the filters pass at
+    least one in the first (the base) frame: then the count is the sum of
+    those cells' counts. A base frame whose filters pass no weighted person
+    supports no cell, so none was fitted (static aging skips a cell no
+    record supports); a projected frame that has emptied a fitted cell
+    still counts that cell, as zero.
 
     The filters select cells of the projection, but on a frame they can
     also pass persons whose values are in no selected cell (an age the
@@ -3118,13 +3385,15 @@ def _only_cell_persons(
     may not.
     """
     columns = list(projection.cells)
-    for frame in frames:
+    for position, frame in enumerate(frames):
         person = frame.person
         if not cells or any(column not in person.columns for column in columns):
             return False
         keep = frame.resolve_weights(frame.schema.person_entity).values > 0
         for condition in quantity.filters:
             keep &= condition.mask(_column_values(person[condition.column]))
+        if position == 0 and not keep.any():
+            return False
         # Compared exactly, as the filters select the cells: an age of 30
         # matches a cell coded 30.0, and 2**53 + 1 never matches 2**53.
         if not _in_cells(person.loc[keep, columns], columns, cells).all():
@@ -3723,7 +3992,8 @@ def backcast(
     """
     if any(not _is_integer(year) for year in (base_year, target_year)):
         raise BackcastInputError(
-            f"Base and target years must be integers: {_shown(base_year)}, {_shown(target_year)}."
+            f"Base and target years must be integers: {_typed(base_year)}, "
+            f"{_typed(target_year)}."
         )
     base_year, target_year = int(base_year), int(target_year)
     # Read once: a one-shot iterable is checked and then scored as stored.
@@ -3738,13 +4008,17 @@ def backcast(
         stray = [
             (index, type(item).__name__)
             for index, item in enumerate(given)
-            if not isinstance(item, kind)
+            if type(item) is not kind
         ]
         if stray:
             raise BackcastInputError(
                 f"{label} holds a value that is not a {kind.__name__}: "
                 f"(position, type) {stray}."
             )
+    if type(inputs) is not ProjectionInputs:
+        raise BackcastInputError(
+            f"inputs must be a ProjectionInputs, not a {type(inputs).__name__}."
+        )
     if target_year <= base_year:
         raise BackcastInputError(
             f"Target year {target_year} must follow base year {base_year}."
@@ -3758,7 +4032,9 @@ def backcast(
     if not methods or len(set(method_names)) != len(method_names):
         raise BackcastInputError(f"Methods need unique names; got {method_names}.")
     inputs.require_years(base_year, target_year)
-    actual_set = actuals if isinstance(actuals, ActualSet) else ActualSet(actuals)
+    # Read once into an ActualSet of the class exactly: a subclass is read
+    # through its iteration, once, and its own methods never run again.
+    actual_set = actuals if type(actuals) is ActualSet else ActualSet(actuals)
     _check_quantities(frame, quantities, actual_set, (base_year, target_year))
 
     base_measured = {q.name: _measure(frame, q) for q in quantities}

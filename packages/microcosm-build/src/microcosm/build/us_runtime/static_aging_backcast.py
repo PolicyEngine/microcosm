@@ -71,7 +71,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from importlib.resources import files
-from numbers import Integral
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -121,6 +120,7 @@ from microcosm.calibrate.backcast import (
     _log_growth,
     _read_collection,
     _same_growth,
+    _typed,
     backcast,
     backcast_markdown,
     backcast_report,
@@ -475,7 +475,7 @@ def _census_whole(values: pd.Series, what: str) -> pd.Series:
     """A Census column's values as the whole numbers its text writes, read
     from the digits (``40`` or ``40.0``). The file writes every code and
     count as an integer, so a blank, fractional or exponent-written value is
-    refused, as is one of 2**53 or more, which a float would round: no
+    refused, as is one of 2**53 or more, past which a float may round: no
     value is read through a float first (3e-324 and 7e-324 would both read
     as 5e-324)."""
     tokens = values.astype(str).str.strip()
@@ -488,7 +488,8 @@ def _census_whole(values: pd.Series, what: str) -> pd.Series:
     numbers = [int(Decimal(token)) for token in tokens]
     if any(abs(number) >= 2**53 for number in numbers):
         raise BackcastInputError(
-            f"The Census file has a {what} of 2**53 or more, which a float rounds."
+            f"The Census file has a {what} of 2**53 or more, past which a float "
+            "may round."
         )
     return pd.Series(numbers, index=values.index, dtype="int64")
 
@@ -576,11 +577,16 @@ def _cell_text(fragment: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(text)).strip()
 
 
+#: Digits as a publication writes them: grouped by commas in threes, or
+#: not grouped at all. A misplaced comma ("1,2345") is refused, not dropped.
+_DIGITS = r"(?:\d{1,3}(?:,\d{3})+|\d+)"
+
+
 def _whole_number(text: str, what: str) -> int:
-    cleaned = text.replace(",", "").replace("$", "").strip()
-    if not re.fullmatch(r"-?\d+", cleaned):
+    cleaned = text.replace("$", "").strip()
+    if not re.fullmatch(rf"-?{_DIGITS}", cleaned):
         raise BackcastInputError(f"{what} is {text!r}, not a whole number.")
-    return int(cleaned)
+    return int(cleaned.replace(",", ""))
 
 
 def ssa_snapshot_table_2(data: bytes, year: int) -> dict[str, tuple[int, int]]:
@@ -675,9 +681,11 @@ def fns_snap_summary(data: bytes, fiscal_year: int) -> dict[str, float]:
     Returns average monthly ``households`` and ``persons`` and annual
     ``benefits`` in dollars. Each must be a number of at least one: a
     national total below one household, person or dollar is not a total,
-    and the workbook reader hands over each cell as a float already, so one
-    that small could have been rounded (3e-324 and 7e-324 both read as
-    5e-324). A number of at least one is a float to one part in 2**53.
+    and the workbook reader hands over a cell written with a decimal point
+    or an exponent as a float (one written as digits as an integer), so a
+    total below one would arrive already rounded (3e-324 and 7e-324 both
+    read as 5e-324). A number of at least one is a float to one part in
+    2**53.
     """
     try:
         import openpyxl
@@ -728,7 +736,7 @@ def fns_snap_summary(data: bytes, fiscal_year: int) -> dict[str, float]:
     return found
 
 
-_CBO_VALUE = re.compile(r"-?\d[\d,]*(?:\.\d+)?|\*{1,2}|n\.a\.")
+_CBO_VALUE = re.compile(rf"-?{_DIGITS}(?:\.\d+)?|\*{{1,2}}|n\.a\.")
 _CBO_ROW = re.compile(r"(\S.*?)\s{2,}(\S.*)")
 _CBO_STOPS = ("Page ", "PARTICIPATION", "KEY ASSUMPTIONS", "Average Monthly Benefit")
 
@@ -1394,6 +1402,19 @@ SOI_WAGE_MEASURES: Mapping[str, str] = {
 }
 
 
+def _given_years(years: Iterable[Any], what: str) -> list[int]:
+    """``years`` read once, each an integer by exact type (``_is_integer``):
+    a boolean, a float, a subclass or a NumPy duration is refused, by name,
+    rather than converted."""
+    given = list(_read_collection(years, what, BackcastInputError, names=False))
+    bad = [year for year in given if not _is_integer(year)]
+    if bad:
+        raise BackcastInputError(
+            f"{what} must be integers: {', '.join(_typed(year) for year in bad)}."
+        )
+    return [int(year) for year in given]
+
+
 def chronicle_soi_actuals(
     facts_path: str | Path,
     *,
@@ -1418,6 +1439,7 @@ def chronicle_soi_actuals(
     """
     from microcosm.build.us_runtime.chronicle_feed import load_us_chronicle_feed
 
+    wanted = set(_given_years(years, "years"))
     pin = load_us_chronicle_feed()
     expected = expected_sha256 or pin.facts_sha256
     path = Path(facts_path)
@@ -1427,7 +1449,6 @@ def chronicle_soi_actuals(
         raise BackcastInputError(
             f"Chronicle facts {path} have sha256 {digest}, not the pinned {expected}."
         )
-    wanted = {int(year) for year in years}
     found: dict[tuple[int, str], dict[str, Any]] = {}
     carried: set[int] = set()
     for line in data.decode("utf-8").splitlines():
@@ -1441,7 +1462,7 @@ def chronicle_soi_actuals(
         if (
             measure not in SOI_WAGE_MEASURES
             or period.get("type") != "tax_year"
-            or not isinstance(year, Integral)
+            or type(year) is not int
             or layout.get("record_set_id") != f"irs_soi.ty{year}.table_1_4"
             or layout.get("source_row_id") != "all"
         ):
@@ -1546,8 +1567,8 @@ def us_actuals(
     A year a source does not cover is left out; the harness then refuses a
     quantity that lacks it, and :func:`run_us_backcast` reports it skipped.
     """
+    years = sorted(set(_given_years(years, "years")))
     captures = load_captures() if captures is None else captures
-    years = sorted({int(year) for year in years})
     population = census_population(read_capture(CENSUS_CAPTURE, captures))
     actuals = _census_actuals(population, captures[CENSUS_CAPTURE], years)
     for year in years:
@@ -1610,7 +1631,7 @@ def read_us_base_frame(path: str | Path, base_year: int) -> Frame:
     """
     if not _is_integer(base_year):
         raise BackcastInputError(
-            f"The base year must be an integer, not {base_year!r}."
+            f"The base year must be an integer, not {_typed(base_year)}."
         )
     with pd.HDFStore(str(path), "r") as store:
         if "/_time_period" not in store.keys():
@@ -2118,7 +2139,14 @@ def engine_outturn_identities(
     one pair, is refused. Totals from a ``--series`` file keep the
     identifiers the file names.
     """
-    base_year, target_year = (int(year) for year in years)
+    given = _given_years(years, "years")
+    if len(given) != 2 or given[0] >= given[1]:
+        raise BackcastInputError(
+            f"years must be a base year and a later target year, not {given}."
+        )
+    base_year, target_year = given
+    # Read once: the corroboration below reads only this set.
+    actuals = actuals if type(actuals) is ActualSet else ActualSet(actuals)
     engine = {
         name: series_id.removeprefix(ENGINE_SERIES_PREFIX)
         for name, series_id in chosen.series_ids.items()
@@ -2406,7 +2434,16 @@ def run_us_backcast(
     frame carries and whose actuals cover both years is scored, and each one
     left out is returned with its reason.
     """
+    if not (_is_integer(base_year) and _is_integer(target_year)):
+        raise BackcastInputError(
+            f"Base and target years must be integers: {_typed(base_year)}, "
+            f"{_typed(target_year)}."
+        )
+    base_year, target_year = int(base_year), int(target_year)
     years = (base_year, target_year)
+    # Read once into an ActualSet, which the harness then reads as given:
+    # the quantities left out are chosen from the same actuals it scores.
+    actuals = actuals if type(actuals) is ActualSet else ActualSet(actuals)
     skipped: list[dict[str, str]] = []
     if quantities is None:
         chosen = []
@@ -2606,10 +2643,18 @@ def check_trustees_population(path: str | Path) -> TrusteesPopulationFile:
     carry exactly the entry's years, each with every single age from 0 to
     the entry's top age once and no other, with finite, non-negative male
     and female totals: a missing, repeated, truncated or blank row would
-    change the cells and the population growth unseen.
+    change the cells and the population growth unseen. The file is hashed
+    and checked from one read. The projection is read from the path again,
+    by :func:`~microcosm.calibrate.static_aging.ssa_population_projection`;
+    :func:`main` hashes the file again after that read and refuses one that
+    changed. A caller that builds the projection itself checks the file's
+    sha256 against the entry's registry key after its own read.
     """
     path = Path(path)
-    digest = _sha256(path)
+    # Hashed and parsed from one read, so the rows checked are the ones the
+    # digest names.
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
     entry = TRUSTEES_POPULATION_FILES.get(digest)
     if entry is None:
         raise BackcastInputError(
@@ -2618,7 +2663,7 @@ def check_trustees_population(path: str | Path) -> TrusteesPopulationFile:
             "unchecked. Compare it with SSA's published file, then add its "
             "digest, report year and coverage there."
         )
-    table = pd.read_csv(path)
+    table = pd.read_csv(io.BytesIO(data))
     missing = sorted(set(_TRUSTEES_COLUMNS) - set(table.columns))
     if missing:
         raise BackcastInputError(f"SSA population file {path} lacks {missing}.")
@@ -2660,6 +2705,16 @@ def check_trustees_population(path: str | Path) -> TrusteesPopulationFile:
     return entry
 
 
+def _require_unchanged(path: Path, digest: str) -> None:
+    """Refuse a file whose bytes changed after it was hashed: the rows read
+    would not be the ones the digest names."""
+    now = _sha256(path)
+    if now != digest:
+        raise BackcastInputError(
+            f"{path} changed while it was read (sha256 {digest}, then {now})."
+        )
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -2680,8 +2735,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.demographics == "census"
         else check_trustees_population(args.demographics)
     )
+    # The digest the registry files the checked entry under.
+    trustees_digest = next(
+        (key for key, entry in TRUSTEES_POPULATION_FILES.items() if entry is trustees),
+        "",
+    )
     _check_vintage(args, trustees)
+    base_digest = _sha256(base)
     frame = read_us_base_frame(base, args.base_year)
+    _require_unchanged(base, base_digest)
     captures = load_captures()
     if trustees is None:
         population = census_population(read_capture(CENSUS_CAPTURE, captures))
@@ -2697,6 +2759,9 @@ def main(argv: list[str] | None = None) -> int:
             age_bands=dict(AGE_BANDS),
             age_column=AGE_CELL_COLUMN,
         )
+        # Read again by the projection: the bytes it read must be the ones
+        # checked.
+        _require_unchanged(Path(args.demographics), trustees_digest)
         demographics_series = SSA_TRUSTEES_SERIES_PREFIX + trustees.name
         counts = demographics.counts
         population_totals = {
@@ -2760,7 +2825,7 @@ def main(argv: list[str] | None = None) -> int:
     report = backcast_report(result)
     report["base"] = {
         "path": str(base),
-        "sha256": _sha256(base),
+        "sha256": base_digest,
         "year": args.base_year,
     }
     report["skipped_quantities"] = skipped

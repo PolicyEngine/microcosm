@@ -132,17 +132,38 @@ such as bounded raking or added margins, plug in the same way.
   and a prediction with one is unscorable. Actual levels are finite and
   positive, so a targeted row is always scorable.
 
-  The harness reads a number only when its type is exactly a Python
-  `bool`, `int`, `float`, `Fraction` or `Decimal`, or one of NumPy's own
-  boolean, integer or float scalar types. A subclass of any of them is
-  refused, since its own operations could give another value on each read.
-  A string is read as its characters before any check, and each input is
-  read once and stored as read. The harness trusts the code and containers
-  it is given (method callables, the frame, the projection classes) and
-  checks the values they hold. Filters and cells compare a unit's value
+  Where a caller's values enter the harness (the constructors of its
+  classes, `backcast`, `actuals_from_frame`, `measure_quantity`,
+  `require_cell_coverage` and `static_aging_method`), it reads a number only
+  when its type is exactly a Python `bool`, `int`, `float`, `Fraction` or
+  `Decimal`, or one of NumPy's own boolean, integer or float scalar types.
+  A subclass of any of them is refused, since its own operations could
+  give another value on each read. A year is read only as an integer of
+  those types. A string is read as its characters before it is checked.
+  Each input mapping or collection is read once and stored as read. The
+  harness's own classes (`Actual`, `ActualSet`, `Quantity`, `Filter`,
+  `Source`, `ProjectionInputs`, `ProjectionMethod`) and the demographic and
+  series projection classes are read only as themselves: a subclass is
+  refused, except an `ActualSet` subclass, which `backcast`,
+  `run_us_backcast` and `engine_outturn_identities` read once, through its
+  iteration, into an `ActualSet`. Past those entry points the harness reads
+  values it has already checked: a direct call to a query method
+  (`ActualSet.years`, `ProjectionInputs.input_series` and the like) or to
+  a US file parser takes its arguments as given, as do the US entry points
+  for everything but their years, which the command line passes as plain
+  strings and integers. A value that misstates its own class is outside
+  these rules. The harness trusts the code and containers it is given
+  (method callables, the frame and its tables, the projection classes) and
+  checks the values they hold. It does not guard a value changed after it
+  was given. A file read more than once (the base frame, a Trustees
+  population file) is hashed before the first read and again after the
+  last, and refused if it changed. Filters and cells compare a unit's value
   with an allowed or cell value alike: a string only with a string, a
-  number by its exact value; anything else, on either side, is refused by
-  column.
+  number by its exact value, an infinity by its sign. A missing value
+  (a signalling decimal NaN included) is refused in a filter, as an allowed
+  value or in its column, and as a weighted person's cell value in the
+  coverage check; elsewhere it matches no cell. Anything else, on either
+  side, is refused by column.
 
   A count of cells the method fits, one or several, is held out. When the
   method fits each cell's growth (`fits_cell_growth`), every person it
