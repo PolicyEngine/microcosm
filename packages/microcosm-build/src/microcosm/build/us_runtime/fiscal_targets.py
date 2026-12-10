@@ -478,7 +478,6 @@ def compile_us_fiscal_target_registry(
     state_age_band_targets: bool = False,
     student_loan_targets: bool = False,
     attainment_targets: bool = False,
-    supersede_stale_soi_ptc_with_cms_aca: bool = True,
 ) -> TargetRegistry:
     """Resolve US fiscal targets from an external Ledger fact feed.
 
@@ -588,8 +587,7 @@ def compile_us_fiscal_target_registry(
         materialized_facts,
         target_period=target_period,
     )
-    if supersede_stale_soi_ptc_with_cms_aca:
-        registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
+    registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
     registry = _rebase_stale_soi_taxable_interest_distributions(
         registry,
         materialized_facts,

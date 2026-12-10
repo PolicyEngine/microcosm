@@ -117,7 +117,8 @@ surface](#what-stays-off-the-surface)):
 
 **Re-measured 9 December 2026 on the same feed** (sha256 `2e880fd3…`),
 after microcosm#1720: the ACS local compile no longer passes
-`supersede_stale_soi_ptc_with_cms_aca=False`, so the CMS 2024 ACA rows
+`supersede_stale_soi_ptc_with_cms_aca=False` (microcosm#1994 then removed
+the argument), so the CMS 2024 ACA rows
 supersede the 102 state premium tax credit rows (TY2022, returns and
 amounts), as in the national build (decision d3800, microcosm#1905). The
 stage that draws ACA take-up meets the CMS 2024 APTC recipients, and the

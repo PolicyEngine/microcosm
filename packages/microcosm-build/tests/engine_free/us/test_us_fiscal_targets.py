@@ -1804,12 +1804,11 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
     )
     # No knob reads the artifact's record count. student_loan_targets says
     # whether the build carries the SCF education-debt columns the FSA
-    # family binds (microcosm#1074), attainment_targets whether it carries
-    # the attainment class the S1501 cells bind (microcosm#297), and
-    # supersede_stale_soi_ptc_with_cms_aca whether CMS 2024 OEP ACA targets
-    # replace stale TY2022 SOI PTC rows (every build keeps the default since
-    # microcosm#1720; microcosm#1994 decides whether the knob stays); all are
-    # independent of artifact scale.
+    # family binds (microcosm#1074), and attainment_targets whether it
+    # carries the attainment class the S1501 cells bind (microcosm#297); both
+    # are independent of artifact scale. The CMS 2024 OEP ACA rows always
+    # supersede the stale TY2022 SOI PTC rows: microcosm#1994 removed the
+    # argument that kept them, which no build passed after microcosm#1720.
     assert set(inspect.signature(compile_us_fiscal_target_registry).parameters) == {
         "facts",
         "target_period",
@@ -1820,7 +1819,6 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
         "state_age_band_targets",
         "student_loan_targets",
         "attainment_targets",
-        "supersede_stale_soi_ptc_with_cms_aca",
     }
 
 
@@ -3369,9 +3367,9 @@ def test_cms_aca_derives_state_outlays_national_rollups_and_drops_stale_soi_ptc(
 ):
     """Decision d3800: CMS OEP 2024 state APTC recipients * average monthly APTC * 12
     produces 51 state outlays plus national outlays & recipient rollups sharing
-    the state hierarchy category, and drops older TY2022 IRS SOI PTC rows (while
-    ``supersede_stale_soi_ptc_with_cms_aca=False`` preserves them; ACS local
-    passed it until microcosm#1720)."""
+    the state hierarchy category, and drops older TY2022 IRS SOI PTC rows, which
+    the same facts without the CMS rows keep. The drop has no switch since
+    microcosm#1994."""
     from microcosm.build.us_runtime.fiscal_targets import US_STATE_FIPS_TO_POSTAL
 
     facts = list(packaged_reference_facts())
@@ -3529,18 +3527,27 @@ def test_cms_aca_derives_state_outlays_national_rollups_and_drops_stale_soi_ptc(
     for stale_id in stale_ids:
         assert stale_id not in spelled_source_specs
 
-    # P1-3: with supersession disabled, the SOI PTC controls stay intact. ACS
-    # local passed False until microcosm#1720; no build does now (microcosm#1994).
-    local_registry = compile_us_fiscal_target_registry(
-        facts,
+    # P1-3: without the CMS rows the SOI PTC controls stay intact, so the
+    # stale ids above are real rows that the CMS rows supersede. ACS local
+    # turned the supersession off until microcosm#1720; microcosm#1994 removed
+    # the switch.
+    without_cms = [
+        fact
+        for fact in facts
+        if fact.get("source", {}).get("source_name") != "cms_aca"
+        and fact.get("observed_measure", {}).get("source_name") != "cms_aca"
+    ]
+    assert len(without_cms) == len(facts) - 2 * len(US_STATE_FIPS_TO_POSTAL)
+    soi_registry = compile_us_fiscal_target_registry(
+        without_cms,
         target_period=2024,
         age_targets=True,
         allow_unaged_dollar_targets=True,
-        supersede_stale_soi_ptc_with_cms_aca=False,
     )
-    local_specs = {spec.name: spec for spec in local_registry.specs}
+    soi_specs = {spec.name: spec for spec in soi_registry.specs}
     for stale_id in stale_ids:
-        assert stale_id in local_specs
+        assert stale_id in soi_specs
+    assert not [spec for spec in soi_registry.specs if spec.family == "cms_aca"]
 
 
 def test_cms_aca_partial_feed_keeps_national_and_uncovered_state_soi_controls() -> None:
