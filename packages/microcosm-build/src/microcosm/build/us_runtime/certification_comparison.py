@@ -5,8 +5,9 @@ release on one target registry, compiled from the new build's feed with its
 target-period options, with ``tools/score_us_release_head_to_head.py``. Every
 compiled target is scored, including any the build's ``--target-surface``
 left out of calibration, but not FSA's student loan targets, which only a
-``--scf-education-debt`` build compiles: the scoring tool takes no option
-that adds or removes targets. A UK cut compares its candidate with its
+``--scf-education-debt`` build compiles, or the ACS S1501 attainment cells,
+which only a ``--cps-educational-attainment`` build compiles: the scoring
+tool takes no option that adds or removes targets. A UK cut compares its candidate with its
 release's current build the same way
 (:mod:`microcosm.build.uk_runtime.cut_reference`). The comparison build is
 the national release's current build when certification starts, as the Hub's

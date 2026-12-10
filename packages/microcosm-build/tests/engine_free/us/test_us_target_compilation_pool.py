@@ -111,6 +111,7 @@ def test_results_waiting_limit_the_units_at_once_and_the_formula_s_workers(
 
     plan = _plan(pool_module, batch=5_000)
     assert plan.worker_peak_bytes == 8 * GIB
+    assert plan.pool_settings().planned_worker_peak_bytes == 8 * GIB
     assert plan.unit_result_bytes == NATIONAL_TARGETS * 5_000 * 8
     assert _room(plan) // (8 * GIB) == 7
     assert plan.max_units_ahead == 4
@@ -246,6 +247,7 @@ def test_the_pool_settings_and_the_record(pool_module) -> None:
         memory_cap_bytes=plan.memory_cap_bytes,
         max_units_per_worker=None,
         max_units_ahead=10,
+        planned_worker_peak_bytes=6 * GIB,
     )
     record = plan.record()
     assert record == {
@@ -284,6 +286,11 @@ def test_the_plan_line_names_each_figure(pool_module) -> None:
         "6.00 GiB per worker for batches of up to 2,000 households",
         "capped at 6.55 GiB",
         "at most 10 units at once",
+        (
+            "New units and worker starts wait while this machine's free "
+            "memory, less what busy workers may still grow by to reach "
+            "6.00 GiB each, is below 6.00 GiB."
+        ),
     ):
         assert figure in line, figure
 

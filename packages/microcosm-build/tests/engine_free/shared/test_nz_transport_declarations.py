@@ -260,9 +260,9 @@ def test_settings_export_and_receipt_profiles_declare_the_reviewed_scope():
     assert set(settings["reasons"]) == _PARAMS
     assert {key: settings[key] for key in _PARAMS} == {
         "epochs": 3000,
-        "learning_rate": 0.15,
+        "learning_rate": 0.05,
         "mass": "free",
-        "max_weight_ratio": 4,
+        "max_weight_ratio": 3,
         "weight_anchor": "design",
     }
     assert "time_period" not in settings
