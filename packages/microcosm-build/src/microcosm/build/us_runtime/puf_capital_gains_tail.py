@@ -296,8 +296,17 @@ def select_puf_capital_gains_tail_donors(
     *,
     spec: PufAggregateDisaggregationSpec | None = None,
     agi_bands: Sequence[PufE19200AgiBand] | None = None,
+    enforced_boundary_topcode_failures: Callable[[list[str]], list[str]] | None = None,
 ) -> tuple[pd.DataFrame, dict[str, object]]:
-    """Select the declared weighted-positive ST+LT tail stratum."""
+    """Select the declared weighted-positive ST+LT tail stratum.
+
+    The selection is refused when the weighted q99.5 boundary is above the
+    ASEC recipient topcode. A caller that passes
+    ``enforced_boundary_topcode_failures`` receives that check's failure
+    lines (an empty list when it passed) and returns the lines that still
+    refuse the selection (tracker task 2.7 · 4); without it every line
+    refuses it. The receipt records the boundary and the topcode either way.
+    """
 
     required = {
         "tax_unit_id",
@@ -357,12 +366,22 @@ def select_puf_capital_gains_tail_donors(
         weights[positive],
         PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE,
     )
-    if boundary > PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE:
-        raise ValueError(
+    boundary_failures = (
+        [
             "PUF capital-gains q99.5 boundary exceeds the measured ASEC "
             "recipient topcode: "
             f"{boundary} > {PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE}."
-        )
+        ]
+        if boundary > PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE
+        else []
+    )
+    refusing_boundary_failures = (
+        boundary_failures
+        if enforced_boundary_topcode_failures is None
+        else list(enforced_boundary_topcode_failures(list(boundary_failures)))
+    )
+    if refusing_boundary_failures:
+        raise ValueError("\n  ".join(refusing_boundary_failures))
     if next_reference_boundary <= PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE:
         raise ValueError(
             "PUF capital-gains diagnostic geometry changed: weighted-positive "
@@ -674,15 +693,18 @@ def transfer_puf_capital_gains_tail(
 ) -> tuple[Frame, dict[str, object]]:
     """Split PUF households and transfer exact joint donor-tail vectors.
 
-    The transfer is refused when the selected donors' weighted top-100
-    concentration is above the threshold, and when the transfer worsened a
-    capital-gains column's weighted top-100 concentration above it. A caller
-    that passes ``enforced_donor_concentration_failures`` or
+    The transfer is refused when the donors' weighted q99.5 boundary is
+    above the ASEC recipient topcode, when the selected donors' weighted
+    top-100 concentration is above the threshold, and when the transfer
+    worsened a capital-gains column's weighted top-100 concentration above
+    it. A caller that passes ``enforced_boundary_topcode_failures``,
+    ``enforced_donor_concentration_failures`` or
     ``enforced_concentration_failures`` receives that check's failure lines
     (an empty list when it passed) and returns the lines that still refuse
     the transfer; a base built from a sample of the ASEC households and the
     PUF records them instead (tracker task 2.7 · 4). Without it every line
-    refuses it. The manifest records the donor check's verdict either way.
+    refuses it. The manifest records the boundary, the topcode and the donor
+    check's verdict either way.
     """
 
     if frame.schema != US_SCHEMA:
@@ -709,6 +731,7 @@ def transfer_puf_capital_gains_tail(
         donor,
         spec=resolved_spec,
         agi_bands=resolved_agi_bands,
+        enforced_boundary_topcode_failures=enforced_boundary_topcode_failures,
     )
     donor_weight_total = float(pd.to_numeric(donor["weight"], errors="raise").sum())
     if not np.isfinite(donor_weight_total) or donor_weight_total <= 0.0:

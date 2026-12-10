@@ -1705,6 +1705,12 @@ _GEOGRAPHY_LADDER_WAIVER = "--allow-geography-ladder-gate-failures"
 
 _ASEC_SAMPLE_WAIVER = "--asec-sample-fraction"
 
+#: The capital-gains tail transfer's refusal when the weighted 99.5th
+#: percentile of positive donor short- plus long-term gains is above the
+#: ASEC topcode (``select_puf_capital_gains_tail_donors``). It has no
+#: us/gates.json entry, so the sampled base's record names it by this key.
+TAIL_BOUNDARY_TOPCODE_CHECK = "puf_capital_gains_tail_boundary_topcode"
+
 #: The capital-gains tail transfer's refusal when the 100 selected donor
 #: returns with the largest weighted amounts hold more than the threshold
 #: share of a gain column among the donors (``transfer_puf_capital_gains_tail``).
@@ -1720,7 +1726,11 @@ TAIL_TRANSFER_CONCENTRATION_CHECK = "puf_capital_gains_tail_transfer_concentrati
 
 #: The base checks that are not us/gates.json entries.
 _TAIL_TRANSFER_CHECKS = frozenset(
-    {TAIL_DONOR_CONCENTRATION_CHECK, TAIL_TRANSFER_CONCENTRATION_CHECK}
+    {
+        TAIL_BOUNDARY_TOPCODE_CHECK,
+        TAIL_DONOR_CONCENTRATION_CHECK,
+        TAIL_TRANSFER_CONCENTRATION_CHECK,
+    }
 )
 
 #: Base checks whose verdict can change on a base built from a sample of the
@@ -1770,6 +1780,13 @@ US_BASE_SAMPLE_INFORMATIONAL_CHECKS: dict[str, str] = {
     "us_base_spm_independence_role": (
         "A 5% sample holds about 17 people aged 15 to 17 with the role, so the "
         "share can fall below the 0.3% floor by chance."
+    ),
+    TAIL_BOUNDARY_TOPCODE_CHECK: (
+        "It refuses the transfer when the weighted 99.5th percentile of "
+        "positive donor short- plus long-term gains is above the $1,999,998 "
+        "ASEC topcode; in the full file the PUF weight above the topcode is "
+        "84% of the 0.5% that sets the percentile, and a 5% sample of the PUF "
+        "takes it past 100% in about 1 build in 400."
     ),
     TAIL_DONOR_CONCENTRATION_CHECK: (
         "It refuses the transfer when the 100 selected donor returns with the "
@@ -4699,6 +4716,9 @@ def _capital_gains_tail_transfer_stage(
     # A full build calls the transfer as before, which fails on every line.
     recording: dict[str, Callable[[list[str]], list[str]]] = {}
     if tail_checks.enabled:
+        recording["enforced_boundary_topcode_failures"] = lambda failures: (
+            tail_checks.enforced(TAIL_BOUNDARY_TOPCODE_CHECK, failures)
+        )
         recording["enforced_donor_concentration_failures"] = lambda failures: (
             tail_checks.enforced(TAIL_DONOR_CONCENTRATION_CHECK, failures)
         )
