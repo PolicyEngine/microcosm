@@ -983,10 +983,8 @@ def test_materialize_binds_age_groups_and_census_state_totals(
             carrier_check={},
         )
 
-    # The engine pass prepares household chunks and may run them in a pool
-    # (tracker task 2.5 · 1); run it in this process, as the other
-    # materialize tests do, so the plan does not depend on this machine's
-    # memory.
+    # Tracker task 2.5 · 1: the engine pass runs through
+    # prepare_materialize_chunks, here in this process.
     monkeypatch.setattr(
         module, "prepare_materialize_chunks", materialize_stand_in(module, materialize)
     )

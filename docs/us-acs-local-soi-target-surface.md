@@ -602,15 +602,26 @@ is `serial` (tracker task 2.5 · 1):
   names a number of workers or `serial`. Each worker is capped at
   max(W, (budget − 6 GiB) ÷ planned workers) of memory footprint (the planned
   count, before it is lowered to the number of chunks) and replaced after 2
-  chunks, and inherits the materialize process's thread variables. The 6 GiB
-  for the materialize process while the workers run and the per-worker W are
-  plan figures from post-export scoring, not measurements of this stage.
-- **Records.** The stage prints the plan when it starts.
+  chunks, and inherits the materialize process's thread variables. New chunks
+  and worker starts, first starts and replacements, wait while the machine's
+  free memory, less what busy workers may still grow by to reach W each, is
+  below W, as in the build's other pools (tracker task 2.6 · 3); when no
+  worker is starting or running a chunk, the next one goes out anyway, so at
+  worst the chunks run one at a time. A worker replaced after its second
+  chunk may then still be exiting, and holding its memory, when its
+  replacement starts. The 6 GiB for the materialize process
+  while the workers run and the per-worker W are plan figures from
+  post-export scoring, not measurements of this stage.
+- **Records.** The stage prints the plan when it starts, and one line when
+  the pool starts holding chunks for lack of free memory and one when it
+  stops.
   `materialize_rss.json` → `materialize_workers` records the plan and, for a
   pooled run, the chunk count, the materialize process's footprint when the
   pool started and the pool's report; a pooled run's `chunk_stats` entries
   record each chunk's wall time in its worker, the worker's process id and its
-  footprint when the chunk ended. Both are run metadata.
+  footprint when the chunk ended. The pool's report includes the holds for
+  free memory, the seconds held, the lowest free-memory reading and the chunks
+  sent while held. Both are run metadata.
   `materialize_peak_rss_gb` is the materialize process's own peak; in a
   pooled run it leaves out the workers, whose footprints are in
   `chunk_stats` and the pool's report.

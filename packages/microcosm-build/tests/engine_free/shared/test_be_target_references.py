@@ -639,12 +639,12 @@ def test_documents_are_value_free_uniquely_named_and_registered():
             for row in rows:
                 if row["metadata"]["activation_status"] != "active":
                     assert row["metadata"]["parking_reason"].strip(), row["name"]
-                # Max ruled BE-MC12 under d1902; every other row waits.
-                expected = (
-                    "adopted_d1902"
-                    if row["metadata"]["method_card_row"] == "BE-MC12"
-                    else "proposed_pending_d1902"
-                )
+                if row["name"] in _DEMOGRAPHY_NAMES:
+                    expected = "adopted_d3517"
+                elif row["metadata"]["method_card_row"] == "BE-MC12":
+                    expected = "adopted_d1902"
+                else:
+                    expected = "proposed_pending_d1902"
                 assert row["metadata"]["method_card_status"] == expected, row["name"]
 
 
@@ -2306,9 +2306,7 @@ def test_only_demography_and_commune_support_are_active():
         for row in _rows("calibration")
         if row["metadata"]["contract_target_id"]
         == "statbel_population_by_region_sex_age"
-    } == dict.fromkeys(
-        _DEMOGRAPHY_NAMES, ("active", "BE-MC6", "proposed_pending_d1902")
-    )
+    } == dict.fromkeys(_DEMOGRAPHY_NAMES, ("active", "BE-MC6", "adopted_d3517"))
 
 
 def test_every_parked_row_refuses_direct_compilation():
@@ -2323,15 +2321,10 @@ def test_every_parked_row_refuses_direct_compilation():
                     compile_ledger_target_references([], [reference], country="be")
 
 
-def test_belgium_still_refuses_to_activate():
+def test_belgium_has_no_shared_activation_gaps_with_receipts():
     spec = load_transport_spec(_SPEC)
-    with pytest.raises(ValueError, match="not activated") as error:
-        validate_transport_activation(spec)
-    assert str(error.value) == (
-        "Transport spec is not activated: receipt_contract.json path ['receipts'] "
-        "(the input closure's receipt_requirements are prose, not an executable contract)."
-    )
-    assert not (_SPEC / "receipt_contract.json").exists()
+    assert "receipt_contract" in spec["resources"]
+    assert validate_transport_activation(spec) is None
 
 
 def test_reference_selection_exempts_all_parked_rows():
@@ -2446,7 +2439,13 @@ def test_tripwire_bites_on_unruled_rows():
         return spec
 
     demography = sorted(("target_references", name) for name in _DEMOGRAPHY_NAMES)
+    # The packaged rows carry Max's d3517 ruling, so each unruled case sets
+    # its status explicitly.
     spec = with_receipts()
+    validate_transport_activation(spec)
+    assert _unruled_rows_if_activatable(spec) == []
+
+    spec = with_receipts(method_card_status="proposed_pending_d1902")
     validate_transport_activation(spec)
     assert _unruled_rows_if_activatable(spec) == demography
 
@@ -2499,6 +2498,32 @@ def test_tripwire_bites_on_unruled_rows():
         ValueError, match=r"Exempt reference target_references.* is active"
     ):
         _unruled_rows_if_activatable(spec)
+
+
+@pytest.mark.parametrize(
+    ("name", "unruled"),
+    [
+        ("onss_worker_personal_contributions", True),
+        ("onem_complete_unemployment_recipients", True),
+        ("fpb_unemployment_benefit_expenditure", True),
+        ("fpb_grapa_expenditure", True),
+        (_DEMOGRAPHY_NAMES[0], False),
+    ],
+)
+def test_tripwire_checks_activated_be_mc6_reference_choices(name, unruled):
+    spec = load_transport_spec(_SPEC)
+    resources = spec["resources"]
+    row = next(
+        row
+        for row in resources["target_references"]["target_references"]
+        if row["name"] == name
+    )
+    row["metadata"]["activation_status"] = "active"
+    selection = resources["reference_selection"]["resources"]["target_references"]
+    selection["exempt"] = [row for row in selection["exempt"] if row["name"] != name]
+    validate_transport_activation(spec)
+    expected = [("target_references", name)] if unruled else []
+    assert _unruled_rows_if_activatable(spec) == expected
 
 
 def test_quantile_surfaces_stay_outside_the_graph():

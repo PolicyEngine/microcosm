@@ -2545,6 +2545,8 @@ class _MaterializeChunks:
         )
 
     def _materialize_in_pool(self) -> MaterializedSurface:
+        import build_us_fiscal_refresh_release as release_tool
+
         from microcosm.build.us_runtime.local_materialize_pool import (
             materialize_local_chunk,
             start_local_materialize_worker,
@@ -2575,6 +2577,13 @@ class _MaterializeChunks:
             ),
             describe_unit=lambda _position, chunk_index: (
                 f"materialize chunk {chunk_index + 1}/{n_chunks}"
+            ),
+            # One line when the pool starts holding chunks for lack of free
+            # memory and one when it stops, as the build's other pools print
+            # (tracker task 2.6 · 3).
+            report_hold=functools.partial(
+                release_tool._print_pool_hold,
+                "The materialize stage's engine pass",
             ),
         ) as pool:
             for result in pool.map(range(n_chunks)):
