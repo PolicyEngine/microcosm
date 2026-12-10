@@ -231,6 +231,16 @@ clean && r2 --stage package --out "$RUN/release"
   1.00M. Without SSA's age bands, calibration raises recipients of every age
   to meet the state counts, so adults should end above SSA's counts for
   their bands; `ssa_ssi_comparison` records by how much.
+- Materialize holds county targets out of calibration in whole blocks, one
+  state's rows of one family (SOI returns, SOI AGI or ACS households), when
+  the block's hash falls below `--county-holdout-fraction`. A state keeps at
+  most one held block: when more of its blocks draw below the fraction, the
+  lowest draw stays held and the others train (microcosm#1982;
+  [the county rung](us-acs-local-county-rung.md)). The 5 December build had
+  no cap and held 18 blocks and 1,052 rows, all three of New York's families
+  and two of Washington's among them. With the cap the same draw holds 15
+  blocks and 889 rows. `county_holdout` in `run_identity.json` records the cap
+  and the blocks it returned to training.
 - If the register or the donor's lineage entry is not in the checkout yet,
   commit it after materialize and before calibrate (section 3). The `clean`
   check before calibrate then holds, and calibrate refuses a donor without

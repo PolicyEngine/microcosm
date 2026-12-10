@@ -115,6 +115,21 @@ are `--county-holdout-fraction 0.1` and
 design-weight estimates against held-out county targets, alongside the
 pro-rata baseline `state target * county population / state population`.
 
+A state keeps at most one held family: the county pass in
+`us/local_target_construction.json` declares `held_unit_cap` (one held unit
+for each `state_fips`). When more of a state's blocks draw below the fraction,
+the block with the lowest draw stays held and the others train. Each block
+draws from its own salted hash, so without the cap one state can lose every
+family: on 5 December 2026 the draw held all three of New York's families and
+two of Washington's, and New York's 62 counties trained on their population
+rows alone. With the cap the same draw holds 15 blocks and 889 rows instead
+of 18 blocks and 1,052 rows. Keeping the lowest draw keeps the holdout nested:
+a block held at one fraction stays held at any larger one. The cap counts only
+the blocks the pass draws, so county rows the pass skips never count. The run
+identity's `county_holdout` records the cap under `held_unit_cap`, with the
+blocks it returned to training and their rows. The district holdout has no
+cap.
+
 `county_support.json` names unsupported counties before materialization.
 `county_surface.json` records the SOI reconciliation or its refusal reason.
 A county with no household support is refused unless both
@@ -531,7 +546,8 @@ It does not publish. The command deliberately omits the partial-geography
 escape hatch. Run setup first with `uv sync --all-packages --extra us` in the
 intended numerical environment. The recorded refresh recipe preserves the
 geographies, county column, holdout fraction and salt, and the minimum
-support count (0 for a run that recorded no support receipt).
+support count (0 for a run that recorded no support receipt). The holdout cap
+is declared, not a flag: a replay takes it from the code it runs.
 
 The driver fixes `PERIOD = 2024` and has no `--year` switch. The command builds
 a **2024 base candidate**, not the contracted 2026/2027 files. Those years need

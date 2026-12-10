@@ -413,7 +413,7 @@ read each section (microcosm#1728):
 
 | Section | Shared module | What the section declares |
 |---|---|---|
-| `holdouts` | `microcosm.build.target_holdouts` | The district pass (`--soi-mode state_cd`) and the county pass (`state_county`): which records each pass writes (`scope`), which get a held unit (`eligible`), the unit key (`unit_fields`, with the concept-family rule), the salt, the default and largest fraction, the receipt keys, and how the held rows are scored against the pro-rata baseline. |
+| `holdouts` | `microcosm.build.target_holdouts` | The district pass (`--soi-mode state_cd`) and the county pass (`state_county`): which records each pass writes (`scope`), which get a held unit (`eligible`), the unit key (`unit_fields`, with the concept-family rule), the salt, the default and largest fraction, an optional cap on the held units of one field's value (`held_unit_cap`: the county pass holds at most one family of each state, microcosm#1982), the receipt keys, and how the held rows are scored against the pro-rata baseline. |
 | `ladder_population` | `microcosm.build.ladder_population_targets` | The PUMA ladder's state and district levels: the target names, the household column of each level, the code fields of each record, the geography ids and the label lookup of each level. |
 
 The tool functions keep their names (`assign_target_roles`,
@@ -438,7 +438,11 @@ packaged declarations only, never a build's rows.
 
 ### Refusals
 
-The targets, roles and receipts are the same as before the move. A refusal is
+The targets, roles and receipts are the same as before the move, but for
+the county pass's cap (microcosm#1982): where a state draws more than one
+family, the cap returns all but the lowest draw to training, and the
+receipt records it. `test_us_target_holdouts.py` applies the cap to the
+replaced code's roles and receipt (`county_cap_held_units`). A refusal is
 still a `ValueError`: the shared modules raise `TargetHoldoutError` and
 `LadderPopulationError`, which are subclasses. The texts are the replaced
 ones, and a declaration gives the words that name a level (`child_label` and
