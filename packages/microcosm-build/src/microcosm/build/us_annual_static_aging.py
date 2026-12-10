@@ -217,8 +217,10 @@ _MARITAL_COLUMN = "_ssa_marital_status"
 #: Chronicle commit, and for each registration its ids, its manifest's and
 #: file's paths in a Chronicle checkout, and the file's SHA-256 and size, as
 #: the manifests at that commit state them. ``chronicle_root`` reads both
-#: files from a checkout through it (:func:`_chronicle_inputs`).
-SS_AREA_POPULATION_PINS_RESOURCE = "ss_area_population_pins.json"
+#: files from a checkout through it (:func:`_chronicle_inputs`). It is package
+#: data beside this module, not a resource of the US country package
+#: (``microcosm/build/us/``), whose files that package must declare.
+SS_AREA_POPULATION_PINS_RESOURCE = "us_ss_area_population_pins.json"
 #: The registrations the pin must name, by the builder's key for each.
 _PIN_KEYS = ("ssa", "cbo")
 _PIN_FIELDS = (
@@ -244,12 +246,12 @@ def load_ss_area_population_pins() -> Mapping[str, Any]:
     absolute or climbs out of the checkout. The result is read-only.
     """
     text = (
-        files("microcosm.build.us")
+        files("microcosm.build")
         .joinpath(SS_AREA_POPULATION_PINS_RESOURCE)
         .read_text(encoding="utf-8")
     )
     pin = json.loads(text)
-    subject = f"us/{SS_AREA_POPULATION_PINS_RESOURCE}"
+    subject = SS_AREA_POPULATION_PINS_RESOURCE
     if pin.get("schema_version") != 1 or pin.get("repository") != (
         "PolicyEngine/chronicle"
     ):
@@ -298,8 +300,9 @@ SS_AREA_POPULATION_PINS = load_ss_area_population_pins()
 #: supplied a value. Its label, as Chronicle's manifest names it, and the
 #: SHA-256 of its bytes, both from the pin. A receipt compares the weights'
 #: growth with this file and no other: from a Chronicle checkout
-#: (``chronicle_root``), or a file given as ``vintage_cbo_csv``. A build given
-#: neither records the comparison as not made, with the reason.
+#: (``chronicle_root``), a file given as ``vintage_cbo_csv``, or, under the CBO
+#: source, a ``cbo_csv`` whose ``cbo_sha256`` is this digest. A build given
+#: none of them records the comparison as not made, with the reason.
 CBO_JANUARY_2026_VINTAGE = SS_AREA_POPULATION_PINS["registrations"]["cbo"]["vintage"]
 CBO_JANUARY_2026_SHA256 = SS_AREA_POPULATION_PINS["registrations"]["cbo"]["sha256"]
 #: SSA's 2024 Trustees Report population table, as Chronicle registers it:
@@ -445,11 +448,16 @@ def _chronicle_inputs(root: Path) -> dict[str, dict[str, Any]]:
     registration (its source and package ids, raw-only) and register exactly
     one file: the pinned file name with the pinned SHA-256
     (:data:`SSA_TR2024_SHA256` or :data:`CBO_JANUARY_2026_SHA256`). The file
-    must be a regular file, not a link, of the size the manifest states. Its
-    bytes are not read here: the build reads each file once and checks those
-    bytes against the same digest (:func:`_pinned_bytes`), which fixes the
-    size the pin records. The checkout's own commit is not checked; the
-    digests are.
+    must be a regular file, not a link, of the size the manifest states, and
+    its bytes must hash to that digest. Every pinned file is checked, whether
+    or not the build then uses it, so a checkout that differs from the pin
+    is refused even when explicit arguments stand in for all its files. A
+    file the build uses is read again, and those bytes are checked before
+    they are parsed: by :func:`_pinned_bytes` as ``ssa_csv`` or ``cbo_csv``,
+    and by :func:`_vintage_comparison` as ``vintage_cbo_csv`` (under the CBO
+    source the checkout's CBO file is both, so it is read twice). The
+    digest fixes the size the pin records. The checkout's own commit is not
+    checked; the digests are.
 
     Returns, by key (``ssa``, ``cbo``), the file's path, its digest and the
     registration record the candidate manifest stores.
@@ -500,6 +508,11 @@ def _chronicle_inputs(root: Path) -> dict[str, dict[str, Any]]:
             raise ValueError(
                 f"{path} has {size} bytes; {manifest_path} registers "
                 f"{entry.get('size_bytes')}"
+            )
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual != digests[key]:
+            raise ValueError(
+                f"{path} has SHA-256 {actual}, not the pinned {digests[key]}"
             )
         inputs[key] = {
             "path": path,
@@ -721,10 +734,8 @@ def _runtime_provenance() -> dict:
     sources["cps_constants.py"] = _sha256(Path(cps_constants.__file__))
     # The Chronicle pin that sets the population digests, and its reader.
     sources["pinned_inputs.py"] = _sha256(Path(pinned_inputs.__file__))
-    sources[f"us/{SS_AREA_POPULATION_PINS_RESOURCE}"] = hashlib.sha256(
-        files("microcosm.build.us")
-        .joinpath(SS_AREA_POPULATION_PINS_RESOURCE)
-        .read_bytes()
+    sources[SS_AREA_POPULATION_PINS_RESOURCE] = hashlib.sha256(
+        files("microcosm.build").joinpath(SS_AREA_POPULATION_PINS_RESOURCE).read_bytes()
     ).hexdigest()
     return {
         "source_sha256": sources,
@@ -2526,7 +2537,7 @@ def command_parser() -> argparse.ArgumentParser:
             "Security area population (as --vintage-cbo-csv, and as --cbo-csv "
             "under --demographic-source cbo) from the files Chronicle registers, "
             "each checked against the pin Microcosm ships "
-            f"(us/{SS_AREA_POPULATION_PINS_RESOURCE}). An argument given "
+            f"({SS_AREA_POPULATION_PINS_RESOURCE}). An argument given "
             "explicitly takes precedence over the checkout's file."
         ),
     )
@@ -2653,8 +2664,8 @@ def command_parser() -> argparse.ArgumentParser:
         help=(
             "CBO's Social Security area population projection behind the "
             "weights' cells; with --demographic-source cbo only. Needs "
-            "--cbo-sha256, unless --chronicle-root supplies CBO's January 2026 "
-            "file."
+            "--cbo-sha256. Omit both to take CBO's January 2026 file from "
+            "--chronicle-root."
         ),
     )
     parser.add_argument("--cbo-sha256", help="The SHA-256 of --cbo-csv.")

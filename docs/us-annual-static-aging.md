@@ -53,15 +53,18 @@ projected year's H5 is `microcosm_us_<year>`, written as
 [PolicyEngine/chronicle](https://github.com/PolicyEngine/chronicle) at or
 after the commit Microcosm pins. Microcosm ships a pin of the two
 population files Chronicle registers raw-only
-(`microcosm/build/us/ss_area_population_pins.json`, generated from
+(`microcosm/build/us_ss_area_population_pins.json`, package data generated from
 Chronicle's manifests at that commit): SSA's 2024 Trustees Report table
 (`ssa-trustees-population-tr2024`, `SSPopJul_TR2024.csv`) and CBO's January
 2026 Social Security area projection (`cbo-ss-area-population-2026-01`,
 `ss_area_population_2026-01.csv`). For each, the builder reads the
 checkout's manifest at the pinned path and refuses it unless it is the
 pinned registration (source and package ids, raw-only) of exactly one file
-with the pinned name and SHA-256; the file must be a regular file of the
-size the manifest states. The build then takes SSA's table as `--ssa-csv`
+with the pinned name and SHA-256. The file must be a regular file, not a
+link, of the size the manifest states, and its bytes must hash to the
+pinned digest. Both files are checked, whether or not the build uses them,
+so a checkout that differs from the pin is refused even when explicit
+arguments stand in for its files. The build then takes SSA's table as `--ssa-csv`
 with its pinned digest and CBO's file as `--vintage-cbo-csv` (and, under
 `--demographic-source cbo`, as `--cbo-csv` with its pinned digest). An
 argument given explicitly takes precedence over the checkout's file. A
@@ -69,8 +72,9 @@ build from a checkout writes the same weights and tables as one given the
 same files by path; under the default SSA source, its receipts also carry
 the comparison below.
 `inputs.chronicle` in the candidate manifest records the pin's commit, the
-checkout's path and, for each registration used, which arguments it
-supplied. The builder does not check the checkout's own commit; the
+checkout's path and, for each registration the build took a file from,
+which arguments it supplied (none, when explicit arguments stand in for
+both files). The builder does not check the checkout's own commit; the
 digests are what it checks. Without `--chronicle-root`, `--ssa-csv` and
 `--ssa-sha256` are required, as before.
 
@@ -131,9 +135,9 @@ status is never married). `--cbo-csv` is only the weights' file under the
 CBO source; with the SSA source it is refused. One file feeds the weights
 (the age and sex cells and, with `--marital-margin`, the marital split):
 `--ssa-csv` under the SSA source, `--cbo-csv` under the CBO source. Under
-the CBO source `--ssa-csv` is still required: the build checks its SHA-256
-at the start and the end and records it (`inputs.ssa`), but never parses
-it. The build checks the CBO file's SHA-256 at the start and the end, like
+the CBO source the SSA file is still needed (`--ssa-csv`, or the checkout's
+file under `--chronicle-root`): the build checks its SHA-256 at the start
+and the end and records it (`inputs.ssa`), but never parses it. The build checks the CBO file's SHA-256 at the start and the end, like
 SSA's. For the weights it reads the weights' file once at the start,
 checks the digest of those bytes and parses the same bytes, never the path
 again, so a file swapped after the check (and restored before the end)
@@ -307,8 +311,10 @@ It contains:
     gives the reason for each null value, keyed by its path
     (`demographic.growth`, `growth_ratio`). It is empty when the comparison
     is made and nothing is withheld. On ordinary counts each value is the
-    plain quotient, and a default build's `unavailable` holds only
-    `growth_ratio`, since it makes no comparison.
+    plain quotient, and the `unavailable` of a build with neither
+    `--chronicle-root` nor `--vintage-cbo-csv` (nor, under the CBO source,
+    a `--cbo-csv` with the January 2026 digest) holds only `growth_ratio`,
+    since it makes no comparison.
 
 A complete candidate is not a certified release. It is published only as a
 build of its own release, after a separate acceptance report passes and the

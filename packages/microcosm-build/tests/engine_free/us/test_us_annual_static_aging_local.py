@@ -2111,7 +2111,7 @@ def _packaged_pin() -> dict:
     from importlib.resources import files
 
     return json.loads(
-        files("microcosm.build.us")
+        files("microcosm.build")
         .joinpath(annual.SS_AREA_POPULATION_PINS_RESOURCE)
         .read_text(encoding="utf-8")
     )
@@ -2145,12 +2145,13 @@ def test_a_malformed_pin_is_refused(tmp_path, monkeypatch, change, match):
 
 
 def _chronicle_checkout(
-    root: Path, ssa: Path, cbo: Path, monkeypatch, **manifest_changes
+    root: Path, ssa: Path, cbo: Path, monkeypatch, changes=None
 ) -> Path:
     """A Chronicle checkout holding ``ssa`` and ``cbo`` at the pinned paths,
     each with a manifest that registers it as the pin says. The synthetic
-    files take over the pinned digests. ``manifest_changes`` maps ``ssa`` or
-    ``cbo`` to a function that edits that manifest before it is written."""
+    files take over the pinned digests. ``changes`` maps ``ssa`` or ``cbo``
+    to a function that edits that manifest before it is written."""
+    manifest_changes = changes or {}
     import yaml
 
     pins = annual.SS_AREA_POPULATION_PINS["registrations"]
@@ -2262,9 +2263,17 @@ def test_a_build_from_a_chronicle_checkout_makes_the_comparison(tmp_path, monkey
             pd.testing.assert_frame_equal(ours[entity], table)
 
 
-def test_explicit_files_take_precedence_over_the_checkout(tmp_path, monkeypatch):
-    """An explicit ssa_csv keeps its place: the checkout then supplies only
-    the comparison file, and inputs.chronicle names only that registration."""
+@pytest.mark.parametrize("explicit", ["ssa", "vintage", "cbo", "all"])
+def test_explicit_files_take_precedence_over_the_checkout(
+    tmp_path, monkeypatch, explicit
+):
+    """An argument given explicitly keeps its place over the checkout's
+    file, and inputs.chronicle names only the registrations the build took,
+    with the arguments each supplied; with every file given explicitly it
+    names none, though the checkout was still checked. The checkout's SSA
+    table differs from the explicit one; the explicit CBO files are copies
+    of the checkout's at another path, since only the January 2026 file
+    serves the comparison."""
     install_engine_stand_ins(monkeypatch)
     kwargs = local_build_kwargs(tmp_path)
     cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
@@ -2273,12 +2282,51 @@ def test_explicit_files_take_precedence_over_the_checkout(tmp_path, monkeypatch)
     with other.open("a") as stream:
         stream.write("\n")
     root = _chronicle_checkout(tmp_path / "chronicle", other, cbo, monkeypatch)
-    manifest = annual.build_annual_static_aging(
-        **kwargs, years=[2026], chronicle_root=root
+    elsewhere = tmp_path / "elsewhere" / cbo.name
+    elsewhere.parent.mkdir()
+    shutil.copyfile(cbo, elsewhere)
+    pins = annual.SS_AREA_POPULATION_PINS["registrations"]
+    from_checkout = {key: str(root / pins[key]["path"]) for key in ("ssa", "cbo")}
+    arguments = {k: v for k, v in kwargs.items() if k not in ("ssa_csv", "ssa_sha256")}
+    options = {"years": [2026], "chronicle_root": root}
+    if explicit in ("ssa", "all"):
+        options.update(ssa_csv=kwargs["ssa_csv"], ssa_sha256=kwargs["ssa_sha256"])
+    if explicit in ("vintage", "all"):
+        options["vintage_cbo_csv"] = elsewhere
+    if explicit == "cbo":
+        options.update(
+            demographic_source="cbo", cbo_csv=elsewhere, cbo_sha256=sha256(cbo)
+        )
+    manifest = annual.build_annual_static_aging(**arguments, **options)
+    inputs = manifest["inputs"]
+    registrations = inputs["chronicle"]["registrations"]
+    used = {key: entry["used_as"] for key, entry in registrations.items()}
+    if explicit in ("ssa", "all"):
+        assert inputs["ssa"] == {
+            "path": str(Path(kwargs["ssa_csv"]).absolute()),
+            "sha256": kwargs["ssa_sha256"],
+        }
+    else:
+        assert inputs["ssa"] == {"path": from_checkout["ssa"], "sha256": sha256(other)}
+    vintage = str(elsewhere) if explicit in ("vintage", "all") else from_checkout["cbo"]
+    assert inputs["vintage_cbo"] == {"path": vintage, "sha256": sha256(cbo)}
+    if explicit == "cbo":
+        assert inputs["cbo"] == {"path": str(elsewhere), "sha256": sha256(cbo)}
+    else:
+        assert "cbo" not in inputs
+    assert (
+        used
+        == {
+            "ssa": {"cbo": ["vintage_cbo_csv"]},
+            "vintage": {"ssa": ["ssa_csv"]},
+            "cbo": {"ssa": ["ssa_csv"], "cbo": ["vintage_cbo_csv"]},
+            "all": {},
+        }[explicit]
     )
-    assert manifest["inputs"]["ssa"]["path"] == str(Path(kwargs["ssa_csv"]).absolute())
-    assert manifest["inputs"]["ssa"]["sha256"] == kwargs["ssa_sha256"]
-    assert sorted(manifest["inputs"]["chronicle"]["registrations"]) == ["cbo"]
+    assert inputs["chronicle"]["root"] == str(root)
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    factor = receipt["vintages"]["factor_demographics"]
+    assert (factor["compared"], factor["path"]) == (True, vintage)
 
 
 def test_the_cbo_source_reads_the_checkout_s_cbo_file(tmp_path, monkeypatch):
@@ -2333,29 +2381,40 @@ def test_a_checkout_that_does_not_match_the_pin_is_refused(
     kwargs = local_build_kwargs(tmp_path)
     cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
     root = _chronicle_checkout(
-        tmp_path / "chronicle", kwargs["ssa_csv"], cbo, monkeypatch, **changes
+        tmp_path / "chronicle", kwargs["ssa_csv"], cbo, monkeypatch, changes
     )
     with pytest.raises(ValueError, match=match):
         annual.build_annual_static_aging(**kwargs, years=[2026], chronicle_root=root)
     assert not kwargs["output_dir"].exists()
 
 
-def test_a_checkout_file_that_differs_from_its_pin_is_refused(tmp_path, monkeypatch):
-    """A file whose bytes are not the pinned ones fails the build's own
-    digest check, even when its manifest states the pinned digest."""
+@pytest.mark.parametrize("key", ["ssa", "cbo"])
+@pytest.mark.parametrize("explicit", [False, True])
+def test_a_checkout_file_that_differs_from_its_pin_is_refused(
+    tmp_path, monkeypatch, key, explicit
+):
+    """A file whose bytes are not the pinned ones, at the pinned size and
+    with a manifest that states the pinned digest, is refused before the
+    build writes anything: also when explicit arguments stand in for every
+    file, so the build would not use it."""
     install_engine_stand_ins(monkeypatch)
     kwargs = local_build_kwargs(tmp_path)
     cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
     root = _chronicle_checkout(
         tmp_path / "chronicle", kwargs["ssa_csv"], cbo, monkeypatch
     )
-    target = root / annual.SS_AREA_POPULATION_PINS["registrations"]["ssa"]["path"]
+    target = root / annual.SS_AREA_POPULATION_PINS["registrations"][key]["path"]
     data = bytearray(target.read_bytes())
     data[-2] = ord("9") if data[-2] != ord("9") else ord("8")
     target.write_bytes(bytes(data))
-    pinned = {k: v for k, v in kwargs.items() if k not in ("ssa_csv", "ssa_sha256")}
-    with pytest.raises(ValueError, match="SHA256 mismatch"):
-        annual.build_annual_static_aging(**pinned, years=[2026], chronicle_root=root)
+    if explicit:
+        options = {**kwargs, "vintage_cbo_csv": cbo}
+    else:
+        options = {
+            k: v for k, v in kwargs.items() if k not in ("ssa_csv", "ssa_sha256")
+        }
+    with pytest.raises(ValueError, match="not the pinned"):
+        annual.build_annual_static_aging(**options, years=[2026], chronicle_root=root)
     assert not kwargs["output_dir"].exists()
 
 
@@ -2418,11 +2477,11 @@ def test_the_runtime_record_hashes_the_pin_and_its_reader(monkeypatch):
     monkeypatch.setattr(annual.importlib.metadata, "version", lambda name: "0")
     sources = annual._runtime_provenance()["source_sha256"]
     pin = (
-        files("microcosm.build.us")
+        files("microcosm.build")
         .joinpath(annual.SS_AREA_POPULATION_PINS_RESOURCE)
         .read_bytes()
     )
-    assert sources["us/ss_area_population_pins.json"] == (
+    assert sources["us_ss_area_population_pins.json"] == (
         hashlib.sha256(pin).hexdigest()
     )
     assert sources["pinned_inputs.py"] == sha256(Path(pinned_inputs.__file__))
