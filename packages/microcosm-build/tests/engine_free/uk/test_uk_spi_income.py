@@ -3,7 +3,7 @@
 # ruff: noqa: F403, F405
 from dataclasses import replace as _replace
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build.uk_runtime import copy_id_table
@@ -841,6 +841,15 @@ _SPI_SOURCE_LEAVES = (
 _SPI_AMOUNT = st.one_of(
     st.just(0.0), st.floats(min_value=0.0, max_value=250_000.0, allow_nan=False)
 )
+#: Annex A documents a negative CAPALL as a net balancing charge, and PROFITS
+#: from zero; both trade leaves are drawn signed, for the general case.
+_SPI_SIGNED_AMOUNT = st.one_of(
+    _SPI_AMOUNT, st.floats(min_value=-50_000.0, max_value=0.0, allow_nan=False)
+)
+
+
+def _spi_member(**leaves: float) -> dict[str, float]:
+    return {**dict.fromkeys((*_SPI_SOURCE_LEAVES, "MOTHINC"), 0.0), **leaves}
 
 
 @settings(max_examples=200, deadline=None)
@@ -849,12 +858,22 @@ _SPI_AMOUNT = st.one_of(
         st.fixed_dictionaries(
             {
                 **{leaf: _SPI_AMOUNT for leaf in _SPI_SOURCE_LEAVES},
+                "PROFITS": _SPI_SIGNED_AMOUNT,
+                "CAPALL": _SPI_SIGNED_AMOUNT,
                 "MOTHINC": st.floats(min_value=-5_000.0, max_value=5_000.0),
             }
         ),
         min_size=2,
         max_size=12,
     )
+)
+# The microcosm#2018 review's case: a member's net balancing charge carries
+# the gap past the slack the averaged leaves give, and the check refuses.
+@example(
+    members=[
+        _spi_member(PROFITS=10_000.0, CAPALL=-5_000.0),
+        _spi_member(CAPALL=20_000.0),
+    ]
 )
 def test_a_composite_of_exact_records_reconciles_within_its_clipped_term_slack(
     members,
@@ -863,20 +882,28 @@ def test_a_composite_of_exact_records_reconciles_within_its_clipped_term_slack(
     # each exact against Annex A's formulas. max(0, x) does not commute with
     # the average, so the composite's TEI and TI exceed the formulas on its
     # averaged leaves, never fall short of them, by at most the slack its own
-    # leaves give (microcosm#1879).
+    # leaves give where every trade leaf is non-negative (microcosm#1879). A
+    # member's net balancing charge or loss can carry the gap past the slack;
+    # the check then refuses the tape, never accepts it.
     composite = (
         _with_exact_spi_totals(pd.DataFrame(members)).mean().to_frame().T
     ).assign(AGERANGE=-1)
     formula = _with_exact_spi_totals(composite)
     slack = float(spi_income._spi_composite_clipped_term_slack(composite)[0])
     gap = float(composite.loc[0, "TEI"] - formula.loc[0, "TEI"])
-    assert -1e-6 <= gap <= slack + 1e-6
+    assert gap >= -1e-6
+    if all(min(member["PROFITS"], member["CAPALL"]) >= 0.0 for member in members):
+        assert gap <= slack + 1e-6
     assert composite.loc[0, "TI"] - formula.loc[0, "TI"] == pytest.approx(gap, abs=1e-6)
     assert composite.loc[0, "TII"] == pytest.approx(formula.loc[0, "TII"], abs=1e-6)
-    spi_income._validate_spi_source_leaf_reconciliation(composite)
     tolerance = spi_income.SPI_SOURCE_LEAF_RECONCILIATION_ABS_TOLERANCE_GBP[
         "composite"
     ]["TEI"]
+    if gap > slack + tolerance + 1e-6:
+        with pytest.raises(ValueError, match="composite TEI"):
+            spi_income._validate_spi_source_leaf_reconciliation(composite)
+    elif gap < slack + tolerance - 1e-6:
+        spi_income._validate_spi_source_leaf_reconciliation(composite)
     for shift in (slack + tolerance + 1.0, -tolerance - 1.0):
         moved = composite.copy()
         moved["TEI"] = formula["TEI"] + shift
@@ -1288,12 +1315,14 @@ def test_spi_donor_bridge_is_validated_against_the_published_codes(tmp_path) -> 
         spi_income.prepare_spi_donor_table(disagreeing, seed=1)
 
 
-def test_state_pension_led_records_are_reported_not_validated(tmp_path) -> None:
+def test_state_pension_led_records_coded_other_are_reported_not_validated(
+    tmp_path,
+) -> None:
     # HMRC's MAINSRCE counts the State Pension as pension only beside a
     # private pension, so a record whose largest source is the State Pension
-    # alone is mostly coded other, where the bridge, as the FRS twin, counts
-    # it as pension. Such records are reported with their published codes and
-    # left out of the agreement (microcosm#1879).
+    # alone is coded other, where the bridge, as the FRS twin, counts it as
+    # pension. Such records are reported with their published codes and
+    # excused from the agreement (microcosm#1879).
     donor_path = tmp_path / SPI_DONOR_FILENAME
     _write_donor(donor_path)
     raw = pd.read_csv(donor_path, sep="\t")
@@ -1309,8 +1338,9 @@ def test_state_pension_led_records_are_reported_not_validated(tmp_path) -> None:
     assert main_source["weighted_agreement"] == 1.0
     assert main_source["by_published_code"]["main source other"]["agreement"] is None
     state_pension_led = main_source["state_pension_led"]
-    assert state_pension_led["excluded_from_agreement"] is True
+    assert state_pension_led["excused_when_published_as"] == "other"
     assert state_pension_led["classified_weighted_share"] == pytest.approx(0.4)
+    assert state_pension_led["excused_weighted_share"] == pytest.approx(0.4)
     assert state_pension_led["published_code_shares"] == {
         "main source pay": 0.0,
         "main source other": 1.0,
@@ -1321,6 +1351,78 @@ def test_state_pension_led_records_are_reported_not_validated(tmp_path) -> None:
     private = _with_exact_spi_totals(private)
     with pytest.raises(ValueError, match="no longer translates"):
         spi_income.prepare_spi_donor_table(private, seed=1)
+
+
+#: The microcosm#2018 review's made-up tapes: 60 percent of the weight
+#: State-Pension-led, which HMRC codes pay (a mismatch the check must refuse)
+#: or other (what its rule for the State Pension gives those records).
+_STATE_PENSION_LED_TAPES = {
+    code: [
+        {"FACT": 40.0, "MAINSRCE": 1, "main_source": "pay", "pension": 0.0},
+        {"FACT": 60.0, "MAINSRCE": code, "main_source": "pension", "pension": 0.0},
+    ]
+    for code in (1, 5)
+}
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    records=st.lists(
+        st.fixed_dictionaries(
+            {
+                "FACT": st.floats(min_value=0.5, max_value=100.0),
+                "MAINSRCE": st.sampled_from(tuple(spi_income.SPI_MAINSRCE_CODES)),
+                "main_source": st.sampled_from(spi_income.SPI_MAIN_SOURCE_LEVELS),
+                "pension": st.sampled_from((0.0, 100.0)),
+            }
+        ),
+        min_size=1,
+        max_size=12,
+    )
+)
+@example(records=_STATE_PENSION_LED_TAPES[1])
+@example(records=_STATE_PENSION_LED_TAPES[5])
+def test_the_bridge_excuses_only_the_state_pension_led_records_coded_other(
+    records,
+) -> None:
+    # The leaf-defined main source must match MAINSRCE on 0.95 of the
+    # classified weight, less the State-Pension-led records (pension, no
+    # private pension) that HMRC codes other, as its rule for the State
+    # Pension gives them; those it codes otherwise stay in (microcosm#1879).
+    tape = pd.DataFrame(records)
+    numeric = tape[["FACT", "MAINSRCE"]].assign(
+        PAY=0.0, PROFITS=0.0, SEINC_NUM=0, SRP=0.0, SPA=0
+    )
+    donor = tape[["main_source"]].assign(private_pension_income=tape["pension"])
+    weight = tape["FACT"].to_numpy()
+    published = tape["MAINSRCE"].map(spi_income.SPI_MAINSRCE_CODES).to_numpy()
+    classified = published != "composite"
+    led = (tape["main_source"].eq("pension") & tape["pension"].le(0.0)).to_numpy()
+    excused = classified & led & (published == "other")
+    checked = classified & ~excused
+    agree = checked & (tape["main_source"].to_numpy() == published)
+    expected = weight[agree].sum() / weight[checked].sum() if checked.any() else None
+    floor = spi_income.SPI_MAIN_SOURCE_MINIMUM_AGREEMENT
+    if expected is not None and expected < floor - 1e-9:
+        with pytest.raises(ValueError, match="no longer translates"):
+            spi_income._spi_bridge_receipt(numeric, donor)
+        return
+    if expected is not None and expected < floor + 1e-9:
+        return
+    main_source = spi_income._spi_bridge_receipt(numeric, donor)["main_source"]
+    if expected is None:
+        assert main_source["weighted_agreement"] is None
+    else:
+        assert main_source["weighted_agreement"] == pytest.approx(expected)
+    if classified.any():
+        state_pension_led = main_source["state_pension_led"]
+        total = weight[classified].sum()
+        assert state_pension_led["classified_weighted_share"] == pytest.approx(
+            weight[classified & led].sum() / total
+        )
+        assert state_pension_led["excused_weighted_share"] == pytest.approx(
+            weight[excused].sum() / total
+        )
 
 
 class _Tape:

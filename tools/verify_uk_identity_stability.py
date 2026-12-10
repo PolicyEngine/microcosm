@@ -2626,6 +2626,7 @@ def _band_donor_seating_inputs(
     )
     from microcosm.build.uk_runtime.spi_income import (
         load_spi_donor_age_model,
+        read_spi_donor_tape,
         verify_spi_donor_identity,
     )
 
@@ -2634,7 +2635,7 @@ def _band_donor_seating_inputs(
     identity = verify_spi_donor_identity(spi_tab)
     period = int(uk_time_period(frame))
     propensity = spi_income_band_donor_propensity(
-        pd.read_csv(identity.path, delimiter="\t"),
+        read_spi_donor_tape(identity.path),
         age_model=load_spi_donor_age_model(period),
     )
     return propensity, load_hmrc_itl_band_taxpayers(period)

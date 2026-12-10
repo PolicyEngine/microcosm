@@ -249,25 +249,31 @@ SPI_STAGE1_PREDICTOR_COLUMNS = (
     *SPI_BRIDGE_PREDICTOR_COLUMNS,
 )
 #: The leaf-defined main source must translate the published MAINSRCE code
-#: on at least this weighted share of the classified tape records that are not
-#: State-Pension-led. HMRC's code counts the State Pension as pension only
-#: beside a private pension, so a record whose only pension is the State
-#: Pension, and whose State Pension leads its income, is mostly "other" (code
-#: 5) there. The bridge counts it as pension on the tape and on the twin alike,
-#: so a twin with no other pension draws from such records. HMRC's 2023-24
-#: supplementary sample of State Pension recipients made those records 7.4
-#: percent of the classified weight (1.2 percent on 2022-23), so the check
-#: reads the others and the receipt reports their share and codes
-#: (microcosm#1879). The stage evidence's bridge_validation measured 0.976 on
-#: the full 2023-24 tape (0.975 on 2022-23) with this stage's preparation (pay
-#: 0.984, occupational pension 0.988, sole trader 0.878, partnership 0.793,
-#: other 0.981; composites 0.002 of the weight).
+#: on at least this weighted share of the classified tape records, less the
+#: State-Pension-led records that HMRC codes other. HMRC's code counts the
+#: State Pension as pension only beside a private pension, so a record whose
+#: only pension is the State Pension, and whose State Pension leads its
+#: income, is "other" (code 5) there. The bridge counts it as pension on the
+#: tape and on the twin alike, so a twin with no other pension draws from such
+#: records. Those that HMRC codes other are excused; the State-Pension-led
+#: records it codes otherwise stay in the check, and the receipt reports the
+#: State-Pension-led share, the excused share and the codes (microcosm#1879).
+#: With HMRC's 2023-24 supplementary sample of State Pension recipients, the
+#: excused records are 6.6 percent of the classified weight (0.4 percent on
+#: 2022-23). The stage evidence's bridge_validation measured 0.973 on the full
+#: 2023-24 tape (0.972 on 2022-23) with this stage's preparation (pay 0.982,
+#: occupational pension 0.988, sole trader 0.857, partnership 0.716, other
+#: 0.981; composites 0.002 of the weight).
 SPI_MAIN_SOURCE_MINIMUM_AGREEMENT = 0.95
-#: The State-Pension-led records the agreement leaves out: the main source is
-#: pension and the private pension leaf is zero.
+#: The State-Pension-led records: the main source is pension and the private
+#: pension leaf is zero.
 SPI_MAIN_SOURCE_STATE_PENSION_LED_RULE = (
     "main_source pension with private_pension_income (PENSION) zero"
 )
+#: The published main source that excuses a State-Pension-led record from the
+#: agreement: HMRC's rule for the State Pension gives it that code (MAINSRCE 5
+#: or 6). A State-Pension-led record coded anything else stays in the check.
+SPI_MAIN_SOURCE_STATE_PENSION_LED_EXCUSED_SOURCE = "other"
 #: The no-record rule (microcosm#840): the tape holds people with an income
 #: tax record, so a twin with no taxable income has no population on it to
 #: condition on and its copy keeps the twin's values. Unearned income counts
@@ -3821,10 +3827,12 @@ def _spi_bridge_receipt(numeric: pd.DataFrame, donor: pd.DataFrame) -> dict[str,
 
     Weighted shares over the whole tape; the leaf-defined main source must
     agree with the published MAINSRCE code on at least
-    :data:`SPI_MAIN_SOURCE_MINIMUM_AGREEMENT` of the classified weight that
-    is not State-Pension-led (:data:`SPI_MAIN_SOURCE_STATE_PENSION_LED_RULE`),
-    where HMRC's code and the bridge count the State Pension differently. The
-    receipt gives those records' share and how HMRC codes them.
+    :data:`SPI_MAIN_SOURCE_MINIMUM_AGREEMENT` of the classified weight, less
+    the State-Pension-led records (:data:`SPI_MAIN_SOURCE_STATE_PENSION_LED_RULE`)
+    that HMRC codes other, as its rule for the State Pension gives them
+    (:data:`SPI_MAIN_SOURCE_STATE_PENSION_LED_EXCUSED_SOURCE`). The
+    State-Pension-led records HMRC codes otherwise stay in. The receipt gives
+    the State-Pension-led share, the excused share and how HMRC codes them.
     """
 
     fact = numeric["FACT"].to_numpy(dtype=np.float64)
@@ -3837,7 +3845,12 @@ def _spi_bridge_receipt(numeric: pd.DataFrame, donor: pd.DataFrame) -> dict[str,
     state_pension_led = (derived == "pension") & (
         donor["private_pension_income"].to_numpy(dtype=np.float64) <= 0.0
     )
-    validated = classified & ~state_pension_led
+    excused = (
+        classified
+        & state_pension_led
+        & (published == SPI_MAIN_SOURCE_STATE_PENSION_LED_EXCUSED_SOURCE)
+    )
+    validated = classified & ~excused
     agree = (derived == published) & validated
 
     def share(mask: np.ndarray, within: np.ndarray) -> float | None:
@@ -3879,8 +3892,11 @@ def _spi_bridge_receipt(numeric: pd.DataFrame, donor: pd.DataFrame) -> dict[str,
             "by_published_code": by_code,
             "state_pension_led": {
                 "rule": SPI_MAIN_SOURCE_STATE_PENSION_LED_RULE,
-                "excluded_from_agreement": True,
+                "excused_when_published_as": (
+                    SPI_MAIN_SOURCE_STATE_PENSION_LED_EXCUSED_SOURCE
+                ),
                 "classified_weighted_share": share(state_pension_led, classified),
+                "excused_weighted_share": share(excused, classified),
                 "published_code_shares": led_codes,
             },
         },
@@ -3907,8 +3923,8 @@ def _spi_bridge_receipt(numeric: pd.DataFrame, donor: pd.DataFrame) -> dict[str,
     if overall is not None and overall < SPI_MAIN_SOURCE_MINIMUM_AGREEMENT:
         raise ValueError(
             "the leaf-defined main source no longer translates the published "
-            f"MAINSRCE code: weighted agreement {overall:.4f} outside the "
-            "State-Pension-led records is below "
+            f"MAINSRCE code: weighted agreement {overall:.4f}, less the "
+            "State-Pension-led records HMRC codes other, is below "
             f"{SPI_MAIN_SOURCE_MINIMUM_AGREEMENT}."
         )
     return receipt
@@ -4906,6 +4922,7 @@ __all__ = [
     "SPI_MAINSRCE_CODES",
     "SPI_MAIN_SOURCE_LEVELS",
     "SPI_MAIN_SOURCE_MINIMUM_AGREEMENT",
+    "SPI_MAIN_SOURCE_STATE_PENSION_LED_EXCUSED_SOURCE",
     "SPI_MAIN_SOURCE_STATE_PENSION_LED_RULE",
     "SPI_RECIPIENT_INCOME_RULE",
     "SPI_RECIPIENT_UNEARNED_INCOME_FLOOR_GBP",

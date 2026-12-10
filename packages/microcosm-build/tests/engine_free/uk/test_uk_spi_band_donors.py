@@ -65,6 +65,7 @@ from microcosm.build.uk_runtime.spi_band_donors import (
     stack_spi_income_band_donors,
 )
 from microcosm.build.uk_runtime.spi_income import (
+    SPI_DONOR_FILENAME,
     SPI_DONOR_REQUIRED_COLUMNS,
     SPI_INCOME_QRF_OUTPUT_COLUMNS,
     SPIDonorAgeModel,
@@ -1261,15 +1262,18 @@ _SMALL_GATE_PARAMETERS = {
 #: reads and writes below, computed with the stage at c64c2b378, before it
 #: seated per geographic clone (microcosm#931). On one clone the stage keeps
 #: every value, weight and mass record, so the identities hold. Identities
-#: compare within the pinned environment only (``content_identity``).
+#: compare within the pinned environment only (``content_identity``). Re-pinned
+#: for microcosm#1879: the SPI support stage's mass-record reason names the
+#: 2023-24 tape, and with the 2022-23 wording the frames give the previous
+#: pins, so no value or weight moved.
 _ONE_CLONE_STAGE_17_INPUT_IDENTITIES = {
-    200: "129e44480d4409444baf231a25477d50a8c2dbcb2e525af5f13a53a353908e50",
-    60: "13ab2b40acb59e04cfd902f83dc0f0bdc69924adbc0c834315ac5610fc404ddd",
+    200: "8e23955d78fa127d4266a1289e081bffa7e1ab0e1acb3a2d0306483eaaf60e63",
+    60: "349b0c74e20a0e6faa3afb673fb17e5c5a61c3926e315886f6f6f979212c7465",
 }
 _ONE_CLONE_STAGE_17_IDENTITIES = {
-    "full_seating": "d804531b98002638548b29c3c9e2dbb7a9363e19a079d502dab9323816ebae8f",
-    "capped_seating": "2f8afbee4d45fea6c1787c4b183243bc49f260c9c490de06bddb238db3db7683",
-    "scaled_mass": "5751c98409fa2e2d382ba35eb114ac1c10b2ccad59d0ac9de7c7db7840233a08",
+    "full_seating": "70ebe73d1e57325292cd42487df847aaca7e1514e6155e76e9d14b71c714e5f0",
+    "capped_seating": "2749e441f115573536262e9d004f7e62845b22bba318a255958e0d03f579eb08",
+    "scaled_mass": "70c436e72a1d6bd4c52d8c067748630167f63b32093c69ffc7cc5940a5778104",
 }
 
 
@@ -2457,24 +2461,37 @@ def test_e8_receipt_refuses_a_later_row_its_scope_leaves_in_place() -> None:
     )
 
 
-def test_the_e8_entry_hands_the_band_donor_check_the_artifact(monkeypatch) -> None:
+def test_the_e8_entry_hands_the_band_donor_check_the_artifact(
+    monkeypatch, tmp_path
+) -> None:
     # The band-donor check scopes the artifact itself, which reverses the
     # salary-sacrifice conversion; handed the frame the entry has already
     # reversed, it would reverse the conversion twice and refuse. The other
-    # E8 checks need the CGT resources and stand aside here.
-    from microcosm.build.uk_runtime import cgt_imputation, student_loans
+    # E8 checks need the CGT resources and stand aside here. The check reads
+    # its inputs from a tape file with the 2023-24 tape's lower-case header,
+    # as the stage reads it (microcosm#1879); only the identity pin, the age
+    # model and the published taxpayers are stood in.
+    from microcosm.build.uk_runtime import cgt_imputation, spi_income, student_loans
 
     tool = _identity_tool()
-    propensity = _propensity()
+    tape = tmp_path / SPI_DONOR_FILENAME
+    _raw_tape().rename(columns=str.lower).to_csv(tape, sep="\t", index=False)
+    monkeypatch.setattr(
+        spi_income, "verify_spi_donor_identity", lambda path: SimpleNamespace(path=path)
+    )
+    monkeypatch.setattr(spi_income, "load_spi_donor_age_model", lambda _: _age_model())
+    monkeypatch.setattr(
+        spi_band_donors, "load_hmrc_itl_band_taxpayers", lambda _: TAXPAYERS
+    )
+    propensity = spi_income_band_donor_propensity(
+        spi_income.read_spi_donor_tape(tape), age_model=_age_model()
+    )
     stage_17, built = _stage_17_and_artifact(1, propensity)
     person = built.artifact.table("person").copy()
     person["student_loan_plan"] = "NONE"
     artifact = _with_tables(built.artifact, person=person)
     for check in ("_e8_residential_split", "_e8_clone_pairs", "_e8_support_split"):
         monkeypatch.setattr(tool, check, lambda *args, **kwargs: {})
-    monkeypatch.setattr(
-        tool, "_band_donor_seating_inputs", lambda *args: (propensity, TAXPAYERS)
-    )
     monkeypatch.setattr(cgt_imputation, "uk_cgt_policy_parameters", lambda _: None)
     monkeypatch.setattr(
         student_loans,
@@ -2482,7 +2499,7 @@ def test_the_e8_entry_hands_the_band_donor_check_the_artifact(monkeypatch) -> No
         lambda frame, **kwargs: SimpleNamespace(frame=frame),
     )
 
-    receipt = tool.e8_identity_receipt(artifact, permutation_seed=123)
+    receipt = tool.e8_identity_receipt(artifact, permutation_seed=123, spi_tab=tape)
     assert receipt["pre_salary_sacrifice_restored"] is True
     assert receipt["stored_column_mismatches"] == {}
     assert receipt["band_donors"]["seating_recomputed"] is True

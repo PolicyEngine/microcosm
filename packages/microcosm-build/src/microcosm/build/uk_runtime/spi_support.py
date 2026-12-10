@@ -602,10 +602,12 @@ def build_uk_spi_support_channel(
     With ``pension_age_share`` the strata also split households with a member
     at or over ``state_pension_age`` from the rest, and the SPI channel takes
     that share of the pension-age strata's mass (``spi_prior_mass_share`` of
-    the others). Every adult in an SPI household carries a taxpayer's income,
-    and the channel's households are drawn unweighted with one weight per
-    region, so without the split the channel holds more pension-age mass than
-    the FRS design gives pension-age households (microcosm#1069). Where the
+    the others). The channel's households are drawn unweighted with one weight
+    per region, and their adults carry incomes drawn from the tape, mostly
+    taxpayers' on the 2022-23 tape, so without the split the channel holds more
+    pension-age mass than the FRS design gives pension-age households
+    (microcosm#1069). The 2023-24 tape adds a supplementary sample of State
+    Pension recipients, most of them not taxpayers (microcosm#1879). Where the
     frame carries geographic clones, the strata split by clone as well, and a
     clone's stratum that the share left without a copy refuses the stage
     (:func:`_allocate_spi_prior_mass`).

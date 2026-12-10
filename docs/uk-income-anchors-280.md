@@ -411,18 +411,20 @@ which the tape takes from its published indicator codes (SEINC_NUM, the
 self-employment pages filed, and SPA; the leaf formulas serve only a
 composite record without codes) and the twin from its trade leaf or
 self-employed status and its age against State Pension age. The published
-MAINSRCE code validates the leaf-defined main source (0.976 of the classified
-weight outside the State-Pension-led records on the full 2023-24 tape with the
-stage's preparation: pay 0.984, occupational pension 0.988, sole trader 0.878,
-partnership 0.793, other 0.981; the floor is 0.95) and the receipt reports
-each indicator code against its leaf both ways. HMRC's code counts the State
-Pension as pension only beside a private pension, so a record whose income the
-State Pension leads, with no private pension, is mostly "other" there and
-pension on the tape and the twin alike. Those records, 7.4 percent of the
-classified weight on the 2023-24 tape with its supplementary sample of State
-Pension recipients (1.2 percent on 2022-23), are reported with their codes and
-left out of the agreement (microcosm#1879). An employee therefore draws from earners and a pensioner from
-pensioners.
+MAINSRCE code validates the leaf-defined main source (0.973 of the classified
+weight on the full 2023-24 tape with the stage's preparation, less the
+State-Pension-led records HMRC codes other: pay 0.982, occupational pension
+0.988, sole trader 0.857, partnership 0.716, other 0.981; the floor is 0.95)
+and the receipt reports each indicator code against its leaf both ways. HMRC's
+code counts the State Pension as pension only beside a private pension, so a
+record whose income the State Pension leads, with no private pension, is
+"other" there and pension on the tape and the twin alike. Those records are
+excused from the agreement: 6.6 percent of the classified weight on the
+2023-24 tape with its supplementary sample of State Pension recipients (0.4
+percent on 2022-23). The State-Pension-led records HMRC codes otherwise stay
+in the check, and the receipt reports the State-Pension-led share, the excused
+share and the codes (microcosm#1879). An employee therefore draws from earners
+and a pensioner from pensioners.
 
 Second, the quantile is the twin's. Reference forests fitted on the FRS base
 claimants and partners, with the same predictors and chain order and the FRS
