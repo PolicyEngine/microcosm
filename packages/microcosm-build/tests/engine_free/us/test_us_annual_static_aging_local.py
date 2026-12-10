@@ -2066,3 +2066,363 @@ def test_each_receipt_carries_base_and_projected_composition(tmp_path, monkeypat
     assert receipt["composition"]["projected"] == json.loads(
         json.dumps(annual.composition_diagnostics(frame, projected))
     )
+
+
+# --- Chronicle's population pins ----------------------------------------------------
+
+#: The digests Chronicle registers at the pinned commit (PolicyEngine/chronicle#471,
+#: merged as 00151520f3): the CBO one is the January 2026 digest this module
+#: pinned before, unchanged.
+_CHRONICLE_COMMIT = "00151520f356529d93725ccda1167d9fa2cb6454"
+_CBO_JANUARY_2026 = "9f0d8b9032e177f05d3b3dbf853e3fa34c3333098e31845276c45bc55b23dfe0"
+_SSA_TR2024 = "cb6ab96eba35554e92e279e839662106602078ba7ff0dfaa306a8a0ca5a919e5"
+
+
+def test_the_pin_names_chronicle_s_two_population_registrations():
+    pins = annual.SS_AREA_POPULATION_PINS
+    assert (pins["repository"], pins["commit"]) == (
+        "PolicyEngine/chronicle",
+        _CHRONICLE_COMMIT,
+    )
+    ssa, cbo = pins["registrations"]["ssa"], pins["registrations"]["cbo"]
+    assert (ssa["package_id"], ssa["sha256"], ssa["size_bytes"]) == (
+        "ssa-trustees-population-tr2024",
+        _SSA_TR2024,
+        1_294_096,
+    )
+    assert (cbo["package_id"], cbo["sha256"], cbo["size_bytes"]) == (
+        "cbo-ss-area-population-2026-01",
+        _CBO_JANUARY_2026,
+        1_756_575,
+    )
+    assert {ssa["registration_kind"], cbo["registration_kind"]} == {"raw_only"}
+    assert ssa["path"] == (
+        "db/data/ssa/trustees_population_tr2024_raw_only/SSPopJul_TR2024.csv"
+    )
+    assert cbo["path"] == (
+        "db/data/cbo/ss_area_population_2026_01_raw_only/ss_area_population_2026-01.csv"
+    )
+    assert annual.CBO_JANUARY_2026_SHA256 == _CBO_JANUARY_2026
+    assert annual.CBO_JANUARY_2026_VINTAGE == cbo["vintage"] == "cbo_2026_01"
+    assert annual.SSA_TR2024_SHA256 == _SSA_TR2024
+
+
+def _packaged_pin() -> dict:
+    from importlib.resources import files
+
+    return json.loads(
+        files("microcosm.build.us")
+        .joinpath(annual.SS_AREA_POPULATION_PINS_RESOURCE)
+        .read_text(encoding="utf-8")
+    )
+
+
+@pytest.mark.parametrize(
+    "change, match",
+    [
+        (lambda pin: pin.update(repository="someone/chronicle"), "schema 1"),
+        (lambda pin: pin.update(commit="0015152"), "full Chronicle commit"),
+        (lambda pin: pin["registrations"].pop("ssa"), "exactly"),
+        (lambda pin: pin["registrations"]["cbo"].pop("vintage"), "exactly"),
+        (lambda pin: pin["registrations"]["cbo"].update(extra=1), "exactly"),
+        (lambda pin: pin["registrations"]["ssa"].update(sha256="AB" * 32), "hex"),
+        (lambda pin: pin["registrations"]["ssa"].update(size_bytes=0), "positive"),
+        (lambda pin: pin["registrations"]["ssa"].update(size_bytes=True), "positive"),
+        (lambda pin: pin["registrations"]["cbo"].update(path="/etc/x"), "checkout"),
+        (
+            lambda pin: pin["registrations"]["cbo"].update(manifest_path="../m.yaml"),
+            "checkout",
+        ),
+    ],
+)
+def test_a_malformed_pin_is_refused(tmp_path, monkeypatch, change, match):
+    pin = _packaged_pin()
+    change(pin)
+    (tmp_path / annual.SS_AREA_POPULATION_PINS_RESOURCE).write_text(json.dumps(pin))
+    monkeypatch.setattr(annual, "files", lambda package: tmp_path)
+    with pytest.raises(ValueError, match=match):
+        annual.load_ss_area_population_pins()
+
+
+def _chronicle_checkout(
+    root: Path, ssa: Path, cbo: Path, monkeypatch, **manifest_changes
+) -> Path:
+    """A Chronicle checkout holding ``ssa`` and ``cbo`` at the pinned paths,
+    each with a manifest that registers it as the pin says. The synthetic
+    files take over the pinned digests. ``manifest_changes`` maps ``ssa`` or
+    ``cbo`` to a function that edits that manifest before it is written."""
+    import yaml
+
+    pins = annual.SS_AREA_POPULATION_PINS["registrations"]
+    monkeypatch.setattr(annual, "SSA_TR2024_SHA256", sha256(ssa))
+    monkeypatch.setattr(annual, "CBO_JANUARY_2026_SHA256", sha256(cbo))
+    for key, source in (("ssa", ssa), ("cbo", cbo)):
+        pin = pins[key]
+        target = root / pin["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        manifest = {
+            "source_id": pin["source_id"],
+            "package_id": pin["package_id"],
+            "registration_kind": pin["registration_kind"],
+            "files": {
+                pin["file_key"]: {
+                    "filename": pin["filename"],
+                    "sha256": sha256(source),
+                    "size_bytes": source.stat().st_size,
+                    "vintage": pin["vintage"],
+                }
+            },
+        }
+        if key in manifest_changes:
+            manifest_changes[key](manifest)
+        (root / pin["manifest_path"]).write_text(yaml.safe_dump(manifest))
+    return root
+
+
+def _without_paths(value):
+    """A receipt or manifest value with every ``path`` field dropped."""
+    if isinstance(value, dict):
+        return {k: _without_paths(v) for k, v in value.items() if k != "path"}
+    if isinstance(value, list):
+        return [_without_paths(v) for v in value]
+    return value
+
+
+def test_a_build_from_a_chronicle_checkout_makes_the_comparison(tmp_path, monkeypatch):
+    """With chronicle_root and no ssa_csv, the SSA source reads Chronicle's
+    SSA table and the receipts compare the weights' growth with Chronicle's
+    CBO file. The weights, tables and receipts equal a build given the same
+    two files explicitly; only the paths and inputs.chronicle differ. The
+    explicit SSA file takes Chronicle's file name, which the receipts' source
+    label carries."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    ssa = tmp_path / "explicit" / "SSPopJul_TR2024.csv"
+    ssa.parent.mkdir()
+    shutil.copyfile(kwargs["ssa_csv"], ssa)
+    kwargs["ssa_csv"] = ssa
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    root = _chronicle_checkout(
+        tmp_path / "chronicle", kwargs["ssa_csv"], cbo, monkeypatch
+    )
+    explicit = annual.build_annual_static_aging(
+        **kwargs, years=[2026, 2027], vintage_cbo_csv=cbo
+    )
+    pinned = {k: v for k, v in kwargs.items() if k not in ("ssa_csv", "ssa_sha256")}
+    pinned["output_dir"] = tmp_path / "from_chronicle"
+    manifest = annual.build_annual_static_aging(
+        **pinned, years=[2026, 2027], chronicle_root=root
+    )
+    pins = annual.SS_AREA_POPULATION_PINS
+    ssa_pin, cbo_pin = (pins["registrations"][k] for k in ("ssa", "cbo"))
+    assert manifest["inputs"]["ssa"] == {
+        "path": str(root / ssa_pin["path"]),
+        "sha256": sha256(kwargs["ssa_csv"]),
+    }
+    assert manifest["inputs"]["vintage_cbo"] == {
+        "path": str(root / cbo_pin["path"]),
+        "sha256": sha256(cbo),
+    }
+    assert "cbo" not in manifest["inputs"]
+    chronicle = manifest["inputs"]["chronicle"]
+    assert (chronicle["repository"], chronicle["pin_commit"]) == (
+        "PolicyEngine/chronicle",
+        _CHRONICLE_COMMIT,
+    )
+    assert chronicle["root"] == str(root)
+    assert chronicle["registrations"]["ssa"] == {
+        "source_id": "ssa",
+        "package_id": "ssa-trustees-population-tr2024",
+        "registration_kind": "raw_only",
+        "manifest_path": ssa_pin["manifest_path"],
+        "path": ssa_pin["path"],
+        "sha256": sha256(kwargs["ssa_csv"]),
+        "used_as": ["ssa_csv"],
+    }
+    assert chronicle["registrations"]["cbo"]["used_as"] == ["vintage_cbo_csv"]
+    assert chronicle["registrations"]["cbo"]["package_id"] == (
+        "cbo-ss-area-population-2026-01"
+    )
+    assert "chronicle" not in explicit["inputs"]
+    assert manifest["settings"] == explicit["settings"]
+    for year in (2026, 2027):
+        name = f"projection_{year}.json"
+        receipt = json.loads((pinned["output_dir"] / name).read_text())
+        factor = receipt["vintages"]["factor_demographics"]
+        assert (factor["compared"], factor["sha256"]) == (True, sha256(cbo))
+        assert Path(factor["path"]) == root / cbo_pin["path"]
+        assert _without_paths(receipt) == _without_paths(
+            json.loads((kwargs["output_dir"] / name).read_text())
+        )
+        h5 = f"microcosm_us_{year}_acs_local.h5"
+        ours = read_tables(pinned["output_dir"] / h5)
+        theirs = read_tables(kwargs["output_dir"] / h5)
+        for entity, table in theirs.items():
+            pd.testing.assert_frame_equal(ours[entity], table)
+
+
+def test_explicit_files_take_precedence_over_the_checkout(tmp_path, monkeypatch):
+    """An explicit ssa_csv keeps its place: the checkout then supplies only
+    the comparison file, and inputs.chronicle names only that registration."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    other = tmp_path / "SSPopJul_TR2024.csv"
+    shutil.copyfile(kwargs["ssa_csv"], other)
+    with other.open("a") as stream:
+        stream.write("\n")
+    root = _chronicle_checkout(tmp_path / "chronicle", other, cbo, monkeypatch)
+    manifest = annual.build_annual_static_aging(
+        **kwargs, years=[2026], chronicle_root=root
+    )
+    assert manifest["inputs"]["ssa"]["path"] == str(Path(kwargs["ssa_csv"]).absolute())
+    assert manifest["inputs"]["ssa"]["sha256"] == kwargs["ssa_sha256"]
+    assert sorted(manifest["inputs"]["chronicle"]["registrations"]) == ["cbo"]
+
+
+def test_the_cbo_source_reads_the_checkout_s_cbo_file(tmp_path, monkeypatch):
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    root = _chronicle_checkout(
+        tmp_path / "chronicle", kwargs["ssa_csv"], cbo, monkeypatch
+    )
+    pinned = {k: v for k, v in kwargs.items() if k not in ("ssa_csv", "ssa_sha256")}
+    manifest = annual.build_annual_static_aging(
+        **pinned, years=[2026], chronicle_root=root, demographic_source="cbo"
+    )
+    cbo_path = str(
+        root / annual.SS_AREA_POPULATION_PINS["registrations"]["cbo"]["path"]
+    )
+    assert manifest["inputs"]["cbo"] == {"path": cbo_path, "sha256": sha256(cbo)}
+    assert manifest["inputs"]["vintage_cbo"]["path"] == cbo_path
+    registrations = manifest["inputs"]["chronicle"]["registrations"]
+    assert registrations["cbo"]["used_as"] == ["cbo_csv", "vintage_cbo_csv"]
+    assert registrations["ssa"]["used_as"] == ["ssa_csv"]
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    assert receipt["vintages"]["factor_demographics"]["compared"] is True
+
+
+def _set_file(key, **fields):
+    return {key: lambda manifest: next(iter(manifest["files"].values())).update(fields)}
+
+
+@pytest.mark.parametrize(
+    "changes, match",
+    [
+        ({"ssa": lambda m: m.update(package_id="ssa-other")}, "not the pinned"),
+        ({"cbo": lambda m: m.update(source_id="cbo2")}, "not the pinned"),
+        ({"cbo": lambda m: m.update(registration_kind="committed")}, "not the pinned"),
+        (_set_file("cbo", sha256="0" * 64), "not the pinned"),
+        (_set_file("ssa", filename="SSPopJul_TR2025.csv"), "not the pinned"),
+        (_set_file("ssa", size_bytes=1), "registers 1"),
+        (
+            {"cbo": lambda m: m["files"].update(extra={"filename": "x.csv"})},
+            "exactly one file",
+        ),
+    ],
+)
+def test_a_checkout_that_does_not_match_the_pin_is_refused(
+    tmp_path, monkeypatch, changes, match
+):
+    """Each manifest must be the pinned registration of the pinned file, and
+    the file must have the size its manifest states; the build stops before
+    it writes anything."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    root = _chronicle_checkout(
+        tmp_path / "chronicle", kwargs["ssa_csv"], cbo, monkeypatch, **changes
+    )
+    with pytest.raises(ValueError, match=match):
+        annual.build_annual_static_aging(**kwargs, years=[2026], chronicle_root=root)
+    assert not kwargs["output_dir"].exists()
+
+
+def test_a_checkout_file_that_differs_from_its_pin_is_refused(tmp_path, monkeypatch):
+    """A file whose bytes are not the pinned ones fails the build's own
+    digest check, even when its manifest states the pinned digest."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    root = _chronicle_checkout(
+        tmp_path / "chronicle", kwargs["ssa_csv"], cbo, monkeypatch
+    )
+    target = root / annual.SS_AREA_POPULATION_PINS["registrations"]["ssa"]["path"]
+    data = bytearray(target.read_bytes())
+    data[-2] = ord("9") if data[-2] != ord("9") else ord("8")
+    target.write_bytes(bytes(data))
+    pinned = {k: v for k, v in kwargs.items() if k not in ("ssa_csv", "ssa_sha256")}
+    with pytest.raises(ValueError, match="SHA256 mismatch"):
+        annual.build_annual_static_aging(**pinned, years=[2026], chronicle_root=root)
+    assert not kwargs["output_dir"].exists()
+
+
+def test_a_missing_or_linked_checkout_file_is_refused(tmp_path, monkeypatch):
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    with pytest.raises(ValueError, match="not a directory"):
+        annual.build_annual_static_aging(
+            **kwargs, years=[2026], chronicle_root=tmp_path / "nowhere"
+        )
+    root = _chronicle_checkout(
+        tmp_path / "chronicle", kwargs["ssa_csv"], cbo, monkeypatch
+    )
+    target = root / annual.SS_AREA_POPULATION_PINS["registrations"]["cbo"]["path"]
+    target.unlink()
+    target.symlink_to(cbo)
+    with pytest.raises(ValueError, match="regular file, not a link"):
+        annual.build_annual_static_aging(**kwargs, years=[2026], chronicle_root=root)
+    (
+        root / annual.SS_AREA_POPULATION_PINS["registrations"]["ssa"]["manifest_path"]
+    ).unlink()
+    with pytest.raises(ValueError, match="checkout of PolicyEngine/chronicle"):
+        annual.build_annual_static_aging(**kwargs, years=[2026], chronicle_root=root)
+    assert not kwargs["output_dir"].exists()
+
+
+def test_without_a_checkout_the_ssa_file_and_its_digest_are_required(tmp_path):
+    kwargs = local_build_kwargs(tmp_path)
+    without = {k: v for k, v in kwargs.items() if k not in ("ssa_csv", "ssa_sha256")}
+    with pytest.raises(ValueError, match="pass chronicle_root"):
+        annual.build_annual_static_aging(**without)
+    with pytest.raises(ValueError, match="go together"):
+        annual.build_annual_static_aging(**without, ssa_csv=kwargs["ssa_csv"])
+    with pytest.raises(ValueError, match="or chronicle_root"):
+        annual.build_annual_static_aging(**kwargs, demographic_source="cbo")
+    assert not kwargs["output_dir"].exists()
+
+
+def test_the_command_takes_a_chronicle_checkout_instead_of_the_ssa_file():
+    args = annual.command_parser().parse_args(
+        [
+            "--chronicle-root=chronicle",
+            "--model-source=model",
+            f"--model-commit={'c' * 40}",
+            "--model-version=2.2.1",
+            "--output-dir=candidate",
+        ]
+    )
+    assert args.chronicle_root == "chronicle"
+    assert (args.ssa_csv, args.ssa_sha256) == (None, None)
+
+
+def test_the_runtime_record_hashes_the_pin_and_its_reader(monkeypatch):
+    import hashlib
+    from importlib.resources import files
+
+    from microcosm.build import pinned_inputs
+
+    monkeypatch.setattr(annual.importlib.metadata, "version", lambda name: "0")
+    sources = annual._runtime_provenance()["source_sha256"]
+    pin = (
+        files("microcosm.build.us")
+        .joinpath(annual.SS_AREA_POPULATION_PINS_RESOURCE)
+        .read_bytes()
+    )
+    assert sources["us/ss_area_population_pins.json"] == (
+        hashlib.sha256(pin).hexdigest()
+    )
+    assert sources["pinned_inputs.py"] == sha256(Path(pinned_inputs.__file__))

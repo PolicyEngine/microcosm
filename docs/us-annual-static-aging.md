@@ -11,9 +11,10 @@ The same builder projects a build of the local-area release,
 covers the national line.
 
 The inputs are an exact base H5 SHA256 and the ID of the base build it comes
-from (`--parent-release`), the base build's dataset key (`--base-dataset`), an
-exact SSA population CSV SHA256, and the version, full commit, and clean source
-checkout of the imported PolicyEngine-US model. Instead of the first three,
+from (`--parent-release`), the base build's dataset key (`--base-dataset`), the
+population files (a PolicyEngine/chronicle checkout, `--chronicle-root`, or an
+SSA population CSV with its exact SHA256), and the version, full commit, and
+clean source checkout of the imported PolicyEngine-US model. Instead of the first three,
 `--base-build-dir` can name the base build's folder: the builder reads the
 H5's file name, its SHA-256, the build ID and the dataset key from the
 build's manifests, and refuses an H5 whose bytes differ from them. When the
@@ -35,7 +36,7 @@ After setting the input paths and reviewed pins, use the CLI in that environment
 uv run --no-sync python -m microcosm.build.us_annual_static_aging \
   --base-h5 "$BASE_H5" --base-sha256 "$BASE_SHA256" \
   --parent-release "$BASE_BUILD" --base-dataset "$BASE_DATASET" \
-  --ssa-csv "$SSA_CSV" --ssa-sha256 "$SSA_SHA256" \
+  --chronicle-root "$CHRONICLE" \
   --model-source "$MODEL_SOURCE" --model-commit "$MODEL_COMMIT" \
   --model-version "$MODEL_VERSION" --output-dir "$NEW_OUTPUT_DIR" \
   --base-year 2024 --end-year 2035
@@ -47,6 +48,31 @@ which is the default, or `populace_us_2024` for one of the builds the US switch
 moved into folders. The base year's H5 and the family take that key. Each
 projected year's H5 is `microcosm_us_<year>`, written as
 `microcosm_us_<year>.h5`.
+
+`$CHRONICLE` is a checkout of
+[PolicyEngine/chronicle](https://github.com/PolicyEngine/chronicle) at or
+after the commit Microcosm pins. Microcosm ships a pin of the two
+population files Chronicle registers raw-only
+(`microcosm/build/us/ss_area_population_pins.json`, generated from
+Chronicle's manifests at that commit): SSA's 2024 Trustees Report table
+(`ssa-trustees-population-tr2024`, `SSPopJul_TR2024.csv`) and CBO's January
+2026 Social Security area projection (`cbo-ss-area-population-2026-01`,
+`ss_area_population_2026-01.csv`). For each, the builder reads the
+checkout's manifest at the pinned path and refuses it unless it is the
+pinned registration (source and package ids, raw-only) of exactly one file
+with the pinned name and SHA-256; the file must be a regular file of the
+size the manifest states. The build then takes SSA's table as `--ssa-csv`
+with its pinned digest and CBO's file as `--vintage-cbo-csv` (and, under
+`--demographic-source cbo`, as `--cbo-csv` with its pinned digest). An
+argument given explicitly takes precedence over the checkout's file. A
+build from a checkout writes the same weights and tables as one given the
+same files by path; under the default SSA source, its receipts also carry
+the comparison below.
+`inputs.chronicle` in the candidate manifest records the pin's commit, the
+checkout's path and, for each registration used, which arguments it
+supplied. The builder does not check the checkout's own commit; the
+digests are what it checks. Without `--chronicle-root`, `--ssa-csv` and
+`--ssa-sha256` are required, as before.
 
 The builder uses the frame-anchored demographic targets, SSA ages 80–84 pooled at
 80 and 85+ pooled at 85, 300 calibration epochs, seed 0, and a maximum weight ratio
@@ -122,17 +148,20 @@ the model. The receipts do not attest that the selected model's factor series
 were built from it: the model's parameter metadata can cite several vintages
 without saying which supplied a value. Its bytes must hash to
 `CBO_JANUARY_2026_SHA256` in `microcosm.build.us_annual_static_aging`
-(`9f0d8b90...3dfe0`, the bytes
+(`9f0d8b90...3dfe0`, taken from the Chronicle pin that
 [PolicyEngine/chronicle#471](https://github.com/PolicyEngine/chronicle/pull/471)
-pins), whatever `--cbo-sha256` says. The build reads the file once, checks
+registered), whatever `--cbo-sha256` says. `--chronicle-root` supplies this
+file unless `--vintage-cbo-csv` names one. The build reads the file once, checks
 those bytes before it parses them and parses the same bytes, and checks the
 path again at the end; any other file stops the build before it writes
 anything. Under the CBO source, `--cbo-csv` serves for the comparison
 when its `--cbo-sha256` is that digest; the build then reads that file a
 second time, for the comparison, and checks those bytes in the same way.
 Without such a file, each receipt records the comparison as not made, with
-the reason. A default build (the SSA source, no `--vintage-cbo-csv`) gives no
-such file, so its receipts record the comparison as not made.
+the reason. The standard build above (`--chronicle-root`) makes the
+comparison. A build given `--ssa-csv` alone, with neither
+`--chronicle-root` nor `--vintage-cbo-csv`, has no such file, so its
+receipts record the comparison as not made.
 
 The build records all settings in the manifest. Every projected year starts
 from the original frame; years are calculated and serialized individually to
@@ -160,7 +189,9 @@ It contains:
   SHA256.
 - `inputs`, `model`, and `runtime`: SSA pin (`inputs.ssa`), the weights' CBO
   file under the CBO source (`inputs.cbo`), the vintage comparison file when
-  one is read (`inputs.vintage_cbo`), model commit and source hashes, actual
+  one is read (`inputs.vintage_cbo`), the Chronicle registrations a
+  `--chronicle-root` build took them from (`inputs.chronicle`), model commit
+  and source hashes, actual
   implementation hashes (the marital code table's module among them), and
   dependency versions.
 - `metadata.dataset_years`: a map from the source dataset to year-keyed annual

@@ -99,6 +99,7 @@ import shutil
 import subprocess
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from importlib.resources import files
 from numbers import Integral
 from pathlib import Path
 from types import MappingProxyType
@@ -107,7 +108,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from microcosm.build import cps_constants
+from microcosm.build import cps_constants, pinned_inputs
 from microcosm.build.cps_constants import A_MARITL_SS_AREA_STATUS
 from microcosm.calibrate import (
     ADAM,
@@ -209,23 +210,101 @@ _SSA_AGE_BANDS = MappingProxyType({80: 84})
 _AGE_CELL_COLUMN = "_ssa_age_cell"
 _MARITAL_BAND_COLUMN = "_ssa_marital_band"
 _MARITAL_COLUMN = "_ssa_marital_status"
+#: The packaged pin of the two population files Chronicle registers raw-only
+#: (PolicyEngine/chronicle#471): SSA's 2024 Trustees Report table
+#: (``ssa-trustees-population-tr2024``) and CBO's January 2026 Social Security
+#: area population (``cbo-ss-area-population-2026-01``). It names the
+#: Chronicle commit, and for each registration its ids, its manifest's and
+#: file's paths in a Chronicle checkout, and the file's SHA-256 and size, as
+#: the manifests at that commit state them. ``chronicle_root`` reads both
+#: files from a checkout through it (:func:`_chronicle_inputs`).
+SS_AREA_POPULATION_PINS_RESOURCE = "ss_area_population_pins.json"
+#: The registrations the pin must name, by the builder's key for each.
+_PIN_KEYS = ("ssa", "cbo")
+_PIN_FIELDS = (
+    "source_id",
+    "package_id",
+    "registration_kind",
+    "manifest_path",
+    "file_key",
+    "filename",
+    "path",
+    "sha256",
+    "size_bytes",
+    "vintage",
+)
+
+
+def load_ss_area_population_pins() -> Mapping[str, Any]:
+    """The packaged Chronicle pin of the SSA and CBO population files.
+
+    Refuses a pin without exactly the ``ssa`` and ``cbo`` registrations, a
+    field missing, a digest or commit that is not lowercase hex of the right
+    length, a size that is not a positive integer, or a path that is
+    absolute or climbs out of the checkout. The result is read-only.
+    """
+    text = (
+        files("microcosm.build.us")
+        .joinpath(SS_AREA_POPULATION_PINS_RESOURCE)
+        .read_text(encoding="utf-8")
+    )
+    pin = json.loads(text)
+    subject = f"us/{SS_AREA_POPULATION_PINS_RESOURCE}"
+    if pin.get("schema_version") != 1 or pin.get("repository") != (
+        "PolicyEngine/chronicle"
+    ):
+        raise ValueError(f"{subject} must be schema 1 of PolicyEngine/chronicle")
+    if not re.fullmatch(r"[0-9a-f]{40}", str(pin.get("commit"))):
+        raise ValueError(f"{subject} must name a full Chronicle commit")
+    registrations = pin.get("registrations")
+    if not isinstance(registrations, dict) or sorted(registrations) != sorted(
+        _PIN_KEYS
+    ):
+        raise ValueError(f"{subject} must pin exactly {_PIN_KEYS}")
+    checked = {}
+    for key in _PIN_KEYS:
+        entry = registrations[key]
+        missing = [field for field in _PIN_FIELDS if field not in entry]
+        if missing or set(entry) != set(_PIN_FIELDS):
+            raise ValueError(f"{subject}: {key} must have exactly {_PIN_FIELDS}")
+        if not _SHA256.match(str(entry["sha256"])):
+            raise ValueError(f"{subject}: {key}'s sha256 must be 64 lowercase hex")
+        size = entry["size_bytes"]
+        if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+            raise ValueError(f"{subject}: {key}'s size_bytes must be positive")
+        for field in ("manifest_path", "path"):
+            relative = Path(str(entry[field]))
+            if relative.is_absolute() or ".." in relative.parts:
+                raise ValueError(
+                    f"{subject}: {key}'s {field} must stay in the checkout"
+                )
+        checked[key] = MappingProxyType(dict(entry))
+    return MappingProxyType(
+        {
+            "repository": pin["repository"],
+            "commit": pin["commit"],
+            "registrations": MappingProxyType(checked),
+        }
+    )
+
+
+SS_AREA_POPULATION_PINS = load_ss_area_population_pins()
 #: CBO's January 2026 Social Security area population projection, the
 #: comparison baseline Microcosm pins apart from the model:
 #: ``ss_area_population_2026-01.csv`` in US-CBO/cbo-data (commit 284a9566,
-#: unchanged at c22d416f). The receipts do not attest that the selected
-#: model's factor series were built from it: the model's parameter metadata
-#: can cite several vintages without saying which supplied a value. Its
-#: label, as Chronicle's manifest names it, and the SHA-256 of its bytes.
-#: A receipt compares the weights' growth with this file and no other, and
-#: only when the build is given it; a default build records the comparison as
-#: not made, with the reason.
-#: Chronicle PR PolicyEngine/chronicle#471 pins the same bytes (package
-#: cbo-ss-area-population-2026-01); once it merges, this constant moves to
-#: the Chronicle pin.
-CBO_JANUARY_2026_VINTAGE = "cbo_2026_01"
-CBO_JANUARY_2026_SHA256 = (
-    "9f0d8b9032e177f05d3b3dbf853e3fa34c3333098e31845276c45bc55b23dfe0"
-)
+#: unchanged at c22d416f), as Chronicle registers it. The receipts do not
+#: attest that the selected model's factor series were built from it: the
+#: model's parameter metadata can cite several vintages without saying which
+#: supplied a value. Its label, as Chronicle's manifest names it, and the
+#: SHA-256 of its bytes, both from the pin. A receipt compares the weights'
+#: growth with this file and no other: from a Chronicle checkout
+#: (``chronicle_root``), or a file given as ``vintage_cbo_csv``. A build given
+#: neither records the comparison as not made, with the reason.
+CBO_JANUARY_2026_VINTAGE = SS_AREA_POPULATION_PINS["registrations"]["cbo"]["vintage"]
+CBO_JANUARY_2026_SHA256 = SS_AREA_POPULATION_PINS["registrations"]["cbo"]["sha256"]
+#: SSA's 2024 Trustees Report population table, as Chronicle registers it:
+#: the file a build from a Chronicle checkout takes as ``ssa_csv``.
+SSA_TR2024_SHA256 = SS_AREA_POPULATION_PINS["registrations"]["ssa"]["sha256"]
 #: The Adam settings the builder's signature defaults to; raking takes neither.
 _ADAM_DEFAULTS = MappingProxyType({"epochs": 300, "seed": 0})
 #: The weight cap Adam and fixed-bounds raking take when none is given.
@@ -356,6 +435,83 @@ def _pinned_bytes(path: Path, expected: str) -> bytes:
     if hashlib.sha256(data).hexdigest() != expected:
         raise ValueError(f"SHA256 mismatch for {path}")
     return data
+
+
+def _chronicle_inputs(root: Path) -> dict[str, dict[str, Any]]:
+    """The SSA and CBO population files in a Chronicle checkout, checked
+    against the packaged pin (:data:`SS_AREA_POPULATION_PINS`).
+
+    For each pinned registration, the checkout's manifest must be that
+    registration (its source and package ids, raw-only) and register exactly
+    one file: the pinned file name with the pinned SHA-256
+    (:data:`SSA_TR2024_SHA256` or :data:`CBO_JANUARY_2026_SHA256`). The file
+    must be a regular file, not a link, of the size the manifest states. Its
+    bytes are not read here: the build reads each file once and checks those
+    bytes against the same digest (:func:`_pinned_bytes`), which fixes the
+    size the pin records. The checkout's own commit is not checked; the
+    digests are.
+
+    Returns, by key (``ssa``, ``cbo``), the file's path, its digest and the
+    registration record the candidate manifest stores.
+    """
+    if not root.is_dir():
+        raise ValueError(f"chronicle_root {root} is not a directory")
+    digests = {"ssa": SSA_TR2024_SHA256, "cbo": CBO_JANUARY_2026_SHA256}
+    inputs = {}
+    for key in _PIN_KEYS:
+        pin = SS_AREA_POPULATION_PINS["registrations"][key]
+        manifest_path = root / pin["manifest_path"]
+        if not manifest_path.is_file():
+            raise ValueError(
+                f"{root} has no {pin['manifest_path']}; chronicle_root must be a "
+                "checkout of PolicyEngine/chronicle at or after "
+                f"{SS_AREA_POPULATION_PINS['commit']}"
+            )
+        manifest, entries = pinned_inputs.manifest_files(manifest_path)
+        expected = {
+            field: pin[field]
+            for field in ("source_id", "package_id", "registration_kind")
+        }
+        found = {field: manifest.get(field) for field in expected}
+        if found != expected:
+            raise ValueError(
+                f"{manifest_path} registers {found}, not the pinned {expected}"
+            )
+        if list(entries) != [pin["file_key"]]:
+            raise ValueError(
+                f"{manifest_path} must register exactly one file, "
+                f"{pin['file_key']!r}; it registers {sorted(entries)}"
+            )
+        entry = entries[pin["file_key"]]
+        if (entry.get("filename"), entry.get("sha256")) != (
+            pin["filename"],
+            digests[key],
+        ):
+            raise ValueError(
+                f"{manifest_path} registers {entry.get('filename')} with SHA-256 "
+                f"{entry.get('sha256')}, not the pinned {pin['filename']} with "
+                f"SHA-256 {digests[key]}"
+            )
+        path = root / pin["path"]
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"{path} must be a regular file, not a link")
+        size = path.stat().st_size
+        if str(size) != str(entry.get("size_bytes")):
+            raise ValueError(
+                f"{path} has {size} bytes; {manifest_path} registers "
+                f"{entry.get('size_bytes')}"
+            )
+        inputs[key] = {
+            "path": path,
+            "sha256": digests[key],
+            "record": {
+                **expected,
+                "manifest_path": pin["manifest_path"],
+                "path": pin["path"],
+                "sha256": digests[key],
+            },
+        }
+    return inputs
 
 
 @dataclass(frozen=True)
@@ -563,6 +719,13 @@ def _runtime_provenance() -> dict:
     sources["annual_static_aging.py"] = _sha256(Path(__file__))
     # The A_MARITL mapping the marital margin and composition receipts read.
     sources["cps_constants.py"] = _sha256(Path(cps_constants.__file__))
+    # The Chronicle pin that sets the population digests, and its reader.
+    sources["pinned_inputs.py"] = _sha256(Path(pinned_inputs.__file__))
+    sources[f"us/{SS_AREA_POPULATION_PINS_RESOURCE}"] = hashlib.sha256(
+        files("microcosm.build.us")
+        .joinpath(SS_AREA_POPULATION_PINS_RESOURCE)
+        .read_bytes()
+    ).hexdigest()
     return {
         "source_sha256": sources,
         "versions": {
@@ -1621,8 +1784,8 @@ def _vintage_record(
 
 def build_annual_static_aging(
     *,
-    ssa_csv: str | Path,
-    ssa_sha256: str,
+    ssa_csv: str | Path | None = None,
+    ssa_sha256: str | None = None,
     model_source: str | Path,
     model_commit: str,
     model_version: str,
@@ -1650,6 +1813,7 @@ def build_annual_static_aging(
     cbo_csv: str | Path | None = None,
     cbo_sha256: str | None = None,
     vintage_cbo_csv: str | Path | None = None,
+    chronicle_root: str | Path | None = None,
 ) -> dict:
     """Build a fresh local candidate, requiring explicit source and input pins.
 
@@ -1690,7 +1854,19 @@ def build_annual_static_aging(
     when ``cbo_sha256`` is the January 2026 digest. Its bytes must hash to
     :data:`CBO_JANUARY_2026_SHA256`, whatever ``cbo_sha256`` says: any other
     file is refused before it is parsed. Without such a file the receipts
-    record the comparison as not made, with the reason. The SSA, CBO and
+    record the comparison as not made, with the reason.
+
+    ``chronicle_root`` is a checkout of PolicyEngine/chronicle. The build
+    then takes the files Chronicle registers (:func:`_chronicle_inputs`,
+    checked against the packaged pin): SSA's 2024 Trustees Report table as
+    ``ssa_csv`` with its pinned digest, unless ``ssa_csv`` and
+    ``ssa_sha256`` are given; CBO's January 2026 file as
+    ``vintage_cbo_csv``, unless that is given; and, under the CBO source,
+    the same file as ``cbo_csv`` with its pinned digest, unless ``cbo_csv``
+    and ``cbo_sha256`` are given. So a build from a checkout makes the
+    comparison. The candidate manifest records which inputs came from which
+    registration (``inputs.chronicle``). Without ``chronicle_root``,
+    ``ssa_csv`` and ``ssa_sha256`` are required. The SSA, CBO and
     comparison files are each read once, their bytes checked against their
     digests and parsed from those same bytes, so a file changed after the
     check cannot reach the weights or the receipts; each path is checked
@@ -1725,10 +1901,19 @@ def build_annual_static_aging(
             f"demographic_source must be one of {DEMOGRAPHIC_SOURCES}, got "
             f"{demographic_source!r}"
         )
+    if (ssa_csv is None) != (ssa_sha256 is None):
+        raise ValueError("ssa_csv and ssa_sha256 go together")
+    if ssa_csv is None and chronicle_root is None:
+        raise ValueError(
+            "pass chronicle_root (a PolicyEngine/chronicle checkout), or ssa_csv "
+            "with ssa_sha256"
+        )
     if (cbo_csv is None) != (cbo_sha256 is None):
         raise ValueError("cbo_csv and cbo_sha256 go together")
-    if demographic_source == CBO_SOURCE and cbo_csv is None:
-        raise ValueError("demographic_source='cbo' needs cbo_csv and cbo_sha256")
+    if demographic_source == CBO_SOURCE and cbo_csv is None and chronicle_root is None:
+        raise ValueError(
+            "demographic_source='cbo' needs cbo_csv and cbo_sha256, or chronicle_root"
+        )
     if demographic_source != CBO_SOURCE and cbo_csv is not None:
         raise ValueError(
             "cbo_csv is the weights' file under demographic_source='cbo'; to "
@@ -1844,6 +2029,31 @@ def build_annual_static_aging(
     # Keep the logical suffix required by the native loader; hashing and reads
     # still follow the link to authenticate the actual bytes.
     base = Path(base_h5).expanduser().absolute()
+    # Files taken from a Chronicle checkout, by the argument each stands in
+    # for, recorded under the candidate manifest's inputs.chronicle.
+    chronicle_record = None
+    if chronicle_root is not None:
+        root = Path(chronicle_root).expanduser().absolute()
+        registered = _chronicle_inputs(root)
+        taken: dict[str, list[str]] = {}
+        if ssa_csv is None:
+            ssa_csv, ssa_sha256 = registered["ssa"]["path"], registered["ssa"]["sha256"]
+            taken.setdefault("ssa", []).append("ssa_csv")
+        if demographic_source == CBO_SOURCE and cbo_csv is None:
+            cbo_csv, cbo_sha256 = registered["cbo"]["path"], registered["cbo"]["sha256"]
+            taken.setdefault("cbo", []).append("cbo_csv")
+        if vintage_cbo_csv is None:
+            vintage_cbo_csv = registered["cbo"]["path"]
+            taken.setdefault("cbo", []).append("vintage_cbo_csv")
+        chronicle_record = {
+            "repository": SS_AREA_POPULATION_PINS["repository"],
+            "pin_commit": SS_AREA_POPULATION_PINS["commit"],
+            "root": str(root),
+            "registrations": {
+                key: {**registered[key]["record"], "used_as": arguments}
+                for key, arguments in sorted(taken.items())
+            },
+        }
     ssa = Path(ssa_csv).expanduser().absolute()
     cbo = None if cbo_csv is None else Path(cbo_csv).expanduser().absolute()
     _check_pin(base, base_sha256)
@@ -2094,6 +2304,7 @@ def build_annual_static_aging(
                 if comparison.path is not None
                 else {}
             ),
+            **({"chronicle": chronicle_record} if chronicle_record is not None else {}),
         },
         "model": model,
         "runtime": runtime,
@@ -2301,14 +2512,32 @@ def command_parser() -> argparse.ArgumentParser:
     """The command's arguments, which name :func:`build_annual_static_aging`'s."""
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in (
-        "ssa-csv",
-        "ssa-sha256",
         "model-source",
         "model-commit",
         "model-version",
         "output-dir",
     ):
         parser.add_argument(f"--{argument}", required=True)
+    parser.add_argument(
+        "--chronicle-root",
+        help=(
+            "A checkout of PolicyEngine/chronicle. The build takes SSA's 2024 "
+            "Trustees Report table (as --ssa-csv) and CBO's January 2026 Social "
+            "Security area population (as --vintage-cbo-csv, and as --cbo-csv "
+            "under --demographic-source cbo) from the files Chronicle registers, "
+            "each checked against the pin Microcosm ships "
+            f"(us/{SS_AREA_POPULATION_PINS_RESOURCE}). An argument given "
+            "explicitly takes precedence over the checkout's file."
+        ),
+    )
+    parser.add_argument(
+        "--ssa-csv",
+        help=(
+            "SSA's Trustees Report population table; needs --ssa-sha256. "
+            "Required without --chronicle-root."
+        ),
+    )
+    parser.add_argument("--ssa-sha256", help="The SHA-256 of --ssa-csv.")
     parser.add_argument(
         "--base-build-dir",
         help=(
@@ -2424,7 +2653,8 @@ def command_parser() -> argparse.ArgumentParser:
         help=(
             "CBO's Social Security area population projection behind the "
             "weights' cells; with --demographic-source cbo only. Needs "
-            "--cbo-sha256."
+            "--cbo-sha256, unless --chronicle-root supplies CBO's January 2026 "
+            "file."
         ),
     )
     parser.add_argument("--cbo-sha256", help="The SHA-256 of --cbo-csv.")
@@ -2436,8 +2666,8 @@ def command_parser() -> argparse.ArgumentParser:
             "receipt compares the weights' growth with. "
             "Its SHA-256 must be the one Microcosm pins; any other file is "
             "refused. With --demographic-source cbo, --cbo-csv serves when it "
-            "is that file. Without one, the receipts record the comparison as "
-            "not made."
+            "is that file; --chronicle-root supplies it too. Without any of "
+            "them, the receipts record the comparison as not made."
         ),
     )
     parser.add_argument(
