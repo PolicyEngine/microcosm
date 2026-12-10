@@ -190,13 +190,21 @@ def test_real_engine_refuses_a_batched_medicaid_cost_target() -> None:
     ) in aggregate_periods[1]
     assert pool_cost[0] == 0
     assert np.all(pool_cost[1:] > 0)
-    assert np.any(unguarded_cost != pool_cost)
-    assert np.dot(unguarded_cost, weights) > np.dot(pool_cost, weights)
+    # A one-household engine sets each enrollee's relative index to 1.0 (its
+    # own cell mean), so it moves cost between households. The index keeps
+    # each cell's enrollment-weighted mean at 1.0, so the weighted total does
+    # not move: the guard protects each household's contribution to the
+    # target, not the total.
+    changed = ~np.isclose(unguarded_cost, pool_cost, rtol=1e-6, atol=0.0)
+    assert changed.sum() >= 2
+    np.testing.assert_allclose(
+        np.dot(unguarded_cost, weights), np.dot(pool_cost, weights), rtol=1e-9
+    )
     print(
         f"Medicaid control: enrollees={enrolled}, "
         f"whole_pool_weighted={np.dot(pool_cost, weights):.9g}, "
         f"unguarded_batch_size_1_weighted={np.dot(unguarded_cost, weights):.9g}, "
-        f"changed_households={np.count_nonzero(unguarded_cost != pool_cost)}"
+        f"changed_households={int(changed.sum())}"
     )
 
     for batch_size in (1, 2):
@@ -509,14 +517,17 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
     assert isinstance(projected, USSingleYearDataset)
     # The forward-read review relies on this: a later year of the projection
     # holds a column only when PERIOD does.
+    base_columns = {
+        name: set(table.columns)
+        for name, table in zip(projected.table_names, projected.tables, strict=True)
+    }
     extended = extend_single_year_dataset(projected)
     first = extended.datasets[min(extended.datasets)]
     assert int(first.time_period) == int(builder.PERIOD)
+    assert len(extended.datasets) > 1
     for year, later in extended.datasets.items():
-        for name, table, base in zip(
-            later.table_names, later.tables, first.tables, strict=True
-        ):
-            assert set(table.columns) <= set(base.columns), (year, name)
+        for name, table in zip(later.table_names, later.tables, strict=True):
+            assert set(table.columns) <= base_columns[name], (year, name)
 
     targets = (
         _soi("agi_amount", "adjusted_gross_income"),

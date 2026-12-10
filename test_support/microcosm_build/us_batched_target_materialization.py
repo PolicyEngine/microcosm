@@ -627,7 +627,10 @@ def _real_engine_frame() -> Frame:
 
 def _medicaid_frame() -> Frame:
     """Four California parents with children; the first parent's earnings
-    exceed the other three parents' earnings."""
+    exceed the other three parents' earnings. Ages differ within each Medicaid
+    cost cell, so the age-rated SLCSP index differs within a cell and
+    policyengine-us 2.180.7's relative cost index (each enrollee's index over
+    the cell's enrollment-weighted mean) depends on who else is in the engine."""
 
     n_households = 4
     household_ids = np.arange(1, n_households + 1, dtype="int64")
@@ -640,7 +643,7 @@ def _medicaid_frame() -> Frame:
             "person_family_id": np.repeat(household_ids * 1000, 2),
             "person_marital_unit_id": np.arange(1, 2 * n_households + 1, dtype="int64")
             * 10_000,
-            "age": np.tile([30.0, 5.0], n_households),
+            "age": np.asarray([30.0, 5.0, 25.0, 15.0, 45.0, 16.0, 60.0, 17.0]),
             "employment_income_before_lsr": np.asarray(
                 [400_000.0, 0.0, 12_000.0, 0.0, 15_000.0, 0.0, 5_000.0, 0.0]
             ),

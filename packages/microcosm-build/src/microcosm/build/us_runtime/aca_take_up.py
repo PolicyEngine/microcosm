@@ -991,6 +991,18 @@ def prepare_us_aca_fpl_fill_draws_from_manifest(
     return result
 
 
+def _anchored_share(anchored: np.ndarray, weights: np.ndarray) -> float:
+    """Return the anchored share of a group's weight, by count when it has none.
+
+    The count rule matches ``_weighted_midpoint_ranks``, which ranks a group
+    with no weight by count.
+    """
+    total_w = float(weights.sum())
+    if np.isfinite(total_w) and total_w > 0.0:
+        return float(weights[anchored].sum()) / total_w
+    return float(anchored.mean())
+
+
 def _safe_below_f32(bound: np.ndarray, floor: np.ndarray) -> np.ndarray:
     bound_f32 = np.asarray(bound, dtype=np.float32)
     floor_f32 = np.asarray(floor, dtype=np.float32)
@@ -1283,7 +1295,39 @@ def derive_us_aca_price_response_inputs(
 
     draw = np.full(n, np.nan, dtype=np.float32)
 
-    # 1. Anchored on-domain takers -> [0, 0.5 * p_ref)
+    # Each group's anchored takers get [0, a * p_ref) and its other takers
+    # [a * p_ref, p_ref), where a is the anchored share of the group's taker
+    # weight. A group is a (state, band) cell on the domain and all the
+    # unsubsidized buyers off it, as the ranks below are. Each group's taker
+    # draws are then uniform on [0, p_ref) by weight, so under the exit rule of
+    # effective_takes_up_aca (exit when draw >= p_ref * exp(-dq)) a share
+    # 1 - exp(-dq) of its taker weight exits whatever a is, as the constant
+    # semi-elasticity it documents requires, and anchored takers exit last.
+    # The split stays below p_ref so that zero-weight unanchored takers still
+    # draw below it.
+    anchored_share = np.zeros(n, dtype=np.float64)
+    on_taker_idx = np.flatnonzero(on_domain & takes_up_sub)
+    if on_taker_idx.size > 0:
+        taker_cells = pd.DataFrame(
+            {"state": states[on_taker_idx], "band": bands[on_taker_idx]},
+            index=on_taker_idx,
+        )
+        for _, group_pos in taker_cells.groupby(
+            ["state", "band"], sort=False
+        ).indices.items():
+            idx = on_taker_idx[group_pos]
+            anchored_share[idx] = _anchored_share(anchored_sub[idx], weights[idx])
+    off_taker_idx = np.flatnonzero(~on_domain & takes_up_unsub)
+    if off_taker_idx.size > 0:
+        anchored_share[off_taker_idx] = _anchored_share(
+            anchored_unsub[off_taker_idx], unsub_weights[off_taker_idx]
+        )
+    split = np.minimum(
+        (anchored_share.astype(np.float32) * p_ref_f32).astype(np.float32),
+        np.nextafter(p_ref_f32, np.float32(0.0)),
+    )
+
+    # 1. Anchored on-domain takers -> [0, a * p_ref)
     anc_on_mask = on_domain & takes_up_sub & anchored_sub
     anc_on_idx = np.flatnonzero(anc_on_mask)
     if anc_on_idx.size > 0:
@@ -1296,15 +1340,14 @@ def derive_us_aca_price_response_inputs(
         ).indices.items():
             idx = anc_on_idx[group_pos]
             ranks = _weighted_midpoint_ranks(idx, u_base, fill_draw, tie_key, weights)
-            half_p = (np.float32(0.5) * p_ref_f32[idx]).astype(np.float32)
-            hi = np.nextafter(half_p, np.float32(0.0))
+            hi = np.nextafter(split[idx], np.float32(0.0))
             draw[idx] = np.clip(
                 (ranks * hi.astype(np.float64)).astype(np.float32),
                 np.float32(0.0),
                 hi,
             )
 
-    # 2. Unanchored on-domain takers -> [0.5 * p_ref, p_ref) in aca_fill_draw rank order
+    # 2. Unanchored on-domain takers -> [a * p_ref, p_ref) in aca_fill_draw rank order
     unanc_on_mask = on_domain & takes_up_sub & ~anchored_sub
     unanc_on_idx = np.flatnonzero(unanc_on_mask)
     if unanc_on_idx.size > 0:
@@ -1317,7 +1360,7 @@ def derive_us_aca_price_response_inputs(
         ).indices.items():
             idx = unanc_on_idx[group_pos]
             ranks = _weighted_midpoint_ranks(idx, fill_draw, u_base, tie_key, weights)
-            lo = (np.float32(0.5) * p_ref_f32[idx]).astype(np.float32)
+            lo = split[idx]
             hi = _safe_below_f32(p_ref_f32[idx], lo)
             vals = (
                 lo.astype(np.float64)
@@ -1326,15 +1369,14 @@ def derive_us_aca_price_response_inputs(
             draw[idx] = np.clip(vals, lo, hi)
 
     # 3. Off-domain unsubsidized buyers -> [0, p_ref)
-    #    NOW_MRKUN == 1 anchored buyers sit in [0, 0.5 * p_ref), unanchored
-    #    unsubsidized buyers sit in [0.5 * p_ref, p_ref).
+    #    NOW_MRKUN == 1 anchored buyers sit in [0, a * p_ref), unanchored
+    #    unsubsidized buyers sit in [a * p_ref, p_ref).
     unsub_anc_idx = np.flatnonzero(~on_domain & takes_up_unsub & anchored_unsub)
     if unsub_anc_idx.size > 0:
         ranks = _weighted_midpoint_ranks(
             unsub_anc_idx, u_base, fill_draw, tie_key, unsub_weights
         )
-        half_p = (np.float32(0.5) * p_ref_f32[unsub_anc_idx]).astype(np.float32)
-        hi = np.nextafter(half_p, np.float32(0.0))
+        hi = np.nextafter(split[unsub_anc_idx], np.float32(0.0))
         draw[unsub_anc_idx] = np.clip(
             (ranks * hi.astype(np.float64)).astype(np.float32),
             np.float32(0.0),
@@ -1346,7 +1388,7 @@ def derive_us_aca_price_response_inputs(
         ranks = _weighted_midpoint_ranks(
             unsub_unanc_idx, u_base, fill_draw, tie_key, unsub_weights
         )
-        lo = (np.float32(0.5) * p_ref_f32[unsub_unanc_idx]).astype(np.float32)
+        lo = split[unsub_unanc_idx]
         hi = _safe_below_f32(p_ref_f32[unsub_unanc_idx], lo)
         vals = (
             lo.astype(np.float64)
@@ -1561,28 +1603,18 @@ def _calibrate_us_aca_binary_assignment_from_manifest(
             "US binary assignment calibration requires precomputed draw column "
             f"{draw_column!r} (require_draw=true)."
         )
-    effective_context = context
-    if targets_asset is not None:
-        if targets_asset != CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE:
-            raise SourceRuntimeError(
-                "US binary assignment calibration requires targets_asset="
-                f"{CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE!r}, got {targets_asset!r}."
-            )
-        targets_list = params.get("targets", ())
-        if (
-            isinstance(targets_list, (list, tuple))
-            and US_ACA_UNSUBSIDIZED_TARGET_TABLE in targets_list
-            and US_ACA_UNSUBSIDIZED_TARGET_TABLE not in context.tables
-        ):
-            effective_context = replace(
-                context,
-                tables={
-                    **context.tables,
-                    US_ACA_UNSUBSIDIZED_TARGET_TABLE: (
-                        load_cms_aca_oep_2024_unsubsidized_state_targets()
-                    ),
-                },
-            )
+    # The unsubsidized counts are required like the APTC counts: a caller that
+    # runs the stage on part of the rows passes the counts left for those rows,
+    # and the national tool passes the full counts
+    # (_with_aca_marketplace_source_outputs).
+    if (
+        targets_asset is not None
+        and targets_asset != CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE
+    ):
+        raise SourceRuntimeError(
+            "US binary assignment calibration requires targets_asset="
+            f"{CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE!r}, got {targets_asset!r}."
+        )
 
     working = frame
     temp_domain_col: str | None = None
@@ -1606,7 +1638,7 @@ def _calibrate_us_aca_binary_assignment_from_manifest(
 
     delegated = replace(operation, parameters=params)
     result = us_source_runtime.calibrate_us_binary_assignment_from_manifest(
-        working, delegated, effective_context
+        working, delegated, context
     )
     if temp_domain_col is not None and temp_domain_col in result.columns:
         result = result.drop(columns=[temp_domain_col])
