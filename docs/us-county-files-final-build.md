@@ -279,7 +279,7 @@ R2 can run again on a staging R1 has already written:
    package: about 3 hours, with no new materialize.
 
 The staging has to come from an R1 with microcosm#1720's staging stages. The
-5 December staging predates them: 14 columns they fill are null on its ACS
+5 December staging predates them: 25 columns they fill are null on its ACS
 rows, so the reviewed-fill check of step 2 refuses it, as materialize would
 (`NEVER_DEFAULT_FILLED`).
 
