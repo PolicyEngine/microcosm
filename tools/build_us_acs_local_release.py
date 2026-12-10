@@ -365,6 +365,7 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
+from microcosm.build.us_runtime.target_rows import TargetRows, household_values
 from microcosm.data import build_checks
 from microcosm.data.build_folder_manifests import (
     publication_commands,
@@ -2006,14 +2007,22 @@ class MaterializedSurface:
 
 
 def _check_district_rows_against_parents(
-    parents, captured, target_households, measure_of, *, n_chunk: int, tally: dict
+    parents,
+    captured,
+    target_rows: TargetRows,
+    target_households,
+    measure_of,
+    *,
+    n_chunk: int,
+    tally: dict,
 ) -> None:
-    """Every chunk: each stored district row against its state parent's column.
+    """Every chunk: each stored district row against its state parent's values.
 
     ``parents`` comes from ``cd_surface.district_row_parents``. A strict
     (``state_cd``) block's district rows partition the parent's state, so the
     float32 values stored for them, laid side by side, must equal the parent's
-    directly materialized column on every household of the chunk, bit for bit.
+    directly materialized values (its target row in ``target_rows``) on every
+    household of the chunk, bit for bit.
     A fallback parent (another mode's same-concept state row) is compared on
     the row's own households. Unlike the first-chunk row check, this covers
     every household each concept touches, so it cannot be vacuous.
@@ -2029,7 +2038,9 @@ def _check_district_rows_against_parents(
             strict_blocks[parent_name].append(index)
             continue
         positions, values = captured[index]
-        direct = target_households[measure_of[parent_name]].to_numpy(dtype=np.float32)
+        direct = household_values(
+            target_rows, measure_of[parent_name], household=target_households
+        ).astype(np.float32)
         if not np.array_equal(values, direct[positions]):
             differing = int((values != direct[positions]).sum())
             raise RuntimeError(
@@ -2051,7 +2062,9 @@ def _check_district_rows_against_parents(
                 )
             written[positions] = True
             rebuilt[positions] = values
-        direct = target_households[measure_of[parent_name]].to_numpy(dtype=np.float32)
+        direct = household_values(
+            target_rows, measure_of[parent_name], household=target_households
+        ).astype(np.float32)
         if not np.array_equal(rebuilt, direct):
             outside = np.flatnonzero(~written & (direct != 0))
             if len(outside):
@@ -2066,7 +2079,7 @@ def _check_district_rows_against_parents(
             differing = int((rebuilt != direct).sum())
             raise RuntimeError(
                 f"The stored district rows of {parent_name} do not rebuild its "
-                f"directly materialized column ({differing} household(s)); the "
+                f"directly materialized values ({differing} household(s)); the "
                 "carrier split is not exact for this surface."
             )
         checked += 1
@@ -2222,7 +2235,7 @@ def _materialize_chunk(
     Returns what the chunk adds to the target matrix and to the checks
     (``LocalMaterializeChunkResult``), the same in the materialize process (a
     serial run) and in a pool worker. The chunk's own district rows are
-    compared with their state parents' columns, and chunk 0 also compares one
+    compared with their state parents' target rows, and chunk 0 also compares one
     directly materialized district row per carrier with the row stored from
     its carrier.
 
@@ -2251,7 +2264,12 @@ def _materialize_chunk(
         if chunk_index == 0 and plan.split
         else ()
     )
-    target_frame, compiled_registry, _ = release_tool._materialize_target_frame(
+    (
+        target_frame,
+        target_rows,
+        compiled_registry,
+        _,
+    ) = release_tool._materialize_target_frame_and_rows(
         sub_frame,
         plan.engine_specs + check_specs,
         maximum_microsim_batch_size=batch,
@@ -2278,7 +2296,7 @@ def _materialize_chunk(
             assembler.add_column(
                 index,
                 low,
-                target_households[measure].to_numpy(dtype=np.float64),
+                household_values(target_rows, measure, household=target_households),
                 name=plan.declared[index].name,
             )
     rows_without_parent_check = None
@@ -2287,7 +2305,7 @@ def _materialize_chunk(
     if plan.split:
         by_name = {spec.name: spec for spec in plan.declared}
         carriers = {
-            carrier: target_households[carrier].to_numpy(dtype=np.float64)
+            carrier: household_values(target_rows, carrier, household=target_households)
             for carrier in sorted(set(plan.carrier_of.values()))
             if carrier in compiled_names
         }
@@ -2313,6 +2331,7 @@ def _materialize_chunk(
         _check_district_rows_against_parents(
             parents,
             captured,
+            target_rows,
             target_households,
             {name: by_name[name].measure for name, _strict in parents.values()},
             n_chunk=n_chunk,
@@ -2327,7 +2346,9 @@ def _materialize_chunk(
                         f"carrier check spec {spec.name} or its carrier "
                         f"{carrier} did not materialize."
                     )
-                direct = target_households[spec.measure].to_numpy(dtype=np.float64)
+                direct = household_values(
+                    target_rows, spec.measure, household=target_households
+                )
                 positions, values = captured[index_of[spec.name]]
                 stored = np.zeros(n_chunk, dtype=np.float32)
                 stored[positions] = values
@@ -2357,7 +2378,8 @@ def _materialize_chunk(
                 "checked": checked,
             }
     matrix_parts = assembler.parts()
-    del target_frame, compiled_registry, target_households, sub_frame, assembler
+    del target_frame, target_rows, compiled_registry, target_households
+    del sub_frame, assembler
     return LocalMaterializeChunkResult(
         chunk_index=chunk_index,
         households=n_chunk,
@@ -2844,11 +2866,13 @@ def materialize_chunked(
 
     One full-frame Microsimulation caches the entire dependency closure of
     the SOI components (the 1.6M-row jetsam class), so the unchanged
-    production ``_materialize_target_frame`` runs on whole-household
+    production ``_materialize_target_frame_and_rows`` runs on whole-household
     sub-frames; each chunk's calc cache dies with its simulation. Each
-    chunk's measure columns go straight into a (targets x households) CSR
-    matrix with float32 values (``SparseTargetAssembler``): no dense
-    households x targets matrix exists at any point.
+    chunk's values are read from the target rows it returns, laid out over
+    the chunk's households (``household_values``), and go straight into a
+    (targets x households) CSR matrix with float32 values
+    (``SparseTargetAssembler``): no dense households x targets matrix
+    exists at any point.
 
     District SOI rows are not materialized one column each. The engine pass
     materializes one geography-free carrier per distinct SOI concept, and
