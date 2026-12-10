@@ -1939,3 +1939,85 @@ def test_a_file_changed_while_it_is_read_is_refused(tmp_path):
     path.write_bytes(b"second")
     with pytest.raises(BackcastInputError, match="changed while it was read"):
         us._require_unchanged(path, digest)
+
+
+def test_us_entry_points_read_names_digests_and_numbers_as_written(tmp_path):
+    """The round-18 review and the round-19 table. A quantity name chose its
+    quantity through its own comparison; a Chronicle digest that said it
+    equalled every digest passed any file; an engine series identifier that
+    denied its prefix stayed a projection; series inputs, captures, the
+    engine version, quantity names and argv were taken as given; and a
+    variant's 3e-324 and 7e-324 both read as 5e-324."""
+
+    class Agrees(str):
+        def __eq__(self, other):
+            return True
+
+        def __ne__(self, other):
+            return False
+
+        __hash__ = str.__hash__
+
+    class Hides(str):
+        def startswith(self, *args):
+            return False
+
+    assert us.us_quantity(Agrees("soi_wages")).name == "soi_wages"
+    with pytest.raises(BackcastInputError, match="A US quantity name is a string"):
+        us.us_quantity(5)
+    with pytest.raises(BackcastInputError, match="not one string"):
+        us.run_us_backcast(
+            None,
+            base_year=2022,
+            target_year=2023,
+            methods=(),
+            inputs=None,
+            actuals=ActualSet([]),
+            quantities="soi_wages",
+        )
+
+    facts = tmp_path / "facts.jsonl"
+    facts.write_text("")
+    for given in (Agrees("0" * 64), ""):
+        with pytest.raises(BackcastInputError, match="sha256"):
+            us.chronicle_soi_actuals(facts, years=(2022,), expected_sha256=given)
+
+    years = (2020, 2021)
+    hidden = us.SeriesInputs(
+        series=SeriesProjection(totals={"wages": {2020: 1.0, 2021: 1.1}}),
+        column_series={"employment_income_before_lsr": "wages"},
+        series_ids={"wages": Hides(us.ENGINE_SERIES_PREFIX + "wages")},
+        source="synthetic engine",
+        projected_inputs=frozenset({"wages"}),
+    )
+    with pytest.raises(BackcastInputError, match="not in ENGINE_OUTTURNS"):
+        us.engine_outturn_identities(
+            hidden, ActualSet([]), years, [], engine_version="9.9.9"
+        )
+    plain = replace(hidden, series_ids={"wages": us.ENGINE_SERIES_PREFIX + "wages"})
+    with pytest.raises(BackcastInputError, match="engine_version is a string"):
+        us.engine_outturn_identities(plain, ActualSet([]), years, [], engine_version=5)
+    with pytest.raises(BackcastInputError, match="must be a SeriesInputs"):
+        us.engine_outturn_identities(object(), ActualSet([]), years, [])
+    with pytest.raises(BackcastInputError, match="not a Quantity"):
+        us.engine_outturn_identities(
+            plain, ActualSet([]), years, ["soi_wages"], engine_version="9.9.9"
+        )
+
+    captures = us.load_captures()
+    read = us._read_captures({Agrees(n): c for n, c in captures.items()})
+    assert read == captures
+    assert all(type(name) is str for name in read)
+    name, capture = next((n, c) for n, c in captures.items() if not c.rendered_from)
+    with pytest.raises(BackcastInputError, match="malformed sha256"):
+        us._read_captures({name: replace(capture, sha256="0")})
+    with pytest.raises(BackcastInputError, match="maps names to Capture entries"):
+        us.us_actuals((2022,), captures={name: "bytes"})
+
+    assert us._option_value("0.5") == 0.5
+    assert us._option_value("[0.1, 2]") == [0.1, 2]
+    assert us._option_value("chi_square") == "chi_square"
+    with pytest.raises(BackcastInputError, match="rounded below its normal range"):
+        us._option_value("3e-324")
+    with pytest.raises(BackcastInputError, match="argv holds a value that is not a"):
+        us.main(["--base-year", 2023])

@@ -112,6 +112,7 @@ from microcosm.calibrate.backcast import (
     Quantity,
     Source,
     _as_float,
+    _checked_tables,
     _column_values,
     _factor_text,
     _float_values,
@@ -120,6 +121,7 @@ from microcosm.calibrate.backcast import (
     _log_growth,
     _read_collection,
     _same_growth,
+    _text,
     _typed,
     backcast,
     backcast_markdown,
@@ -365,33 +367,76 @@ def load_captures() -> dict[str, Capture]:
         raise BackcastInputError(f"{CAPTURE_MANIFEST} has the wrong kind.")
     captures = {}
     for name, entry in payload["captures"].items():
-        capture = Capture(name=name, **entry)
-        if not capture.url.startswith("https://"):
-            raise BackcastInputError(f"Capture {name!r} has a non-https URL.")
-        if not _DATE.match(capture.retrieved):
-            raise BackcastInputError(f"Capture {name!r} has no ISO retrieval date.")
-        if not _SHA256.match(capture.sha256):
-            raise BackcastInputError(f"Capture {name!r} has a malformed sha256.")
-        if bool(capture.archive_member) != bool(capture.archive_sha256):
-            raise BackcastInputError(
-                f"Capture {name!r} names an archive member without the archive "
-                "digest, or the reverse."
-            )
-        if bool(capture.rendered_from) != bool(capture.renderer):
-            raise BackcastInputError(
-                f"Capture {name!r} names a rendering source without its "
-                "renderer, or the reverse."
-            )
-        if capture.original_url and not capture.original_url.startswith("https://"):
-            raise BackcastInputError(f"Capture {name!r} has a non-https original URL.")
-        captures[name] = capture
+        captures[name] = _checked_capture(Capture(name=name, **entry))
+    _check_renderings(captures)
+    return captures
+
+
+def _checked_capture(capture: Capture) -> Capture:
+    """A capture with complete provenance, refused by name otherwise."""
+    name = capture.name
+    if not capture.url.startswith("https://"):
+        raise BackcastInputError(f"Capture {name!r} has a non-https URL.")
+    if not _DATE.match(capture.retrieved):
+        raise BackcastInputError(f"Capture {name!r} has no ISO retrieval date.")
+    if not _SHA256.match(capture.sha256):
+        raise BackcastInputError(f"Capture {name!r} has a malformed sha256.")
+    if bool(capture.archive_member) != bool(capture.archive_sha256):
+        raise BackcastInputError(
+            f"Capture {name!r} names an archive member without the archive "
+            "digest, or the reverse."
+        )
+    if bool(capture.rendered_from) != bool(capture.renderer):
+        raise BackcastInputError(
+            f"Capture {name!r} names a rendering source without its "
+            "renderer, or the reverse."
+        )
+    if capture.original_url and not capture.original_url.startswith("https://"):
+        raise BackcastInputError(f"Capture {name!r} has a non-https original URL.")
+    return capture
+
+
+def _check_renderings(captures: Mapping[str, Capture]) -> None:
+    """Refuse a capture rendered from one the captures do not list."""
     for capture in captures.values():
         if capture.rendered_from and capture.rendered_from not in captures:
             raise BackcastInputError(
                 f"Capture {capture.name!r} renders {capture.rendered_from!r}, "
                 "which the manifest does not list."
             )
-    return captures
+
+
+def _read_captures(captures: Any) -> dict[str, Capture]:
+    """A caller's captures read once, as :func:`load_captures` reads the
+    manifest's: each name and field as its characters, each entry exactly a
+    :class:`Capture` named by its key, with complete provenance. Later
+    lookups then read this mapping, so a mapping or name that answers
+    differently on each read never adds or drops a source."""
+    if not isinstance(captures, Mapping):
+        raise BackcastInputError(
+            f"captures maps names to Capture entries, not {_typed(captures)}."
+        )
+    read: dict[str, Capture] = {}
+    for name, capture in list(captures.items()):
+        plain = _text(name)
+        if plain is None or type(capture) is not Capture:
+            raise BackcastInputError(
+                f"captures maps names to Capture entries, not {_typed(name)} to "
+                f"a {type(capture).__name__}."
+            )
+        fields = {
+            field: _text(getattr(capture, field))
+            for field in Capture.__dataclass_fields__
+        }
+        unread = sorted(field for field, value in fields.items() if value is None)
+        if unread or fields["name"] != plain or plain in read:
+            raise BackcastInputError(
+                f"Capture {plain!r} has fields that are not strings {unread}, "
+                "another name than its key, or a key given twice."
+            )
+        read[plain] = _checked_capture(Capture(**fields))
+    _check_renderings(read)
+    return read
 
 
 def read_capture(name: str, captures: Mapping[str, Capture] | None = None) -> bytes:
@@ -1123,11 +1168,16 @@ US_QUANTITIES: tuple[Quantity, ...] = (
 
 
 def us_quantity(name: str) -> Quantity:
+    """The US quantity of this name, read as its characters, so a name's own
+    comparison never picks another quantity."""
+    text = _text(name)
+    if text is None:
+        raise BackcastInputError(f"A US quantity name is a string, not {_typed(name)}.")
     for quantity in US_QUANTITIES:
-        if quantity.name == name:
+        if quantity.name == text:
             return quantity
     raise BackcastInputError(
-        f"No US quantity {name!r}; known: {[q.name for q in US_QUANTITIES]}."
+        f"No US quantity {text!r}; known: {[q.name for q in US_QUANTITIES]}."
     )
 
 
@@ -1441,7 +1491,16 @@ def chronicle_soi_actuals(
 
     wanted = set(_given_years(years, "years"))
     pin = load_us_chronicle_feed()
-    expected = expected_sha256 or pin.facts_sha256
+    if expected_sha256 is None:
+        expected = pin.facts_sha256
+    else:
+        # Read as its characters, so its own comparison never passes a file.
+        expected = _text(expected_sha256)
+        if expected is None or not _SHA256.match(expected):
+            raise BackcastInputError(
+                "expected_sha256 is a sha256 digest in lowercase hex, not "
+                f"{_typed(expected_sha256)}."
+            )
     path = Path(facts_path)
     data = path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
@@ -1568,7 +1627,7 @@ def us_actuals(
     quantity that lacks it, and :func:`run_us_backcast` reports it skipped.
     """
     years = sorted(set(_given_years(years, "years")))
-    captures = load_captures() if captures is None else captures
+    captures = load_captures() if captures is None else _read_captures(captures)
     population = census_population(read_capture(CENSUS_CAPTURE, captures))
     actuals = _census_actuals(population, captures[CENSUS_CAPTURE], years)
     for year in years:
@@ -1633,6 +1692,7 @@ def read_us_base_frame(path: str | Path, base_year: int) -> Frame:
         raise BackcastInputError(
             f"The base year must be an integer, not {_typed(base_year)}."
         )
+    base_year = int(base_year)
     with pd.HDFStore(str(path), "r") as store:
         if "/_time_period" not in store.keys():
             raise BackcastInputError(f"{path} has no _time_period metadata.")
@@ -1726,19 +1786,96 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 def _identifier(value: Any, what: str) -> str:
     """A series identifier or name: a non-empty string with no surrounding
-    spaces, never coerced or stripped."""
-    if not isinstance(value, str) or not value.strip() or value != value.strip():
+    spaces, read as its characters before it is checked, never coerced or
+    stripped."""
+    plain = _text(value)
+    if plain is None or not plain.strip() or plain != plain.strip():
         raise BackcastInputError(
             f"{what} must be a non-empty string with no surrounding spaces, "
-            f"not {value!r}."
+            f"not {_typed(value)}."
         )
-    return value
+    return plain
 
 
 def _string_map(value: Any, what: str) -> dict[str, str]:
+    """A mapping of names to identifiers, each read as its characters; a
+    key that reads as one already given is refused."""
     if not isinstance(value, Mapping):
         raise BackcastInputError(f"{what} is not an object.")
-    return {key: _identifier(item, f"{what}[{key!r}]") for key, item in value.items()}
+    read: dict[str, str] = {}
+    for key, item in list(value.items()):
+        name = _identifier(key, f"{what} key")
+        if name in read:
+            raise BackcastInputError(f"{what} names {name!r} more than once.")
+        read[name] = _identifier(item, f"{what}[{name!r}]")
+    return read
+
+
+def _read_series_inputs(chosen: Any) -> SeriesInputs:
+    """Series inputs read once, as the harness reads its own: of their class
+    exactly, the series of theirs with names, years and values read
+    (:func:`~microcosm.calibrate.backcast._checked_tables`), and every name,
+    identifier and column a plain string, so a value's own comparison, hash
+    or method never picks a series or its role. Later steps read this copy."""
+    if type(chosen) is not SeriesInputs:
+        raise BackcastInputError(
+            f"Series inputs must be a SeriesInputs, not a {type(chosen).__name__}."
+        )
+    if type(chosen.series) is not SeriesProjection:
+        raise BackcastInputError(
+            "SeriesInputs.series must be a SeriesProjection, not a "
+            f"{type(chosen.series).__name__}."
+        )
+    series = replace(
+        chosen.series,
+        totals=_checked_tables(chosen.series.totals, "totals"),
+        indices=_checked_tables(chosen.series.indices, "indices"),
+    )
+    if not isinstance(chosen.column_series, Mapping):
+        raise BackcastInputError("SeriesInputs.column_series is not a mapping.")
+    column_series: dict[str, str] = {}
+    for column, name in list(chosen.column_series.items()):
+        plain = _text(column)
+        if not plain or plain in column_series:
+            raise BackcastInputError(
+                "SeriesInputs.column_series maps a column that is not a "
+                f"non-empty string, or one given twice: {_typed(column)}."
+            )
+        column_series[plain] = _identifier(name, f"column_series[{plain!r}]")
+    if not isinstance(chosen.total_columns, Mapping):
+        raise BackcastInputError("SeriesInputs.total_columns is not a mapping.")
+    total_columns: dict[str, tuple[str, ...]] = {}
+    for name, columns in list(chosen.total_columns.items()):
+        plain = _identifier(name, "total_columns key")
+        if plain in total_columns:
+            raise BackcastInputError(f"total_columns names {plain!r} more than once.")
+        total_columns[plain] = _read_collection(
+            columns, f"total_columns[{plain!r}]", BackcastInputError
+        )
+    source = _text(chosen.source)
+    if source is None:
+        raise BackcastInputError(
+            f"SeriesInputs.source is a string, not {_typed(chosen.source)}."
+        )
+    return replace(
+        chosen,
+        series=series,
+        column_series=MappingProxyType(column_series),
+        series_ids=MappingProxyType(_string_map(chosen.series_ids, "series_ids")),
+        source=source,
+        population_series=None
+        if chosen.population_series is None
+        else _identifier(chosen.population_series, "population_series"),
+        projected_inputs=frozenset(
+            _read_collection(
+                chosen.projected_inputs,
+                "projected_inputs",
+                BackcastInputError,
+                item="input name",
+            )
+        ),
+        total_columns=MappingProxyType(total_columns),
+    )
 
 
 @dataclass(frozen=True)
@@ -2145,8 +2282,24 @@ def engine_outturn_identities(
             f"years must be a base year and a later target year, not {given}."
         )
     base_year, target_year = given
-    # Read once: the corroboration below reads only this set.
+    # Read once: the corroboration below reads only this set, these inputs
+    # and these quantities.
     actuals = actuals if type(actuals) is ActualSet else ActualSet(actuals)
+    chosen = _read_series_inputs(chosen)
+    if quantities is not None:
+        quantities = _read_collection(
+            quantities, "quantities", BackcastInputError, names=False
+        )
+        if any(type(quantity) is not Quantity for quantity in quantities):
+            raise BackcastInputError(
+                "quantities holds a value that is not a Quantity: "
+                + ", ".join(
+                    type(quantity).__name__
+                    for quantity in quantities
+                    if type(quantity) is not Quantity
+                )
+                + "."
+            )
     engine = {
         name: series_id.removeprefix(ENGINE_SERIES_PREFIX)
         for name, series_id in chosen.series_ids.items()
@@ -2154,7 +2307,11 @@ def engine_outturn_identities(
     }
     if not engine:
         return chosen
-    version = _engine_version() if engine_version is None else engine_version
+    version = _engine_version() if engine_version is None else _text(engine_version)
+    if version is None:
+        raise BackcastInputError(
+            f"engine_version is a string, not {_typed(engine_version)}."
+        )
     registry = ENGINE_OUTTURNS.get(version)
     if registry is None:
         raise BackcastInputError(
@@ -2241,7 +2398,9 @@ def engine_outturn_identities(
         ):
             continue
         total = chosen.series.totals.get(name, {})
-        if base_year not in total or target_year not in total:
+        # A value the series could not read is refused when the run reads
+        # its years; it corroborates nothing here.
+        if not all(type(total.get(year)) is float for year in (base_year, target_year)):
             continue
         if total[base_year] <= 0 or base.values[AMOUNT] <= 0:
             continue
@@ -2296,10 +2455,33 @@ def engine_outturn_identities(
 
 
 def _option_value(text: str) -> Any:
+    """A variant option's value: JSON when it parses as JSON, its text
+    otherwise. A number is read as the decimal it writes, then as the float
+    that holds it to one part in 2**53 (:func:`_option_floats`): parsed
+    straight to a float, 3e-324 and 7e-324 would both read as 5e-324."""
     try:
-        return json.loads(text)
+        value = json.loads(text, parse_float=Decimal)
     except json.JSONDecodeError:
         return text
+    return _option_floats(value, text)
+
+
+def _option_floats(value: Any, text: str) -> Any:
+    """``value`` with each decimal read as its float, or refused when a float
+    holds it only past its range or rounded below its normal range."""
+    if type(value) is Decimal:
+        held = _as_float(value)
+        if held is None:
+            raise BackcastInputError(
+                f"Variant value {text!r} holds {value}, which a float holds only "
+                "past its range or rounded below its normal range."
+            )
+        return held
+    if type(value) is list:
+        return [_option_floats(each, text) for each in value]
+    if type(value) is dict:
+        return {key: _option_floats(each, text) for key, each in value.items()}
+    return value
 
 
 def us_methods(
@@ -2459,7 +2641,12 @@ def run_us_backcast(
                 + "; ".join(f"{s['quantity']}: {s['reason']}" for s in skipped)
             )
     else:
-        chosen = [us_quantity(name) for name in quantities]
+        chosen = [
+            us_quantity(name)
+            for name in _read_collection(
+                quantities, "quantities", BackcastInputError, item="quantity name"
+            )
+        ]
     result = backcast(
         frame,
         base_year=base_year,
@@ -2724,6 +2911,17 @@ def _sha256(path: Path) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv is not None:
+        # Read once, each argument as its characters: argparse would read a
+        # string subclass through its own methods.
+        given = _read_collection(argv, "argv", BackcastInputError, names=False)
+        if not all(isinstance(argument, str) for argument in given):
+            raise BackcastInputError(
+                "argv holds a value that is not a string: "
+                + ", ".join(_typed(a) for a in given if not isinstance(a, str))
+                + "."
+            )
+        argv = [str.__str__(argument) for argument in given]
     args = command_parser().parse_args(argv)
     base = Path(args.base_h5)
     output = Path(args.output_dir)

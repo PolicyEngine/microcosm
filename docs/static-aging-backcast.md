@@ -134,27 +134,43 @@ such as bounded raking or added margins, plug in the same way.
 
   Where a caller's values enter the harness (the constructors of its
   classes, `backcast`, `actuals_from_frame`, `measure_quantity`,
-  `require_cell_coverage` and `static_aging_method`), it reads a number only
-  when its type is exactly a Python `bool`, `int`, `float`, `Fraction` or
-  `Decimal`, or one of NumPy's own boolean, integer or float scalar types.
-  A subclass of any of them is refused, since its own operations could
-  give another value on each read. A year is read only as an integer of
-  those types. A string is read as its characters before it is checked.
-  Each input mapping or collection is read once and stored as read. The
-  harness's own classes (`Actual`, `ActualSet`, `Quantity`, `Filter`,
-  `Source`, `ProjectionInputs`, `ProjectionMethod`) and the demographic and
-  series projection classes are read only as themselves: a subclass is
-  refused, except an `ActualSet` subclass, which `backcast`,
-  `run_us_backcast` and `engine_outturn_identities` read once, through its
-  iteration, into an `ActualSet`. Past those entry points the harness reads
-  values it has already checked: a direct call to a query method
-  (`ActualSet.years`, `ProjectionInputs.input_series` and the like) or to
-  a US file parser takes its arguments as given, as do the US entry points
-  for everything but their years, which the command line passes as plain
-  strings and integers. A value that misstates its own class is outside
+  `require_cell_coverage`, `uniform_growth` and `static_aging_method`), it
+  reads a number only when its type is exactly a Python `bool`, `int`,
+  `float`, `Fraction` or `Decimal`, or one of NumPy's own boolean, integer
+  or float scalar types, matched by identity. A subclass of any of them is
+  refused, since its own operations could give another value on each read.
+  A Fraction is read as the number its parts hold, in lowest terms. A year
+  is read only as an integer of those types. A string is read as its
+  characters before it is checked, compared or tested for emptiness. Each
+  input mapping or collection is read once and stored as read; a series
+  value the harness cannot read is kept only as a description of it, which
+  no method can read as a number. `static_aging_method` reads each setting's
+  name and each string setting as characters, and each number setting only
+  from its own type. The harness's own classes (`Actual`, `ActualSet`,
+  `Quantity`, `Filter`, `Source`, `ProjectionInputs`, `ProjectionMethod`,
+  `MethodOutput`) and the demographic and series projection classes are
+  read only as themselves: a subclass is refused, except an `ActualSet`
+  subclass, which `backcast`, `run_us_backcast` and
+  `engine_outturn_identities` read once, through its iteration, into an
+  `ActualSet`. A method's output is read once, and a frame's group ids are
+  matched to its members exactly, whatever their integer types. The US
+  entry points read their years the same way, and read every name,
+  identifier, version and digest that selects a statistic or its role as
+  its characters: quantity names (`us_quantity`, `run_us_backcast`), the
+  Chronicle digest, a captures mapping (`us_actuals`, read once as the
+  manifest is), the series inputs `engine_outturn_identities` reads (once,
+  as their class, before any lookup), the engine version, the command-line
+  arguments `main` is given, and each number in a static-aging variant
+  (read as the decimal it writes). Past those entry points the harness
+  reads values it has already checked: a direct call to a query method
+  (`ActualSet.years`, `ProjectionInputs.input_series` and the like) or to a
+  US file parser takes its arguments as given. A value that misstates its
+  own class, or a harness object built around its constructor, is outside
   these rules. The harness trusts the code and containers it is given
-  (method callables, the frame and its tables, the projection classes) and
-  checks the values they hold. It does not guard a value changed after it
+  (method callables and what they report, collections and mappings, the
+  frame with its tables, labels, schema and weights, the projection
+  classes, which convert what they store) and checks the values they hold.
+  It does not guard a value changed after it
   was given. A file read more than once (the base frame, a Trustees
   population file) is hashed before the first read and again after the
   last, and refused if it changed. Filters and cells compare a unit's value

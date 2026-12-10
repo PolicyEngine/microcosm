@@ -7226,3 +7226,213 @@ def test_names_keys_and_classes_are_read_where_they_enter():
 
     method = static_aging_method(l2_basis=Formats("chi_square"))
     assert "l2_basis=chi_square" in method.description
+
+
+def test_types_ids_stamps_and_series_are_read_exactly():
+    """The round-18 review. A metaclass made an int subclass match NumPy's
+    int64 in a set of types, so its own conversion stored 1 for 2; a
+    Fraction whose parts were set unreduced (2/2) missed 1 in membership;
+    int64 household ids and uint64 memberships past 2**53 were matched
+    through floats, so a valid frame was refused; a projected frame's stamp
+    was compared through its own ``!=`` before it was read; and a series
+    value the harness could not read stayed in its year, where a method's
+    history lookup read it through its own conversion."""
+    from microcosm.calibrate.backcast import (
+        _exact,
+        _is_integer,
+        _member_key,
+        _row_positions,
+    )
+
+    class LikeInt64(type):
+        def __eq__(cls, other):
+            return other is np.int64 or type.__eq__(cls, other)
+
+        def __hash__(cls):
+            return hash(np.int64)
+
+    class Two(int, metaclass=LikeInt64):
+        def __int__(self):
+            return 1
+
+        def __index__(self):
+            return 1
+
+    two = Two(2)
+    assert _exact(two) is None
+    assert not _is_integer(two)
+    with pytest.raises(BackcastInputError, match="a value that is not a real number"):
+        _people_actuals(PEOPLE, COUNT, (two, 3.0))
+
+    halves = Fraction(1)
+    halves._numerator = 2
+    halves._denominator = 2
+    assert _exact(halves) == 1
+    assert hash(_exact(halves)) == hash(1)
+    assert _member_key(halves) == _member_key(1)
+    assert Filter("x", values=(halves,)).mask(np.array([1.0, 2.0])).tolist() == [
+        True,
+        False,
+    ]
+    assert Filter("x", values=(1,)).mask(
+        np.array([halves, 2], dtype=object)
+    ).tolist() == [True, False]
+
+    big = 2**53
+    ids = np.array([big, big + 1], dtype=np.int64)
+    members = np.array([big + 1, big], dtype=np.uint64)
+    assert _row_positions(ids, members, "household").tolist() == [1, 0]
+    for stray in (
+        np.array([big + 2], dtype=np.uint64),
+        np.array([2**64 - 1], dtype=np.uint64),
+    ):
+        with pytest.raises(BackcastInputError, match="must belong to a household"):
+            _row_positions(np.array([-1, big]), stray, "household")
+    assert _row_positions(
+        np.array([-1, 0]), np.array([0, 0], dtype=np.uint64), "household"
+    ).tolist() == [1, 1]
+    person = pd.DataFrame(
+        {
+            "person_id": np.array([0, 1], dtype="int64"),
+            "person_household_id": np.array([big, big + 1], dtype=np.uint64),
+            "age": [30, 40],
+            "is_female": [False, True],
+            "receives_benefit": [False, False],
+            "benefit": [0.0, 0.0],
+        }
+    )
+    household = pd.DataFrame({"household_id": ids, "rent": [2.0, 2.0]})
+    frame = Frame(
+        {"person": person, "household": household},
+        SCHEMA,
+        {"household": Weights(values=np.array([1.0, 1.0]), kind=WeightKind.CALIBRATED)},
+    )
+    rent = Quantity(
+        name="rent_paid",
+        family="synthetic",
+        entity="person",
+        metrics=(AMOUNT,),
+        amount_columns=("rent",),
+    )
+    assert measure_quantity(frame, rent)[AMOUNT] == 4.0
+
+    frame, inputs, actuals = _small_case()
+    uniform = uniform_growth()
+
+    class Unchanged(str):
+        def __eq__(self, other):
+            return True
+
+        def __ne__(self, other):
+            return False
+
+        __hash__ = str.__hash__
+
+    def misstamped(base, base_year, target_year, projection_inputs):
+        stamped = uniform.project(base, base_year, target_year, projection_inputs)
+        stamped = stamped.frame
+        return MethodOutput(
+            frame=Frame(
+                {e: stamped.table(e) for e in stamped.entities},
+                stamped.schema,
+                {"household": stamped.weights_for("household")},
+                metadata={
+                    "projection_year": Unchanged(str(target_year + 1)),
+                    "static_aging_year": target_year,
+                },
+            )
+        )
+
+    method = ProjectionMethod(name="misstamped", project=misstamped)
+    with pytest.raises(BackcastInputError, match="returned a frame for"):
+        _run(frame, inputs, actuals, methods=(method,))
+
+    class Ninety(float):
+        def __float__(self):
+            return 99.0
+
+    early = replace(
+        inputs,
+        series=SeriesProjection(
+            totals={"benefit_total": {BASE - 1: Ninety(2.0), BASE: 1.0, TARGET: 1.1}}
+        ),
+    )
+    early.require_years(BASE, TARGET)
+    assert repr(early.series.totals["benefit_total"][BASE - 1]) == "2.0"
+    with pytest.raises(TypeError):
+        early.series.value("benefit_total", BASE - 1)
+
+
+def test_settings_names_and_outputs_are_read_before_use():
+    """The round-18 review and the round-19 table. A keyword that reads
+    "anchor" but hashes otherwise escaped static_aging_method's lookup and
+    still bound anchor= when forwarded, so the method declared fitted cell
+    growth it did not fit; a number setting passed through its own type; a
+    description, a cell_series name and uniform_growth's name were tested
+    for emptiness through their own length; and a MethodOutput subclass
+    could hand the year check one frame and the measurements another."""
+
+    class Key(str):
+        def __hash__(self):
+            return 7
+
+        def __eq__(self, other):
+            return str.__eq__(self, other)
+
+    hidden = static_aging_method(**{Key("anchor"): "projection"})
+    assert not hidden.fits_cell_growth
+    with pytest.raises(ValueError, match="given 'anchor' more than once"):
+        static_aging_method(**{Key("anchor"): "projection", "anchor": "frame"})
+
+    class Shown(float):
+        def __mul__(self, other):
+            return float.__mul__(2.0 * self, other)
+
+    with pytest.raises(ValueError, match="a subclass of a number type"):
+        static_aging_method(max_weight_ratio=Shown(5.0))
+    with pytest.raises(ValueError, match="description is a string, not None"):
+        static_aging_method(description=None)
+
+    class Blank(str):
+        def __len__(self):
+            return 0
+
+        def __bool__(self):
+            return False
+
+    assert static_aging_method(description=Blank("mine")).description == "mine"
+    assert uniform_growth(name=Blank("mine")).name == "mine"
+    with pytest.raises(ValueError, match="name is a string, not 5"):
+        uniform_growth(name=5)
+    # A series name whose own length is 0 is read, not refused as missing:
+    # the method is refused only for the projection it lacks.
+    with pytest.raises(ValueError, match="pass the projection behind them"):
+        ProjectionMethod(
+            name="own",
+            project=lambda *a: a[0],
+            reweights_to=("age",),
+            cell_series=Blank(SYNTHETIC),
+            cells_projected=False,
+        )
+    with pytest.raises(ValueError, match="name their series in cell_series"):
+        ProjectionMethod(
+            name="own",
+            project=lambda *a: a[0],
+            reweights_to=("age",),
+            cell_series={},
+            cells_projected=False,
+        )
+
+    frame, inputs, actuals = _small_case()
+    uniform = uniform_growth()
+
+    class Output(MethodOutput):
+        pass
+
+    def subclassed(base, base_year, target_year, projection_inputs):
+        stamped = uniform.project(base, base_year, target_year, projection_inputs)
+        return Output(frame=stamped.frame)
+
+    method = ProjectionMethod(name="subclassed", project=subclassed)
+    with pytest.raises(BackcastInputError, match="returned Output, not a frame"):
+        _run(frame, inputs, actuals, methods=(method,))
