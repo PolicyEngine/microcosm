@@ -382,3 +382,27 @@ def test_published_values_are_read_as_written():
     with pytest.raises(BackcastInputError, match="not a whole number"):
         rows._count("53,841.7", "A count")
     assert rows._count("53,841", "A count") == 53_841
+
+
+def test_snapshots_and_digits_are_read_as_written():
+    """The round-18 verify pass's contract-13 and contract-14. A snapshot
+    was read for month 0, which matches any caption for the year, and a
+    number's commas were dropped wherever they stood. A month is now an
+    integer from 1 to 12, and digits are read only as grouped in threes or
+    not grouped."""
+    for year, month in ((2024, 0), (2024, 13), (2024, True), (2024.0, 11), (2024, -1)):
+        with pytest.raises(BackcastInputError, match="a month from 1 to 12"):
+            rows.snapshot_retired_workers(b"", year, month)
+
+    class Year(int):
+        pass
+
+    with pytest.raises(BackcastInputError, match=r"not 2024 \(a Year\) and 11"):
+        rows.snapshot_retired_workers(b"", Year(2024), 11)
+    assert rows._number("1,234.5", "x") == 1234.5
+    assert rows._count("1,234", "x") == 1234
+    for text in ("1,2345", "12,34", ",123"):
+        with pytest.raises(BackcastInputError, match="not a number"):
+            rows._number(text, "x")
+        with pytest.raises(BackcastInputError, match="not a whole number"):
+            rows._count(text, "x")

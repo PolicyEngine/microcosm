@@ -52,6 +52,8 @@ from microcosm.build.us_runtime.cps_carried import derive_us_cps_carried_inputs
 from microcosm.build.us_runtime.static_aging_backcast import (
     AGE_CELL_COLUMN,
     SOCIAL_SECURITY_COLUMNS,
+    _require_unchanged,
+    _sha256,
     us_quantity,
     with_age_cells,
 )
@@ -67,7 +69,11 @@ from microcosm.calibrate.backcast import (
     Source,
     _column_values,
     _exact,
+    _is_integer,
+    _member_key,
+    _missing,
     _shown,
+    _typed,
     actuals_from_frame,
     measure_quantity,
 )
@@ -175,13 +181,19 @@ def read_asec_year_frame(
             needs when the H5 has positive ``PAW_VAL`` rows and no ``PAW_TYP``.
         tax_unit_mode: Passed to unit construction.
     """
+    if not _is_integer(income_year):
+        raise BackcastInputError(
+            f"The income year must be an integer: {_typed(income_year)}."
+        )
     income_year = int(income_year)
     # The raw codes are checked as the file holds them, before unit
     # construction reads A_AGE (its tax units read ages as integers) and
     # before the carried inputs read both. Census column restoration neither
     # supplies nor replaces A_AGE or A_SEX (it refuses an A_AGE that
     # disagrees with its member), so the file's own columns are the ones
-    # every later step reads.
+    # every later step reads. Unit construction reads the file again: its
+    # bytes must be the ones checked.
+    digest = _sha256(Path(path))
     _require_raw_age_and_sex(load_asec_h5_tables(Path(path))["person"])
     frame, pooled = build_pooled_asec_unit_frame(
         [
@@ -194,6 +206,7 @@ def read_asec_year_frame(
         target_year=income_year,
         tax_unit_mode=tax_unit_mode,
     )
+    _require_unchanged(Path(path), digest)
     frame = derive_us_cps_carried_inputs(
         frame, public_assistance_type_source=public_assistance_type_source
     )
@@ -222,9 +235,12 @@ def _require_raw_age_and_sex(person: pd.DataFrame) -> None:
     carries. Each code is read as the file holds it, never converted first:
     an integer, or a float or decimal holding a whole number (64.0 is 64),
     in the code's range. A string, a boolean, a duration, a complex number
-    or a fraction is refused, so no value is rounded or truncated into a
-    valid code (30.5 is refused, not read as 30). Age and sex are refused
-    separately, each naming examples."""
+    or a fractional value (30.5, or Fraction(61, 2)) is refused, so no value
+    is rounded or truncated into a valid code (30.5 is not read as 30). A
+    NumPy column of another kind (boolean, duration, date, complex or text)
+    is refused whole; a pandas column of another type is read value by
+    value, as an object column is. Age and sex are refused separately, each
+    naming examples."""
     for raw, meaning, codes in _RAW_CODES:
         if raw not in person.columns:
             raise BackcastInputError(
@@ -247,7 +263,8 @@ def _require_raw_age_and_sex(person: pd.DataFrame) -> None:
         if len(bad):
             examples = ", ".join(_shown(value) for value in values[bad[:3]])
             raise BackcastInputError(
-                f"The survey file's {raw} has {len(bad)} values that are "
+                f"The survey file's {raw} has {len(bad)} "
+                f"{'value that is' if len(bad) == 1 else 'values that are'} "
                 f"missing or not {meaning}, for example {examples}."
             )
 
@@ -270,27 +287,56 @@ def _cell_counts(frame: Frame, year: int) -> pd.DataFrame:
         )
     weights = frame.resolve_weights(frame.schema.person_entity).values
     # astype(bool) would read a missing sex, or a sex coded 2, as female.
-    missing = int(person[list(_CELLS)].isna().any(axis=1).sum())
+    absent = np.zeros(len(person), dtype=bool)
+    for column in _CELLS:
+        absent |= _missing(_column_values(person[column]))
+    missing = int(absent.sum())
     if missing:
         raise BackcastInputError(
             f"The survey frame has {missing} persons with no age cell or sex; "
             "a cell count would misplace them."
         )
-    sex = person["is_female"]
-    if sex.dtype != bool and not sex.isin([0, 1]).all():
-        raise BackcastInputError(
-            "The survey frame's is_female holds a value other than 0 or 1."
-        )
     table = pd.DataFrame(
         {
             AGE_CELL_COLUMN: person[AGE_CELL_COLUMN].to_numpy(),
-            "is_female": person["is_female"].astype(bool).to_numpy(),
+            "is_female": _female(_column_values(person["is_female"])),
             CELL_COUNT: weights,
         }
     )
     counts = table.groupby(list(_CELLS), as_index=False)[CELL_COUNT].sum()
     counts.insert(0, YEAR, year)
     return counts
+
+
+def _female(values: np.ndarray) -> np.ndarray:
+    """``is_female`` as booleans, each value read by its exact value: a
+    boolean, or a number equal to 0 or 1. Any other value (2, 0.5, a string,
+    a complex number, a date or a duration, a subclass of a number type) is
+    refused, never converted: ``astype(bool)`` reads each of them as female
+    or not."""
+    kind = values.dtype.kind
+    if kind == "b":
+        return values.astype(bool)
+    if kind in "iuf":
+        if np.isin(values, (0, 1)).all():
+            return values == 1
+    elif kind == "O":
+        keys = []
+        for value in values:
+            try:
+                keys.append(_member_key(value))
+            except TypeError:
+                keys.append(None)
+        if all(key in _SEX_KEYS for key in keys):
+            return np.array([key == _SEX_KEYS[1] for key in keys], dtype=bool)
+    raise BackcastInputError(
+        "The survey frame's is_female holds a value other than a boolean, 0 or 1 "
+        f"(its values are {values.dtype})."
+    )
+
+
+#: The values ``is_female`` may hold, as :func:`_member_key` reads them.
+_SEX_KEYS = (("number", 0), ("number", 1))
 
 
 def _measure(frame: Frame, quantity: Quantity, metric: str) -> float:

@@ -275,7 +275,7 @@ def test_the_reader_refuses_a_raw_age_or_sex_it_would_invent(tmp_path, column, v
     person.loc[0, column] = value
     person.to_hdf(path, key="person", mode="w")
     household.to_hdf(path, key="household", mode="a")
-    with pytest.raises(BackcastInputError, match=f"{column} has 1 values"):
+    with pytest.raises(BackcastInputError, match=f"{column} has 1 value that is"):
         sb.read_asec_year_frame(path, BASE)
 
 
@@ -313,7 +313,7 @@ def test_raw_codes_are_read_as_the_file_holds_them(column, value):
         {"A_AGE": [30, 64], "A_SEX": [1, 2], "age": [30, 64]}, dtype=object
     )
     person.loc[0, column] = value
-    with pytest.raises(BackcastInputError, match=f"{column} has 1 values"):
+    with pytest.raises(BackcastInputError, match=f"{column} has 1 value that is"):
         sb._require_raw_age_and_sex(person)
     # Whole numbers of any number type pass, a float 64.0 among them.
     sb._require_raw_age_and_sex(
@@ -356,3 +356,44 @@ def test_every_registered_count_of_cells_sums_several_cells():
         for year in us.CENSUS_YEARS:
             cells = _selected_cells(demographics, quantity, year)
             assert len(cells) > 1, (quantity.name, year, cells)
+
+
+def test_is_female_is_read_by_its_exact_value():
+    """The round-18 verify pass's contract-09 and contract-10. The cell
+    counts checked is_female with pandas' isin and read it with
+    astype(bool), so a complex 1+0j or a 1 ns duration counted as female;
+    and the income year was read through int(). Each value is now read by
+    its exact value, and the year only as an integer."""
+    from decimal import Decimal
+    from fractions import Fraction
+
+    assert sb._female(np.array([True, False])).tolist() == [True, False]
+    assert sb._female(np.array([1, 0], dtype="int8")).tolist() == [True, False]
+    assert sb._female(np.array([1.0, 0.0])).tolist() == [True, False]
+    given = np.array([True, 0, Decimal("1.0"), Fraction(0), np.int64(1)], dtype=object)
+    assert sb._female(given).tolist() == [True, False, True, False, True]
+
+    class One(int):
+        pass
+
+    for bad in (
+        np.array([2, 1]),
+        np.array([0.5, 1.0]),
+        np.array([1 + 0j]),
+        np.array([1], dtype="timedelta64[ns]"),
+        np.array([1 + 0j], dtype=object),
+        np.array([np.timedelta64(1, "ns")], dtype=object),
+        np.array(["1"], dtype=object),
+        np.array([One(1)], dtype=object),
+    ):
+        with pytest.raises(BackcastInputError, match="other than a boolean, 0 or 1"):
+            sb._female(bad)
+    for year in (2023.0, True):
+        with pytest.raises(BackcastInputError, match="income year must be an integer"):
+            sb.read_asec_year_frame("/nonexistent.h5", year)
+
+    class Year(int):
+        pass
+
+    with pytest.raises(BackcastInputError, match=r"2023 \(a Year\)"):
+        sb.read_asec_year_frame("/nonexistent.h5", Year(2023))

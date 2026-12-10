@@ -35,7 +35,12 @@ from microcosm.build.us_runtime.static_aging_backcast import (
     load_captures,
     read_capture,
 )
-from microcosm.calibrate.backcast import BackcastInputError, _as_float
+from microcosm.calibrate.backcast import (
+    BackcastInputError,
+    _as_float,
+    _is_integer,
+    _typed,
+)
 
 __all__ = [
     "AWI_CAPTURE",
@@ -125,13 +130,18 @@ def _text(fragment: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", fragment))).strip()
 
 
+#: Digits as a publication writes them: grouped by commas in threes, or
+#: not grouped at all. A misplaced comma ("1,2345") is refused, not dropped.
+_DIGITS = r"(?:\d{1,3}(?:,\d{3})+|\d+)"
+
+
 def _number(text: str, what: str) -> float:
     """A published value as the float of the decimal it writes, refused
     when a float does not hold it to one part in 2**53 (a long decimal
     below a float's normal range would round, and two of them to one)."""
-    cleaned = text.replace(",", "")
-    if not re.fullmatch(r"\d+(\.\d+)?", cleaned):
+    if not re.fullmatch(rf"{_DIGITS}(\.\d+)?", text):
         raise BackcastInputError(f"{what} is {text!r}, not a number.")
+    cleaned = text.replace(",", "")
     number = _as_float(Decimal(cleaned))
     if number is None:
         raise BackcastInputError(
@@ -143,7 +153,7 @@ def _number(text: str, what: str) -> float:
 def _count(text: str, what: str) -> int:
     """A published count, read from its digits as a whole number: a
     fractional one is refused, not truncated."""
-    cleaned = text.replace(",", "")
+    cleaned = text.replace(",", "") if re.fullmatch(_DIGITS, text) else text
     if not re.fullmatch(r"\d+", cleaned):
         raise BackcastInputError(f"{what} is {text!r}, not a whole number.")
     return int(cleaned)
@@ -155,6 +165,12 @@ def snapshot_retired_workers(data: bytes, year: int, month: int) -> tuple[int, f
     Returns ``(beneficiaries in thousands, average monthly benefit in
     dollars)``: the published count and average columns.
     """
+    if not (_is_integer(year) and _is_integer(month) and 1 <= month <= 12):
+        raise BackcastInputError(
+            "A snapshot is read for an integer year and a month from 1 to 12, "
+            f"not {_typed(year)} and {_typed(month)}."
+        )
+    year, month = int(year), int(month)
     page = data.decode("utf-8")
     match = re.search(r'id="table2">(.*?)</table>', page, flags=re.S)
     if match is None:
@@ -455,8 +471,8 @@ def retired_workers_by_age(
         values = re.findall(r"<td[^>]*>(.*?)</td>", body, flags=re.S)
         if len(values) != width:
             raise BackcastInputError(
-                f"Table 5.A1.1 row {label!r} has {len(values)} values; "
-                f"its heading spans {width}."
+                f"Table 5.A1.1 row {label!r} has {len(values)} "
+                f"value{'' if len(values) == 1 else 's'}; its heading spans {width}."
             )
         if label in rows:
             raise BackcastInputError(f"Table 5.A1.1 repeats row {label!r}.")
