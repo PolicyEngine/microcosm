@@ -1387,9 +1387,11 @@ and dropped (each dropped target with its source-household count), and the
 recorded checks: each one's verdict, failure lines and reason, the ones that
 failed, and the ones the build did not reach. A base built on a sample has
 no full base: with the base build's receipt, `full_base_sha256` is null and
-`source_inputs` gives the SHA-256 of each raw input the base was built from
-(`asec`, by year, then `puf_h5`, `puf_source_year_csv` and `acs_h5`, which is
-null when the base build was given no ACS file). With the base sampler's
+`source_inputs` gives the SHA-256 of each raw input the base build's receipt
+names: `asec`, by year, then `puf_h5`, `puf_source_year_csv` and `acs_h5`,
+which is null when the base build was given no ACS file. The receipt does not
+name the other files the base build reads, such as the Census person
+archives. With the base sampler's
 receipt the section has no `source_inputs` key and is otherwise unchanged. A
 build without the flag writes no `sample` key, and its outputs are unchanged.
 

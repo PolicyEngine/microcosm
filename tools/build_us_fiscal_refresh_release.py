@@ -3484,7 +3484,8 @@ def _read_sample_receipt(path: Path, *, base_h5: Path) -> dict[str, object]:
     bases' SHA-256, the sampling fraction and seed, and the sampled
     households and source households. A base the base build built on a
     sample has no full base: its ``full_base_sha256`` is None, and
-    ``source_inputs`` names the SHA-256 of each raw input it was built from
+    ``source_inputs`` names the SHA-256 of each raw input the receipt names:
+    the ASEC years' files, the PUF H5, its source-year CSV and the ACS H5
     (:func:`_base_build_sample_source_inputs`). A sample of a full base has
     no ``source_inputs`` key.
     """

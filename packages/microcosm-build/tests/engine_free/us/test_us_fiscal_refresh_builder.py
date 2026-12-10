@@ -25137,6 +25137,7 @@ def test_a_sample_build_refuses_a_base_build_receipt_it_cannot_read_whole(
             "ASEC",
         ),
         (with_source(asec=[{"year": 2024, "sha256": "not a digest"}]), "SHA-256"),
+        (with_source(acs_h5={"path": "/a.h5", "sha256": "A" * 64}), "SHA-256"),
         ({**complete, "schema_version": 2}, "base sample receipt"),
         # Review round 1: the base build drew ACS rent donors, so it read an
         # ACS file, yet the receipt gives that file no SHA-256.
