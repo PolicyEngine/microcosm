@@ -483,6 +483,16 @@ OTHER_INCOME_COLUMNS = (
 #: already counts partnership income, so on ACS records these donor leaves
 #: are zeroed in the income approximation (the pilot's rule).
 DONOR_ONLY_OTHER_INCOME_COLUMNS = ("partnership_income", "s_corp_income")
+#: Every person column :func:`household_validation_measures` reads besides
+#: the household membership. The materialize stage keeps these on the frame
+#: it holds after the engine pass (``frame_for_later_steps`` in
+#: ``build_us_acs_local_release.py``).
+VALIDATION_PERSON_COLUMNS = (
+    *EARNINGS_COLUMNS,
+    *DONOR_PARTNERSHIP_EARNINGS_COLUMNS,
+    *OTHER_INCOME_COLUMNS,
+    *DONOR_ONLY_OTHER_INCOME_COLUMNS,
+)
 #: ACS B19001 household income brackets: estimate id, its income_range
 #: dimension value in the county facts, and [lower, upper) dollar bounds.
 #: Income below zero falls in the first bracket, as in ACS.

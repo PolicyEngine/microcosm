@@ -41,6 +41,7 @@ import pandas as pd
 import pytest
 import scipy.sparse as sp
 
+from microcosm.build.us_runtime.target_rows import target_rows_from_household_columns
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -467,15 +468,71 @@ def _mkdir(path):
     return path
 
 
+def test_materialize_frame_returns_the_target_rows_beside_the_household_inputs(
+    tool, monkeypatch
+) -> None:
+    """``_materialize_frame`` returns the shard's household inputs unchanged
+    and, beside them, the target rows holding every value target compilation
+    computes. ``_has_measure`` and ``_measure_values``, through which
+    ``do_materialize``, ``do_partcheck`` and ``do_diffcheck`` read a measure,
+    take it from the rows, or from the household inputs when no row holds it,
+    and give the values target compilation computed. This test does not run
+    those three commands."""
+
+    from test_support.microcosm_build.us_batched_target_materialization import (
+        _REFORMS,
+        _TARGETS,
+        _install_fake_engine,
+        _nested_frame,
+        _record_computed_columns,
+    )
+
+    release = tool.release_tool()
+    _install_fake_engine(release, monkeypatch, reform_specs=_REFORMS)
+    computed = _record_computed_columns(release, monkeypatch)
+    monkeypatch.setattr(
+        tool,
+        "acs_local_tool",
+        lambda: SimpleNamespace(
+            project_input_only=lambda frame, period: (frame, {}),
+        ),
+    )
+    frame = _nested_frame()
+
+    materialized = tool._materialize_frame(frame, _TARGETS, summary_path=None, batch=2)
+
+    assert len(materialized) == 5
+    household, target_rows, compiled, _, _ = materialized
+    assert list(household.columns) == list(frame.table("household").columns)
+    assert set(spec.measure for spec in _TARGETS) <= set(compiled)
+    columns = computed.columns(household["household_id"].to_numpy())
+    for measure in (*columns, "household_input"):
+        assert tool._has_measure(household, target_rows, measure), measure
+        expected = (
+            columns[measure]
+            if measure in columns
+            else household[measure].to_numpy(dtype=np.float64)
+        )
+        np.testing.assert_array_equal(
+            tool._measure_values(household, target_rows, measure), expected
+        )
+    assert not tool._has_measure(household, target_rows, "no_such_measure")
+
+
 def _run_partcheck(tool, work, fresh_by_household, parts=None):
     """``do_partcheck`` with the engine stubbed: re-materializing returns ``fresh_by_household``."""
 
     def materialize(frame, _specs, *, summary_path, batch):
         ids = frame.table("person")["person_household_id"].drop_duplicates().to_numpy()
         values = np.asarray([fresh_by_household[i] for i in ids], dtype=float)
-        household = pd.DataFrame(values, columns=["snap", "ssi", "state_income_tax"])
-        household.insert(0, "household_id", ids)
-        return household, None, None, None
+        computed = pd.DataFrame(values, columns=["snap", "ssi", "state_income_tax"])
+        computed.insert(0, "household_id", ids)
+        # As target compilation returns them: the household inputs, and each
+        # computed value in its target row.
+        target_rows = target_rows_from_household_columns(
+            computed, ("snap", "ssi", "state_income_tax")
+        )
+        return computed[["household_id"]], target_rows, None, None, None
 
     def load(path):
         shard = int(path.stem.split("_")[1])

@@ -1,24 +1,24 @@
 """US target values stored as float64 sparse rows (decision 1.1 · 3).
 
-Target compilation (``_materialize_target_frame`` in
+Target compilation (``_materialize_target_frame_and_rows`` in
 ``tools/build_us_fiscal_refresh_release.py``) runs policyengine-us over
-household batches and writes one full-length household column for each value
-it computes: the helper columns ``income_tax`` and ``state_income_tax``, a
-column for each target measure the base simulation computes, and one column per
-JCT tax-expenditure reform. A target measured by an input household column, or
-one the engine cannot compute, gets no new column. Each column holds a value
-for every household, zeros included.
+household batches and computes one household value per household for each of:
+the helper columns ``income_tax`` and ``state_income_tax``, each target measure
+the base simulation computes, and each JCT tax-expenditure reform. A target
+measured by an input household column, or one the engine cannot compute, gets
+no computed value.
 
-This module stores the same values as compressed sparse rows (CSR): one row per
-column the materializer writes, named by that column, holding the column's
-nonzero values and the household positions they sit at.
+This module stores those values as compressed sparse rows (CSR): one row per
+computed column, named by that column, holding its nonzero values and the
+household positions they sit at. Target compilation adds no per-target column
+to the target frame; every reader takes the values from these rows.
 
 * Each row is its column without its zeros. Values are read as the calibration
   kernel reads a column (``to_numpy(dtype=float64)``), and a position is kept
   exactly when ``np.flatnonzero`` keeps it in the kernel's own matrix: +0.0
   and -0.0 are left out, NaN and infinite values are kept. A reader of the
   rows therefore sees the same NaN and infinite values that
-  ``build_constraint_matrix`` sees in the target frame's columns, where it
+  ``build_constraint_matrix`` would see in the computed columns, where it
   skips or refuses the targets that hold them.
 * Values are float64, as the kernel's matrix holds them; the solver converts
   its copy to float32 itself.
@@ -29,11 +29,15 @@ nonzero values and the household positions they sit at.
 
 :class:`TargetRowAssembler` collects the rows while target compilation runs,
 one household batch at a time and then one whole row per JCT reform.
-:func:`target_rows_from_household_columns`
-builds the same rows from columns that already exist, such as a cached target
-frame's. :func:`constraint_matrix_for_targets` returns the rows of a list of
-targets in that list's order, each looked up by its measure, as the kernel
-looks up a measure column.
+:func:`target_rows_from_household_columns` builds the same rows from columns
+that already exist.
+:func:`constraint_matrix_for_targets` returns the rows of a list of targets in
+that list's order, each looked up by its measure, as the kernel looks up a
+measure column. :func:`household_values` lays one measure out over all
+households, for readers that take a measure one household at a time.
+:func:`write_target_rows` and :func:`read_target_rows` store the rows in an
+HDF5 group and read them back unchanged, as the target cache file of the
+release build holds them.
 """
 
 from __future__ import annotations
@@ -51,7 +55,10 @@ __all__ = [
     "TargetRowAssembler",
     "TargetRows",
     "constraint_matrix_for_targets",
+    "household_values",
+    "read_target_rows",
     "target_rows_from_household_columns",
+    "write_target_rows",
 ]
 
 #: The type of every stored value.
@@ -466,4 +473,149 @@ def constraint_matrix_for_targets(
             offsets.astype(ROW_INDEX_DTYPE),
         ),
         shape=(len(row_lengths), len(rows.household_ids)),
+    )
+
+
+def household_values(
+    rows: TargetRows, measure: str, *, household: pd.DataFrame | None = None
+) -> np.ndarray:
+    """The value of ``measure`` for every household, as a float64 array.
+
+    A measure stored as a row gets that row laid out over all households, with
+    0.0 at every household the row leaves out. A measure no row stores gets
+    the household column of that name, read as the kernel reads a measure
+    column. The array follows :attr:`TargetRows.household_ids`.
+
+    The laid-out row differs from the column it was built from only where the
+    column held -0.0, which the row leaves out and this returns as +0.0; the
+    two compare equal.
+
+    Raises:
+        ValueError: If ``household`` lists other households.
+        KeyError: If ``measure`` is neither a stored row nor a column of
+            ``household``.
+    """
+
+    if household is not None and not np.array_equal(
+        household["household_id"].to_numpy(), rows.household_ids
+    ):
+        raise ValueError(
+            "The household table's households differ from the target rows'."
+        )
+    if measure in rows:
+        indices, values = rows.row(measure)
+        laid_out = np.zeros(len(rows.household_ids), dtype=ROW_VALUE_DTYPE)
+        laid_out[indices] = values
+        return laid_out
+    if household is not None and measure in household.columns:
+        return household[measure].to_numpy(dtype=ROW_VALUE_DTYPE)
+    raise KeyError(
+        f"Measure {measure!r} is neither a stored target row nor a household column."
+    )
+
+
+def _gzip_unless_empty(array: np.ndarray) -> str | None:
+    # h5py cannot chunk a dataset of length 0, and gzip needs chunks.
+    return "gzip" if array.size else None
+
+
+def write_target_rows(group, rows: TargetRows) -> None:
+    """Store ``rows`` in the HDF5 group ``group``.
+
+    The group gets five datasets, each written as ``rows`` holds it:
+    ``names`` (UTF-8 strings), ``household_ids``, and the CSR arrays ``data``
+    (float64 values), ``indices`` (int32 household positions) and ``indptr``
+    (int32 row offsets). :func:`read_target_rows` reads them back.
+
+    Args:
+        group: An ``h5py.Group`` opened for writing, without those datasets.
+        rows: The rows to store.
+
+    Raises:
+        TypeError: If the household IDs are not integers or floats, the types
+            HDF5 stores without conversion.
+    """
+
+    import h5py
+
+    household_ids = rows.household_ids
+    if household_ids.dtype.kind not in "iuf":
+        raise TypeError(
+            f"Target rows' household IDs have dtype {household_ids.dtype}; "
+            "an HDF5 file stores integer or float household IDs only."
+        )
+    group.create_dataset(
+        "names",
+        data=np.asarray(rows.names, dtype=object),
+        dtype=h5py.string_dtype("utf-8"),
+    )
+    for name, array in (
+        ("household_ids", household_ids),
+        ("data", rows.matrix.data),
+        ("indices", rows.matrix.indices),
+        ("indptr", rows.matrix.indptr),
+    ):
+        group.create_dataset(name, data=array, compression=_gzip_unless_empty(array))
+
+
+def read_target_rows(group) -> TargetRows:
+    """The rows :func:`write_target_rows` stored in the HDF5 group ``group``.
+
+    The stored types are checked before the matrix is built, because
+    ``scipy.sparse.csr_array`` would silently convert int64 indices that fit
+    in int32.
+
+    Raises:
+        TypeError: If the values are not float64, or the household positions
+            or row offsets are not int32.
+        ValueError: If the arrays' lengths disagree with each other or with
+            the names, the offsets do not run from 0 to the number of stored
+            values without decreasing, or :class:`TargetRows` refuses the
+            rows.
+    """
+
+    names = tuple(str(name) for name in group["names"].asstr()[()])
+    household_ids = np.asarray(group["household_ids"][()])
+    data = np.asarray(group["data"][()])
+    indices = np.asarray(group["indices"][()])
+    indptr = np.asarray(group["indptr"][()])
+    if data.dtype != ROW_VALUE_DTYPE:
+        raise TypeError(
+            f"Stored target rows hold {data.dtype} values; they must be float64."
+        )
+    for label, array in (
+        ("household positions", indices),
+        ("row offsets", indptr),
+    ):
+        if array.dtype != ROW_INDEX_DTYPE:
+            raise TypeError(
+                f"Stored target rows hold {array.dtype} {label}; they must be int32."
+            )
+    if household_ids.ndim != 1 or data.ndim != 1 or indices.ndim != 1:
+        raise ValueError("Stored target rows must hold one-dimensional arrays.")
+    if len(data) != len(indices):
+        raise ValueError(
+            f"Stored target rows hold {len(data):,} values but "
+            f"{len(indices):,} household positions."
+        )
+    if indptr.shape != (len(names) + 1,):
+        raise ValueError(
+            f"Stored target rows hold {indptr.shape[0]:,} row offsets for "
+            f"{len(names):,} rows; they need {len(names) + 1:,}."
+        )
+    if (
+        indptr[0] != 0
+        or indptr[-1] != len(indices)
+        or (np.diff(indptr.astype(np.int64)) < 0).any()
+    ):
+        raise ValueError(
+            "Stored target row offsets must run from 0 to the number of stored "
+            "values without decreasing."
+        )
+    return TargetRows(
+        names,
+        household_ids,
+        sparse.csr_array(
+            (data, indices, indptr), shape=(len(names), len(household_ids))
+        ),
     )

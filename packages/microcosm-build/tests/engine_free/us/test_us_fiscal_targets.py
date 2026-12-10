@@ -1804,17 +1804,22 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
     )
     # No knob reads the artifact's record count. student_loan_targets says
     # whether the build carries the SCF education-debt columns the FSA
-    # family binds (microcosm#1074), and supersede_stale_soi_ptc_with_cms_aca
-    # says whether CMS 2024 OEP ACA targets replace stale TY2022 SOI PTC rows
-    # (every build keeps the default since microcosm#1720; microcosm#1994
-    # decides whether the knob stays); both are independent of artifact scale.
+    # family binds (microcosm#1074), attainment_targets whether it carries
+    # the attainment class the S1501 cells bind (microcosm#297), and
+    # supersede_stale_soi_ptc_with_cms_aca whether CMS 2024 OEP ACA targets
+    # replace stale TY2022 SOI PTC rows (every build keeps the default since
+    # microcosm#1720; microcosm#1994 decides whether the knob stays); all are
+    # independent of artifact scale.
     assert set(inspect.signature(compile_us_fiscal_target_registry).parameters) == {
         "facts",
         "target_period",
         "congressional_district_vintage_crosswalk",
         "age_targets",
         "allow_unaged_dollar_targets",
+        # microcosm#1528: a fence on one record-set family, not a scale knob.
+        "state_age_band_targets",
         "student_loan_targets",
+        "attainment_targets",
         "supersede_stale_soi_ptc_with_cms_aca",
     }
 

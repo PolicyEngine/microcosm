@@ -14,7 +14,9 @@ package; each is separately resumable):
                 exactly like the production path
                 (``compile_us_fiscal_target_registry`` -> RI Medicaid
                 substitution -> state {usda_snap, cms_medicaid[enrollment],
-                irs_soi}; ``--soi-mode state`` by default -- Build O's
+                irs_soi} and, with the default ``age`` family, the Census
+                Vintage 2025 state age groups for July 1, 2024
+                (microcosm#1528); ``--soi-mode state`` by default -- Build O's
                 state-geography SOI contract -- with ``totals``, ``full`` and
                 ``state_cd`` (district SOI rows, one vintage per state
                 concept) as explicit opt-ins), refuse a staging run that
@@ -37,7 +39,9 @@ package; each is separately resumable):
                 household-chunked
                 engine pass under the nullable-artifact contract (input-schema
                 projection + reviewed-null fill), add PUMA-ladder population
-                marginals (state + congressional district), assign the CD
+                marginals (state + congressional district; with ``age``, the
+                states at the Vintage 2025 totals and each state's districts
+                scaled to match), assign the CD
                 holdout, and write the lean checkpoint: a structure-only H5,
                 target_registry.json, a sparse (targets x households) float32
                 CSR target matrix row-aligned with it (target_matrix.npz) and
@@ -148,21 +152,26 @@ if __name__ == "__main__":
     set_build_thread_environment(capped_default_count=release_default_thread_count())
 
 import argparse
+import dataclasses
 import functools
 import gc
 import hashlib
 import io
 import json
+import math
+import os
 import resource
+import shlex
 import shutil
 import subprocess
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -192,6 +201,10 @@ from microcosm.build.us_runtime.acs_local_aca_take_up import (
     with_acs_local_aca_take_up,
     with_recorded_acs_local_aca_take_up,
 )
+from microcosm.build.us_runtime.acs_local_auto_loans import (
+    ACS_LOCAL_AUTO_LOANS_COLUMNS,
+    ACS_LOCAL_AUTO_LOANS_ISSUE,
+)
 from microcosm.build.us_runtime.acs_local_coverage_anchors import (
     ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS,
 )
@@ -218,6 +231,10 @@ from microcosm.build.us_runtime.acs_local_income import (
     ACS_LOCAL_INCOME_TRANSFER_ISSUE,
     ACS_LOCAL_INCOME_TRANSFER_METHOD,
     acs_local_income_transfer_signal_gate,
+)
+from microcosm.build.us_runtime.acs_local_overtime import (
+    ACS_LOCAL_OVERTIME_COLUMNS,
+    ACS_LOCAL_OVERTIME_ISSUE,
 )
 from microcosm.build.us_runtime.acs_local_receipt_anchors import (
     ACS_LOCAL_RECEIPT_ANCHOR_GATE_NAME,
@@ -267,6 +284,10 @@ from microcosm.build.us_runtime.acs_local_take_up import (
     US_EITC_TAKE_UP_OUTPUT_COLUMN,
     acs_local_take_up_signal_gate,
     with_acs_local_take_up_inputs,
+)
+from microcosm.build.us_runtime.acs_local_tips import (
+    ACS_LOCAL_TIPS_COLUMNS,
+    ACS_LOCAL_TIPS_ISSUE,
 )
 from microcosm.build.us_runtime.acs_local_vehicles_head_start import (
     US_HEAD_START_TAKE_UP_COLUMN,
@@ -344,6 +365,7 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
+from microcosm.build.us_runtime.target_rows import TargetRows, household_values
 from microcosm.data import build_checks
 from microcosm.data.build_folder_manifests import (
     publication_commands,
@@ -360,6 +382,17 @@ from microcosm.data.contract import (
     US_STORED_INPUTS_EVIDENCE_KEY,
     us_engine_scopes_spm_universe,
 )
+
+if TYPE_CHECKING:
+    from types import ModuleType
+
+    from microcosm.build.us_runtime.local_materialize_pool import (
+        LocalMaterializeChunkResult,
+        LocalMaterializeWorkerPlan,
+        MaterializeChunkFiles,
+    )
+    from microcosm.calibrate.registry import TargetSpec
+    from microcosm.frame import Frame
 
 _TOOLS_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _TOOLS_DIR.parent
@@ -435,6 +468,38 @@ DEFAULT_SOI_MODE = SOI_MODE_STATE
 #: ``state`` mode excludes them, which is what Build O's switch did.
 CONGRESSIONAL_DISTRICT_RECORD_SET_SPEC_PREFIX = "irs_soi.congressional_district_"
 
+#: The ``--families`` member that binds the Census Vintage 2025 state age
+#: groups (microcosm#1528): single years 0 to 5, then 6 to 11, 12 to 17, 18 to
+#: 24, ten-year groups to 64, 65 to 74, and 75 and over, in every state and DC
+#: at July 1, 2024. With it, each state's population target becomes the same
+#: estimates' state total and the state's district targets scale with it, so
+#: a state's age groups, its total and its districts all agree.
+AGE_FAMILY = "age"
+DEFAULT_FAMILIES = f"snap,medicaid,soi,{AGE_FAMILY}"
+#: The families every build used before microcosm#1528 added ``age``: the
+#: parser default from microcosm#528 until then. A record that names no
+#: families was built with these.
+LEGACY_FAMILIES = "snap,medicaid,soi"
+STATE_AGE_STATE_COUNT = 51
+STATE_AGE_GROUPS_PER_STATE = 15
+#: ``source`` of the population targets, by where their levels come from.
+LADDER_POPULATION_SOURCE = "US Census Bureau 2020 PUMA population ladder"
+CENSUS_STATE_POPULATION_SOURCE = (
+    "US Census Bureau Vintage 2025 state population estimates (July 1, 2024)"
+)
+CENSUS_SCALED_DISTRICT_POPULATION_SOURCE = (
+    "US Census Bureau 2020 PUMA population ladder district shares, scaled to "
+    "Vintage 2025 state population estimates (July 1, 2024)"
+)
+#: The state and district population targets' ``source`` when the states take
+#: the Vintage 2025 totals, by geography level. ``us/spec/target_sets.yaml``
+#: names the state one as the source of the built rows ``state_population``
+#: of every local mode; a test pins the two spellings together.
+CENSUS_POPULATION_SOURCES = {
+    "state": CENSUS_STATE_POPULATION_SOURCE,
+    "congressional_district": CENSUS_SCALED_DISTRICT_POPULATION_SOURCE,
+}
+
 #: The kernel's ``l2_basis`` and ``mass_parametrization`` values
 #: (``microcosm.calibrate.L2_BASES`` / ``MASS_PARAMETRIZATIONS``), spelled here
 #: so parsing arguments never imports torch; a test pins them equal.
@@ -485,6 +550,7 @@ def release_refresh_recipe(
     cd_holdout_fraction: float | None = None,
     penalty: dict | None = None,
     target_family_loss_multipliers: dict | None = None,
+    families: str | list[str] | tuple[str, ...] | None = None,
 ) -> str:
     """The one-command release refresh, pinned to the SOI surface it built.
 
@@ -497,10 +563,17 @@ def release_refresh_recipe(
     that records none reads as the historical solve) for the same reason: the
     recipe rebuilds the recorded solve even after a default changes. Each
     recorded target family loss multiplier is one
-    ``--target-family-loss-multiplier`` (none by default, as recorded).
+    ``--target-family-loss-multiplier`` (none by default, as recorded). It
+    names ``--families`` at the recorded target families too, since
+    microcosm#1528 added ``age`` to the default: a record that names none reads
+    as ``LEGACY_FAMILIES``, the only default before then.
     """
 
     _require_soi_mode(soi_mode)
+    if families is None:
+        families = LEGACY_FAMILIES
+    if not isinstance(families, str):
+        families = ",".join(families)
     holdout = (
         f"--cd-holdout-fraction {float(cd_holdout_fraction)!r} "
         if soi_mode == SOI_MODE_STATE_CD and cd_holdout_fraction is not None
@@ -531,6 +604,7 @@ def release_refresh_recipe(
         "uv run tools/build_us_acs_local_release.py --stage all "
         "--staging-h5 <run>/acs_multispine_staging.h5 "
         "--feed <ledger-facts.jsonl> --feed-sha256 <sha> "
+        f"--families {shlex.quote(families)} "
         f"--soi-mode {soi_mode} "
         f"{holdout}"
         f"{solve}"
@@ -791,7 +865,21 @@ def soi_surface_predicate(soi_mode: str):
     )
 
 
-def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
+def _ledger_feed_facts(feed: str | Path):
+    """The ledger feed's facts, read as the compile reads them."""
+
+    from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
+
+    return load_ledger_consumer_artifact(str(feed)).facts
+
+
+def _compiled_fiscal_registry(
+    feed: str | Path,
+    *,
+    crosswalk=None,
+    state_age_band_targets: bool = False,
+    facts=None,
+):
     """The production compile path and its reviewed substitution records.
 
     feed -> ``compile_us_fiscal_target_registry(age_targets=True)`` ->
@@ -799,9 +887,12 @@ def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
     ``crosswalk`` is the congressional-district vintage crosswalk the compile
     reads; by default the reviewed one. :func:`state_admin_surface` passes the
     one it also gives the ``state_cd`` rule, so the tool compiles in one place.
+    With the ``age`` family it also asks for the Census Vintage 2025 state age
+    groups (``state_age_band_targets``, microcosm#1528) and passes the feed's
+    ``facts``, which it has already loaded to read the same estimates' state
+    totals; by default this function loads them from ``feed``.
     """
 
-    from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
     from microcosm.build.us_runtime import (
         default_congressional_district_vintage_crosswalk_path,
         load_congressional_district_vintage_crosswalk,
@@ -813,23 +904,25 @@ def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
         apply_us_medicaid_enrollment_substitutions,
     )
 
-    artifact = load_ledger_consumer_artifact(str(feed))
+    if facts is None:
+        facts = _ledger_feed_facts(feed)
     if crosswalk is None:
         crosswalk = load_congressional_district_vintage_crosswalk(
             default_congressional_district_vintage_crosswalk_path()
         )
     # The CMS 2024 ACA rows supersede the TY2022 SOI premium tax credit rows
     # here too, as in the national build (decision d3800, microcosm#1905).
-    # ACS local's families (snap, medicaid, soi) have no cms_aca yet
+    # ACS local's families (snap, medicaid, soi, age) have no cms_aca yet
     # (microcosm#1994), so the solve fits no state ACA row: the ACA take-up
     # stage alone meets the CMS 2024 APTC recipients. The SOI return counts
     # are TY2022 and never aged, so fitting them would pull the takers'
     # weights back toward 2022 enrollment (microcosm#1720, item 15).
     registry = compile_us_fiscal_target_registry(
-        artifact.facts,
+        facts,
         target_period=PERIOD,
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
+        state_age_band_targets=state_age_band_targets,
     )
     return apply_us_medicaid_enrollment_substitutions(registry)
 
@@ -853,6 +946,10 @@ class AdminSurface:
     ``levels_left_out`` lists the compiled targets of the selected families
     that the mode does not keep because of their level: one record for each
     family and level, with the number of targets.
+
+    With the ``age`` family it also carries each state's Census Vintage 2025
+    total (``state_population_totals``, keyed by integer state FIPS) and a
+    receipt of the age surface (``age_receipt``); both are ``None`` without it.
     """
 
     def __init__(
@@ -861,11 +958,16 @@ class AdminSurface:
         ri_substitutions,
         soi_receipt: dict,
         levels_left_out: list[dict] | None = None,
+        *,
+        state_population_totals: dict[int, float] | None = None,
+        age_receipt: dict | None = None,
     ) -> None:
         self.registry = registry
         self.ri_substitutions = ri_substitutions
         self.soi_receipt = soi_receipt
         self.levels_left_out = list(levels_left_out or [])
+        self.state_population_totals = state_population_totals
+        self.age_receipt = age_receipt
 
 
 def state_admin_surface(
@@ -875,13 +977,17 @@ def state_admin_surface(
 
     feed -> ``compile_us_fiscal_target_registry(age_targets=True)`` ->
     ``apply_us_medicaid_enrollment_substitutions`` (RI FIPS-44) -> state-level
-    {usda_snap, cms_medicaid[enrollment], irs_soi}. The clauses ``snap``,
-    ``medicaid`` and ``soi`` of the mode's declaration in
+    {usda_snap, cms_medicaid[enrollment], irs_soi} and, with ``age``, the
+    Census Vintage 2025 state age groups. The clauses ``snap``, ``medicaid``,
+    ``soi`` and ``age`` of the mode's declaration in
     ``us/spec/target_sets.yaml`` (product ``local``, microcosm#1728) pick them, in
     that order; ``families`` turns clauses on by id. The SOI slice follows
     :func:`soi_surface_predicate` for ``state`` (the default), ``totals`` and
     ``full``; ``state_cd`` adds the reconciled congressional-district rows
-    (:func:`us_acs_local_cd_surface.state_cd_soi_surface`). The surface also
+    (:func:`us_acs_local_cd_surface.state_cd_soi_surface`). With the ``age``
+    family the compile also binds the Census Vintage 2025 state age groups
+    (``state_age_band_targets``), and the surface carries the same estimates'
+    state totals (:func:`state_age_surface`, microcosm#1528). The surface also
     lists the compiled targets of those families that the mode leaves out
     because of their level (``levels_left_out``); the materialize stage
     writes the list in ``materialize_rss.json``.
@@ -904,7 +1010,14 @@ def state_admin_surface(
 
     crosswalk_path = default_congressional_district_vintage_crosswalk_path()
     crosswalk = load_congressional_district_vintage_crosswalk(crosswalk_path)
-    registry, ri_substitutions = _compiled_fiscal_registry(feed, crosswalk=crosswalk)
+    with_age = AGE_FAMILY in families
+    facts = _ledger_feed_facts(feed)
+    registry, ri_substitutions = _compiled_fiscal_registry(
+        feed,
+        crosswalk=crosswalk,
+        state_age_band_targets=with_age,
+        facts=facts,
+    )
 
     def state_cd_district_shares(candidates):
         surface = cd_surface.state_cd_soi_surface(
@@ -929,15 +1042,186 @@ def state_admin_surface(
         soi_receipt.update(selection.rule_receipts["soi"])
     elif "soi" in selection.clause_counts:
         soi_receipt["counts"] = {"total": selection.clause_counts["soi"]}
+    selected = TargetRegistry(list(selection.specs), country="us")
+    state_population_totals = None
+    age_receipt = None
+    if with_age:
+        # The age clause has already picked the groups; this reads their state
+        # totals from the feed and refuses a surface the two do not agree on.
+        _age_specs, state_population_totals, age_receipt = state_age_surface(
+            selected, facts, soi_mode=soi_mode
+        )
     return AdminSurface(
-        TargetRegistry(list(selection.specs), country="us"),
+        selected,
         ri_substitutions,
         soi_receipt,
         [
             {"family": family, "geography_level": level, "targets": count}
             for (family, level), count in selection.left_out_by_level.items()
         ],
+        state_population_totals=state_population_totals,
+        age_receipt=age_receipt,
     )
+
+
+def state_age_predicate(soi_mode: str = DEFAULT_SOI_MODE):
+    """The spec test of the ``age`` clause for one ``--soi-mode``.
+
+    It is the family, level and metadata tests of the mode's ``age`` clause in
+    ``us/spec/target_sets.yaml``, product ``local`` (microcosm#1728): a compiled
+    ``census_population`` target at state level, of the Census Vintage 2025
+    state age-group record set. Every local mode declares the same clause.
+    """
+
+    from microcosm.build.us_runtime.target_sets import (
+        LOCAL_PRODUCT,
+        us_target_set_declaration,
+    )
+    from microcosm.calibrate.target_sets import clause_predicate
+
+    _require_soi_mode(soi_mode)
+    return clause_predicate(
+        us_target_set_declaration(LOCAL_PRODUCT, soi_mode), AGE_FAMILY
+    )
+
+
+def state_age_surface(
+    registry,
+    facts,
+    *,
+    period: int | str = PERIOD,
+    soi_mode: str = DEFAULT_SOI_MODE,
+):
+    """The Census Vintage 2025 state age-group targets and their state totals.
+
+    Takes the targets of ``registry`` that the mode's declared ``age`` clause
+    accepts (:func:`state_age_predicate`): the compiled ``census_population``
+    targets of the Vintage 2025 state age-group package
+    (PolicyEngine/chronicle#417). Reads each state's all-ages total from the
+    same package in ``facts``, and refuses a surface that
+    :func:`state_age_surface_problems` faults. Returns ``(specs, totals by
+    integer state FIPS, receipt)``.
+    """
+
+    from microcosm.build.us_runtime.fiscal_targets import (
+        US_STATE_AGE_BAND_RECORD_SET_SPEC_ID,
+        us_state_age_band_population_totals,
+    )
+
+    accepted = state_age_predicate(soi_mode)
+    specs = tuple(spec for spec in registry.specs if accepted(spec))
+    try:
+        totals = us_state_age_band_population_totals(facts, period=period)
+    except ValueError as error:
+        raise SystemExit(
+            f"The ledger feed's Census Vintage 2025 state totals are unusable "
+            f"(microcosm#1528): {error}"
+        ) from error
+    problems = state_age_surface_problems(specs, totals, period=period)
+    if problems:
+        shown = "; ".join(problems[:10])
+        more = f"; and {len(problems) - 10} more" if len(problems) > 10 else ""
+        raise SystemExit(
+            "The ledger feed cannot supply the Census Vintage 2025 state age "
+            f"surface (microcosm#1528): {shown}{more}."
+        )
+    receipt = {
+        "record_set_spec_id": US_STATE_AGE_BAND_RECORD_SET_SPEC_ID,
+        "period": str(period),
+        "states": len(totals),
+        "age_groups_per_state": STATE_AGE_GROUPS_PER_STATE,
+        "targets": len(specs),
+        "population": math.fsum(totals.values()),
+    }
+    return (
+        tuple(specs),
+        {int(state): total for state, total in sorted(totals.items())},
+        receipt,
+    )
+
+
+def state_age_surface_problems(specs, totals, *, period: int | str = PERIOD):
+    """Why ``specs`` cannot be the state age surface for ``totals``.
+
+    ``totals`` maps two-digit state FIPS codes to all-ages populations. It
+    must name the 50 states and DC; each of them needs exactly fifteen age
+    groups from ``period``, whose ``[lower, upper)`` age bounds tile
+    ``[0, inf)`` with no gap or overlap and whose values sum to the state's
+    total; and no age group may name a state outside ``totals``. Returns the
+    problems found, empty when there are none.
+    """
+
+    def bound(spec, key: str) -> float:
+        try:
+            return float(spec.metadata.get(key, "nan"))
+        except (TypeError, ValueError):
+            return math.nan
+
+    problems: list[str] = []
+    if len(totals) != STATE_AGE_STATE_COUNT:
+        problems.append(
+            f"{len(totals)} state totals, not {STATE_AGE_STATE_COUNT} (50 states "
+            "and DC)"
+        )
+    by_state: dict[str, list] = defaultdict(list)
+    for spec in specs:
+        by_state[str(spec.metadata.get("state_fips", ""))].append(spec)
+    for state in sorted(set(by_state) - set(totals)):
+        problems.append(f"age groups name state {state!r}, which has no total")
+    for state, total in sorted(totals.items()):
+        group = by_state.get(state, [])
+        if len(group) != STATE_AGE_GROUPS_PER_STATE:
+            problems.append(
+                f"state {state} has {len(group)} age groups, not "
+                f"{STATE_AGE_GROUPS_PER_STATE}"
+            )
+            continue
+        stale = sorted(
+            {
+                str(spec.metadata.get("source_period"))
+                for spec in group
+                if str(spec.metadata.get("source_period")) != str(period)
+            }
+        )
+        if stale:
+            problems.append(f"state {state} has age groups from {stale}, not {period}")
+        bounds = sorted(
+            (bound(spec, "age_lower_bound"), bound(spec, "age_upper_bound"))
+            for spec in group
+        )
+        tiles = (
+            bounds[0][0] == 0
+            and bounds[-1][1] == math.inf
+            and all(lower < upper for lower, upper in bounds)
+            and all(
+                bounds[index][1] == bounds[index + 1][0]
+                for index in range(len(bounds) - 1)
+            )
+        )
+        if not tiles:
+            problems.append(f"state {state}'s age groups {bounds} do not tile [0, inf)")
+        group_total = math.fsum(float(spec.value) for spec in group)
+        if group_total != total:
+            problems.append(
+                f"state {state}'s age groups sum to {group_total:,.0f}, but its "
+                f"total is {total:,.0f}"
+            )
+    return problems
+
+
+def state_population_receipt(surface: AdminSurface) -> dict:
+    """Where a run's state and district population levels come from."""
+
+    if surface.state_population_totals is None:
+        return {
+            "source": LADDER_POPULATION_SOURCE,
+            "district_source": LADDER_POPULATION_SOURCE,
+        }
+    return {
+        "source": CENSUS_STATE_POPULATION_SOURCE,
+        "district_source": CENSUS_SCALED_DISTRICT_POPULATION_SOURCE,
+        **(surface.age_receipt or {}),
+    }
 
 
 def acs_local_ssi_medicaid_take_up_targets(
@@ -1207,6 +1491,60 @@ _NEVER_DEFAULT_FILLED_REASONS: dict[tuple[str, str], str] = {
         f"({ACS_LOCAL_VOLUNTARY_FILING_ISSUE}); re-run staging with the current "
         "builder"
     ),
+    # microcosm#1720: staging runs the donor release's own SIPP tip, CPS ORG
+    # wage and SCF car-loan functions on the ACS rows; the defaults deny
+    # every ACS worker and household the tip, overtime and car-loan interest
+    # deductions (tax years 2025 to 2028) and drop the models' other outputs.
+    **{
+        ("person", column): (
+            f"the engine default {reason} ({ACS_LOCAL_TIPS_ISSUE}); re-run "
+            "staging with the current builder"
+        )
+        for column, reason in zip(
+            ACS_LOCAL_TIPS_COLUMNS,
+            (
+                "0 denies every ACS worker the tip deduction from tax year 2025",
+                "0 puts no ACS worker in a Treasury-listed tipped occupation, so "
+                "no tips qualify for the deduction",
+            ),
+            strict=True,
+        )
+    },
+    **{
+        ("person", column): (
+            f"the engine default {reason} ({ACS_LOCAL_OVERTIME_ISSUE}); re-run "
+            "staging with the current builder"
+        )
+        for column, reason in zip(
+            ACS_LOCAL_OVERTIME_COLUMNS,
+            (
+                "0 ignores the ACS rows' measured race (RAC1P)",
+                "False ignores the ACS rows' measured Hispanic origin (HISP)",
+                "0 drops the ORG model's hourly wage on every ACS worker",
+                "False makes every ACS worker salaried for the overtime "
+                "exemption tests",
+                "False drops the ORG model's union coverage on every ACS worker",
+                "0 denies every ACS worker the overtime deduction from tax year 2025",
+            ),
+            strict=True,
+        )
+    },
+    **{
+        ("household", column): (
+            f"the engine default {reason} ({ACS_LOCAL_AUTO_LOANS_ISSUE}); re-run "
+            "staging with the current builder"
+        )
+        for column, reason in zip(
+            ACS_LOCAL_AUTO_LOANS_COLUMNS,
+            (
+                "0 drops the SCF model's car-loan balance on every ACS household",
+                "0 drops the SCF model's car-loan interest on every ACS household",
+                "0 denies every ACS household the car-loan interest deduction "
+                "from tax year 2025",
+            ),
+            strict=True,
+        )
+    },
 }
 NEVER_DEFAULT_FILLED = frozenset(_NEVER_DEFAULT_FILLED_REASONS)
 
@@ -1650,13 +1988,23 @@ def _finish_reviewed_null_fills(
 class MaterializedSurface:
     """The sparse admin surface one engine pass produced."""
 
-    def __init__(self, matrix, compiled_specs, chunk_stats, carrier_check) -> None:
+    def __init__(
+        self,
+        matrix,
+        compiled_specs,
+        chunk_stats,
+        carrier_check,
+        workers: dict[str, object] | None = None,
+    ) -> None:
         #: (compiled specs x households) CSR, float32 data, declared order.
         self.matrix = matrix
         self.compiled_specs = compiled_specs
         self.chunk_stats = chunk_stats
         #: Direct-vs-carrier evidence from the first chunk (district rows).
         self.carrier_check = carrier_check
+        #: How the chunks ran: the worker plan's record and, for a pooled
+        #: run, the pool's report; ``None`` when no plan was given.
+        self.workers = workers
 
     @property
     def names(self) -> list[str]:
@@ -1664,14 +2012,22 @@ class MaterializedSurface:
 
 
 def _check_district_rows_against_parents(
-    parents, captured, target_households, measure_of, *, n_chunk: int, tally: dict
+    parents,
+    captured,
+    target_rows: TargetRows,
+    target_households,
+    measure_of,
+    *,
+    n_chunk: int,
+    tally: dict,
 ) -> None:
-    """Every chunk: each stored district row against its state parent's column.
+    """Every chunk: each stored district row against its state parent's values.
 
     ``parents`` comes from ``cd_surface.district_row_parents``. A strict
     (``state_cd``) block's district rows partition the parent's state, so the
     float32 values stored for them, laid side by side, must equal the parent's
-    directly materialized column on every household of the chunk, bit for bit.
+    directly materialized values (its target row in ``target_rows``) on every
+    household of the chunk, bit for bit.
     A fallback parent (another mode's same-concept state row) is compared on
     the row's own households. Unlike the first-chunk row check, this covers
     every household each concept touches, so it cannot be vacuous.
@@ -1687,7 +2043,9 @@ def _check_district_rows_against_parents(
             strict_blocks[parent_name].append(index)
             continue
         positions, values = captured[index]
-        direct = target_households[measure_of[parent_name]].to_numpy(dtype=np.float32)
+        direct = household_values(
+            target_rows, measure_of[parent_name], household=target_households
+        ).astype(np.float32)
         if not np.array_equal(values, direct[positions]):
             differing = int((values != direct[positions]).sum())
             raise RuntimeError(
@@ -1709,7 +2067,9 @@ def _check_district_rows_against_parents(
                 )
             written[positions] = True
             rebuilt[positions] = values
-        direct = target_households[measure_of[parent_name]].to_numpy(dtype=np.float32)
+        direct = household_values(
+            target_rows, measure_of[parent_name], household=target_households
+        ).astype(np.float32)
         if not np.array_equal(rebuilt, direct):
             outside = np.flatnonzero(~written & (direct != 0))
             if len(outside):
@@ -1724,7 +2084,7 @@ def _check_district_rows_against_parents(
             differing = int((rebuilt != direct).sum())
             raise RuntimeError(
                 f"The stored district rows of {parent_name} do not rebuild its "
-                f"directly materialized column ({differing} household(s)); the "
+                f"directly materialized values ({differing} household(s)); the "
                 "carrier split is not exact for this surface."
             )
         checked += 1
@@ -1850,7 +2210,535 @@ def _household_agi(
     return agi
 
 
-def materialize_chunked(
+#: The SHA-256 of the bytes this tool runs. A materialize pool worker loads
+#: the tool itself and refuses one whose bytes differ
+#: (``local_materialize_pool.local_release_tool``).
+_LOCAL_TOOL_SHA256 = (
+    globals().get("__loaded_sha256__")
+    or hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+)
+
+
+def _different_measure_set(chunk_index: int, compiled, expected) -> str:
+    return (
+        f"chunk {chunk_index} compiled a different measure set "
+        f"({len(compiled)} vs {len(expected)}); refusing to assemble."
+    )
+
+
+def _materialize_chunk(
+    release_tool,
+    plan,
+    chunk,
+    *,
+    batch: int,
+    refuse_population_aggregates,
+    expected_compiled_names=None,
+):
+    """Run one prepared household chunk through the engine.
+
+    Returns what the chunk adds to the target matrix and to the checks
+    (``LocalMaterializeChunkResult``), the same in the materialize process (a
+    serial run) and in a pool worker. The chunk's own district rows are
+    compared with their state parents' target rows, and chunk 0 also compares one
+    directly materialized district row per carrier with the row stored from
+    its carrier.
+
+    ``expected_compiled_names``, chunk 0's compiled targets, refuses a later
+    chunk of a serial run that compiled others before its matrix entries are
+    built; a pooled run compares them as the results come back.
+    """
+
+    from microcosm.build.us_runtime.local_materialize_pool import (
+        LocalMaterializeChunkResult,
+    )
+
+    started = time.time()
+    chunk_index, low = chunk.chunk_index, chunk.low
+    n_chunk = len(chunk.household_ids)
+    sub_frame = chunk.frame
+    chunk_households = sub_frame.table("household")
+    state_codes = district_codes = None
+    if plan.split:
+        state_codes = _household_codes(release_tool, chunk_households, "state_fips")
+        district_codes = _household_codes(
+            release_tool, chunk_households, "congressional_district_geoid"
+        )
+    check_specs = (
+        cd_surface.carrier_check_specs(plan, district_codes)
+        if chunk_index == 0 and plan.split
+        else ()
+    )
+    (
+        target_frame,
+        target_rows,
+        compiled_registry,
+        _,
+    ) = release_tool._materialize_target_frame_and_rows(
+        sub_frame,
+        plan.engine_specs + check_specs,
+        maximum_microsim_batch_size=batch,
+        refuse_population_aggregates=refuse_population_aggregates,
+    )
+    compiled = {spec.name for spec in compiled_registry.specs}
+    compiled_names = frozenset(compiled - {spec.name for spec in check_specs})
+    if (
+        expected_compiled_names is not None
+        and compiled_names != expected_compiled_names
+    ):
+        raise RuntimeError(
+            _different_measure_set(chunk_index, compiled_names, expected_compiled_names)
+        )
+    target_households = target_frame.table("household")
+    got_ids = target_households["household_id"].to_numpy()
+    if len(got_ids) != n_chunk or not np.array_equal(got_ids, chunk.household_ids):
+        raise RuntimeError(
+            f"chunk {chunk_index} household order/id mismatch; refusing to assemble."
+        )
+    assembler = cd_surface.SparseTargetAssembler(plan.n_rows, low + n_chunk)
+    for index, measure in plan.direct_rows:
+        if plan.declared[index].name in compiled_names:
+            assembler.add_column(
+                index,
+                low,
+                household_values(target_rows, measure, household=target_households),
+                name=plan.declared[index].name,
+            )
+    rows_without_parent_check = None
+    parent_check_counts: dict[str, int] = {}
+    direct_check = None
+    if plan.split:
+        by_name = {spec.name: spec for spec in plan.declared}
+        carriers = {
+            carrier: household_values(target_rows, carrier, household=target_households)
+            for carrier in sorted(set(plan.carrier_of.values()))
+            if carrier in compiled_names
+        }
+        split = tuple(row for row in plan.split if row[3] in carriers)
+        index_of = {spec.name: index for index, spec in enumerate(plan.declared)}
+        captured = cd_surface.split_carriers_into(
+            assembler,
+            cd_surface.CarrierPlan(
+                declared=plan.declared,
+                engine_specs=plan.engine_specs,
+                direct_rows=plan.direct_rows,
+                split=split,
+                carrier_of=plan.carrier_of,
+            ),
+            carriers,
+            low=low,
+            state_codes=state_codes,
+            district_codes=district_codes,
+            capture=frozenset(index for index, *_rest in split),
+        )
+        parents, unchecked = cd_surface.district_row_parents(plan, compiled_names)
+        rows_without_parent_check = len(unchecked)
+        _check_district_rows_against_parents(
+            parents,
+            captured,
+            target_rows,
+            target_households,
+            {name: by_name[name].measure for name, _strict in parents.values()},
+            n_chunk=n_chunk,
+            tally=parent_check_counts,
+        )
+        if check_specs:
+            checked = []
+            for spec in check_specs:
+                carrier = plan.carrier_of[spec.name]
+                if spec.name not in compiled or carrier not in carriers:
+                    raise RuntimeError(
+                        f"carrier check spec {spec.name} or its carrier "
+                        f"{carrier} did not materialize."
+                    )
+                direct = household_values(
+                    target_rows, spec.measure, household=target_households
+                )
+                positions, values = captured[index_of[spec.name]]
+                stored = np.zeros(n_chunk, dtype=np.float32)
+                stored[positions] = values
+                if not np.array_equal(stored, direct.astype(np.float32)):
+                    differing = int((stored != direct.astype(np.float32)).sum())
+                    raise RuntimeError(
+                        f"District row {spec.name} materialized directly "
+                        "differs from the row stored from its carrier "
+                        f"({differing} household(s)); the carrier split is "
+                        "not exact for this surface."
+                    )
+                checked.append(
+                    {
+                        "target": spec.name,
+                        "carrier": carrier,
+                        "nonzero_households": int(np.count_nonzero(direct)),
+                    }
+                )
+            direct_check = {
+                "carriers": len(carriers),
+                "checked_district_rows": len(checked),
+                "checked_nonzero_households": sum(
+                    entry["nonzero_households"] for entry in checked
+                ),
+                "compared": "stored CSR row vs direct materialization",
+                "all_equal": True,
+                "checked": checked,
+            }
+    matrix_parts = assembler.parts()
+    del target_frame, target_rows, compiled_registry, target_households
+    del sub_frame, assembler
+    return LocalMaterializeChunkResult(
+        chunk_index=chunk_index,
+        households=n_chunk,
+        compiled_names=compiled_names,
+        matrix_parts=matrix_parts,
+        rows_without_parent_check=rows_without_parent_check,
+        parent_check_counts=parent_check_counts,
+        direct_check=direct_check,
+        wall_seconds=time.time() - started,
+        worker_pid=os.getpid(),
+        footprint_bytes=None,
+    )
+
+
+class _ChunkAssembly:
+    """The materialize process's side of the chunks: adds each chunk's matrix
+    entries and check counts in chunk order, as a serial run always has."""
+
+    def __init__(self, plan, n_households: int, n_chunks: int) -> None:
+        self.plan = plan
+        self.n_chunks = n_chunks
+        self.assembler = cd_surface.SparseTargetAssembler(plan.n_rows, n_households)
+        self.compiled_names = None
+        self.carrier_check: dict[str, object] = {"district_rows": len(plan.split)}
+        self.chunk_stats: list[dict[str, object]] = []
+
+    def add(self, result, stat: dict[str, object]) -> None:
+        if self.compiled_names is None:
+            self.compiled_names = result.compiled_names
+        elif result.compiled_names != self.compiled_names:
+            raise RuntimeError(
+                _different_measure_set(
+                    result.chunk_index, result.compiled_names, self.compiled_names
+                )
+            )
+        self.assembler.add_parts(result.matrix_parts)
+        if result.rows_without_parent_check is not None:
+            self.carrier_check.setdefault(
+                "rows_without_parent_check", result.rows_without_parent_check
+            )
+        for key, value in result.parent_check_counts.items():
+            self.carrier_check[key] = self.carrier_check.get(key, 0) + value
+        if result.direct_check is not None:
+            self.carrier_check.update(result.direct_check)
+        self.chunk_stats.append(stat)
+        log(
+            f"materialize chunk {result.chunk_index + 1}/{self.n_chunks}: "
+            f"{stat['wall_s']}s"
+        )
+
+    def surface(self, workers) -> MaterializedSurface:
+        plan, compiled_names = self.plan, self.compiled_names
+        by_name = {spec.name: spec for spec in plan.declared}
+        matrix = self.assembler.to_csr()
+        keep = [
+            index
+            for index, spec in enumerate(plan.declared)
+            if spec.name in compiled_names
+            or plan.carrier_of.get(spec.name) in (compiled_names or set())
+        ]
+        compiled_specs = [by_name[plan.declared[index].name] for index in keep]
+        if len(keep) != plan.n_rows:
+            matrix = sparse_rows(matrix, keep)
+        return MaterializedSurface(
+            matrix, compiled_specs, self.chunk_stats, self.carrier_check, workers
+        )
+
+
+def _household_chunk(
+    projected, household_ids, person_position, chunk_index, low, hh_chunk
+):
+    """Chunk ``chunk_index``: the households from position ``low``, with their
+    persons and groups."""
+
+    from microcosm.build.us_runtime.local_materialize_pool import (
+        LocalMaterializeChunk,
+    )
+
+    high = min(low + hh_chunk, len(household_ids))
+    mask = (person_position >= low) & (person_position < high)
+    return LocalMaterializeChunk(
+        chunk_index=chunk_index,
+        low=low,
+        household_ids=household_ids[low:high],
+        frame=projected.select(mask),
+    )
+
+
+class _MaterializeChunks:
+    """Prepared household chunks of one materialize run.
+
+    Made by :func:`prepare_materialize_chunks`. A context manager: entering it
+    removes chunk files an earlier run left in the chunk directory and, in a
+    pooled run, writes this run's chunk files and drops the prepared frame;
+    leaving it removes the chunk files, also when the run fails. So a chunk
+    file exists only inside the context.
+    """
+
+    def __init__(
+        self,
+        *,
+        projected: Frame,
+        pooled: bool,
+        chunk_directory: Path | None,
+        household_ids: np.ndarray,
+        person_position: np.ndarray,
+        plan: cd_surface.CarrierPlan,
+        specs: Sequence[TargetSpec],
+        hh_chunk: int,
+        batch: int,
+        workers: LocalMaterializeWorkerPlan | None,
+        worker_setup: Callable[[ModuleType], None] | None,
+    ) -> None:
+        self._projected: Frame | None = projected
+        self._pooled = pooled
+        self._chunk_directory = chunk_directory
+        self._files: MaterializeChunkFiles | None = None
+        self._household_ids = household_ids
+        self._person_position = person_position
+        self._plan = plan
+        self._specs = specs
+        self._hh_chunk = hh_chunk
+        self._batch = batch
+        self._workers = workers
+        self._worker_setup = worker_setup
+        n_households = len(household_ids)
+        self._n_chunks = (n_households + hh_chunk - 1) // hh_chunk
+        self._refuse = True if self._n_chunks > 1 else None
+
+    def __enter__(self) -> _MaterializeChunks:
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            MaterializeChunkFiles,
+            remove_chunk_files,
+        )
+
+        if self._chunk_directory is None:
+            return self
+        if not self._pooled:
+            remove_chunk_files(self._chunk_directory)
+            return self
+        # ``write`` removes earlier chunk files first, and its own if it fails.
+        self._files = MaterializeChunkFiles.write(
+            self._chunk_directory,
+            (
+                _household_chunk(
+                    self._projected,
+                    self._household_ids,
+                    self._person_position,
+                    chunk_index,
+                    low,
+                    self._hh_chunk,
+                )
+                for chunk_index, low in enumerate(
+                    range(0, len(self._household_ids), self._hh_chunk)
+                )
+            ),
+        )
+        try:
+            log(
+                f"materialize: wrote {len(self._files)} chunk file(s) of up to "
+                f"{self._hh_chunk:,} households to {self._chunk_directory}"
+            )
+            self._projected = None
+            gc.collect()
+        except BaseException:
+            self.close()
+            raise
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Drop the prepared frame and remove the chunk files."""
+        self._projected = None
+        if self._files is not None:
+            self._files.remove()
+
+    @staticmethod
+    def frame_after_chunks(frame):
+        """:func:`frame_for_later_steps`: what the caller keeps of ``frame``."""
+        return frame_for_later_steps(frame)
+
+    def materialize(self) -> MaterializedSurface:
+        """Run every chunk and assemble the target matrix, in chunk order."""
+        if not self._pooled:
+            return self._materialize_here()
+        if self._files is None:
+            raise RuntimeError(
+                "A pooled run's chunks run inside their context: "
+                "`with prepare_materialize_chunks(...) as chunks:`."
+            )
+        return self._materialize_in_pool()
+
+    def _materialize_here(self) -> MaterializedSurface:
+        import build_us_fiscal_refresh_release as release_tool
+
+        assembly = _ChunkAssembly(self._plan, len(self._household_ids), self._n_chunks)
+        n_households = len(self._household_ids)
+        for chunk_index, low in enumerate(range(0, n_households, self._hh_chunk)):
+            started = time.time()
+            chunk = _household_chunk(
+                self._projected,
+                self._household_ids,
+                self._person_position,
+                chunk_index,
+                low,
+                self._hh_chunk,
+            )
+            result = _materialize_chunk(
+                release_tool,
+                self._plan,
+                chunk,
+                batch=self._batch,
+                refuse_population_aggregates=self._refuse,
+                expected_compiled_names=assembly.compiled_names,
+            )
+            del chunk
+            gc.collect()
+            assembly.add(
+                result,
+                {
+                    "chunk": chunk_index + 1,
+                    "of": self._n_chunks,
+                    "households": result.households,
+                    "wall_s": round(time.time() - started, 1),
+                    "peak_rss_gb": round(rss(), 2),
+                },
+            )
+        self._projected = None
+        gc.collect()
+        return assembly.surface(
+            None if self._workers is None else self._workers.record()
+        )
+
+    def _materialize_in_pool(self) -> MaterializedSurface:
+        import build_us_fiscal_refresh_release as release_tool
+
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            materialize_local_chunk,
+            start_local_materialize_worker,
+        )
+        from microcosm.build.worker_pool import WorkerPool, process_memory_bytes
+
+        n_chunks = len(self._files)
+        assembly = _ChunkAssembly(self._plan, len(self._household_ids), n_chunks)
+        settings = self._workers.pool_settings(chunks=n_chunks)
+        parent_footprint = process_memory_bytes(os.getpid())
+        log(
+            f"materialize: {n_chunks} chunk(s) in up to {settings.workers} pool "
+            "worker(s)"
+        )
+        with WorkerPool(
+            settings,
+            unit_function=materialize_local_chunk,
+            initializer=start_local_materialize_worker,
+            initargs=(
+                __name__,
+                str(Path(__file__).resolve()),
+                _LOCAL_TOOL_SHA256,
+                self._files.files,
+                self._specs,
+                self._batch,
+                self._refuse,
+                self._worker_setup,
+            ),
+            describe_unit=lambda _position, chunk_index: (
+                f"materialize chunk {chunk_index + 1}/{n_chunks}"
+            ),
+            # One line when the pool starts holding chunks for lack of free
+            # memory and one when it stops, as the build's other pools print
+            # (tracker task 2.6 · 3).
+            report_hold=functools.partial(
+                release_tool._print_pool_hold,
+                "The materialize stage's engine pass",
+            ),
+        ) as pool:
+            for result in pool.map(range(n_chunks)):
+                footprint = result.footprint_bytes
+                assembly.add(
+                    result,
+                    {
+                        "chunk": result.chunk_index + 1,
+                        "of": n_chunks,
+                        "households": result.households,
+                        "wall_s": round(result.wall_seconds, 1),
+                        "worker_pid": result.worker_pid,
+                        "worker_footprint_gb": (
+                            None if footprint is None else round(footprint / 1e9, 2)
+                        ),
+                    },
+                )
+                del result
+            report = pool.report()
+        return assembly.surface(
+            {
+                **self._workers.record(),
+                "chunks": n_chunks,
+                "pool_workers": settings.workers,
+                "parent_footprint_bytes_at_pool_start": parent_footprint,
+                "pool": dataclasses.asdict(report),
+            }
+        )
+
+
+class _LocalMaterializeWorker:
+    """A materialize pool worker's state: its chunk files, the carrier plan and
+    the engine settings (``start_local_materialize_worker`` makes it)."""
+
+    def __init__(
+        self,
+        files: Sequence[tuple[str, str]],
+        specs: Sequence[TargetSpec],
+        batch: int,
+        refuse_population_aggregates: bool | None,
+        worker_setup: Callable[[ModuleType], None] | None,
+    ) -> None:
+        import build_us_fiscal_refresh_release as release_tool
+
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            MaterializeChunkFiles,
+        )
+
+        if worker_setup is not None:
+            worker_setup(release_tool)
+        self._release_tool = release_tool
+        self._chunks = MaterializeChunkFiles(files)
+        self._plan = cd_surface.plan_carriers(specs)
+        self._batch = batch
+        self._refuse = refuse_population_aggregates
+
+    def materialize(self, chunk_index: int) -> LocalMaterializeChunkResult:
+        """Read chunk ``chunk_index``'s file, and only it, and materialize it."""
+        from microcosm.build.worker_pool import process_memory_bytes
+
+        started = time.time()
+        chunk = self._chunks[chunk_index]
+        result = _materialize_chunk(
+            self._release_tool,
+            self._plan,
+            chunk,
+            batch=self._batch,
+            refuse_population_aggregates=self._refuse,
+        )
+        del chunk
+        gc.collect()
+        return dataclasses.replace(
+            result,
+            wall_seconds=time.time() - started,
+            footprint_bytes=process_memory_bytes(os.getpid()),
+        )
+
+
+def prepare_materialize_chunks(
     base_frame,
     specs,
     *,
@@ -1860,29 +2748,49 @@ def materialize_chunked(
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
-) -> MaterializedSurface:
-    """Household-chunked production materialization into a sparse matrix.
+    workers: LocalMaterializeWorkerPlan | None = None,
+    chunk_directory: Path | None = None,
+    worker_setup: Callable[[ModuleType], None] | None = None,
+) -> _MaterializeChunks:
+    """Prepare the frame for the engine pass and divide it into household chunks.
 
-    One full-frame Microsimulation caches the entire dependency closure of
-    the SOI components (the 1.6M-row jetsam class), so the unchanged
-    production ``_materialize_target_frame`` runs on whole-household
-    sub-frames; each chunk's calc cache dies with its simulation. Each
-    chunk's measure columns go straight into a (targets x households) CSR
-    matrix with float32 values (``SparseTargetAssembler``): no dense
-    households x targets matrix exists at any point.
+    The input projection, the reviewed-null fill and, for several chunks, the
+    nesting checks run here, on the whole frame. Then:
 
-    District SOI rows are not materialized one column each. The engine pass
-    materializes one geography-free carrier per distinct SOI concept, and
-    each district row is its carrier restricted to the district's households
-    (``us_acs_local_cd_surface.plan_carriers``). That equals the direct
-    materialization because the SOI slice masks a tax unit by its household's
-    state and district. The first chunk also materializes one district row
-    per carrier directly and refuses any difference.
+    - with ``workers`` a pooled plan
+      (:func:`microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`),
+      entering the returned context writes each chunk's households, persons
+      and groups to a file of its own in ``chunk_directory``
+      (``MaterializeChunkFiles``) and drops the prepared frame;
+      ``materialize()`` runs the chunks in the shared worker pool, each worker
+      reading only its chunks' files;
+    - otherwise (``None``, or a serial plan) the prepared frame is kept and
+      ``materialize()`` runs the chunks in this process, as before.
+
+    Returns a context manager. Entering it first removes chunk files an
+    earlier run left in ``chunk_directory``; leaving it removes this run's,
+    also when the run fails. Inside it, the caller replaces its own frame
+    with ``frame_after_chunks(frame)``, so only the columns the steps after
+    the engine pass read stay in memory while the chunks run::
+
+        with prepare_materialize_chunks(frame, specs, ...) as chunks:
+            frame = chunks.frame_after_chunks(frame)
+            materialized = chunks.materialize()
+
+    ``worker_setup``, a module-level function, is called in each pool worker
+    with the national release tool before its first chunk; tests install a
+    fake engine with it.
     """
 
     import build_us_fiscal_refresh_release as release_tool
 
+    pooled = workers is not None and not workers.serial
+    if pooled and chunk_directory is None:
+        raise ValueError(
+            "A pooled materialize run needs a chunk_directory for its chunk files."
+        )
     projected, dropped = project_input_only(base_frame, period=period)
+    del base_frame
     total_held = sum(len(columns) for columns in dropped.values())
     log(f"input-schema projection held back {total_held} formula-owned column(s)")
     if dropped_manifest_path is not None:
@@ -1911,7 +2819,9 @@ def materialize_chunked(
         )
 
     n_households = projected.n("household")
-    household_ids = projected.table("household")["household_id"].to_numpy()
+    # A copy: a view would keep the prepared frame's household columns in
+    # memory after the prepared frame is dropped.
+    household_ids = projected.table("household")["household_id"].to_numpy().copy()
     position_by_id = pd.Series(np.arange(n_households), index=household_ids)
     person_household = projected.table("person")["person_household_id"].to_numpy()
     person_position = position_by_id.reindex(person_household).to_numpy()
@@ -1922,168 +2832,121 @@ def materialize_chunked(
         )
 
     plan = cd_surface.plan_carriers(specs)
-    by_name = {spec.name: spec for spec in plan.declared}
-    assembler = cd_surface.SparseTargetAssembler(plan.n_rows, n_households)
-    compiled_names: set[str] | None = None
-    carrier_check: dict[str, object] = {"district_rows": len(plan.split)}
-    parents: dict[int, tuple[str, bool]] | None = None
-    chunk_stats = []
     n_chunks = (n_households + hh_chunk - 1) // hh_chunk
     if n_chunks > 1:
         assert_group_entities_nest_in_households(projected)
         assert_medicaid_claiming_tax_units_local(
             projected, work=release_tool.TARGET_MATERIALIZATION_PASS
         )
-    for chunk_index, low in enumerate(range(0, n_households, hh_chunk)):
-        high = min(low + hh_chunk, n_households)
-        started = time.time()
-        mask = (person_position >= low) & (person_position < high)
-        sub_frame = projected.select(mask)
-        chunk_households = sub_frame.table("household")
-        state_codes = district_codes = None
-        if plan.split:
-            state_codes = _household_codes(release_tool, chunk_households, "state_fips")
-            district_codes = _household_codes(
-                release_tool, chunk_households, "congressional_district_geoid"
+    return _MaterializeChunks(
+        projected=projected,
+        pooled=pooled,
+        chunk_directory=None if chunk_directory is None else Path(chunk_directory),
+        household_ids=household_ids,
+        person_position=person_position,
+        plan=plan,
+        specs=specs,
+        hh_chunk=hh_chunk,
+        batch=batch,
+        workers=workers,
+        worker_setup=worker_setup,
+    )
+
+
+def materialize_chunked(
+    base_frame,
+    specs,
+    *,
+    hh_chunk: int = 40_000,
+    batch: int = 5_000,
+    period: int = PERIOD,
+    dropped_manifest_path: Path | None = None,
+    summary_path: Path | None = None,
+    fills_manifest_path: Path | None = None,
+    workers: LocalMaterializeWorkerPlan | None = None,
+    chunk_directory: Path | None = None,
+    worker_setup: Callable[[ModuleType], None] | None = None,
+) -> MaterializedSurface:
+    """Household-chunked production materialization into a sparse matrix.
+
+    One full-frame Microsimulation caches the entire dependency closure of
+    the SOI components (the 1.6M-row jetsam class), so the unchanged
+    production ``_materialize_target_frame_and_rows`` runs on whole-household
+    sub-frames; each chunk's calc cache dies with its simulation. Each
+    chunk's values are read from the target rows it returns, laid out over
+    the chunk's households (``household_values``), and go straight into a
+    (targets x households) CSR matrix with float32 values
+    (``SparseTargetAssembler``): no dense households x targets matrix
+    exists at any point.
+
+    District SOI rows are not materialized one column each. The engine pass
+    materializes one geography-free carrier per distinct SOI concept, and
+    each district row is its carrier restricted to the district's households
+    (``us_acs_local_cd_surface.plan_carriers``). That equals the direct
+    materialization because the SOI slice masks a tax unit by its household's
+    state and district. The first chunk also materializes one district row
+    per carrier directly and refuses any difference.
+
+    With ``workers`` a pooled plan, the chunks run in the shared worker pool
+    (:func:`prepare_materialize_chunks`) and give the same matrix and check
+    counts, added in chunk order.
+    """
+
+    with prepare_materialize_chunks(
+        base_frame,
+        specs,
+        hh_chunk=hh_chunk,
+        batch=batch,
+        period=period,
+        dropped_manifest_path=dropped_manifest_path,
+        summary_path=summary_path,
+        fills_manifest_path=fills_manifest_path,
+        workers=workers,
+        chunk_directory=chunk_directory,
+        worker_setup=worker_setup,
+    ) as chunks:
+        del base_frame
+        return chunks.materialize()
+
+
+def frame_for_later_steps(frame):
+    """The parts of the materialize frame the steps after the engine pass read.
+
+    Those steps read nothing else: ``attach_surface`` (the household table,
+    and in a county run the person earnings and income inputs of the county
+    validation measures, ``county_surface.VALIDATION_PERSON_COLUMNS``),
+    ``population_targets`` (the household table and each person's household)
+    and ``extract_struct_tables`` (household columns, each person's
+    memberships, each group's id and the household weights).
+
+    The household table is kept whole, and shared with ``frame``; the person
+    table keeps its id, its memberships (``PERSON_STRUCT``) and the county
+    validation's columns; each other group table keeps its id. The kept
+    person and group columns are copied into new arrays: a column selection
+    can return a view of a whole block of ``frame``'s columns, which would
+    keep the dropped columns of that block in memory. So once the caller
+    drops ``frame``, no array of a dropped column stays in memory.
+    """
+
+    schema = frame.schema
+    person = frame.table("person")
+    kept_person_columns = {
+        schema.person_id_column,
+        *(schema.membership_column(group) for group in schema.group_entities),
+        *PERSON_STRUCT,
+        *county_surface.VALIDATION_PERSON_COLUMNS,
+    }
+    replacements = {
+        "person": person[
+            [column for column in person.columns if column in kept_person_columns]
+        ].copy(deep=True)
+    }
+    for group in schema.group_entities:
+        if group != "household":
+            replacements[group] = frame.table(group)[[schema.id_column(group)]].copy(
+                deep=True
             )
-        check_specs = (
-            cd_surface.carrier_check_specs(plan, district_codes)
-            if chunk_index == 0 and plan.split
-            else ()
-        )
-        target_frame, compiled_registry, _ = release_tool._materialize_target_frame(
-            sub_frame,
-            plan.engine_specs + check_specs,
-            maximum_microsim_batch_size=batch,
-            refuse_population_aggregates=True if n_chunks > 1 else None,
-        )
-        compiled = {spec.name for spec in compiled_registry.specs}
-        engine_compiled = compiled - {spec.name for spec in check_specs}
-        if compiled_names is None:
-            compiled_names = engine_compiled
-        elif engine_compiled != compiled_names:
-            raise RuntimeError(
-                f"chunk {chunk_index} compiled a different measure set "
-                f"({len(engine_compiled)} vs {len(compiled_names)}); refusing "
-                "to assemble."
-            )
-        target_households = target_frame.table("household")
-        got_ids = target_households["household_id"].to_numpy()
-        if len(got_ids) != high - low or not np.array_equal(
-            got_ids, household_ids[low:high]
-        ):
-            raise RuntimeError(
-                f"chunk {chunk_index} household order/id mismatch; refusing "
-                "to assemble."
-            )
-        for index, measure in plan.direct_rows:
-            if plan.declared[index].name in compiled_names:
-                assembler.add_column(
-                    index,
-                    low,
-                    target_households[measure].to_numpy(dtype=np.float64),
-                    name=plan.declared[index].name,
-                )
-        if plan.split:
-            carriers = {
-                carrier: target_households[carrier].to_numpy(dtype=np.float64)
-                for carrier in sorted(set(plan.carrier_of.values()))
-                if carrier in compiled_names
-            }
-            split = tuple(row for row in plan.split if row[3] in carriers)
-            index_of = {spec.name: index for index, spec in enumerate(plan.declared)}
-            captured = cd_surface.split_carriers_into(
-                assembler,
-                cd_surface.CarrierPlan(
-                    declared=plan.declared,
-                    engine_specs=plan.engine_specs,
-                    direct_rows=plan.direct_rows,
-                    split=split,
-                    carrier_of=plan.carrier_of,
-                ),
-                carriers,
-                low=low,
-                state_codes=state_codes,
-                district_codes=district_codes,
-                capture=frozenset(index for index, *_rest in split),
-            )
-            if parents is None:
-                parents, unchecked = cd_surface.district_row_parents(
-                    plan, compiled_names
-                )
-                carrier_check["rows_without_parent_check"] = len(unchecked)
-            _check_district_rows_against_parents(
-                parents,
-                captured,
-                target_households,
-                {name: by_name[name].measure for name, _strict in parents.values()},
-                n_chunk=high - low,
-                tally=carrier_check,
-            )
-            if check_specs:
-                checked = []
-                for spec in check_specs:
-                    carrier = plan.carrier_of[spec.name]
-                    if spec.name not in compiled or carrier not in carriers:
-                        raise RuntimeError(
-                            f"carrier check spec {spec.name} or its carrier "
-                            f"{carrier} did not materialize."
-                        )
-                    direct = target_households[spec.measure].to_numpy(dtype=np.float64)
-                    positions, values = captured[index_of[spec.name]]
-                    stored = np.zeros(high - low, dtype=np.float32)
-                    stored[positions] = values
-                    if not np.array_equal(stored, direct.astype(np.float32)):
-                        differing = int((stored != direct.astype(np.float32)).sum())
-                        raise RuntimeError(
-                            f"District row {spec.name} materialized directly "
-                            "differs from the row stored from its carrier "
-                            f"({differing} household(s)); the carrier split is "
-                            "not exact for this surface."
-                        )
-                    checked.append(
-                        {
-                            "target": spec.name,
-                            "carrier": carrier,
-                            "nonzero_households": int(np.count_nonzero(direct)),
-                        }
-                    )
-                carrier_check.update(
-                    {
-                        "carriers": len(carriers),
-                        "checked_district_rows": len(checked),
-                        "checked_nonzero_households": sum(
-                            entry["nonzero_households"] for entry in checked
-                        ),
-                        "compared": "stored CSR row vs direct materialization",
-                        "all_equal": True,
-                        "checked": checked,
-                    }
-                )
-        del target_frame, compiled_registry, target_households, sub_frame, got_ids
-        gc.collect()
-        stat = {
-            "chunk": chunk_index + 1,
-            "of": n_chunks,
-            "households": high - low,
-            "wall_s": round(time.time() - started, 1),
-            "peak_rss_gb": round(rss(), 2),
-        }
-        chunk_stats.append(stat)
-        log(f"materialize chunk {chunk_index + 1}/{n_chunks}: {stat['wall_s']}s")
-    del projected
-    gc.collect()
-    matrix = assembler.to_csr()
-    keep = [
-        index
-        for index, spec in enumerate(plan.declared)
-        if spec.name in compiled_names
-        or plan.carrier_of.get(spec.name) in (compiled_names or set())
-    ]
-    compiled_specs = [by_name[plan.declared[index].name] for index in keep]
-    if len(keep) != plan.n_rows:
-        matrix = sparse_rows(matrix, keep)
-    return MaterializedSurface(matrix, compiled_specs, chunk_stats, carrier_check)
+    return frame.replace_tables(**replacements)
 
 
 def sparse_rows(matrix, rows):
@@ -2117,18 +2980,31 @@ PERSON_STRUCT = [
 
 
 def ladder_population(
-    ladder_path: Path, geographies: list[str], *, county_column: str = "county_fips"
+    ladder_path: Path,
+    geographies: list[str],
+    *,
+    county_column: str = "county_fips",
+    state_totals: dict[int, float] | None = None,
 ):
+    """Population marginals by geography, ``{"state": {fips: people}, ...}``.
+
+    The PUMA ladder gives 2020 Census populations. With ``state_totals``
+    (integer state FIPS to people), the states take those levels and each
+    state's districts scale with it (:func:`with_state_population_totals`)
+    before the county rung reconciles its counties to the same state levels.
+    """
+
     from microcosm.build.us_runtime.puma_ladder import load_us_puma_ladder
 
     ladder = load_us_puma_ladder(ladder_path)
     puma_states = (ladder.puma // 100_000).astype(int)
+    ladder_states = {
+        int(state): float(ladder.puma_population[puma_states == state].sum())
+        for state in np.unique(puma_states)
+    }
     populations: dict[str, dict[int, float]] = {}
     if "state" in geographies or "county" in geographies:
-        populations["state"] = {
-            int(state): float(ladder.puma_population[puma_states == state].sum())
-            for state in np.unique(puma_states)
-        }
+        populations["state"] = dict(ladder_states)
     if "cd" in geographies:
         populations["cd"] = {
             int(cd): float(
@@ -2136,9 +3012,61 @@ def ladder_population(
             )
             for cd in np.unique(ladder.cd_overlap_cd)
         }
+    if state_totals is not None:
+        populations = with_state_population_totals(
+            populations, ladder_states, state_totals
+        )
     return county_surface.with_county_populations(
         ladder, populations, geographies, county_column=county_column
     )
+
+
+def with_state_population_totals(populations, ladder_states, state_totals):
+    """Move ladder population marginals to new state totals.
+
+    ``state_totals`` must name exactly the ladder's states (``ladder_states``),
+    each with a positive finite population. A state's population becomes its
+    total. Each congressional district (district code // 100 is its state's
+    FIPS) keeps its share of its state's district populations, so a state's
+    districts sum to the state's total; the rounding residual goes to the
+    state's largest district, and the sum comes out exact for a whole-number
+    total. Other geographies pass through unchanged.
+    """
+
+    expected = set(ladder_states)
+    if set(state_totals) != expected:
+        raise ValueError(
+            f"State population totals must name the ladder's {len(expected)} "
+            f"states; missing {sorted(expected - set(state_totals))}, extra "
+            f"{sorted(set(state_totals) - expected)}."
+        )
+    for state, total in sorted(state_totals.items()):
+        if not (math.isfinite(total) and total > 0):
+            raise ValueError(f"State {state} has no positive population: {total!r}.")
+    result = {key: dict(value) for key, value in populations.items()}
+    if "state" in result:
+        result["state"] = {
+            state: float(state_totals[state]) for state in sorted(result["state"])
+        }
+    if "cd" in result:
+        districts = result["cd"]
+        scaled: dict[int, float] = {}
+        for state in sorted({district // 100 for district in districts}):
+            if state not in state_totals:
+                raise ValueError(f"Districts of state {state} have no state total.")
+            block = sorted(
+                district for district in districts if district // 100 == state
+            )
+            base = math.fsum(districts[district] for district in block)
+            if not (math.isfinite(base) and base > 0):
+                raise ValueError(f"State {state}'s districts have no population.")
+            target = float(state_totals[state])
+            values = [target * districts[district] / base for district in block]
+            largest = max(range(len(block)), key=lambda index: values[index])
+            values[largest] += target - math.fsum(values)
+            scaled.update(zip(block, values, strict=True))
+        result["cd"] = scaled
+    return result
 
 
 def household_sizes(frame) -> np.ndarray:
@@ -2179,7 +3107,7 @@ def population_targets(
     )
 
 
-def population_target_specs(names, values):
+def population_target_specs(names, values, *, census_state_totals: bool = False):
     """Declare ladder population targets with the shared diagnostics hierarchy.
 
     Each geography carries the label the release's other targets give the
@@ -2189,8 +3117,14 @@ def population_target_specs(names, values):
     with two labels (microcosm#1335). The state and district specs are the
     shared :func:`microcosm.build.ladder_population_targets.population_target_specs`
     over the declared US levels (microcosm#1728); county specs are the county
-    rung's.
+    rung's. ``census_state_totals`` says the values come from
+    :func:`with_state_population_totals`, so the state and district targets
+    name the Census Vintage 2025 estimates as their source
+    (:data:`CENSUS_POPULATION_SOURCES`, microcosm#1528); nothing else of a
+    spec changes.
     """
+
+    from dataclasses import replace
 
     from microcosm.build.ladder_population_targets import (
         population_target_specs as ladder_population_specs,
@@ -2199,6 +3133,7 @@ def population_target_specs(names, values):
         us_ladder_population,
         us_population_labels,
     )
+    from microcosm.build.us_runtime.target_sets import us_target_level
 
     names, values = list(names), list(values)
     if len(names) != len(values):
@@ -2223,6 +3158,11 @@ def population_target_specs(names, values):
             labels=us_population_labels(),
         )
     )
+    if census_state_totals:
+        ladder_specs = (
+            replace(spec, source=CENSUS_POPULATION_SOURCES[us_target_level(spec)])
+            for spec in ladder_specs
+        )
     return tuple(
         county_surface.population_spec(name, value, period=PERIOD)
         if is_county
@@ -2231,7 +3171,9 @@ def population_target_specs(names, values):
     )
 
 
-def ladder_population_target_specs(ladder_populations, geographies):
+def ladder_population_target_specs(
+    ladder_populations, geographies, *, census_state_totals: bool = False
+):
     """Every population target the ladder declares, before a household is read.
 
     :func:`population_targets` later drops a ladder cell no staged household
@@ -2246,10 +3188,17 @@ def ladder_population_target_specs(ladder_populations, geographies):
     return population_target_specs(
         [name for name, _population in cells],
         [population for _name, population in cells],
+        census_state_totals=census_state_totals,
     )
 
 
-def require_one_label_per_geography(admin_registry, ladder_populations, geographies):
+def require_one_label_per_geography(
+    admin_registry,
+    ladder_populations,
+    geographies,
+    *,
+    census_state_totals: bool = False,
+):
     """Refuse admin and population targets that label one geography two ways.
 
     The two first share a registry in the lean checkpoint, after the engine
@@ -2263,7 +3212,11 @@ def require_one_label_per_geography(admin_registry, ladder_populations, geograph
     return TargetRegistry(
         (
             *admin_registry.specs,
-            *ladder_population_target_specs(ladder_populations, geographies),
+            *ladder_population_target_specs(
+                ladder_populations,
+                geographies,
+                census_state_totals=census_state_totals,
+            ),
         ),
         country="us",
     )
@@ -3539,6 +4492,28 @@ def _require_pro_rata_populations(targets: list[dict]) -> None:
         )
 
 
+def _local_materialize_workers(args):
+    """How this run's materialize chunks run, printed.
+
+    ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` and the machine decide
+    (:func:`~microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`),
+    for engine batches of ``--batch`` households. A setting that is not one,
+    or a machine without room for one worker, stops the stage.
+    """
+
+    from microcosm.build.us_runtime.local_materialize_pool import (
+        LocalMaterializeWorkersError,
+        plan_local_materialize_workers,
+    )
+
+    try:
+        plan = plan_local_materialize_workers(batch_size=args.batch)
+    except LocalMaterializeWorkersError as error:
+        raise SystemExit(str(error)) from None
+    log(plan.describe())
+    return plan
+
+
 def do_materialize(args) -> None:
     from scipy import sparse
 
@@ -3570,13 +4545,25 @@ def do_materialize(args) -> None:
         f"admin specs: {len(registry)} ({families}, soi_mode={args.soi_mode}); "
         f"RI substitution records={len(surface.ri_substitutions)}"
     )
+    # microcosm#1528: with the age family, states take the Census Vintage 2025
+    # totals their age groups sum to, and districts and counties scale with
+    # their state.
+    census_state_totals = surface.state_population_totals is not None
     populations = ladder_population(
         args.ladder,
         sorted(set(geographies) | {"cd"}),
         county_column=getattr(args, "county_column", "county_fips"),
+        state_totals=surface.state_population_totals,
     )
+    state_population = state_population_receipt(surface)
+    log(f"state populations: {state_population['source']}")
     county_surface.prepare_run(args, geographies, populations, surface=surface)
-    require_one_label_per_geography(registry, populations, geographies)
+    require_one_label_per_geography(
+        registry,
+        populations,
+        geographies,
+        census_state_totals=census_state_totals,
+    )
     summary_path = _staging_summary_path(args)
     if not summary_path.exists():
         raise SystemExit(
@@ -3608,6 +4595,9 @@ def do_materialize(args) -> None:
     )
     aca_targets = acs_local_aca_take_up_targets(args.feed, compiled=compiled)
     del compiled
+    # Tracker task 2.5 · 1: how the engine pass's household chunks run, read
+    # before anything is hashed or loaded.
+    materialize_workers = _local_materialize_workers(args)
     log("hashing staging inputs for the run identity …")
     staging_sha = _sha256(args.staging_h5)
     ladder_sha = _sha256(args.ladder)
@@ -3679,7 +4669,7 @@ def do_materialize(args) -> None:
         frame, populations, args, household_agi=household_agi
     )
     del household_agi
-    materialized = materialize_chunked(
+    with prepare_materialize_chunks(
         frame,
         registry.specs,
         hh_chunk=args.hh_chunk,
@@ -3688,7 +4678,12 @@ def do_materialize(args) -> None:
         dropped_manifest_path=args.checkpoint_dir / "held_back_columns.json",
         summary_path=summary_path,
         fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
-    )
+        workers=materialize_workers,
+        chunk_directory=args.checkpoint_dir / "materialize_chunks",
+    ) as chunks:
+        frame = chunks.frame_after_chunks(frame)
+        gc.collect()
+        materialized = chunks.materialize()
     admin_matrix = materialized.matrix
     compiled_specs = materialized.compiled_specs
     chunk_stats = materialized.chunk_stats
@@ -3732,6 +4727,7 @@ def do_materialize(args) -> None:
     pop_specs = population_target_specs(
         [record["name"] for record in pop_roles],
         [record["value"] for record in pop_roles],
+        census_state_totals=census_state_totals,
     )
     log(f"population measures: {len(pop_specs)} ({geographies})")
     roles = admin_roles + pop_roles
@@ -3790,6 +4786,7 @@ def do_materialize(args) -> None:
                 "declared_admin_specs": len(registry),
                 "compiled_admin_specs": len(compiled_specs),
                 "population_cells_dropped": pop_dropped,
+                "state_population": state_population,
                 "soi_mode": args.soi_mode,
                 "cd_holdout": holdout_identity,
                 **county_surface.run_metadata(args, county_holdout),
@@ -3811,10 +4808,12 @@ def do_materialize(args) -> None:
                 "population_cells_dropped": pop_dropped,
                 "hh_chunk": args.hh_chunk,
                 "chunk_stats": chunk_stats,
+                "materialize_workers": materialized.workers,
                 "target_matrix": {"shape": matrix_shape, "nnz": matrix_nnz},
                 "carrier_check": materialized.carrier_check,
                 "soi_surface": surface.soi_receipt,
                 "target_levels_left_out": surface.levels_left_out,
+                "state_population": state_population,
                 "cd_holdout": holdout,
                 **county_surface.run_metadata(args, county_holdout),
                 "sampling": sampling,
@@ -6629,19 +7628,61 @@ def _acs_wic_takeup_limitation(consumer_export: dict | None) -> dict | None:
     }
 
 
+def _cd_population_marginal_levels(materialize_rss: dict | None) -> tuple[str, str]:
+    """How a run's district population marginals are levelled, from its receipt.
+
+    Returns the opening and the closing sentence of the
+    ``cd_population_marginal_vintage_2020`` limitation. With the ``age``
+    family the materialize receipt names the Census Vintage 2025 estimates as
+    the source of the state populations (microcosm#1528).
+    """
+
+    state_population = (materialize_rss or {}).get("state_population") or {}
+    if state_population.get("source") == CENSUS_STATE_POPULATION_SOURCE:
+        return (
+            "Congressional-district population marginals keep each "
+            "119th-boundary district's 2020 Census share of its state's "
+            "population from the PUMA ladder and scale it to the state's "
+            "Census Vintage 2025 estimate for July 1, 2024 (microcosm#1528): "
+            "a district's level moves with its state, but growth that differs "
+            "across a state's districts since 2020 is not captured.",
+            "Boundaries are 2020-census-drawn.",
+        )
+    return (
+        "Congressional-district population marginals use "
+        "119th-boundary / 2020-apportionment Census populations from "
+        "the PUMA ladder; the build period is 2024.",
+        "Boundaries are 2020-census-drawn (honest v1).",
+    )
+
+
+def _cd_population_marginal_limitation(materialize_rss: dict | None) -> dict:
+    """How the run's district population marginals date, from its receipt."""
+
+    levels, boundaries = _cd_population_marginal_levels(materialize_rss)
+    return {
+        "id": "cd_population_marginal_vintage_2020",
+        "status": "reviewed_vintage",
+        "reason": f"{levels} {boundaries}",
+        "calibration_blocker": False,
+    }
+
+
 def finalize_reviewed_limitations(
     staging_summary: dict,
     diagnostics: dict,
     spine_qa: dict,
     *,
     consumer_export: dict | None = None,
+    materialize_rss: dict | None = None,
 ) -> list[dict]:
     """The reviewed-limitations register for the buildo-acs-local lineage.
 
     Carries the staging summary's reviewed limitations (GQ housing universe,
     native source-universe blanks, sub-PUMA precision) and adds the
     lineage-level entries, id-deduped so re-running finalize never
-    duplicates.
+    duplicates. ``materialize_rss`` (the materialize stage's receipt) says
+    where the district population marginals' levels come from.
     """
 
     donor_release = (staging_summary.get("base") or {}).get("donor_release") or {}
@@ -7232,6 +8273,9 @@ def finalize_reviewed_limitations(
                 ACS_LOCAL_VOLUNTARY_FILING_COLUMN,
                 "takes_up_housing_assistance_if_eligible",
                 *ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS,
+                *ACS_LOCAL_TIPS_COLUMNS,
+                *ACS_LOCAL_OVERTIME_COLUMNS,
+                *ACS_LOCAL_AUTO_LOANS_COLUMNS,
             ],
             "reason": (
                 "Staging writes these inputs on ACS rows from ACS items or the "
@@ -7304,7 +8348,54 @@ def finalize_reviewed_limitations(
                 "interview, on ACS rows: True where HINS2 is 1 and HIMRKS is 1 "
                 "(ruled 25 Nov 2026), Census-allocated values included. The "
                 "donor reads no such item, so donor rows carry the column "
-                "missing; the ACA stage reads it on ACS rows only."
+                "missing; the ACA stage reads it on ACS rows only. "
+                "The inputs of the tip, overtime and car-loan interest "
+                f"deductions (tax years 2025 to 2028; {ACS_LOCAL_TIPS_ISSUE}) "
+                "come from the donor release's own functions, run unchanged "
+                "on the ACS-only frame after every other staging step and "
+                "before pooling, on their pinned donor files: tip_income and "
+                "treasury_tipped_occupation_code from impute_us_sipp_tips "
+                "(SIPP 2023 tip extract); hourly_wage, is_paid_hourly, "
+                "is_union_member_or_covered, cps_race and is_hispanic from "
+                "impute_us_org_wages (2024 CPS ORG), and fsla_overtime_premium "
+                "from derive_flsa_overtime_premium; auto_loan_balance and "
+                "auto_loan_interest (household) from impute_us_scf_auto_loans "
+                "(SCF 2022), and qualified_passenger_vehicle_loan_interest "
+                "from qualified_auto_loan_interest_proxy. The models' "
+                "CPS-named predictors come from the ACS rows' own items "
+                "through the release predictor crosswalk, for the model call "
+                "only: PEIOOCC, POCCU2, WEIND, WEMIND and WKSWORK from OCCP, "
+                "INDP and WKWN, and PRDTRACE and PRDTHSP from RAC1P and HISP. "
+                "impute_us_org_wages carries those two into cps_race and "
+                "is_hispanic, so policyengine-us's race splits ACS people into "
+                "White, Black, Hispanic and Other. policyengine-us reads "
+                "cps_race and is_hispanic only in race, and no tax or benefit "
+                "formula reads race. cps_race holds the crosswalk's bins on ACS "
+                "rows (1 White, 2 Black, 4 Asian, 3 every other race, two or "
+                "more races included) and CPS PRDTRACE's detailed codes on "
+                "donor rows, where 3 is American Indian or Alaska Native alone; "
+                "race reads only codes 1 and 2, so it means the same on both "
+                "spines. "
+                "The overtime premium reads WAGP, WKHP, WKWN, the shared "
+                "transfer's reference-week hours, the drawn is_paid_hourly and "
+                "the exemption flags above, so is_military is ACS MIL == 1 "
+                "there, where the donor reads POCCU2 52. tip_income is the "
+                "tipped part of wages, which ACS WAGP already includes. "
+                "policyengine-us's Florida School Readiness income counts "
+                "employment_income and tip_income from October 2025, so it "
+                "counts tips twice on ACS rows, as it does on donor rows (ASEC "
+                "wages include tips too): School Readiness eligibility and "
+                "benefits are understated for Florida families with tips from "
+                "October 2025 (known bias, understates; the reviewed default 0 "
+                "avoided it on ACS rows only). The qualified car-loan interest "
+                "is the drawn interest times one share, 6 million qualifying "
+                "loans a year over the weighted households with positive "
+                "interest (capped at 1), computed on the ACS rows' own design "
+                "weights before pooling, while donor rows keep the donor "
+                "release's own share; the receipt records both. "
+                "Group-quarters households draw car loans as any other "
+                "household does. The three federal deductions start in tax "
+                "year 2025."
             ),
             "treatment": (
                 "Written at staging only in missing ACS cells, except the "
@@ -7323,7 +8414,14 @@ def finalize_reviewed_limitations(
                 "acs_local_group_quarters_housing: the units turned False by "
                 "TYPEHUGQ; acs_local_coverage_anchors: the agreement of each "
                 "native value with the draw it replaces and the donor's type "
-                "shares). Recorded, not graded. A null in any column that "
+                "shares; acs_local_tips, acs_local_overtime and "
+                "acs_local_auto_loans: the donor files' identities, the blanks "
+                "read as 0, the weighted incidences and totals and the "
+                "donor's own summary, with the staged exemption flags' "
+                "agreement with the donor's occupation rule and the "
+                "thresholds for overtime, and the share's basis and the donor "
+                "release's share for car loans). Recorded, not graded. A null "
+                "in any column that "
                 "replaced an engine default stops materialize "
                 "(NEVER_DEFAULT_FILLED), so a staging run from before them is "
                 "refused there."
@@ -7367,19 +8465,11 @@ def finalize_reviewed_limitations(
             "calibration_blocker": False,
         },
         (
-            _block_v1_cd_population_limitation(household_location)
+            _block_v1_cd_population_limitation(
+                household_location, materialize_rss=materialize_rss
+            )
             if household_location is not None
-            else {
-                "id": "cd_population_marginal_vintage_2020",
-                "status": "reviewed_vintage",
-                "reason": (
-                    "Congressional-district population marginals use "
-                    "119th-boundary / 2020-apportionment Census populations from "
-                    "the PUMA ladder; the build period is 2024. Boundaries are "
-                    "2020-census-drawn (honest v1)."
-                ),
-                "calibration_blocker": False,
-            }
+            else _cd_population_marginal_limitation(materialize_rss)
         ),
         _ess_concentration_limitation(diagnostics),
         {
@@ -7878,9 +8968,16 @@ def district_ess_refresh_flags(gate) -> str:
     return flags
 
 
-def _block_v1_cd_population_limitation(household_location: dict) -> dict:
-    """``cd_population_marginal_vintage_2020`` for a ``block_v1`` staging run."""
+def _block_v1_cd_population_limitation(
+    household_location: dict, *, materialize_rss: dict | None = None
+) -> dict:
+    """``cd_population_marginal_vintage_2020`` for a ``block_v1`` staging run.
 
+    ``materialize_rss`` (the materialize stage's receipt) says where the
+    marginals' levels come from (:func:`_cd_population_marginal_levels`).
+    """
+
+    levels, boundaries = _cd_population_marginal_levels(materialize_rss)
     vintages = (household_location.get("block_ladder") or {}).get(
         "layer_vintages"
     ) or {}
@@ -7905,13 +9002,10 @@ def _block_v1_cd_population_limitation(household_location: dict) -> dict:
         "id": "cd_population_marginal_vintage_2020",
         "status": "reviewed_vintage",
         "reason": (
-            "Congressional-district population marginals use "
-            "119th-boundary / 2020-apportionment Census populations from "
-            "the PUMA ladder; the build period is 2024. Each household's "
+            f"{levels} Each household's "
             "congressional district is the block ladder's "
             f"{plan!r} district of its one 2020 census block "
-            f"({household_location.get('rule')}).{checked} Boundaries are "
-            "2020-census-drawn (honest v1)."
+            f"({household_location.get('rule')}).{checked} {boundaries}"
         ),
         "location_rule": BLOCK_V1_LOCATION_RULE,
         "household_district_plan": plan,
@@ -8980,7 +10074,11 @@ def do_finalize(args) -> None:
     )
 
     limitations = finalize_reviewed_limitations(
-        staging_summary, diagnostics, spine_qa, consumer_export=consumer_export
+        staging_summary,
+        diagnostics,
+        spine_qa,
+        consumer_export=consumer_export,
+        materialize_rss=materialize_rss,
     )
     limitations += state_cd_reviewed_limitations(materialize_rss)
     limitations.append(district_ess_collapse_limitation(gates[DISTRICT_ESS_GATE]))
@@ -9627,6 +10725,7 @@ def do_package(
             target_family_loss_multipliers=(diagnostics.get("target_loss") or {}).get(
                 "family_multipliers"
             ),
+            families=materialize_rss.get("families"),
         ),
         # The release recipe's --out is <run>/release, the artifact root.
         "publish": publication_commands(
@@ -10001,7 +11100,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=_REPO_ROOT / "build" / "us" / "us_puma_ladder_2020.npz",
     )
-    parser.add_argument("--families", default="snap,medicaid,soi")
+    parser.add_argument(
+        "--families",
+        default=DEFAULT_FAMILIES,
+        help=(
+            "Comma-separated admin target families: snap, medicaid, soi, and "
+            f"{AGE_FAMILY} (Census Vintage 2025 state age groups, with state "
+            "population targets at the same estimates' totals; microcosm#1528)."
+        ),
+    )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")
     county_surface.add_arguments(parser)
     parser.add_argument(

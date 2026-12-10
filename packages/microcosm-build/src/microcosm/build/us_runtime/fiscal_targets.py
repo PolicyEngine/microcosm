@@ -12,6 +12,7 @@ from __future__ import annotations
 import enum
 import json
 import math
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
@@ -49,6 +50,14 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     NationalSoiPair,
     us_national_hold_outs,
     us_national_soi_nesting,
+)
+from microcosm.build.us_runtime.educational_attainment import (
+    S1501_BINDING_UNIVERSE,
+    US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
+    US_EDUCATIONAL_ATTAINMENT_CLASSES,
+    US_EDUCATIONAL_ATTAINMENT_CLASSES_METADATA_KEY,
+    US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY,
+    US_EDUCATIONAL_ATTAINMENT_TARGET_MATERIALIZER,
 )
 from microcosm.build.us_runtime.fiscal_target_registers import (
     us_fiscal_target_register,
@@ -109,9 +118,13 @@ __all__ = [
     "US_SOI_FISCAL_TARGET_REFERENCES",
     "US_STATE_INCOME_TAX_TARGET_SPECS",
     "US_STATE_INCOME_TAX_TARGET_REFERENCES",
+    "US_STATE_AGE_BAND_RECORD_SET_SPEC_ID",
     "SimpleTaxExpenditureReform",
     "compile_us_fiscal_target_registry",
+    "is_us_state_age_band_fact",
+    "require_complete_us_s1501_attainment_cells",
     "us_fiscal_target_exclusion_receipt",
+    "us_state_age_band_population_totals",
     "us_target_is_held_out_known_gap",
 ]
 
@@ -392,6 +405,69 @@ def _load_us_fiscal_target_manifest() -> dict[str, Any]:
     return payload
 
 
+#: Census Vintage 2025 state resident population by age group
+#: (PolicyEngine/chronicle#417): single years 0 to 5, then 6 to 11, 12 to 17,
+#: 18 to 24, ten-year groups to 64, 65 to 74, and 75 and over, for every state
+#: and DC at July 1, 2024. The ACS local-area release calibrates each state's
+#: age mix to them (microcosm#1528). The default compile keeps the Vintage 2024
+#: five-year state groups, so these bind only with ``state_age_band_targets``.
+US_STATE_AGE_BAND_RECORD_SET_SPEC_ID = (
+    "census_pep.v2025.state_resident_population_age_bands.v1"
+)
+
+
+def is_us_state_age_band_fact(fact: object) -> bool:
+    """Whether ``fact`` is a Census Vintage 2025 state age-group count."""
+
+    return (
+        _str_at(fact, "layout", "record_set_spec_id")
+        == US_STATE_AGE_BAND_RECORD_SET_SPEC_ID
+    )
+
+
+def us_state_age_band_population_totals(
+    facts: Iterable[object], *, period: int | str
+) -> dict[str, float]:
+    """Each state's all-ages total from the Vintage 2025 age-group package.
+
+    Beside its fifteen age groups, the package gives every state and DC its
+    resident population at all ages (``groupby_value_id`` ``all``). The
+    compile turns no such row into a target, because it carries no age
+    bound; the ACS local-area release reads the totals here to replace its
+    PUMA ladder's 2020 state populations (microcosm#1528). Keys are two-digit
+    state FIPS codes. Raises ``ValueError`` on a total that names no state,
+    is not a positive finite number, or repeats a state.
+    """
+
+    totals: dict[str, float] = {}
+    for fact in facts:
+        if not is_us_state_age_band_fact(fact):
+            continue
+        if _str_at(fact, "layout", "groupby_value_id") != "all":
+            continue
+        if str(_period_value(fact)) != str(period):
+            continue
+        source_record_id = _source_record_id(fact)
+        state_fips = _state_fips(fact)
+        if _geography_level(fact) != "state" or state_fips is None:
+            raise ValueError(f"{source_record_id} names no US state.")
+        try:
+            value = float(_at(fact, "value"))
+        except (TypeError, ValueError):
+            value = math.nan
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(
+                f"{source_record_id} is not a positive population: "
+                f"{_at(fact, 'value')!r}."
+            )
+        if state_fips in totals:
+            raise ValueError(
+                f"State {state_fips} has two Vintage 2025 all-ages totals for {period}."
+            )
+        totals[state_fips] = value
+    return totals
+
+
 def compile_us_fiscal_target_registry(
     facts: object,
     *,
@@ -399,7 +475,9 @@ def compile_us_fiscal_target_registry(
     congressional_district_vintage_crosswalk: object | None = None,
     age_targets: bool = False,
     allow_unaged_dollar_targets: bool = False,
+    state_age_band_targets: bool = False,
     student_loan_targets: bool = False,
+    attainment_targets: bool = False,
     supersede_stale_soi_ptc_with_cms_aca: bool = True,
 ) -> TargetRegistry:
     """Resolve US fiscal targets from an external Ledger fact feed.
@@ -422,6 +500,11 @@ def compile_us_fiscal_target_registry(
             unless aging transformed it. Set this to record an explicit,
             auditable waiver instead of raising; every waived target carries
             ``period_contract_waiver`` metadata in diagnostics.
+        state_age_band_targets: Compile the Census Vintage 2025 state age-group
+            counts (``US_STATE_AGE_BAND_RECORD_SET_SPEC_ID``) as
+            ``census_population`` targets. The ACS local-area release sets it
+            (microcosm#1528); without it the compile drops those facts before
+            it selects references, so the default surface stays the same.
         student_loan_targets: Bind Federal Student Aid's portfolio facts
             (``ed_fsa``) to the SCF education-debt stage's person balances
             (microcosm#1074; see
@@ -429,6 +512,13 @@ def compile_us_fiscal_target_registry(
             a build that carries those columns can materialize the targets,
             so the release tool sets this with ``--scf-education-debt``;
             otherwise the facts are inert.
+        attainment_targets: Bind the ACS S1501 state attainment cells to the
+            auxiliary ``cps_educational_attainment`` person column
+            (microcosm#297). Only a build that carries the column can
+            materialize them, so the release tool sets this with
+            ``--cps-educational-attainment``; otherwise the facts are inert.
+            The release tool then holds the compiled cells to the reviewed
+            set (:func:`require_complete_us_s1501_attainment_cells`).
     """
     materialized_facts = _without_source_column_concept_exclusions(tuple(facts))
     # The districts of both plans, when the compile puts the district facts on
@@ -444,6 +534,13 @@ def compile_us_fiscal_target_registry(
             crosswalk,
         )
         district_plans = congressional_district_plans(crosswalk)
+    reference_facts = (
+        materialized_facts
+        if state_age_band_targets
+        else tuple(
+            fact for fact in materialized_facts if not is_us_state_age_band_fact(fact)
+        )
+    )
     student_loan_plan = (
         plan_fsa_student_loan_targets(materialized_facts, target_period=target_period)
         if student_loan_targets
@@ -456,10 +553,14 @@ def compile_us_fiscal_target_registry(
     if age_targets:
         check_restamps_stay_out_of_aging_indexes(materialized_facts, restamps)
     references = (
+        # The S1501 cells bind the attainment stage's column, so only a build
+        # that runs the stage compiles them, and a build without it never
+        # reads, let alone validates, an S1501 fact (microcosm#297).
         *_dynamic_us_fiscal_target_references(
-            materialized_facts,
+            reference_facts,
             target_period=target_period,
             restamps=restamps,
+            attainment_targets=attainment_targets,
         ),
         *_references_for_target_period(
             US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES,
@@ -568,11 +669,73 @@ def _dropped_by_solve_filters(spec: TargetSpec) -> tuple[bool, bool]:
     )
 
 
+def require_complete_us_s1501_attainment_cells(
+    specs: Iterable[object], facts: Iterable[object] = ()
+) -> None:
+    """Refuse a compile that binds some, but not all, reviewed S1501 cells.
+
+    The reviewed set is the seven 25-and-over classes in each of the 50 states
+    and DC: 357 cells (microcosm#297). The target-parity family id cannot
+    check it: ``us_target_family_id`` files every S1501 fact under
+    ``census_acs.acs1_<year>`` with any other ACS table of that year, and a
+    family counts as present on one compiled row. A feed without S1501 facts
+    compiles none, which passes; but zero cells from ``facts`` that carry a
+    reviewed state's 25-and-over S1501 record set mean the binder dropped
+    every row, which raises. The release tool runs this on every
+    ``--cps-educational-attainment`` compile, with the compile's facts.
+    """
+
+    cells: dict[tuple[str, str], int] = {}
+    for spec in specs:
+        if getattr(spec, "family", None) != US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY:
+            continue
+        metadata = spec.metadata
+        cell = (
+            str(metadata.get("state_fips", "")),
+            str(metadata.get("educational_attainment_category", "")),
+        )
+        cells[cell] = cells.get(cell, 0) + 1
+    if not cells:
+        carried = sorted(
+            {
+                match.group(0)
+                for match in map(_s1501_state_attainment_record_set, facts)
+                if match is not None
+                and match["universe"] == S1501_BINDING_UNIVERSE
+                and match["fips"] in US_STATE_FIPS_TO_POSTAL
+            }
+        )
+        if carried:
+            raise ValueError(
+                "The facts carry ACS S1501 25-and-over state record sets "
+                f"({len(carried)}, e.g. {carried[:3]}) but the compile bound no "
+                "attainment cell."
+            )
+        return
+    reviewed = {
+        (state_fips, label)
+        for state_fips in US_STATE_FIPS_TO_POSTAL
+        for label in US_EDUCATIONAL_ATTAINMENT_CLASSES
+    }
+    missing = sorted(reviewed - set(cells))
+    unreviewed = sorted(set(cells) - reviewed)
+    repeated = sorted(cell for cell, count in cells.items() if count > 1)
+    if missing or unreviewed or repeated:
+        raise ValueError(
+            "The compiled ACS S1501 attainment cells are not the reviewed "
+            f"{len(reviewed)} (the seven 25-and-over classes in each of the 50 "
+            f"states and DC): {len(missing)} missing, e.g. {missing[:5]}; "
+            f"{len(unreviewed)} unreviewed, e.g. {unreviewed[:5]}; "
+            f"{len(repeated)} bound more than once, e.g. {repeated[:5]}."
+        )
+
+
 def us_fiscal_target_exclusion_receipt(
     facts: object,
     *,
     target_period: int | str = 2024,
     congressional_district_vintage_crosswalk: object | None = None,
+    attainment_targets: bool = False,
 ) -> dict[str, object]:
     """List the concrete feed facts each exclusion rule drops or allows.
 
@@ -599,8 +762,8 @@ def us_fiscal_target_exclusion_receipt(
       (allowed).
 
     It replays the compiler's fact filter and latest-vintage selection, so pass
-    the same ``target_period`` and crosswalk as the compile. Like the compile,
-    it raises on a vintage bypass nobody reviewed.
+    the same ``target_period``, crosswalk and ``attainment_targets`` as the
+    compile. Like the compile, it raises on a vintage bypass nobody reviewed.
     """
 
     raw_facts = tuple(facts)
@@ -642,7 +805,9 @@ def us_fiscal_target_exclusion_receipt(
     selected_ids = [
         source_record_id
         for source_record_id, _ in _latest_dynamic_target_references(
-            materialized_facts, target_period=target_period
+            materialized_facts,
+            target_period=target_period,
+            attainment_targets=attainment_targets,
         )
     ]
     allowed = _check_exclusion_vintage_scope(selected_ids)
@@ -4213,11 +4378,13 @@ def _dynamic_us_fiscal_target_references(
     *,
     target_period: int | str,
     restamps: Mapping[str, SourceVintageCorrection] | None = None,
+    attainment_targets: bool = False,
 ) -> tuple[LedgerTargetReference, ...]:
     selected = _latest_dynamic_target_references(
         facts,
         target_period=target_period,
         restamps=restamps,
+        attainment_targets=attainment_targets,
     )
     _check_exclusion_vintage_scope(source_record_id for source_record_id, _ in selected)
     return tuple(reference for _, reference in selected)
@@ -4228,6 +4395,7 @@ def _latest_dynamic_target_references(
     *,
     target_period: int | str,
     restamps: Mapping[str, SourceVintageCorrection] | None = None,
+    attainment_targets: bool = False,
 ) -> tuple[tuple[str, LedgerTargetReference], ...]:
     """Select one fact per model target shape: the latest eligible period.
 
@@ -4248,9 +4416,17 @@ def _latest_dynamic_target_references(
     (:class:`ConflictingLatestFactsError`): to keep the first one in feed
     order would drop a part of a quantity, or pick one of two levels, with no
     trace (review of microcosm#1791).
+
+    Without ``attainment_targets`` it skips every ACS S1501 attainment fact
+    before building its reference, so the binder's refusals of a malformed
+    S1501 row reach only a build that opts in (microcosm#297).
     """
 
     facts = tuple(facts)
+    if not attainment_targets:
+        facts = tuple(
+            fact for fact in facts if _s1501_state_attainment_record_set(fact) is None
+        )
     # Eligibility is part of selection. A stale Historic Table 2
     # taxable-interest slice binds only as a share of its own family's
     # national total at its own period, and the rebase drops it without one
@@ -4589,6 +4765,21 @@ def _dynamic_target_key(fact: object) -> tuple[str, ...]:
     model_target_key = _model_target_key(fact)
     if model_target_key is not None:
         return model_target_key
+    s1501 = _s1501_state_attainment_record_set(fact)
+    if s1501 is not None:
+        # The record set names its ACS year (``acs1_2024``), which
+        # ``_is_period_token`` does not strip, so without this key two
+        # vintages of one cell would both bind (microcosm#297 review).
+        # Keyed on the class the binder checks, the educational_attainment
+        # constraint, which it requires to equal the group-by value.
+        return (
+            "census_acs",
+            "s1501_state_attainment",
+            s1501["universe"],
+            s1501["fips"],
+            _s1501_constraint_class(fact),
+            _measure_id(fact),
+        )
     return (
         _source_name(fact),
         _measure_id(fact),
@@ -4846,6 +5037,11 @@ def _reference_from_ledger_fact(
     if source_name == "census_stc":
         return _state_income_tax_reference_from_fact(fact, target_period=target_period)
     if source_name == "census_acs":
+        if _s1501_state_attainment_record_set(fact) is not None:
+            return _acs_attainment_reference_from_fact(
+                fact,
+                target_period=target_period,
+            )
         if _geography_level(fact) != "congressional_district":
             return None
         return _population_age_reference_from_fact(
@@ -5231,6 +5427,178 @@ def _population_age_reference_from_fact(
             _source_name(fact),
             "resident_population",
         ),
+    )
+
+
+#: ACS S1501 state educational-attainment record sets
+#: (``packages/census/acs_s1501_state_2024``, PolicyEngine/chronicle#310):
+#: ``census_acs.acs1_<year>.s1501.state_attainment_<universe>.<state fips>``.
+_S1501_STATE_ATTAINMENT_RECORD_SET = re.compile(
+    r"census_acs\.acs1_(?P<year>\d{4})\.s1501\.state_attainment_"
+    r"(?P<universe>25_plus|18_to_24)\.(?P<fips>\d{2})"
+)
+#: The age band each S1501 universe must declare, as ``_age_bounds`` reads it.
+_S1501_UNIVERSE_AGE_BOUNDS = {"25_plus": ("25", "inf"), "18_to_24": ("18", "25")}
+US_EDUCATIONAL_ATTAINMENT_TARGET_ROLE = "population_educational_attainment"
+
+
+def _s1501_state_attainment_record_set(fact: object) -> re.Match[str] | None:
+    return _S1501_STATE_ATTAINMENT_RECORD_SET.fullmatch(
+        _str_at(fact, "layout", "record_set_id")
+    )
+
+
+def _s1501_constraint_class(fact: object) -> str:
+    """The S1501 row's educational_attainment constraint values, joined, or
+    ``all`` for a row without one (the universe total)."""
+
+    values = [
+        _str_at(row, "value")
+        for row in _constraint_rows(fact)
+        if _str_at(row, "variable") == "educational_attainment"
+    ]
+    return ",".join(values) if values else "all"
+
+
+def _acs_attainment_reference_from_fact(
+    fact: object,
+    *,
+    target_period: int | str,
+) -> LedgerTargetReference | None:
+    """Compile one ACS S1501 state attainment cell (microcosm#297).
+
+    Binds the population-25-and-over detail rows, one per state and class, as
+    person counts of the auxiliary ``cps_educational_attainment`` column in
+    the cell's age band. ACS population margins are raw survey quantities,
+    which the fact-to-target doctrine admits (docs/us-fact-to-target.md); no
+    tax-benefit quantity is involved. Returns ``None``, by design, for:
+
+    - the universe ``Total`` rows, recognized only as the package writes them
+      (``table_record_kind`` ``total``, group-by value ``all``, no attainment
+      constraint): the population level by state and age binds from Census
+      PEP, so a second, ACS-weighted level would only fight it;
+    - the 18-to-24 universe: the ACS counts college students living in
+      dormitories in the state of their college (group quarters), while the
+      CPS counts them in their parents' household, so state cells at those
+      ages measure a different residence concept. The receipt reports them
+      held out;
+    - Puerto Rico and any geography outside the 50 states and DC.
+
+    A row whose state, record kind, category, age band or measure is not the
+    reviewed one raises rather than drops, so a changed package cannot bind
+    silently wrong: the state its geography names must be the one its record
+    set names, a row without an attainment constraint must be an explicit
+    total, and the 25-and-over universe binds only the seven single classes.
+    """
+
+    match = _s1501_state_attainment_record_set(fact)
+    if match is None:
+        return None
+    if match["universe"] != S1501_BINDING_UNIVERSE:
+        return None
+    if _geography_level(fact) != "state":
+        return None
+    source_record_id = _source_record_id(fact)
+    if not source_record_id:
+        return None
+    geography_fips = _geography_id(fact).removeprefix("0400000US")
+    if geography_fips != match["fips"]:
+        raise ValueError(
+            f"S1501 fact {source_record_id} names state {geography_fips!r} in its "
+            f"geography ({_geography_id(fact)!r}) but {match['fips']!r} in its "
+            "record set."
+        )
+    state_fips = _state_fips(fact)
+    if state_fips is None:
+        return None
+    record_kind = _str_at(fact, "layout", "table_record_kind")
+    categories = [
+        _str_at(row, "value")
+        for row in _constraint_rows(fact)
+        if _str_at(row, "variable") == "educational_attainment"
+    ]
+    if not categories:
+        if (
+            record_kind == "total"
+            and _str_at(fact, "layout", "groupby_value_id") == "all"
+        ):
+            return None
+        raise ValueError(
+            f"S1501 fact {source_record_id} declares no educational_attainment "
+            "constraint but is not the universe total row (table_record_kind "
+            f"{record_kind!r}, groupby_value_id "
+            f"{_str_at(fact, 'layout', 'groupby_value_id')!r})."
+        )
+    if record_kind != "detail":
+        raise ValueError(
+            f"S1501 fact {source_record_id} declares educational_attainment but "
+            f"has table_record_kind {record_kind!r}, not 'detail'."
+        )
+    if len(categories) != 1 or any(
+        _str_at(row, "operator") != "=="
+        for row in _constraint_rows(fact)
+        if _str_at(row, "variable") == "educational_attainment"
+    ):
+        raise ValueError(
+            f"S1501 fact {source_record_id} declares educational_attainment "
+            "other than as one equality constraint."
+        )
+    category = categories[0]
+    groupby_value = _str_at(fact, "layout", "groupby_value_id")
+    if groupby_value != category:
+        raise ValueError(
+            f"S1501 fact {source_record_id} names class {groupby_value!r} in its "
+            f"group-by value but {category!r} in its educational_attainment "
+            "constraint."
+        )
+    if category not in US_EDUCATIONAL_ATTAINMENT_CLASSES:
+        # The 18-to-24 universe's merged categories (``bachelors_degree_or_
+        # higher`` and the like) are not reviewed for the 25-and-over cells.
+        raise ValueError(
+            f"S1501 fact {source_record_id} has attainment category {category!r}, "
+            "not one of the seven 25-and-over classes "
+            f"{list(US_EDUCATIONAL_ATTAINMENT_CLASSES)}."
+        )
+    classes = frozenset({category})
+    if _measure_id(fact) != "population":
+        raise ValueError(
+            f"S1501 fact {source_record_id} has measure {_measure_id(fact)!r}, "
+            "not population."
+        )
+    lower, upper = _age_bounds(fact)
+    expected_bounds = _S1501_UNIVERSE_AGE_BOUNDS[match["universe"]]
+    if (lower, upper) != expected_bounds:
+        raise ValueError(
+            f"S1501 fact {source_record_id} declares ages [{lower}, {upper}), "
+            f"not the {match['universe']} universe {list(expected_bounds)}."
+        )
+    metadata = {
+        "materializer": US_EDUCATIONAL_ATTAINMENT_TARGET_MATERIALIZER,
+        "measure_mode": "indicator_sum",
+        "source_measure_id": "population",
+        "source_period": str(_period_value(fact)),
+        "target_period": str(target_period),
+        "target_role": US_EDUCATIONAL_ATTAINMENT_TARGET_ROLE,
+        "geography_scope": "state",
+        "state_fips": state_fips,
+        "age_lower_bound": lower,
+        "age_upper_bound": upper,
+        AGE_BOUND_STAMP_SOURCE_KEY: _age_bound_stamp_source(fact),
+        "educational_attainment_category": category,
+        US_EDUCATIONAL_ATTAINMENT_CLASSES_METADATA_KEY: ",".join(
+            label for label in US_EDUCATIONAL_ATTAINMENT_CLASSES if label in classes
+        ),
+        "educational_attainment_column": US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
+    }
+    return LedgerTargetReference(
+        name=source_record_id,
+        ledger_source_record_id=source_record_id,
+        entity="household",
+        measure=source_record_id,
+        period=target_period,
+        family=US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY,
+        metadata=metadata,
+        hierarchy=_us_hierarchy_seed("census_acs", "educational_attainment"),
     )
 
 
