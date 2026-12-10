@@ -1322,7 +1322,8 @@ kind or schema, and an H5 whose SHA-256 is not the receipt's sampled H5. It
 also refuses the base build's receipt when that receipt was written before
 the base build finished its H5 (`complete` is not true), and when it does not
 give a SHA-256 digest for each pooled ASEC year (each year once), the PUF H5
-and the PUF source-year CSV. After loading the H5 it refuses a household
+and the PUF source-year CSV, or for the ACS H5 when it records ACS rent-donor
+household heads drawn from it. After loading the H5 it refuses a household
 count other than the receipt's.
 It differs from a full build in these ways:
 
@@ -1388,7 +1389,7 @@ failed, and the ones the build did not reach. A base built on a sample has
 no full base: with the base build's receipt, `full_base_sha256` is null and
 `source_inputs` gives the SHA-256 of each raw input the base was built from
 (`asec`, by year, then `puf_h5`, `puf_source_year_csv` and `acs_h5`, which is
-null when the base build did not load the ACS). With the base sampler's
+null when the base build was given no ACS file). With the base sampler's
 receipt the section has no `source_inputs` key and is otherwise unchanged. A
 build without the flag writes no `sample` key, and its outputs are unchanged.
 

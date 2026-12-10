@@ -3222,7 +3222,7 @@ US_BASE_BUILD_SAMPLE_RECEIPT_KIND = "us_base_build_sample"
 US_BASE_BUILD_SAMPLE_RECEIPT_SCHEMA_VERSION = 1
 #: The raw inputs other than the ASEC years that the base build's sample
 #: receipt names under ``source``, each with its path and SHA-256. The ACS's
-#: are null when the base build did not load it.
+#: are null when the base build was given no ACS file (--acs-h5).
 US_BASE_BUILD_SAMPLE_INPUTS = ("puf_h5", "puf_source_year_csv", "acs_h5")
 #: Every sample build's ID carries this segment, and no other build's does,
 #: so the ID alone says whether a build ran on a sample.
@@ -3534,7 +3534,7 @@ def _read_sample_receipt(path: Path, *, base_h5: Path) -> dict[str, object]:
     source_inputs = (
         {
             "source_inputs": _base_build_sample_source_inputs(
-                receipt.get("source"), path=path, described=described
+                receipt, path=path, described=described
             )
         }
         if built_on_sample
@@ -3574,24 +3574,30 @@ def _read_sample_receipt(path: Path, *, base_h5: Path) -> dict[str, object]:
 
 
 def _base_build_sample_source_inputs(
-    source: object, *, path: Path, described: str
+    receipt: Mapping[str, Any], *, path: Path, described: str
 ) -> dict[str, object]:
     """The SHA-256 of each raw input of a base built on a sample.
 
-    ``source`` is the base build's sample receipt's ``source``: each pooled
-    ASEC year's file, and :data:`US_BASE_BUILD_SAMPLE_INPUTS`, each with its
-    path and SHA-256. Returns ``{"asec": {year: sha256}, "puf_h5": sha256,
-    "puf_source_year_csv": sha256, "acs_h5": sha256}``, the years as strings
-    so the build record's JSON keeps them; the ACS's is None when the base
-    build did not load it. Refuses a ``source`` without one of them, one that
-    names no ASEC year or a year twice, and a value that is not a lowercase
-    SHA-256 digest.
+    ``receipt`` is the base build's sample receipt. Its ``source`` names each
+    pooled ASEC year's file and :data:`US_BASE_BUILD_SAMPLE_INPUTS`, each
+    with its path and SHA-256. Returns ``{"asec": {year: sha256}, "puf_h5":
+    sha256, "puf_source_year_csv": sha256, "acs_h5": sha256}``, the years as
+    strings so the build record's JSON keeps them; the ACS's is None when
+    the base build was given no ACS file (--acs-h5). Refuses a receipt
+    without one of them, one that names no ASEC year or a year twice, a
+    value that is not a lowercase SHA-256 digest, and a null ACS digest in a
+    receipt that records ACS rent-donor household heads drawn from that file.
     """
 
     try:
+        source = receipt["source"]
         asec = [(int(entry["year"]), entry["sha256"]) for entry in source["asec"]]
         inputs = {name: source[name]["sha256"] for name in US_BASE_BUILD_SAMPLE_INPUTS}
-    except (KeyError, TypeError, ValueError) as error:
+        acs_drawn = (
+            receipt["selection"].get("acs_rent_donor_heads") is not None
+            or receipt.get("acs_rent_donor") is not None
+        )
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise ValueError(
             f"--sample-receipt {path} lacks a field {described} has: {error!r}"
         ) from error
@@ -3600,6 +3606,13 @@ def _base_build_sample_source_inputs(
         raise ValueError(
             f"--sample-receipt {path} names the ASEC years {years}; the base "
             "build's receipt names each pooled ASEC year once."
+        )
+    if inputs["acs_h5"] is None and acs_drawn:
+        raise ValueError(
+            f"--sample-receipt {path} records ACS rent-donor household heads "
+            "drawn from an ACS file but gives that file no SHA-256 "
+            "(source.acs_h5.sha256 is null); the base build records the ACS "
+            "file's SHA-256 whenever it is given one."
         )
     digests = [(f"ASEC {year}", sha256) for year, sha256 in asec] + [
         (name, sha256)
