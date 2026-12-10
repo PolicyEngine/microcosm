@@ -1634,6 +1634,25 @@ def test_status_reads_a_state_that_recorded_the_old_assembly_step(tmp_path):
     assert "assemble:" not in text
 
 
+def test_a_state_that_recorded_the_certify_step_still_reads_and_resumes(tmp_path):
+    """A state.json written before tracker task 7b · 10 records the step as
+    certify. Status and resume read the step's outputs, so the build reads as
+    verified and is not verified again."""
+    runner, fake = _runner(tmp_path)
+    _all(runner)
+    state = json.loads(runner.paths.state.read_text())
+    state["steps"]["certify"] = state["steps"].pop("verify")
+    runner.paths.state.write_text(json.dumps(state))
+    out = io.StringIO()
+    with redirect_stdout(out):
+        cut.status(
+            runner.paths, check_current=lambda release: {"build": REFERENCE_BUILD}
+        )
+    assert f"done verify: verified and assembled {ASSEMBLED_BUILD}" in out.getvalue()
+    _all(runner)
+    assert fake.calls.count("verify") == 1
+
+
 def test_stage1_compares_with_the_cut_reference_by_default(tmp_path):
     runner, fake = _runner(tmp_path)
     cut.run_spine(runner, staging_local_only=True)

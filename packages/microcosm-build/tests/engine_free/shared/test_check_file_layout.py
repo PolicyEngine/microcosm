@@ -159,6 +159,25 @@ def test_the_transport_build_refuses_a_check_file_under_its_old_name() -> None:
         support_structural_columns(spec)
 
 
+def test_the_transport_build_refuses_the_old_layout_under_the_new_name() -> None:
+    """A ``checks`` resource still listing its entries under ``gates`` is
+    refused, rather than read as a check file with no checks (review round 4)."""
+    spec = _transport_spec("checks", _as_report_copy(_SUPPORT_CHECK_FILE))
+    with pytest.raises(ValueError, match=r"checks\.json.*'gates'.*7b · 10"):
+        support_structural_columns(spec)
+
+
+def test_a_transport_check_report_written_before_the_rename_still_decodes() -> None:
+    """The transport check step records its check file in its report. A report
+    written before tracker task 7b · 10 records it under ``gates``, each entry
+    naming its ``gate``, and decodes to the same checks."""
+    from microcosm.build.transport.gate_kernels import _report_manifest
+
+    before = _report_manifest(_as_report_copy(_SUPPORT_CHECK_FILE), country="be")
+    assert before == _report_manifest(_SUPPORT_CHECK_FILE, country="be")
+    assert [entry.gate for entry in before.gates] == ["support"]
+
+
 @pytest.mark.parametrize("graph", TRANSPORT_GRAPHS, ids=lambda path: path.parent.name)
 def test_each_transport_graph_hands_its_check_step_the_renamed_file(
     graph: Path,
