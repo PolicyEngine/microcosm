@@ -141,8 +141,8 @@ def _compile(
 def _row_contents(target_rows) -> dict[str, object]:
     """The stored rows' names, household IDs and sparse matrix arrays."""
     return {
-        "names": target_rows.names,
-        "household_ids": target_rows.household_ids,
+        "names": target_rows.row_names,
+        "household_ids": target_rows.record_ids,
         "values": target_rows.matrix.data,
         "indices": target_rows.matrix.indices,
         "offsets": target_rows.matrix.indptr,
@@ -370,8 +370,8 @@ def test_pooled_compilation_adds_no_target_column_to_the_target_frame(
     assert compilation["target_compilation_workers"]["units"]["base"] == 5
     assert tuple(target_frame.table("household").columns) == staged_columns
     reform_measures = tuple(spec.measure for spec in POOLED_REFORMS)
-    assert len(target_rows.names) > len(reform_measures)
-    assert target_rows.names[-len(reform_measures) :] == reform_measures
+    assert len(target_rows.row_names) > len(reform_measures)
+    assert target_rows.row_names[-len(reform_measures) :] == reform_measures
 
 
 def test_reform_values_the_cache_holds_run_no_unit(
