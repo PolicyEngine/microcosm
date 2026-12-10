@@ -390,7 +390,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # calibrate kernel's entries) moves it again.
             # The US runtime stage functions building their results without
             # copying every table move it again through the seed protocol.
-            "spec_sha256": "4b3efc443c4f227bc7bbf994ab328d06fc2ebc0822973b011d80c753a8cb2f98",
+            "spec_sha256": "924235b989ce23ca35460893c8556da2fdb1a9b3d4260b844e3c45f3a379dd7f",
         },
     }
 
