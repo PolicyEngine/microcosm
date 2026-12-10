@@ -201,6 +201,10 @@ from microcosm.build.us_runtime.acs_local_aca_take_up import (
     with_acs_local_aca_take_up,
     with_recorded_acs_local_aca_take_up,
 )
+from microcosm.build.us_runtime.acs_local_auto_loans import (
+    ACS_LOCAL_AUTO_LOANS_COLUMNS,
+    ACS_LOCAL_AUTO_LOANS_ISSUE,
+)
 from microcosm.build.us_runtime.acs_local_coverage_anchors import (
     ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS,
 )
@@ -227,6 +231,10 @@ from microcosm.build.us_runtime.acs_local_income import (
     ACS_LOCAL_INCOME_TRANSFER_ISSUE,
     ACS_LOCAL_INCOME_TRANSFER_METHOD,
     acs_local_income_transfer_signal_gate,
+)
+from microcosm.build.us_runtime.acs_local_overtime import (
+    ACS_LOCAL_OVERTIME_COLUMNS,
+    ACS_LOCAL_OVERTIME_ISSUE,
 )
 from microcosm.build.us_runtime.acs_local_receipt_anchors import (
     ACS_LOCAL_RECEIPT_ANCHOR_GATE_NAME,
@@ -276,6 +284,10 @@ from microcosm.build.us_runtime.acs_local_take_up import (
     US_EITC_TAKE_UP_OUTPUT_COLUMN,
     acs_local_take_up_signal_gate,
     with_acs_local_take_up_inputs,
+)
+from microcosm.build.us_runtime.acs_local_tips import (
+    ACS_LOCAL_TIPS_COLUMNS,
+    ACS_LOCAL_TIPS_ISSUE,
 )
 from microcosm.build.us_runtime.acs_local_vehicles_head_start import (
     US_HEAD_START_TAKE_UP_COLUMN,
@@ -353,6 +365,7 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
+from microcosm.build.us_runtime.target_rows import TargetRows, household_values
 from microcosm.data import build_checks
 from microcosm.data.build_folder_manifests import (
     publication_commands,
@@ -1478,6 +1491,60 @@ _NEVER_DEFAULT_FILLED_REASONS: dict[tuple[str, str], str] = {
         f"({ACS_LOCAL_VOLUNTARY_FILING_ISSUE}); re-run staging with the current "
         "builder"
     ),
+    # microcosm#1720: staging runs the donor release's own SIPP tip, CPS ORG
+    # wage and SCF car-loan functions on the ACS rows; the defaults deny
+    # every ACS worker and household the tip, overtime and car-loan interest
+    # deductions (tax years 2025 to 2028) and drop the models' other outputs.
+    **{
+        ("person", column): (
+            f"the engine default {reason} ({ACS_LOCAL_TIPS_ISSUE}); re-run "
+            "staging with the current builder"
+        )
+        for column, reason in zip(
+            ACS_LOCAL_TIPS_COLUMNS,
+            (
+                "0 denies every ACS worker the tip deduction from tax year 2025",
+                "0 puts no ACS worker in a Treasury-listed tipped occupation, so "
+                "no tips qualify for the deduction",
+            ),
+            strict=True,
+        )
+    },
+    **{
+        ("person", column): (
+            f"the engine default {reason} ({ACS_LOCAL_OVERTIME_ISSUE}); re-run "
+            "staging with the current builder"
+        )
+        for column, reason in zip(
+            ACS_LOCAL_OVERTIME_COLUMNS,
+            (
+                "0 ignores the ACS rows' measured race (RAC1P)",
+                "False ignores the ACS rows' measured Hispanic origin (HISP)",
+                "0 drops the ORG model's hourly wage on every ACS worker",
+                "False makes every ACS worker salaried for the overtime "
+                "exemption tests",
+                "False drops the ORG model's union coverage on every ACS worker",
+                "0 denies every ACS worker the overtime deduction from tax year 2025",
+            ),
+            strict=True,
+        )
+    },
+    **{
+        ("household", column): (
+            f"the engine default {reason} ({ACS_LOCAL_AUTO_LOANS_ISSUE}); re-run "
+            "staging with the current builder"
+        )
+        for column, reason in zip(
+            ACS_LOCAL_AUTO_LOANS_COLUMNS,
+            (
+                "0 drops the SCF model's car-loan balance on every ACS household",
+                "0 drops the SCF model's car-loan interest on every ACS household",
+                "0 denies every ACS household the car-loan interest deduction "
+                "from tax year 2025",
+            ),
+            strict=True,
+        )
+    },
 }
 NEVER_DEFAULT_FILLED = frozenset(_NEVER_DEFAULT_FILLED_REASONS)
 
@@ -1945,14 +2012,22 @@ class MaterializedSurface:
 
 
 def _check_district_rows_against_parents(
-    parents, captured, target_households, measure_of, *, n_chunk: int, tally: dict
+    parents,
+    captured,
+    target_rows: TargetRows,
+    target_households,
+    measure_of,
+    *,
+    n_chunk: int,
+    tally: dict,
 ) -> None:
-    """Every chunk: each stored district row against its state parent's column.
+    """Every chunk: each stored district row against its state parent's values.
 
     ``parents`` comes from ``cd_surface.district_row_parents``. A strict
     (``state_cd``) block's district rows partition the parent's state, so the
     float32 values stored for them, laid side by side, must equal the parent's
-    directly materialized column on every household of the chunk, bit for bit.
+    directly materialized values (its target row in ``target_rows``) on every
+    household of the chunk, bit for bit.
     A fallback parent (another mode's same-concept state row) is compared on
     the row's own households. Unlike the first-chunk row check, this covers
     every household each concept touches, so it cannot be vacuous.
@@ -1968,7 +2043,9 @@ def _check_district_rows_against_parents(
             strict_blocks[parent_name].append(index)
             continue
         positions, values = captured[index]
-        direct = target_households[measure_of[parent_name]].to_numpy(dtype=np.float32)
+        direct = household_values(
+            target_rows, measure_of[parent_name], household=target_households
+        ).astype(np.float32)
         if not np.array_equal(values, direct[positions]):
             differing = int((values != direct[positions]).sum())
             raise RuntimeError(
@@ -1990,7 +2067,9 @@ def _check_district_rows_against_parents(
                 )
             written[positions] = True
             rebuilt[positions] = values
-        direct = target_households[measure_of[parent_name]].to_numpy(dtype=np.float32)
+        direct = household_values(
+            target_rows, measure_of[parent_name], household=target_households
+        ).astype(np.float32)
         if not np.array_equal(rebuilt, direct):
             outside = np.flatnonzero(~written & (direct != 0))
             if len(outside):
@@ -2005,7 +2084,7 @@ def _check_district_rows_against_parents(
             differing = int((rebuilt != direct).sum())
             raise RuntimeError(
                 f"The stored district rows of {parent_name} do not rebuild its "
-                f"directly materialized column ({differing} household(s)); the "
+                f"directly materialized values ({differing} household(s)); the "
                 "carrier split is not exact for this surface."
             )
         checked += 1
@@ -2161,7 +2240,7 @@ def _materialize_chunk(
     Returns what the chunk adds to the target matrix and to the checks
     (``LocalMaterializeChunkResult``), the same in the materialize process (a
     serial run) and in a pool worker. The chunk's own district rows are
-    compared with their state parents' columns, and chunk 0 also compares one
+    compared with their state parents' target rows, and chunk 0 also compares one
     directly materialized district row per carrier with the row stored from
     its carrier.
 
@@ -2190,7 +2269,12 @@ def _materialize_chunk(
         if chunk_index == 0 and plan.split
         else ()
     )
-    target_frame, compiled_registry, _ = release_tool._materialize_target_frame(
+    (
+        target_frame,
+        target_rows,
+        compiled_registry,
+        _,
+    ) = release_tool._materialize_target_frame_and_rows(
         sub_frame,
         plan.engine_specs + check_specs,
         maximum_microsim_batch_size=batch,
@@ -2217,7 +2301,7 @@ def _materialize_chunk(
             assembler.add_column(
                 index,
                 low,
-                target_households[measure].to_numpy(dtype=np.float64),
+                household_values(target_rows, measure, household=target_households),
                 name=plan.declared[index].name,
             )
     rows_without_parent_check = None
@@ -2226,7 +2310,7 @@ def _materialize_chunk(
     if plan.split:
         by_name = {spec.name: spec for spec in plan.declared}
         carriers = {
-            carrier: target_households[carrier].to_numpy(dtype=np.float64)
+            carrier: household_values(target_rows, carrier, household=target_households)
             for carrier in sorted(set(plan.carrier_of.values()))
             if carrier in compiled_names
         }
@@ -2252,6 +2336,7 @@ def _materialize_chunk(
         _check_district_rows_against_parents(
             parents,
             captured,
+            target_rows,
             target_households,
             {name: by_name[name].measure for name, _strict in parents.values()},
             n_chunk=n_chunk,
@@ -2266,7 +2351,9 @@ def _materialize_chunk(
                         f"carrier check spec {spec.name} or its carrier "
                         f"{carrier} did not materialize."
                     )
-                direct = target_households[spec.measure].to_numpy(dtype=np.float64)
+                direct = household_values(
+                    target_rows, spec.measure, household=target_households
+                )
                 positions, values = captured[index_of[spec.name]]
                 stored = np.zeros(n_chunk, dtype=np.float32)
                 stored[positions] = values
@@ -2296,7 +2383,8 @@ def _materialize_chunk(
                 "checked": checked,
             }
     matrix_parts = assembler.parts()
-    del target_frame, compiled_registry, target_households, sub_frame, assembler
+    del target_frame, target_rows, compiled_registry, target_households
+    del sub_frame, assembler
     return LocalMaterializeChunkResult(
         chunk_index=chunk_index,
         households=n_chunk,
@@ -2783,11 +2871,13 @@ def materialize_chunked(
 
     One full-frame Microsimulation caches the entire dependency closure of
     the SOI components (the 1.6M-row jetsam class), so the unchanged
-    production ``_materialize_target_frame`` runs on whole-household
+    production ``_materialize_target_frame_and_rows`` runs on whole-household
     sub-frames; each chunk's calc cache dies with its simulation. Each
-    chunk's measure columns go straight into a (targets x households) CSR
-    matrix with float32 values (``SparseTargetAssembler``): no dense
-    households x targets matrix exists at any point.
+    chunk's values are read from the target rows it returns, laid out over
+    the chunk's households (``household_values``), and go straight into a
+    (targets x households) CSR matrix with float32 values
+    (``SparseTargetAssembler``): no dense households x targets matrix
+    exists at any point.
 
     District SOI rows are not materialized one column each. The engine pass
     materializes one geography-free carrier per distinct SOI concept, and
@@ -8183,6 +8273,9 @@ def finalize_reviewed_limitations(
                 ACS_LOCAL_VOLUNTARY_FILING_COLUMN,
                 "takes_up_housing_assistance_if_eligible",
                 *ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS,
+                *ACS_LOCAL_TIPS_COLUMNS,
+                *ACS_LOCAL_OVERTIME_COLUMNS,
+                *ACS_LOCAL_AUTO_LOANS_COLUMNS,
             ],
             "reason": (
                 "Staging writes these inputs on ACS rows from ACS items or the "
@@ -8255,7 +8348,54 @@ def finalize_reviewed_limitations(
                 "interview, on ACS rows: True where HINS2 is 1 and HIMRKS is 1 "
                 "(ruled 25 Nov 2026), Census-allocated values included. The "
                 "donor reads no such item, so donor rows carry the column "
-                "missing; the ACA stage reads it on ACS rows only."
+                "missing; the ACA stage reads it on ACS rows only. "
+                "The inputs of the tip, overtime and car-loan interest "
+                f"deductions (tax years 2025 to 2028; {ACS_LOCAL_TIPS_ISSUE}) "
+                "come from the donor release's own functions, run unchanged "
+                "on the ACS-only frame after every other staging step and "
+                "before pooling, on their pinned donor files: tip_income and "
+                "treasury_tipped_occupation_code from impute_us_sipp_tips "
+                "(SIPP 2023 tip extract); hourly_wage, is_paid_hourly, "
+                "is_union_member_or_covered, cps_race and is_hispanic from "
+                "impute_us_org_wages (2024 CPS ORG), and fsla_overtime_premium "
+                "from derive_flsa_overtime_premium; auto_loan_balance and "
+                "auto_loan_interest (household) from impute_us_scf_auto_loans "
+                "(SCF 2022), and qualified_passenger_vehicle_loan_interest "
+                "from qualified_auto_loan_interest_proxy. The models' "
+                "CPS-named predictors come from the ACS rows' own items "
+                "through the release predictor crosswalk, for the model call "
+                "only: PEIOOCC, POCCU2, WEIND, WEMIND and WKSWORK from OCCP, "
+                "INDP and WKWN, and PRDTRACE and PRDTHSP from RAC1P and HISP. "
+                "impute_us_org_wages carries those two into cps_race and "
+                "is_hispanic, so policyengine-us's race splits ACS people into "
+                "White, Black, Hispanic and Other. policyengine-us reads "
+                "cps_race and is_hispanic only in race, and no tax or benefit "
+                "formula reads race. cps_race holds the crosswalk's bins on ACS "
+                "rows (1 White, 2 Black, 4 Asian, 3 every other race, two or "
+                "more races included) and CPS PRDTRACE's detailed codes on "
+                "donor rows, where 3 is American Indian or Alaska Native alone; "
+                "race reads only codes 1 and 2, so it means the same on both "
+                "spines. "
+                "The overtime premium reads WAGP, WKHP, WKWN, the shared "
+                "transfer's reference-week hours, the drawn is_paid_hourly and "
+                "the exemption flags above, so is_military is ACS MIL == 1 "
+                "there, where the donor reads POCCU2 52. tip_income is the "
+                "tipped part of wages, which ACS WAGP already includes. "
+                "policyengine-us's Florida School Readiness income counts "
+                "employment_income and tip_income from October 2025, so it "
+                "counts tips twice on ACS rows, as it does on donor rows (ASEC "
+                "wages include tips too): School Readiness eligibility and "
+                "benefits are understated for Florida families with tips from "
+                "October 2025 (known bias, understates; the reviewed default 0 "
+                "avoided it on ACS rows only). The qualified car-loan interest "
+                "is the drawn interest times one share, 6 million qualifying "
+                "loans a year over the weighted households with positive "
+                "interest (capped at 1), computed on the ACS rows' own design "
+                "weights before pooling, while donor rows keep the donor "
+                "release's own share; the receipt records both. "
+                "Group-quarters households draw car loans as any other "
+                "household does. The three federal deductions start in tax "
+                "year 2025."
             ),
             "treatment": (
                 "Written at staging only in missing ACS cells, except the "
@@ -8274,7 +8414,14 @@ def finalize_reviewed_limitations(
                 "acs_local_group_quarters_housing: the units turned False by "
                 "TYPEHUGQ; acs_local_coverage_anchors: the agreement of each "
                 "native value with the draw it replaces and the donor's type "
-                "shares). Recorded, not graded. A null in any column that "
+                "shares; acs_local_tips, acs_local_overtime and "
+                "acs_local_auto_loans: the donor files' identities, the blanks "
+                "read as 0, the weighted incidences and totals and the "
+                "donor's own summary, with the staged exemption flags' "
+                "agreement with the donor's occupation rule and the "
+                "thresholds for overtime, and the share's basis and the donor "
+                "release's share for car loans). Recorded, not graded. A null "
+                "in any column that "
                 "replaced an engine default stops materialize "
                 "(NEVER_DEFAULT_FILLED), so a staging run from before them is "
                 "refused there."

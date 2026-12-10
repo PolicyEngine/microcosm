@@ -16,8 +16,8 @@ before, and says why; workers are replaced only when over their cap.
 Since tracker task 2.6 · 5 (Anthony, 9 December 2026) the pooled-stage
 planner (``microcosm.build.pool_planner``) plans the pool when compilation
 starts: the build process as its memory footprint then, plus what it holds
-until compilation ends (Anthony, 10 December 2026, once
-PolicyEngine/microcosm#1964 stops it filling base target columns): the base
+until compilation ends (Anthony, 10 December 2026; since
+PolicyEngine/microcosm#1964 it fills no base target columns): the base
 ``income_tax`` column and one ``income_tax`` column per requested JCT reform
 (households × 8 bytes each), 1 GiB for the target rows and 1 GiB for unit
 results waiting to be placed; each worker as the cost model's measured peak
@@ -184,8 +184,8 @@ def test_the_planner_plans_the_build_process_its_columns_rows_and_waiting_result
     with 16 cores, the build process at 20 GiB when compilation starts. It
     sets aside the base and reform ``income_tax`` columns, 1 GiB for the
     target rows and 1 GiB for results waiting (Anthony, 10 December 2026),
-    not the base target columns PolicyEngine/microcosm#1964 stops it
-    filling."""
+    not the base target columns it filled before
+    PolicyEngine/microcosm#1964."""
 
     plan = _plan(pool_module)
     assert plan.stage is TARGET_COMPILATION

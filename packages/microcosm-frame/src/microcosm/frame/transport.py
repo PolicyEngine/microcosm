@@ -759,6 +759,20 @@ _ASEC_PROFILE_V1_CHOICES = MappingProxyType(
         "housing_cost_contradicting_tenure": ("tenure_wins", "refuse"),
     }
 )
+#: Version 3's choice field: what an exact zero rent means in a household
+#: staged in a rented tenure.
+_RENT_ZERO_FIELD = "zero_rent_in_rented_tenure"
+#: The seed stream of the payer-zero fill. The draw joins it to the cost
+#: column, so the fill shares no draws with any other stream on the same ids.
+_PAYER_ZERO_STREAM = "donor-profile.payer-zero-fill"
+#: The most eligible zeros the fill accepts per pool member. Below one payer
+#: in five, the pool is too thin to stand for the rest. The ratio is scale
+#: free, so it reads the same on a six-household test donor as on a survey.
+_PAYER_ZERO_MAX_RATIO = 4
+#: The tag that opens the fill map's digested bytes, the UTF-8 of
+#: ``json.dumps([tag, pairs], separators=(",", ":"))`` with ``pairs`` the
+#: ``[recipient id, donor id]`` integer pairs sorted by recipient id.
+_PAYER_ZERO_MAP_TAG = "microcosm.donor-profile.payer-zero-fill-map/1"
 
 #: Every declared profile, by name and version, with each choice field it
 #: declares and that field's closed value set. These are the only values a
@@ -803,6 +817,24 @@ _ASEC_PROFILE_V1_CHOICES = MappingProxyType(
 #: The record counts the staged values, the persons under 16 and the
 #: under-16 codes 1 and 2 the age rule replaced. A full-time person staged
 #: ``not_enrolled`` fails the reader's final concept validation.
+#:
+#: Version 3 declares version 1's three choices and one more. It stages no
+#: education enrollment; a profile that wants both takes a later version.
+#:
+#: - ``zero_rent_in_rented_tenure``: what an exact zero ``rent`` means in a
+#:   household staged in a rented tenure, after
+#:   ``housing_cost_contradicting_tenure`` has run. ``keep_zero`` keeps every
+#:   zero. ``draw_from_paying_renters`` reads such a zero as missing: the
+#:   household copies the rent of one rented-tenure household with a
+#:   positive rent, drawn by its structural household id. A renter whose SPM
+#:   unit says owner keeps its zero under either value, because its answers
+#:   conflict on whether it rents; the record counts it as excluded.
+#:
+#: Under version 3 the record also carries ``payer_zeros``: for each
+#: reconciled cost, the zeros in its paying tenures, the pool of positive
+#: amounts, what the fill changed and a digest of the fill map. Mortgage
+#: interest and principal are counted and never filled. The fill is an
+#: imputation: that block is its flag, and no per-row flag survives.
 DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] = (
     MappingProxyType(
         {
@@ -822,6 +854,12 @@ DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] =
                         "assumed_universal_schooling",
                         "not_enrolled",
                     ),
+                }
+            ),
+            (_ASEC_PROFILE_NAME, 3): MappingProxyType(
+                {
+                    **_ASEC_PROFILE_V1_CHOICES,
+                    _RENT_ZERO_FIELD: ("keep_zero", "draw_from_paying_renters"),
                 }
             ),
         }
@@ -1285,6 +1323,9 @@ def _stage_donor_profile(
         "legal_marital_status": statuses,
         "enrolled_full_time": (enrolled == 1) & (full_time == 1),
         "school_codes": school_codes,
+        # Renters whose SPM unit says owner, in raw household order: the
+        # households the record counts below, which version 3 never fills.
+        "renter_spm_owner": renter & (spm_household != "RENTER"),
         "record": {
             "household_tenure_type": {
                 label: int((code_of_label == code).sum())
@@ -1359,6 +1400,160 @@ def _education_enrollment(
     else:
         enrollment[under_16] = "not_enrolled"
     return enrollment, under_16
+
+
+def _payer_zero_index(k: int, n: int) -> int:
+    """The pool position a draw takes: ``(k * n) >> 53``, in ``[0, n - 1]``.
+
+    ``k`` is a transport seed times ``2**53``, an exact integer below
+    ``2**53``, and ``n`` the pool size. Python integers never wrap. The same
+    product in int64 overflows once ``n`` passes 1,024, and in uint64 once it
+    passes 2,048, so this is never vectorized.
+    """
+    if type(k) is not int or type(n) is not int or not 0 <= k < 2**53 or n < 1:
+        raise ValueError(
+            "A payer-zero draw needs an int k in [0, 2**53) and an int pool "
+            "size of at least 1."
+        )
+    return (k * n) >> 53
+
+
+def _payer_zero_costs(
+    household_table: pd.DataFrame,
+    tenure: np.ndarray,
+    conflicting: np.ndarray,
+    household_weights: np.ndarray,
+    choices: Mapping[str, str],
+) -> dict[str, dict]:
+    """Count each housing cost's zeros in its paying tenures; fill rent's.
+
+    Runs after the tenure rules, so a zero in a paying tenure is the donor's
+    own. ``conflicting`` marks renters whose SPM unit says owner, aligned to
+    the decoded rows like ``tenure``. Rent takes the profile's choice;
+    mortgage interest and principal are ``not_offered``, counted and never
+    filled. An absent column records ``{"column": "absent"}``.
+
+    Under ``draw_from_paying_renters`` an eligible household is in a rented
+    tenure, has rent exactly 0.0 and is not ``conflicting``. The pool is every
+    rented-tenure household with a positive rent, unweighted, ordered by
+    amount and then structural household id. Each eligible household copies
+    the rent of the pool member at :func:`_payer_zero_index` of its seed from
+    :func:`derive_transport_seed` on its structural household id. The fill
+    refuses when the donor has no rent column, when eligible zeros meet an
+    empty pool, or when they exceed ``_PAYER_ZERO_MAX_RATIO`` per pool member.
+
+    Counts are Python ints and sums ``fsum`` floats; weighted sums use the
+    donor design weights. No list grows with the households.
+    """
+    ids = household_table[HOUSEHOLD_ID_COLUMN].to_numpy(dtype=np.int64)
+
+    def by_tenure(mask: np.ndarray, labels: tuple[str, ...]) -> dict[str, int]:
+        # Every paying label, zeros included, in the cost's tuple order.
+        return {label: int((mask & (tenure == label)).sum()) for label in labels}
+
+    record: dict[str, dict] = {}
+    for column, payers in _TENURE_COSTS:
+        choice = choices[_RENT_ZERO_FIELD] if column == "rent" else "not_offered"
+        fill = choice == "draw_from_paying_renters"
+        paying = np.isin(tenure, payers)
+        if column not in household_table:
+            if fill:
+                raise ValueError(
+                    f"Donor profile choice {_RENT_ZERO_FIELD}={choice} fills "
+                    f"{column}, but the donor has no {column} column; "
+                    f"{int(paying.sum())} households are in tenures that pay it."
+                )
+            record[column] = {"column": "absent"}
+            continue
+        before = household_table[column].to_numpy(dtype=np.float64, copy=True)
+        after = before.copy()
+        zero = paying & (before == 0.0)
+        excluded = zero & conflicting if column == "rent" else np.zeros_like(zero)
+        eligible = zero & ~excluded
+        pool = paying & (before > 0.0)
+        eligible_count, pool_count = int(eligible.sum()), int(pool.sum())
+        if fill and eligible_count and not pool_count:
+            raise ValueError(
+                f"Donor {column} is zero in {eligible_count} eligible households "
+                f"in tenures that pay it ({int(excluded.sum())} more excluded), "
+                f"and none pays a positive {column}, so {_RENT_ZERO_FIELD}="
+                f"{choice} has an empty pool."
+            )
+        if fill and eligible_count > _PAYER_ZERO_MAX_RATIO * pool_count:
+            raise ValueError(
+                f"Donor {column} is zero in {eligible_count} eligible households "
+                f"against a pool of {pool_count} that pay it, more than "
+                f"{_PAYER_ZERO_MAX_RATIO} per pool member, which "
+                f"{_RENT_ZERO_FIELD}={choice} refuses."
+            )
+        filled = eligible if fill else np.zeros_like(eligible)
+        pairs: list[list[int]] = []
+        uses: dict[int, int] = {}
+        if filled.any():
+            ordered = sorted(
+                zip(before[pool].tolist(), ids[pool].tolist(), strict=True)
+            )
+            rows = np.flatnonzero(filled).tolist()
+            recipients = ids[filled].tolist()
+            seeds = derive_transport_seed(
+                recipients, f"{_PAYER_ZERO_STREAM}:{column}"
+            ).tolist()
+            for row, recipient, seed in zip(rows, recipients, seeds, strict=True):
+                amount, donor = ordered[
+                    _payer_zero_index(int(seed * 2**53), len(ordered))
+                ]
+                after[row] = amount
+                pairs.append([recipient, donor])
+                uses[donor] = uses.get(donor, 0) + 1
+            household_table[column] = after
+        weighted_before = before * household_weights
+        weighted_after = after * household_weights
+        record[column] = {
+            "column": "present",
+            "choice": choice,
+            "paying_tenures": list(payers),
+            "payer_households": int(paying.sum()),
+            "payer_weight": fsum(household_weights[paying].tolist()),
+            "zero_households": int(zero.sum()),
+            "zero_households_by_tenure": by_tenure(zero, payers),
+            "zero_weight": fsum(household_weights[zero].tolist()),
+            "excluded_households": int(excluded.sum()),
+            "excluded_households_by_tenure": by_tenure(excluded, payers),
+            "pool_households": pool_count,
+            "pool_distinct_amounts": len(set(before[pool].tolist())),
+            "pool_amount": fsum(before[pool].tolist()),
+            "pool_weighted_amount": fsum(weighted_before[pool].tolist()),
+            "filled_households": int(filled.sum()),
+            "filled_households_by_tenure": by_tenure(filled, payers),
+            "filled_amount": fsum(after[filled].tolist()),
+            "filled_weighted_amount": fsum(weighted_after[filled].tolist()),
+            "donor_households_used": len(uses),
+            "max_donor_reuse": max(uses.values(), default=0),
+            "zero_households_after": int((paying & (after == 0.0)).sum()),
+            "total_amount_after": fsum(after.tolist()),
+            "weighted_total_amount_after": fsum(weighted_after.tolist()),
+            "draw": (
+                {
+                    "key": "structural household id",
+                    "stream": f"{_PAYER_ZERO_STREAM}:{column}",
+                    "pool_order": "amount, then structural household id",
+                    "pool_weighting": "unweighted",
+                    "max_ratio": _PAYER_ZERO_MAX_RATIO,
+                }
+                if fill
+                else None
+            ),
+            "fill_map_sha256": (
+                _sha256(
+                    json.dumps(
+                        [_PAYER_ZERO_MAP_TAG, sorted(pairs)], separators=(",", ":")
+                    ).encode("utf-8")
+                ).hexdigest()
+                if pairs
+                else None
+            ),
+        }
+    return record
 
 
 def _attach_donor_profile(
@@ -1445,6 +1640,17 @@ def _attach_donor_profile(
         )
     for column, amounts in reconciled.items():
         household_table[column] = amounts
+    payer_zeros = (
+        _payer_zero_costs(
+            household_table,
+            tenure,
+            staged["renter_spm_owner"][household_rows],
+            household_weights,
+            profile.choices,
+        )
+        if _RENT_ZERO_FIELD in profile.choices
+        else None
+    )
     # Object arrays of labels, as decode writes its text concepts.
     household_table["tenure"] = tenure
     person_table["legal_marital_status"] = staged["legal_marital_status"][person_rows]
@@ -1484,6 +1690,7 @@ def _attach_donor_profile(
         },
         **record,
         "reconciliation": reconciliation,
+        **({} if payer_zeros is None else {"payer_zeros": payer_zeros}),
     }
 
 

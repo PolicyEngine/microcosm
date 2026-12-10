@@ -292,12 +292,13 @@ from the same donor spine whatever CPS years the arm pools. The bake-off
 therefore measures the support effect while holding donor quality constant;
 in a real rebuild, a one-year arm would also have a thinner donor pool.
 
-**Concepts.** The release materializer builds each state or district
-target's household column as a geography-free value times an indicator of
+**Concepts.** The release materializer computes each state or district
+target's household values as a geography-free value times an indicator of
 the household's own state or district
 (`_base_simulation_household_columns`). `compile` groups the 32,842 targets
 into 419 such concepts, and `materialize` runs the release tool's own
-`_materialize_target_frame` on them in household shards. The tool then
+`_materialize_target_frame_and_rows` on them in household shards and reads
+each concept's values from the target rows it returns. The tool then
 assembles every arm's target matrix, sparse, as concept value × geography
 mask. `diffcheck` verifies the identity on real rows (see Evidence). The 11
 JCT tax-expenditure targets need reform simulations, so every arm leaves them
