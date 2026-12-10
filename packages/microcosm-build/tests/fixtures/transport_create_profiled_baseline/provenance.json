@@ -4,7 +4,7 @@
   "capture_module": "test_support/microcosm_build/transport_create_profiled_baseline.py",
   "capture_module_sha256": "24883f00188f64633f7469c116850ce895c8349984e54634974d54fcfeccc0d1",
   "captured": "2026-12-09",
-  "encoding": "Each file holds the canonical JSON bytes of one pair's CREATE frame and receipt with three values written as tokens: the lineage column's name as @lineage-column@, restored from the constant in microcosm.frame.concepts that defines it, and the record's donor_sha256 and document_sha256 as @donor-sha256@ and @document-sha256@. The toy donor's HDF5 bytes differ between writes, so a test restores those two from its own run's donor file and profile document text. files digests the bytes on disk; lineage_restored_sha256 digests them with only the lineage name restored.",
+  "encoding": "Each file holds the canonical JSON bytes of one pair's CREATE frame and receipt with three values written as tokens: the lineage column's name as @lineage-column@, restored from the constant in microcosm.frame.concepts that defines it, and the record's donor_sha256 and document_sha256 as @donor-sha256@ and @document-sha256@. The toy donor's HDF5 bytes differ between writes, so a test restores those two from its own run's donor file and profile document text. Every occurrence of the name is tokenized, so the family table's column named family_ followed by it is stored as family_@lineage-column@; decode restores both exactly. files digests the bytes on disk; lineage_restored_sha256 digests them with only the lineage name restored.",
   "environment": {
     "numpy": "2.4.6",
     "pandas": "3.0.3",
@@ -71,7 +71,7 @@
       "create2_profile3_fill.json": "1a8403e809aacd8726afe885f04e1f874d3f3d3e7370f596be42bf0ad1070c96",
       "create2_profile3_keep_zero.json": "f450dd14cff40d667734d55089c76be78d3d9dac13ab6ef6652d2937777af857"
     },
-    "module_commit": "387863b961be8ae72c66fd8f845cd4222696e888",
+    "module_commit": "f4981263d3f20d6055794376fe4fcf8f935ba78c",
     "pairs": {
       "create1_profile3_fill.json": {
         "donor_profile_version": 3,
@@ -95,6 +95,6 @@
       }
     },
     "reproduction": "Frozen forward, not at the base commit, because donor-profile version 3 does not exist there. module_commit is the commit that added version 3 to packages/microcosm-frame/src/microcosm/frame/transport.py; the files were captured with that transport module. The capture module with this SHA-256 writes every file listed here byte for byte, and any later change to the fill, its record or its map digest must show as a byte difference.",
-    "scope": "Each file holds the canonical bytes of transport.create's frame and receipt, whose donor_profile entry is the version 3 record with payer_zeros and fill_map_sha256, for one (CREATE kernel, zero_rent_in_rented_tenure) pair on the payer-zero synthetic donor: 70 households, half with structural ids above 2**53, with 24 paying renters (tied amounts), 34 zero-rent renters across rented_private and rented_public_authority, 3 renters whose SPM unit says owner, 7 owners and 2 rent-free households. Every document selects rented_public_authority, read_false and tenure_wins. No file holds real donor data."
+    "scope": "Each file holds the canonical bytes of transport.create's frame and receipt, whose donor_profile entry is the version 3 record with payer_zeros and fill_map_sha256, for one (CREATE kernel, zero_rent_in_rented_tenure) pair on the payer-zero synthetic donor: 70 households, half with structural ids above 2**53 (all even there, so float64 holds them exactly; the frame-level tests cover odd ids above 2**53), with 24 paying renters (tied amounts), 34 zero-rent renters across rented_private and rented_public_authority, 3 renters whose SPM unit says owner, 7 owners and 2 rent-free households. Every document selects rented_public_authority, read_false and tenure_wins. No file holds real donor data."
   }
 }

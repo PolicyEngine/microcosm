@@ -484,7 +484,9 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   carries no rent amount, so such a zero on a household that answered that
   it rents is a build artefact, not a reported zero. A rent of `-0.0`
   equals `0.0`, as it does under `tenure_wins`, so it counts as a zero and
-  the fill fills it; `keep_zero` keeps its sign bit. A renter whose SPM unit
+  the fill fills it; `keep_zero` keeps its sign bit. When the fill changes a
+  rent, it writes the column as float64, as `tenure_wins` does when it zeroes
+  one. A renter whose SPM unit
   says owner keeps its zero under either value and is counted as excluded,
   because its answers conflict on whether it rents. The pool is every
   rented-tenure household with a positive rent (conflicting renters
