@@ -20,11 +20,17 @@ from scipy import sparse
 from microcosm.build.us_runtime.chronicle_feed import (
     load_us_chronicle_county_facts_pin,
 )
+from microcosm.build.us_runtime.local_materialize_pool import (
+    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
+)
 from microcosm.calibrate import TargetSpec
 from test_support.microcosm_build.frame_contents import (
     frame_columns_in_other_memory,
     frame_contents_sha256,
     with_receipts,
+)
+from test_support.microcosm_build.us_local_materialize_pool import (
+    materialize_stand_in,
 )
 from test_support.paths import paths_for
 
@@ -1033,7 +1039,12 @@ def _materialize_county_fixture(
         seen.extend(specs)
         return materialized
 
-    monkeypatch.setattr(module, "materialize_chunked", fake_materialize)
+    monkeypatch.setattr(
+        module,
+        "prepare_materialize_chunks",
+        materialize_stand_in(module, fake_materialize),
+    )
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
     county_reads = []
 
     # The SOI rows plus every ACS county table, in the pinned row shape;

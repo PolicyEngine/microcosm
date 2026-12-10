@@ -33,10 +33,17 @@ from microcosm.build.us_runtime.h5_io import (
     LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
     write_nullable_us_h5,
 )
+from microcosm.build.us_runtime.local_materialize_pool import (
+    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
+    LocalMaterializeWorkerPlan,
+)
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
+)
+from test_support.microcosm_build.us_local_materialize_pool import (
+    materialize_stand_in,
 )
 
 pytestmark = pytest.mark.skipif(
@@ -365,6 +372,8 @@ def _run_materialize(
     replacement: Frame | None = None,
     stop_after_draw=None,
     observe_checks: bool = False,
+    workers: str | None = "serial",
+    materialize_calls: list | None = None,
 ):
     """Run ``do_materialize`` on the staging fixture with invented targets.
 
@@ -376,7 +385,10 @@ def _run_materialize(
     Medicaid step; ``replacement`` replaces that frame for every later step;
     ``stop_after_draw`` is called with that frame and then stops the run.
     ``observe_checks`` runs the stage as ``main`` does, with the check
-    registry's second evaluation recording what it observes.
+    registry's second evaluation recording what it observes. ``workers``
+    is the stage's ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, if not
+    ``None``; ``materialize_calls`` collects the options the stage hands
+    the engine pass.
     """
 
     directory = staging.parent
@@ -479,7 +491,13 @@ def _run_materialize(
             carrier_check={},
         )
 
-    monkeypatch.setattr(module, "materialize_chunked", materialize_chunked)
+    monkeypatch.setattr(
+        module,
+        "prepare_materialize_chunks",
+        materialize_stand_in(module, materialize_chunked, calls=materialize_calls),
+    )
+    if workers is not None:
+        monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, workers)
     if stop_after_draw is not None:
         with pytest.raises(_StoppedAfterDrawError):
             module.do_materialize(args)
@@ -1018,3 +1036,59 @@ def _parse_args_without_rung_check(parse_args):
         return args
 
     return parse
+
+
+def test_materialize_plans_its_chunk_workers_and_records_the_plan(
+    module, monkeypatch, tmp_path, small_staging
+) -> None:
+    """``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` reaches the engine pass as a plan
+    of pool workers for engine batches of ``--batch`` households, with a chunk
+    folder in the checkpoint folder, and ``materialize_rss.json`` records the
+    plan."""
+
+    calls: list = []
+    checkpoint = tmp_path / "checkpoint"
+    _run_materialize(
+        module,
+        monkeypatch,
+        small_staging,
+        checkpoint,
+        0.10,
+        workers="3",
+        materialize_calls=calls,
+    )
+
+    [options] = calls
+    plan = options["workers"]
+    assert isinstance(plan, LocalMaterializeWorkerPlan)
+    assert (plan.serial, plan.workers, plan.batch_size) == (False, 3, 5_000)
+    assert options["chunk_directory"] == checkpoint / "materialize_chunks"
+    receipt = json.loads((checkpoint / "materialize_rss.json").read_text())
+    assert receipt.get("materialize_workers") == _json_ready(plan.record())
+
+
+def test_materialize_refuses_a_worker_setting_before_it_hashes_the_staging_inputs(
+    module, monkeypatch, tmp_path, small_staging
+) -> None:
+    def hashed(path):
+        raise AssertionError(f"{path} was hashed before the worker setting was read")
+
+    monkeypatch.setattr(module, "_sha256", hashed)
+    seen: list = []
+    with pytest.raises(
+        SystemExit,
+        match=(
+            f"{LOCAL_MATERIALIZE_WORKERS_VARIABLE} must be auto, serial or a "
+            "positive whole number of materialize workers, got 'two'"
+        ),
+    ):
+        _run_materialize(
+            module,
+            monkeypatch,
+            small_staging,
+            tmp_path / "checkpoint",
+            0.10,
+            workers="two",
+            seen=seen,
+        )
+    assert seen == []

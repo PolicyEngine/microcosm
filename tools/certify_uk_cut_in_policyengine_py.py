@@ -50,7 +50,7 @@ from its build's folder at the build's commit, policyengine.py's own
 ``scripts/audit_regional_input_surface.py`` (policyengine.py#699) audits its
 stored columns against the build and target models, and ``certify-data``
 takes that evidence; any dropped column refuses (see
-``docs/uk-cut-anyone.md``).
+``docs/national-build-runbook.md``).
 
 Needs ``HF_TOKEN`` (read ``policyengine/populace-uk-private``), PyPI, and
 ``gh`` for the writer check and the pull request.
