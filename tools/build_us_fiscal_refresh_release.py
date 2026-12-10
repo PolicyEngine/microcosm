@@ -12107,11 +12107,14 @@ def _materialize_target_frame_and_rows(
         jct_reform_families_simulated = len(to_compile)
     rows = target_rows.finish()
 
-    target_frame = Frame(
-        {entity: base_frame.table(entity) for entity in base_frame.entities},
-        US_SCHEMA,
-        {"household": base_frame.weights_for("household")},
-        base_frame.strata,
+    # The target frame shares every column with base_frame, as a target cache
+    # hit's does, and carries the household weights and the strata, and no
+    # mass log or metadata.
+    target_frame = _frame_with_replaced_tables(
+        base_frame,
+        {},
+        weights={"household": base_frame.weights_for("household")},
+        strata=base_frame.strata,
     )
     registry, compilation = _compile_materialized_target_registry(
         (*target_frame.table("household").columns, *rows.names),
