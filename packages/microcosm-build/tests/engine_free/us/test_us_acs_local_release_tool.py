@@ -915,12 +915,13 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "aca_marketplace_inputs",
         "floored at zero",
         # microcosm#1905: the donor's FPL-band fill draw and CMS binding;
-        # R2's solve fits no state ACA row until microcosm#1994.
+        # since microcosm#1994 R2's solve fits the same rows with aca on.
         "microcosm#1905",
         "CMS 2024 OEP FPL band",
         "APTC recipient residual binds",
         "reads no IRS SOI premium tax credit table",
-        "R2's solve fits no state ACA row",
+        "R2's solve fits the same CMS 2024 APTC recipient rows",
+        "a run without it fits no state ACA row",
         "microcosm#1994",
         "reported_has_subsidized_marketplace_health_coverage_at_interview",
         "probability residual / anchored weight",
@@ -4848,7 +4849,10 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     specs), built only from the Historic Table 2 state tables at state
     geography; no mode keeps a state SOI premium tax credit row; ``totals``
     holds no SOI spec; ``full`` adds the ``soi_fiscal_distribution`` specs to
-    ``totals`` and contains ``state``.
+    ``totals`` and contains ``state``. With the ``aca`` family
+    (microcosm#1994) every mode also keeps the 51 state CMS 2024 APTC
+    recipient rows, the ACA rows that ``totals`` keeps in place of the SOI
+    ones (4,533 specs in ``state``).
 
     The pinned consumer-facts feed is a 164 MB public aggregate export that
     no CI lane carries, so this runs only when ``MICROCOSM_US_CHRONICLE_FACTS``
@@ -4863,7 +4867,7 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
         )
 
     module = _load_tool_module()
-    families = ["snap", "medicaid", "soi"]
+    families = ["snap", "medicaid", "soi", module.ACA_FAMILY]
     state_registry, _ = module.state_admin_specs(feed, families)
     totals_registry, _ = module.state_admin_specs(feed, families, soi_mode="totals")
     full_registry, _ = module.state_admin_specs(feed, families, soi_mode="full")
@@ -4878,12 +4882,21 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # record-set spec) add 408 SOI specs, and the re-pin 204 broad state rows
     # (charitable and QBI, amount and returns, 51 states). Since microcosm#1720
     # the CMS 2024 rows supersede the 102 state premium tax credit rows
-    # (TY2022, returns and amounts), as in the national build (d3800); the
-    # local families have no cms_aca yet (microcosm#1994).
+    # (TY2022, returns and amounts), as in the national build (d3800); the aca
+    # family keeps the 51 state CMS 2024 APTC recipient rows (microcosm#1994).
     families_count = {}
     for spec in state_specs:
         families_count[spec.family] = families_count.get(spec.family, 0) + 1
-    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4329}
+    assert families_count == {
+        "usda_snap": 102,
+        "cms_medicaid": 51,
+        "irs_soi": 4329,
+        "cms_aca": 51,
+    }
+    for registry in (state_registry, totals_registry, full_registry):
+        aca = [spec for spec in registry.specs if spec.family == "cms_aca"]
+        assert len(aca) == 51
+        assert {spec.metadata["target_role"] for spec in aca} == {"aca_ptc_recipients"}
     soi = [spec for spec in state_specs if spec.family == "irs_soi"]
     ptc_measures = {"premium_tax_credit_returns", "premium_tax_credit_amount"}
     for registry in (state_registry, totals_registry, full_registry):
@@ -4908,11 +4921,13 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # measures (they read the right IRS column since the re-pin, and would be
     # new district targets), so `totals` kept only the 51 states' Historic
     # Table 2 premium-tax-credit rows, returns and amounts; since the CMS 2024
-    # rows supersede those (microcosm#1720), `totals` keeps no SOI row
-    # (microcosm#1994 decides what it keeps). `full` nests its district rows
-    # in the Historic Table 2 state row, as `state_cd` does: 25,208 SOI specs.
+    # rows supersede those (microcosm#1720), `totals` keeps no SOI row, and
+    # with the aca family its ACA rows are the CMS 2024 APTC recipients
+    # (microcosm#1994). `full` nests its district rows in the Historic Table 2
+    # state row, as `state_cd` does: 25,208 SOI specs.
     totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
     assert totals_soi == []
+    assert len(totals_registry.specs) == 102 + 51 + 51
     assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_208
 
     assert not [
@@ -4999,10 +5014,10 @@ def test_pinned_feed_aca_take_up_targets_read_the_cms_recipients_only() -> None:
     """On the real feed: the ACA stage reads the CMS APTC recipient table, 51
     states, and no other: no SOI table since microcosm#1905, and no bronze
     table, so the stage stops after the ratio's clip as the fiscal lane does
-    (microcosm#1720). R2's ``state`` surface holds no ACA row: since
-    microcosm#1720 the CMS 2024 rows supersede the 102 state SOI premium tax
-    credit rows that its solve fitted before, and the local families have no
-    cms_aca (microcosm#1994).
+    (microcosm#1720). Since microcosm#1720 the CMS 2024 rows supersede the
+    102 state SOI premium tax credit rows that R2's solve fitted before, and
+    since microcosm#1994 the ``aca`` family has R2's ``state`` surface fit
+    the stage's table, row for row and value for value, and no other ACA row.
 
     Feed-gated like the surface contract test above: two registry compiles.
     """
@@ -5019,14 +5034,15 @@ def test_pinned_feed_aca_take_up_targets_read_the_cms_recipients_only() -> None:
     aptc = tables["cms_aca_aptc_recipients_by_state"]
     assert len(aptc) == 51
     assert aptc["state_fips"].is_unique
-    registry, _ = module.state_admin_specs(feed, ["snap", "medicaid", "soi"])
-    surface_aca = {
-        spec.name
+    registry, _ = module.state_admin_specs(feed, [module.ACA_FAMILY])
+    surface_aca = [
+        spec
         for spec in registry.specs
         if spec.family == "cms_aca"
         or str(spec.metadata.get("target_role", "")).startswith("aca_")
-    }
-    assert surface_aca == set()
+    ]
+    assert [spec.name for spec in surface_aca] == list(aptc["source_record_id"])
+    assert [spec.value for spec in surface_aca] == list(aptc["target"])
 
 
 def _staging_frame_with_hours(weekly: list[float], last_week: list[float]):

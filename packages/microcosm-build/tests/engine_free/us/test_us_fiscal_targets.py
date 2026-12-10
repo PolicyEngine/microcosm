@@ -3333,32 +3333,6 @@ def test_soi_premium_tax_credit_targets_use_annual_assigned_ptc() -> None:
     assert "count" not in returns.metadata
 
 
-def _cms_aptc_recipients_fact(
-    *,
-    st: str,
-    fips: str,
-    value: float,
-    period_value: int | str = 2024,
-    period_type: str = "calendar_year",
-    record_set_id: str = "cms_aca.oep2024.state_marketplace",
-    unit: str = "count",
-) -> dict[str, object]:
-    fact = _dynamic_ledger_fact(
-        source_record_id=f"{record_set_id}.{st}.aptc_recipients",
-        source_name="cms_aca",
-        measure_id="aptc_recipients",
-        value=value,
-        period_value=period_value,
-        geography_level="state",
-        geography_id=f"0400000US{fips}",
-        groupby_value_id=st,
-        layout_record_set_id=record_set_id,
-    )
-    fact["period"] = {"type": period_type, "value": period_value}
-    fact["observed_measure"]["unit"] = unit
-    return fact
-
-
 def _cms_country_aptc_recipients_fact(
     *,
     value: object,
@@ -3386,37 +3360,6 @@ def _cms_country_aptc_recipients_fact(
     )
     fact["value"] = value
     fact["period"] = {"type": period_type, "value": period_value}
-    fact["observed_measure"]["unit"] = unit
-    return fact
-
-
-def _cms_avg_monthly_fact(
-    *,
-    st: str,
-    fips: str,
-    value: object,
-    period_value: int | str = 2024,
-    period_type: str = "calendar_year",
-    record_set_id: str = "cms_aca.oep2024.state_marketplace",
-    unit: str = "usd",
-    aggregation_method: str = "mean",
-    assertion: str = "observation",
-) -> dict[str, object]:
-    fact = _dynamic_ledger_fact(
-        source_record_id=f"{record_set_id}.{st}.average_monthly_aptc",
-        source_name="cms_aca",
-        measure_id="average_monthly_aptc",
-        value=0.0,
-        period_value=period_value,
-        geography_level="state",
-        geography_id=f"0400000US{fips}",
-        groupby_value_id=st,
-        layout_record_set_id=record_set_id,
-    )
-    fact["value"] = value
-    fact["period"] = {"type": period_type, "value": period_value}
-    fact["assertion"] = assertion
-    fact["aggregation"] = {"method": aggregation_method}
     fact["observed_measure"]["unit"] = unit
     return fact
 

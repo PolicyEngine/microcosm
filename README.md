@@ -520,7 +520,9 @@ opt-ins. See
 for what each mode contains and where the build records it. Its default
 `--families` also binds the Census Vintage 2025 state age groups and moves
 the state population targets to the same estimates (microcosm#1528); see
-[the ACS local-area state age groups](docs/us-acs-local-state-age.md). Its
+[the ACS local-area state age groups](docs/us-acs-local-state-age.md). It
+also binds the CMS 2024 Marketplace APTC recipients of each state, the counts
+that the ACS ACA take-up stage meets (microcosm#1994). Its
 `--l2-basis chi_square` and `--mass-parametrization softmax` options (defaults:
 the historical `record` and `projection`) penalize distance from the design
 weights; see [penalized calibration toward the design weights](docs/calibration-l2-basis.md)

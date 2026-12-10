@@ -474,7 +474,12 @@ CONGRESSIONAL_DISTRICT_RECORD_SET_SPEC_PREFIX = "irs_soi.congressional_district_
 #: estimates' state total and the state's district targets scale with it, so
 #: a state's age groups, its total and its districts all agree.
 AGE_FAMILY = "age"
-DEFAULT_FAMILIES = f"snap,medicaid,soi,{AGE_FAMILY}"
+#: The ``--families`` member that binds the CMS 2024 Marketplace open
+#: enrollment APTC recipients of each state and DC (microcosm#1994): the
+#: counts the ACS ACA take-up stage meets before the solve
+#: (:func:`acs_local_aca_take_up_targets`), so the solve holds that match.
+ACA_FAMILY = "aca"
+DEFAULT_FAMILIES = f"snap,medicaid,soi,{AGE_FAMILY},{ACA_FAMILY}"
 #: The families every build used before microcosm#1528 added ``age``: the
 #: parser default from microcosm#528 until then. A record that names no
 #: families was built with these.
@@ -911,11 +916,11 @@ def _compiled_fiscal_registry(
         )
     # The CMS 2024 ACA rows supersede the TY2022 SOI premium tax credit rows
     # here too, as in the national build (decision d3800, microcosm#1905).
-    # ACS local's families (snap, medicaid, soi, age) have no cms_aca yet
-    # (microcosm#1994), so the solve fits no state ACA row: the ACA take-up
-    # stage alone meets the CMS 2024 APTC recipients. The SOI return counts
-    # are TY2022 and never aged, so fitting them would pull the takers'
-    # weights back toward 2022 enrollment (microcosm#1720, item 15).
+    # The SOI return counts are TY2022 and never aged, so fitting them would
+    # pull the takers' weights back toward 2022 enrollment (microcosm#1720,
+    # item 15). The ACA take-up stage meets the CMS 2024 APTC recipients, and
+    # with the aca family (in the default --families since microcosm#1994)
+    # the solve fits the same state rows.
     registry = compile_us_fiscal_target_registry(
         facts,
         target_period=PERIOD,
@@ -976,11 +981,13 @@ def state_admin_surface(
 
     feed -> ``compile_us_fiscal_target_registry(age_targets=True)`` ->
     ``apply_us_medicaid_enrollment_substitutions`` (RI FIPS-44) -> state-level
-    {usda_snap, cms_medicaid[enrollment], irs_soi} and, with ``age``, the
-    Census Vintage 2025 state age groups. The clauses ``snap``, ``medicaid``,
-    ``soi`` and ``age`` of the mode's declaration in
-    ``us/spec/target_sets.yaml`` (product ``local``, microcosm#1728) pick them, in
-    that order; ``families`` turns clauses on by id. The SOI slice follows
+    {usda_snap, cms_medicaid[enrollment], irs_soi}, with ``age`` the Census
+    Vintage 2025 state age groups, and with ``aca`` the CMS 2024 APTC
+    recipients (cms_aca[aca_ptc_recipients], microcosm#1994). The clauses
+    ``snap``, ``medicaid``, ``soi``, ``age`` and ``aca`` of the mode's
+    declaration in ``us/spec/target_sets.yaml`` (product ``local``,
+    microcosm#1728) pick them, in that order; ``families`` turns clauses on by
+    id. The SOI slice follows
     :func:`soi_surface_predicate` for ``state`` (the default), ``totals`` and
     ``full``; ``state_cd`` adds the reconciled congressional-district rows
     (:func:`us_acs_local_cd_surface.state_cd_soi_surface`). With the ``age``
@@ -8125,12 +8132,14 @@ def finalize_reviewed_limitations(
                 "computed against the residual after the kept anchors, so "
                 "the takers follow the state's FPL-band mix, and the CMS "
                 "APTC recipient residual binds; the stage reads no IRS SOI "
-                "premium tax credit table. R2's solve fits no state ACA row: "
-                "the CMS 2024 rows supersede the state SOI premium tax "
-                "credit returns and amounts (TY2022), as in the national "
-                "build, and this lane's target families omit cms_aca "
-                "(microcosm#1994), so the weights can move the takers away "
-                "from the stage's CMS 2024 count. The anchor is "
+                "premium tax credit table. The CMS 2024 rows supersede the "
+                "state SOI premium tax credit returns and amounts (TY2022), "
+                "as in the national build. With the aca family, in the "
+                "default --families since microcosm#1994, R2's solve fits "
+                "the same CMS 2024 APTC recipient rows, so the weights hold "
+                "the stage's match; a run without it fits no state ACA row, "
+                "and the weights can move the takers away from that count. "
+                "The anchor is "
                 "the manifest stage's own column, "
                 "reported_has_subsidized_marketplace_health_coverage_at_interview, "
                 "which staging writes on ACS persons from the PUMS subsidy "
@@ -9766,6 +9775,9 @@ def do_finalize(args) -> None:
             key = "snap_benefits"
         elif name.startswith("cms_medicaid"):
             key = "medicaid_enrollment"
+        elif name.startswith("cms_aca"):
+            # microcosm#1994: the CMS 2024 ACA rows of the aca family.
+            key = "aca"
         elif name.startswith("irs_soi"):
             key = "soi"
         else:
@@ -11080,9 +11092,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--families",
         default=DEFAULT_FAMILIES,
         help=(
-            "Comma-separated admin target families: snap, medicaid, soi, and "
+            "Comma-separated admin target families: snap, medicaid, soi, "
             f"{AGE_FAMILY} (Census Vintage 2025 state age groups, with state "
-            "population targets at the same estimates' totals; microcosm#1528)."
+            "population targets at the same estimates' totals; microcosm#1528) "
+            f"and {ACA_FAMILY} (the CMS 2024 Marketplace APTC recipients of "
+            "each state, which the ACA take-up stage meets; microcosm#1994)."
         ),
     )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")

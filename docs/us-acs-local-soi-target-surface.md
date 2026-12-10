@@ -122,9 +122,9 @@ supersede the 102 state premium tax credit rows (TY2022, returns and
 amounts), as in the national build (decision d3800, microcosm#1905). The
 stage that draws ACA take-up meets the CMS 2024 APTC recipients, and the
 TY2022 return counts, which are never aged, would pull the takers' weights
-back toward 2022 enrollment. The local families have no `cms_aca` yet
-(microcosm#1994), so no mode fits a state ACA row, and `totals` keeps no SOI
-row:
+back toward 2022 enrollment. The local families then had no `cms_aca`, so
+no mode fit a state ACA row (microcosm#1994 added the `aca` family, below),
+and `totals` keeps no SOI row:
 
 | Family | `state` | `totals` | `full` |
 |---|---:|---:|---:|
@@ -138,6 +138,22 @@ rows, at the same Chronicle commit). With the family `state` calibrates to
 admin specs, and the 487 population marginals take Census Vintage 2025 levels
 ([the state age groups note](us-acs-local-state-age.md)). With
 `--families snap,medicaid,soi` the counts above are unchanged.
+
+**Since microcosm#1994** the `aca` family is in `--families` by default too.
+Its clause keeps the 51 state CMS 2024 Marketplace APTC recipient rows
+(`cms_aca.oep2024.state_marketplace.<state>.aptc_recipients`): the counts
+that the ACS ACA take-up stage (`acs_local_aca_take_up`) meets before the
+solve, so the solve holds that match instead of being free to move the
+takers' weights away from it. The rows come after those of every other
+clause, in every mode. With the default families `state` calibrates to 5,785
+targets (5,298 compiled and the 487 population marginals), `totals` to 969
+compiled (SNAP, Medicaid, the age groups and the ACA rows; still no SOI
+row), and `full` and `state_cd` to 26,177 compiled. These counts follow from
+the 51 rows of each CMS measure in the compile; they were not measured on the
+pinned feed when the family came in. The compile's derived state outlays and
+the Marketplace enrollment rows stay with the national build. With
+`--families snap,medicaid,soi,age` the counts of the paragraph above are
+unchanged.
 
 The rest of this section describes the 2026-09-22 measurement.
 
