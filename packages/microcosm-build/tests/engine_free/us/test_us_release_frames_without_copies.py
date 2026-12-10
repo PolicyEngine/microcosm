@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build import worker_pool as worker_pool_module
 from microcosm.build.us_runtime.target_rows import (
     target_rows_from_household_columns,
 )
@@ -49,6 +50,8 @@ from test_support.microcosm_build.us_pooled_target_compilation import (
 #: The environment variable the target compilation pool reads its worker count
 #: from (``test_us_pooled_target_compilation.py`` uses the same name).
 _POOL_WORKERS_VARIABLE = "MICROCOSM_TARGET_COMPILATION_WORKERS"
+#: A free-memory reading far above any pool worker's planned peak.
+_PLENTY_OF_FREE_MEMORY = 1024 * 2**30
 
 # SHA-256 of each step's result frame (`_frame_content_sha256`) built from the
 # fixtures below, recorded with the steps as they were on main at cdad674b5
@@ -193,16 +196,17 @@ def test_dense_calibration_asks_for_weights_without_a_calibrated_frame(
 
 def test_target_compilation_shares_the_base_tables(builder, monkeypatch) -> None:
     base_frame = _frame_with_receipts()
-    base_household_columns = list(base_frame.table("household").columns)
+    base_tables = {
+        entity: base_frame.table(entity).copy() for entity in base_frame.entities
+    }
 
-    target_frame, _registry, compilation, _ledger = _materialize(
+    target_frame, target_rows, _registry, compilation, _ledger = _materialize(
         builder, monkeypatch, base_frame, None
     )
 
     assert compilation["dropped_target_names"] == []
-    _assert_target_frame_shares_the_base_tables(
-        target_frame, base_frame, base_household_columns
-    )
+    assert "income_tax" in target_rows.names
+    _assert_target_frame_shares_the_base_tables(target_frame, base_frame, base_tables)
 
 
 def test_pooled_target_compilation_shares_the_base_tables(
@@ -213,6 +217,13 @@ def test_pooled_target_compilation_shares_the_base_tables(
     for name in (FAKE_OPTIONS, ENGINE_LOG, MEMORY_ONCE, _POOL_WORKERS_VARIABLE):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(FAKE_OPTIONS, "{}")
+    # The pool reads this machine's free memory before each unit and worker
+    # start, through psutil, which the engine-free tests do not install
+    # (test_us_pooled_target_compilation.py replaces the reading the same
+    # way). A reading far above any worker's peak holds nothing.
+    monkeypatch.setattr(
+        worker_pool_module, "_free_memory_bytes", lambda: _PLENTY_OF_FREE_MEMORY
+    )
     _install_fake_engine(
         builder, monkeypatch, reform_specs=POOLED_REFORMS, **fake_options()
     )
@@ -223,38 +234,51 @@ def test_pooled_target_compilation_shares_the_base_tables(
         worker_setup=install_fake_engine_in_worker,
     )
     base_frame = _frame_with_receipts()
-    base_household_columns = list(base_frame.table("household").columns)
+    base_tables = {
+        entity: base_frame.table(entity).copy() for entity in base_frame.entities
+    }
 
-    target_frame, _registry, compilation = builder._materialize_target_frame(
-        base_frame,
-        POOLED_TARGETS,
-        maximum_microsim_batch_size=1,
-        target_compilation_workers=pooling,
+    target_frame, target_rows, _registry, compilation = (
+        builder._materialize_target_frame_and_rows(
+            base_frame,
+            POOLED_TARGETS,
+            maximum_microsim_batch_size=1,
+            target_compilation_workers=pooling,
+        )
     )
 
     # The units ran in the pool, not in the serial loop.
     assert compilation["target_compilation_workers"]["units"] is not None
     assert compilation["dropped_target_names"] == []
-    _assert_target_frame_shares_the_base_tables(
-        target_frame, base_frame, base_household_columns
-    )
+    assert "income_tax" in target_rows.names
+    _assert_target_frame_shares_the_base_tables(target_frame, base_frame, base_tables)
 
 
 def _assert_target_frame_shares_the_base_tables(
-    target_frame: Frame, base_frame: Frame, base_household_columns: list[str]
+    target_frame: Frame,
+    base_frame: Frame,
+    base_tables: dict[str, pd.DataFrame],
 ) -> None:
-    _assert_other_tables_are_shared(target_frame, base_frame, "household")
-    target_household = target_frame.table("household")
-    assert (
-        _columns_in_other_memory(target_household, base_frame.table("household")) == []
-    )
-    # The target columns follow the base columns, and the base frame's own
-    # household table is left as it was.
-    assert list(target_household.columns[: len(base_household_columns)]) == (
-        base_household_columns
-    )
-    assert "income_tax" in target_household.columns
-    assert list(base_frame.table("household").columns) == base_household_columns
+    """The target frame holds the base frame's tables, sharing every column.
+
+    ``base_tables`` are copies of the base frame's tables taken before target
+    compilation ran.
+    """
+
+    assert target_frame.entities == base_frame.entities
+    assert {
+        entity: _columns_in_other_memory(
+            target_frame.table(entity), base_frame.table(entity)
+        )
+        for entity in base_frame.entities
+    } == {entity: [] for entity in base_frame.entities}
+    for entity, base_table in base_tables.items():
+        # The target values are rows, not columns, so each target table has
+        # the base table's columns and values, and the base frame's own
+        # tables are left as they were.
+        pd.testing.assert_frame_equal(target_frame.table(entity), base_table)
+        pd.testing.assert_frame_equal(base_frame.table(entity), base_table)
+        assert target_frame.table(entity) is not base_frame.table(entity)
     # As before: the household weights and the strata, no mass log and no
     # metadata.
     assert target_frame.weighted_entities == ("household",)
