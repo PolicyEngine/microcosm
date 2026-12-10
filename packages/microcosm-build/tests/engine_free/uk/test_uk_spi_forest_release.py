@@ -120,18 +120,19 @@ from test_support.microcosm_build.uk_spi_forest_release import (
 #: 0's (microcosm#1815): of the result's fields only ``gift_anchor`` moved, and
 #: the person table did not. The receipts' digests again on the SPI 2023-24
 #: tape's code (microcosm#1879), with its fit name, tape year and bridge
-#: receipt; the person tables' did not move. Linux x86_64 is not recorded yet
-#: for its keyed draws: that needs Docker's x86_64 emulation, which the machine
-#: that recorded these lacks.
+#: receipt, and again with the bridge receipt's excused share (the
+#: microcosm#2018 review); the person tables' did not move. Linux x86_64 is not
+#: recorded yet for its keyed draws: that needs Docker's x86_64 emulation, which
+#: the machine that recorded these lacks.
 _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
     ("Darwin", "arm64"): {
         "in_sample": {
             "person": "313f72f7b916b599549f2f6c6df60badac007ac58c67b03269b81146c19ef7f2",
-            "receipts": "791984283b6bebb88f508c8239bc324e6d4b1062cf7e30e58fde96167cfb04a4",
+            "receipts": "43c437470b922a64f2ec4fadba4949d8d0d9dd77c9b570921d7d6ea40b3d7c95",
         },
         "cross_fitted_levels": {
             "person": "7d606fd83ea8ec045c61f7400ac0f944940d57e38cfd4812358eef6403f56741",
-            "receipts": "2fafdd5df9321e30f769657e3d8b45b9872a41256f834be609fc5667b132409c",
+            "receipts": "8ba3e3e6a3eefa18fcd88f006373e0fb53217f51ff62b0f1ba9fe9af8411c040",
         },
     },
 }
