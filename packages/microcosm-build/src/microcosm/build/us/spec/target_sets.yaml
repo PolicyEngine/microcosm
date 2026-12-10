@@ -144,6 +144,8 @@ products:
           build ends ages 18-64 over SSA and under 18 well short of it, because it has too few under-18
           candidates (microcosm#1973).'
       metadata:
+        base_variable:
+          equals: ssi
         state_fips:
           present: true
         target_role:
@@ -152,7 +154,8 @@ products:
         rows of SSI recipients (role ssi_recipients) and federal SSI payments (role ssi_state_payments),
         51 of each, as the national build calibrates to them (microcosm#1973). The recipient counts include
         people paid only a state supplement, about 115,000 nationally, whom engine ssi, the federal payment,
-        does not count.'
+        does not count. The base_variable test keeps the rows bound to engine ssi alone: an SSA state
+        row bound to another variable, such as an OASDI row, stays out.'
     built:
     - id: population
       family: census_population
@@ -259,6 +262,8 @@ products:
           build ends ages 18-64 over SSA and under 18 well short of it, because it has too few under-18
           candidates (microcosm#1973).'
       metadata:
+        base_variable:
+          equals: ssi
         state_fips:
           present: true
         target_role:
@@ -267,7 +272,8 @@ products:
         rows of SSI recipients (role ssi_recipients) and federal SSI payments (role ssi_state_payments),
         51 of each, as the national build calibrates to them (microcosm#1973). The recipient counts include
         people paid only a state supplement, about 115,000 nationally, whom engine ssi, the federal payment,
-        does not count.'
+        does not count. The base_variable test keeps the rows bound to engine ssi alone: an SSA state
+        row bound to another variable, such as an OASDI row, stays out.'
     built:
     - id: population
       family: census_population
@@ -374,6 +380,8 @@ products:
           build ends ages 18-64 over SSA and under 18 well short of it, because it has too few under-18
           candidates (microcosm#1973).'
       metadata:
+        base_variable:
+          equals: ssi
         state_fips:
           present: true
         target_role:
@@ -382,7 +390,8 @@ products:
         rows of SSI recipients (role ssi_recipients) and federal SSI payments (role ssi_state_payments),
         51 of each, as the national build calibrates to them (microcosm#1973). The recipient counts include
         people paid only a state supplement, about 115,000 nationally, whom engine ssi, the federal payment,
-        does not count.'
+        does not count. The base_variable test keeps the rows bound to engine ssi alone: an SSA state
+        row bound to another variable, such as an OASDI row, stays out.'
     built:
     - id: population
       family: census_population
@@ -488,6 +497,8 @@ products:
           build ends ages 18-64 over SSA and under 18 well short of it, because it has too few under-18
           candidates (microcosm#1973).'
       metadata:
+        base_variable:
+          equals: ssi
         state_fips:
           present: true
         target_role:
@@ -496,7 +507,8 @@ products:
         rows of SSI recipients (role ssi_recipients) and federal SSI payments (role ssi_state_payments),
         51 of each, as the national build calibrates to them (microcosm#1973). The recipient counts include
         people paid only a state supplement, about 115,000 nationally, whom engine ssi, the federal payment,
-        does not count.'
+        does not count. The base_variable test keeps the rows bound to engine ssi alone: an SSA state
+        row bound to another variable, such as an OASDI row, stays out.'
     built:
     - id: population
       family: census_population
@@ -604,6 +616,8 @@ products:
           build ends ages 18-64 over SSA and under 18 well short of it, because it has too few under-18
           candidates (microcosm#1973).'
       metadata:
+        base_variable:
+          equals: ssi
         state_fips:
           present: true
         target_role:
@@ -612,7 +626,8 @@ products:
         rows of SSI recipients (role ssi_recipients) and federal SSI payments (role ssi_state_payments),
         51 of each, as the national build calibrates to them (microcosm#1973). The recipient counts include
         people paid only a state supplement, about 115,000 nationally, whom engine ssi, the federal payment,
-        does not count.'
+        does not count. The base_variable test keeps the rows bound to engine ssi alone: an SSA state
+        row bound to another variable, such as an OASDI row, stays out.'
     built:
     - id: population
       family: census_population

@@ -237,7 +237,9 @@ Each local mode has an `ssa` clause, off by default. `--families` with `ssa`
 turns it on, as the County Files runbook does (microcosm#1973). It keeps
 SSA's state SSI rows, the ones the national build calibrates to: 51
 recipient counts (role `ssi_recipients`) and 51 federal payment totals
-(role `ssi_state_payments`). It leaves out the country rows: the six OASDI
+(role `ssi_state_payments`). Its `base_variable` test keeps the rows bound to
+engine `ssi` alone, so an SSA state row bound to another variable, such as an
+OASDI row, stays out. It leaves out the country rows: the six OASDI
 and SSI payment totals, and SSI recipients in three December age bands
 (role `ssa_ssi_age_band_recipients`). Its `target_role` test keeps the age
 bands out at any level. The ACS take-up stage assigns SSI receipt by those

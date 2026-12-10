@@ -497,6 +497,9 @@ FAMILY_CLAUSE = {
 #: clauses refuse the district file's prefix, and the age clause keeps one
 #: record set.
 _STATE_ROW_RECORD_SET = {"census_population": US_STATE_AGE_BAND_RECORD_SET_SPEC_ID}
+#: The engine variable of a made state row, where a clause tests it: the SSA
+#: clause keeps the rows bound to ssi.
+_STATE_ROW_BASE_VARIABLE = {"ssa": "ssi"}
 
 
 def test_each_local_mode_leaves_out_on_purpose_what_the_pinned_feed_leaves_out() -> (
@@ -545,6 +548,7 @@ def test_a_local_mode_refuses_a_row_at_a_level_it_does_not_state(mode) -> None:
             ledger_layout_record_set_spec_id=_STATE_ROW_RECORD_SET.get(
                 family, "irs_soi.historic_table_2_state"
             ),
+            base_variable=_STATE_ROW_BASE_VARIABLE.get(family),
         )
         for family in FAMILY_CLAUSE
     ]
@@ -630,12 +634,18 @@ def test_the_ssa_clause_keeps_the_state_ssi_rows_and_no_age_band(mode) -> None:
     """microcosm#1973: ``ssa`` keeps SSA's state SSI recipient and payment
     rows, leaves its country rows out by level (the OASDI and SSI payment
     totals and the age bands), and keeps an age-band row out at any level.
-    The default families leave the clause off: no SSA row is kept or
-    counted."""
+    Its ``base_variable`` test keeps out a state row bound to another
+    variable, such as an OASDI row. The default families leave the clause
+    off: no SSA row is kept or counted."""
 
-    def ssa(name, level, role, **metadata):
+    def ssa(name, level, role, base_variable="ssi", **metadata):
         return _row(
-            name, "ssa", ledger_geography_level=level, target_role=role, **metadata
+            name,
+            "ssa",
+            ledger_geography_level=level,
+            target_role=role,
+            base_variable=base_variable,
+            **metadata,
         )
 
     snap = _row("ca_snap", "usda_snap", ledger_geography_level="state", state_fips="06")
@@ -647,6 +657,16 @@ def test_the_ssa_clause_keeps_the_state_ssi_rows_and_no_age_band(mode) -> None:
         ssa("ny_payments", "state", "ssi_state_payments", state_fips="36"),
         # No feed has a state age band; the role test keeps one out.
         ssa("ca_under_18", "state", "ssa_ssi_age_band_recipients", state_fips="06"),
+        # A state row bound to another variable, such as an OASDI row, is at
+        # a level the clause keeps: the base_variable test leaves it out,
+        # with no refusal and no level record.
+        ssa(
+            "ca_oasdi",
+            "state",
+            "oasdi_benefits",
+            base_variable="social_security",
+            state_fips="06",
+        ),
     ]
     rules = {STATE_CD_RULE: lambda specs: (specs, {})}
     declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
