@@ -573,6 +573,7 @@ from microcosm.build.us_runtime.scf_auto_loans import (
     SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
 )
 from microcosm.build.us_runtime.scf_wealth import (
+    _integral_ids,
     require_pinned_scf_2022_summary_extract,
 )
 from microcosm.build.us_runtime.ssi_social_security_holdout import (
@@ -2455,8 +2456,11 @@ def _scf_wealth_gate_record(
     is the set the draw sorts: when a published H5's household ids give the
     same encoding and digest, the seed and period reproduce each household's
     source. A subset release (L0, exact-k) exports part of the set and cannot
-    be audited that way from the file alone. Ids that are neither integers
-    nor floats, and unsigned ids beyond int64, are refused.
+    be audited that way from the file alone. A ``Series`` of ids is read as
+    the stage reads it (:func:`~microcosm.build.us_runtime.scf_wealth._integral_ids`,
+    exact int64 even for object-stored ids past 2**53), so the pinned set is
+    the set the draw sorted. Ids that are neither integers nor floats, and
+    unsigned ids beyond int64, are refused.
 
     Unlike the sibling gate records, this one is scrubbed: its details carry
     floats that are NaN on a degenerate frame, and both artifacts serialize
@@ -2477,7 +2481,14 @@ def _scf_wealth_gate_record(
             return _finite_or_none(value)
         return value
 
-    values = pd.to_numeric(pd.Series(list(household_ids)), errors="raise").to_numpy()
+    if isinstance(household_ids, pd.Series):
+        # The source coin reads ids with _integral_ids; read them the same way
+        # so wide object-stored ids are not merged by a float64 promotion.
+        values = _integral_ids(household_ids, "household_id", unique=False)
+    else:
+        values = pd.to_numeric(
+            pd.Series(list(household_ids)), errors="raise"
+        ).to_numpy()
     if values.size == 0:
         values = values.astype(np.int64)
     # Neither encoding holds booleans, complex values or unsigned ids beyond
@@ -2490,7 +2501,8 @@ def _scf_wealth_gate_record(
     if ids.dtype.kind == "u" and ids.size and int(ids.max()) > np.iinfo(np.int64).max:
         raise ValueError("a blend-stage household id exceeds the int64 range")
     # Integral ids (every release so far) hash as int64; anything else keeps
-    # its float64 value, so distinct ids never collapse into one digest.
+    # its float64 value. A plain iterable of ids past 2**53 is promoted to
+    # float64 first and can merge; the release passes the stage's Series.
     integral = ids.dtype.kind in "iu" or bool(
         np.isfinite(ids).all()
         and (ids == np.round(ids)).all()

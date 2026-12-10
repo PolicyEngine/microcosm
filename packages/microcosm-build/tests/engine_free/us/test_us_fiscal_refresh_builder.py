@@ -16223,6 +16223,31 @@ def test_asset_blend_gate_record_is_strict_json_and_pins_the_id_set() -> None:
         blend_ids(np.array([2**63 + 5], dtype=np.uint64))
 
 
+def test_asset_blend_gate_record_keeps_wide_object_household_ids_apart() -> None:
+    """microcosm#49: the stage reads object-stored ids exactly, so 2**53 and
+    2**53 + 1 are two households there. The receipt reads the stage's Series
+    the same way, where a float64 promotion would merge them."""
+
+    builder = _load_builder_module()
+    household_ids = pd.Series([1.0, 2**53 + 1, 2**53, 1.0], dtype=object)
+    record = builder._scf_wealth_gate_record(
+        builder.GateResult(name="scf_wealth_signal", passed=True, details={}),
+        household_ids,
+    )
+    exact = np.array([1, 2**53, 2**53 + 1], dtype="<i8")
+    assert record["blend_household_ids"] == {
+        "count": 3,
+        "sha256": hashlib.sha256(exact.tobytes()).hexdigest(),
+        "encoding": "sorted unique household_id, little-endian int64",
+    }
+    # A fractional id in the stage's Series is refused, as the stage refuses it.
+    with pytest.raises(ValueError):
+        builder._scf_wealth_gate_record(
+            builder.GateResult(name="scf_wealth_signal", passed=True, details={}),
+            pd.Series([1.0, 2.5], dtype=object),
+        )
+
+
 def test_release_calibration_diagnostics_record_the_asset_blend_audit(
     monkeypatch, tmp_path
 ) -> None:

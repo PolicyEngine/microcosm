@@ -135,7 +135,11 @@ import pandas as pd
 
 from microcosm.build.gates import GateResult
 from microcosm.build.source_manifest import SourceStageSpec, load_source_manifest
-from microcosm.build.us_runtime.eligibility_inputs import _own_children_in_household
+from microcosm.build.us_runtime.eligibility_inputs import (
+    _CPS_EVIDENCE_COLUMN,
+    _cps_evidence_mask,
+    _own_children_in_household,
+)
 from microcosm.build.us_runtime.housing_inputs import (
     _HOUSEHOLD_TENURE_VALUES,
     _SPM_TENURE_VALUES,
@@ -389,6 +393,12 @@ SCF_BALANCE_SHEET_COMPONENTS: dict[str, tuple[tuple[str, ...], int]] = {
     "scf_other_nonfinancial_assets": (("othnfin",), 1),
     "scf_other_debt": (("oth_inst", "othloc", "odebt"), -1),
 }
+#: The balance-sheet components whose SCF columns are signed equity. Every
+#: other component is a gross value or a debt balance, so none of its SCF
+#: columns may be negative.
+_SIGNED_BALANCE_SHEET_COMPONENTS = frozenset(
+    {"scf_business_equity", "scf_nonresidential_real_estate_equity"}
+)
 #: Owner and mortgage flags the balance-sheet draw conditions on. SCF side:
 #: ``houses > 0`` and ``mrthel > 0``. Recipient side: household
 #: ``tenure_type`` (CPS ``H_TENURE``) and the householder's
@@ -416,7 +426,7 @@ US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS: tuple[str, ...] = (
 US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS: tuple[str, ...] = ("home_equity",)
 #: DataFrame ``attrs`` key carrying the balance-sheet draw's identity.
 BALANCE_SHEET_AUDIT_KEY = "scf_household_balance_sheet"
-_BALANCE_SHEET_AUDIT_SCHEMA_VERSION = 3
+_BALANCE_SHEET_AUDIT_SCHEMA_VERSION = 4
 #: Household ``tenure_type`` values that mean the household owns its home.
 _OWNER_TENURE_TYPES = frozenset({"OWNED_WITH_MORTGAGE", "OWNED_OUTRIGHT"})
 #: SPM-unit ``spm_unit_tenure_type`` value that means a mortgage is owed.
@@ -1466,27 +1476,43 @@ def load_scf_2022_financial_asset_donor(
     donor["net_worth"] = pd.to_numeric(raw["networth"], errors="coerce").fillna(0.0)
     # The balance-sheet components (microcosm#49) are read like networth: the
     # extract's aggregates are fully imputed, and two of them (bus, nnresre)
-    # are signed equity, so no value is replaced or floored. Their signed sum
-    # with the liquid leaves as emitted (sentinels zeroed, floored at 0) must
-    # equal networth on every row, so the donor's own balance sheet closes.
+    # are signed equity, so no value is replaced or floored. Every other
+    # component is a gross value or a debt balance, so a negative value in
+    # one of its columns is refused. Their signed sum with the liquid leaves
+    # as emitted (sentinels zeroed, floored at 0) must equal networth on every
+    # row, so the donor's own balance sheet closes.
     signed_total = np.zeros(len(raw), dtype=np.float64)
     for output in SCF_FINANCIAL_ASSET_TARGET_COMPONENTS:
         signed_total = signed_total + donor[output].to_numpy(dtype=np.float64)
     for output, (columns, sign) in SCF_BALANCE_SHEET_COMPONENTS.items():
         total = np.zeros(len(raw), dtype=np.float64)
         for column in columns:
-            total = total + pd.to_numeric(raw[column], errors="coerce").fillna(
-                0.0
-            ).to_numpy(dtype=np.float64)
+            values = (
+                pd.to_numeric(raw[column], errors="coerce")
+                .fillna(0.0)
+                .to_numpy(dtype=np.float64)
+            )
+            negative = int(np.count_nonzero(values < 0))
+            if negative and output not in _SIGNED_BALANCE_SHEET_COMPONENTS:
+                raise ValueError(
+                    f"SCF 2022 summary extract column {column!r} has {negative} "
+                    "negative value(s); only bus and nnresre are signed."
+                )
+            total = total + values
         donor[output] = total
         signed_total = signed_total + sign * total
     identity_gap = np.abs(signed_total - donor["net_worth"].to_numpy(dtype=np.float64))
-    if identity_gap.size and float(identity_gap.max()) > _DONOR_IDENTITY_TOLERANCE:
+    # A nonfinite term (an overflowed sum, say) gives a NaN or infinite gap,
+    # which fails here rather than slipping past a maximum.
+    failing = ~(identity_gap <= _DONOR_IDENTITY_TOLERANCE)
+    if failing.any():
+        finite_gap = identity_gap[np.isfinite(identity_gap)]
+        largest = float(finite_gap.max()) if finite_gap.size else float("nan")
         raise ValueError(
             "SCF 2022 summary extract balance-sheet components do not sum to "
-            f"networth: largest gap ${float(identity_gap.max()):,.2f} on "
-            f"{int(np.count_nonzero(identity_gap > _DONOR_IDENTITY_TOLERANCE))} "
-            "row(s)."
+            f"networth on {int(np.count_nonzero(failing))} row(s) "
+            f"({int(np.count_nonzero(~np.isfinite(identity_gap)))} nonfinite); "
+            f"largest finite gap ${largest:,.2f}."
         )
     donor["is_homeowner"] = (
         donor["scf_primary_residence_value"].to_numpy(dtype=np.float64) > 0
@@ -1624,6 +1650,16 @@ _DECLARED_HEAD_COLUMN = "is_household_head"
 _LINE_NUMBER_HEAD_SELECTOR = "A_LINENO"
 
 
+def _balance_sheet_head_selector(person: pd.DataFrame) -> str:
+    """The head rule a frame gives: its declared column if it carries one."""
+
+    return (
+        _DECLARED_HEAD_COLUMN
+        if _DECLARED_HEAD_COLUMN in person.columns
+        else _LINE_NUMBER_HEAD_SELECTOR
+    )
+
+
 def _balance_sheet_head(
     person: pd.DataFrame, *, require_declared: bool = False
 ) -> tuple[np.ndarray, str]:
@@ -1646,7 +1682,7 @@ def _balance_sheet_head(
             other than 0 or 1, or names other than one person in a household.
     """
 
-    if _DECLARED_HEAD_COLUMN not in person.columns:
+    if _balance_sheet_head_selector(person) == _LINE_NUMBER_HEAD_SELECTOR:
         if require_declared:
             raise ValueError(
                 "US SCF balance sheet requires the person column "
@@ -1742,10 +1778,15 @@ def _balance_sheet_own_children(
     """Each person's own children in their household, for the balance sheet.
 
     A frame that carries ``own_children_in_household`` gives the count as
-    carried: the eligibility-inputs stage writes it before the PUF support
-    clone, from measured pointers on the CPS arm (an imputed count on the ACS
-    arm, whose pointers are synthesized), and its gate checks it before this
-    stage runs. Without it, the parent pointers are counted within each
+    carried. On the CPS arm the eligibility-inputs stage derives it from the
+    measured ``PEPAR1``/``PEPAR2`` pointers before the PUF support clone; its
+    gate bounds it only from below, so here every CPS row (a non-empty
+    ``PERIDNUM``) must equal its pointers counted within its structural
+    household. On the ACS arm the count is modeled (the ACS transfer draws it from a
+    QRF fit on CPS donors), and the synthesized ACS pointers name only the
+    reference person and spouse as parents, so an ACS count can exceed its
+    recount and is kept as carried.
+    Without the column, the parent pointers are counted within each
     structural household, keyed ``(person_household_id, A_LINENO)``. The shared
     predictor table keys them on ``(PH_SEQ, A_LINENO)``, which a support clone
     keeps while it moves to its own household, so there each parent also
@@ -1754,7 +1795,8 @@ def _balance_sheet_own_children(
     has it.
 
     Raises:
-        ValueError: If a carried count is missing, negative or nonfinite.
+        ValueError: If a carried count is missing, negative or nonfinite, or
+            differs from the structural recount on a CPS row.
     """
 
     if _CARRIED_CHILDREN_COLUMN in person.columns:
@@ -1766,7 +1808,42 @@ def _balance_sheet_own_children(
                 f"US SCF balance sheet found {_CARRIED_CHILDREN_COLUMN} values "
                 "that are missing, negative or nonfinite."
             )
+        if _CPS_EVIDENCE_COLUMN in person.columns:
+            cps = _cps_evidence_mask(person)
+            recount = _structural_child_counts(person, household_ids, cps)
+            stale = np.flatnonzero(cps & (carried != recount))
+            if stale.size:
+                examples = [
+                    (int(person_id), float(carried[i]), float(recount[i]))
+                    for i, person_id in zip(
+                        stale[:5],
+                        person[US_SCHEMA.person_id_column].to_numpy()[stale[:5]],
+                        strict=True,
+                    )
+                ]
+                raise ValueError(
+                    f"US SCF balance sheet found {_CARRIED_CHILDREN_COLUMN} on "
+                    f"{stale.size} CPS person(s) that disagrees with the "
+                    "PEPAR1/PEPAR2 count within (person_household_id, A_LINENO); "
+                    f"(person_id, carried, recount): {examples}."
+                )
         return carried
+    return _structural_child_counts(
+        person, household_ids, np.ones(len(person), dtype=bool)
+    )
+
+
+def _structural_child_counts(
+    person: pd.DataFrame, household_ids: np.ndarray, pointer_rows: np.ndarray
+) -> np.ndarray:
+    """Each person's children among ``pointer_rows`` in their household.
+
+    A child is a ``pointer_rows`` member of the same ``person_household_id``
+    whose ``PEPAR1`` or ``PEPAR2`` names the person's ``A_LINENO``. A missing
+    or non-positive pointer names no one, and a missing line number matches
+    no pointer, as in the eligibility-inputs derivation.
+    """
+
     line = pd.to_numeric(person["A_LINENO"], errors="coerce").to_numpy(
         dtype=np.float64, na_value=np.nan
     )
@@ -1775,8 +1852,10 @@ def _balance_sheet_own_children(
         pointer = pd.to_numeric(person[column], errors="coerce").to_numpy(
             dtype=np.float64, na_value=np.nan
         )
-        for household, parent_line in zip(household_ids, pointer, strict=True):
-            if parent_line > 0:
+        for household, parent_line, counted in zip(
+            household_ids, pointer, pointer_rows, strict=True
+        ):
+            if counted and parent_line > 0:
                 key = (int(household), float(parent_line))
                 counts[key] = counts.get(key, 0) + 1
     return np.array(
@@ -2120,6 +2199,43 @@ def _recipient_tenure_flags(
     )
 
 
+def _household_liquid_leaves(
+    person: pd.DataFrame, leaves: pd.DataFrame
+) -> pd.DataFrame:
+    """Each household's three liquid leaves, summed over its members.
+
+    The one aggregation both the draw and the gate use: each leaf is read as
+    float64 (a missing value counts as 0), members are summed in
+    ``person_id`` order, and the result is indexed by the exact household id
+    (:func:`_integral_ids`). So the same stored values give the same sums
+    whatever their dtype or row order.
+
+    Raises:
+        KeyError: If ``person_id``, the household id or a leaf is missing.
+        ValueError: If an id cannot be read exactly.
+    """
+
+    columns = list(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)
+    person_ids = _integral_ids(
+        person[US_SCHEMA.person_id_column], US_SCHEMA.person_id_column, unique=False
+    )
+    household_ids = _integral_ids(
+        person[_HOUSEHOLD_ID_COLUMN], _HOUSEHOLD_ID_COLUMN, unique=False
+    )
+    values = (
+        leaves.loc[:, columns]
+        .apply(pd.to_numeric, errors="coerce")
+        .to_numpy(dtype=np.float64, na_value=np.nan)
+    )
+    order = np.argsort(person_ids, kind="stable")
+    return (
+        pd.DataFrame(values[order], index=household_ids[order], columns=columns)
+        .fillna(0.0)
+        .groupby(level=0, sort=True)
+        .sum()
+    )
+
+
 def impute_us_scf_balance_sheet(
     person: pd.DataFrame,
     household: pd.DataFrame,
@@ -2138,8 +2254,9 @@ def impute_us_scf_balance_sheet(
     predictors, the household's owner flag, the householder's SPM-unit
     mortgage flag, and the household's three liquid leaves as
     ``financial_assets`` holds them (summed over its members, so from
-    whichever source the blend chose). A non-owner then gets no home value
-    and no mortgage, and an owner without a mortgage gets no mortgage.
+    whichever source the blend chose, in float64 and ``person_id`` order, as
+    :func:`_household_liquid_leaves` sums them). A non-owner then gets no home
+    value and no mortgage, and an owner without a mortgage gets no mortgage.
 
     Args:
         person: The recipient person table.
@@ -2148,7 +2265,8 @@ def impute_us_scf_balance_sheet(
         spm_unit: The recipient SPM-unit table (``spm_unit_id``,
             ``spm_unit_tenure_type``).
         donor: The SCF donor table (:func:`load_scf_2022_financial_asset_donor`).
-        financial_assets: The three liquid leaves, indexed like ``person``.
+        financial_assets: The three liquid leaves, indexed like ``person``;
+            none may be negative.
         seed: Build imputation seed. The chain runs on its own stream,
             :func:`balance_sheet_model_seed` of it, so a household's draw
             here does not reuse the uniforms of its liquid-asset draw.
@@ -2182,6 +2300,15 @@ def impute_us_scf_balance_sheet(
         fit_frame[column] = pd.to_numeric(fit_frame[column], errors="coerce")
         if not np.isfinite(fit_frame[column].to_numpy(dtype=np.float64)).all():
             raise ValueError(f"SCF donor column {column!r} contains nonfinite values.")
+    for column in components:
+        if column in _SIGNED_BALANCE_SHEET_COMPONENTS:
+            continue
+        negative = int(np.count_nonzero(fit_frame[column].to_numpy() < 0))
+        if negative:
+            raise ValueError(
+                f"SCF donor column {column!r} has {negative} negative value(s); "
+                "only business and nonresidential real-estate equity are signed."
+            )
 
     household_ids = _integral_ids(
         person[_HOUSEHOLD_ID_COLUMN], _HOUSEHOLD_ID_COLUMN, unique=False
@@ -2193,14 +2320,23 @@ def impute_us_scf_balance_sheet(
             "US SCF balance sheet needs the three liquid leaves for every person, "
             f"indexed like the person table: missing {missing_liquid}."
         )
-    liquid = (
-        financial_assets.loc[:, list(liquid_columns)]
-        .apply(pd.to_numeric, errors="coerce")
-        .fillna(0.0)
-        .set_axis(household_ids, axis=0)
-        .groupby(level=0)
-        .sum()
-    )
+    negative = {
+        column: int(count)
+        for column in liquid_columns
+        if (
+            count := np.count_nonzero(
+                pd.to_numeric(financial_assets[column], errors="coerce").to_numpy(
+                    dtype=np.float64, na_value=np.nan
+                )
+                < 0
+            )
+        )
+    }
+    if negative:
+        raise ValueError(
+            f"US SCF balance sheet found negative liquid leaves: {negative}."
+        )
+    liquid = _household_liquid_leaves(person, financial_assets)
     head_mask, head_selector = _balance_sheet_head(person)
     head_household_ids = household_ids[head_mask]
     predictors = _household_head_predictor_table(person)
@@ -2380,7 +2516,9 @@ def _balance_sheet_state_sha256(
     they are the householder (:func:`_balance_sheet_head`), the householder's
     owner and mortgage flags (0 for everyone else), the three liquid leaves
     and ``home_equity``; household rows, in ``household_id`` order, give
-    ``net_worth`` and the two equity inputs. Nothing is summed, so moving
+    ``net_worth`` and the two equity inputs. The header names the head rule,
+    so declaring the line-number heads as ``is_household_head`` after the
+    draw changes the digest too. Nothing is summed, so moving
     ``home_equity`` to another member, writing a NaN over a 0, moving a
     person to another household, naming another householder, changing a
     householder's owner or mortgage flag, or changing any value changes the
@@ -2407,7 +2545,7 @@ def _balance_sheet_state_sha256(
     )
     person_order = np.argsort(person_ids, kind="stable")
     household_order = np.argsort(household_ids, kind="stable")
-    head, _ = _balance_sheet_head(person)
+    head, head_selector = _balance_sheet_head(person)
     tenure = _recipient_tenure_flags(person, household, spm_unit)
     drawn_on = np.stack(
         [
@@ -2419,6 +2557,7 @@ def _balance_sheet_state_sha256(
     ).astype(np.int8)[person_order]
     header = (
         f"v{_BALANCE_SHEET_AUDIT_SCHEMA_VERSION};"
+        f"head_rule:{head_selector};"
         f"person:{len(person_ids)}:head,head_owner,head_mortgage,"
         f"{','.join(_BALANCE_SHEET_STATE_PERSON_COLUMNS)};"
         f"household:{len(household_ids)}:"
@@ -2486,7 +2625,9 @@ def _balance_sheet_audit(
 def _financial_assets_carry_signal(person: pd.DataFrame) -> bool:
     """Whether the persisted financial-asset surface is trustworthy as-is.
 
-    Nonfinite values mark a corrupted surface and force re-imputation. The
+    Nonfinite or negative values mark a corrupted surface and force
+    re-imputation (no draw writes a negative leaf, and the balance sheet adds
+    the leaves into net worth). The
     engine-default check is JOINT across the three leaves: a surface where
     every leaf is constant (the all-zero engine default) must be re-imputed,
     but a single legitimately constant leaf must not force a redraw — bond
@@ -2503,7 +2644,11 @@ def _financial_assets_carry_signal(person: pd.DataFrame) -> bool:
         values = pd.to_numeric(person[column], errors="coerce").to_numpy(
             dtype=np.float64
         )
-        if len(values) != len(person) or not np.isfinite(values).all():
+        if (
+            len(values) != len(person)
+            or not np.isfinite(values).all()
+            or (values < 0).any()
+        ):
             return False
         if np.unique(values).size >= 2:
             any_nonconstant = True
@@ -2540,7 +2685,7 @@ def with_us_scf_wealth_inputs(
     """Impute blended financial assets and the household balance sheet.
 
     Financial assets a frame already carries pass through untouched when all
-    three leaves are finite and not all constant; when a SIPP donor is
+    three leaves are finite, nonnegative and not all constant; when a SIPP donor is
     supplied, the frame must also carry the matching blend audit, so a former
     SCF-only checkpoint heals into the #374 blend. The household balance
     sheet is drawn on every call, on the leaves, tenure and predictors the
@@ -2789,24 +2934,17 @@ def us_scf_wealth_summary(frame: Frame) -> dict[str, object]:
 def _household_liquid(person: pd.DataFrame, household: pd.DataFrame) -> np.ndarray:
     """Each household's liquid leaves, in ``household`` row order.
 
-    Summed as :func:`impute_us_scf_balance_sheet` sums them (each leaf over
-    the household, then the three leaves), so a household whose components
-    net to 0 compares with its net worth exactly as in the draw. Ids are read
-    exactly (:func:`_integral_ids`); a missing leaf counts as 0, as in the
-    share summaries (the frame checks report nonfinite leaves).
+    Summed by the draw's own aggregation (:func:`_household_liquid_leaves`:
+    float64, members in ``person_id`` order, each leaf over the household,
+    then the three leaves), so a household compares with its net worth
+    exactly as in the draw, whatever dtype or row order the leaves are stored
+    in. A missing leaf counts as 0, as in the share summaries (the frame
+    checks report nonfinite and negative leaves).
     """
 
-    person_households = _integral_ids(
-        person[_HOUSEHOLD_ID_COLUMN], _HOUSEHOLD_ID_COLUMN, unique=False
-    )
     households = _integral_ids(household["household_id"], "household_id", unique=True)
     return (
-        person.loc[:, list(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)]
-        .apply(pd.to_numeric, errors="coerce")
-        .fillna(0.0)
-        .set_axis(person_households, axis=0)
-        .groupby(level=0)
-        .sum()
+        _household_liquid_leaves(person, person)
         .reindex(households)
         .fillna(0.0)
         .sum(axis=1)
@@ -2819,7 +2957,11 @@ def _liquid_above_net_worth_share(
 ) -> float | None:
     """Weighted share of households whose liquid leaves exceed net worth."""
 
-    columns = [*US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS, _HOUSEHOLD_ID_COLUMN]
+    columns = [
+        *US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS,
+        _HOUSEHOLD_ID_COLUMN,
+        US_SCHEMA.person_id_column,
+    ]
     if (
         "net_worth" not in household
         or "household_id" not in household
@@ -2867,7 +3009,8 @@ def _balance_sheet_frame_failures(frame: Frame) -> list[str]:
     """Why the frame's balance-sheet outputs are malformed (empty if not).
 
     Needs no audit, so it also checks a frame read back from H5: the three
-    liquid leaves, the two household equity inputs and ``home_equity`` are
+    liquid leaves are finite and nonnegative (the manifest's nonnegative
+    outputs), the two household equity inputs and ``home_equity`` are
     finite, ``home_equity`` sits on householders only
     (:func:`_balance_sheet_head`), and it is 0 where the household's
     ``tenure_type`` is not an owner's.
@@ -2885,6 +3028,9 @@ def _balance_sheet_frame_failures(frame: Frame) -> list[str]:
                 f"{column}: {int(np.count_nonzero(~np.isfinite(values)))} "
                 "nonfinite value(s)."
             )
+        negative = int(np.count_nonzero(np.isfinite(values) & (values < 0)))
+        if negative:
+            failures.append(f"{column}: {negative} negative value(s).")
     for column in US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS:
         values = pd.to_numeric(household[column], errors="coerce").to_numpy(
             dtype=np.float64, na_value=np.nan
@@ -3010,7 +3156,8 @@ def _balance_sheet_audit_failures(
     residence-value count between the households with positive
     ``home_equity`` and the owner households. Its digest
     (:func:`_balance_sheet_state_sha256`) must match the frame row by row,
-    which also binds each householder and their owner and mortgage flags.
+    which also binds the head rule, each householder and their owner and
+    mortgage flags.
     """
 
     person = frame.table("person")
@@ -3035,11 +3182,7 @@ def _balance_sheet_audit_failures(
             "Balance-sheet audit was drawn on head rule "
             f"{recorded_selector!r}, not {_DECLARED_HEAD_COLUMN!r}."
         )
-    current_selector = (
-        _DECLARED_HEAD_COLUMN
-        if _DECLARED_HEAD_COLUMN in person.columns
-        else _LINE_NUMBER_HEAD_SELECTOR
-    )
+    current_selector = _balance_sheet_head_selector(person)
     if recorded_selector != current_selector:
         failures.append(
             "Balance-sheet audit was drawn on head rule "

@@ -75,6 +75,13 @@ def test_net_worth_is_the_signed_sum_of_the_declared_balance_sheet() -> None:
     assert declared == SCF_BALANCE_SHEET_COMPONENTS
     assert "microcosm#49" in spec.notes
     assert "utils/asset_imputation.py lines 15-19" in spec.notes
+    # The carried child count has two origins, and only the CPS one is
+    # rechecked against the pointers.
+    assert (
+        "on the ACS arm the count is modeled: the ACS transfer draws it from a QRF"
+        in spec.notes
+    )
+    assert "carries (written before the PUF support clone)" not in spec.notes
 
 
 def test_balance_sheet_components_cover_every_summary_extract_networth_term() -> None:
@@ -3191,6 +3198,21 @@ def test_required_gate_refuses_a_sheet_drawn_on_line_numbers() -> None:
     gate = us_scf_wealth_signal_gate(relabelled, require_balance_sheet_audit=True)
     assert not gate.passed
     assert any("the frame now gives 'A_LINENO'" in f for f in gate.failures)
+    # Declaring the same people as is_household_head as well makes every
+    # selector check agree, but the digest names the head rule, so the draw
+    # still does not pass as a householder draw.
+    tables["person"]["is_household_head"] = _household_head_mask(
+        tables["person"]
+    ).astype(np.int64)
+    declared = Frame(
+        tables,
+        out.schema,
+        {entity: out.weights_for(entity) for entity in out.weighted_entities},
+    )
+    gate = us_scf_wealth_signal_gate(declared, require_balance_sheet_audit=True)
+    assert not gate.passed
+    assert not any("head rule" in f for f in gate.failures), gate.failures
+    assert any("no longer matches its draw" in f for f in gate.failures)
 
 
 def test_gate_follows_a_householder_off_line_one() -> None:
@@ -3577,3 +3599,244 @@ def test_blend_gives_the_sipp_model_exact_household_ids(monkeypatch) -> None:
     assert heads == [240]
     gate = us_scf_wealth_signal_gate(out, require_balance_sheet_audit=True)
     assert gate.passed, gate.failures
+
+
+def _first_zero_non_head(person: pd.DataFrame, column: str) -> int:
+    """Row position of the first non-householder holding no ``column``."""
+
+    head = person["is_household_head"].to_numpy() == 1
+    zero = pd.to_numeric(person[column]).to_numpy() == 0
+    return int(np.flatnonzero(~head & zero)[0])
+
+
+def test_with_inputs_redraws_a_negative_carried_leaf() -> None:
+    # A negative leaf would be added into net worth and fed to the model, so
+    # the stage treats it like a nonfinite one and redraws the seeded leaves.
+    frame = _us_frame(_person_rows(200))
+    once = with_us_scf_wealth_inputs(
+        frame, seed=42, time_period=TIME_PERIOD, scf_donor=_donor_table()
+    )
+    tables = {entity: once.table(entity).copy() for entity in once.entities}
+    row = _first_zero_non_head(tables["person"], "stock_assets")
+    tables["person"].iloc[
+        row, tables["person"].columns.get_loc("stock_assets")
+    ] = -10_000.0
+    damaged = Frame(
+        tables,
+        once.schema,
+        {entity: once.weights_for(entity) for entity in once.weighted_entities},
+    )
+    again = with_us_scf_wealth_inputs(
+        damaged, seed=42, time_period=TIME_PERIOD, scf_donor=_donor_table()
+    )
+    leaves = list(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)
+    assert (again.table("person")[leaves].to_numpy() >= 0).all()
+    pd.testing.assert_frame_equal(
+        again.table("person")[leaves], once.table("person")[leaves]
+    )
+    np.testing.assert_array_equal(
+        again.table("household")["net_worth"].to_numpy(),
+        once.table("household")["net_worth"].to_numpy(),
+    )
+    assert us_scf_wealth_signal_gate(again).passed
+
+
+def test_balance_sheet_refuses_a_negative_liquid_leaf() -> None:
+    frame = _us_frame(_person_rows(20))
+    donor = _donor_table()
+    leaves = impute_us_scf_financial_assets(
+        frame.table("person"), donor, seed=0, n_estimators=5
+    )
+    leaves.iloc[3, leaves.columns.get_loc("bond_assets")] = -1.0
+    with pytest.raises(ValueError, match="negative liquid leaves"):
+        impute_us_scf_balance_sheet(
+            frame.table("person"),
+            frame.table("household"),
+            frame.table("spm_unit"),
+            donor,
+            leaves,
+            seed=0,
+            n_estimators=5,
+        )
+
+
+@pytest.mark.parametrize("audit", [True, False])
+def test_gate_refuses_a_negative_liquid_leaf(audit: bool) -> None:
+    # With the audit the digest moves too; without it (a frame read back from
+    # H5) the leaf check alone catches it.
+    out = with_us_scf_wealth_inputs(
+        _us_frame(_person_rows(200)),
+        seed=42,
+        time_period=TIME_PERIOD,
+        scf_donor=_donor_table(),
+    )
+    tables = {entity: out.table(entity).copy() for entity in out.entities}
+    row = _first_zero_non_head(tables["person"], "stock_assets")
+    tables["person"].iloc[
+        row, tables["person"].columns.get_loc("stock_assets")
+    ] = -10_000.0
+    if not audit:
+        tables["household"].attrs.pop(BALANCE_SHEET_AUDIT_KEY)
+    damaged = Frame(
+        tables,
+        out.schema,
+        {entity: out.weights_for(entity) for entity in out.weighted_entities},
+    )
+    gate = us_scf_wealth_signal_gate(damaged)
+    assert not gate.passed
+    assert "stock_assets: 1 negative value(s)." in gate.failures
+
+
+def test_balance_sheet_refuses_a_stale_carried_cps_child_count() -> None:
+    rows = _cloned_household_rows(40)
+    rows["PERIDNUM"] = [f"cps{i:05d}" for i in range(len(rows))]
+    rows["own_children_in_household"] = np.where(rows["A_LINENO"] == 1, 1.0, 0.0)
+    rows.loc[rows.index[rows["A_LINENO"] == 1][0], "own_children_in_household"] = 2.0
+    frame = _us_frame(rows)
+    donor = _donor_table()
+    with pytest.raises(ValueError, match="disagrees with the PEPAR1/PEPAR2 count"):
+        impute_us_scf_balance_sheet(
+            frame.table("person"),
+            frame.table("household"),
+            frame.table("spm_unit"),
+            donor,
+            impute_us_scf_financial_assets(
+                frame.table("person"), donor, seed=0, n_estimators=5
+            ),
+            seed=0,
+            n_estimators=5,
+        )
+
+
+def test_balance_sheet_checks_cps_counts_and_keeps_acs_counts(monkeypatch) -> None:
+    # Households 1-20 are CPS (a PERIDNUM) and carry their pointer count,
+    # which holds within each household though each PH_SEQ spans two of them.
+    # Households 21-40 are ACS: their count is modeled, so 3 is kept.
+    rows = _cloned_household_rows(40)
+    cps = rows["person_household_id"].to_numpy() <= 20
+    rows["PERIDNUM"] = pd.Series(
+        [f"cps{i:05d}" if ok else None for i, ok in enumerate(cps)], dtype=object
+    )
+    line_one = rows["A_LINENO"].to_numpy() == 1
+    rows["own_children_in_household"] = np.where(line_one, np.where(cps, 1.0, 3.0), 0.0)
+    features = _balance_sheet_fit_input(monkeypatch, rows)
+    head_households = rows.loc[line_one, "person_household_id"].to_numpy()
+    expected = np.where(head_households <= 20, 1.0, 3.0)
+    np.testing.assert_array_equal(
+        features["own_children_in_household"].to_numpy(), expected
+    )
+
+
+def test_gate_sums_liquid_leaves_as_the_draw_does_whatever_their_dtype() -> None:
+    # Stored as float32, $100,000 and $0.001 add to $100,000; the same values
+    # as float64 do not. The draw and the gate read the leaves the same way,
+    # so the gate's liquid sum is the draw's after a lossless upcast.
+    frame = _us_frame(_person_rows(40))
+    person = frame.table("person")
+    head = person["is_household_head"].to_numpy() == 1
+    bank = np.where(head, 1_000.0 * np.arange(1, len(person) + 1), 0.0)
+    stock = np.zeros(len(person))
+    first = int(np.flatnonzero(head)[0])
+    bank[first], stock[first] = 100_000.0, 0.001
+    leaves = pd.DataFrame(
+        {
+            "bank_account_assets": bank.astype(np.float32),
+            "stock_assets": stock.astype(np.float32),
+            "bond_assets": np.zeros(len(person), dtype=np.float32),
+        },
+        index=person.index,
+    )
+    household_result, _ = impute_us_scf_balance_sheet(
+        person,
+        frame.table("household"),
+        frame.table("spm_unit"),
+        _donor_table(),
+        leaves,
+        seed=0,
+        n_estimators=5,
+    )
+    upcast = person.assign(**leaves.astype(np.float64))
+    np.testing.assert_array_equal(
+        household_result["liquid_assets"].to_numpy(dtype=np.float64),
+        scf_wealth_runtime._household_liquid(upcast, frame.table("household")),
+    )
+    assert household_result["liquid_assets"].iloc[0] != 100_000.0
+    # Two members holding the same leaf, stored float32 in reverse person_id
+    # order, sum as their float64 values in person_id order.
+    person = pd.DataFrame(
+        {
+            "person_id": [4, 3, 2, 1],
+            "person_household_id": [2, 2, 1, 1],
+            "bank_account_assets": np.array(
+                [0.001, 100_000.0, 0.001, 100_000.0], dtype=np.float32
+            ),
+            "stock_assets": np.zeros(4, dtype=np.float32),
+            "bond_assets": np.zeros(4, dtype=np.float32),
+        }
+    )
+    household = pd.DataFrame({"household_id": [1, 2]})
+    stored = scf_wealth_runtime._household_liquid(person, household)
+    upcast = person.iloc[::-1].astype({"bank_account_assets": np.float64})
+    np.testing.assert_array_equal(
+        stored, scf_wealth_runtime._household_liquid(upcast, household)
+    )
+    assert stored[0] == np.float64(np.float32(100_000.0)) + np.float64(
+        np.float32(0.001)
+    )
+
+
+def test_load_donor_refuses_a_nonfinite_identity(tmp_path) -> None:
+    # Eight large finite terms overflow two component sums, so the row's gap
+    # is NaN; it must fail rather than slip past the maximum, and so must a
+    # separate $9 gap.
+    raw = _raw_scf_summary()
+    for column in ("cds", "savbnd", "cashli", "othma", "othfin"):
+        raw[column] = raw[column].astype(np.float64)
+        raw.loc[5, column] = 8e307
+    for column in ("oth_inst", "othloc", "odebt"):
+        raw[column] = raw[column].astype(np.float64)
+        raw.loc[5, column] = 8e307
+    raw.loc[3, "ccbal"] = raw.loc[3, "ccbal"] + 9.0
+    path = tmp_path / "rscfp2022.dta"
+    raw.to_stata(path, write_index=False)
+    with pytest.raises(
+        ValueError, match=r"do not sum to networth on 2 row\(s\) \(1 nonfinite\)"
+    ):
+        load_scf_2022_financial_asset_donor(path)
+
+
+@pytest.mark.parametrize("column", ["mrthel", "houses", "othloc"])
+def test_load_donor_refuses_a_negative_unsigned_term(tmp_path, column: str) -> None:
+    # A negative debt or gross value can close the identity (networth moves
+    # with it) yet give a mortgage owner positive home equity on no home.
+    raw = _raw_scf_summary()
+    raw[column] = raw[column].astype(np.float64)
+    raw["networth"] = raw["networth"].astype(np.float64)
+    sign = 1.0 if column == "houses" else -1.0
+    shift = -500.0 - raw.loc[3, column]
+    raw.loc[3, column] = -500.0
+    raw.loc[3, "networth"] = raw.loc[3, "networth"] + sign * shift
+    path = tmp_path / "rscfp2022.dta"
+    raw.to_stata(path, write_index=False)
+    with pytest.raises(ValueError, match=f"column '{column}' has 1 negative value"):
+        load_scf_2022_financial_asset_donor(path)
+
+
+def test_balance_sheet_refuses_a_negative_unsigned_donor_component() -> None:
+    # A donor passed in directly is checked too; signed equity may be negative.
+    frame = _us_frame(_person_rows(20))
+    donor = _donor_table()
+    donor.loc[donor.index[0], "scf_business_equity"] = -5_000.0
+    donor.loc[donor.index[0], "scf_primary_residence_debt"] = -5_000.0
+    with pytest.raises(ValueError, match="'scf_primary_residence_debt' has 1 negative"):
+        impute_us_scf_balance_sheet(
+            frame.table("person"),
+            frame.table("household"),
+            frame.table("spm_unit"),
+            donor,
+            impute_us_scf_financial_assets(
+                frame.table("person"), donor, seed=0, n_estimators=5
+            ),
+            seed=0,
+            n_estimators=5,
+        )
