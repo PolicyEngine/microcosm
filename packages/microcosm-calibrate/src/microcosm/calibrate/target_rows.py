@@ -334,16 +334,25 @@ def constraint_matrix_for_targets(
     a target it skips for a NaN or infinite value keeps its row here, at its
     position in ``targets``.
 
+    ``rows`` may hold int32 or int64 household positions; they become the
+    result's int32 column indices.
+
     Raises:
         ValueError: If ``rows`` hold records of another entity than
-            households, a target is not measured on households, has a filter
-            or a callable measure, or ``household`` lists other households.
+            households or more households than int32 column indices can
+            address, a target is not measured on households, has a filter or
+            a callable measure, or ``household`` lists other households.
         KeyError: If a target's measure is neither a stored row nor a column
             of ``household``.
     """
 
     _refuse_rows_of_other_records(rows)
     _refuse_other_households(rows, household)
+    if len(rows.record_ids) > _ROW_INDEX_LIMIT:
+        raise ValueError(
+            f"{len(rows.record_ids):,} households exceed the int32 column "
+            "indices of target rows."
+        )
     index_parts: list[np.ndarray] = []
     value_parts: list[np.ndarray] = []
     row_lengths: list[int] = []

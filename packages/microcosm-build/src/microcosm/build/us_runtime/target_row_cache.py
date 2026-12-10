@@ -1,7 +1,7 @@
 """The US release target cache's target rows, in an HDF5 group.
 
 The release build's target cache file (``_write_target_frame_checkpoint`` and
-``_load_target_frame_checkpoint`` in ``tools/build_us_fiscal_refresh_release.py``,
+``_read_target_frame_checkpoint`` in ``tools/build_us_fiscal_refresh_release.py``,
 schema 3) stores target compilation's
 :class:`~microcosm.calibrate.StoredTargetRows` of households in its ``rows``
 group. :func:`write_target_rows` writes them as five datasets and
@@ -95,9 +95,10 @@ def write_target_rows(group, rows: StoredTargetRows) -> None:
 def read_target_rows(group) -> StoredTargetRows:
     """The rows :func:`write_target_rows` stored in the HDF5 group ``group``.
 
-    The stored types are checked before the matrix is built, because
-    ``scipy.sparse.csr_array`` would silently convert int64 indices that fit
-    in int32.
+    The stored types are checked before the matrix is built, so a file in
+    another layout is refused with a ``TypeError`` that names the array:
+    :class:`~microcosm.calibrate.StoredTargetRows` accepts int64 household
+    positions and row offsets, which the file never holds.
 
     Raises:
         TypeError: If the values are not float64, or the household positions
