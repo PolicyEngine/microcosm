@@ -970,10 +970,14 @@ _ACA_TAKE_UP_RECORDED_SHA256 = (
 )
 
 
+def _aca_take_up_input() -> Frame:
+    return with_receipts(with_platform_independent_floats(_frame()))
+
+
 def _aca_take_up_input_and_results() -> tuple[Frame, Frame, Frame]:
     """The input frame, the assigned result and the recorded result."""
 
-    frame = with_receipts(with_platform_independent_floats(_frame()))
+    frame = _aca_take_up_input()
     assigned, receipt = _assign(frame, excess_state="48")
     recorded = with_recorded_acs_local_aca_take_up(
         frame,
@@ -990,6 +994,8 @@ def test_aca_take_up_results_share_the_inputs_unchanged_columns() -> None:
         assert frame_columns_in_other_memory(result, frame) == {}
         assert result.mass_log == frame.mass_log
         assert result.metadata == frame.metadata
+    # The steps leave their input as a fresh build of the same fixture.
+    assert frame_contents_sha256(frame) == frame_contents_sha256(_aca_take_up_input())
 
 
 def test_aca_take_up_result_contents_are_unchanged() -> None:

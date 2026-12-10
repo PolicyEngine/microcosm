@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import Any
 
@@ -47,6 +48,7 @@ from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.frame_contents import (
     frame_columns_in_other_memory,
     frame_contents_sha256,
+    with_receipts,
 )
 
 TAG = spine_column("person")
@@ -469,17 +471,30 @@ _WEEKS_DEFERRALS_RESULT_SHA256 = (
 )
 
 
-def _weeks_deferrals_transfer_and_result(monkeypatch, tmp_path) -> tuple[Frame, Frame]:
-    """The frame this pass's own transfer returns, and the pass's result."""
+def _weeks_deferrals_transfer_and_result(
+    monkeypatch, tmp_path, *, receipts: bool = False
+) -> tuple[Frame, str, Frame]:
+    """The frame this pass's own transfer returns, its contents digest taken
+    before the pass runs, and the pass's result.
+
+    With ``receipts``, the transferred frame gets one more mass-log entry and
+    one more metadata key (:func:`with_receipts`) before the pass reads it.
+    """
 
     transfers: list = []
+    transferred_sha256: list[str] = []
     results: list = []
     real_transfer = acs_local_weeks_deferrals.transfer_acs_inputs
     real_pass = acs_multispine.with_acs_local_weeks_deferrals
 
     def recorded_transfer(recipient, donor, **kwargs):
         transfer = real_transfer(recipient, donor, **kwargs)
+        if receipts:
+            transfer = dataclasses.replace(
+                transfer, frame=with_receipts(transfer.frame)
+            )
         transfers.append(transfer)
+        transferred_sha256.append(frame_contents_sha256(transfer.frame))
         return transfer
 
     def recorded_pass(*args, **kwargs):
@@ -493,17 +508,22 @@ def _weeks_deferrals_transfer_and_result(monkeypatch, tmp_path) -> tuple[Frame, 
     monkeypatch.setattr(acs_multispine, "with_acs_local_weeks_deferrals", recorded_pass)
     _multispine(monkeypatch, tmp_path, weeks_deferrals=True, calls=[])
     (transfer,) = transfers
+    (before_pass,) = transferred_sha256
     (result,) = results
-    return transfer.frame, result.frame
+    return transfer.frame, before_pass, result.frame
 
 
 def test_weeks_deferrals_result_shares_the_transfers_unchanged_columns(
     monkeypatch, tmp_path
 ) -> None:
-    transferred, result = _weeks_deferrals_transfer_and_result(monkeypatch, tmp_path)
+    transferred, before_pass, result = _weeks_deferrals_transfer_and_result(
+        monkeypatch, tmp_path, receipts=True
+    )
     in_other_memory = frame_columns_in_other_memory(result, transferred)
-    # The pass writes its own four columns again even where post-processing
-    # leaves their values as the transfer drew them.
+    # The pass assigns the weeks column again when it filled a weeks cell, and
+    # the three deferral columns again when it filled a deferral cell, even
+    # where post-processing leaves the values as the transfer drew them. The
+    # fixture fills cells of both.
     written = set(ACS_LOCAL_WEEKS_DEFERRALS_COLUMNS)
     in_other_memory["person"] = [
         column for column in in_other_memory.get("person", []) if column not in written
@@ -514,9 +534,11 @@ def test_weeks_deferrals_result_shares_the_transfers_unchanged_columns(
     } == {}
     assert result.mass_log == transferred.mass_log
     assert result.metadata == transferred.metadata
+    # The pass leaves the transferred frame as it was.
+    assert frame_contents_sha256(transferred) == before_pass
 
 
 def test_weeks_deferrals_result_contents_are_unchanged(monkeypatch, tmp_path) -> None:
-    _, result = _weeks_deferrals_transfer_and_result(monkeypatch, tmp_path)
+    _, _, result = _weeks_deferrals_transfer_and_result(monkeypatch, tmp_path)
 
     assert frame_contents_sha256(result) == _WEEKS_DEFERRALS_RESULT_SHA256

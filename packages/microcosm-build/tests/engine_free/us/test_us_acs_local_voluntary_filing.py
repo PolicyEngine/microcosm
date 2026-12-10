@@ -288,6 +288,10 @@ def test_voluntary_filing_result_shares_the_inputs_unchanged_columns() -> None:
     frame, result = _voluntary_filing_input_and_result()
 
     assert frame_columns_in_other_memory(result, frame) == {}
+    # The step leaves its input as a fresh build of the same fixture.
+    assert frame_contents_sha256(frame) == frame_contents_sha256(
+        with_receipts(_pooled())
+    )
     assert result.mass_log == frame.mass_log
     assert result.metadata == frame.metadata
 

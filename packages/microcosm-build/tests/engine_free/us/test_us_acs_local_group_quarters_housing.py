@@ -207,13 +207,17 @@ _GROUP_QUARTERS_RESULT_SHA256 = (
 )
 
 
-def _group_quarters_input_and_result() -> tuple[Frame, Frame]:
-    frame = with_receipts(
+def _group_quarters_input() -> Frame:
+    return with_receipts(
         _acs_frame(
             kinds=[1, 1, 2, 2, 3, 3, 1],
             take_up=[True, False, True, False, True, np.nan, True],
         )
     )
+
+
+def _group_quarters_input_and_result() -> tuple[Frame, Frame]:
+    frame = _group_quarters_input()
     result, _ = with_acs_local_group_quarters_housing(frame)
     return frame, result
 
@@ -222,6 +226,10 @@ def test_group_quarters_result_shares_the_inputs_unchanged_columns() -> None:
     frame, result = _group_quarters_input_and_result()
 
     assert frame_columns_in_other_memory(result, frame) == {}
+    # The step leaves its input as a fresh build of the same fixture.
+    assert frame_contents_sha256(frame) == frame_contents_sha256(
+        _group_quarters_input()
+    )
     assert result.mass_log == frame.mass_log
     assert result.metadata == frame.metadata
 
