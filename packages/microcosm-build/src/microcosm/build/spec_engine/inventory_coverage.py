@@ -442,16 +442,21 @@ EXPECTED_HASHES = {
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
+    # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
+    # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
+    # the sign classifier's inputs at new edges, so some imputed values change.
+    # The lock move to quantile-forest 1.5.0 moves both again: each QRF seed
+    # site's rng_version names it, and microcosm.fit.qrf drops its leaf-array
+    # subclass and passes interpolation="linear" to predict. Imputed values
+    # change by floating-point rounding, and wherever a leaf holds more rows
+    # than its cap, by which rows the leaf keeps (zillow/quantile-forest#181).
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
-    # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
-    # the sign classifier's inputs at new edges, so some imputed values change.
-    "seed_map": 'db3f30f195cf2679a404730e6320f709d905bb51ba857e20ad00b336d0e002a9',
-    "seed_protocol": '8c79a3a2767e63177bb15b538d6994a72540c85d43c0226c2ecdf819e814d71f',
+    "seed_map": '0e67004890eda50b3e48f9270dc5bc26d934d10ad85baef598a3a8a45e735fa6',
+    "seed_protocol": '1316d78f552e7814188f30726958cbab0b410c7930d06d6ae60b375c688b069e',
     "source_manifest": '16b3bc4dc36e4283225d268aee5b14ac364d78c4c80eb6ae7cdc09f261defb89',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
