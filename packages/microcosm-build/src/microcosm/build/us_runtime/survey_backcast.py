@@ -39,6 +39,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -240,7 +241,9 @@ def read_asec_year_frame(
     # every later step reads. Unit construction reads the file again: its
     # bytes must be the ones checked.
     digest = _sha256(file)
-    _require_raw_age_and_sex(load_asec_h5_tables(file)["person"])
+    tables = load_asec_h5_tables(file)
+    _require_raw_age_and_sex(tables["person"])
+    _require_raw_columns(tables)
     frame, pooled = build_pooled_asec_unit_frame(
         [
             AsecSource(
@@ -336,6 +339,151 @@ def _is_code(value: object, allowed: set[int]) -> bool:
         return False
     exact = _exact(value)
     return exact is not None and exact.denominator == 1 and exact.numerator in allowed
+
+
+#: The raw columns unit construction and the carried inputs coerce or fill,
+#: as (table, column, what each value must be, whole, least value), beside
+#: ``A_AGE`` and ``A_SEX`` (:data:`_RAW_CODES`). Unit construction reads the
+#: household weight as ``pd.to_numeric(errors="coerce")`` filled with 0, the
+#: state code as int64 and, when the file has no ``A_EXPRRP``, the line,
+#: spouse and parent codes the same way, filled with 0; the carried inputs
+#: read ``SS_VAL``, ``RESNSS1`` and ``RESNSS2`` filled with 0, and an absent
+#: column as all zeros. The Census API codebooks for survey years 2023, 2024
+#: and 2026 (``api.census.gov/data/<year>/cps/asec/mar/variables/<NAME>.json``)
+#: give none of these columns a negative value except the parent codes,
+#: whose -1 is "No Parent 1 present" (``PEPAR1``) and "No Parent 2 present"
+#: (``PEPAR2``), beside line numbers 1 to 16; unit construction reads a
+#: parent only from a code above 0, so -1 reads as no parent. No column here
+#: is an income that can be a loss: ``SS_VAL`` runs from 0 to 99999.
+_RAW_NUMBERS = (
+    ("household", "HSUP_WGT", "a finite, nonnegative number", False, 0),
+    ("household", "GESTFIPS", "a whole, nonnegative code", True, 0),
+    ("person", "SS_VAL", "a finite, nonnegative amount", False, 0),
+    ("person", "RESNSS1", "a whole, nonnegative code", True, 0),
+    ("person", "RESNSS2", "a whole, nonnegative code", True, 0),
+)
+_RAW_RELATIONSHIP_NUMBERS = (
+    ("person", "A_LINENO", "a whole, nonnegative line number", True, 0),
+    ("person", "A_SPOUSE", "a whole, nonnegative line number", True, 0),
+    ("person", "PEPAR1", "a whole line number, or -1 for none", True, -1),
+    ("person", "PEPAR2", "a whole line number, or -1 for none", True, -1),
+)
+_INT64 = np.iinfo(np.int64)
+
+
+def _require_raw_columns(tables: Mapping[str, pd.DataFrame]) -> None:
+    """Refuse a survey file whose raw columns unit construction or the
+    carried inputs would coerce or fill.
+
+    Each column :data:`_RAW_NUMBERS` names (and, when the file has no
+    ``A_EXPRRP``, each :data:`_RAW_RELATIONSHIP_NUMBERS` names) must be
+    present, and each value a Python or NumPy integer or float (not a
+    boolean, string, decimal or duration), finite, at least its least value,
+    whole where the column holds codes, and held exactly by the type the
+    reader converts it to: a float for an amount or weight, an int64 for a
+    code. A missing, non-numeric, nonfinite, negative or lossy value would
+    otherwise be read as 0 or rounded, silently. ``PERIDNUM``, which unit
+    construction reads as text, must be a string or an integer in every row:
+    a missing value would read as ``"nan"`` and a float as its rounded
+    digits. Each column is refused on its own, naming examples."""
+    person = tables["person"]
+    checks = list(_RAW_NUMBERS)
+    if "A_EXPRRP" not in person.columns:
+        checks += _RAW_RELATIONSHIP_NUMBERS
+    for table, column, meaning, whole, least in checks:
+        frame = tables[table]
+        if column not in frame.columns:
+            if table == "household" and column == "GESTFIPS":
+                continue  # Unit construction reads it only when present.
+            raise BackcastInputError(
+                f"The survey file's {table} table has no {column}; each row "
+                f"needs {meaning}."
+            )
+        values = _column_values(frame[column])
+        bad = np.flatnonzero(~_raw_numbers_ok(values, whole=whole, least=least))
+        if len(bad):
+            examples = ", ".join(_shown(value) for value in values[bad[:3]])
+            raise BackcastInputError(
+                f"The survey file's {table} {column} has {len(bad)} "
+                f"{'value that is' if len(bad) == 1 else 'values that are'} "
+                f"missing or not {meaning}, held exactly, for example {examples}."
+            )
+    if "PERIDNUM" in person.columns:
+        values = _column_values(person["PERIDNUM"])
+        if values.dtype.kind in "iu":
+            return
+        if values.dtype.kind == "O":
+            valid = np.array(
+                [
+                    type(value) is str
+                    or type(value) is int
+                    or _is_one_of(type(value), _NUMPY_INTEGER_TYPES)
+                    for value in values
+                ],
+                dtype=bool,
+            )
+        else:
+            valid = np.zeros(len(values), dtype=bool)
+        bad = np.flatnonzero(~valid)
+        if len(bad):
+            examples = ", ".join(_shown(value) for value in values[bad[:3]])
+            raise BackcastInputError(
+                f"The survey file's person PERIDNUM has {len(bad)} "
+                f"{'value that is' if len(bad) == 1 else 'values that are'} "
+                "missing or neither text nor an integer, for example "
+                f"{examples}; unit construction reads each as text."
+            )
+
+
+def _raw_numbers_ok(values: np.ndarray, *, whole: bool, least: int) -> np.ndarray:
+    """Whether each raw value is a number the reader converts exactly: a
+    float (``whole`` false) or an int64 (``whole`` true), finite and at least
+    ``least``."""
+    kind = values.dtype.kind
+    if kind in "iu":
+        ok = values >= least
+        if whole:
+            if kind == "u":
+                ok &= values <= _INT64.max
+            return ok
+        # An integer past 2**53 may not be a float exactly.
+        large = np.flatnonzero(ok & ((values > 2**53) | (values < -(2**53))))
+        for i in large:
+            ok[i] = int(float(values[i])) == int(values[i])
+        return ok
+    if kind == "f":
+        with np.errstate(invalid="ignore"):
+            ok = np.isfinite(values) & (values >= least)
+            if whole:
+                ok &= (np.floor(values) == values) & (np.abs(values) < 2.0**63)
+        return ok
+    if kind == "O":
+        return np.array(
+            [_raw_number_ok(value, whole=whole, least=least) for value in values],
+            dtype=bool,
+        )
+    # Booleans, durations, dates, complex numbers or text.
+    return np.zeros(len(values), dtype=bool)
+
+
+def _raw_number_ok(value: object, *, whole: bool, least: int) -> bool:
+    kind = type(value)
+    if not (
+        kind is int
+        or kind is float
+        or _is_one_of(kind, _NUMPY_INTEGER_TYPES)
+        or _is_one_of(kind, _NUMPY_FLOAT_TYPES)
+    ):
+        return False
+    exact = _exact(value)
+    if exact is None or exact < least:
+        return False
+    if whole:
+        return exact.denominator == 1 and _INT64.min <= exact.numerator <= _INT64.max
+    try:
+        return Fraction(float(exact)) == exact
+    except OverflowError:
+        return False
 
 
 def _cell_counts(frame: Frame, year: int) -> pd.DataFrame:
@@ -456,6 +604,48 @@ def _female(values: np.ndarray) -> np.ndarray:
 _SEX_KEYS = (("number", 0), ("number", 1))
 
 
+def _require_same_grid(
+    base: pd.DataFrame, base_year: int, target: pd.DataFrame, target_year: int
+) -> None:
+    """Refuse two years' cell counts unless they hold the same cells, each
+    with positive weight in both years or in neither. A cell one year holds
+    and the other does not, or one with positive weight in one year only, is
+    named, with the weight its persons carry in each year."""
+    grids = {}
+    for year, counts in ((base_year, base), (target_year, target)):
+        grids[year] = {
+            (int(age), bool(female)): float(count)
+            for age, female, count in counts[[*_CELLS, CELL_COUNT]].itertuples(
+                index=False
+            )
+        }
+
+    def held(year: int, cell: tuple[int, bool]) -> str:
+        if cell not in grids[year]:
+            return f"no persons in {year}"
+        weight = "positive weight" if grids[year][cell] > 0 else "zero weight only"
+        return f"{weight} in {year}"
+
+    differing = []
+    for cell in sorted(set(grids[base_year]) | set(grids[target_year])):
+        sides = [held(year, cell).split(" in ")[0] for year in (base_year, target_year)]
+        if sides[0] != sides[1]:
+            age, female = cell
+            differing.append(
+                f"age cell {age}, {'female' if female else 'male'} "
+                f"({held(base_year, cell)}, {held(target_year, cell)})"
+            )
+    if differing:
+        more = len(differing) - 5
+        raise BackcastInputError(
+            f"The {base_year} and {target_year} frames hold different age-by-sex "
+            f"cells: {'; '.join(differing[:5])}"
+            f"{f', and {more} more' if more > 0 else ''}. Both years must hold "
+            "the same cells, each with positive weight in both or in neither: "
+            "every year of the projection must carry the same cells."
+        )
+
+
 def _measure(frame: Frame, quantity: Quantity, metric: str) -> float:
     return float(measure_quantity(frame, quantity)[metric])
 
@@ -469,6 +659,12 @@ def survey_backcast_inputs(
     :data:`ASEC_SERIES`: person counts by SSA age cell and sex, the weighted
     population, and the Social Security total (the four type columns summed,
     which every type column follows).
+
+    The two years must hold the same age-by-sex cells, each with positive
+    weight in both years or in neither: a cell either frame holds a person
+    in and the other does not, or one with positive weight in one year only,
+    is refused by name, as every reader of the projection refuses years
+    that carry different cells.
     """
     base, target = _survey(base, "base"), _survey(target, "target")
     base_year, target_year = base.income_year, target.income_year
@@ -476,13 +672,10 @@ def survey_backcast_inputs(
         raise BackcastInputError(
             f"The target frame ({target_year}) must follow the base ({base_year})."
         )
-    counts = pd.concat(
-        [
-            _cell_counts(base.frame, base_year),
-            _cell_counts(target.frame, target_year),
-        ],
-        ignore_index=True,
-    )
+    base_counts = _cell_counts(base.frame, base_year)
+    target_counts = _cell_counts(target.frame, target_year)
+    _require_same_grid(base_counts, base_year, target_counts, target_year)
+    counts = pd.concat([base_counts, target_counts], ignore_index=True)
     population_quantity = us_quantity("census_population_total")
     payments = us_quantity("ssa_oasdi_benefit_payments")
     frames = {base_year: base.frame, target_year: target.frame}

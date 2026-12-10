@@ -42,7 +42,7 @@ toward the pass rule. `survey_backcast.REGISTERED_PAIRS` holds these pairs.
 
 | Quantity | Metrics | Role |
 | --- | --- | --- |
-| Population total and six age-by-sex groups | count | the total is fitted under uniform growth. Under static aging each sums several fitted cells, so it is held out with `constituents_fitted` set. Here each cell's input is measured on the same two survey frames as the actuals, so static aging's target for each cell is the later survey's own count: the group's error is the calibration's residual (static aging's default, Adam, fits weights by gradient descent), not evidence of composition. In the synthetic test each absolute log growth error is under 1e-3, the test's bound. Whether these rows enter the score is for the registration review |
+| Population total and six age-by-sex groups | count | the total is fitted under uniform growth. Under static aging each sums several fitted cells, so it is held out; `constituents_fitted` is set when static aging fits each cell's growth (the frame anchor, static aging's default), the cells carry the actual's series and kind, and every person the row counts, in both frames, is in a fitted cell. Here each cell's input is measured on the same two survey frames as the actuals, so static aging's target for each cell is the later survey's own count: the group's error is the calibration's residual (static aging's default, Adam, fits weights by gradient descent), not evidence of composition. In the synthetic test each absolute log growth error is under 1e-3, the test's bound. Whether these rows enter the score is for the registration review |
 | Social Security payments, all types | amount | fitted by any method that factors Social Security to the later total; not evidence |
 | Retirement, disability, survivors and dependents | count, amount, average | **held out under every method: the test** |
 | Beneficiaries, all types | count | held out |
@@ -71,9 +71,12 @@ cells the method fits (`n_constituents_fitted`).
   known-wrong control and must fail.** If it passes, the test cannot tell
   methods apart, and no default changes until the test is redesigned.
 - `static_aging`: the annual builder's settings.
-- Each further variant (a bounded count-form or mean-form distance, the
-  marital margin) is registered by its `--static-aging-variant` text before
-  the run, or not scored.
+- Each further variant is registered before the run, or not scored. A
+  scalar setting (a bounded count-form or mean-form distance) is registered
+  by its `--static-aging-variant` text. A margin set (the marital margin) is
+  a different demographic projection, which the command line does not take:
+  it is registered as the `static_aging_method(demographics=...)` call that
+  builds it, with the projection's source.
 
 ## Statistic
 

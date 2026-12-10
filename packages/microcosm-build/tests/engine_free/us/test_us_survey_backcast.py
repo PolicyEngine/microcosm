@@ -534,3 +534,202 @@ def test_every_accepted_code_type_converts_unchanged(kind):
         assert cps_carried._integer_source(person, "A_AGE").tolist() == [64, 30]
         assert cps_carried._integer_source(person, "A_SEX").tolist() == [2, 1]
         assert cps_carried._source(person, "A_AGE").tolist() == [64.0, 30.0]
+
+
+def _rewrite(path: Path, *, person=None, household=None) -> None:
+    """Rewrite a synthetic ASEC file after editing its tables in place."""
+    person = pd.read_hdf(path, "person") if person is None else person
+    household = pd.read_hdf(path, "household") if household is None else household
+    person.to_hdf(path, key="person", mode="w")
+    household.to_hdf(path, key="household", mode="a")
+
+
+def test_the_reader_refuses_a_missing_household_weight(tmp_path):
+    """Sol's round-21 finding on microcosm#1954. Unit construction read a
+    missing HSUP_WGT as 0, so a household that lost its weight vanished from
+    every count and total. The reader now refuses it by column, as it
+    refuses every raw value unit construction or the carried inputs would
+    coerce or fill."""
+    path = tmp_path / "census_cps_2018.h5"
+    _write_asec(path, old_weight=1.0, growth=1.0)
+    household = pd.read_hdf(path, "household")
+    household["HSUP_WGT"] = household["HSUP_WGT"].astype(float)
+    household.loc[0, "HSUP_WGT"] = np.nan
+    _rewrite(path, household=household)
+    with pytest.raises(
+        BackcastInputError, match="household HSUP_WGT has 1 value that is"
+    ):
+        sb.read_asec_year_frame(path, BASE)
+
+
+def _raw_tables(*, relationship: bool = False) -> dict[str, pd.DataFrame]:
+    """Two persons in two households, every raw column valid. With
+    ``relationship``, the file has no A_EXPRRP, so unit construction reads
+    the line, spouse and parent codes."""
+    person = pd.DataFrame(
+        {
+            "PERIDNUM": ["1-1", "2-1"],
+            "PH_SEQ": [1, 2],
+            "A_LINENO": [1, 1],
+            "A_SPOUSE": [0, 0],
+            "PEPAR1": [-1, 0],
+            "PEPAR2": [-1, 1],
+            "A_AGE": [30, 70],
+            "A_SEX": [1, 2],
+            "SS_VAL": [0.0, 20_000.0],
+            "RESNSS1": [0, 1],
+            "RESNSS2": [0, 0],
+        }
+    )
+    if not relationship:
+        person["A_EXPRRP"] = [2, 2]
+    household = pd.DataFrame(
+        {
+            "H_SEQ": [1, 2],
+            "HSUP_WGT": [100.0, 0.0],
+            "GESTFIPS": [6, 6],
+            "H_TENURE": [1, 1],
+        }
+    )
+    return {"person": person, "household": household}
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "value"),
+    [
+        ("household", "HSUP_WGT", np.nan),
+        ("household", "HSUP_WGT", np.inf),
+        ("household", "HSUP_WGT", -1.0),
+        ("household", "HSUP_WGT", "100"),
+        ("household", "HSUP_WGT", True),
+        ("household", "HSUP_WGT", Decimal("100")),
+        ("household", "HSUP_WGT", 2**53 + 1),
+        ("household", "GESTFIPS", 6.5),
+        ("household", "GESTFIPS", -6),
+        ("person", "SS_VAL", np.nan),
+        ("person", "SS_VAL", -1.0),
+        ("person", "RESNSS1", 1.5),
+        ("person", "RESNSS1", np.nan),
+        ("person", "RESNSS2", -1),
+        ("person", "RESNSS2", 2**63),
+    ],
+)
+def test_raw_columns_are_refused_where_they_would_be_coerced(table, column, value):
+    """Round-22 ruling 3: a missing, nonfinite, negative, non-numeric or
+    lossy value in a raw column unit construction or the carried inputs
+    coerce or fill is refused by column, never read as 0 or rounded."""
+    tables = _raw_tables()
+    frame = tables[table]
+    frame[column] = frame[column].astype(object)
+    frame.loc[0, column] = value
+    with pytest.raises(
+        BackcastInputError, match=f"{table} {column} has 1 value that is"
+    ):
+        sb._require_raw_columns(tables)
+
+
+def test_raw_columns_accept_values_just_inside_their_bounds():
+    """Just inside each bound: a weight of 0 and of 2**53, a whole float
+    code, a parent code of -1 (none) and an integer person id."""
+    tables = _raw_tables(relationship=True)
+    tables["household"]["HSUP_WGT"] = np.array([0, 2**53], dtype=np.int64)
+    tables["person"]["RESNSS1"] = [0.0, 1.0]
+    tables["person"]["PERIDNUM"] = np.array([11, 12], dtype=np.int64)
+    sb._require_raw_columns(tables)
+    for kind in _NUMPY_FLOAT_TYPES:
+        tables = _raw_tables()
+        tables["household"]["HSUP_WGT"] = np.array([1.5, 0.0], dtype=kind)
+        sb._require_raw_columns(tables)
+
+
+def test_relationship_codes_are_checked_only_where_they_are_read():
+    """Unit construction reads the line, spouse and parent codes only when
+    the file has no A_EXPRRP. Then a parent code of -1 (no parent, as
+    unit construction reads it) passes, -2 and a negative spouse line are
+    refused; with A_EXPRRP, they are not read and not checked."""
+    for column, value in (
+        ("PEPAR1", -2),
+        ("PEPAR2", 0.5),
+        ("A_SPOUSE", -1),
+        ("A_LINENO", np.nan),
+    ):
+        tables = _raw_tables(relationship=True)
+        tables["person"][column] = tables["person"][column].astype(object)
+        tables["person"].loc[0, column] = value
+        with pytest.raises(BackcastInputError, match=f"person {column} has 1 value"):
+            sb._require_raw_columns(tables)
+        tables["person"]["A_EXPRRP"] = [2, 2]
+        sb._require_raw_columns(tables)
+
+
+def test_absent_carried_columns_and_unreadable_ids_are_refused():
+    """The carried inputs read an absent SS_VAL, RESNSS1 or RESNSS2 as all
+    zeros, and unit construction reads PERIDNUM as text, a missing id as
+    "nan" and a float as its rounded digits: each is refused by name."""
+    for column in ("SS_VAL", "RESNSS1", "RESNSS2"):
+        tables = _raw_tables()
+        tables["person"] = tables["person"].drop(columns=[column])
+        with pytest.raises(BackcastInputError, match=f"person table has no {column}"):
+            sb._require_raw_columns(tables)
+    for value in (None, np.nan, 1.0e16, True):
+        tables = _raw_tables()
+        tables["person"]["PERIDNUM"] = tables["person"]["PERIDNUM"].astype(object)
+        tables["person"].loc[0, "PERIDNUM"] = value
+        with pytest.raises(BackcastInputError, match="PERIDNUM has 1 value that is"):
+            sb._require_raw_columns(tables)
+
+
+def _grid(year: int, cells: dict[tuple[int, bool], float]) -> pd.DataFrame:
+    rows = [
+        {"year": year, AGE_CELL_COLUMN: age, "is_female": female, "count": count}
+        for (age, female), count in sorted(cells.items())
+    ]
+    return pd.DataFrame(rows)
+
+
+def test_two_years_must_hold_the_same_age_and_sex_cells(tmp_path, frames):
+    """Round-22 ruling 4. Both years must hold the same cells, each with
+    positive weight in both or in neither. A cell one year holds and the
+    other does not would give the projection different cells by year, which
+    every reader now refuses; the survey inputs refuse it first by name, and
+    a cell with positive weight in one year only, before a projection is
+    built. A cell of zero weight only in both years passes."""
+    base_counts = _grid(BASE, {(5, False): 2.0, (5, True): 3.0, (6, False): 0.0})
+    sb._require_same_grid(
+        base_counts,
+        BASE,
+        _grid(TARGET, {(5, False): 1.0, (5, True): 4.0, (6, False): 0.0}),
+        TARGET,
+    )
+    for cells, match in (
+        (
+            {(5, False): 1.0, (6, False): 0.0},
+            r"age cell 5, female \(positive weight in 2018, no persons in 2023\)",
+        ),
+        (
+            {(5, False): 1.0, (5, True): 0.0, (6, False): 0.0},
+            r"age cell 5, female \(positive weight in 2018, zero weight only in 2023\)",
+        ),
+        (
+            {(5, False): 1.0, (5, True): 1.0},
+            r"age cell 6, male \(zero weight only in 2018, no persons in 2023\)",
+        ),
+    ):
+        with pytest.raises(BackcastInputError, match=match):
+            sb._require_same_grid(base_counts, BASE, _grid(TARGET, cells), TARGET)
+    # Through the survey inputs: a later file with nobody aged 5.
+    path = tmp_path / "census_cps_2023.h5"
+    _write_asec(path, old_weight=1.3, growth=1.2)
+    person = pd.read_hdf(path, "person")
+    household = pd.read_hdf(path, "household")
+    kept = person["A_AGE"] != 5
+    _rewrite(
+        path,
+        person=person[kept].reset_index(drop=True),
+        household=household[
+            household["H_SEQ"].isin(person.loc[kept, "PH_SEQ"])
+        ].reset_index(drop=True),
+    )
+    target = sb.read_asec_year_frame(path, TARGET)
+    with pytest.raises(BackcastInputError, match="hold different age-by-sex cells"):
+        sb.survey_backcast_inputs(frames[0], target)
