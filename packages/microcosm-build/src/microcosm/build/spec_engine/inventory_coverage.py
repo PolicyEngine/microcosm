@@ -442,22 +442,27 @@ EXPECTED_HASHES = {
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
+    # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
+    # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
+    # the sign classifier's inputs at new edges, so some imputed values change.
+    # The lock move to quantile-forest 1.5.0 moves both again: each QRF seed
+    # site's rng_version names it, and microcosm.fit.qrf drops its leaf-array
+    # subclass and passes interpolation="linear" to predict. Imputed values
+    # change by floating-point rounding, and wherever a leaf holds more rows
+    # than its cap, by which rows the leaf keeps (zillow/quantile-forest#181).
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
-    # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
-    # the sign classifier's inputs at new edges, so some imputed values change.
     # microcosm#1760's feed re-pin moves both again: congressional_district_geography
     # reads the district file's ty2022 record set and the District of Columbia's
     # Census seat 98 as seat 00.
     # microcosm#1760's crosswalk for each source plan moves both again:
     # congressional_district_geography reads a district id of any plan's
     # prefix, as the 118th plan's district file needs; no draw changes.
-    "seed_map": '0e44a26daa10159abcf638f96b7dfa36394c943b32a37389f1b75d957fd3aeac',
-    "seed_protocol": 'fca9abc5f999079bf45bf6430c9dc3cf4eb1d9e65c7959357d8ea8b53d41e71a',
+    "seed_map": 'bbfb0e23d3ed3437052230fd41c9aa3c447becc59a8d958e842612704187f9e8',
+    "seed_protocol": '70f9207fb4af2bcc9357fdf7dff89a2a4accda85d5cc2992295780467eb16853',
     "source_manifest": "5faef4e012ac40fbf0c47a1567c215feffe2d7e6ffc4a86e015fe648dab377ae",
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

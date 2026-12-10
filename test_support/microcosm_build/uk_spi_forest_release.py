@@ -61,6 +61,7 @@ from microcosm.build.uk_runtime.spi_support import (
 )
 from microcosm.fit import RegimeGatedQRF
 from microcosm.fit.qrf import _draw_target_from_uniforms
+from test_support.microcosm_build.qrf_chain_doubles import STORED_LEAF_ARRAYS
 from test_support.microcosm_build.uk_spi_income import _write_donor
 
 SPI_FOREST_SEED = 9
@@ -585,8 +586,9 @@ def fitted_target_parts(model: object) -> list[tuple[str, object]]:
 
     A cross-fitted sign gate contributes each fold's classifier. Each forest
     contributes its regressor, its trees with their compiled node storage, the
-    regressor's leaf sorter and the numpy array of every leaf's training-row
-    positions (the large, zero-padded allocation).
+    regressor's leaf sorter and the numpy arrays behind its leaves' training
+    rows (one entry per stored row, the largest allocation) and each leaf's
+    offset into them.
     """
 
     gate = getattr(model, "gate", None)
@@ -605,8 +607,10 @@ def fitted_target_parts(model: object) -> list[tuple[str, object]]:
             parts.append((f"{sign} tree", tree))
             parts.append((f"{sign} compiled tree", getattr(tree, "tree_", None)))
         parts.append((f"{sign} leaf sorter", getattr(regressor, "sorter_", None)))
-        leaves = getattr(getattr(regressor, "forest_", None), "y_train_leaves", None)
-        parts.append((f"{sign} leaf array", getattr(leaves, "base", None)))
+        store = getattr(regressor, "forest_", None)
+        for kind, attribute in STORED_LEAF_ARRAYS.items():
+            stored = getattr(store, attribute, None)
+            parts.append((f"{sign} {kind}", getattr(stored, "base", None)))
     return [(kind, part) for kind, part in parts if part is not None]
 
 
@@ -739,7 +743,8 @@ def tracked_spi_forest_fits(
     scikit-learn's compiled ``Tree`` cannot be weakly referenced, so the check
     holds each one and counts its other references. quantile-forest's
     ``QuantileForest`` cannot be weakly referenced either, and holding it would
-    keep its leaf array alive; a reference to it shows up through that array.
+    keep its leaf arrays alive; a reference to it shows up through those
+    arrays.
 
     A violation raises at once, unless ``stop_at_first_violation`` is false:
     then the run goes on and :attr:`SPIForestLifetimes.violations` lists them.

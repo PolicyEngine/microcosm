@@ -980,7 +980,7 @@ requires-dist = [
     { name = "microcosm-graph", editable = "packages/microcosm-graph" },
     { name = "numpy", specifier = ">=2" },
     { name = "pandas", specifier = ">=2.3" },
-    { name = "quantile-forest", specifier = "==1.4.2" },
+    { name = "quantile-forest", specifier = ">=1.5,<1.6" },
     { name = "scikit-learn", specifier = ">=1.9" },
 ]
 
@@ -1945,25 +1945,33 @@ wheels = [
 
 [[package]]
 name = "quantile-forest"
-version = "1.4.2"
+version = "1.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "scikit-learn" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ac/8b/33ef2430939dea01cefaefa0e8d97a621ee2806dd78d27683ee0c541c3ec/quantile_forest-1.4.2.tar.gz", hash = "sha256:35fcc2ad7becc79b313d48fe7df90b7d3668dd6d7aeb5d2de0a2d2ae8ce100d8", size = 511607, upload-time = "2026-06-21T23:54:16.319Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/97/bc/0411a9ceed9332a0bd077fc0dc53838ef1e1108bdbb2b35e2130561acafd/quantile_forest-1.5.0.tar.gz", hash = "sha256:aa1ad80815490a740e7dd36a648e741d87d07492cf0643189302d9d260824ebb", size = 524614, upload-time = "2026-11-07T02:14:56.061Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1b/9e/02a5aefd28e241cfdfb3cde12be164c7dee0e232a794192756f4e2aa9dd0/quantile_forest-1.4.2-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:414a9318d74fd68eb4a61d686617fc76cf3132369102e29d6fe166f87cfe5a6d", size = 960896, upload-time = "2026-06-21T23:53:58.103Z" },
-    { url = "https://files.pythonhosted.org/packages/38/05/3cf2a24120e58774ffea0bfac7532d79d222a8df08568bc695e97609d5f3/quantile_forest-1.4.2-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:35e761a4161c2dc453d1fa7a4da70aa5fdace52550facc5a69a76679e25317c4", size = 730008, upload-time = "2026-06-21T23:53:59.375Z" },
-    { url = "https://files.pythonhosted.org/packages/55/c4/e27a18a9ebd814f982e6b272fe0d3240af07842efd3c17db0e9f16dd002c/quantile_forest-1.4.2-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:9baf6bc66c6abda95f56d3dd8235b8578a0ccc884189850c9b0c9cf2d86d4b53", size = 720755, upload-time = "2026-06-21T23:54:00.452Z" },
-    { url = "https://files.pythonhosted.org/packages/57/06/ffe86783c965c17c6691c4ebf0e1fcaadffe8739c197486ddaa37eedb06c/quantile_forest-1.4.2-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7d936a6a25688ee1169b27fd0bd4446ebad9b71d8c3a0c24b0a29a9078718aad", size = 2393860, upload-time = "2026-06-21T23:54:01.797Z" },
-    { url = "https://files.pythonhosted.org/packages/37/9d/bb84feaf94a5e25d5d24281240fe333b973ac5bf8d8b62571c87802e0d34/quantile_forest-1.4.2-cp313-cp313-win_amd64.whl", hash = "sha256:04b5c1c828159e79c3917262c9f288b1cf0bf4597c73af767164dab85e993796", size = 889740, upload-time = "2026-06-21T23:54:03.83Z" },
-    { url = "https://files.pythonhosted.org/packages/d6/08/196aeaff46a981c68efdbdda02bf40f3b039f9beef72bd9f6650a82c2ae3/quantile_forest-1.4.2-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:85c13f51c74a30de275940368534c5b6438befcd2fdc7aa9d567bb0cc84c1830", size = 971244, upload-time = "2026-06-21T23:54:04.798Z" },
-    { url = "https://files.pythonhosted.org/packages/4b/7e/2c12a5df3407c9acce63ea83c33f98e6293db483b9811189cf514439401a/quantile_forest-1.4.2-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:d72549b703b597b0f5375f5d7c395c8a0a71ceebc31a28080727a823e9d2e15a", size = 738786, upload-time = "2026-06-21T23:54:05.94Z" },
-    { url = "https://files.pythonhosted.org/packages/53/12/ad7e0972001b5f413ce91ec44487872452cccc50b4f688d6dcf2e2c1cd31/quantile_forest-1.4.2-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:9ca4a0cdf761963bfc426f36f2da294f0b2a77e6f90e0e94b4a2a1559b9eec8e", size = 730359, upload-time = "2026-06-21T23:54:06.997Z" },
-    { url = "https://files.pythonhosted.org/packages/90/54/8f44697790ee19e195aa41b6fc0e8a8936386988bbc40ded2551e55398bf/quantile_forest-1.4.2-cp314-cp314-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:365355a13b68b8c55881320e1d7af15860c1455e30f454da17bf51eeeb940e95", size = 2391984, upload-time = "2026-06-21T23:54:08.149Z" },
-    { url = "https://files.pythonhosted.org/packages/4d/cf/062ee9bf593970e60082f6c7280e7c077ea9264a2cbf9f3798bb91ebf44f/quantile_forest-1.4.2-cp314-cp314-win_amd64.whl", hash = "sha256:22fb21fa730d910d88c18213fd6249fd8c27f81fe545f02e5b143a4dd0e6c998", size = 908260, upload-time = "2026-06-21T23:54:09.246Z" },
+    { url = "https://files.pythonhosted.org/packages/f1/37/f4efa4d7cb6413dba50c61c54d437fc8edc374f3ebf147db5a86f0a5f4c4/quantile_forest-1.5.0-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:f6b4337a11a0cc44c3f019404dc4b5a433e3cff5771d61bbcf9601f4993b3d0c", size = 848694, upload-time = "2026-11-07T02:14:30.32Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/09/1172e8641f63b60234824d43f2d660881379308d7f09400f39037a93bc13/quantile_forest-1.5.0-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:bf6faa675c2a878ce68cbd2a0e1c9520b15a3597e4255127c21e672f0f1988f7", size = 646848, upload-time = "2026-11-07T02:14:31.426Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/99/2a0e79712ed35b707464cea447549a9e38c5af0ff5a0845cf8aa6ca2f03e/quantile_forest-1.5.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:a8d98e052ba96aedadf6f10763f6fb76ba6764db452b40b3e53a891b1b786878", size = 640932, upload-time = "2026-11-07T02:14:33.061Z" },
+    { url = "https://files.pythonhosted.org/packages/f5/19/0bca67e67199d29d28ab3c45d6a3c85aff271183073beb07ef6ed12256e9/quantile_forest-1.5.0-cp313-cp313-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c562f3a17a5d19f3ae8781e3976a3df70828dd1b9df1b6bcc7ccc2d009cf52ea", size = 1983173, upload-time = "2026-11-07T02:14:34.486Z" },
+    { url = "https://files.pythonhosted.org/packages/75/3e/78aa36ee20d80a620422a103e6c1b73817a044ee865e8895faf526fdadb3/quantile_forest-1.5.0-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:3349d4ed35d2c01e628c8ce16ef9c958752b3722bdae78e406840fea88317355", size = 2040191, upload-time = "2026-11-07T02:14:35.941Z" },
+    { url = "https://files.pythonhosted.org/packages/48/95/529625674eb644edf0854e4d0cfb65ac585f42d4c46a8af4b2d921aea855/quantile_forest-1.5.0-cp313-cp313-win_amd64.whl", hash = "sha256:685ce4031f245114d42ed65ff95d53f23cfc21fd758fefc134ec756fcccfce1a", size = 812243, upload-time = "2026-11-07T02:14:37.585Z" },
+    { url = "https://files.pythonhosted.org/packages/21/79/589e7bfe1bcf85da0476652f350a9bb98d960a48f9b6714fe31a41aa0a8a/quantile_forest-1.5.0-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:a9bad5e4a3c5b70f4dc29fc33f0bc39c900132d330fffe60bb14263044e413ca", size = 849291, upload-time = "2026-11-07T02:14:38.893Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/03/02cb41efba41eeb6a84f7a7d555753fbcf58d77d0b061ad99f0879f0410b/quantile_forest-1.5.0-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:5dc9176b51938e03a51c54f74d6a5ce6e0a99d58161d020f9a29020d9bdf51e0", size = 646900, upload-time = "2026-11-07T02:14:40.518Z" },
+    { url = "https://files.pythonhosted.org/packages/3f/c2/79ecaa16b90b1f2efbf44b078b0f57e90e98dfae79e15a699f4dd3c8ac13/quantile_forest-1.5.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:9a38f43b5ee5878a38f1859d3328c79fcc9ebcb7b8462aabbef943291b163392", size = 641419, upload-time = "2026-11-07T02:14:41.638Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/31/bc85c383e93c8e2d0d974852e71aec55543a43c42d0b107791deef86a76b/quantile_forest-1.5.0-cp314-cp314-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:8ecbe68b46121267f500ef26ee6f44271a52d199306f3b04ac22c7b52bf9bd39", size = 1983968, upload-time = "2026-11-07T02:14:42.896Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/f2/c0480608eb8a90ef548967fb558bc2978b0c9762c2f0bd34bedac12547c0/quantile_forest-1.5.0-cp314-cp314-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:d041535d2e4afa07c40f0ea4acdb23190fb69a8ca230d0f3f4d46af59b493ece", size = 2030987, upload-time = "2026-11-07T02:14:44.323Z" },
+    { url = "https://files.pythonhosted.org/packages/da/d7/398d6f9e3f81c4f775d0d1d2ce769713c10e227b633018cb10e9c569dd77/quantile_forest-1.5.0-cp314-cp314-win_amd64.whl", hash = "sha256:bfd53a298b50b3c56dda8a738ecc823d4a4261b4f7b2cd7366f2da537175d2f3", size = 821105, upload-time = "2026-11-07T02:14:45.933Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/9c/27c634c035d2873f61911b0c76268966b2439baeb8c28cd1f6d3bcf3e24a/quantile_forest-1.5.0-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:f14246bd84f0eac6decf5e23031258762776fec89fd93394900cb17ec2a65e17", size = 848536, upload-time = "2026-11-07T02:14:47.355Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/97/66e87559465b2043ac2a9c71a010301bf5cc2ef2918ad505544d541e9842/quantile_forest-1.5.0-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:76c948d91a3b6a8bdffaaf0e9236c0658f95dbae01725eebe4934ff2cfc166be", size = 646495, upload-time = "2026-11-07T02:14:48.626Z" },
+    { url = "https://files.pythonhosted.org/packages/84/f5/06a20bb9332d46ed6a492f03367ff33279830fd483b24dd33d44bbd06ec9/quantile_forest-1.5.0-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:b47901be08216ccfeae1ddb5fd0413573b9cd8fe82362b2c85bfdc82cf66fc31", size = 641144, upload-time = "2026-11-07T02:14:49.816Z" },
+    { url = "https://files.pythonhosted.org/packages/2e/1f/cd86e9dc02ebefe4e3c7ebe9b30e1c344e7b4e6f887a5c45a1ebee4b8a42/quantile_forest-1.5.0-cp315-cp315-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:eb85c1b50a73360356d25f5ebf69bf5748f397e397b816745cbba5ac107c93af", size = 1982876, upload-time = "2026-11-07T02:14:51.351Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/51/b0402667bfc7b26e22660bc752205bb093fd7e5fcc91a18d7179fba3add4/quantile_forest-1.5.0-cp315-cp315-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9995beafdc5dd1d41d430199613d0ca1a37642f70f11b460b1c93f58872e4fe0", size = 2037138, upload-time = "2026-11-07T02:14:52.784Z" },
+    { url = "https://files.pythonhosted.org/packages/f2/f7/ffe515001cb70221c885a1595a225879329aaff84ad76710fa1fd7316884/quantile_forest-1.5.0-cp315-cp315-win_amd64.whl", hash = "sha256:647d062c44f45669baddf7c4776778b700430011f54626dfb89e0b4e0b335641", size = 821129, upload-time = "2026-11-07T02:14:54.501Z" },
 ]
 
 [[package]]
