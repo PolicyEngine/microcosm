@@ -79,7 +79,15 @@ def _with_frozen_objects_visible(
     @functools.wraps(list_objects)
     def list_objects_including_frozen(*args: Any, **kwargs: Any) -> Any:
         gc.unfreeze()
-        return list_objects(*args, **kwargs)
+        listed = list_objects(*args, **kwargs)
+        # This function's own argument tuple holds the objects it was passed,
+        # so it refers to them. The listing functions leave their own
+        # arguments out, and so does this one.
+        return [
+            listed_object
+            for listed_object in listed
+            if listed_object is not args and listed_object is not kwargs
+        ]
 
     return list_objects_including_frozen
 

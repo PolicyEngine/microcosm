@@ -98,6 +98,35 @@ def test_listings_include_objects_frozen_before_the_file(pytester, run_session) 
     run_session().assert_outcomes(passed=1)
 
 
+def test_a_listing_of_referrers_holds_no_argument_of_its_own(
+    pytester, run_session
+) -> None:
+    """A test that something holds no reference to an object still passes."""
+
+    pytester.makepyfile(
+        test_referrers="""
+        import gc
+        import inspect
+
+        class Holder:
+            pass
+
+        def test_only_the_holder_refers_to_the_object():
+            held = Holder()
+            holder = [held]
+            referrers = [
+                referrer
+                for referrer in gc.get_referrers(held)
+                if not inspect.isframe(referrer)
+            ]
+            assert referrers == [holder]
+        """
+    )
+
+    run_session().assert_outcomes(passed=1)
+    run_session(freeze=False).assert_outcomes(passed=1)
+
+
 def test_a_hypothesis_test_runs_with_the_objects_frozen(pytester, run_session) -> None:
     # A derandomized test is the first Hypothesis test of the process, so
     # Hypothesis creates its generator here and lists the generator's
