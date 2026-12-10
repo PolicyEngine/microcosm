@@ -118,21 +118,6 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
-    "totals": {
-        "targets": 640,
-        "target_registry_sha256": (
-            "ca5cbcbb7929553802ca87208d83b7fd540d820a246d57791180f8372724b035"
-        ),
-        "target_roles_sha256": (
-            "95500c800e24db729b7981a53be60cb440c80ffbfb6a8908687765f4de6ab357"
-        ),
-        "receipts_sha256": (
-            "339c45b756289195a49b80c81d8202189cb003616fd7d6fed560a3a37c82cea8"
-        ),
-        "population_matrix_sha256": (
-            "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
-        ),
-    },
 }
 
 

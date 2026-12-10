@@ -17,7 +17,7 @@ package; each is separately resumable):
                 irs_soi} and, with the default ``age`` family, the Census
                 Vintage 2025 state age groups for July 1, 2024
                 (microcosm#1528); ``--soi-mode state`` by default -- Build O's
-                state-geography SOI contract -- with ``totals``, ``full`` and
+                state-geography SOI contract -- with ``full`` and
                 ``state_cd`` (district SOI rows, one vintage per state
                 concept) as explicit opt-ins), refuse a staging run that
                 records no passing ACS local immigration stage
@@ -435,13 +435,15 @@ LEGACY_STAGING_REFRESH_RECIPE = (
 #: microcosm@77e2061); commit b7922b089 removed that switch, so no mode
 #: reproduced it until this one.
 #:
-#: ``totals`` keeps only the specs whose ``target_role`` is not
-#: ``soi_fiscal_distribution`` -- on the pinned feed, ACA premium tax credit
-#: rows and no state AGI, income-tax or EITC total. ``full`` keeps every
-#: state-bearing spec, including the congressional-district file; its district
-#: rows nest in the Historic Table 2 state row, as in ``state_cd`` (the parent
-#: of a district row is that row on every surface, microcosm#1760). Both are
-#: explicit opt-ins.
+#: ``full`` (explicit opt-in) keeps every state-bearing spec, including the
+#: congressional-district file; its district rows nest in the Historic Table 2
+#: state row, as in ``state_cd`` (the parent of a district row is that row on
+#: every surface, microcosm#1760).
+#:
+#: There is no ``totals`` mode (microcosm#1994). It kept the specs whose
+#: ``target_role`` is not ``soi_fiscal_distribution``, and on the pinned feed
+#: those were only the SOI premium tax credit rows, which the CMS 2024 ACA
+#: rows supersede (microcosm#1720), so it kept no SOI row.
 #:
 #: ``state_cd`` (explicit opt-in) binds the congressional-district file's
 #: district rows on top of ``state``, keeping one vintage per state concept:
@@ -451,13 +453,11 @@ LEGACY_STAGING_REFRESH_RECIPE = (
 #: and scored against a pro-rata baseline. The target matrix is sparse in
 #: every mode. docs/us-acs-local-soi-target-surface.md has the surfaces.
 SOI_MODE_STATE = "state"
-SOI_MODE_TOTALS = "totals"
 SOI_MODE_FULL = "full"
 SOI_MODE_STATE_CD = "state_cd"
 SOI_MODE_STATE_COUNTY = county_surface.SOI_MODE
 SOI_MODES = (
     SOI_MODE_STATE,
-    SOI_MODE_TOTALS,
     SOI_MODE_FULL,
     SOI_MODE_STATE_CD,
     SOI_MODE_STATE_COUNTY,
@@ -847,10 +847,6 @@ def soi_surface_predicate(soi_mode: str):
       congressional-district file, of any ``target_role`` (AGI-band rows
       included). A spec missing either key is not selected: the mode cannot
       tell which contract it belongs to.
-    - ``totals`` drops every ``soi_fiscal_distribution`` spec (the
-      jetsam-safe Option B of the Build L runbook). That role is not only
-      AGI-band slices: every SOI fact without a named role gets it, which at
-      state level includes the all-income-range state and district rows.
     - ``full`` keeps them all.
     - ``state_cd`` is not a filter: this returns the ``full`` candidates it
       starts from, and :func:`state_admin_surface` reconciles them.
@@ -988,7 +984,7 @@ def state_admin_surface(
     declaration in ``us/spec/target_sets.yaml`` (product ``local``,
     microcosm#1728) pick them, in that order; ``families`` turns clauses on by
     id. The SOI slice follows
-    :func:`soi_surface_predicate` for ``state`` (the default), ``totals`` and
+    :func:`soi_surface_predicate` for ``state`` (the default) and
     ``full``; ``state_cd`` adds the reconciled congressional-district rows
     (:func:`us_acs_local_cd_surface.state_cd_soi_surface`). With the ``age``
     family the compile also binds the Census Vintage 2025 state age groups
@@ -11108,11 +11104,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "SOI target surface for --stage materialize. 'state' (default) "
             "is Build O's contract: every state-geography SOI spec outside "
-            "the congressional-district file. 'totals' drops every "
-            "soi_fiscal_distribution spec (no state AGI, income-tax or EITC "
-            "total); 'full' keeps every state-bearing spec, with the "
-            "district file's district rows nested in the Historic Table 2 "
-            "state row as in 'state_cd'. 'state_cd' adds the district "
+            "the congressional-district file. 'full' keeps every "
+            "state-bearing spec, with the district file's district rows "
+            "nested in the Historic Table 2 state row as in 'state_cd'. "
+            "'state_cd' adds the district "
             "file's district rows to 'state' with one vintage per state "
             "concept, and holds a hash-assigned block of them out. "
             "'state_county' adds county shares of the state SOI targets "

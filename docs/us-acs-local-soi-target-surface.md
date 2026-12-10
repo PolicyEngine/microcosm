@@ -10,13 +10,19 @@ decides which SOI specs it keeps.
 | `--soi-mode` | What it keeps | Status |
 |---|---|---|
 | `state` | State-level `irs_soi` specs at `ledger_geography_level == "state"` whose `ledger_layout_record_set_spec_id` is not a congressional-district file, of any `target_role` | Default |
-| `totals` | State-level `irs_soi` specs whose `target_role` is not `soi_fiscal_distribution` | Explicit opt-in |
 | `full` | Every state-level `irs_soi` spec; since microcosm#1760 the congressional-district file's district rows nest in the Historic Table 2 state row, as in `state_cd` | Explicit opt-in |
 | `state_cd` | `state`, plus the congressional-district file's district rows, each nested in its Historic Table 2 state row so that every state concept has one vintage (see [The `state_cd` surface](#the-state_cd-surface)) | Explicit opt-in |
 
 Every mode now materializes into a sparse target matrix (see
 [Target matrix storage](#target-matrix-storage)), so the surface size is no
 longer bounded by a dense households x targets matrix.
+
+There is no `totals` mode since microcosm#1994. It kept the state-level
+`irs_soi` specs whose `target_role` is not `soi_fiscal_distribution`, and
+after microcosm#1720 none was left (see [What `totals`
+contained](#what-totals-contained)). The tool refuses `--soi-mode totals`,
+and packaging refuses a checkpoint whose materialize stage recorded it. The
+measurements below keep its column as a record.
 
 "State-level" means the spec's metadata carries `state_fips`, which the
 congressional-district SOI rows also carry. The rule lives in
@@ -43,7 +49,7 @@ TY2023 congressional-district SOI file and no mode reproduced the historical
 contract until `state`.
 
 Max chose `state` as the default on 2026-09-22, after the measurements below
-showed that `totals` carries no state AGI, income-tax or EITC total and that
+showed that `totals` carried no state AGI, income-tax or EITC total and that
 `full` does not fit one 128 GB machine. It is the only surface that keeps the
 state income targets and fits, and it lets a new local build be scored against
 the published Build O on the same targets. Before that day the default was
@@ -125,7 +131,7 @@ stage that draws ACA take-up meets the CMS 2024 APTC recipients, and the
 TY2022 return counts, which are never aged, would pull the takers' weights
 back toward 2022 enrollment. The local families then had no `cms_aca`, so
 no mode fit a state ACA row (microcosm#1994 added the `aca` family, below),
-and `totals` keeps no SOI row:
+and `totals` kept no SOI row:
 
 | Family | `state` | `totals` | `full` |
 |---|---:|---:|---:|
@@ -147,14 +153,15 @@ that the ACS ACA take-up stage (`acs_local_aca_take_up`) meets before the
 solve, so the solve holds that match instead of being free to move the
 takers' weights away from it. The rows come after those of every other
 clause, in every mode. With the default families `state` calibrates to 5,785
-targets (5,298 compiled and the 487 population marginals), `totals` to 969
-compiled (SNAP, Medicaid, the age groups and the ACA rows; still no SOI
-row), and `full` and `state_cd` to 26,177 compiled. These counts follow from
-the 51 rows of each CMS measure in the compile; they were not measured on the
-pinned feed when the family came in. The compile's derived state outlays and
-the Marketplace enrollment rows stay with the national build. With
+targets (5,298 compiled and the 487 population marginals), and `full` and
+`state_cd` to 26,177 compiled. These counts follow from the 51 rows of each
+CMS measure in the compile; they were not measured on the pinned feed when
+the family came in. The compile's derived state outlays and the Marketplace
+enrollment rows stay with the national build. With
 `--families snap,medicaid,soi,age` the counts of the paragraph above are
-unchanged.
+unchanged. The same change removed `totals`: with no SOI row it fitted SNAP,
+Medicaid, the age groups and the ACA rows, the rows of `state` with
+`--families snap,medicaid,age,aca`.
 
 The rest of this section describes the 2026-09-22 measurement.
 
@@ -179,19 +186,20 @@ It holds no congressional-district SOI row and no row from the TY2023
 congressional-district file. The feed-gated test
 `test_pinned_feed_soi_surfaces_match_their_contracts` pins these counts.
 
-### What `totals` contains, and what it does not
+### What `totals` contained
 
-All 607 SOI specs that `totals` kept on 2026-09-22 are ACA premium tax credit
+All 607 SOI specs that `totals` kept on 2026-09-22 were ACA premium tax credit
 measures (547 returns, 60 amounts), 454 of them at congressional-district
-geography. Since microcosm#1038 it keeps 120 (60 returns and 60 amounts,
+geography. After microcosm#1038 it kept 120 (60 returns and 60 amounts,
 all Historic Table 2: the 51 states and the 9 at-large district copies), 18
 of them at district geography: the 487 district-file return rows read
 N85530, additional Medicare tax, not the premium tax credit.
 `_soi_target_role` in `us_runtime/fiscal_targets.py` gives named roles only to
 country-level all-income-range facts, the all-income-range PTC measures and
 the W-2 tip items; every other SOI fact gets `soi_fiscal_distribution`,
-whether or not it is an AGI band. **`totals` therefore carries no state or
-district AGI, income-tax or EITC total.**
+whether or not it is an AGI band. **`totals` therefore carried no state or
+district AGI, income-tax or EITC total.** After microcosm#1720 it carried no
+SOI row at all, and microcosm#1994 removed it.
 
 ### What `full` adds
 
@@ -716,8 +724,9 @@ record one of the four modes, before any release directory exists.
   columns) is refused by `--stage calibrate`; re-run `--stage materialize`.
 - To reproduce the 2026-09-22 hours rebuild (#974), pass
   `--families snap,medicaid,soi --soi-mode totals` on a compiler from before
-  microcosm#1038; after it, `totals` no longer carries the 487 district-file
-  premium-tax-credit return rows that run calibrated to.
+  microcosm#1038; after it, `totals` no longer carried the 487 district-file
+  premium-tax-credit return rows that run calibrated to, and microcosm#1994
+  removed the mode.
   To reproduce a build that ran as `full` after `b7922b089`, pass
   `--families snap,medicaid,soi --soi-mode full`. Both builds predate the
   `age` family, which `--families` now includes by default

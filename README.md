@@ -514,8 +514,8 @@ parent's build folder, or from its tag for a parent that keeps only its tag.
 
 The non-default ACS local-area chain (`tools/build_us_acs_local_release.py`)
 calibrates to the SOI `state` surface by default, the 4,459-target contract of
-Build O and Build P; `--soi-mode totals` and `--soi-mode full` are explicit
-opt-ins. See
+Build O and Build P; `--soi-mode full`, `state_cd` and `state_county` are
+explicit opt-ins. See
 [the ACS local-area SOI target surface](docs/us-acs-local-soi-target-surface.md)
 for what each mode contains and where the build records it. Its default
 `--families` also binds the Census Vintage 2025 state age groups and moves

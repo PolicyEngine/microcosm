@@ -98,13 +98,12 @@ PINNED_HELD_OUT = {
 }
 #: The local surfaces of ``--families snap,medicaid,soi``, the families before
 #: microcosm#1528. Measured again when the ACS local compile stopped keeping
-#: the stale SOI premium tax credit rows (microcosm#1720; 4,584, 255 and
-#: 25,463 before): the CMS 2024 ACA rows supersede the 102 state rows, as in
-#: the national build, so ``totals`` keeps no SOI row. The CMS rows are the
-#: ``aca`` clause's (microcosm#1994), which these families leave off.
+#: the stale SOI premium tax credit rows (microcosm#1720; ``state`` had 4,584
+#: and ``full`` 25,463 before): the CMS 2024 ACA rows supersede the 102 state
+#: rows, as in the national build. The CMS rows are the ``aca`` clause's
+#: (microcosm#1994), which these families leave off.
 PINNED_LOCAL = {
     "state": (4_482, "ae41a53d3d68"),
-    "totals": (153, "b36bca3f10f8"),
     "full": (25_361, "980d84cc391c"),
     "state_cd": (25_361, "980d84cc391c"),
     "state_county": (4_482, "ae41a53d3d68"),
@@ -114,11 +113,10 @@ STATE_AGE_GROUPS = 765
 #: The local surfaces of ``--families snap,medicaid,soi,age``, the default
 #: from microcosm#1528 to microcosm#1994: each mode's surface above, then the
 #: age groups. Measured again after microcosm#1720, which takes the 102 state
-#: SOI premium tax credit rows out of each surface above (5,349, 1,020 and
-#: 26,228 before).
+#: SOI premium tax credit rows out of each surface above (``state`` had 5,349
+#: and ``full`` 26,228 before).
 PINNED_LOCAL_WITH_AGE = {
     "state": (5_247, "411494cb221c"),
-    "totals": (918, "dfdfec16f1cc"),
     "full": (26_126, "404fd7443099"),
     "state_cd": (26_126, "404fd7443099"),
     "state_county": (5_247, "411494cb221c"),
@@ -129,12 +127,10 @@ PINNED_LOCAL_WITH_AGE = {
 STATE_APTC_RECIPIENT_ROWS = 51
 #: The local surfaces of ``--families snap,medicaid,soi,age,aca``, the default
 #: since microcosm#1994: each mode's surface with the age clause, row for row,
-#: then the 51 state APTC recipient rows. ``totals`` keeps no SOI row, so the
-#: ACA rows there are the clause's, not the SOI clause's. Not measured on the
-#: pinned feed (see the module docstring).
+#: then the 51 state APTC recipient rows. Not measured on the pinned feed (see
+#: the module docstring).
 PINNED_LOCAL_DEFAULT = {
     "state": 5_298,
-    "totals": 969,
     "full": 26_177,
     "state_cd": 26_177,
     "state_county": 5_298,
@@ -159,7 +155,6 @@ _STATE_ROWS_LEFT_OUT = {
 }
 PINNED_LOCAL_LEVELS_LEFT_OUT = {
     "state": _STATE_ROWS_LEFT_OUT,
-    "totals": _COUNTRY_ROWS_LEFT_OUT,
     "full": _COUNTRY_ROWS_LEFT_OUT,
     "state_cd": _COUNTRY_ROWS_LEFT_OUT,
     "state_county": _STATE_ROWS_LEFT_OUT,
@@ -745,7 +740,6 @@ def test_the_soi_predicate_is_the_declared_clause(local_tool) -> None:
     expected = {
         "state": {"state_band"},
         "state_county": {"state_band"},
-        "totals": {"district"},
         "full": {"state_band", "district"},
         "state_cd": {"state_band", "district"},
     }

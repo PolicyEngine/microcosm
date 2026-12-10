@@ -30,7 +30,7 @@ The file has one entry for each product:
 | Product | Tool | Option | Default mode | Modes |
 |---|---|---|---|---|
 | `national` | `tools/build_us_fiscal_refresh_release.py` | `--target-surface` | `full` | `full`, `national_state` |
-| `local` | `tools/build_us_acs_local_release.py` | `--soi-mode` | `state` | `state`, `totals`, `full`, `state_cd`, `state_county` |
+| `local` | `tools/build_us_acs_local_release.py` | `--soi-mode` | `state` | `state`, `full`, `state_cd`, `state_county` |
 
 Each mode states three things:
 
@@ -129,7 +129,6 @@ content hash. The last column gives the counts on the previous pin,
 | `national` | `full` | 28,048 | `129b1df58dee` | 31,748 |
 | `national` | `national_state` | 6,146 | `5d9b9a958936` | 6,102 |
 | `local` | `state` | 4,482 compiled + 487 population = **4,969** | `ae41a53d3d68` (compiled), `33fd4adc0f92` (with population) | 4,380 + 487 = 4,867 |
-| `local` | `totals` | 153 compiled | `b36bca3f10f8` | 255 |
 | `local` | `full` | 25,361 compiled | `980d84cc391c` | 29,977 |
 | `local` | `state_cd` | 25,361 compiled | `980d84cc391c` | 26,425 |
 | `local` | `state_county` | 4,482 compiled, then the county rows | `ae41a53d3d68` (compiled) | 4,380 |
@@ -157,10 +156,12 @@ ACA rows supersede the stale TY2022 SOI premium tax credit rows: 53 CMS rows
 come in (51 state, 2 US) and 104 SOI rows go out (102 state, 2 US). That
 takes `full` to 28,048 and `national_state` to 6,146. Since microcosm#1720
 the local compile does the same: the 102 state rows go out of every local
-mode, and `totals` keeps no SOI row. No local family took `cms_aca` then,
-so the local solve fit no state ACA row and the ACS stage that draws ACA
-take-up met the CMS 2024 APTC recipients by itself, until the `aca` clause
-(below).
+mode. No local family took `cms_aca` then, so the local solve fit no state
+ACA row and the ACS stage that draws ACA take-up met the CMS 2024 APTC
+recipients by itself, until the `aca` clause (below). The 102 rows were the
+last SOI rows of the `totals` mode, which kept the SOI rows of a named role;
+with none left it fitted the rows of `state` without the SOI family, and
+microcosm#1994 removed it.
 
 The 487 population rows are 51 state and 436 district totals from the
 ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
@@ -182,14 +183,13 @@ other three clauses:
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
 | `state` | 5,247 compiled + 487 population = **5,734** | `411494cb221c` (compiled) |
-| `totals` | 918 compiled | `dfdfec16f1cc` |
 | `full` | 26,126 compiled | `404fd7443099` |
 | `state_cd` | 26,126 compiled | `404fd7443099` |
 | `state_county` | 5,247 compiled, then the county rows | `411494cb221c` (compiled) |
 
 Measured on 9 December 2026, after microcosm#1720 took the 102 state SOI
-premium tax credit rows out of every local mode (5,349, 1,020 and 26,228
-compiled before). `test_us_target_sets.py` pins the five
+premium tax credit rows out of every local mode (`state` had 5,349 and
+`full` 26,228 compiled before). `test_us_target_sets.py` pins the four
 surfaces, and that the first rows of each are the surface without the clause,
 in the same order. Each mode also leaves out the compile's 18 country rows of
 `census_population`. With the clause the 487 population rows keep their names
@@ -205,7 +205,6 @@ recipient rows to each local mode, after the rows of the other four clauses:
 | Mode | Targets with `age` and `aca` |
 |---|---:|
 | `state` | 5,298 compiled + 487 population = **5,785** |
-| `totals` | 969 compiled |
 | `full` | 26,177 compiled |
 | `state_cd` | 26,177 compiled |
 | `state_county` | 5,298 compiled, then the county rows |
@@ -335,8 +334,8 @@ it:
   holds out.
 - The local clauses name their families and levels. The SNAP and Medicaid
   clauses keep state rows. The SOI clause keeps state rows in `state` and
-  `state_county`, and state and district rows in `totals`, `full` and
-  `state_cd`. The age clause keeps the state rows of one record set, the
+  `state_county`, and state and district rows in `full` and `state_cd`.
+  The age clause keeps the state rows of one record set, the
   Census Vintage 2025 state age groups, so the compile's other
   `census_population` state rows (the Vintage 2024 groups) stay out of the
   local modes. The ACA clause keeps the state rows of one target role, the

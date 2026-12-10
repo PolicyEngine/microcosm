@@ -127,9 +127,9 @@ The age family changes the population marginals' levels, not their number.
 Nationally the 765 groups sum to 340,003,797, the 51 state totals, and the
 under-18 groups sum to 72,548,879.
 
-The other modes gain the same 765 targets. Their compiled surfaces go from 153
-to 918 (`totals`) and from 25,361 to 26,126 (`full` and `state_cd`, which
-give the same rows); `state_county` has the compiled surface of `state`.
+The other modes gain the same 765 targets. Their compiled surfaces go from
+25,361 to 26,126 (`full` and `state_cd`, which give the same rows);
+`state_county` has the compiled surface of `state`.
 `test_us_target_sets.py` pins the count and the registry version of each,
 and that each starts with the surface without the family, row for row.
 
