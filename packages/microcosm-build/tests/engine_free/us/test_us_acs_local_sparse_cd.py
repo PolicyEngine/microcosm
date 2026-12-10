@@ -31,6 +31,9 @@ from microcosm.frame import (
     WeightKind,
     Weights,
 )
+from test_support.microcosm_build.us_local_materialize_pool import (
+    with_fractional_fake_values,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -676,35 +679,6 @@ def _copied_frame(fixtures) -> Frame:
     return Frame(tables, US_SCHEMA, {"household": Weights(weights, WeightKind.DESIGN)})
 
 
-#: Fake-engine variables whose values stay whole: statuses, flags, counts, ages.
-_WHOLE_VALUED_VARIABLES = frozenset(
-    {"filing_status", "tax_unit_itemizes", "eitc_child_count", "age"}
-)
-
-
-def _with_fractional_fake_values(monkeypatch) -> None:
-    """Divide the fake engine's amounts by 7, so most are not whole numbers.
-
-    The fake engine's own values are whole, and float32 holds those exactly;
-    sevenths make the float64-to-float32 conversion round. Call it once per
-    test: a second call would divide by 7 again.
-    """
-
-    from test_support.microcosm_build import (
-        us_batched_target_materialization as fake_engine,
-    )
-
-    whole_value = fake_engine._record_value
-
-    def fractional_value(variable: str, record_id: int):
-        value = whole_value(variable, record_id)
-        if variable in _WHOLE_VALUED_VARIABLES:
-            return value
-        return value / 7.0
-
-    monkeypatch.setattr(fake_engine, "_record_value", fractional_value)
-
-
 def _materialize_layout(
     module,
     fixtures,
@@ -822,7 +796,7 @@ def test_every_chunk_and_batch_size_gives_the_one_chunk_target_matrix(
     import build_us_fiscal_refresh_release as release
 
     fixtures = _load_fixtures()
-    _with_fractional_fake_values(monkeypatch)
+    with_fractional_fake_values(monkeypatch)
     reference, reference_ledger = _materialize_layout(
         module,
         fixtures,
