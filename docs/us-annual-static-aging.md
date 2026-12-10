@@ -224,11 +224,12 @@ It contains:
     `married_share_unavailable` or `unavailable`, when the base has no
     `A_MARITL` or any person in its population holds an unmapped code, a
     missing one included: a share over the mapped codes alone would leave
-    those persons out. A share, count or mean is also null, with its
-    reason, when its group has no weight, when a weighted sum is past
-    float64's largest value (two households of `1e308` made a married
-    share of one half come out 0), or when the quotient is past that value
-    or nonzero and below float64's smallest normal value: a married
+    those persons out. A share or mean is also null, with its reason, when
+    its group has no weight (the group's count is then 0), or when the
+    quotient is past float64's largest value or nonzero and below its
+    smallest normal value; a share, count or mean is null when a weighted
+    sum is past float64's largest value (two households of `1e308` made a
+    married share of one half come out 0): a married
     share's reason is in `married_share_unavailable`, which is null exactly
     when the share is given, and every other one in the record's top-level
     `unavailable`, keyed by its path; on ordinary weights that is empty.

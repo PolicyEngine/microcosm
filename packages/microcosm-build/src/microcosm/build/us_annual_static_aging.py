@@ -1060,11 +1060,12 @@ def composition_diagnostics(
     on ages, sex and codes only, so a base's and a year's receipts agree on
     it.
 
-    A share, count or mean is also ``None``, with its reason
+    A share or mean is also ``None``, with its reason
     (:func:`_receipt_quotient`, :func:`_receipt_finite`), when its group has
-    no weight, when a weighted sum is past float64's largest value, or when
-    the quotient is past that value or nonzero and below float64's smallest
-    normal value. A married share's reason is in
+    no weight (the group's count is then 0.0), or when the quotient is past
+    float64's largest value or nonzero and below its smallest normal value;
+    a share, count or mean is ``None`` when a weighted sum is past float64's
+    largest value. A married share's reason is in
     ``married_share_unavailable`` (``None`` exactly when the share is
     given), and every other reason in the top-level ``unavailable``. On any
     other weights each value is the plain quotient or sum, bit for bit.
@@ -1672,8 +1673,8 @@ def build_annual_static_aging(
     must stay at their defaults. ``distance_form`` (``"count"`` by default,
     or ``"mean"``) is the distance's unit. ``raking_bounds="ladder"`` (the
     default) sets each year's ratio bounds from its cell growth, pooling
-    single ages into five-year bands, oldest first, if no bounds meet the
-    cells; ``"fixed"`` keeps each household's weight ratio in
+    single ages into five-year bands, oldest first, when every rung at a
+    step fails; ``"fixed"`` keeps each household's weight ratio in
     ``[min_weight_ratio, max_weight_ratio]`` (default ``[0, 5]``).
     ``marital_margin`` adds the demographic file's split of each 15-and-over
     age band and sex by marital status (:func:`marital_cells`) within the age

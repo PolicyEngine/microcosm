@@ -2782,9 +2782,10 @@ def _person_distance(
         # (see _dual_bound). mu is unchanged when d and T are scaled by one
         # factor, so both are scaled first, by _dual_bound's power of two:
         # each Gram entry, a sum of base weights over persons in two cells,
-        # is then under 1, never infinite. On weights a frame holds the
-        # scaling is exact, so the scaled system is the unscaled one times
-        # 2 ** E, entry for entry.
+        # is then under 1, never infinite. On ordinary weights the scaling is
+        # exact (it rounds only weights it moves into float64's subnormal
+        # range), so the scaled system is the unscaled one times 2 ** E,
+        # entry for entry.
         exponent = _sum_exponent(base_weights)
         with np.errstate(over="ignore", under="ignore"):
             scaled_base = np.ldexp(base_weights, exponent)

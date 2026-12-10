@@ -446,7 +446,8 @@ def _check_scaled(
             "distance_scale leaves a scaled problem float64 cannot hold: each "
             "row x / c must be finite, with a finite square and every "
             "positive entry still positive, and each starting weight c * d "
-            f"finite and positive. It is not for {_listed(shown)}."
+            f"finite and positive. It is not for {_listed(shown)}. That is a "
+            "numerical failure: the margins are not proven infeasible."
         )
 
 
@@ -497,7 +498,8 @@ def _check_damping(
             "The Levenberg-Marquardt damping, each margin's sum of squared row "
             f"entries times weights (over the {rows}), is not finite in float64 "
             f"for {_listed(shown)} {where}, so no step could move their "
-            "multipliers. Rescale the matrix or the starting weights."
+            "multipliers. That is a numerical failure: the margins are not "
+            "proven infeasible. Rescale the matrix or the starting weights."
         )
 
 

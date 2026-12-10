@@ -392,6 +392,9 @@ def test_a_scale_the_scaled_problem_cannot_hold_is_refused(entry, base, scale) -
             distance_scale=np.array([scale]),
         )
     assert type(caught.value) is RakingError
+    assert "numerical failure: the margins are not proven infeasible" in str(
+        caught.value
+    )
 
 
 @pytest.mark.parametrize("scale", [None, 1.0, 1e-300, 5e-324])
@@ -562,6 +565,12 @@ def test_the_damping_check_names_each_margin_and_the_iterate() -> None:
             raking_module._check_damping(
                 np.array([1.0, np.inf]), ["a", "b"], scaled=False, iterate=iterate
             )
+    with pytest.raises(
+        RakingError,
+        match=r"so no step could move their multipliers\. That is a numerical "
+        r"failure: the margins are not proven infeasible\.",
+    ):
+        raking_module._check_damping(np.array([np.inf]), ["a"], scaled=False)
     with pytest.raises(
         RakingError,
         match=r"scaled rows x / c and weights c d r\), is not finite in float64 "
