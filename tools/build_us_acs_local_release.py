@@ -365,6 +365,7 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
+from microcosm.build.us_runtime.target_rows import TargetRows, household_values
 from microcosm.data import build_checks
 from microcosm.data.build_folder_manifests import (
     publication_commands,
@@ -2279,10 +2280,18 @@ def _household_agi(
 
 
 def _check_split_district_rows(
-    check_specs, compiled, plan, children, split, target_households, *, index_of
+    check_specs,
+    compiled,
+    plan,
+    children,
+    split,
+    target_rows: TargetRows,
+    target_households,
+    *,
+    index_of,
 ) -> dict:
-    """The first chunk: each district row it materialized directly against
-    the row split from its parent, bit for bit.
+    """The first chunk: each district row it materialized directly (its target
+    row in ``target_rows``) against the row split from its parent, bit for bit.
 
     A district row and its parent have one materialization (the compile
     refuses a block otherwise), so they compile together or not at all.
@@ -2302,7 +2311,9 @@ def _check_split_district_rows(
             )
         if index not in row_of:
             continue
-        direct = target_households[spec.measure].to_numpy(dtype=np.float64)
+        direct = household_values(
+            target_rows, spec.measure, household=target_households
+        )
         direct32 = direct.astype(np.float32)
         start, end = split.indptr[row_of[index]], split.indptr[row_of[index] + 1]
         stored = np.zeros(n_chunk, dtype=np.float32)
@@ -2406,7 +2417,12 @@ def _materialize_chunk(
         if chunk_index == 0 and plan.children
         else ()
     )
-    target_frame, compiled_registry, _ = release_tool._materialize_target_frame(
+    (
+        target_frame,
+        target_rows,
+        compiled_registry,
+        _,
+    ) = release_tool._materialize_target_frame_and_rows(
         sub_frame,
         plan.engine_specs + check_specs,
         maximum_microsim_batch_size=batch,
@@ -2437,7 +2453,7 @@ def _materialize_chunk(
             stored = assembler.add_column(
                 index,
                 low,
-                target_households[measure].to_numpy(dtype=np.float64),
+                household_values(target_rows, measure, household=target_households),
                 name=plan.declared[index].name,
             )
             if index in parent_rows:
@@ -2463,11 +2479,13 @@ def _materialize_chunk(
                 plan,
                 children,
                 split,
+                target_rows,
                 target_households,
                 index_of={spec.name: index for index, spec in enumerate(plan.declared)},
             )
     matrix_parts = assembler.parts()
-    del target_frame, compiled_registry, target_households, sub_frame, assembler
+    del target_frame, target_rows, compiled_registry, target_households
+    del sub_frame, assembler
     return LocalMaterializeChunkResult(
         chunk_index=chunk_index,
         households=n_chunk,
@@ -2965,11 +2983,13 @@ def materialize_chunked(
 
     One full-frame Microsimulation caches the entire dependency closure of
     the SOI components (the 1.6M-row jetsam class), so the unchanged
-    production ``_materialize_target_frame`` runs on whole-household
+    production ``_materialize_target_frame_and_rows`` runs on whole-household
     sub-frames; each chunk's calc cache dies with its simulation. Each
-    chunk's measure columns go straight into a (targets x households) CSR
-    matrix with float32 values (``SparseTargetAssembler``): no dense
-    households x targets matrix exists at any point.
+    chunk's values are read from the target rows it returns, laid out over
+    the chunk's households (``household_values``), and go straight into a
+    (targets x households) CSR matrix with float32 values
+    (``SparseTargetAssembler``): no dense households x targets matrix
+    exists at any point.
 
     District SOI rows that name a state parent are not materialized: each is
     its parent's stored row restricted to the district's households
