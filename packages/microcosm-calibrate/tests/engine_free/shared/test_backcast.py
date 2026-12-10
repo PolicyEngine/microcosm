@@ -8012,7 +8012,13 @@ def test_ids_are_integers():
     passed for the same frame; and decimal ids with float memberships were
     refused only when the caller's decimal context trapped FloatOperation.
     Ids are now integers: any other id is refused by name, whatever the
-    decimal context, and integer ids of any integer types still join."""
+    decimal context, and integer ids of any integer types still join.
+
+    The unmatched pair passes microcosm-frame's join only where a long
+    double is a float64 (macOS), which rounds 2**53 + 1 to 2**53; where it
+    is wider (Linux's 80-bit long double), the frame itself refuses the
+    unmatched id. Matched long double ids are refused by the harness on
+    both."""
     from decimal import Decimal, FloatOperation, localcontext
 
     from microcosm.calibrate.backcast import _scales_uniformly
@@ -8026,13 +8032,18 @@ def test_ids_are_integers():
         amount_columns=("rent",),
     )
     person_ids = np.array([0, 1], dtype=np.int64)
-    wide = _id_frame(
-        person_ids,
-        np.array([0, big + 1], dtype=np.uint64),
-        np.array([0, big], dtype=np.longdouble),
-    )
+    long_ids = np.array([0, big], dtype=np.longdouble)
+    matched = _id_frame(person_ids, np.array([0, big], dtype=np.uint64), long_ids)
     with pytest.raises(BackcastInputError, match="ids that are not integers"):
-        measure_quantity(wide, rent)
+        measure_quantity(matched, rent)
+    unmatched = np.array([0, big + 1], dtype=np.uint64)
+    if np.finfo(np.longdouble).nmant <= 52:
+        wide = _id_frame(person_ids, unmatched, long_ids)
+        with pytest.raises(BackcastInputError, match="ids that are not integers"):
+            measure_quantity(wide, rent)
+    else:
+        with pytest.raises(ValueError, match="referenced by no person"):
+            _id_frame(person_ids, unmatched, long_ids)
     decimal = _id_frame(
         person_ids,
         np.array([1.0, 2.0]),
