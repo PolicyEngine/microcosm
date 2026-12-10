@@ -5403,12 +5403,9 @@ def _export_staged_result(
     pre_clone = stage_metadata["pre_clone_enrichment"]
     clone = stage_metadata["clone_feature_extraction"]
     qrf = stage_metadata["qrf_finalization"]
-    # The summary's sample_checks section holds the tail step's records.
-    capital_gains_tail = {
-        key: value
-        for key, value in stage_metadata[PUF_CAPITAL_GAINS_TAIL_STAGE_NAME].items()
-        if key != "sample_checks"
-    }
+    capital_gains_tail = _summary_tail_metadata(
+        stage_metadata[PUF_CAPITAL_GAINS_TAIL_STAGE_NAME]
+    )
     e01000_reconciliation = finalize_puf_e01000_reconciliation(
         clone["puf_e01000_reconciliation_basis"],
         capital_gains_tail,
@@ -5508,6 +5505,15 @@ def _export_staged_result(
         "summary_path": str(summary_path),
         "summary_sha256": _sha256(summary_path),
     }
+
+
+def _summary_tail_metadata(metadata: Mapping[str, object]) -> Mapping[str, object]:
+    """The tail step's metadata as the summary holds it.
+
+    The summary's sample_checks section holds the tail step's records.
+    """
+
+    return {key: value for key, value in metadata.items() if key != "sample_checks"}
 
 
 def _merged_stage_signals(

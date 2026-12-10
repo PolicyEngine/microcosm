@@ -400,6 +400,18 @@ def test_a_full_tail_step_passes_no_recording_and_adds_no_key(
     assert "sample_checks" not in metadata
 
 
+def test_a_full_export_hands_on_the_tail_steps_metadata_itself(base) -> None:
+    """Review round 1: a full build passes the tail step's own metadata to the
+    E01000 reconciliation and the summary, not a copy of it."""
+
+    full = {"record_count": 2}
+    assert base._summary_tail_metadata(full) is full
+    tail = base.TAIL_TRANSFER_CONCENTRATION_CHECK
+    sampled = {"record_count": 2, "sample_checks": {tail: {"passed": True}}}
+    assert base._summary_tail_metadata(sampled) == {"record_count": 2}
+    assert "sample_checks" in sampled
+
+
 def _call_name(node: ast.Call) -> str | None:
     function = node.func
     if isinstance(function, ast.Name):
