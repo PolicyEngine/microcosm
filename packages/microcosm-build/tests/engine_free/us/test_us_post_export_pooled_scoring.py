@@ -352,6 +352,7 @@ def test_pooled_scoring_writes_the_serial_scorers_bytes_at_any_worker_count(
             "max_units_per_worker": None,
             "max_attempts": 2,
             "max_units_ahead": None,
+            "planned_worker_peak_bytes": None,
             "worker_environment_variables": [],
             "units": {"reform": reform_units},
             "merged_baseline_fallback": None,
@@ -381,6 +382,112 @@ def test_pooled_scoring_writes_the_serial_scorers_bytes_at_any_worker_count(
         if event["event"] == "calculate":
             periods[(event["pid"], event["engine"])].append(event["period"])
     assert periods and all(found == sorted(found) for found in periods.values())
+
+
+def test_a_pool_held_for_free_memory_writes_the_serial_scorers_bytes(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+    capsys,
+) -> None:
+    """Tracker task 2.6 · 3: with the machine's free memory below one
+    worker's planned peak, the pool holds new units while one runs, so the
+    reform units run one at a time. Every output and the manifests' block
+    are still the serial scorer's bytes; the execution record (run metadata)
+    holds the hold's figures, and a line is printed when the hold starts and
+    when it ends."""
+    from microcosm.build import worker_pool as worker_pool_module
+
+    plan, fit = _release_plan(builder)
+    serial, _ = _certify_outputs(
+        builder,
+        _serial_scorer(builder, plan, tmp_path / "serial"),
+        plan,
+        fit,
+        tmp_path / "serial" / "release",
+    )
+    monkeypatch.setattr(worker_pool_module, "_free_memory_bytes", lambda: 1 * GIB)
+    capsys.readouterr()
+    held, execution = _certify_outputs(
+        builder,
+        _pooled_scorer(
+            builder,
+            plan,
+            tmp_path / "held",
+            3,
+            planned_worker_peak_bytes=8 * GIB,
+        ),
+        plan,
+        fit,
+        tmp_path / "held" / "release",
+    )
+    printed = capsys.readouterr().out
+
+    assert canonical_result_bytes(held) == canonical_result_bytes(serial)
+    reform_units = _reform_unit_count(plan)
+    assert execution.get("planned_worker_peak_bytes") == 8 * GIB
+    report = execution["report"]
+    assert report["units_completed"] == reform_units
+    assert report["max_live_workers"] == 1
+    assert {
+        name: report.get(name)
+        for name in ("holds", "units_sent_while_held", "lowest_free_memory_bytes")
+    } == {
+        "holds": 1,
+        "units_sent_while_held": reform_units,
+        "lowest_free_memory_bytes": 1 * GIB,
+    }
+    assert report.get("held_seconds", 0) > 0
+    held_lines = [line for line in printed.splitlines() if "free memory" in line]
+    assert len(held_lines) == 2, printed
+    assert "1.00 GiB free" in held_lines[0]
+    assert "8.00 GiB" in held_lines[0]
+    assert "run ended" in held_lines[1]
+
+
+def test_the_execution_record_adds_up_every_pools_holds(builder) -> None:
+    """A scorer that replaced its pool reports both pools' holds: their
+    counts and times added, and the lowest free memory either read."""
+    from microcosm.build.worker_pool import WorkerPoolReport
+
+    def report(holds, seconds, lowest, sent):
+        return WorkerPoolReport(
+            worker_starts=1,
+            units_completed=1,
+            failed_attempts=(),
+            max_live_workers=1,
+            peak_worker_memory_bytes=None,
+            workers_stopped_over_cap=0,
+            holds=holds,
+            held_seconds=seconds,
+            lowest_free_memory_bytes=lowest,
+            units_sent_while_held=sent,
+        )
+
+    record = builder._worker_pool_reports_record(
+        [
+            report(1, 2.5, 3 * GIB, 2),
+            report(2, 1.0, 2 * GIB, 1),
+            report(0, 0.0, None, 0),
+        ]
+    )
+    assert {
+        name: record.get(name)
+        for name in (
+            "holds",
+            "held_seconds",
+            "lowest_free_memory_bytes",
+            "units_sent_while_held",
+        )
+    } == {
+        "holds": 3,
+        "held_seconds": 3.5,
+        "lowest_free_memory_bytes": 2 * GIB,
+        "units_sent_while_held": 3,
+    }
+    unheld = builder._worker_pool_reports_record([report(0, 0.0, None, 0)])
+    assert unheld.get("lowest_free_memory_bytes", "absent") is None
 
 
 def _fixture_consumer(asks):
@@ -2534,6 +2641,7 @@ def test_a_failed_check_that_does_not_stop_certification_cancels_nothing(
             "reform_coverage_smoke.json",
             "reform_validation.json",
             "us_medicare_irmaa_holdout.json",
+            "us_snap_caseload_composition_holdout.json",
             "us_ssi_social_security_holdout.json",
         }
         smoke = json.loads((release_dir / "reform_coverage_smoke.json").read_text())

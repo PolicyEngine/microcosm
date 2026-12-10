@@ -134,6 +134,12 @@ def require_declared_built_levels(
     - the built rows: each mode that declares built rows of the ladder's
       family declares this geography, at this level.
 
+    A mode may declare the family in more than one built entry: the local
+    modes also declare the state totals of the feed, which ``--families``
+    turns on (``state_population``, microcosm#1528). The entries of a mode
+    are read together. One of them declares the geography, and none gives it
+    another level. An entry need not name a geography that is not its own.
+
     It reads the two packaged declarations only, never a build's rows.
 
     Raises:
@@ -150,19 +156,28 @@ def require_declared_built_levels(
             )
     for product_name, product in declarations.products.items():
         for mode in product.mode_names:
-            for built in declarations.declaration(product_name, mode).built:
-                if built.family != ladder.spec_family:
-                    continue
-                for level in ladder.levels:
-                    declared = built.levels.get(level.geography)
-                    if declared is None:
+            family_rows = [
+                built
+                for built in declarations.declaration(product_name, mode).built
+                if built.family == ladder.spec_family
+            ]
+            if not family_rows:
+                continue
+            for level in ladder.levels:
+                declared = [
+                    built.levels[level.geography]
+                    for built in family_rows
+                    if level.geography in built.levels
+                ]
+                if not declared:
+                    problems.append(
+                        f"{product_name}/{mode} declares no built "
+                        f"{ladder.spec_family} row for geography {level.geography!r}"
+                    )
+                for other in dict.fromkeys(declared):
+                    if other != level.level:
                         problems.append(
-                            f"{product_name}/{mode} declares no built "
-                            f"{built.family} row for geography {level.geography!r}"
-                        )
-                    elif declared != level.level:
-                        problems.append(
-                            f"{product_name}/{mode} declares the level {declared!r} "
+                            f"{product_name}/{mode} declares the level {other!r} "
                             f"for geography {level.geography!r}, not {level.level!r}"
                         )
     if problems:

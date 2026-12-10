@@ -99,6 +99,13 @@ from microcosm.build.resource_plan import (
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import acs_sources
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
+from microcosm.build.us_runtime.acs_local_auto_loans import (
+    load_acs_local_auto_loans_donor,
+)
+from microcosm.build.us_runtime.acs_local_cps_predictors import (
+    ACS_LOCAL_OBBBA_INPUTS_ISSUE,
+    AcsLocalDonor,
+)
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     acs_local_esi_premium_gate_payload,
     acs_local_esi_premium_gates,
@@ -122,6 +129,9 @@ from microcosm.build.us_runtime.acs_local_income import (
     acs_local_income_transfer_signal_gate,
     require_acs_local_income_donor,
 )
+from microcosm.build.us_runtime.acs_local_overtime import (
+    load_acs_local_overtime_donor,
+)
 from microcosm.build.us_runtime.acs_local_receipt_anchors import (
     ACS_LOCAL_RECEIPT_ANCHOR_ISSUE,
     acs_local_receipt_anchor_signal_gate,
@@ -133,6 +143,7 @@ from microcosm.build.us_runtime.acs_local_ssi_disability import (
     require_acs_local_ssi_disability_donor,
     with_acs_local_ssi_disability_criteria,
 )
+from microcosm.build.us_runtime.acs_local_tips import load_acs_local_tips_donor
 from microcosm.build.us_runtime.acs_local_voluntary_filing import (
     ACS_LOCAL_VOLUNTARY_FILING_ISSUE,
     load_acs_local_voluntary_filing_donor,
@@ -375,6 +386,47 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "(pu2023.csv) for the ACS rows' SSI disability criteria "
             f"({ACS_LOCAL_SSI_DISABILITY_ISSUE}). Defaults to the canonical "
             "cache, downloading the pinned 3.73 GB file on first use."
+        ),
+    )
+    parser.add_argument(
+        "--sipp-tip-donor",
+        type=Path,
+        help=(
+            "Local copy of the donor release's sha-pinned SIPP 2023 tip "
+            "extract for the ACS rows' tip income "
+            f"({ACS_LOCAL_OBBBA_INPUTS_ISSUE}). Defaults to the canonical "
+            "cache, downloading the pinned file on first use."
+        ),
+    )
+    parser.add_argument(
+        "--org-wages-donor",
+        type=Path,
+        help=(
+            "Local copy of the donor release's content-pinned 2024 CPS ORG "
+            "wage donor (census_cps_org_2024_wages.csv.gz) for the ACS rows' "
+            f"FLSA overtime premium ({ACS_LOCAL_OBBBA_INPUTS_ISSUE}). Defaults "
+            "to the canonical cache, building it from the twelve 2024 Census "
+            "basic-month files on first use."
+        ),
+    )
+    parser.add_argument(
+        "--scf-summary-extract",
+        type=Path,
+        help=(
+            "Local copy of a pinned SCF 2022 summary-extract member "
+            "(rscfp2022.dta) for the ACS households' car-loan interest "
+            f"({ACS_LOCAL_OBBBA_INPUTS_ISSUE}). Defaults to the canonical "
+            "cache, fetching the current reissue on first use."
+        ),
+    )
+    parser.add_argument(
+        "--scf-full-extract",
+        type=Path,
+        help=(
+            "Local copy of the pinned SCF 2022 full-extract member "
+            "(p22i6.dta) for the ACS households' car-loan interest "
+            f"({ACS_LOCAL_OBBBA_INPUTS_ISSUE}). Defaults to the canonical "
+            "cache, fetching it on first use."
         ),
     )
     parser.add_argument(
@@ -724,6 +776,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     voluntary_filing_donor, voluntary_filing_identity = _load_voluntary_filing_donor(
         ssi_disability_identity
     )
+    # microcosm#1720: the tip, overtime and car-loan donors, verified before
+    # the ACS fetch for the same reason.
+    obbba_input_donors = _load_obbba_input_donors(args)
     base_rows = _row_counts(base)
     base_mass = float(base.weights_for("household").total)
     puma_ladder_sha256 = _sha256(args.puma_ladder)
@@ -785,6 +840,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         wic_take_up=True,
         # microcosm#1387: ACS SEMP already includes own-partnership income.
         semp_covers_partnership_income=True,
+        # microcosm#1720: the donor's tip, overtime and car-loan models on
+        # the ACS rows, after every other ACS-only step and before pooling.
+        **obbba_input_donors,
         donor_channel=args.donor_channel,
         seed=args.seed,
         n_estimators=args.n_estimators,
@@ -794,6 +852,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         drop_group_quarters_children=drop_group_quarters_children,
         **location_options,
     )
+    del obbba_input_donors
     _require_puma_ladder_assignment(result)
     location_gate = None
     if block_location:
@@ -975,6 +1034,10 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     summary["acs_local_coverage_anchors"] = result.provenance.get(
         "acs_local_coverage_anchors"
     )
+    # microcosm#1720: the ACS rows' tip income, FLSA overtime premium and
+    # car-loan interest from the donor's own models; recorded, never graded.
+    for key in _OBBBA_INPUT_RECEIPTS:
+        summary[key] = result.provenance.get(key)
     summary.update(immigration)
     summary.update(work_disability)
     summary.update(income)
@@ -1361,6 +1424,56 @@ def _load_voluntary_filing_donor(
             "The pinned full SIPP 2023 donor for the ACS local voluntary-filing "
             f"model ({ACS_LOCAL_VOLUNTARY_FILING_ISSUE}) is unavailable: {exc}"
         ) from exc
+
+
+#: The staging summary entries of the three OBBBA input stages
+#: (microcosm#1720), copied from the multispine provenance.
+_OBBBA_INPUT_RECEIPTS: tuple[str, ...] = (
+    "acs_local_tips",
+    "acs_local_overtime",
+    "acs_local_auto_loans",
+)
+
+
+def _load_obbba_input_donors(args: argparse.Namespace) -> dict[str, AcsLocalDonor]:
+    """The tip, overtime and car-loan donors, as multispine keyword arguments.
+
+    Each is the donor release's own file read through its own loader and
+    checked against its pins (microcosm#1720): the SIPP 2023 tip extract, the
+    2024 CPS ORG wage donor and the SCF 2022 summary and full extracts. A path
+    given on the command line is read as given; otherwise the canonical cache
+    is read, fetching the file there on first use.
+    """
+
+    loaders = (
+        (
+            "tips_donor",
+            "SIPP 2023 tip extract (--sipp-tip-donor)",
+            lambda: load_acs_local_tips_donor(args.sipp_tip_donor),
+        ),
+        (
+            "overtime_donor",
+            "2024 CPS ORG wage donor (--org-wages-donor)",
+            lambda: load_acs_local_overtime_donor(args.org_wages_donor),
+        ),
+        (
+            "auto_loans_donor",
+            "SCF 2022 extracts (--scf-summary-extract, --scf-full-extract)",
+            lambda: load_acs_local_auto_loans_donor(
+                args.scf_summary_extract, args.scf_full_extract
+            ),
+        ),
+    )
+    donors: dict[str, AcsLocalDonor] = {}
+    for keyword, label, load in loaders:
+        try:
+            donors[keyword] = load()
+        except (OSError, ValueError) as exc:
+            raise SystemExit(
+                f"The pinned {label} for the ACS local OBBBA inputs "
+                f"({ACS_LOCAL_OBBBA_INPUTS_ISSUE}) is unavailable: {exc}"
+            ) from exc
+    return donors
 
 
 def _with_local_voluntary_filing(
@@ -2338,8 +2451,9 @@ def _group_quarters_children_limitation(
         "treatment": (
             "Remove these records from the staged population before the "
             "transfer. They leave every fiscal total as well as SPM "
-            "measurement; calibration to the PUMA-ladder population marginals "
-            "re-spreads their weight. Every other group-quarters record stays."
+            "measurement; calibration to the state and district population "
+            "marginals re-spreads their weight. Every other group-quarters "
+            "record stays."
         ),
         "flip_condition": receipt.get("flip_condition"),
         "counts": {

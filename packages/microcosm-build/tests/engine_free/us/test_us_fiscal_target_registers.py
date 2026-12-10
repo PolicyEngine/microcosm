@@ -17,6 +17,8 @@ The pinned-feed tests compile the pinned feed under four flag sets and pin
 the full registry JSON, and pin the exclusion receipt; they were measured
 again on the feed at 13294b93. They run only when
 ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed.
+The feed's scope has since taken the Census Vintage 2025 state age rows
+(microcosm#1528); none of the four compiles reads them, and the pins hold.
 """
 
 from __future__ import annotations
