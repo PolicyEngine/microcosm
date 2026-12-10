@@ -30,8 +30,9 @@ the household weights and the person spine tag, and no engine runs:
    rule, not a flag the Census publishes.
 6. **Districts**: one line per congressional district and spine with the
    households, their weight, the Kish effective sample size over rows and
-   over distinct source households, and the spine's share of the district's
-   weight.
+   over distinct source households (by the pre-clone source ID, which a
+   donor household's support clones share), and the spine's share of the
+   district's weight.
 
 Weights are the staging household weights (a person and a tax unit take
 their household's), so each spine's totals are at its pooled scale. Every
@@ -60,7 +61,7 @@ from microcosm.build.us_runtime.acs_transfer import (
     acs_transfer_execution_contract_identity,
 )
 from microcosm.build.us_runtime.base_pool import spine_column
-from microcosm.build.us_runtime.support_provenance import spine_source_id_column
+from microcosm.build.us_runtime.support_provenance import support_source_id_column
 from microcosm.build.us_runtime.voluntary_filing import (
     US_VOLUNTARY_FILING_OUTPUT_COLUMNS,
 )
@@ -195,8 +196,8 @@ def acs_local_start_receipt_columns() -> dict[str, tuple[str, ...]]:
 
     A reader of a staging H5 reads these where the table has them. The
     receipts record an absent optional column; only the links, the age, the
-    state and the person spine tag are required. The household spine-record
-    ID is read only to count distinct source households per district.
+    state and the person spine tag are required. The household pre-clone
+    source ID is read only to count distinct source households per district.
     """
 
     components = tuple(
@@ -227,7 +228,7 @@ def acs_local_start_receipt_columns() -> dict[str, tuple[str, ...]]:
         "household": (
             *_HOUSEHOLD_REQUIRED,
             ACS_LOCAL_START_RECEIPT_DISTRICT_COLUMN,
-            spine_source_id_column("household"),
+            support_source_id_column("household"),
         ),
     }
 
@@ -260,7 +261,9 @@ def acs_local_start_receipts(
     tag = spine_column("person")
     if tag not in person:
         raise ValueError(f"Start receipts need the person spine tag {tag!r}.")
-    source_id = spine_source_id_column("household")
+    # The pre-clone ID: R1's pool keeps the base's, which a donor household's
+    # support clones share, and gives each ACS household its own.
+    source_id = support_source_id_column("household")
     source_households = household[source_id] if source_id in household else None
     layout = _layout(
         person=person,
@@ -295,7 +298,9 @@ def acs_local_start_receipts(
         "tax_unit_structure": _tax_unit_structure_block(person, tax_unit, layout),
         "people_without_ssn": _people_without_ssn_block(person, layout),
         "top_coded_incomes": _top_coded_incomes_block(person, layout),
-        "districts": _districts_block(household, layout, source_households),
+        "districts": _districts_block(
+            household, layout, source_households, source_id_column=source_id
+        ),
     }
 
 
@@ -749,12 +754,14 @@ def _districts_block(
     household: pd.DataFrame,
     layout: _Layout,
     source_households: pd.Series | None,
+    *,
+    source_id_column: str,
 ) -> dict[str, Any]:
     """One line per district and spine: households, weight and Kish ESS.
 
     The ESS over source households first sums the weights of the households
-    that share a source record (a donor household's support clones), so it
-    counts how many distinct survey households the district's weight rests
+    that share a pre-clone source ID (a donor household's support clones), so
+    it counts how many distinct survey households the district's weight rests
     on. A household without a source ID counts as its own source.
     """
 
@@ -762,6 +769,7 @@ def _districts_block(
     block: dict[str, Any] = {
         "column": column,
         "present": column in household,
+        "source_id_column": source_id_column,
         "source_household_ids": source_households is not None,
     }
     if column not in household:

@@ -4038,19 +4038,21 @@ def test_acs_local_start_receipts_provenance_is_limited_to_reviewed_boundaries()
     """Pin the start receipts by spine and state (#2022).
 
     Only the entry point reads the person spine tag and the household
-    spine-record ID, and only the column list names them for a staging
+    pre-clone source ID, and only the column list names them for a staging
     reader; the blocks receive codes and values, never a provenance column.
+    The raw spine-record ID is never read.
     """
 
     source = (_US_RUNTIME / "acs_local_start_receipts.py").read_text()
     boundaries = ("acs_local_start_receipt_columns", "acs_local_start_receipts")
-    for factory in ("spine_column", "spine_source_id_column"):
+    for factory in ("spine_column", "support_source_id_column"):
         assert (
             tuple(
                 sorted(caller for caller, _line in _function_callers(source, factory))
             )
             == boundaries
         )
+    assert not _function_callers(source, "spine_source_id_column")
     tree = ast.parse(source)
     remaining = ast.Module(
         body=[

@@ -95,7 +95,10 @@ def _tables() -> dict[str, pd.DataFrame]:
             "household_id": [1, 2, 3, 4, 5, 6],
             "state_fips": [6, 6, 36, 6, 36, 36],
             "congressional_district_geoid": [601, 601, 3601, 601, 3601, 3602],
-            "household_spine_source_id": ["s1", "s1", "s3", "a4", "a5", None],
+            # The pre-clone ID: R1's pool keeps the base's (shared by a donor
+            # household's clones) and gives each ACS household its own, which
+            # may repeat a donor's value.
+            "household_source_id": [1, 1, 3, 1, 5, 6],
         }
     )
     return {"person": person, "tax_unit": tax_unit, "household": household}
@@ -316,6 +319,7 @@ def test_districts_give_kish_ess_over_rows_and_source_households() -> None:
     block = _receipts()["districts"]
 
     assert block["present"] is True
+    assert block["source_id_column"] == "household_source_id"
     assert block["source_household_ids"] is True
     lines = {
         (line["congressional_district_geoid"], line["spine"]): line
@@ -336,9 +340,33 @@ def test_districts_give_kish_ess_over_rows_and_source_households() -> None:
     assert clones["source_households"] == 1
     assert clones["kish_ess_source_households"] == pytest.approx(1.0)
     assert clones["district_weight_share"] == pytest.approx(30 / 70)
-    # A household without a source ID counts as its own source.
+    # An ACS household whose own ID repeats the donor's source ID stays on
+    # its spine's line.
+    assert lines[("0601", ACS)]["households"] == 1
+    assert lines[("0601", ACS)]["source_households"] == 1
     assert lines[("3602", ACS)]["source_households"] == 1
     assert lines[("3602", ACS)]["district_weight_share"] == 1.0
+
+
+def test_households_without_a_source_id_count_as_their_own_source() -> None:
+    tables = _tables()
+    # The two donor clones of district 0601 lose their source ID: they no
+    # longer group, so the ESS over sources is the ESS over rows.
+    tables["household"]["household_source_id"] = pd.array(
+        [None, None, 3, 1, 5, 6], dtype="Int64"
+    )
+
+    lines = {
+        (line["congressional_district_geoid"], line["spine"]): line
+        for line in _receipts(tables)["districts"]["lines"]
+    }
+
+    clones = lines[("0601", ASEC)]
+    assert clones["source_households"] == 2
+    assert clones["kish_ess_source_households"] == pytest.approx(
+        clones["kish_ess_rows"]
+    )
+    assert lines[("0601", ACS)]["source_households"] == 1
 
 
 def test_absent_optional_columns_are_recorded_not_refused() -> None:
@@ -350,7 +378,7 @@ def test_absent_optional_columns_are_recorded_not_refused() -> None:
         columns=["filing_status_input", "would_file_taxes_voluntarily"]
     )
     tables["household"] = tables["household"].drop(
-        columns=["congressional_district_geoid", "household_spine_source_id"]
+        columns=["congressional_district_geoid", "household_source_id"]
     )
 
     receipts = _receipts(tables)
@@ -376,12 +404,11 @@ def test_absent_optional_columns_are_recorded_not_refused() -> None:
 
 def test_districts_without_source_ids_still_give_the_row_ess() -> None:
     tables = _tables()
-    tables["household"] = tables["household"].drop(
-        columns=["household_spine_source_id"]
-    )
+    tables["household"] = tables["household"].drop(columns=["household_source_id"])
 
     block = _receipts(tables)["districts"]
 
+    assert block["source_id_column"] == "household_source_id"
     assert block["source_household_ids"] is False
     line = block["lines"][1]
     assert line["kish_ess_rows"] == pytest.approx(1.8)
@@ -457,7 +484,7 @@ def test_the_reader_asks_for_every_input_and_the_spine_tag() -> None:
         "household_id",
         "state_fips",
         "congressional_district_geoid",
-        "household_spine_source_id",
+        "household_source_id",
     )
 
 
