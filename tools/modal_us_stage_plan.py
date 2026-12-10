@@ -1315,6 +1315,13 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
             # option can point it at a path the container lacks. Staging the
             # file as a pinned volume input (a HomeSeed) is a follow-up.
             "--sipp-donor",
+            # microcosm#1720 OBBBA inputs: the same for the donor release's
+            # pinned SIPP tip extract, CPS ORG wage donor and SCF 2022
+            # extracts, each read from its canonical cache.
+            "--sipp-tip-donor",
+            "--org-wages-donor",
+            "--scf-summary-extract",
+            "--scf-full-extract",
             # The household-location flags (#696). The runner never passes
             # them, so a staging plan keeps the default `legacy` rule and no
             # option can switch it to block_v1, reseed its draw or clone it.
