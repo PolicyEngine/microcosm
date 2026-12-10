@@ -139,7 +139,15 @@ or country mapping.
 Each ordinary behavioral job has a Python 3.13/3.14 matrix and reports the 25
 slowest tests. The engine-free job installs no country extra, always runs every
 engine-free test, and distributes files across four pytest workers (the
-runner's four vCPUs) with `--dist loadfile`.
+runner's four vCPUs) with `--dist loadfile`. It passes
+`--freeze-objects-between-files` (`test_support.freeze_objects_between_files`,
+which the root `conftest.py` registers): each test file starts by collecting
+garbage and freezing every object still alive (`gc.freeze()`), so a full
+`gc.collect()` during the file scans only what the file created rather than the
+roughly 2.7 million objects a worker holds after collecting the tests, mostly
+packaged country specs. While the option is on, `gc.get_referrers()` and
+`gc.get_objects()` unfreeze every object before they list, so a test that asks
+what still refers to an object also sees caches created before its file.
 Changed-file selection only controls the more resource-intensive country jobs.
 A documentation-only pull request selects neither country; a US-only or UK-only
 pull request selects that country; shared, mixed, unknown, or empty changed-path

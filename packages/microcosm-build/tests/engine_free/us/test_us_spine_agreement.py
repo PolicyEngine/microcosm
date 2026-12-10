@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 from dataclasses import dataclass
 
 import numpy as np
@@ -16,11 +18,11 @@ from microcosm.build.us_runtime.spine_agreement import (
     DEFAULT_INCIDENCE_RATIO_BOUNDS,
     DEFAULT_QUANTILE_ENVELOPE_TOLERANCE,
     DEFAULT_SPINE_AGREEMENT_QUANTILES,
-    US_SPINE_AGREEMENT_REGISTRY,
     SpineAgreementSpec,
     default_spine_agreement_registry,
     normalize_transfer_family_name,
     spine_agreement_gate,
+    us_spine_agreement_registry,
     validate_spine_agreement_registry,
 )
 from microcosm.build.us_runtime.support_provenance import (
@@ -56,10 +58,31 @@ class _Frame:
         return _Weights(np.asarray(self._weights[entity], dtype=np.float64))
 
 
+def test_importing_the_us_runtime_does_not_build_the_registry() -> None:
+    """A spawned worker imports the US runtime; it should not pay for the
+    take-up contract the registry is built from unless it checks agreement."""
+
+    loaded = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import microcosm.build.us_runtime\n"
+            "from microcosm.build.us_runtime import spine_agreement, take_up_contract\n"
+            "print(take_up_contract.load_take_up_contract.cache_info().currsize,"
+            " spine_agreement.us_spine_agreement_registry.cache_info().currsize)",
+        ],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+
+    assert loaded.stdout.split() == ["0", "0"]
+
+
 def test_default_registry_exactly_covers_chartered_agreement_surface() -> None:
     families = declared_acs_transfer_target_families()
     registry = default_spine_agreement_registry()
-    assert registry == US_SPINE_AGREEMENT_REGISTRY
+    assert registry == us_spine_agreement_registry()
     actual = {(spec.entity, spec.family): set(spec.columns) for spec in registry}
     expected: dict[tuple[str, str], set[str]] = {}
     for entity, entity_families in families.items():
@@ -284,10 +307,10 @@ def test_default_registry_rejects_403_shaped_ssi_spine_disagreement() -> None:
 
     tables: dict[str, pd.DataFrame] = {}
     weights: dict[str, list[float]] = {}
-    for entity in sorted({spec.entity for spec in US_SPINE_AGREEMENT_REGISTRY}):
+    for entity in sorted({spec.entity for spec in us_spine_agreement_registry()}):
         columns = {
             column
-            for spec in US_SPINE_AGREEMENT_REGISTRY
+            for spec in us_spine_agreement_registry()
             if spec.entity == entity
             for column in spec.columns
         }

@@ -1,0 +1,108 @@
+"""Keep full garbage collections in a long pytest run from rescanning old objects.
+
+A pytest process that has collected the engine-free tests already tracks about
+2.7 million objects: the packaged country specs that test modules load while
+they are collected, the imported modules and pytest's own items. Every full
+collection, ``gc.collect()``, scans all of them, which takes about half a
+second. Code under test that collects after each batch or request did so
+hundreds of times in one test (microcosm#2006).
+
+With ``--freeze-objects-between-files``, each test file starts by collecting
+garbage and then moving every object still alive out of the collector's scans
+(``gc.freeze()``), before the file's fixtures are set up. A full collection
+during the file then scans only the objects created since the file started.
+Garbage the file creates is collected as before. An object that was alive when
+a file started and later becomes part of an unreachable cycle is not collected
+until the session ends.
+
+``gc.get_referrers()`` and ``gc.get_objects()`` leave frozen objects out, so
+while the option is on both first return every frozen object to the collector
+(``gc.unfreeze()``), and the next test file freezes them again. A test that
+asks what refers to an object therefore still finds a module-level cache that
+existed before its file started.
+"""
+
+from __future__ import annotations
+
+import functools
+import gc
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+OPTION = "--freeze-objects-between-files"
+_PLUGIN_NAME = "freeze-objects-between-files"
+
+
+class FreezeObjectsBetweenFiles:
+    """Freeze the objects alive at the start of each test file."""
+
+    def __init__(self) -> None:
+        self._current_file: Path | None = None
+        self._original_get_referrers = gc.get_referrers
+        self._original_get_objects = gc.get_objects
+
+    def install(self) -> None:
+        """Make the collector's object listings include frozen objects."""
+
+        gc.get_referrers = _with_frozen_objects_visible(self._original_get_referrers)
+        gc.get_objects = _with_frozen_objects_visible(self._original_get_objects)
+
+    def uninstall(self) -> None:
+        """Restore the listings and return every frozen object to the collector."""
+
+        gc.get_referrers = self._original_get_referrers
+        gc.get_objects = self._original_get_objects
+        gc.unfreeze()
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_setup(self, item: pytest.Item) -> None:
+        # The previous file's module fixtures were torn down with its last
+        # test, and this file's are set up after this hook.
+        if item.path == self._current_file:
+            return
+        self._current_file = item.path
+        gc.collect()
+        gc.freeze()
+
+
+def _with_frozen_objects_visible(
+    list_objects: Callable[..., Any],
+) -> Callable[..., Any]:
+    @functools.wraps(list_objects)
+    def list_objects_including_frozen(*args: Any, **kwargs: Any) -> Any:
+        gc.unfreeze()
+        return list_objects(*args, **kwargs)
+
+    return list_objects_including_frozen
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        OPTION,
+        action="store_true",
+        default=False,
+        help=(
+            "at the start of each test file, collect garbage and freeze every "
+            "object still alive (gc.freeze), so full collections during the "
+            "file scan only the objects it created"
+        ),
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if not config.getoption(OPTION):
+        return
+    plugin = FreezeObjectsBetweenFiles()
+    plugin.install()
+    config.pluginmanager.register(plugin, _PLUGIN_NAME)
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    plugin = config.pluginmanager.get_plugin(_PLUGIN_NAME)
+    if plugin is None:
+        return
+    config.pluginmanager.unregister(plugin)
+    plugin.uninstall()

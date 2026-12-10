@@ -8,4 +8,4 @@ while IFS= read -r file; do files+=("$file"); done < <(
 
 /usr/bin/time -v uv run --no-sync pytest "${files[@]}" \
   -n 4 --dist loadfile -v --tb=short --maxfail=1 \
-  --durations=25 -p no:cacheprovider
+  --durations=25 -p no:cacheprovider --freeze-objects-between-files
