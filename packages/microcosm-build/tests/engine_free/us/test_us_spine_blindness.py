@@ -408,6 +408,13 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "cps_source_geography.py",
         "demographics.py",
         "education_assistance_source.py",
+        # Auxiliary attainment class (microcosm#297): an exact (income year,
+        # PERIDNUM) join to the pinned ASEC person member through
+        # spm_role_source's pins, with its signal gate and the S1501 target
+        # helpers; a manifest stage shaped like spm_independence_role. It
+        # predicts no value, reads no spine or support-channel column and
+        # remains subject to the all-runtime source-identity scan.
+        "educational_attainment.py",
         "eligibility_inputs.py",
         "engine_lifecycle.py",
         # MEPS-IC employer-premium input (#454): a base-builder pre-clone
@@ -456,6 +463,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # The national materializer's ledger filter rules (moved from the
         # release tool, microcosm#1728); reads spec metadata only, no frame.
         "ledger_filter_rules.py",
+        # The worker plan, chunk files and worker entry points of the ACS
+        # local release's pooled materialize chunks (microcosm#1900); writes
+        # and reads back prepared household chunks unchanged and treats no
+        # population.
+        "local_materialize_pool.py",
         # Names and loads the ACS local release's declared target
         # construction (us/local_target_construction.json, microcosm#1728);
         # reads no frame and treats no population.

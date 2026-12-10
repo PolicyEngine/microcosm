@@ -20,7 +20,13 @@ from scipy import sparse
 from microcosm.build.us_runtime.chronicle_feed import (
     load_us_chronicle_county_facts_pin,
 )
+from microcosm.build.us_runtime.local_materialize_pool import (
+    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
+)
 from microcosm.calibrate import TargetSpec
+from test_support.microcosm_build.us_local_materialize_pool import (
+    materialize_stand_in,
+)
 from test_support.paths import paths_for
 
 
@@ -929,12 +935,7 @@ def _materialize_county_fixture(
         ]
     )
     parents = [_state_spec(), _state_spec("adjusted_gross_income", 1000.0)]
-    surface = SimpleNamespace(
-        registry=TargetRegistry(parents, country="us"),
-        ri_substitutions=[],
-        soi_receipt={},
-        levels_left_out=[],
-    )
+    surface = module.AdminSurface(TargetRegistry(parents, country="us"), [], {})
     populations = {
         "state": {1: 200.0},
         "county": {1001: 80.0, 1003: 120.0},
@@ -1033,7 +1034,12 @@ def _materialize_county_fixture(
         seen.extend(specs)
         return materialized
 
-    monkeypatch.setattr(module, "materialize_chunked", fake_materialize)
+    monkeypatch.setattr(
+        module,
+        "prepare_materialize_chunks",
+        materialize_stand_in(module, fake_materialize),
+    )
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
     county_reads = []
 
     # The SOI rows plus every ACS county table, in the pinned row shape;

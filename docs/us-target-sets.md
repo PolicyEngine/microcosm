@@ -51,12 +51,17 @@ Each mode states three things:
 
    The selection is each clause's targets in declaration order, and the
    compile order inside a clause. The local `--families` option turns
-   clauses on by id (`snap`, `medicaid`, `soi`).
+   clauses on by id (`snap`, `medicaid`, `soi`, `age`); its default names
+   all four.
 2. **Built rows.** The rows a tool makes outside the compile: the population
    totals from the PUMA ladder (`--geographies`), and in `state_county` the
-   county SOI shares and the ACS household rows from the county facts. The
-   selector does not make them. The declaration names their family and
-   levels, so that it states the whole target set.
+   county SOI shares and the ACS household rows from the county facts. With
+   the `age` clause on, the state totals are the feed's Census Vintage 2025
+   all-ages rows (`state_population`), and the district and county totals
+   keep their ladder shares of them
+   ([the state age groups note](us-acs-local-state-age.md)). The selector
+   does not make them. The declaration names their family and levels, so
+   that it states the whole target set.
 3. **Rationale.** Each clause and built entry says why the product keeps
    those rows, as the UK membership files
    (`uk/target_reference_membership.json`,
@@ -116,7 +121,8 @@ microcosm#1760), with the national-to-state pass of 1 December 2026 (decision
 2 of microcosm#1760). The `TargetRegistry` version is an order-sensitive
 content hash. The last column gives the counts on the previous pin,
 `41b2fb2`, where the counts and versions were the same as on main
-`0f963ac77`, before the declarations:
+`0f963ac77`, before the declarations. The local rows are those of
+`--families snap,medicaid,soi`, the default until microcosm#1528:
 
 | Product | Mode | Targets | Registry version | On `41b2fb2` |
 |---|---|---:|---|---:|
@@ -162,6 +168,34 @@ all of these. The pinned-feed tests run when `MICROCOSM_US_CHRONICLE_FACTS`
 names the feed, and the population test also needs
 `MICROCOSM_US_PUMA_LADDER_ARTIFACT`.
 
+### With the `age` clause (microcosm#1528)
+
+The pinned feed's scope also lists the Census Vintage 2025 state age rows,
+816 rows at the same Chronicle commit
+([the re-pin note](us-chronicle-feed-repin.md)). No clause above reads the
+new rows, so every local surface of `--families snap,medicaid,soi` keeps the
+count and version of the table above. The `age` clause, on by default, adds
+the 765 state age groups (51 × 15) to each local mode, after the rows of the
+other three clauses:
+
+| Mode | Targets with `age` | Registry version |
+|---|---:|---|
+| `state` | 5,247 compiled + 487 population = **5,734** | `411494cb221c` (compiled) |
+| `totals` | 918 compiled | `dfdfec16f1cc` |
+| `full` | 26,126 compiled | `404fd7443099` |
+| `state_cd` | 26,126 compiled | `404fd7443099` |
+| `state_county` | 5,247 compiled, then the county rows | `411494cb221c` (compiled) |
+
+Measured on 9 December 2026, after microcosm#1720 took the 102 state SOI
+premium tax credit rows out of every local mode (5,349, 1,020 and 26,228
+compiled before). `test_us_target_sets.py` pins the five
+surfaces, and that the first rows of each are the surface without the clause,
+in the same order. Each mode also leaves out the compile's 18 country rows of
+`census_population`. With the clause the 487 population rows keep their names
+and take the Vintage 2025 levels, so the version of the 5,734 differs from
+the 4,969's beyond the added rows. It is not pinned: it has not been measured
+on the pinned ladder.
+
 ### The state rows of the two production surfaces
 
 The production national builds use `national_state`. The production local
@@ -186,6 +220,14 @@ CMS ACA rows in their place, and the local build fits no ACA row yet.
 `national_state` also has 439 country rows. `local` `state` has none, and it
 has 436 district population rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
+
+The table is the local surface without the `age` clause. With it, `local`
+`state` has 816 `census_population` state rows: the 765 Vintage 2025 age
+groups (51 states × 15, compiled) and the 51 state totals of the same
+estimates (built). Its state rows are then 5,298. The two products bind
+different age rows: `national_state` the Vintage 2024 groups in 18 five-year
+bands, and `local` the Vintage 2025 groups in 15 bands (single years to age
+5, then 6 to 11, 12 to 17, 18 to 24, ten-year groups to 74, and 75 and over).
 
 ## A typed resource of the spec bundle
 
@@ -262,7 +304,10 @@ it:
 - The local clauses name their families and levels. The SNAP and Medicaid
   clauses keep state rows. The SOI clause keeps state rows in `state` and
   `state_county`, and state and district rows in `totals`, `full` and
-  `state_cd`.
+  `state_cd`. The age clause keeps the state rows of one record set, the
+  Census Vintage 2025 state age groups, so the compile's other
+  `census_population` state rows (the Vintage 2024 groups) stay out of the
+  local modes.
 
 Before the declarations, the local SNAP, Medicaid, `totals`, `full` and
 `state_cd` filters did not test the level: they kept every row that carries
@@ -312,15 +357,18 @@ On the pinned feed:
 | `cms_medicaid` | `country` | 3 | every local mode |
 | `irs_soi` | `country` | 387 | every local mode |
 | `irs_soi` | `congressional_district` | 21,800 | `state` and `state_county` |
+| `census_population` | `country` | 18 | every local mode, with the `age` clause on |
 
 The district rows are the district file's 50 bound measures x 436 districts.
 On the previous pin, `41b2fb2`, the two SOI counts were 441 and 22,996, and at the re-pin the country count was 402.
 
 `test_us_target_sets.py` pins these counts for each mode with the pinned
 feed. It also holds, with no feed, that the declared `left_out_levels` are
-these levels and no other. After a feed re-pin, a row of one of the three
-families at a new level (for example a county SNAP row) stops the local
-build at the selection, with its family and level in the error. The answer is
+these levels and no other. After a feed re-pin, a row of one of the four
+families at a new level (for example a county SNAP row, or a district age
+row) stops the local build at the selection, with its family and level in
+the error. A clause that `--families` turned off refuses nothing: a run of
+`--families snap,medicaid,soi` names no `census_population` row. The answer is
 a reviewed edit of the file: add the level to the clause's `levels`, or to
 its `left_out_levels` with a reason. The national modes list no level, so
 they leave no row out by level.
@@ -358,7 +406,11 @@ check of the compile does not read it. `us_ladder_population` holds each
 ladder level to the declared target sets when the file loads, which is when
 the local tool starts (`require_declared_built_levels`): the level is a value
 of the level rule, and each local mode that declares built rows of the
-ladder's family declares that geography at that level. It reads the two
+ladder's family declares that geography at that level. A mode's built entries
+of the family are read together (microcosm#1528): the local modes declare the
+ladder's rows in `population` and the feed's state totals in
+`state_population`, which names no ladder geography. One entry declares each
+ladder geography, and none gives it another level. It reads the two
 packaged declarations only, never a build's rows.
 
 ### Refusals
