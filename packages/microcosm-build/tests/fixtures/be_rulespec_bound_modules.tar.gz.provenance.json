@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "be_rulespec_bound_modules_fixture",
+  "use": "test_be_family_benefits_run.py extracts these modules and runs Belgium's family-benefit rules on them.",
+  "source": {
+    "repository": "TheAxiomFoundation/rulespec-be",
+    "commit": "632e1da1110ba881c68165e0cd3c2287b5b8ab08"
+  },
+  "selection": "The twelve modules that be/axiom_rules_bindings.json binds, copied byte for byte from the pinned commit, with the repository's LICENSE and NOTICE.",
+  "members": [
+    "LICENSE",
+    "NOTICE",
+    "be-bru/statutes/family_benefits/basic_amounts.yaml",
+    "be-bru/statutes/family_benefits/eligibility.yaml",
+    "be-bru/statutes/family_benefits/selected_amount.yaml",
+    "be-bru/statutes/family_benefits/social_supplements.yaml",
+    "be-dg/statutes/family_benefits/amounts.yaml",
+    "be-dg/statutes/family_benefits/eligibility.yaml",
+    "be-vlg/statutes/family_benefits/amounts.yaml",
+    "be-vlg/statutes/family_benefits/eligibility.yaml",
+    "be-wal/statutes/family_benefits/amounts.yaml",
+    "be-wal/statutes/family_benefits/eligibility.yaml",
+    "be/statutes/family_benefits/lgaf_amounts.yaml",
+    "be/statutes/family_benefits/regional_routing.yaml"
+  ],
+  "licence": "The encodings are CC BY 4.0, as the archive's LICENSE and NOTICE state, not MIT like this repository.",
+  "integrity": "be/axiom_rules_bindings.json records each module's SHA-256 at the pinned commit, and the bindings loader refuses a module whose bytes differ."
+}

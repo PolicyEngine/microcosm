@@ -347,6 +347,15 @@ from microcosm.build.us_runtime.demographics import (
     population_by_age_from_sim,
     write_demographics,
 )
+from microcosm.build.us_runtime.educational_attainment import (
+    US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
+    US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY,
+    US_EDUCATIONAL_ATTAINMENT_TARGET_MATERIALIZER,
+    attainment_target_person_indicator,
+    load_asec_attainment_sources,
+    us_cps_educational_attainment_signal_gate,
+    with_us_cps_educational_attainment,
+)
 from microcosm.build.us_runtime.engine_lifecycle import (
     EngineVariableModuleScope,
     release_engine_simulation,
@@ -363,6 +372,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
+    require_complete_us_s1501_attainment_cells,
 )
 from microcosm.build.us_runtime.fsa_student_loan_targets import (
     FSA_BOUND_TABLES,
@@ -608,6 +618,7 @@ from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
 from microcosm.build.us_runtime.target_rows import (
     TargetRowAssembler,
     TargetRows,
+    household_values,
     read_target_rows,
     write_target_rows,
 )
@@ -619,6 +630,7 @@ from microcosm.build.us_runtime.warm_start_selection import (
     select_frozen_support,
 )
 from microcosm.build.worker_pool import (
+    MemoryHold,
     WorkerPool,
     WorkerPoolError,
     WorkerPoolReport,
@@ -1192,6 +1204,14 @@ US_SCF_EDUCATION_DEBT_FIT_ARTIFACTS: dict[str, str] = {
     "us_scf_education_debt_calibrated_fit": (
         US_SCF_EDUCATION_DEBT_CALIBRATED_FIT_FILENAME
     ),
+}
+#: The CPS educational-attainment stage's receipt (microcosm#297), in the
+#: build's directory of a ``--cps-educational-attainment`` build: the
+#: derivation record and the signal gate's verdict. Only such a build writes
+#: it, so only its record and manifests bind it, as a diagnostics artifact.
+US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME = "us_cps_educational_attainment.json"
+US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS: dict[str, str] = {
+    "us_cps_educational_attainment": US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME,
 }
 US_ACA_APTC_TARGET_TABLE = "cms_aca_aptc_recipients_by_state"
 US_ACA_TARGET_ROLE_TABLES = {
@@ -1893,6 +1913,33 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Optional local p25i6.dta for --scf-education-debt. When omitted, "
             "the sha-pinned scf2025s.zip is fetched and cached."
+        ),
+    )
+    parser.add_argument(
+        "--cps-educational-attainment",
+        action="store_true",
+        help=(
+            "Carry the auxiliary person column cps_educational_attainment "
+            "(and the raw Census A_HGA it is classified from) by an exact "
+            "(income year, PERIDNUM) join to the pinned official CPS ASEC "
+            "person members (microcosm#297). Auxiliary: no rule reads it; it "
+            "conditions imputation and lets ACS S1501 state attainment targets "
+            "bind. Refuses ACS-spine rows, which carry no PERIDNUM."
+        ),
+    )
+    parser.add_argument(
+        # Not --asec-...: main lets an operator abbreviate
+        # --asec-2023-weeks-unemployed-source to --asec, which a second
+        # option with that prefix would make ambiguous.
+        "--attainment-asec-source",
+        action="append",
+        default=[],
+        metavar="YEAR=PATH",
+        help=(
+            "Optional INCOME_YEAR=PATH mapping to a local copy of the pinned "
+            "official ASEC person archive (asecpubYYcsv.zip) or its person "
+            "CSV, for --cps-educational-attainment. Unmapped income years are "
+            "fetched from census.gov and verified against the same pins."
         ),
     )
     parser.add_argument(
@@ -3548,10 +3595,10 @@ def _sample_supported_targets(
     sampled source households hold a finite, nonzero value of its measure
     inside its filter. A source household counts once, whatever number of its
     copies hold the value. Every other target is kept. ``household`` is the
-    target frame's household table, which carries the source household ID
-    and every filter column: the staged columns, and on a cache miss the
-    columns target compilation writes (a cache hit refuses a filter it holds
-    only as a row). A measure ``target_rows`` stores is read from its row,
+    target frame's household table: the staged columns, which carry the
+    source household ID and every filter column (target compilation refuses
+    a filter it holds only as a row). A measure ``target_rows`` stores is
+    read from its row,
     which must list the households in the table's order; any other measure
     is read from the table.
     """
@@ -4350,12 +4397,12 @@ def _read_target_frame_checkpoint(
     was written.
 
     On a hit, the target frame is ``base_frame``'s tables with its household
-    weights and strata, as target compilation builds it without the columns
-    it writes, whose values the stored rows hold. The registry is compiled as
-    a miss compiles it: a target is kept when its measure and filter are a
-    staged household column or a stored row. A kept target whose filter is
-    a stored row is refused (see :func:`_targets_filtered_by_stored_rows`); a
-    miss writes no file for one.
+    weights and strata, as target compilation builds it; the stored rows hold
+    the values target compilation computes. The registry is compiled as a
+    miss compiles it: a target is kept when its measure and filter are a
+    staged household column or a stored row, and a kept target whose filter
+    is a stored row is refused
+    (:func:`_refuse_targets_filtered_by_stored_rows`).
     """
 
     if not path.exists():
@@ -4428,16 +4475,7 @@ def _read_target_frame_checkpoint(
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
-    filtered_by_rows = _targets_filtered_by_stored_rows(registry, rows)
-    if filtered_by_rows:
-        raise RuntimeError(
-            f"Target cache file {path} cannot serve targets whose filter is a "
-            "column target compilation writes, which it holds only as a target "
-            "row; a build of these targets writes no such file, so it was "
-            "written for other targets. Delete it to compute the targets: "
-            + ", ".join(filtered_by_rows)
-            + "."
-        )
+    _refuse_targets_filtered_by_stored_rows(registry, rows)
     compilation = {
         **compilation,
         "target_frame_checkpoint": {
@@ -5673,6 +5711,7 @@ def _run_input_batches_in_pool(
                 dict(arguments),
             ),
             describe_unit=_describe_input_run_unit,
+            report_hold=partial(_print_pool_hold, f"The {INPUT_RUN_LABELS[run]} run"),
         ) as pool:
             # Each result is taken with next() and every reference to it is
             # dropped before the pool is asked again, as target compilation
@@ -9426,6 +9465,7 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
                 pooling.reform_builder,
             ),
             describe_unit=_describe_post_export_unit,
+            report_hold=partial(_print_pool_hold, "Post-export scoring"),
         )
 
     def _start_pool(self) -> None:
@@ -9801,6 +9841,10 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
             "max_units_per_worker": settings.max_units_per_worker,
             "max_attempts": settings.max_attempts,
             "max_units_ahead": settings.max_units_ahead,
+            # New units and worker starts wait while free memory, less what
+            # busy workers may still grow by, is below this (tracker task
+            # 2.6 · 3).
+            "planned_worker_peak_bytes": settings.planned_worker_peak_bytes,
             # The variables each worker was given: the settings' own and this
             # process's lock-check record.
             "worker_environment_variables": sorted(
@@ -9840,6 +9884,38 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
             super().close()
 
 
+def _print_pool_hold(work: str, hold: MemoryHold) -> None:
+    """One line, naming ``work``, when a pool starts holding new units for
+    lack of free memory, and one when it stops: post-export scoring's, target
+    compilation's and each input run's pool, and the local-area release's
+    materialize pool (``tools/build_us_acs_local_release.py``), through
+    ``report_hold``."""
+
+    def gibibytes(count: int) -> str:
+        return f"{count / 1024**3:.2f} GiB"
+
+    if hold.holding:
+        print(
+            f"{work} holds new units and worker starts: "
+            f"{gibibytes(hold.free_memory_bytes)} free memory, less "
+            f"{gibibytes(hold.growth_bytes)} that busy workers may still grow "
+            "by, is below one worker's planned peak of "
+            f"{gibibytes(hold.planned_worker_peak_bytes)}.",
+            flush=True,
+        )
+        return
+    reason = (
+        "the run ended"
+        if hold.run_ended
+        else f"{gibibytes(hold.free_memory_bytes)} free memory leaves room"
+    )
+    print(
+        f"{work} stopped holding for free memory after "
+        f"{hold.held_seconds:.1f} s: {reason}.",
+        flush=True,
+    )
+
+
 def _worker_pool_reports_record(
     reports: Sequence[WorkerPoolReport],
 ) -> dict[str, object]:
@@ -9849,6 +9925,11 @@ def _worker_pool_reports_record(
         for report in reports
         if report.peak_worker_memory_bytes is not None
     ]
+    lowest_free = [
+        report.lowest_free_memory_bytes
+        for report in reports
+        if report.lowest_free_memory_bytes is not None
+    ]
     return {
         "pools": len(reports),
         "worker_starts": sum(report.worker_starts for report in reports),
@@ -9857,6 +9938,14 @@ def _worker_pool_reports_record(
         "peak_worker_memory_bytes": max(peaks) if peaks else None,
         "workers_stopped_over_cap": sum(
             report.workers_stopped_over_cap for report in reports
+        ),
+        # Holding new work while free memory was below one worker's planned
+        # peak (tracker task 2.6 · 3).
+        "holds": sum(report.holds for report in reports),
+        "held_seconds": sum(report.held_seconds for report in reports),
+        "lowest_free_memory_bytes": min(lowest_free) if lowest_free else None,
+        "units_sent_while_held": sum(
+            report.units_sent_while_held for report in reports
         ),
         # Attempts are numbered within each pool; a unit a stopped run had
         # finished and a fresh pool ran again is counted in both.
@@ -10292,6 +10381,44 @@ def _population_age_household_values(
     return values
 
 
+def _population_attainment_household_values(
+    *,
+    frame: Frame,
+    household: pd.DataFrame,
+    age: np.ndarray,
+    metadata: Mapping[str, str],
+) -> np.ndarray:
+    """Household counts of the persons an ACS S1501 attainment cell counts.
+
+    The cell counts persons in its half-open age band whose auxiliary
+    ``cps_educational_attainment`` class is one the target names
+    (microcosm#297), in its state. A frame without the column cannot
+    materialize the target, so it refuses rather than binding zeros.
+    """
+
+    person = frame.table("person")
+    if US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN not in person.columns:
+        raise RuntimeError(
+            "ACS S1501 attainment targets require the auxiliary person column "
+            f"{US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN}; build with "
+            "--cps-educational-attainment."
+        )
+    indicator = attainment_target_person_indicator(
+        person[US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN].to_numpy(),
+        age,
+        metadata,
+    )
+    values = _collapse_person(frame, indicator)
+    state_fips = metadata.get("state_fips")
+    if not state_fips:
+        raise RuntimeError("ACS S1501 attainment targets are state-grain.")
+    return np.where(
+        household["state_fips"].to_numpy() == int(state_fips),
+        values,
+        0.0,
+    )
+
+
 def _unsupported_ledger_filter_metadata(
     target_specs: Iterable[object],
 ) -> dict[str, tuple[str, ...]]:
@@ -10397,8 +10524,9 @@ def _compile_materialized_target_registry(
 ) -> tuple[TargetRegistry, dict[str, object]]:
     """Keep the targets whose measure and filter ``household_measures`` names.
 
-    ``household_measures`` names the target frame's household columns, or on
-    a cache hit the staged frame's household columns and the stored rows.
+    ``household_measures`` names the target frame's household columns and the
+    stored target rows, whether target compilation just computed the rows or
+    a cache hit read them.
     """
 
     available = frozenset(household_measures)
@@ -10422,24 +10550,33 @@ def _compile_materialized_target_registry(
     }
 
 
-def _targets_filtered_by_stored_rows(
+def _refuse_targets_filtered_by_stored_rows(
     registry: TargetRegistry, rows: TargetRows
-) -> list[str]:
-    """The registry's targets whose filter is a stored row, for messages.
+) -> None:
+    """Refuse the registry's targets whose filter is a stored row.
 
-    Calibration filters a target by a column of the target frame. A miss's
-    target frame holds every column target compilation writes, replacing a
-    staged column of the same name; a cache hit's frame holds only the staged
-    columns, and the file holds the written columns only as rows. So a hit
-    could not filter such a target by the values a miss filters it by, and
-    the target cache holds no registry with one.
+    Calibration filters a target by a column of the target frame, and the
+    target frame holds only the staged columns: target compilation keeps
+    each column it computes only as a target row. Such a target would be
+    filtered by a staged column of the same name, or skipped where there is
+    none, so it is refused, on a cache hit as on a miss. No US target has a
+    filter today.
     """
 
-    return [
+    filtered_by_rows = [
         f"{spec.name} (filter {spec.filter!r})"
         for spec in registry.specs
         if spec.filter is not None and spec.filter in rows
     ]
+    if filtered_by_rows:
+        raise RuntimeError(
+            "Targets whose filter is a column target compilation computes "
+            "cannot be calibrated: the target frame holds only the staged "
+            "columns, and target compilation keeps each column it computes "
+            "only as a target row. Declare these targets without that filter: "
+            + ", ".join(filtered_by_rows)
+            + "."
+        )
 
 
 def _load_or_materialize_target_frame(
@@ -10455,18 +10592,16 @@ def _load_or_materialize_target_frame(
     gate_congressional_district_targets: bool = True,
     target_compilation_workers: _TargetCompilationPooling | None = None,
 ) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
-    """The target frame, its target columns as sparse rows, registry and record.
+    """The target frame, the target values as sparse rows, registry and record.
 
     A cache hit (:func:`_read_target_frame_checkpoint`) returns the rows
     stored in ``target_frame_checkpoint_path`` with the staged frame
     ``base_frame``. Otherwise :func:`_materialize_target_frame_and_rows`
     computes them, in the worker pool when ``target_compilation_workers``
-    asks for it, the rows holding every household column it writes, and
+    asks for it, one row per household column it computes, and
     when a path is given the rows and the household weights are
     written to it, replacing any file there; the record names the schema
-    version of the file replaced, or ``None`` when there was none. No file is
-    written when a target's filter is a stored row
-    (:func:`_targets_filtered_by_stored_rows`); the record names those targets.
+    version of the file replaced, or ``None`` when there was none.
     """
     if (
         target_frame_checkpoint_path is not None
@@ -10516,19 +10651,7 @@ def _load_or_materialize_target_frame(
             target_compilation_workers=target_compilation_workers,
         )
     )
-    filtered_by_rows = _targets_filtered_by_stored_rows(registry, target_rows)
     if (
-        target_frame_checkpoint_path is not None
-        and target_frame_checkpoint_identity is not None
-        and filtered_by_rows
-    ):
-        checkpoint_payload = {
-            "enabled": True,
-            "status": "not_written",
-            "path": str(target_frame_checkpoint_path),
-            "targets_filtered_by_stored_rows": filtered_by_rows,
-        }
-    elif (
         target_frame_checkpoint_path is not None
         and target_frame_checkpoint_identity is not None
     ):
@@ -10579,13 +10702,13 @@ def _base_simulation_household_columns(
 ) -> dict[str, np.ndarray]:
     """Household target columns that one base simulation materializes.
 
-    Returns the columns in the order :func:`_materialize_target_frame` writes
-    them onto the household table. Each value is built from one household's
-    own persons, tax units and groups, collapsed onto that household and
-    masked by that household's own geography, so this function combines no
-    two households. Its engine dependencies can still aggregate across the
-    population; :func:`_materialize_base_simulation_columns` refuses the
-    watched aggregates when running more than one household batch.
+    Returns the columns for this simulation's households, in the order
+    :func:`_materialize_target_frame_and_rows` stores them as rows. Each value
+    is built from one household's own persons, tax units and groups, collapsed
+    onto that household and masked by that household's own geography, so this
+    function combines no two households. Its engine dependencies can still
+    aggregate across the population; :func:`_materialize_base_simulation_rows`
+    refuses the watched aggregates when running more than one household batch.
     """
 
     household = frame.table("household")
@@ -10669,6 +10792,21 @@ def _base_simulation_household_columns(
                 household_congressional_district_geoid=(
                     household_congressional_district_geoid
                 ),
+            )
+    attainment_target_specs = [
+        spec
+        for spec in target_specs
+        if spec.metadata.get("materializer")
+        == US_EDUCATIONAL_ATTAINMENT_TARGET_MATERIALIZER
+    ]
+    if attainment_target_specs:
+        person_age = np.asarray(_calculate_array(simulation, "age"), dtype=np.float64)
+        for spec in attainment_target_specs:
+            columns[spec.measure] = _population_attainment_household_values(
+                frame=frame,
+                household=household,
+                age=person_age,
+                metadata=spec.metadata,
             )
     direct_target_specs = [
         spec
@@ -10961,15 +11099,22 @@ def _refuse_batch_baseline_branch_readers(
     )
 
 
-def _materialize_base_simulation_columns(
+#: The base simulation's household column that the JCT reform loop subtracts
+#: from each reform's household income tax. Target compilation keeps this one
+#: column whole for that loop; every other column is kept only as rows.
+_JCT_BASELINE_INCOME_TAX_COLUMN = "income_tax"
+
+
+def _materialize_base_simulation_rows(
     base_frame: Frame,
     target_specs: tuple,
     *,
     system,
     microsimulation_cls,
     maximum_microsim_batch_size: int | None,
+    target_rows: TargetRowAssembler,
     refuse_population_aggregates: bool | None = None,
-    target_rows: TargetRowAssembler | None = None,
+    whole_columns: Collection[str] = (),
 ) -> tuple[dict[str, np.ndarray], dict[str, object]]:
     """Run the target materializer's base simulation over household batches.
 
@@ -10984,9 +11129,13 @@ def _materialize_base_simulation_columns(
     stay within households. Each batch must preserve pool order, and all
     batches must return the same columns.
 
-    Returns the columns in write order, plus a receipt for the compilation
-    record. With ``target_rows``, each batch's columns are also added to it as
-    sparse rows, in the same order, before the batch's columns are deleted.
+    Each batch's household columns are added to ``target_rows`` as sparse
+    rows, in write order, and then deleted, so no full-length household column
+    is built for a target (decision 1.1 · 3). Only the columns named in
+    ``whole_columns`` are also kept for every household, as the batches write
+    them (:func:`_place_base_batch_columns`).
+
+    Returns those whole columns, plus a receipt for the compilation record.
     """
 
     n_households = base_frame.n("household")
@@ -11017,7 +11166,7 @@ def _materialize_base_simulation_columns(
         )
 
     column_order: tuple[str, ...] | None = None
-    columns: dict[str, np.ndarray] = {}
+    kept_columns: dict[str, np.ndarray] = {}
     for batch, household_positions in enumerate(batches, start=1):
         with automatic_gc_suspended():
             full_batch = len(household_positions) == n_households
@@ -11039,21 +11188,22 @@ def _materialize_base_simulation_columns(
                 refuse_population_aggregates=guard_armed,
             )
             column_order = _place_base_batch_columns(
-                columns,
+                kept_columns,
                 batch_columns,
                 household_positions,
                 n_households=n_households,
                 column_order=column_order,
+                target_rows=target_rows,
+                whole_columns=whole_columns,
             )
-            if target_rows is not None:
-                target_rows.add_batch(household_positions, batch_columns)
             del batch_columns, batch_frame
         collect_batch_garbage()
         _advance_work(pass_name="base", batch=batch, batches=len(batches))
     collect_pass_garbage()
 
     assert column_order is not None
-    return columns, _base_batching_receipt(
+    _refuse_missing_whole_columns(whole_columns, column_order)
+    return kept_columns, _base_batching_receipt(
         batches,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
         n_households=n_households,
@@ -11163,15 +11313,25 @@ def _base_batch_household_columns(
 
 
 def _place_base_batch_columns(
-    columns: dict[str, np.ndarray],
+    kept_columns: dict[str, np.ndarray],
     batch_columns: Mapping[str, np.ndarray],
     household_positions: np.ndarray,
     *,
     n_households: int,
     column_order: tuple[str, ...] | None,
+    target_rows: TargetRowAssembler,
+    whole_columns: Collection[str],
 ) -> tuple[str, ...]:
-    """Write one batch's base columns at their households' pool positions in
-    ``columns``; return the column order every batch must share."""
+    """Add one batch's base columns to ``target_rows`` as sparse rows, in
+    write order, and write those named in ``whole_columns`` at their
+    households' pool positions in ``kept_columns``; return the column order
+    every batch must share.
+
+    Only the ``whole_columns`` are kept for every household, so no
+    full-length household column is built for a target (decision 1.1 · 3).
+    The serial base pass and the pool's build process both place each batch
+    with this.
+    """
     full_batch = len(household_positions) == n_households
     if column_order is None:
         column_order = tuple(batch_columns)
@@ -11188,20 +11348,36 @@ def _place_base_batch_columns(
                 f"{values.shape} for a batch of "
                 f"{len(household_positions)} households."
             )
+        if column not in whole_columns:
+            continue
         if full_batch:
-            columns[column] = values
+            kept_columns[column] = values
             continue
         # Write each batch straight into its pool-length column, so no
         # per-batch slices are kept for a final concatenate. A dtype change
         # promotes by ``np.result_type``, as a concatenate would.
-        pool_values = columns.get(column)
+        pool_values = kept_columns.get(column)
         if pool_values is None:
             pool_values = np.empty(n_households, dtype=values.dtype)
         elif pool_values.dtype != values.dtype:
             pool_values = pool_values.astype(np.result_type(pool_values, values))
         pool_values[household_positions] = values
-        columns[column] = pool_values
+        kept_columns[column] = pool_values
+    target_rows.add_batch(household_positions, batch_columns)
     return column_order
+
+
+def _refuse_missing_whole_columns(
+    whole_columns: Collection[str], column_order: tuple[str, ...]
+) -> None:
+    """Refuse a base pass that wrote none of a column target compilation
+    keeps whole."""
+    missing_whole_columns = sorted(set(whole_columns) - set(column_order))
+    if missing_whole_columns:
+        raise RuntimeError(
+            "The base simulation wrote no household column "
+            f"{missing_whole_columns}, which target compilation reads whole."
+        )
 
 
 #: The directory in a build's ``--out`` in which target compilation in the
@@ -11225,7 +11401,7 @@ class _TargetCompilationPooling:
     """A request to compile targets in the shared worker pool.
 
     The release build and its export audit pass one to
-    :func:`_materialize_target_frame` (:func:`_target_compilation_pooling`);
+    :func:`_materialize_target_frame_and_rows` (:func:`_target_compilation_pooling`);
     every other caller passes none and compiles in its own process. With a
     request, compilation plans its workers from ``environment``
     (``MICROCOSM_BUILD_ENGINE_WORKERS``, ``MICROCOSM_MEMORY_BUDGET``,
@@ -11518,24 +11694,26 @@ def _compile_targets_in_pool(
     refuse_population_aggregates: bool | None,
     reforms: Sequence[SimpleTaxExpenditureReform],
     reform_compiled: Callable[[SimpleTaxExpenditureReform, np.ndarray], None],
-    target_rows: TargetRowAssembler | None = None,
+    target_rows: TargetRowAssembler,
+    whole_columns: Collection[str] = (),
 ) -> tuple[dict[str, np.ndarray], dict[str, object], dict[str, object]]:
     """Run the base pass and the passes of ``reforms`` in the shared pool.
 
     Each household batch is written once to its own file; the units
     (:func:`target_compilation_units`) are each base batch, then each run of
     ``REFORM_UNIT_BATCHES`` consecutive batches of each reform, in the serial
-    loop's order. Results are placed in unit order: a base batch's columns at
-    their households' pool positions, as the serial loop places them, and a
-    reform batch's ``income_tax`` likewise; ``reform_compiled(reform_spec,
-    values)`` is called as each reform's last unit is placed. The first
-    failure in unit order is raised as the serial loop would raise it
-    (:func:`_raise_pool_unit_failure`). The batch files are removed
-    when this returns or raises. With ``target_rows``, each base batch's
-    columns are also added to it as sparse rows as they are placed.
+    loop's order. Results are placed in unit order: a base batch's columns
+    are added to ``target_rows`` as sparse rows, and those named in
+    ``whole_columns`` written at their households' pool positions, as the
+    serial loop places them (:func:`_place_base_batch_columns`); a reform
+    batch's ``income_tax`` is written at its households' positions, and
+    ``reform_compiled(reform_spec, values)`` is called as each reform's last
+    unit is placed. The first failure in unit order is raised as the serial
+    loop would raise it (:func:`_raise_pool_unit_failure`). The batch files
+    are removed when this returns or raises.
 
-    Returns the base columns in write order, the base pass's receipt (the
-    serial loop's) and the record's ``units`` and ``pool``.
+    Returns the whole base columns, the base pass's receipt (the serial
+    loop's) and the record's ``units`` and ``pool``.
     """
     n_households = base_frame.n("household")
     household_ids = base_frame.table("household")["household_id"].to_numpy()
@@ -11585,7 +11763,7 @@ def _compile_targets_in_pool(
             f"households, on up to {settings.workers} pool worker(s).",
             flush=True,
         )
-        columns: dict[str, np.ndarray] = {}
+        kept_columns: dict[str, np.ndarray] = {}
         column_order: tuple[str, ...] | None = None
         reform_values: dict[str, np.ndarray] = {}
         with WorkerPool(
@@ -11602,6 +11780,7 @@ def _compile_targets_in_pool(
                 tuple(target_specs),
             ),
             describe_unit=_describe_target_compilation_unit,
+            report_hold=partial(_print_pool_hold, "Target compilation"),
         ) as pool:
             # Each result is taken with next(), not zip: zip keeps the tuple
             # it last returned, and so the previous result, until the next
@@ -11617,14 +11796,14 @@ def _compile_targets_in_pool(
                     (batch_columns,) = result.values
                     del result
                     column_order = _place_base_batch_columns(
-                        columns,
+                        kept_columns,
                         batch_columns,
                         batches[unit.batch_start],
                         n_households=n_households,
                         column_order=column_order,
+                        target_rows=target_rows,
+                        whole_columns=whole_columns,
                     )
-                    if target_rows is not None:
-                        target_rows.add_batch(batches[unit.batch_start], batch_columns)
                     del batch_columns
                     _advance_work(
                         pass_name="base", batch=unit.batch_stop, batches=len(batches)
@@ -11657,6 +11836,7 @@ def _compile_targets_in_pool(
         remove_batch_files()
     collect_pass_garbage()
     assert column_order is not None
+    _refuse_missing_whole_columns(whole_columns, column_order)
     receipt = _base_batching_receipt(
         batches,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
@@ -11673,7 +11853,7 @@ def _compile_targets_in_pool(
         },
         "pool": pool_report_record(report),
     }
-    return columns, receipt, record
+    return kept_columns, receipt, record
 
 
 class _ReformIncomeTaxCache:
@@ -11774,7 +11954,7 @@ class _ReformIncomeTaxCache:
         entry["path"] = str(cache_path)
 
 
-def _materialize_target_frame(
+def _materialize_target_frame_and_rows(
     base_frame: Frame,
     target_specs: tuple,
     *,
@@ -11784,23 +11964,30 @@ def _materialize_target_frame(
     gate_congressional_district_targets: bool = False,
     refuse_population_aggregates: bool | None = None,
     target_compilation_workers: _TargetCompilationPooling | None = None,
-    target_rows: TargetRowAssembler | None = None,
-) -> tuple[Frame, TargetRegistry, dict[str, object]]:
+) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
     """Compile ``target_specs`` on ``base_frame``: the base pass's household
-    columns, then each requested JCT reform's change in household
+    target values, then each requested JCT reform's change in household
     ``income_tax``, from the reform cache where it holds them.
+
+    The values are returned as sparse rows, one per household column target
+    compilation computes, in write order: the base pass's columns batch by
+    batch, then one row per requested JCT reform, in request order. Each is
+    float64, without its zeros, with int32 indices (decision 1.1 · 3). No
+    full-length household column is built for a target; the JCT loop alone
+    keeps the base income tax whole.
+
+    The target frame holds ``base_frame``'s tables and household weights, as a
+    target cache hit does. The registry keeps the targets whose measure and
+    filter are a row or a household column, and a target whose filter is a
+    row is refused (:func:`_refuse_targets_filtered_by_stored_rows`).
 
     Without ``target_compilation_workers`` every pass runs in this process,
     batch by batch. With one (the release build and its export audit,
     tracker task 2.3 · 1), the worker plan chooses this process or the shared
     worker pool (:func:`_compile_targets_in_pool`), and the record gains a
     ``target_compilation_workers`` block: the plan, the units and the pool's
-    report. The frame, the registry and the rest of the record are the same
-    either way.
-
-    With ``target_rows``, every household column written here is also added
-    to it as a sparse row, in write order: the base pass's columns batch by
-    batch, then one row per requested JCT reform, in the reform loop's order.
+    report. The frame, the rows, the registry and the rest of the record are
+    the same either way.
     """
     if (
         target_materialization_cache_dir is not None
@@ -11851,23 +12038,24 @@ def _materialize_target_frame(
                 f"left in {leftover}.",
                 flush=True,
             )
+    target_rows = TargetRowAssembler(
+        base_frame.table("household")["household_id"].to_numpy()
+    )
     cache = _ReformIncomeTaxCache(
         target_materialization_cache_dir,
         target_materialization_cache_context,
         n_households=n_households,
     )
     if plan is None or plan.serial:
-        target_household, base_simulation_batching, jct_reform_families_simulated = (
-            _compile_targets_here(
-                base_frame,
-                target_specs,
-                requested_reforms=requested_reforms,
-                cache=cache,
-                maximum_microsim_batch_size=maximum_microsim_batch_size,
-                refuse_population_aggregates=refuse_population_aggregates,
-                batch_count=batch_count,
-                target_rows=target_rows,
-            )
+        base_simulation_batching, jct_reform_families_simulated = _compile_targets_here(
+            base_frame,
+            target_specs,
+            requested_reforms=requested_reforms,
+            cache=cache,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            refuse_population_aggregates=refuse_population_aggregates,
+            batch_count=batch_count,
+            target_rows=target_rows,
         )
         pool_record: dict[str, object] = {"units": None, "pool": None}
     else:
@@ -11893,7 +12081,7 @@ def _materialize_target_frame(
             cache.write(reform_spec, values)
             reform_values[reform_spec.measure] = values
 
-        base_columns, base_simulation_batching, pool_record = _compile_targets_in_pool(
+        whole_columns, base_simulation_batching, pool_record = _compile_targets_in_pool(
             base_frame,
             target_specs,
             pooling=target_compilation_workers,
@@ -11903,40 +12091,34 @@ def _materialize_target_frame(
             reforms=tuple(to_compile),
             reform_compiled=reform_compiled,
             target_rows=target_rows,
+            whole_columns=(_JCT_BASELINE_INCOME_TAX_COLUMN,),
         )
-        # As in the serial loop, the target columns go on a shallow copy of
-        # the base household table.
-        hh = base_frame.table("household").copy(deep=False)
-        for column in tuple(base_columns):
-            hh[column] = base_columns.pop(column)
-        del base_columns
-        base_income_tax_household = hh["income_tax"].to_numpy(dtype=np.float64)
-        # In the serial loop's order, which is the columns' order.
+        base_income_tax_household = np.asarray(
+            whole_columns.pop(_JCT_BASELINE_INCOME_TAX_COLUMN), dtype=np.float64
+        )
+        del whole_columns
+        # In the serial loop's order, which is the rows' order.
         for reform_spec in requested_reforms:
-            jct_values = (
-                reform_values.pop(reform_spec.measure) - base_income_tax_household
+            target_rows.add_row(
+                reform_spec.measure,
+                reform_values.pop(reform_spec.measure) - base_income_tax_household,
             )
-            hh[reform_spec.measure] = jct_values
-            if target_rows is not None:
-                target_rows.add_row(reform_spec.measure, jct_values)
-            del jct_values
+        del base_income_tax_household
         jct_reform_families_simulated = len(to_compile)
-        target_household = hh
+    rows = target_rows.finish()
 
-    # The target frame shares every base column with base_frame and holds the
-    # target columns without another copy. It carries the household weights
-    # and the strata, and no mass log or metadata.
-    target_frame = _frame_with_replaced_tables(
-        base_frame,
-        {"household": target_household},
-        weights={"household": base_frame.weights_for("household")},
-        strata=base_frame.strata,
+    target_frame = Frame(
+        {entity: base_frame.table(entity) for entity in base_frame.entities},
+        US_SCHEMA,
+        {"household": base_frame.weights_for("household")},
+        base_frame.strata,
     )
     registry, compilation = _compile_materialized_target_registry(
-        target_frame.table("household").columns,
+        (*target_frame.table("household").columns, *rows.names),
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
+    _refuse_targets_filtered_by_stored_rows(registry, rows)
     compilation = {
         **compilation,
         "target_materialization_cache": cache.stats,
@@ -11961,11 +12143,7 @@ def _materialize_target_frame(
             "plan": plan.record(),
             **pool_record,
         }
-    return (
-        target_frame,
-        registry,
-        compilation,
-    )
+    return target_frame, rows, registry, compilation
 
 
 def _compile_targets_here(
@@ -11977,37 +12155,32 @@ def _compile_targets_here(
     maximum_microsim_batch_size: int | None,
     refuse_population_aggregates: bool | None,
     batch_count: int,
-    target_rows: TargetRowAssembler | None = None,
-) -> tuple[pd.DataFrame, dict[str, object], int]:
+    target_rows: TargetRowAssembler,
+) -> tuple[dict[str, object], int]:
     """The serial loop: the base pass, then each requested reform's pass the
-    cache does not hold, in this process. Returns the household table with
-    the target columns, the base pass's receipt and the reform passes run.
-    With ``target_rows``, each household column it writes is also added to it
-    as a sparse row."""
+    cache does not hold, in this process. Every household column computed is
+    added to ``target_rows`` as a sparse row, in write order; only the base
+    income tax is kept whole, for the reform loop. Returns the base pass's
+    receipt and the reform passes run."""
     from policyengine_us import CountryTaxBenefitSystem, Microsimulation
 
     system = CountryTaxBenefitSystem()
     n_households = base_frame.n("household")
     # The base simulation uses the JCT reform loop's household partition.
-    base_columns, base_simulation_batching = _materialize_base_simulation_columns(
+    whole_columns, base_simulation_batching = _materialize_base_simulation_rows(
         base_frame,
         target_specs,
         system=system,
         microsimulation_cls=Microsimulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
-        refuse_population_aggregates=refuse_population_aggregates,
         target_rows=target_rows,
+        refuse_population_aggregates=refuse_population_aggregates,
+        whole_columns=(_JCT_BASELINE_INCOME_TAX_COLUMN,),
     )
-
-    # The target columns go on a shallow copy of the base household table, so
-    # base_frame's own table is left unchanged; the caller builds the target
-    # frame from it and base_frame's other tables.
-    hh = base_frame.table("household").copy(deep=False)
-    for column in tuple(base_columns):
-        hh[column] = base_columns.pop(column)
-    del base_columns
-
-    base_income_tax_household = hh["income_tax"].to_numpy(dtype=np.float64)
+    base_income_tax_household = np.asarray(
+        whole_columns.pop(_JCT_BASELINE_INCOME_TAX_COLUMN), dtype=np.float64
+    )
+    del whole_columns
     jct_reform_families_simulated = 0
     for reform_spec in requested_reforms:
         reform_income_tax = cache.read(reform_spec)
@@ -12029,50 +12202,13 @@ def _compile_targets_here(
             )
             jct_reform_families_simulated += 1
             cache.write(reform_spec, reform_income_tax)
-        jct_values = reform_income_tax - base_income_tax_household
-        hh[reform_spec.measure] = jct_values
-        if target_rows is not None:
-            target_rows.add_row(reform_spec.measure, jct_values)
-        del reform_income_tax, jct_values
+        target_rows.add_row(
+            reform_spec.measure, reform_income_tax - base_income_tax_household
+        )
+        del reform_income_tax
         collect_batch_garbage()
-    return hh, base_simulation_batching, jct_reform_families_simulated
-
-
-def _materialize_target_frame_and_rows(
-    base_frame: Frame,
-    target_specs: tuple,
-    *,
-    maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
-    target_materialization_cache_dir: Path | None = None,
-    target_materialization_cache_context: Mapping[str, object] | None = None,
-    gate_congressional_district_targets: bool = False,
-    refuse_population_aggregates: bool | None = None,
-    target_compilation_workers: _TargetCompilationPooling | None = None,
-) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
-    """:func:`_materialize_target_frame`, plus its columns as sparse rows.
-
-    The target frame, registry and compilation record are the ones
-    :func:`_materialize_target_frame` returns, in this process or in the
-    shared worker pool as ``target_compilation_workers`` asks. The rows hold
-    every household column it writes, in write order, each without its zeros,
-    as float64 values with int32 indices (decision 1.1 · 3).
-    """
-
-    assembler = TargetRowAssembler(
-        base_frame.table("household")["household_id"].to_numpy()
-    )
-    target_frame, registry, compilation = _materialize_target_frame(
-        base_frame,
-        target_specs,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
-        target_materialization_cache_dir=target_materialization_cache_dir,
-        target_materialization_cache_context=target_materialization_cache_context,
-        gate_congressional_district_targets=gate_congressional_district_targets,
-        refuse_population_aggregates=refuse_population_aggregates,
-        target_compilation_workers=target_compilation_workers,
-        target_rows=assembler,
-    )
-    return target_frame, assembler.finish(), registry, compilation
+    del base_income_tax_household
+    return base_simulation_batching, jct_reform_families_simulated
 
 
 def _target_spec_is_materialized(spec, household_measures: frozenset[str]) -> bool:
@@ -15536,6 +15672,44 @@ def _state_income_tax_target_sum(result) -> float:
     )
 
 
+def _exported_target_values(
+    target_rows: TargetRows, target_frame: Frame, targets: Sequence
+) -> tuple[float, ...]:
+    """Each target's weighted total, as calibration compiles the target.
+
+    A target whose measure is a stored row reads that row, laid out over
+    every household one row at a time and summed with the household weights
+    exactly as ``Target.achieved_value`` sums a household column, so the
+    total is the bytes the column gave; a NaN or infinite value is kept, as
+    the column held it. Such a target must be measured on households without
+    a filter, as calibration requires. Every other target is evaluated by
+    ``Target.achieved_value`` on ``target_frame``, which holds the staged
+    columns, as calibration compiles it from the frame.
+    """
+
+    household_weights = np.asarray(
+        target_frame.weights_for("household").values, dtype=np.float64
+    )
+    values: list[float] = []
+    for target in targets:
+        if isinstance(target.measure, str) and target.measure in target_rows:
+            if target.entity != "household" or target.filter is not None:
+                raise ValueError(
+                    f"{target.row_name} reads the target row {target.measure!r} "
+                    "but is measured on another entity or has a filter; "
+                    "calibration refuses such a target."
+                )
+            row = household_values(target_rows, target.measure)
+            values.append(float((row * household_weights).sum()))
+        else:
+            values.append(
+                target.achieved_value(
+                    target_frame, target_frame.weights_for(target.entity).values
+                )
+            )
+    return tuple(values)
+
+
 def _assert_export_matches_calibration(
     dataset_path: Path,
     result,
@@ -15544,11 +15718,13 @@ def _assert_export_matches_calibration(
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     target_compilation_workers: _TargetCompilationPooling | None = None,
 ) -> None:
-    target_frame, registry, compilation = _materialize_target_frame(
-        _load_frame(dataset_path),
-        target_specs,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
-        target_compilation_workers=target_compilation_workers,
+    target_frame, target_rows, registry, compilation = (
+        _materialize_target_frame_and_rows(
+            _load_frame(dataset_path),
+            target_specs,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            target_compilation_workers=target_compilation_workers,
+        )
     )
     dropped = compilation.get("dropped_target_names") or []
     if dropped:
@@ -15559,16 +15735,16 @@ def _assert_export_matches_calibration(
     diagnostics_by_name = {
         diagnostic.name: diagnostic for diagnostic in result.diagnostics
     }
+    targets = tuple(registry.to_target_set())
+    exported_values = _exported_target_values(target_rows, target_frame, targets)
+    del target_rows
     failures = []
-    for target in registry.to_target_set():
+    for target, observed in zip(targets, exported_values, strict=True):
         diagnostic = diagnostics_by_name.get(target.row_name)
         if diagnostic is None:
             failures.append(f"{target.row_name} missing from calibration diagnostics")
             continue
         expected = float(diagnostic.final_estimate)
-        observed = target.achieved_value(
-            target_frame, target_frame.weights_for(target.entity).values
-        )
         tolerance = max(
             abs(expected) * POST_EXPORT_RELATIVE_TOLERANCE,
             POST_EXPORT_ABSOLUTE_TOLERANCE,
@@ -15664,6 +15840,35 @@ def _scf_education_debt_fit_artifacts(
             revision=revision,
         )
         for key, filename in US_SCF_EDUCATION_DEBT_FIT_ARTIFACTS.items()
+    }
+
+
+def _cps_educational_attainment_artifacts(
+    release_dir: Path, *, revision: str
+) -> dict[str, dict]:
+    """Release-manifest entries for a ``--cps-educational-attainment`` build.
+
+    The stage writes its receipt into the build's directory when it runs, so a
+    missing receipt fails the build instead of shipping without it.
+    """
+    missing = sorted(
+        filename
+        for filename in US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS.values()
+        if not (release_dir / filename).is_file()
+    )
+    if missing:
+        raise RuntimeError(
+            "A --cps-educational-attainment build must write its stage receipt "
+            f"before its manifests; {release_dir} is missing {missing}."
+        )
+    return {
+        key: _artifact_entry(
+            filename,
+            _sha256(release_dir / filename),
+            kind="diagnostics",
+            revision=revision,
+        )
+        for key, filename in US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS.items()
     }
 
 
@@ -16112,6 +16317,7 @@ def _build_manifests(
     diagnostics_outcome: DiagnosticsWriteOutcome | None = None,
     scf_wealth_signal: Mapping[str, object] | None = None,
     scf_education_debt: bool = False,
+    cps_educational_attainment: bool = False,
     release_gate_failures: Sequence[str] | None = None,
     git_commit: str | None = None,
     built_at: str | None = None,
@@ -16163,6 +16369,12 @@ def _build_manifests(
     scf_education_debt_fit_artifacts = (
         _scf_education_debt_fit_artifacts(release_dir, revision=release_id)
         if scf_education_debt
+        else {}
+    )
+    # microcosm#297: likewise the attainment stage's receipt.
+    cps_educational_attainment_artifacts = (
+        _cps_educational_attainment_artifacts(release_dir, revision=release_id)
+        if cps_educational_attainment
         else {}
     )
     qrf_tail_register = _qrf_tail_register_manifest_block(release_dir)
@@ -16792,6 +17004,7 @@ def _build_manifests(
                 else {}
             ),
             **scf_education_debt_fit_artifacts,
+            **cps_educational_attainment_artifacts,
             **gate_evidence_artifacts,
             # Certification's record, written before the manifests
             # (tracker task 7b · 6). It records the certifying commit and
@@ -18902,8 +19115,10 @@ US_BUILD_RECORD_KIND = "microcosm_us_national_build_record"
 #: registry again for its comparison with a build of the national release:
 #: the target options ``age_targets`` and ``allow_unaged_dollar_targets``
 #: among the settings, and the feed's path (``ledger_facts_path``). A record
+#: Schema 6 added the ``cps_educational_attainment`` setting and, under it,
+#: the attainment stage's receipt among the files (microcosm#297). A record
 #: of another schema is certified with the code that built it.
-US_BUILD_RECORD_SCHEMA_VERSION = 5
+US_BUILD_RECORD_SCHEMA_VERSION = 6
 #: The options of the build that its post-export checks and its comparison
 #: with a build of the national release read. Certification takes them from
 #: the record, never from its own command line, so a build is certified
@@ -18912,6 +19127,7 @@ US_BUILD_RECORD_SETTINGS = (
     "age_targets",
     "allow_reform_coverage_smoke_failures",
     "allow_unaged_dollar_targets",
+    "cps_educational_attainment",
     "maximum_microsim_batch_size",
     "scf_education_debt",
     "skip_demographics",
@@ -19020,7 +19236,7 @@ class _RecordedTargetRegistry:
 
 
 def _us_build_files_certification_reads(
-    release_dir: Path, *, scf_education_debt: bool
+    release_dir: Path, *, scf_education_debt: bool, cps_educational_attainment: bool
 ) -> dict[str, Path]:
     """The build's own files in its release directory that certification reads.
 
@@ -19041,6 +19257,11 @@ def _us_build_files_certification_reads(
         files.update(
             (key, release_dir / filename)
             for key, filename in US_SCF_EDUCATION_DEBT_FIT_ARTIFACTS.items()
+        )
+    if cps_educational_attainment:
+        files.update(
+            (key, release_dir / filename)
+            for key, filename in US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS.items()
         )
     return files
 
@@ -19141,7 +19362,9 @@ def _us_build_record(
     files.update(
         (role, path)
         for role, path in _us_build_files_certification_reads(
-            release_dir, scf_education_debt=bool(args.scf_education_debt)
+            release_dir,
+            scf_education_debt=bool(args.scf_education_debt),
+            cps_educational_attainment=bool(args.cps_educational_attainment),
         ).items()
         if path.is_file()
     )
@@ -19448,6 +19671,9 @@ def _read_us_build_record(path: Path) -> _USBuildRecord:
     for role, file_path in _us_build_files_certification_reads(
         release_root / payload["layout"]["build_dir"],
         scf_education_debt=bool(payload["settings"]["scf_education_debt"]),
+        cps_educational_attainment=bool(
+            payload["settings"]["cps_educational_attainment"]
+        ),
     ).items():
         if role not in payload["files"] and file_path.is_file():
             raise RuntimeError(
@@ -20037,6 +20263,7 @@ def _place_build_for_certification(record: _USBuildRecord, release_dir: Path) ->
         *US_CERTIFICATION_OUTPUT_FILES,
         *US_RELEASE_GATE_EVIDENCE_FILES.values(),
         *US_SCF_EDUCATION_DEBT_FIT_ARTIFACTS.values(),
+        *US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS.values(),
         *US_FAILED_BUILD_WEIGHT_EVIDENCE,
         "calibration_diagnostics.json",
         "us_ssi_take_up.json",
@@ -20672,18 +20899,32 @@ def _main_with_close_out(argv: Sequence[str] | None) -> None:
         _ACTIVE_EMITTER.complete()
 
 
-def _without_opt_in_student_loan_targets(registry: TargetRegistry) -> TargetRegistry:
-    """The registry the target-parity contract reads: no FSA portfolio rows.
+#: Target families only an opt-in stage's build compiles, kept off the
+#: one-surface target-parity contract (see :func:`_without_opt_in_target_families`).
+US_OPT_IN_TARGET_FAMILIES = frozenset(
+    {FSA_TARGET_FAMILY, US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY}
+)
 
-    The parity manifest describes one target surface for every build, but the
-    FSA family compiles only with ``--scf-education-debt`` (microcosm#1074):
-    the rows bind columns a default build does not carry. Until that stage is
-    default the family is outside the contract, and the manifest may declare
-    it a reviewed exclusion without either build failing the other.
+
+def _without_opt_in_target_families(registry: TargetRegistry) -> TargetRegistry:
+    """The registry the target-parity contract reads: no opt-in families.
+
+    The parity manifest describes one target surface for every build, but two
+    families compile only with an opt-in stage, because their rows bind columns
+    a default build does not carry: FSA's portfolio with
+    ``--scf-education-debt`` (microcosm#1074) and the ACS S1501 attainment
+    cells with ``--cps-educational-attainment`` (microcosm#297). Until those
+    stages are default the families are outside the contract, and the
+    manifest declares them reviewed exclusions (``off_by_default``) without
+    either kind of build failing the other.
     """
 
     return TargetRegistry(
-        tuple(spec for spec in registry.specs if spec.family != FSA_TARGET_FAMILY),
+        tuple(
+            spec
+            for spec in registry.specs
+            if spec.family not in US_OPT_IN_TARGET_FAMILIES
+        ),
         country=registry.country,
     )
 
@@ -20901,6 +21142,123 @@ def _check_us_feed_carries_fsa_facts(
             "US pin carries from microcosm#1506, or drop the flag."
         )
     return plan
+
+
+def _asec_attainment_source_paths(entries: Sequence[str]) -> dict[int, Path]:
+    """Map each --attainment-asec-source INCOME_YEAR=PATH; refuse bad or repeated."""
+
+    paths: dict[int, Path] = {}
+    for entry in entries:
+        year, separator, path = str(entry).partition("=")
+        if not separator or not year.strip().isdigit() or not path:
+            raise SystemExit(
+                f"error: --attainment-asec-source must be INCOME_YEAR=PATH, got {entry!r}"
+            )
+        income_year = int(year)
+        if income_year in paths:
+            raise SystemExit(
+                f"error: --attainment-asec-source repeats income year {income_year}"
+            )
+        paths[income_year] = Path(path)
+    return paths
+
+
+def _cps_educational_attainment_stage_if_requested(
+    base_frame: Frame,
+    *,
+    args: argparse.Namespace,
+    telemetry: Any,
+    receipt_path: Path | None,
+) -> Frame:
+    """Run the opt-in attainment stage, or record its gate not run (#297).
+
+    Without the call to ``shadow_not_run``, every national build that runs
+    without ``--cps-educational-attainment`` would leave the battery's entry
+    unobserved, and the Route A quick check's dry run would report it.
+    """
+
+    if not args.cps_educational_attainment:
+        shadow_not_run(
+            "us_national_cps_educational_attainment",
+            "the CPS educational-attainment stage runs only with "
+            "--cps-educational-attainment",
+        )
+        return base_frame
+    return _with_cps_educational_attainment_stage(
+        base_frame, args=args, telemetry=telemetry, receipt_path=receipt_path
+    )
+
+
+def _with_cps_educational_attainment_stage(
+    base_frame: Frame,
+    *,
+    args: argparse.Namespace,
+    telemetry: Any,
+    receipt_path: Path | None,
+) -> Frame:
+    """Join the auxiliary attainment class and run its signal gate (#297)."""
+
+    if telemetry is not None:
+        telemetry.stage(
+            "cps_educational_attainment",
+            message=(
+                "Joining CPS ASEC A_HGA by (income year, PERIDNUM) and carrying "
+                "the auxiliary cps_educational_attainment class."
+            ),
+        )
+    person = base_frame.table("person")
+    if "source_year" not in person.columns:
+        raise RuntimeError(
+            "--cps-educational-attainment requires the person source_year column."
+        )
+    sources = load_asec_attainment_sources(
+        pd.to_numeric(person["source_year"], errors="raise").astype(int).unique(),
+        _asec_attainment_source_paths(args.attainment_asec_source),
+    )
+    base_frame, record = with_us_cps_educational_attainment(base_frame, sources=sources)
+    gate = _shadow_frame_gate(
+        "us_national_cps_educational_attainment",
+        lambda: us_cps_educational_attainment_signal_gate(base_frame),
+        base_frame,
+    )
+    if not gate.passed:
+        if telemetry is not None:
+            telemetry.stage(
+                "cps_educational_attainment_gate",
+                status="failed",
+                message="CPS educational-attainment signal gate failed.",
+                failures=list(gate.failures),
+                force_upload=True,
+            )
+        raise RuntimeError(
+            "Release gates failed: "
+            + "; ".join(
+                f"CPS educational-attainment signal failed: {failure}"
+                for failure in gate.failures
+            )
+        )
+    if receipt_path is not None:
+        receipt_path.parent.mkdir(parents=True, exist_ok=True)
+        receipt_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "column": US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
+                    "column_role": "auxiliary",
+                    "derivation": record,
+                    "signal_gate": {
+                        "passed": gate.passed,
+                        "details": dict(gate.details),
+                    },
+                },
+                indent=2,
+                sort_keys=True,
+                default=float,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    return base_frame
 
 
 # Every column the five donor tables built from the full SIPP 2023 file use.
@@ -21215,7 +21573,17 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # FSA's portfolio binds the stage's balances, so only a build that
         # imputes them compiles the targets (microcosm#1074).
         student_loan_targets=args.scf_education_debt,
+        # Likewise the ACS S1501 cells bind the attainment stage's column, so
+        # only a build that runs the stage compiles them, whatever its base
+        # carries (microcosm#297).
+        attainment_targets=args.cps_educational_attainment,
     )
+    if args.cps_educational_attainment:
+        # None, or every reviewed S1501 cell: the parity family id cannot
+        # tell one compiled cell from 357 (microcosm#297).
+        require_complete_us_s1501_attainment_cells(
+            target_registry.specs, ledger_artifact.facts
+        )
     # Every FSA fact's disposition (bound, allocated, out of scope,
     # diagnostic) and the in-scope controls, for us_source_coverage.json.
     fsa_target_receipt = (
@@ -21235,6 +21603,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         congressional_district_vintage_crosswalk=(
             congressional_district_vintage_crosswalk
         ),
+        # The same opt-in as the compile, so a build without the stage never
+        # reads an S1501 fact here either (microcosm#297).
+        attainment_targets=args.cps_educational_attainment,
     )
     # Reviewed CMS Medicaid enrollment substitutions (microcosm#386): a state
     # whose point-in-time snapshot is unreported at source ships its cited
@@ -21255,10 +21626,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # diagnostic JCT skip — so the gate sees the true family surface, and
     # hard-fails the build on a silently dropped family or a rotted manifest,
     # exactly like the release input-coverage gate on the export frame.
-    # The FSA portfolio family is opt-in (it binds only the
-    # --scf-education-debt stage's balances, microcosm#1074), so it stays off
-    # the one-surface parity contract until that stage is default.
-    parity_registry = _without_opt_in_student_loan_targets(target_registry)
+    # The FSA portfolio and S1501 attainment families are opt-in (they bind
+    # only the --scf-education-debt stage's balances, microcosm#1074, and the
+    # --cps-educational-attainment stage's class, microcosm#297), so they stay
+    # off the one-surface parity contract until those stages are default.
+    parity_registry = _without_opt_in_target_families(target_registry)
     assert_target_parity_manifest_current(registry=parity_registry)
     target_parity_gate = shadow_gate(
         "us_national_target_parity",
@@ -22354,6 +22726,18 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 for failure in education_inputs_gate.failures
             )
         )
+    # microcosm#297: auxiliary attainment class for conditioning and the ACS
+    # S1501 state attainment targets; no rule reads it.
+    base_frame = _cps_educational_attainment_stage_if_requested(
+        base_frame,
+        args=args,
+        telemetry=telemetry,
+        receipt_path=(
+            release_dir / US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME
+            if dry_run is None
+            else None
+        ),
+    )
     if telemetry is not None:
         telemetry.stage(
             "pregnancy_inputs",
@@ -25983,6 +26367,7 @@ def _certify_us_build(
         diagnostics_outcome=diagnostics_outcome,
         scf_wealth_signal=scf_wealth_signal,
         scf_education_debt=args.scf_education_debt,
+        cps_educational_attainment=args.cps_educational_attainment,
         git_commit=record.commit,
         built_at=record.built_at,
         runtime_versions=record.runtime,

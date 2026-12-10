@@ -58,6 +58,11 @@ OWNED_FLAGS = {
     "--puma-ladder",
     "--donor-release-manifest",
     "--sipp-donor",
+    # microcosm#1720: the OBBBA input donors come from their canonical caches.
+    "--sipp-tip-donor",
+    "--org-wages-donor",
+    "--scf-summary-extract",
+    "--scf-full-extract",
     "--location-rule",
     "--location-seed",
     "--location-clones",
@@ -134,6 +139,7 @@ def _parse_function(source: str):
         "ACS_DONOR_CHANNEL_AUTO": "auto",
         "ACS_UNDER15_ZERO_POLICY": "us_hours_under15_zero_completion_v1",
         "ACS_LOCAL_SSI_DISABILITY_ISSUE": "microcosm#1022",
+        "ACS_LOCAL_OBBBA_INPUTS_ISSUE": "microcosm#1720",
         # block_location's rule names (importing it would load us_runtime).
         "US_LOCATION_RULE_CHOICES": ("legacy", "block_v1"),
         "US_LOCATION_RULE_LEGACY": "legacy",
@@ -654,6 +660,7 @@ def _synthetic_builder_source(plan) -> str:
         "DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT = 8\nACS_DONOR_CHANNEL_AUTO = 'auto'\n"
         "ACS_UNDER15_ZERO_POLICY = 'us_hours_under15_zero_completion_v1'\n"
         "ACS_LOCAL_SSI_DISABILITY_ISSUE = 'microcosm#1022'\n"
+        "ACS_LOCAL_OBBBA_INPUTS_ISSUE = 'microcosm#1720'\n"
         "US_LOCATION_RULE_CHOICES = ('legacy', 'block_v1')\n"
         "US_LOCATION_RULE_LEGACY = 'legacy'\n"
         # The parser adds --memory-budget and --max-cores from host_resources,

@@ -53,6 +53,9 @@ from test_support.microcosm_build.published_target_surfaces import (
     published_national_build_ids,
     published_national_target_surfaces,
 )
+from test_support.microcosm_build.us_batched_target_materialization import (
+    _household_with_target_rows,
+)
 from test_support.microcosm_diagnostics.json_schema import (
     load_strict_json,
     published_json_schema_errors,
@@ -1542,7 +1545,7 @@ def test__given_matching_target_frame_checkpoint__then_builder_skips_materializa
     def fail_materialize(*args, **kwargs):
         raise AssertionError("materialization should not run on checkpoint hit")
 
-    monkeypatch.setattr(builder, "_materialize_target_frame", fail_materialize)
+    monkeypatch.setattr(builder, "_materialize_target_frame_and_rows", fail_materialize)
     stored_rows = _checkpoint_rows(small_frame, ("household_id",))
     monkeypatch.setattr(
         builder,
@@ -1851,11 +1854,12 @@ def test_target_frame_checkpoint_hit_records_source_commit_not_identity(
         materialized.append(builder._staged_frame_sha256(base_frame))
         return (
             base_frame,
+            _checkpoint_rows(base_frame),
             TargetRegistry(target_specs, country="us"),
             {"declared_targets": len(target_specs)},
         )
 
-    monkeypatch.setattr(builder, "_materialize_target_frame", fake_materialize)
+    monkeypatch.setattr(builder, "_materialize_target_frame_and_rows", fake_materialize)
 
     def identity_for(frame: Frame) -> dict[str, object]:
         return builder._target_frame_checkpoint_identity(
@@ -3464,15 +3468,19 @@ def test_fiscal_target_exclusion_receipt_replays_the_compile_into_source_coverag
     compile_keywords = {
         keyword.arg: ast.dump(keyword.value) for keyword in compile_call.keywords
     }
+    # The receipt replays the compile's period, crosswalk and attainment
+    # opt-in (microcosm#297), each passed the same expression.
     for keyword in receipt_call.keywords:
         assert keyword.arg in {
             "target_period",
             "congressional_district_vintage_crosswalk",
+            "attainment_targets",
         }
         assert ast.dump(keyword.value) == compile_keywords[keyword.arg]
     assert {keyword.arg for keyword in receipt_call.keywords} == {
         "target_period",
         "congressional_district_vintage_crosswalk",
+        "attainment_targets",
     }
 
     coverage_writes = [
@@ -4215,11 +4223,12 @@ def test_restated_filters_clear_the_soi_skip_only_where_they_agree() -> None:
     """The second checker must not turn an accepted restatement into a silent drop.
 
     ``_unsupported_soi_ledger_filters`` is consulted inside
-    ``_materialize_target_frame``'s SOI loop, where a non-empty result skips
-    the spec with no error at all — so accepting a restatement at the fatal
-    guard while leaving it listed here would only move the spec from a refusal
-    to a silent disappearance. A disagreeing restatement stays listed, and the
-    fatal guard at the top of the same function refuses it before the loop
+    ``_base_simulation_household_columns``'s SOI loop, where a non-empty result
+    skips the spec with no error at all — so accepting a restatement at the
+    fatal guard while leaving it listed here would only move the spec from a
+    refusal to a silent disappearance. A disagreeing restatement stays listed,
+    and the fatal guard at the top of target compilation
+    (``_materialize_target_frame_and_rows``) refuses it before the loop
     runs, so the silent skip is unreachable for one. Unknown SOI filters keep
     their existing behaviour.
     """
@@ -4317,7 +4326,7 @@ def test_restated_age_bounds_pass_the_guard_only_where_they_agree(
     The Ledger stamp restates a fact's ``age >= a`` / ``age < b`` rows as
     ``ledger_filter_age_{lower,upper}_bound`` beside the compiled
     ``age_lower_bound``/``age_upper_bound`` that both age paths in
-    ``_materialize_target_frame`` slice on as ``a <= age < b``. Where the two
+    ``_base_simulation_household_columns`` slice on as ``a <= age < b``. Where the two
     name the same edge, dropping the restatement changes no population. Both
     materializers are covered, one side at a time, an open top (``85+``: no
     upper row, compiled ``inf``), and float spellings of the same edge. The
@@ -10094,10 +10103,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ),
     )
 
-    def fake_materialize_target_frame(frame, specs, **kwargs):
+    def fake_materialize_target_frame_and_rows(frame, specs, **kwargs):
         captured["materialize_frame"] = frame
         captured["materialize_kwargs"] = kwargs
-        return frame, registry, {"dropped_target_names": []}
+        return frame, _checkpoint_rows(frame), registry, {"dropped_target_names": []}
 
     def fake_staged_frame_sha256(frame):
         # The digest itself is tested on real frames; this harness's frame is a
@@ -10155,8 +10164,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
     monkeypatch.setattr(
         builder,
-        "_materialize_target_frame",
-        fake_materialize_target_frame,
+        "_materialize_target_frame_and_rows",
+        fake_materialize_target_frame_and_rows,
     )
     monkeypatch.setattr(builder, "_staged_frame_sha256", fake_staged_frame_sha256)
     monkeypatch.setattr(
@@ -13202,15 +13211,17 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
                 if k != "target_frame_materializer_identity_sha256"
             }
         )
-    target_frame, registry, dropped = builder._materialize_target_frame(
-        frame,
-        (target,),
-        maximum_microsim_batch_size=1,
-        target_materialization_cache_dir=tmp_path,
-        target_materialization_cache_context=cache_context,
+    target_frame, target_rows, registry, dropped = (
+        builder._materialize_target_frame_and_rows(
+            frame,
+            (target,),
+            maximum_microsim_batch_size=1,
+            target_materialization_cache_dir=tmp_path,
+            target_materialization_cache_context=cache_context,
+        )
     )
 
-    household = target_frame.table("household")
+    household = _household_with_target_rows(target_frame, target_rows)
     assert np.array_equal(household["income_tax"], np.asarray([130.0, 70.0]))
     assert np.array_equal(
         household["jct_mock_tax_expenditure"], np.asarray([-15.0, -30.0])
@@ -13260,8 +13271,8 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
         dropped["target_materialization_batching"]["jct_reform_families_simulated"] == 1
     )
 
-    target_frame_again, registry_again, dropped_again = (
-        builder._materialize_target_frame(
+    target_frame_again, target_rows_again, registry_again, dropped_again = (
+        builder._materialize_target_frame_and_rows(
             frame,
             (target,),
             maximum_microsim_batch_size=1,
@@ -13270,7 +13281,7 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
         )
     )
 
-    household_again = target_frame_again.table("household")
+    household_again = _household_with_target_rows(target_frame_again, target_rows_again)
     assert np.array_equal(
         household_again["jct_mock_tax_expenditure"], np.asarray([-15.0, -30.0])
     )
@@ -13854,11 +13865,11 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
     )
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", ())
 
-    target_frame, registry, compilation = builder._materialize_target_frame(
-        frame, targets
+    target_frame, target_rows, registry, compilation = (
+        builder._materialize_target_frame_and_rows(frame, targets)
     )
 
-    household = target_frame.table("household")
+    household = _household_with_target_rows(target_frame, target_rows)
     assert np.array_equal(household["no_child_amount"], np.asarray([100.0, 0.0]))
     assert np.array_equal(household["two_child_amount"], np.asarray([200.0, 0.0]))
     assert np.array_equal(household["three_plus_amount"], np.asarray([0.0, 300.0]))
@@ -14066,11 +14077,11 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
     )
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", ())
 
-    target_frame, registry, compilation = builder._materialize_target_frame(
-        frame, targets
+    target_frame, target_rows, registry, compilation = (
+        builder._materialize_target_frame_and_rows(frame, targets)
     )
 
-    household = target_frame.table("household")
+    household = _household_with_target_rows(target_frame, target_rows)
     assert np.array_equal(household["ctc_amount"], np.asarray([80.0, 20.0]))
     assert np.array_equal(household["ctc_claims"], np.asarray([1.0, 1.0]))
     assert np.array_equal(household["actc_amount"], np.asarray([40.0, 0.0]))
@@ -14283,7 +14294,7 @@ def test_population_age_targets_materialize_person_age_counts(
 
     if restatement == "disagreeing":
         with pytest.raises(RuntimeError) as excinfo:
-            builder._materialize_target_frame(frame, targets)
+            builder._materialize_target_frame_and_rows(frame, targets)
         message = str(excinfo.value)
         assert (
             "ca_age_5_to_9: ledger_filter_age_upper_bound=11 disagrees with "
@@ -14295,11 +14306,11 @@ def test_population_age_targets_materialize_person_age_counts(
         ) in message
         return
 
-    target_frame, registry, compilation = builder._materialize_target_frame(
-        frame, targets
+    target_frame, target_rows, registry, compilation = (
+        builder._materialize_target_frame_and_rows(frame, targets)
     )
 
-    household = target_frame.table("household")
+    household = _household_with_target_rows(target_frame, target_rows)
     assert np.array_equal(household["national_age_0_to_4"], np.asarray([1.0, 1.0]))
     assert np.array_equal(household["ca_age_0_to_4"], np.asarray([1.0, 0.0]))
     assert np.array_equal(household["ca_age_5_to_9"], np.asarray([1.0, 0.0]))
@@ -15622,6 +15633,116 @@ def test_main_writes_scf_education_debt_fits_where_its_manifest_lists_them() -> 
     ) == ("args.scf_education_debt")
 
 
+@pytest.mark.parametrize("flag", (True, False), ids=("flag", "no_flag"))
+def test_build_manifests_lists_the_attainment_receipt_only_with_the_flag(
+    monkeypatch, tmp_path, flag
+) -> None:
+    """Review of #1356: a --cps-educational-attainment build's stage receipt
+    is a diagnostics artifact its manifests bind by hash, as the SCF stage's
+    fit tables are. A build without the flag lists none, even beside a stray
+    copy."""
+    from microcosm.data.contract import (
+        _check_local_artifact_hashes,
+        _check_release_manifest,
+    )
+
+    builder = _load_builder_module()
+    assert builder.US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS == {
+        "us_cps_educational_attainment": "us_cps_educational_attainment.json"
+    }
+    release_id, release_dir, artifact_root = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path, coverage={}
+    )
+    receipt = release_dir / builder.US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME
+    receipt.write_text('{"schema_version": 1}\n')
+    builder._build_manifests(
+        **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root),
+        cps_educational_attainment=flag,
+    )
+
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    listed = {
+        key: entry
+        for key, entry in manifest["artifacts"].items()
+        if entry["path"] == receipt.name
+    }
+    if not flag:
+        assert listed == {}
+        return
+    assert listed == {
+        "us_cps_educational_attainment": {
+            "kind": "diagnostics",
+            "path": receipt.name,
+            "repo_id": builder.REPO_ID,
+            "revision": release_id,
+            "sha256": hashlib.sha256(receipt.read_bytes()).hexdigest(),
+        }
+    }
+    failures: list[str] = []
+    _check_release_manifest(manifest, release_id, failures)
+    _check_local_artifact_hashes(release_dir, manifest, failures)
+    assert failures == []
+
+
+def test_build_manifests_refuses_an_attainment_build_missing_its_receipt(
+    monkeypatch, tmp_path
+) -> None:
+    builder = _load_builder_module()
+    release_id, release_dir, artifact_root = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path, coverage={}
+    )
+    with pytest.raises(RuntimeError, match="us_cps_educational_attainment.json"):
+        builder._build_manifests(
+            **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root),
+            cps_educational_attainment=True,
+        )
+    assert not (release_dir / "build_manifest.json").exists()
+    assert not (release_dir / "release_manifest.json").exists()
+
+
+def test_the_build_records_the_attainment_setting_and_pins_its_receipt(
+    tmp_path,
+) -> None:
+    """Certification reads the flag from the record's settings, and the record
+    pins the receipt _main writes into the build's directory."""
+    import ast
+    import inspect
+
+    builder = _load_builder_module()
+    assert "cps_educational_attainment" in builder.US_BUILD_RECORD_SETTINGS
+    tree = ast.parse(inspect.getsource(builder._main))
+    (stage,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", "")
+        == "_cps_educational_attainment_stage_if_requested"
+    ]
+    assert {kw.arg: ast.unparse(kw.value) for kw in stage.keywords}["receipt_path"] == (
+        "release_dir / US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME "
+        "if dry_run is None else None"
+    )
+    assert ast.unparse(
+        next(
+            kw.value
+            for kw in _manifest_call(builder).keywords
+            if kw.arg == "cps_educational_attainment"
+        )
+    ) == ("args.cps_educational_attainment")
+    release_dir = tmp_path / "build"
+    reads = {
+        flag: builder._us_build_files_certification_reads(
+            release_dir, scf_education_debt=False, cps_educational_attainment=flag
+        )
+        for flag in (True, False)
+    }
+    assert reads[True]["us_cps_educational_attainment"] == (
+        release_dir / "us_cps_educational_attainment.json"
+    )
+    assert "us_cps_educational_attainment" not in reads[False]
+    assert set(reads[True]) - set(reads[False]) == {"us_cps_educational_attainment"}
+
+
 @pytest.mark.parametrize("readable", (True, False), ids=("available", "unavailable"))
 def test_build_manifests_selects_population_structure_holdout_for_publication(
     monkeypatch, tmp_path, readable
@@ -16728,44 +16849,62 @@ def test_l0_refit_export_subsets_clean_base_frame(monkeypatch, small_frame) -> N
     assert exported.weights_for("household").kind == WeightKind.CALIBRATED
 
 
+def _one_household_export(builder, exported_values: list[float]):
+    """A one-household target frame of weight 1 and its exported target.
+
+    The target ``nation/cbo/individual_income_tax`` reads the stored target
+    row ``individual_income_tax``, whose value is ``exported_values[0]`` when
+    target compilation runs, so the export audit computes that value.
+    """
+
+    household = pd.DataFrame({"household_id": np.asarray([1], dtype=np.int64)})
+    target_frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": np.asarray([1], dtype=np.int64),
+                    "person_household_id": np.asarray([1], dtype=np.int64),
+                }
+            ),
+            "household": household,
+        },
+        EntitySchema(group_entities=("household",)),
+        {"household": Weights(np.asarray([1.0]), WeightKind.CALIBRATED)},
+    )
+    registry = TargetRegistry(
+        (
+            TargetSpec(
+                name="nation/cbo/individual_income_tax",
+                entity="household",
+                measure="individual_income_tax",
+                value=2_000_000_000_000.0,
+                period=builder.PERIOD,
+                source="fixture",
+            ),
+        ),
+        country="us",
+    )
+
+    def materialize(frame, target_specs, **kwargs):
+        rows = target_rows_from_household_columns(
+            household.assign(
+                individual_income_tax=np.asarray(exported_values[:1], dtype=float)
+            ),
+            ("individual_income_tax",),
+        )
+        return target_frame, rows, registry, {"dropped_target_names": []}
+
+    return materialize
+
+
 def test_post_export_sanity_checks_full_target_surface(monkeypatch, tmp_path) -> None:
     builder = _load_builder_module()
-
-    class FakeWeights:
-        values = np.asarray([1.0])
-
-    class FakeFrame:
-        def weights_for(self, entity):
-            assert entity == "household"
-            return FakeWeights()
-
-    class FakeTarget:
-        entity = "household"
-        row_name = f"nation/cbo/individual_income_tax@{builder.PERIOD}"
-
-        def __init__(self):
-            self.observed = 2_000_000_000_000.0
-
-        def achieved_value(self, frame, weights):
-            assert isinstance(frame, FakeFrame)
-            assert np.array_equal(weights, np.asarray([1.0]))
-            return self.observed
-
-    target = FakeTarget()
-
-    class FakeRegistry:
-        def to_target_set(self):
-            return (target,)
-
+    exported_values = [2_000_000_000_000.0]
     monkeypatch.setattr(builder, "_load_frame", lambda path: f"loaded:{path}")
     monkeypatch.setattr(
         builder,
-        "_materialize_target_frame",
-        lambda frame, target_specs, **kwargs: (
-            FakeFrame(),
-            FakeRegistry(),
-            {"dropped_target_names": []},
-        ),
+        "_materialize_target_frame_and_rows",
+        _one_household_export(builder, exported_values),
     )
 
     result = SimpleNamespace(
@@ -16779,10 +16918,10 @@ def test_post_export_sanity_checks_full_target_surface(monkeypatch, tmp_path) ->
 
     builder._assert_export_matches_calibration(tmp_path / "candidate.h5", result, ())
 
-    target.observed = 2_000_900_000_000.0
+    exported_values[0] = 2_000_900_000_000.0
     builder._assert_export_matches_calibration(tmp_path / "candidate.h5", result, ())
 
-    target.observed = 1_990_000_000_000.0
+    exported_values[0] = 1_990_000_000_000.0
     try:
         builder._assert_export_matches_calibration(
             tmp_path / "candidate.h5", result, ()
@@ -16801,8 +16940,9 @@ def test_post_export_sanity_rejects_dropped_export_targets(
     monkeypatch.setattr(builder, "_load_frame", lambda path: object())
     monkeypatch.setattr(
         builder,
-        "_materialize_target_frame",
+        "_materialize_target_frame_and_rows",
         lambda frame, target_specs, **kwargs: (
+            object(),
             object(),
             object(),
             {"dropped_target_names": ["missing"]},
@@ -17828,7 +17968,7 @@ def _install_multi_reform_fakes(
     reform_sim_calls,
     raise_on_call=None,
 ):
-    """Wire fake PE-US so ``_materialize_target_frame`` runs over the tiny frame.
+    """Wire fake PE-US so ``_materialize_target_frame_and_rows`` runs over the tiny frame.
 
     ``reforms`` is a tuple of ``(measure, neutralized_variable)`` pairs.
     ``reform_income_tax_by_id`` maps ``neutralized_variable -> {tax_unit_id: tax}``.
@@ -18012,7 +18152,7 @@ def test__given_kill_after_two_reforms__then_restart_only_recomputes_the_third(
         raise_on_call=3,
     )
     with pytest.raises(_ReformKillError):
-        builder._materialize_target_frame(
+        builder._materialize_target_frame_and_rows(
             frame,
             targets,
             maximum_microsim_batch_size=1,
@@ -18036,12 +18176,14 @@ def test__given_kill_after_two_reforms__then_restart_only_recomputes_the_third(
         reform_sim_calls=second_calls,
         raise_on_call=None,
     )
-    target_frame, registry, compilation = builder._materialize_target_frame(
-        frame,
-        targets,
-        maximum_microsim_batch_size=1,
-        target_materialization_cache_dir=tmp_path,
-        target_materialization_cache_context=context,
+    target_frame, target_rows, registry, compilation = (
+        builder._materialize_target_frame_and_rows(
+            frame,
+            targets,
+            maximum_microsim_batch_size=1,
+            target_materialization_cache_dir=tmp_path,
+            target_materialization_cache_context=context,
+        )
     )
 
     # ONLY the third reform recomputed on restart.
@@ -18052,7 +18194,7 @@ def test__given_kill_after_two_reforms__then_restart_only_recomputes_the_third(
     assert stats["writes"] == 1
 
     # Results are correct for all three reforms (reform_income_tax - base).
-    household = target_frame.table("household")
+    household = _household_with_target_rows(target_frame, target_rows)
     # base income_tax by household: hh1 = 100+30 = 130, hh2 = 70.
     np.testing.assert_allclose(
         household["jct_reform_a"], [90.0 + 25.0 - 130.0, 40.0 - 70.0]
@@ -18084,7 +18226,7 @@ def test__given_changed_reform_vector__then_stale_checkpoint_is_not_reused(
         reform_sim_calls=calls_one,
         raise_on_call=None,
     )
-    builder._materialize_target_frame(
+    builder._materialize_target_frame_and_rows(
         frame,
         targets_one,
         maximum_microsim_batch_size=1,
@@ -18106,18 +18248,20 @@ def test__given_changed_reform_vector__then_stale_checkpoint_is_not_reused(
         reform_sim_calls=calls_two,
         raise_on_call=None,
     )
-    target_frame, _, compilation = builder._materialize_target_frame(
-        frame,
-        targets_two,
-        maximum_microsim_batch_size=1,
-        target_materialization_cache_dir=tmp_path,
-        target_materialization_cache_context=context,
+    target_frame, target_rows, _, compilation = (
+        builder._materialize_target_frame_and_rows(
+            frame,
+            targets_two,
+            maximum_microsim_batch_size=1,
+            target_materialization_cache_dir=tmp_path,
+            target_materialization_cache_context=context,
+        )
     )
     # It recomputed rather than reusing the stale entry.
     assert calls_two == ["credit_a_v2"]
     assert compilation["target_materialization_cache"]["misses"] == 1
     assert compilation["target_materialization_cache"]["hits"] == 0
-    household = target_frame.table("household")
+    household = _household_with_target_rows(target_frame, target_rows)
     # Uses the NEW vector: hh1 = 10+5-130 = -115, hh2 = 1-70 = -69.
     np.testing.assert_allclose(household["jct_reform_a"], [-115.0, -69.0])
 
@@ -18152,7 +18296,7 @@ def test__given_changed_frame_identity__then_stale_checkpoint_is_not_reused(
         reform_sim_calls=calls_a,
         raise_on_call=None,
     )
-    builder._materialize_target_frame(
+    builder._materialize_target_frame_and_rows(
         frame,
         targets,
         maximum_microsim_batch_size=1,
@@ -18174,7 +18318,7 @@ def test__given_changed_frame_identity__then_stale_checkpoint_is_not_reused(
         reform_sim_calls=calls_b,
         raise_on_call=None,
     )
-    _, _, compilation = builder._materialize_target_frame(
+    _, _, _, compilation = builder._materialize_target_frame_and_rows(
         frame,
         targets,
         maximum_microsim_batch_size=1,
@@ -18207,7 +18351,7 @@ def test__given_only_build_commit_changed__then_reform_cache_is_reused(
         reform_sim_calls=calls_a,
         raise_on_call=None,
     )
-    builder._materialize_target_frame(
+    builder._materialize_target_frame_and_rows(
         frame,
         targets,
         maximum_microsim_batch_size=1,
@@ -18229,7 +18373,7 @@ def test__given_only_build_commit_changed__then_reform_cache_is_reused(
         reform_sim_calls=calls_b,
         raise_on_call=None,
     )
-    _, _, compilation = builder._materialize_target_frame(
+    _, _, _, compilation = builder._materialize_target_frame_and_rows(
         frame,
         targets,
         maximum_microsim_batch_size=1,
@@ -22488,12 +22632,14 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
     # A build has no tier (microcosm#1585 item 11): the record names no
     # release, no evidence_release setting and no owner patterns, and its
     # own directory is build_dir.
-    assert payload["schema_version"] == 5
+    assert payload["schema_version"] == 6
     # Schema 4 added the build run's resource plan (tracker task 1.8 · 4),
     # which certification puts in the manifests beside its own; schema 5
-    # added the feed's path and its target-period options (microcosm#1889).
+    # added the feed's path and its target-period options (microcosm#1889);
+    # schema 6 added the cps_educational_attainment setting (microcosm#297).
     assert payload.get("resource_plan") == BUILD_RESOURCE_PLAN
     assert getattr(record, "resource_plan", None) == BUILD_RESOURCE_PLAN
+    assert payload["settings"]["cps_educational_attainment"] is False
     assert "release" not in payload
     assert "evidence_failure_owner_patterns" not in payload
     assert "evidence_release" not in payload["settings"]

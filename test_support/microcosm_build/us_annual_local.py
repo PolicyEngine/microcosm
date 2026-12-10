@@ -240,20 +240,78 @@ def write_local_build_folder(
     return folder
 
 
-def write_ssa_csv(path: Path, years: Sequence[int] = (2024, 2025, 2026, 2027)) -> Path:
-    """An SSA population table: every age 0-100, each cell growing 1% a year."""
+#: The marital split of the SSA stand-in for ages 15 and over: never married,
+#: married, widowed, divorced. Ages under 15 are all never married.
+SSA_MARITAL_SHARES = {"Sin": 0.3, "Mar": 0.5, "Wid": 0.08, "Div": 0.12}
+
+
+def write_ssa_csv(
+    path: Path,
+    years: Sequence[int] = (2024, 2025, 2026, 2027),
+    *,
+    marital: bool = False,
+) -> Path:
+    """An SSA population table: every age 0-100, each cell growing 1% a year.
+
+    With ``marital``, each sex's total is also split by marital status
+    (:data:`SSA_MARITAL_SHARES`) in SSA's ``Sin``, ``Mar``, ``Wid`` and
+    ``Div`` columns, the same split every year.
+    """
     rows = []
     for year in years:
         growth = 1.01 ** (year - years[0])
         for age in range(101):
-            rows.append(
-                {
-                    "Year": year,
-                    "Age": age,
-                    "M Tot": 1_000.0 * growth * (1 + age % 7),
-                    "F Tot": 1_050.0 * growth * (1 + age % 5),
-                }
-            )
+            row = {
+                "Year": year,
+                "Age": age,
+                "M Tot": 1_000.0 * growth * (1 + age % 7),
+                "F Tot": 1_050.0 * growth * (1 + age % 5),
+            }
+            if marital:
+                for sex in ("M", "F"):
+                    total = row[f"{sex} Tot"]
+                    for code, share in SSA_MARITAL_SHARES.items():
+                        if age < 15:
+                            share = 1.0 if code == "Sin" else 0.0
+                        row[f"{sex} {code}"] = total * share
+            rows.append(row)
+    pd.DataFrame(rows).to_csv(path, index=False)
+    return path
+
+
+#: The CBO stand-in's population grows this much a year, against SSA's 1%.
+CBO_GROWTH = 1.015
+_CBO_MARITAL = {"Sin": "single", "Mar": "married", "Wid": "widowed", "Div": "divorced"}
+
+
+def write_cbo_csv(path: Path, years: Sequence[int] = (2024, 2025, 2026, 2027)) -> Path:
+    """A CBO SS-area population table in CBO's layout.
+
+    Every age 0-99 and ``100+``, each sex split by marital status as
+    :func:`write_ssa_csv` splits it, with the SSA stand-in's 2024 counts and
+    every cell growing :data:`CBO_GROWTH` a year.
+    """
+    rows = []
+    for year in years:
+        growth = CBO_GROWTH ** (year - years[0])
+        for age in range(101):
+            for sex, base in (
+                ("male", 1_000.0 * (1 + age % 7)),
+                ("female", 1_050.0 * (1 + age % 5)),
+            ):
+                for code, marital in _CBO_MARITAL.items():
+                    share = SSA_MARITAL_SHARES[code]
+                    if age < 15:
+                        share = 1.0 if code == "Sin" else 0.0
+                    rows.append(
+                        {
+                            "year": year,
+                            "age": "100+" if age == 100 else str(age),
+                            "marital": marital,
+                            "sex": sex,
+                            "number_of_people": base * growth * share,
+                        }
+                    )
     pd.DataFrame(rows).to_csv(path, index=False)
     return path
 
@@ -271,6 +329,22 @@ def uprating_map(
     if "self_employment_income_before_lsr" in columns:
         mapping["self_employment_income_before_lsr"] = "cpi"
     return totals, indices, mapping
+
+
+def provenance_map(
+    series: Sequence[str], years: Sequence[int], *, system: object
+) -> dict:
+    """The stand-in series provenance: one cited source per series."""
+    del system
+    return {
+        "population_series": "population",
+        "population": {year: 1000.0 * 1.01 ** (year - years[0]) for year in years},
+        "series": {path: [path] for path in series},
+        "references": {
+            **{path: [{"title": f"{path} source"}] for path in series},
+            "population": [{"title": "population source"}],
+        },
+    }
 
 
 def multi_year_export(
@@ -307,8 +381,15 @@ def scaling_static_aging(scale: Mapping[int, float] | float = 1.1):
         projection = SimpleNamespace(
             weights=Weights(weights, WeightKind.CALIBRATED),
             factors=factors,
-            demographic_fit=pd.DataFrame({"base": [1.0], "achieved": [1.0]}),
+            demographic_fit=pd.DataFrame(
+                {"base": [1.0], "target": [1.0], "achieved": [1.0]}
+            ),
+            nested_fit=(),
             fraction_within_10pct=1.0,
+            bounds=None,
+            person_distance=None,
+            skipped_cells=None,
+            zero_source_cells=None,
         )
         return SimpleNamespace(year=lambda requested: projection)
 
@@ -347,6 +428,7 @@ def install_engine_stand_ins(monkeypatch, *, static_aging=None) -> list:
         },
     )
     monkeypatch.setattr(annual, "uprating_series", uprating_map)
+    monkeypatch.setattr(annual, "series_provenance", provenance_map)
     monkeypatch.setattr(annual, "multi_year_dataset", multi_year_export)
     if static_aging is not None:
         monkeypatch.setattr(annual, "static_aging", static_aging)
@@ -366,18 +448,23 @@ def local_build_kwargs(
     *,
     output: str = "candidate",
     root_attributes: Mapping[str, str] | None = ROOT_ATTRIBUTES,
+    person_columns: Mapping[str, Sequence] | None = None,
+    marital_ssa: bool = False,
     **folder_options,
 ) -> dict:
-    """A local base build on disk and the builder arguments that project it."""
+    """A local base build on disk and the builder arguments that project it.
+
+    ``person_columns`` adds person columns to the base (one value per
+    person, in order); ``marital_ssa`` writes the SSA file's marital columns.
+    """
     root = tmp_path / "package"
     root.mkdir()
-    h5 = write_local_base(
-        root / LOCAL_FILE,
-        local_frame(default_households() if households is None else households),
-        root_attributes=root_attributes,
-    )
+    frame = local_frame(default_households() if households is None else households)
+    if person_columns:
+        frame = frame.with_columns("person", **dict(person_columns))
+    h5 = write_local_base(root / LOCAL_FILE, frame, root_attributes=root_attributes)
     folder = write_local_build_folder(root, h5, **folder_options)
-    ssa = write_ssa_csv(tmp_path / "ssa.csv")
+    ssa = write_ssa_csv(tmp_path / "ssa.csv", marital=marital_ssa)
     return {
         "base_build_dir": folder,
         "base_artifact_root": root,

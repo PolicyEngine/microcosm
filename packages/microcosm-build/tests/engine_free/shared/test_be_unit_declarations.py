@@ -1,7 +1,7 @@
-"""Belgium's declared family benefit unit (W3-R1), still inactive.
+"""Belgium's declared family benefit unit (W3-R1).
 
 ``build/be/unit_declarations.json`` is a ``microcosm.multi_unit_rule.v1``
-document selected by ``transport.create@2`` in Belgium's inactive graph.
+document that ``transport.create@2`` selects in Belgium's family-benefit graph.
 These tests pin its schema, the bindings' matching ``entity_names``, the
 CREATE node's selection, and the unit construction on a few households.
 They also check the closure's income comments. A property over generated
@@ -152,10 +152,7 @@ def test_create_2_selects_the_declaration() -> None:
     with pytest.raises(ValueError, match="not activated") as before:
         validate_transport_activation(legacy)
     assert "benefit_unit_rule.json" in str(before.value)
-    with pytest.raises(ValueError, match="not activated") as after:
-        validate_transport_activation(spec)
-    assert "benefit_unit_rule.json" not in str(after.value)
-    assert "unit declarations" not in str(after.value)
+    assert validate_transport_activation(spec) is None
     # Activation reads the node's own declaration, not the file's presence: a
     # create@2 node with no unit_rule is refused on that gap.
     broken = copy.deepcopy(spec)
