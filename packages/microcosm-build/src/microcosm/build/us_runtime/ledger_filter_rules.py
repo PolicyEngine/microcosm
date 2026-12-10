@@ -18,6 +18,9 @@ from collections.abc import Mapping
 
 import numpy as np
 
+from microcosm.build.us_runtime.educational_attainment import (
+    US_EDUCATIONAL_ATTAINMENT_TARGET_MATERIALIZER,
+)
 from microcosm.build.us_runtime.fiscal_targets import (
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
@@ -129,16 +132,26 @@ RESTATED_AGE_BAND_COMPILED_KEYS = {
 
 
 #: Materializers that apply the compiled age band, and so the only ones for
-#: which ignoring an agreeing age restatement changes nothing. Both are read
+#: which ignoring an agreeing age restatement changes nothing. Each is read
 #: in :func:`_base_simulation_household_columns`: ``population_age`` through
-#: :func:`_population_age_household_values`, and ``policyengine_variable``
+#: :func:`_population_age_household_values`, ``policyengine_variable``
 #: through its age-banded branch, entered whenever either compiled age key is
-#: present. Every other materializer (the ``irs_soi`` slice, the direct
+#: present, the Federal Student Aid counts (microcosm#1074) through
+#: ``fsa_student_loan_household_values``, which reads the age band too,
+#: and the ACS S1501 attainment counts (``population_attainment``,
+#: microcosm#297) through :func:`_population_attainment_household_values`,
+#: which applies the same half-open band. Every other materializer (the
+#: ``irs_soi`` slice, the direct
 #: household-variable measures) never reads an age bound, so a restated age
 #: bound there would be silently ignored however well it agreed with metadata
 #: the materializer also ignores; it is refused instead.
 RESTATED_AGE_BAND_MATERIALIZERS = frozenset(
-    {"population_age", "policyengine_variable", FSA_MATERIALIZER}
+    {
+        "population_age",
+        "policyengine_variable",
+        FSA_MATERIALIZER,
+        US_EDUCATIONAL_ATTAINMENT_TARGET_MATERIALIZER,
+    }
 )
 
 

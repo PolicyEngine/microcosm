@@ -424,7 +424,10 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    certain failure, stops the run with `ROUTE_A_FAILED`. Beside each check it
    runs the same check from `gates.json` and records every difference in a
    comparison file (`gate_battery_shadow/`); that comparison never stops a
-   run.
+   run. A check whose stage the build doesn't run is recorded as not run, so
+   it is observed: the CPS educational-attainment entry
+   (`us_national_cps_educational_attainment`), for one, without
+   `--cps-educational-attainment`.
 3. **Read the quick check** (minutes): the dry run's verdict is in
    `run-<12-character commit>/release-dry-run-sup/ACCEPTED`, and the two
    comparisons in `base-out/gate_battery_shadow/us_base.gate_battery_shadow_comparison.json`

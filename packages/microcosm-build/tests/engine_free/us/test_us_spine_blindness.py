@@ -334,6 +334,15 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # origin tags exist, and the take-up gate grades both spines. Outside
         # the registry.
         "acs_local_wic_take_up.py",
+        # Local-lane OBBBA inputs of ACS rows (#1720): the donor release's
+        # SIPP tip, CPS ORG wage and overtime, and SCF car-loan functions on
+        # the ACS-only frame after every other staging step and before
+        # pooling, with their shared CPS-named predictor helpers; tag-free.
+        # Outside the registry.
+        "acs_local_cps_predictors.py",
+        "acs_local_tips.py",
+        "acs_local_overtime.py",
+        "acs_local_auto_loans.py",
         # Reviewed-fill consumer register loader, dependency walk and release
         # gate (#1022); reads fill manifests and the packaged register, never a
         # frame. Outside the registry.
@@ -408,6 +417,13 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "cps_source_geography.py",
         "demographics.py",
         "education_assistance_source.py",
+        # Auxiliary attainment class (microcosm#297): an exact (income year,
+        # PERIDNUM) join to the pinned ASEC person member through
+        # spm_role_source's pins, with its signal gate and the S1501 target
+        # helpers; a manifest stage shaped like spm_independence_role. It
+        # predicts no value, reads no spine or support-channel column and
+        # remains subject to the all-runtime source-identity scan.
+        "educational_attainment.py",
         "eligibility_inputs.py",
         "engine_lifecycle.py",
         # MEPS-IC employer-premium input (#454): a base-builder pre-clone
