@@ -1,6 +1,6 @@
 {
   "country": "nz",
-  "fingerprint": "5bb66f35dc264b6fb8e99aa8620d6f4acf605129614d50d1b1576f0260d6a4ac",
+  "fingerprint": "f5adca7859c480a2957cc2c7ad9dd2aac4f672fe15137a86ef8629c111bb309b",
   "gate_ids": [
     "calibration_per_family_fit",
     "demography_per_family_fit",
@@ -48,7 +48,7 @@
     "benefit_gross_up.json": "5518e7ad23b4053d36df842a3335358f8ff89c494ed065e540eb83585d8c6137",
     "benefit_unit_rule.json": "50f6379bdd6e307ed2c7325662366d5f71b88c48a09efaa45a05af14de3d08dc",
     "calibration_bindings.json": "acb101a9b9cd35146061d9fb0e3789d253b06f36d124f2e953fa4a78e409d94a",
-    "calibration_settings.json": "e1afe887295f917e494d1183d085413e66772be98b0e932e8fc550a574333a18",
+    "calibration_settings.json": "22a8cb822cbde27b5737bb4a69f3966f0ce9c67338fa48189629d6fede8f98e5",
     "chronicle_feed.json": "7ee7ba5a4f865e9a4b78a7e1d0ac8574ea7102037254e508af050e20c0ab1622",
     "concept_mapping.json": "1d527c093870839cf535f34f8b4d4ad477547ed1aa57d7acb35087ce0ec974e8",
     "country_package.json": "2ab5232bf49b45763908864235bb21f3979fa8e30e9e08033d75a5af8d497571",
