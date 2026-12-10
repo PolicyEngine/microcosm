@@ -11,10 +11,12 @@ value with the frame.
 
 These tests compare the new write with the old one, kept below as
 ``_whole_table_write``: the same decoded tables, period, metadata and root
-attributes (decision 1.1 · 1: the staging H5's decoded data stays identical).
-They also check what changed: the write holds one row range of a table rather
-than whole-table copies, refuses a stored value that differs from the frame,
-and the export estimate counts the row-range write.
+attributes (decision 1.1 · 1: the staging H5's decoded data stays identical),
+on a fixture frame with every column kind and on the frame the staging build's
+own code makes from small donor and ACS fixtures. They also check what
+changed: the write holds one row range of a table rather than whole-table
+copies, refuses a stored value that differs from the frame, and the export
+estimate counts the row-range write.
 """
 
 from __future__ import annotations
@@ -31,8 +33,17 @@ import pytest
 from microcosm.build.fixed_frame_tables import FixedFrameTableReader
 from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
 from microcosm.build.us_runtime import h5_io
+from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from microcosm.frame.materialize import put_frame_table, read_frame_table
+from test_support.microcosm_build.us_acs_local_esi_premiums import (
+    ACS,
+    ASEC_PUF,
+    build_lane,
+    income_donor,
+    raw_acs,
+    with_person_values,
+)
 from test_support.paths import paths_for
 
 pytestmark = pytest.mark.skipif(
@@ -379,6 +390,152 @@ def test_an_all_missing_object_column_is_compared_as_pandas_reads_it_back(
             "The row-range write refused a table that pandas writes and reads "
             f"back: {refusal}"
         )
+
+    _assert_same_decoded_file(written, expected)
+    _assert_same_stored_columns(written, expected)
+
+
+#: Seven targets of the declared plan the staging build passes, which the
+#: donor fixture is given; the fixtures lack the plan's other targets. They
+#: are number and Boolean person targets, a number tax-unit target, and number
+#: and Boolean SPM-unit targets.
+_FIXTURE_TRANSFER_PLAN = {
+    "person": {
+        "fixture_person_numbers": ("bank_account_assets", "stock_assets"),
+        "fixture_person_booleans": ("has_esi", "is_full_time_college_student"),
+    },
+    "tax_unit": {"fixture_tax_unit_numbers": ("health_savings_account_ald",)},
+    "spm_unit": {
+        "fixture_spm_unit_numbers": ("spm_unit_pre_subsidy_childcare_expenses",),
+        "fixture_spm_unit_booleans": ("receives_snap",),
+    },
+}
+
+
+def _with_fixture_transfer_targets(donor: Frame) -> Frame:
+    """The donor with every target of ``_FIXTURE_TRANSFER_PLAN``."""
+
+    person_rows = np.arange(donor.n("person"))
+    frame = with_person_values(
+        donor,
+        {
+            "bank_account_assets": 900.0 + 13.0 * (person_rows % 37),
+            "stock_assets": np.where(
+                person_rows % 3 == 0, 25_000.0 + 7.0 * person_rows, 0.0
+            ),
+            "has_esi": person_rows % 4 < 2,
+            "is_full_time_college_student": person_rows % 7 == 0,
+        },
+    )
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tax_units = np.arange(len(tables["tax_unit"]))
+    tables["tax_unit"] = tables["tax_unit"].assign(
+        health_savings_account_ald=50.0 * (tax_units % 11)
+    )
+    spm_units = np.arange(len(tables["spm_unit"]))
+    tables["spm_unit"] = tables["spm_unit"].assign(
+        spm_unit_pre_subsidy_childcare_expenses=np.where(
+            spm_units % 6 == 0, 4_000.0 + spm_units, 0.0
+        ),
+        receives_snap=spm_units % 7 == 0,
+    )
+    return Frame(
+        tables,
+        frame.schema,
+        {"household": frame.weights_for("household")},
+        frame.strata,
+    )
+
+
+@pytest.fixture(scope="module")
+def built_staging_frame(tmp_path_factory: pytest.TempPathFactory) -> Frame:
+    """The pooled frame the staging build's own code makes from a donor H5.
+
+    The donor fixture is stored in pandas' fixed format and read back with the
+    staging tool's ``_load_base_frame``. (The donor files a real build reads
+    come from another writer, which needs policyengine-us.) The production
+    ``build_optional_acs_multispine`` then runs on it, with only the PUMS
+    loader replaced by the ACS fixture: the ACS field mapping, the main
+    transfer of ``_FIXTURE_TRANSFER_PLAN``, the ESI premium transfer, the
+    income transfer and the pooling.
+
+    The fixtures lack the inputs of the rest of the staging build, so here:
+    - the ACS field mapping maps only the PUMS fields the ACS fixture has: no
+      relationship flags from ``RELSHIPP``, no tenure from ``TEN``, no
+      occupation, industry or worked-last-year codes from ``OCCP``,
+      ``INDP``, ``ESR`` and ``WKWN``, and no hours or housing amounts;
+    - the SPM independence role (``is_spm_independent_minor_role``), which
+      the build requires of its donor, is not added to the ACS rows;
+    - the declared plan's other targets are not transferred;
+    - the PUMA geography assignment, which needs a PUMA ladder, and the
+      block location step of ``--location-rule block_v1`` do not run;
+    - the WIC, hours-donor, work-disability, receipt-anchor, immigration and
+      SSI-disability steps do not run.
+    The build's partnership-income and group-quarters-children options are
+    left out, because they change nothing on these fixtures.
+    """
+
+    donor_file = tmp_path_factory.mktemp("donor") / "donor.h5"
+    _whole_table_write(
+        _with_fixture_transfer_targets(income_donor()), donor_file, period=2024
+    )
+    builder = _load_builder_module()
+    return build_lane(
+        builder._load_base_frame(donor_file),
+        raw_acs(income_sources=True, children=4),
+        n_estimators=5,
+        target_families=_FIXTURE_TRANSFER_PLAN,
+        income_transfer=True,
+    ).frame
+
+
+@pytest.mark.parametrize(
+    "range_bytes",
+    # The person table's widest array is its float64 columns, a few hundred
+    # bytes a row, so 4 KiB ranges write each array in many ranges.
+    [4 * 1024, 128 * 1024 * 1024],
+    ids=["four-kibibyte-ranges", "production-ranges"],
+)
+def test_the_staging_builds_own_frame_writes_as_the_whole_table_write_did(
+    built_staging_frame: Frame,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    range_bytes: int,
+) -> None:
+    """The frame the staging build's code makes passes the export estimate's
+    column-type check and is stored as the whole-table write stored it.
+
+    The tool's build tests replace ``_write_dataset`` with a stand-in, so
+    without this test a column type the row-range write refuses would first
+    show at the export of a full staging run.
+    """
+
+    builder = _load_builder_module()
+    monkeypatch.setattr(builder, "_STAGING_EXPORT_RANGE_BYTES", range_bytes)
+    frame = built_staging_frame
+    assert set(frame.table("person")[spine_column("person")].unique()) == {
+        ASEC_PUF,
+        ACS,
+    }
+    # The main transfer ran: every ACS row carries every plan target.
+    for entity, families in _FIXTURE_TRANSFER_PLAN.items():
+        table = frame.table(entity)
+        acs_rows = table[spine_column(entity)].eq(ACS)
+        assert acs_rows.any(), entity
+        for targets in families.values():
+            for target in targets:
+                assert table.loc[acs_rows, target].notna().all(), (entity, target)
+    column_types = {
+        str(dtype) for entity in frame.entities for dtype in frame.table(entity).dtypes
+    }
+    assert {"bool", "float64", "int64", "str"} <= column_types
+    written = tmp_path / "staging.h5"
+    expected = tmp_path / "whole-table-staging.h5"
+
+    # The export estimate refuses a column type the write does not store.
+    builder._preflight_staging_export(frame)
+    builder._write_dataset(frame, written, period=2024)
+    _whole_table_write(frame, expected, period=2024)
 
     _assert_same_decoded_file(written, expected)
     _assert_same_stored_columns(written, expected)
