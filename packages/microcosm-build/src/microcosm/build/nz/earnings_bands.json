@@ -12,7 +12,7 @@
         "numerator": 1028904,
         "denominator": 1000000
       },
-      "factor_receipt_sha256": "18bb7590e8a4b78e869cff3766a27bd29e9171b36b23dfb1309994fb29a370a2",
+      "factor_receipt_sha256": "f97f59ef43d044fbf937980a9b5fb934087120d25fbc1f0a3d00c15b9bcb4efe",
       "map_bands": {
         "bands": [
           {
@@ -1199,7 +1199,7 @@
         "numerator": 1029853,
         "denominator": 1000000
       },
-      "factor_receipt_sha256": "492c93a13573d84678f626281cf810ba1912fc985b96b13b44965aed148284f5",
+      "factor_receipt_sha256": "6cdbb18fe3a27956b81c2c92e98142770735e3ad12acc1424bac89bc7e9297dd",
       "map_bands": {
         "bands": [
           {
@@ -2386,7 +2386,7 @@
         "numerator": 1030799,
         "denominator": 1000000
       },
-      "factor_receipt_sha256": "7d4e0a99053d9d912228e42801d93f8ad65da7e051b67a4e7f7504ae5d116c67",
+      "factor_receipt_sha256": "8d75e6e7291fd329430e170dbc5499b12f070ad203860c827f4a2dd772215a5c",
       "map_bands": {
         "bands": [
           {

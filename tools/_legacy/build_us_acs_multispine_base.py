@@ -17,6 +17,14 @@ failure, and the rule, seed and both ladders' sha256 are recorded in the
 summary (``household_location``, ``orchestration``, ``geography_ladder``) and
 the staging H5's root attributes. The legacy default is unchanged.
 
+The ESI employer premium (microcosm#454) is qualified on the donor before the
+ACS fetch, transferred onto the ACS spine and anchored by
+:mod:`microcosm.build.us_runtime.acs_local_esi_premiums`, and graded by both
+ESI gates on the final frame before export; a red gate stops the build before
+the staging H5 is written. ``--allow-esi-premium-gaps`` (diagnostic builds
+only) records a refused donor and red gates in the summary
+(``local_esi_premiums``) instead.
+
 ``--allow-default-donor-column COLUMN=REASON`` (repeatable; default none) lets
 the dense-donor coverage gate accept a transfer-consumed donor column although
 every donor value equals the engine default. It skips that one failure only:
@@ -82,10 +90,21 @@ from microcosm.build import (
     weights_audit_gate,
 )
 from microcosm.build.program_telemetry import program_telemetry
-from microcosm.build.resource_plan import BatchSize, InvocationPlans, resource_plan
+from microcosm.build.resource_plan import (
+    BatchSize,
+    HouseholdLimit,
+    InvocationPlans,
+    resource_plan,
+)
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import acs_sources
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
+from microcosm.build.us_runtime.acs_local_esi_premiums import (
+    acs_local_esi_premium_gate_payload,
+    acs_local_esi_premium_gates,
+    acs_local_esi_premium_transfer_target_families,
+    prepare_acs_local_esi_premium_donor,
+)
 from microcosm.build.us_runtime.acs_local_hours import (
     ACS_UNDER15_ZERO_POLICY,
     acs_local_hours_signal_gate,
@@ -113,6 +132,11 @@ from microcosm.build.us_runtime.acs_local_ssi_disability import (
     load_acs_local_ssi_disability_donor,
     require_acs_local_ssi_disability_donor,
     with_acs_local_ssi_disability_criteria,
+)
+from microcosm.build.us_runtime.acs_local_voluntary_filing import (
+    ACS_LOCAL_VOLUNTARY_FILING_ISSUE,
+    load_acs_local_voluntary_filing_donor,
+    with_acs_local_voluntary_filing,
 )
 from microcosm.build.us_runtime.acs_local_work_disability import (
     ACS_DISABILITY_ITEMS,
@@ -354,6 +378,19 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--allow-esi-premium-gaps",
+        action="store_true",
+        help=(
+            "Diagnostic escape hatch (microcosm#454): build from a donor "
+            "release that predates the meps_esi_premiums stage. No row then "
+            "carries employer_sponsored_insurance_premiums and both ESI gates "
+            "are red; what was red is written to the staging summary. A donor "
+            "that carries the column but fails qualification leaves it null "
+            "on the ACS spine, which the release tool refuses. Release builds "
+            "must leave this unset."
+        ),
+    )
+    parser.add_argument(
         "--donor-release-manifest",
         type=Path,
         help=(
@@ -568,15 +605,40 @@ def _attribute_text(value: object) -> str:
     return str(value)
 
 
+def _engine_versions() -> dict[str, str | None]:
+    """The engine this staging runs, for R2 to match before it loads the file.
+
+    Staging audits the nulls of every input the installed policyengine-us
+    defines (``reviewed_engine_input_nulls``), so its summary only holds for
+    that engine. A package that is not installed is recorded as ``None``.
+    """
+
+    from importlib.metadata import PackageNotFoundError, version
+
+    versions: dict[str, str | None] = {}
+    for package in ("policyengine-us", "policyengine-core"):
+        try:
+            versions[package.replace("-", "_")] = version(package)
+        except PackageNotFoundError:
+            versions[package.replace("-", "_")] = None
+    return versions
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     # The run's resource plan (tracker task 1.8 · 4): its telemetry run's
     # first event carries it, and a file beside the summary keeps it once the
-    # run has finished.
+    # run has finished. A smoke run's --max-households cap goes in it, so the
+    # per-stage cost model leaves its figures out (tracker task 2.6 · 1).
     plan = resource_plan(
         host_resources.report_resource_budget(args),
         options=args,
         batch_size=BatchSize("--chunksize", args.chunksize),
+        household_limit=(
+            None
+            if args.max_households is None
+            else HouseholdLimit("--max-households", args.max_households)
+        ),
     )
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE, resource_plan=plan
@@ -645,10 +707,22 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         )
         or {}
     )
+    # microcosm#454: qualify the ESI employer premium's donor before the SIPP
+    # donor load and the ACS fetch, so a donor that cannot carry the premium
+    # onto the ACS spine fails in minutes, not after the transfer.
+    esi_premium_waiver = _qualify_esi_premium_donor(
+        base, allow_gaps=args.allow_esi_premium_gaps
+    )
+    transfer_esi_premiums = esi_premium_waiver is None
     # microcosm#1022: resolve and verify the pinned SIPP donor before the ACS
     # fetch and transfer, so an unavailable donor fails in minutes, not hours.
     ssi_disability_donor, ssi_disability_identity = _load_ssi_disability_donor(
         args.sipp_donor, period=args.period
+    )
+    # microcosm#1720: the voluntary-filing model reads the same verified SIPP
+    # file, so nothing is downloaded twice.
+    voluntary_filing_donor, voluntary_filing_identity = _load_voluntary_filing_donor(
+        ssi_disability_identity
     )
     base_rows = _row_counts(base)
     base_mass = float(base.weights_for("household").total)
@@ -691,9 +765,24 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
             donor, seed=args.seed, period=args.period
         ),
         hours_under15_policy=args.hours_under15_policy,
+        esi_premium_donor_factory=(
+            prepare_acs_local_esi_premium_donor if transfer_esi_premiums else None
+        ),
         work_disability_inputs=True,
+        # microcosm#1720: ACS MAR, MIL and OCCP under the donor's rules.
+        status_inputs=True,
         income_transfer=True,
+        # microcosm#1720: the donor's self-employed premium attribution, and
+        # weeks unemployed and three deferrals from the ASEC observations.
+        se_health_premiums=True,
+        weeks_deferrals=True,
+        # microcosm#975: no housing take-up in group quarters.
+        group_quarters_housing=True,
+        # microcosm#1720: has_esi and the direct-purchase flags from HINS1/2.
+        coverage_anchors=True,
         native_receipt_anchors=True,
+        # microcosm#1154: the ACS rows' WIC decisions, drawn before pooling.
+        wic_take_up=True,
         # microcosm#1387: ACS SEMP already includes own-partnership income.
         semp_covers_partnership_income=True,
         donor_channel=args.donor_channel,
@@ -719,7 +808,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     transfer_coverage = _require_default_transfer_coverage(
         result,
         base,
-        target_families=acs_local_transfer_target_families(),
+        target_families=_local_coverage_plan(esi_premiums=transfer_esi_premiums),
     )
     weights_audit = _audit_fits(result)
 
@@ -757,6 +846,16 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     )
     del ssi_disability_donor
     gc.collect()
+    # microcosm#1720: the donor's SIPP voluntary-filing model on the ACS tax
+    # units, before the input-null audit; recorded, never graded.
+    result, voluntary_filing = _with_local_voluntary_filing(
+        result,
+        sipp_donor=voluntary_filing_donor,
+        donor_identity=voluntary_filing_identity,
+        seed=args.seed,
+    )
+    del voluntary_filing_donor
+    gc.collect()
     telemetry.transition_stage("audit_inputs")
     input_null_audit = _engine_input_null_audit(result.frame)
     gc.collect()
@@ -767,6 +866,14 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         raise SystemExit(
             "Local staging hours gate failed: " + "; ".join(hours_gate.failures)
         )
+    # microcosm#454: grade the employer premium on the frame the staging H5
+    # is written from, after the last stage that replaces the frame.
+    local_esi_premiums = _local_esi_premium_evidence(
+        result,
+        period=args.period,
+        waiver=esi_premium_waiver,
+        allow_gaps=args.allow_esi_premium_gaps,
+    )
 
     telemetry.transition_stage("export")
     args.out_h5.parent.mkdir(parents=True, exist_ok=True)
@@ -799,6 +906,14 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         base_mass=base_mass,
         base_sha256=base_sha256,
         donor_release=donor_release,
+        # The legacy rule keeps a donor's assigned tract, district and county,
+        # a block_v1 base's among them, so the summary records which rule
+        # located the donors under either rule.
+        base_location=(
+            base_location
+            if base_location is not None
+            else _base_location_rule(args.base_h5)
+        ),
         manifest_sha256=manifest_sha256,
         result=result,
         weights_audit=weights_audit,
@@ -841,15 +956,108 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         "details": dict(hours_gate.details),
     }
     summary.update(receipt_anchors)
+    # microcosm#1720: the ACS rows' marital, military and occupation status,
+    # mapped before the transfer, their self-employed premium inputs,
+    # attributed after it, and their weeks unemployed and deferrals, drawn
+    # after it; recorded, never graded.
+    summary["acs_local_status_inputs"] = result.provenance.get(
+        "acs_local_status_inputs"
+    )
+    summary["acs_local_se_health_premiums"] = result.provenance.get(
+        "acs_local_se_health_premiums"
+    )
+    summary["acs_local_weeks_deferrals"] = result.provenance.get(
+        "acs_local_weeks_deferrals"
+    )
+    summary["acs_local_group_quarters_housing"] = result.provenance.get(
+        "acs_local_group_quarters_housing"
+    )
+    summary["acs_local_coverage_anchors"] = result.provenance.get(
+        "acs_local_coverage_anchors"
+    )
     summary.update(immigration)
     summary.update(work_disability)
     summary.update(income)
     summary.update(ssi_disability)
+    summary.update(voluntary_filing)
+    summary["local_esi_premiums"] = local_esi_premiums
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n"
     summary_path.write_text(rendered, encoding="utf-8")
     print(rendered, end="")
     return 0
+
+
+def _qualify_esi_premium_donor(base: Frame, *, allow_gaps: bool) -> str | None:
+    """Qualify the donor of the employer premium before ACS acquisition.
+
+    Returns ``None`` for a qualified donor, or the refusal a diagnostic build
+    waived (``--allow-esi-premium-gaps``). The transfer qualifies the donor
+    again when it selects its rows, so no selection is held through the ACS
+    load.
+    """
+
+    try:
+        prepare_acs_local_esi_premium_donor(base)
+    except ValueError as exc:
+        if not allow_gaps:
+            raise SystemExit(
+                "Dense ASEC-by-PUF donor failed the ESI employer premium "
+                f"qualification: {exc} Pass --allow-esi-premium-gaps only for "
+                "a diagnostic build."
+            ) from exc
+        return str(exc)
+    return None
+
+
+def _local_coverage_plan(*, esi_premiums: bool) -> TargetFamilies:
+    """Every input the lane's transfers owe the ACS spine."""
+
+    plan = {
+        entity: dict(families)
+        for entity, families in acs_local_transfer_target_families().items()
+    }
+    if esi_premiums:
+        local = acs_local_esi_premium_transfer_target_families()
+        for entity, families in local.items():
+            plan.setdefault(entity, {}).update(families)
+    return plan
+
+
+def _local_esi_premium_evidence(
+    result: AcsMultispineResult,
+    *,
+    period: int,
+    waiver: str | None,
+    allow_gaps: bool,
+) -> dict[str, object]:
+    """Grade the employer premium on the pooled staging frame (microcosm#454).
+
+    Both gates run on the frame the staging H5 is written from: the donor
+    rows get the MEPS-IC recomputation and the ACS rows are compared with
+    them. A red gate fails the build unless a diagnostic build waived it; the
+    verdicts are recorded either way.
+    """
+
+    signal, anchor = acs_local_esi_premium_gates(result.frame, time_period=period)
+    evidence: dict[str, object] = {
+        "enforced": not allow_gaps,
+        "transferred": waiver is None,
+        "donor_qualification_waived": waiver,
+        "provenance": result.provenance.get("local_esi_premiums"),
+        "signal_gate": acs_local_esi_premium_gate_payload(signal),
+        "anchor_gate": acs_local_esi_premium_gate_payload(anchor),
+    }
+    failures = [
+        f"{gate.name}: {failure}"
+        for gate in (signal, anchor)
+        for failure in gate.failures
+    ]
+    if failures and not allow_gaps:
+        raise SystemExit(
+            "Local staging ESI employer premium gates failed: " + "; ".join(failures)
+        )
+    return evidence
 
 
 def _audit_fits(result: AcsMultispineResult) -> dict[str, object]:
@@ -1134,6 +1342,53 @@ def _with_local_ssi_disability(
             "details": dict(gate.details),
         },
     }
+
+
+def _load_voluntary_filing_donor(
+    ssi_identity: Mapping[str, object],
+) -> tuple[pd.DataFrame, dict[str, object]]:
+    """The SIPP filing donor, from the file the SSI loader resolved.
+
+    The SSI disability loader has resolved (and, on first use, downloaded)
+    the pinned full SIPP 2023 file; this reads the same path, checking its
+    length and sha-256 again (microcosm#1720).
+    """
+
+    try:
+        return load_acs_local_voluntary_filing_donor(Path(str(ssi_identity["path"])))
+    except (KeyError, OSError, ValueError) as exc:
+        raise SystemExit(
+            "The pinned full SIPP 2023 donor for the ACS local voluntary-filing "
+            f"model ({ACS_LOCAL_VOLUNTARY_FILING_ISSUE}) is unavailable: {exc}"
+        ) from exc
+
+
+def _with_local_voluntary_filing(
+    result: AcsMultispineResult,
+    *,
+    sipp_donor: pd.DataFrame,
+    donor_identity: dict[str, object],
+    seed: int,
+) -> tuple[AcsMultispineResult, dict[str, object]]:
+    """Run the ACS local voluntary-filing stage; return the summary entry.
+
+    It fills only missing ACS-unit ``would_file_taxes_voluntarily`` and
+    records a receipt (``acs_local_voluntary_filing``); nothing is graded.
+    """
+
+    try:
+        frame, receipt = with_acs_local_voluntary_filing(
+            result.frame,
+            sipp_donor=sipp_donor,
+            donor_identity=donor_identity,
+            seed=seed,
+        )
+    except ValueError as exc:
+        raise SystemExit(
+            "ACS local voluntary-filing stage failed "
+            f"({ACS_LOCAL_VOLUNTARY_FILING_ISSUE}): {exc}"
+        ) from exc
+    return replace(result, frame=frame), {"acs_local_voluntary_filing": receipt}
 
 
 def _require_donor_spm_independence_role(base: Frame) -> None:
@@ -2083,8 +2338,9 @@ def _group_quarters_children_limitation(
         "treatment": (
             "Remove these records from the staged population before the "
             "transfer. They leave every fiscal total as well as SPM "
-            "measurement; calibration to the PUMA-ladder population marginals "
-            "re-spreads their weight. Every other group-quarters record stays."
+            "measurement; calibration to the state and district population "
+            "marginals re-spreads their weight. Every other group-quarters "
+            "record stays."
         ),
         "flip_condition": receipt.get("flip_condition"),
         "counts": {
@@ -2242,6 +2498,7 @@ def _build_summary(
     base_mass: float,
     base_sha256: str,
     donor_release: dict[str, object] | None,
+    base_location: dict[str, object],
     manifest_sha256: str,
     result: AcsMultispineResult,
     weights_audit: dict[str, object],
@@ -2271,6 +2528,7 @@ def _build_summary(
         "n_estimators": args.n_estimators,
         "max_targets_per_fit": args.max_targets_per_fit,
         "donor_channel": args.donor_channel,
+        "allow_esi_premium_gaps": bool(args.allow_esi_premium_gaps),
         "provenance": result.provenance,
     }
     if block_location:
@@ -2316,7 +2574,9 @@ def _build_summary(
             "rows": base_rows,
             "household_weight_total": base_mass,
             "donor_release": donor_release,
+            "location": base_location,
         },
+        "engine_versions": _engine_versions(),
         "acs_sources": _source_provenance(
             manifest,
             source,

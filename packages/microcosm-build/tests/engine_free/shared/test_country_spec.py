@@ -39,7 +39,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 
 COUNTRY_PACKAGE_ROOT = _TEST_PATHS.package / "src/microcosm/build"
 GOLDEN_ROOT = _TEST_PATHS.tests / "golden"
-GOLDEN_COUNTRIES = ("am", "be", "nz")
+GOLDEN_COUNTRIES = ("am", "be", "ca", "nz")
 FORBIDDEN_TARGET_VALUE_KEYS = {"value", "values", "observed", "observed_value"}
 
 
@@ -56,7 +56,10 @@ def _loaded_spec_summary(country: str) -> dict[str, object]:
             reference.name for reference in spec.target_references
         ],
         "gate_ids": [gate.id for gate in spec.gates.gates],
-        "release": {
+        # Canada's TRANSPORT package (d3930) declares no release contract.
+        "release": None
+        if spec.release_contract is None
+        else {
             "builder": spec.release_contract.builder,
             "artifact_repo": spec.release_contract.artifact_repo,
             "staging_repo": spec.release_contract.staging_repo,
@@ -551,6 +554,7 @@ class TestBelgianPackage:
             "holdout_references.json",
             "money_normalization.json",
             "quantile_surfaces.json",
+            "receipt_contract.json",
             "reference_aging.json",
             "reference_intervals.json",
             "reference_inventory.json",
@@ -562,6 +566,13 @@ class TestBelgianPackage:
             "transport_inputs.json",
             "geography_assignment.json",
             "transport_atomic_geography_support.json",
+            "calibration_bindings.json",
+            "calibration_settings.json",
+            "concept_mapping.json",
+            "donor_profile.json",
+            "reference_selection.json",
+            "scenarios.json",
+            "transport_graph.json",
         }
         assert set(spec.resource_hashes) == set(spec.resources) | {
             "country_package.json"
@@ -596,7 +607,7 @@ class TestBelgianPackage:
                 "public_aggregate_reference",
                 "destination_chronicle_consumer_artifact",
             ),
-            ("public_parameter_reference", "rulespec_be_tree_unpinned"),
+            ("public_parameter_reference", "rulespec_be_tree_pinned"),
         ]
         assert {"donor_country_code", "support_stratum"} <= set(stage.outputs)
         assert {"household_weight", "age"} <= set(stage.nonnegative_outputs)
@@ -822,7 +833,7 @@ class TestBelgianPackage:
         assert {
             reference.metadata["method_card_status"]
             for reference in spec.target_references
-        } == {"proposed_pending_d1902"}
+        } == {"adopted_d3517", "proposed_pending_d1902"}
 
     def test_target_tolerances_and_roles_are_declaration_only(self, spec) -> None:
         assert all(reference.tolerance is None for reference in spec.target_references)
@@ -833,8 +844,8 @@ class TestBelgianPackage:
         )["description"]
         assert "Selectors only" in description
         assert "proposed pending d1902" in description
-        assert "Belgium stays inactive" in description
-        assert "Declaration-only intended Belgian gate posture" in spec.gates.policy
+        assert "BE-MC6 was adopted (Max, 2026-12-07, d3517)" in description
+        assert "Belgian terminal gate posture" in spec.gates.policy
         assert "not implemented here" in spec.gates.policy
 
     def test_parked_references_refuse_direct_compilation(self, spec) -> None:
@@ -1166,6 +1177,9 @@ class TestUKCountryPackage:
             # microcosm#1095: report-only, uk_runtime.single_year_ages.
             "ons_mid2025_single_year_age_by_sex.json",
             "hmrc_child_benefit_statistics.json",
+            # The UK reform validation's HMRC ready-reckoner changes, read
+            # after the build by uk_runtime.reform_validation.
+            "hmrc_ready_reckoner_reforms.json",
             "lcfs_consumption_support_bounds.json",
             "etb_vat_support_bounds.json",
             "etb_services_support_bounds.json",
@@ -1375,6 +1389,9 @@ class TestExistingPackagesGeneralize:
             # microcosm#1095: report-only, uk_runtime.single_year_ages.
             "ons_mid2025_single_year_age_by_sex.json",
             "hmrc_child_benefit_statistics.json",
+            # The UK reform validation's HMRC ready-reckoner changes, read
+            # after the build by uk_runtime.reform_validation.
+            "hmrc_ready_reckoner_reforms.json",
             "lcfs_consumption_support_bounds.json",
             "etb_vat_support_bounds.json",
             "etb_services_support_bounds.json",
@@ -1995,8 +2012,8 @@ class TestUKGatesManifest:
             "accommodation",
             "region",
         ]
-        # María's ruling of 2026-10-12 (microcosm#1164).
-        assert energy_rake["maximum_relative_deviation"] == 0.035
+        # María's ruling of 2026-12-07 (microcosm#1815); 3.5 % since 2026-10-12.
+        assert energy_rake["maximum_relative_deviation"] == 0.045
         assert energy_rake["convergence_window_sweeps"] == 10
         assert energy_rake["maximum_residual_change_over_window"] == 0.001
 

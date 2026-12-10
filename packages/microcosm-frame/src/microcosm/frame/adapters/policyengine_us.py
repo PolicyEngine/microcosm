@@ -478,6 +478,24 @@ def _installed_policyengine_us_variable_sources() -> _PolicyEngineUSSourceIndex:
     return _PolicyEngineUSSourceIndex(
         definitions=MappingProxyType(definitions),
         consumers=source_index.consumers,
+        helper_consumers=source_index.helper_consumers,
+    )
+
+
+@lru_cache(maxsize=1)
+def _installed_policyengine_us_consumers_following_helpers() -> Mapping[
+    str, tuple[ConsumerReceipt, ...]
+]:
+    """Every reference site, a helper's reads also under its calling variables."""
+
+    source_index = _installed_policyengine_us_variable_sources()
+    merged = {
+        target: set(receipts) for target, receipts in source_index.consumers.items()
+    }
+    for target, receipts in source_index.helper_consumers.items():
+        merged.setdefault(target, set()).update(receipts)
+    return MappingProxyType(
+        {target: tuple(sorted(receipts)) for target, receipts in merged.items()}
     )
 
 
@@ -505,12 +523,24 @@ class PolicyEngineUSVariableMetadataIndex:
     compact metadata. The default system's generated variables come from a
     compact audited snapshot whose source and activation files are fingerprinted;
     an unreviewed wheel version or source change fails closed.
+
+    A read inside a module-level helper function in ``variables/`` belongs to
+    the helper's name, which :meth:`variable_dependency_closure` does not
+    follow, so by default a variable's graph stops where its formula calls
+    such a helper. That is the graph the pool's pinned SSI contract and the
+    US engine ABI lock record. With ``follow_helpers``, each helper read is
+    also a read of every variable whose formula reaches the helper call,
+    directly or through other helpers, at the helper's own reference site.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, follow_helpers: bool = False) -> None:
         source_index = _installed_policyengine_us_variable_sources()
         self._definitions = source_index.definitions
-        self._consumers = source_index.consumers
+        self._consumers = (
+            _installed_policyengine_us_consumers_following_helpers()
+            if follow_helpers
+            else source_index.consumers
+        )
         self._engine_version = distribution("policyengine-us").version
         # Public names the engine migrates to their sources: storable inputs
         # although their classes have formulas.
@@ -1569,6 +1599,133 @@ def uprating_series(
             }
         column_series[column] = series_path
     return totals, indices, column_series
+
+
+def series_provenance(
+    series: Iterable[str],
+    years: Iterable[int],
+    *,
+    system: Any | None = None,
+) -> dict[str, Any]:
+    """Where national series come from, and the population behind them.
+
+    For receipts. Each path in ``series`` is followed link by link until a
+    parameter names no next link (:func:`_next_link`): its ``uprating``, read
+    as policyengine-core reads it, or, when it has none, the parameter it is
+    ``derived_from``. Every parameter met on the way, and the population
+    series that uprates PolicyEngine-US's weights, is listed once with the
+    references in its metadata block; references attached to single values
+    are not collected. One parameter's list may name several vintages; which
+    values come from which vintage is not in the metadata.
+
+    Args:
+        series: Parameter paths, such as the totals :func:`uprating_series`
+            returns.
+        years: Years to evaluate the population series at.
+        system: A ``CountryTaxBenefitSystem``; the adapter's cached system
+            when ``None``.
+
+    Returns:
+        ``{"population_series": path, "population": {year: value},
+        "series": {path: [path, next link, ...]},
+        "references": {parameter path: [reference, ...]}}``, each reference
+        as :func:`_reference` gives it.
+
+    Raises:
+        ValueError: If a parameter's ``uprating`` or ``derived_from`` names
+            no parameter path, or a chain returns to a parameter in it.
+    """
+    if system is None:
+        system = PolicyEngineUSEngine()._tax_benefit_system()
+    from policyengine_core.parameters.operations.get_parameter import get_parameter
+
+    references: dict[str, list[Any]] = {}
+
+    def visit(path: str) -> Any:
+        parameter = get_parameter(system.parameters, path)
+        if path not in references:
+            cited = _metadata(parameter).get("reference") or []
+            if isinstance(cited, (str, Mapping)):
+                cited = [cited]
+            references[path] = [_reference(entry) for entry in cited]
+        return parameter
+
+    chains: dict[str, list[str]] = {}
+    for path in series:
+        chain = [path]
+        following = _next_link(path, visit(path))
+        while following is not None:
+            if following in chain:
+                raise ValueError(
+                    f"The links from parameter {path!r} form a cycle: "
+                    f"{' -> '.join([*chain, following])}."
+                )
+            chain.append(following)
+            following = _next_link(following, visit(following))
+        chains[path] = chain
+    population = visit(_POPULATION_SERIES)
+    return {
+        "population_series": _POPULATION_SERIES,
+        "population": {
+            int(year): float(population(f"{int(year)}-01-01")) for year in years
+        },
+        "series": chains,
+        "references": references,
+    }
+
+
+def _metadata(parameter: Any) -> Mapping[str, Any]:
+    return getattr(parameter, "metadata", None) or {}
+
+
+def _next_link(path: str, parameter: Any) -> str | None:
+    """The parameter the values of ``parameter``, at ``path``, come from.
+
+    ``metadata["uprating"]`` is read as policyengine-core's
+    ``normalize_uprating_metadata`` reads it: a parameter path, ``"self"``
+    (the parameter extends its own values, which ends the chain) or a
+    mapping whose ``"parameter"`` is one of those. A parameter without an
+    ``uprating`` links to its ``metadata["derived_from"]``, as a
+    ``<total>_per_capita`` series PolicyEngine-US derives links to its total.
+    ``None`` ends the chain.
+
+    Raises:
+        ValueError: If the ``uprating`` or ``derived_from`` is present but
+            names no parameter path.
+    """
+    metadata = _metadata(parameter)
+    if metadata.get("uprating") is not None:
+        key = "uprating"
+        link = metadata[key]
+        if isinstance(link, Mapping):
+            link = link.get("parameter")
+        if link == "self":
+            return None
+    elif metadata.get("derived_from") is not None:
+        key = "derived_from"
+        link = metadata[key]
+    else:
+        return None
+    if not isinstance(link, str) or not link:
+        raise ValueError(
+            f"Parameter {path!r} has {key} metadata {metadata[key]!r}, "
+            "which names no parameter path."
+        )
+    return link
+
+
+def _reference(entry: Any) -> Any:
+    """One reference from a parameter's metadata, as text.
+
+    A mapping keeps the ``"title"`` and ``"href"`` it gives (those not
+    empty); a mapping with neither keeps every key. Anything else becomes
+    its text.
+    """
+    if isinstance(entry, Mapping):
+        return {
+            key: str(entry[key]) for key in ("title", "href") if entry.get(key)
+        } or {key: str(value) for key, value in entry.items()}
+    return str(entry)
 
 
 def us_dataset_through(dataset: Any, end_year: int) -> Any:

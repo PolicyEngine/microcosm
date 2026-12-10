@@ -35,7 +35,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 
 _ROOT = _TEST_PATHS.repository
 _CHRONICLE_COMMIT = "13294b93baf9f18d347312827de2f95e8c14a62d"
-_FACTS_SHA256 = "2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c"
+_FACTS_SHA256 = "9a5b1f9652fbef115e416cee9c263f9a0dff205fc7bad51e16758bb9ed29fac2"
 _SCHEMA_SHA256 = "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970"
 
 
@@ -58,7 +58,7 @@ def test_pin_records_the_rebuilt_bare_feed() -> None:
     assert pin.source_repo == "PolicyEngine/chronicle"
     assert pin.source_commit == _CHRONICLE_COMMIT
     assert pin.scope == "us_fiscal_targets"
-    assert pin.fact_row_count == 62268
+    assert pin.fact_row_count == 63084
     assert pin.facts_sha256 == _FACTS_SHA256
     assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
     assert pin.consumer_fact_schema_sha256 == _SCHEMA_SHA256
@@ -213,7 +213,7 @@ def test_parity_resources_and_generator_restate_the_pin() -> None:
     assert manifest["reference"]["feed"] == generator.DEFAULT_FEED_NAME
     assert generator.DEFAULT_FEED_PATH.name == generator.DEFAULT_FEED_NAME
     assert manifest["reference"]["compiled_families"] == "32"
-    assert manifest["reference"]["reviewed_exclusions"] == "64"
+    assert manifest["reference"]["reviewed_exclusions"] == "65"
 
 
 #: The dimension values the pinned feed labels more than one way, as the
@@ -249,11 +249,14 @@ def test_scope_names_every_pinned_pair_once() -> None:
     raw = scope["raw"]
     assert scope["commit"] == load_us_chronicle_feed().source_commit
     # The re-pin to Chronicle 13294b93 left out the TY2023 copy of the W-2
-    # tips table, whose TY2020 pair is in the scope (microcosm#1760).
-    assert len(scope["pairs"]) == 705 == raw["pair_count"]
+    # tips table, whose TY2020 pair is in the scope (microcosm#1760): 705
+    # pairs. The 51 Census Vintage 2025 state age-group pairs joined them at
+    # the same commit (microcosm#1528).
+    assert len(scope["pairs"]) == 756 == raw["pair_count"]
     # 63 package runs, plus the B4923C package in its three years (#454),
-    # plus the six packages/ed_fsa packages at build year 2026 (#1074).
-    assert sum(len(p) for p in scope["runs"].values()) == 72
+    # plus the six packages/ed_fsa packages at build year 2026 (#1074),
+    # plus the Census Vintage 2025 state age-group package at 2024 (#1528).
+    assert sum(len(p) for p in scope["runs"].values()) == 73
     assert set(scope["runs"]) == {
         2020,
         2021,

@@ -991,9 +991,9 @@ class TestUsSources:
             # incumbent, as frs_release.json does: download locations
             # verified against committed pins, never an import.
             "tools/uk_cut_inputs.json",
-            # Its operator doc names the same repository as the upload
+            # The national build runbook names the same repository as the upload
             # destination for the licensed NTS and LCFS archives.
-            "docs/uk-cut-anyone.md",
+            "docs/national-build-runbook.md",
             # The UK population contract's registry-parity accounting names the
             # retired data package by necessity: 651 rows at pinned ref ebf733c
             # = 609 mapped + 42 signed exclusions + 3 unmapped declarations.
@@ -1312,8 +1312,10 @@ class TestBaseStageSourceClosure:
 
     #: Raw columns restored from pinned official sidecars because the frozen
     #: census_cps inputs never carried them (LKWEEKS only for income year
-    #: 2022; ED_VAL and PAW_TYP for every pooled year).
-    SIDECAR_RESTORED_COLUMNS = frozenset({"LKWEEKS", "ED_VAL", "PAW_TYP"})
+    #: 2022; ED_VAL, PAW_TYP, PEN_VAL1, and PEN_VAL2 for every pooled year).
+    SIDECAR_RESTORED_COLUMNS = frozenset(
+        {"LKWEEKS", "ED_VAL", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"}
+    )
 
     #: Census person columns asec_census_person_columns restores into every
     #: pooled vintage, by exact PERIDNUM identity, that NO frozen input carries

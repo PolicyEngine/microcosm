@@ -226,7 +226,14 @@ def _pension_credit_frame():
                 support_channel_column("benunit"): ["frs", "frs", "spi"],
             }
         ),
-        household=pd.DataFrame({"household_id": [1, 2, 3], "region": ["WALES"] * 3}),
+        household=pd.DataFrame(
+            {
+                "household_id": [1, 2, 3],
+                "region": ["WALES"] * 3,
+                # The stage's receipt counts source households (microcosm#1815).
+                "source_household_id": [1, 2, 3],
+            }
+        ),
         household_weights=np.asarray([10.0, 10.0, 10.0]),
         weight_kind=WeightKind.IMPORTANCE,
         time_period="2024",

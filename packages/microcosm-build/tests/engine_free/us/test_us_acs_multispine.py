@@ -19,6 +19,14 @@ from microcosm.build.us_runtime.acs_transfer import (
     AcsTransferPattern,
 )
 from microcosm.build.us_runtime.base_pool import spine_column
+from microcosm.build.us_runtime.educational_attainment import (
+    BACHELORS_DEGREE,
+    HIGH_SCHOOL_GRADUATE,
+    NOT_IN_UNIVERSE,
+    SOME_COLLEGE_NO_DEGREE,
+    US_ASEC_ATTAINMENT_SOURCE_COLUMN,
+    US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
+)
 from microcosm.build.us_runtime.puma_ladder import UsPumaLadder
 from microcosm.build.us_runtime.relationship_inputs import US_UNMARRIED_PARTNER_FLAG
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
@@ -866,6 +874,69 @@ def _test_puma_ladder() -> UsPumaLadder:
     )
 
 
+def _build_tiny_multispine(monkeypatch, tmp_path, base: Frame):
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda actual_source, *, chunksize: (_raw_acs_frame(), {}),
+    )
+    return acs_multispine.build_optional_acs_multispine(
+        base,
+        AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+        chunksize=2,
+        acs_share=0.25,
+        target_families={"person": {"tax_detail": ("qualified_dividend_income",)}},
+        seed=4,
+        n_estimators=2,
+    )
+
+
+def test__given_a_base_with_the_attainment_columns__then_the_pool_leaves_them_out(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    """microcosm#297: only ASEC rows carry A_HGA and the auxiliary class, and
+    no ACS transfer target fills them, so no pooled row holds a gap."""
+
+    base = _base_donor_frame()
+    a_hga = [43, 39, 40, 0]
+    classes = [
+        BACHELORS_DEGREE,
+        HIGH_SCHOOL_GRADUATE,
+        SOME_COLLEGE_NO_DEGREE,
+        NOT_IN_UNIVERSE,
+    ]
+    base.person[US_ASEC_ATTAINMENT_SOURCE_COLUMN] = a_hga
+    base.person[US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN] = classes
+
+    result = _build_tiny_multispine(monkeypatch, tmp_path, base)
+
+    person = result.frame.table("person")
+    assert US_ASEC_ATTAINMENT_SOURCE_COLUMN not in person
+    assert US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN not in person
+    assert len(person) == 6
+    assert result.provenance["dropped_base_person_columns"] == [
+        US_ASEC_ATTAINMENT_SOURCE_COLUMN,
+        US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
+    ]
+    assert base.person[US_ASEC_ATTAINMENT_SOURCE_COLUMN].tolist() == a_hga
+    assert base.person[US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN].tolist() == classes
+    assert (
+        result.frame.weights_for("household").total
+        == base.weights_for("household").total
+    )
+    json.dumps(result.provenance, allow_nan=False)
+
+
+def test__given_a_base_without_the_attainment_columns__then_provenance_omits_the_drop(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    result = _build_tiny_multispine(monkeypatch, tmp_path, _base_donor_frame())
+
+    assert "dropped_base_person_columns" not in result.provenance
+
+
 def _base_donor_frame() -> Frame:
     person = pd.DataFrame(
         {
@@ -940,3 +1011,118 @@ def _raw_acs_frame() -> Frame:
         {"household": Weights(np.asarray([50.0]), WeightKind.DESIGN)},
         pd.Series("acs_2024_1yr", index=person.index, dtype=object),
     )
+
+
+def test__given_wic_take_up__then_acs_decisions_are_drawn_before_pooling(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    """microcosm#1154 (the design of microcosm#1156): the donor's decisions are
+    checked before the ACS spine is loaded, the ACS rows' are drawn on the
+    ACS-only frame after the shared transfer, and the pooled frame is checked
+    after assembly."""
+
+    events: list[tuple[Any, ...]] = []
+    raw_acs = object()
+    mapped_acs = object()
+    transferred_acs = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    drawn_acs = object()
+    pooled = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    base = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    receipt = {"issue": "microcosm#1154", "weighted_take_up_share": np.float64(0.03)}
+    source = AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip")
+
+    def fake_load(source, *, chunksize):
+        events.append(("load",))
+        return raw_acs, {"spine": "acs_2024_1yr"}
+
+    def fake_require(person, *, what):
+        events.append(("require", what))
+
+    def fake_map(frame):
+        events.append(("map", frame))
+        return SimpleNamespace(frame=mapped_acs, native_inputs={})
+
+    def fake_transfer(recipient, donor, **kwargs):
+        events.append(("transfer", recipient))
+        return SimpleNamespace(
+            frame=transferred_acs,
+            imputed_inputs=(),
+            fit_records=(),
+            deferred_inputs=(),
+            resolved_donor_channel="puf_support",
+        )
+
+    def fake_draw(frame, *, seed, time_period):
+        events.append(("wic", frame, seed, time_period))
+        return drawn_acs, receipt
+
+    def fake_pool(actual_base, actual_acs, **kwargs):
+        events.append(("pool", actual_base, actual_acs))
+        return pooled
+
+    monkeypatch.setattr(acs_multispine, "build_acs_pums_unit_frame", fake_load)
+    monkeypatch.setattr(acs_multispine, "require_complete_us_wic_take_up", fake_require)
+    monkeypatch.setattr(acs_multispine, "map_acs_native_inputs", fake_map)
+    monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", fake_transfer)
+    monkeypatch.setattr(acs_multispine, "with_acs_local_wic_take_up", fake_draw)
+    monkeypatch.setattr(acs_multispine, "with_optional_acs_spine", fake_pool)
+
+    result = acs_multispine.build_optional_acs_multispine(
+        cast(Frame, base), source, wic_take_up=True, seed=5
+    )
+
+    assert events == [
+        ("require", "ACS pool donor"),
+        ("load",),
+        ("map", raw_acs),
+        ("transfer", mapped_acs),
+        ("wic", transferred_acs, 5, source.vintage),
+        ("pool", base, drawn_acs),
+        ("require", "ACS pool"),
+    ]
+    assert result.provenance["wic_take_up"] == {
+        "issue": "microcosm#1154",
+        "weighted_take_up_share": 0.03,
+    }
+    json.dumps(result.provenance, allow_nan=False)
+
+
+def test__given_no_wic_take_up__then_no_wic_step_runs(monkeypatch, tmp_path) -> None:
+    """The flag is the ACS local lane's; without it the pool builder is unchanged."""
+
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (object(), {"spine": "acs_2024_1yr"}),
+    )
+    monkeypatch.setattr(
+        acs_multispine, "require_complete_us_wic_take_up", _must_not_run
+    )
+    monkeypatch.setattr(acs_multispine, "with_acs_local_wic_take_up", _must_not_run)
+    monkeypatch.setattr(
+        acs_multispine,
+        "map_acs_native_inputs",
+        lambda frame: SimpleNamespace(frame=object(), native_inputs={}),
+    )
+    monkeypatch.setattr(
+        acs_multispine,
+        "transfer_acs_inputs",
+        lambda recipient, donor, **kwargs: SimpleNamespace(
+            frame=SimpleNamespace(table=lambda entity: pd.DataFrame()),
+            imputed_inputs=(),
+            fit_records=(),
+            deferred_inputs=(),
+            resolved_donor_channel="puf_support",
+        ),
+    )
+    monkeypatch.setattr(
+        acs_multispine, "with_optional_acs_spine", lambda *args, **kwargs: object()
+    )
+
+    result = acs_multispine.build_optional_acs_multispine(
+        cast(Frame, SimpleNamespace(table=lambda entity: pd.DataFrame())),
+        AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+    )
+
+    assert "wic_take_up" not in result.provenance

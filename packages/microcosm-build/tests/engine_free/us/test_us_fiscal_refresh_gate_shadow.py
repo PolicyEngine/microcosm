@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 from microcosm.build import GateResult
@@ -493,3 +494,189 @@ def test_every_degraded_mode_handler_records_a_gate_kept_from_running(
         "us_national_esi_premiums_anchor": (False, set()),
         "us_national_export_input_mass": (True, {"us_national_export_input_mass"}),
     }
+
+
+ATTAINMENT_ENTRY = "us_national_cps_educational_attainment"
+
+
+def _main_statement_calling(release, function: str) -> ast.stmt:
+    """The one top-level statement of ``_main`` that calls ``function``."""
+
+    tree = ast.parse(Path(release.__file__).read_text(encoding="utf-8"))
+    (main,) = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    ]
+    (statement,) = [
+        node
+        for node in main.body
+        if any(
+            isinstance(call, ast.Call) and ast.unparse(call.func) == function
+            for call in ast.walk(node)
+        )
+    ]
+    return statement
+
+
+def test_main_reaches_the_attainment_stage_before_any_return(release) -> None:
+    """Review of #1356: the statement test below runs ``_main``'s stage call
+    on its own, so this checks ``_main`` cannot leave before it. Every
+    ``return`` in ``_main``, the dry run's stop among them, comes after the
+    stage's statement, and the only exit before it is the dirty-worktree
+    refusal."""
+
+    tree = ast.parse(Path(release.__file__).read_text(encoding="utf-8"))
+    (main,) = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    ]
+    stage_line = _main_statement_calling(
+        release, "_cps_educational_attainment_stage_if_requested"
+    ).lineno
+    (stage,) = [
+        index
+        for index, statement in enumerate(main.body)
+        if statement.lineno == stage_line
+    ]
+    returns = [
+        index
+        for index, statement in enumerate(main.body)
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Return)
+    ]
+    assert returns and min(returns) > stage
+    assert any(
+        "dry_run.finish" in ast.unparse(node)
+        for index in returns
+        for node in ast.walk(main.body[index])
+        if isinstance(node, ast.Return)
+    )
+    exits_before = [
+        ast.unparse(node)
+        for statement in main.body[:stage]
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Raise)
+        and node.exc is not None
+        and "SystemExit" in ast.unparse(node.exc)
+    ]
+    assert exits_before == [
+        "raise SystemExit('Refusing to build a release from a dirty git worktree.')"
+    ]
+
+
+def test_a_dry_run_without_the_flag_saves_the_attainment_entry_not_run(
+    tmp_path, release
+) -> None:
+    """Review of #1356: runs ``_main``'s own call of the stage in a dry run
+    without the flag, and reads the entry back from the comparison the dry
+    run saves. Deleting the call from ``_main`` fails this test."""
+
+    report = tmp_path / "dry" / "gates.json"
+    args = _args(
+        tmp_path, dry_run_gates_report=report, cps_educational_attainment=False
+    )
+    statement = _main_statement_calling(
+        release, "_cps_educational_attainment_stage_if_requested"
+    )
+    assert ast.unparse(statement).startswith(
+        "base_frame = _cps_educational_attainment_stage_if_requested(base_frame,"
+    )
+    release._start_national_gate_shadow(args, release_id="microcosm-us-test")
+    base_frame = object()
+    namespace = {
+        **vars(release),
+        "args": args,
+        "telemetry": None,
+        "release_dir": tmp_path / "build",
+        "dry_run": object(),
+        "base_frame": base_frame,
+    }
+    exec(
+        compile(ast.Module(body=[statement], type_ignores=[]), "_main", "exec"),
+        namespace,
+    )
+    assert namespace["base_frame"] is base_frame
+    release._finish_national_gate_shadow(stopped_at="dry run: attainment test")
+
+    payload = _comparison(tmp_path / "dry" / "gates.gate_battery_shadow")
+    assert payload["stopped_at"] == "dry run: attainment test"
+    (entry,) = [item for item in payload["entries"] if item["id"] == ATTAINMENT_ENTRY]
+    assert entry["battery"]["status"] == GateStatus.EVIDENCE_ABSENT.value
+    assert "--cps-educational-attainment" in entry["legacy"]["reason"]
+    assert entry["match"] is True
+    assert ATTAINMENT_ENTRY not in payload["not_observed"]
+    assert not (tmp_path / "build").exists()
+
+
+def test_a_build_without_the_attainment_flag_records_its_gate_not_run(
+    tmp_path, release
+) -> None:
+    # Review of #1356: without the not-run record, every national build that
+    # runs without --cps-educational-attainment leaves the entry unobserved,
+    # and the Route A quick check's dry run reports it.
+    release._start_national_gate_shadow(_args(tmp_path), release_id="microcosm-us-test")
+    frame = object()
+    assert (
+        release._cps_educational_attainment_stage_if_requested(
+            frame,
+            args=SimpleNamespace(cps_educational_attainment=False),
+            telemetry=None,
+            receipt_path=None,
+        )
+        is frame
+    )
+    shadow = current_gate_shadow(ATTAINMENT_ENTRY)
+    outcome = shadow.outcome(ATTAINMENT_ENTRY)
+    assert outcome is not None and outcome.status is GateStatus.EVIDENCE_ABSENT
+    assert shadow.differences() == ()
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_the_attainment_stage_gates_beside_its_battery_entry(
+    tmp_path, release, monkeypatch, passed
+) -> None:
+    frame = SimpleNamespace(
+        table=lambda entity: pd.DataFrame({"source_year": [2024, 2025]})
+    )
+    calls = []
+    monkeypatch.setattr(
+        release,
+        "load_asec_attainment_sources",
+        lambda years, paths: calls.append(sorted(years)) or "sources",
+    )
+    monkeypatch.setattr(
+        release,
+        "with_us_cps_educational_attainment",
+        lambda base_frame, *, sources: (base_frame, {"sources": sources}),
+    )
+    monkeypatch.setattr(
+        release,
+        "us_cps_educational_attainment_signal_gate",
+        lambda base_frame: GateResult(
+            name="cps_educational_attainment_signal",
+            passed=passed,
+            failures=() if passed else ("stand-in failure.",),
+        ),
+    )
+    release._start_national_gate_shadow(_args(tmp_path), release_id="microcosm-us-test")
+    args = SimpleNamespace(cps_educational_attainment=True, attainment_asec_source=[])
+    if passed:
+        assert (
+            release._cps_educational_attainment_stage_if_requested(
+                frame, args=args, telemetry=None, receipt_path=None
+            )
+            is frame
+        )
+    else:
+        with pytest.raises(RuntimeError, match="educational-attainment signal failed"):
+            release._cps_educational_attainment_stage_if_requested(
+                frame, args=args, telemetry=None, receipt_path=None
+            )
+    assert calls == [[2024, 2025]]
+    shadow = current_gate_shadow(ATTAINMENT_ENTRY)
+    outcome = shadow.outcome(ATTAINMENT_ENTRY)
+    expected = GateStatus.PASSED if passed else GateStatus.FAILED
+    assert outcome is not None and outcome.status is expected
+    assert shadow.differences() == ()

@@ -45,12 +45,6 @@ RELIABILITY_FILENAME = "county_reliability.json"
 RELIABILITY_CSV_FILENAME = "county_reliability.csv"
 SUPPORT_FILENAME = "county_support.json"
 SURFACE_FILENAME = "county_surface.json"
-#: Where --county-drop-empty-soi-rows records each dropped SOI row: the
-#: county_surface.json receipt, the run identity, and the reliability report's
-#: top level, county cells and CSV column (microcosm#922).
-ZERO_MEASURE_SOI_ROWS_DROPPED = "zero_measure_soi_rows_dropped"
-#: The fields of a dropped row that the run identity keeps.
-_DROPPED_ROW_IDENTITY_FIELDS = ("target", "county_fips", "cell_members", "concept")
 #: Materialize-time validation inputs (microcosm#922): the public county
 #: design and the household measures it is scored on. Neither is a target:
 #: they never enter the registry, roles, matrix or loss.
@@ -475,6 +469,8 @@ OTHER_INCOME_COLUMNS = (
     "public_assistance_income",
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
     "taxable_ira_distributions",
     "unemployment_compensation",
     "veterans_benefits",
@@ -487,6 +483,16 @@ OTHER_INCOME_COLUMNS = (
 #: already counts partnership income, so on ACS records these donor leaves
 #: are zeroed in the income approximation (the pilot's rule).
 DONOR_ONLY_OTHER_INCOME_COLUMNS = ("partnership_income", "s_corp_income")
+#: Every person column :func:`household_validation_measures` reads besides
+#: the household membership. The materialize stage keeps these on the frame
+#: it holds after the engine pass (``frame_for_later_steps`` in
+#: ``build_us_acs_local_release.py``).
+VALIDATION_PERSON_COLUMNS = (
+    *EARNINGS_COLUMNS,
+    *DONOR_PARTNERSHIP_EARNINGS_COLUMNS,
+    *OTHER_INCOME_COLUMNS,
+    *DONOR_ONLY_OTHER_INCOME_COLUMNS,
+)
 #: ACS B19001 household income brackets: estimate id, its income_range
 #: dimension value in the county facts, and [lower, upper) dollar bounds.
 #: Income below zero falls in the first bracket, as in ACS.
@@ -1468,7 +1474,7 @@ def reliability_report(
 
 
 #: Columns of the flat per-county reliability CSV, in order.
-def reliability_csv_columns(*, zero_measure_soi_rows=False):
+def reliability_csv_columns():
     columns = [
         "county_fips",
         "state_fips",
@@ -1494,10 +1500,6 @@ def reliability_csv_columns(*, zero_measure_soi_rows=False):
         "median_household_income_public",
         "median_household_income_estimate",
     ]
-    # Only a --county-drop-empty-soi-rows run has this column, so every other
-    # run's CSV keeps its bytes.
-    if zero_measure_soi_rows:
-        columns.append(ZERO_MEASURE_SOI_ROWS_DROPPED)
     return columns
 
 
@@ -1507,12 +1509,9 @@ def reliability_csv(report):
     import io
 
     provisional = bool(report.get("grade_rule", {}).get("provisional", True))
-    dropped = ZERO_MEASURE_SOI_ROWS_DROPPED in report
     stream = io.StringIO()
     writer = csv.DictWriter(
-        stream,
-        fieldnames=reliability_csv_columns(zero_measure_soi_rows=dropped),
-        lineterminator="\n",
+        stream, fieldnames=reliability_csv_columns(), lineterminator="\n"
     )
     writer.writeheader()
 
@@ -1557,10 +1556,6 @@ def reliability_csv(report):
             entry = families.get(name) or {}
             row[f"{name}_abs_rel_error"] = entry.get("abs_rel_error")
             row[f"{name}_pro_rata_abs_rel_error"] = entry.get("pro_rata_abs_rel_error")
-        if dropped:
-            row[ZERO_MEASURE_SOI_ROWS_DROPPED] = ";".join(
-                cell.get(ZERO_MEASURE_SOI_ROWS_DROPPED) or []
-            )
         writer.writerow({key: cell_value(value) for key, value in row.items()})
     return stream.getvalue()
 
@@ -1677,6 +1672,29 @@ def unsupported_counties(households, county_populations, *, county_column):
     )
 
 
+def counties_without_agi(
+    households, household_agi, county_populations, *, county_column=COUNTY_COLUMN
+):
+    """Counties with support whose households all store an AGI of 0.
+
+    Such a county's AGI row is empty, and ``attach_surface`` refuses it after
+    the engine pass (microcosm#1661). ``household_agi`` is in ``households``
+    order; R2 stores the household measures as float32.
+    """
+    codes = county_codes(households, county_column=county_column)
+    universe = support_universe(households)
+    nonzero = np.asarray(household_agi, dtype=np.float32) != 0
+    supported = {int(code) for code in np.unique(codes[universe])}
+    with_agi = {int(code) for code in np.unique(codes[nonzero])}
+    return sorted(
+        int(code)
+        for code, population in county_populations.items()
+        if float(population) > 0
+        and int(code) in supported
+        and int(code) not in with_agi
+    )
+
+
 def plan_minimum_support(
     households,
     county_populations,
@@ -1685,6 +1703,7 @@ def plan_minimum_support(
     county_column=COUNTY_COLUMN,
     per_county=DEFAULT_COUNTY_MIN_SUPPORT,
     key=COUNTY_MIN_SUPPORT_KEY,
+    household_agi=None,
 ):
     """Choose ``per_county`` donor households for each unsupported county.
 
@@ -1698,6 +1717,22 @@ def plan_minimum_support(
     move or none do (the county is then still unsupported and named).
     Counties with support are never chosen; state and PUMA never change.
     Returns ``(moves, receipt)``.
+
+    With ``household_agi`` (each household's AGI as the SOI materializer
+    stores it, in ``households`` order) the step also gives every county's
+    SOI rows support (microcosm#1661). A county whose households all store an
+    AGI of 0 gets an empty county AGI row, which ``attach_surface`` refuses
+    after the engine pass. In the first pass, when none of a county's
+    ``per_county`` picks has a positive AGI, the last pick is swapped for the
+    next eligible household in rank order that has one (its move carries
+    ``"reason": "positive_agi"``), so the other picks keep their PUMA's AGI
+    mix; ``soi_support["first_pass"]`` reports the movers' share with a
+    positive AGI beside their PUMAs' share. After the first pass, each county
+    with support and no household whose AGI is nonzero receives
+    ``per_county`` more households, chosen as above but with a positive AGI
+    (``soi_support`` in the receipt; their moves carry
+    ``"reason": "soi_support"``). No move leaves a donor county without a
+    household whose AGI is nonzero. Without it, nothing differs from before.
     """
     if per_county < 0:
         raise ValueError("Minimum county support must be nonnegative.")
@@ -1709,6 +1744,17 @@ def plan_minimum_support(
     unsupported = unsupported_counties(
         households, county_populations, county_column=county_column
     )
+    agi = None
+    if household_agi is not None:
+        # R2 stores household measures as float32 and keeps only nonzeros.
+        agi = np.asarray(household_agi, dtype=np.float32)
+        if agi.shape != (len(households),) or not np.isfinite(agi).all():
+            raise ValueError(
+                "household_agi must give one finite AGI per household, in the "
+                "household table's order."
+            )
+        nonzero = agi != 0
+        positive = agi > 0
     receipt = {
         "households_per_county": int(per_county),
         "key": key,
@@ -1724,7 +1770,49 @@ def plan_minimum_support(
         "counties": {},
         "moves": [],
     }
-    if per_county == 0 or not unsupported:
+    if agi is not None:
+        receipt["soi_support"] = {
+            "issue": "microcosm#1661",
+            "criterion": (
+                "a county with a household in the household universe and no "
+                "household whose AGI, as R2 stores it (float32), is nonzero"
+            ),
+            "donors": (
+                "eligible as above, with a positive AGI; the donor county "
+                "keeps a household with a nonzero AGI"
+            ),
+            "first_pass": {
+                "rule": (
+                    "the households_per_county eligible households first in "
+                    "rank order; when none of them has a positive AGI, the "
+                    "last is swapped for the next eligible household in rank "
+                    'order that has one (its move carries "reason": '
+                    '"positive_agi")'
+                ),
+                "movers": 0,
+                "movers_with_positive_agi": 0,
+                "mover_share_with_positive_agi": None,
+                "puma_share_with_positive_agi": None,
+                "puma_share_basis": (
+                    "for each first-pass mover, the share of its PUMA's "
+                    "eligible households with a positive AGI before any "
+                    "move, averaged over the movers"
+                ),
+                "swapped_counties": [],
+            },
+            "needed": [],
+            "counties": {},
+            "still_without_agi": [],
+        }
+    if per_county == 0 or (
+        not unsupported
+        and (
+            agi is None
+            or not counties_without_agi(
+                households, agi, county_populations, county_column=county_column
+            )
+        )
+    ):
         receipt["moves_sha256"] = _moves_digest([])
         return [], receipt
     pumas = _household_pumas(households)
@@ -1753,9 +1841,215 @@ def plan_minimum_support(
     counts = defaultdict(int)
     for code in codes[universe]:
         counts[int(code)] += 1
+    # The AGI floor counts every household, as the county's SOI row does.
+    with_agi = defaultdict(int)
+    if agi is not None:
+        for code in codes[nonzero]:
+            with_agi[int(code)] += 1
+
+    def keeps_agi(position, donor, taken):
+        """Whether moving ``position`` leaves ``donor`` an AGI household."""
+        if agi is None or not nonzero[position]:
+            return True
+        pending = sum(
+            1
+            for taken_position, from_county, _r in taken
+            if from_county == donor and nonzero[taken_position]
+        )
+        return with_agi[donor] - pending - 1 >= 1
+
+    def record_move(position, donor, county, puma, reason=None):
+        counts[donor] -= 1
+        counts[county] += 1
+        if agi is not None and nonzero[position]:
+            with_agi[donor] -= 1
+            with_agi[county] += 1
+        moved[position] = True
+        household_id = ids[position]
+        move = {
+            "household_id": (
+                int(household_id)
+                if isinstance(household_id, (int, np.integer))
+                else str(household_id)
+            ),
+            "from_county": f"{donor:05d}",
+            "to_county": f"{county:05d}",
+            "puma": f"{puma:07d}",
+            "rank": support_rank(key, county, household_id),
+        }
+        if reason is not None:
+            move["reason"] = reason
+        moves.append(move)
+
     moved = np.zeros(len(households), dtype=bool)
     moves = []
+
+    def visit(county, order, tried):
+        """Eligible unmoved households of ``county``'s PUMAs, in rank order.
+
+        PUMAs come largest ladder overlap first, each one's households in
+        :func:`support_rank` order; ``tried`` names the PUMAs reached.
+        """
+        for puma, _population in order:
+            if puma // 100_000 != county // 1000:
+                raise ValueError(
+                    f"Ladder overlap puts county {county:05d} in PUMA {puma:07d} "
+                    "of another state."
+                )
+            tried.append(f"{puma:07d}")
+            positions = by_puma.get(puma, np.empty(0, dtype=np.int64))
+            for position in sorted(
+                (
+                    position
+                    for position in positions.tolist()
+                    if eligible[position] and not moved[position]
+                ),
+                key=lambda position: (
+                    support_rank(key, county, ids[position]),
+                    position,
+                ),
+            ):
+                yield puma, position
+
+    def can_take(position, donor, taken):
+        """Whether ``donor`` keeps both floors once ``position`` moves too."""
+        pending = sum(1 for _p, from_county, _r in taken if from_county == donor)
+        if counts[donor] - pending - 1 < per_county:
+            return False
+        return keeps_agi(position, donor, taken)
+
+    first_movers = []
     for county in unsupported:
+        order = overlaps.get(county, [])
+        tried, taken = [], []
+        candidates = visit(county, order, tried)
+        for puma, position in candidates:
+            donor = int(codes[position])
+            if can_take(position, donor, taken):
+                taken.append((position, donor, puma))
+                if len(taken) == per_county:
+                    break
+        swapped = None
+        if (
+            agi is not None
+            and len(taken) == per_county
+            and not any(positive[position] for position, _d, _p in taken)
+        ):
+            # The county's AGI row needs a household with an AGI. The last
+            # pick gives way to the next one in rank order that has one, and
+            # the other picks keep their PUMA's AGI mix.
+            kept = taken[:-1]
+            for puma, position in candidates:
+                donor = int(codes[position])
+                if positive[position] and can_take(position, donor, kept):
+                    taken = [*kept, (position, donor, puma)]
+                    swapped = position
+                    break
+        status = "moved" if len(taken) == per_county else "insufficient_eligible_donors"
+        if status == "moved":
+            for position, donor, puma in taken:
+                record_move(
+                    position,
+                    donor,
+                    county,
+                    puma,
+                    reason="positive_agi" if position == swapped else None,
+                )
+                first_movers.append((position, puma))
+        receipt["counties"][f"{county:05d}"] = {
+            "ladder_population": float(county_populations[county]),
+            "pumas_by_overlap": [f"{puma:07d}" for puma, _population in order],
+            "pumas_tried": tried,
+            "moved": per_county if status == "moved" else 0,
+            "status": status,
+        }
+        if swapped is not None:
+            receipt["soi_support"]["first_pass"]["swapped_counties"].append(
+                f"{county:05d}"
+            )
+    if agi is not None:
+        _report_first_pass_agi(
+            receipt["soi_support"]["first_pass"],
+            first_movers,
+            positive=positive,
+            eligible=eligible,
+            by_puma=by_puma,
+        )
+        _plan_soi_support(
+            receipt["soi_support"],
+            county_populations,
+            overlaps,
+            per_county=per_county,
+            key=key,
+            ids=ids,
+            by_puma=by_puma,
+            eligible=eligible & positive,
+            moved=moved,
+            codes=codes,
+            counts=counts,
+            with_agi=with_agi,
+            keeps_agi=keeps_agi,
+            record_move=record_move,
+        )
+    receipt["moves"] = moves
+    receipt["moves_sha256"] = _moves_digest(moves)
+    receipt["moved_counties"] = sorted({move["to_county"] for move in moves})
+    return moves, receipt
+
+
+def _report_first_pass_agi(report, movers, *, positive, eligible, by_puma):
+    """Fill ``soi_support["first_pass"]``: the first-pass movers' share with a
+    positive AGI beside the share their PUMAs would give a random draw.
+
+    ``movers`` is ``[(position, puma), ...]``. A PUMA's share is that of its
+    eligible households (``eligible`` before any move) with a positive AGI.
+    """
+    shares = {}
+    for _position, puma in movers:
+        if puma not in shares:
+            pool = by_puma[puma][eligible[by_puma[puma]]]
+            shares[puma] = float(positive[pool].mean()) if len(pool) else 0.0
+    count = len(movers)
+    with_positive = sum(bool(positive[position]) for position, _puma in movers)
+    report["movers"] = count
+    report["movers_with_positive_agi"] = with_positive
+    if count:
+        report["mover_share_with_positive_agi"] = round(with_positive / count, 6)
+        report["puma_share_with_positive_agi"] = round(
+            sum(shares[puma] for _position, puma in movers) / count, 6
+        )
+
+
+def _plan_soi_support(
+    receipt,
+    county_populations,
+    overlaps,
+    *,
+    per_county,
+    key,
+    ids,
+    by_puma,
+    eligible,
+    moved,
+    codes,
+    counts,
+    with_agi,
+    keeps_agi,
+    record_move,
+):
+    """The SOI support pass of :func:`plan_minimum_support` (microcosm#1661).
+
+    ``eligible`` already requires a positive AGI. Each county with support
+    and no household whose AGI is nonzero gets exactly ``per_county`` donors
+    from its PUMAs, largest ladder overlap first, or none.
+    """
+    needed = sorted(
+        int(code)
+        for code, population in county_populations.items()
+        if float(population) > 0 and counts[int(code)] > 0 and not with_agi[int(code)]
+    )
+    receipt["needed"] = [f"{code:05d}" for code in needed]
+    for county in needed:
         order = overlaps.get(county, [])
         tried, taken = [], []
         for puma, _population in order:
@@ -1770,7 +2064,9 @@ def plan_minimum_support(
                 (
                     position
                     for position in positions.tolist()
-                    if eligible[position] and not moved[position]
+                    if eligible[position]
+                    and not moved[position]
+                    and int(codes[position]) != county
                 ),
                 key=lambda position: (
                     support_rank(key, county, ids[position]),
@@ -1786,40 +2082,33 @@ def plan_minimum_support(
                 )
                 if counts[donor] - pending - 1 < per_county:
                     continue
+                if not keeps_agi(position, donor, taken):
+                    continue
                 taken.append((position, donor, puma))
             if len(taken) == per_county:
                 break
         status = "moved" if len(taken) == per_county else "insufficient_eligible_donors"
+        before = counts[county]
         if status == "moved":
             for position, donor, puma in taken:
-                counts[donor] -= 1
-                counts[county] += 1
-                moved[position] = True
-                household_id = ids[position]
-                moves.append(
-                    {
-                        "household_id": (
-                            int(household_id)
-                            if isinstance(household_id, (int, np.integer))
-                            else str(household_id)
-                        ),
-                        "from_county": f"{donor:05d}",
-                        "to_county": f"{county:05d}",
-                        "puma": f"{puma:07d}",
-                        "rank": support_rank(key, county, household_id),
-                    }
-                )
+                record_move(position, donor, county, puma, reason="soi_support")
         receipt["counties"][f"{county:05d}"] = {
-            "ladder_population": float(county_populations[county]),
+            "supporting_households_before": int(before),
             "pumas_by_overlap": [f"{puma:07d}" for puma, _population in order],
             "pumas_tried": tried,
             "moved": per_county if status == "moved" else 0,
             "status": status,
         }
-    receipt["moves"] = moves
-    receipt["moves_sha256"] = _moves_digest(moves)
-    receipt["moved_counties"] = sorted({move["to_county"] for move in moves})
-    return moves, receipt
+    receipt["still_without_agi"] = [
+        f"{code:05d}"
+        for code in sorted(
+            int(code)
+            for code, population in county_populations.items()
+            if float(population) > 0
+            and counts[int(code)] > 0
+            and not with_agi[int(code)]
+        )
+    ]
 
 
 def _county_value(template, code):
@@ -1925,45 +2214,6 @@ def apply_recorded_support(frame, identity, checkpoint_dir):
     return with_household_table(frame, households)
 
 
-def zero_measure_soi_rows(specs, households, empty, *, county_column=COUNTY_COLUMN):
-    """The empty county SOI rows whose county cell has households.
-
-    The state SOI rows store no zero, so a county whose households all have a
-    zero measure (every household's AGI exactly 0, say) gets an empty row
-    although it has households. Each record names the row, its county cell,
-    concept and target, and the cell's household count.
-    """
-    codes = county_codes(households, county_column=county_column)
-    counts = defaultdict(int)
-    for code in codes.tolist():
-        counts[int(code)] += 1
-    empty = set(empty)
-    rows = []
-    for spec in specs:
-        if spec.name not in empty:
-            continue
-        members = cell_members(spec.metadata)
-        in_cell = sum(counts.get(member, 0) for member in members)
-        if in_cell == 0:
-            continue
-        rows.append(
-            {
-                "target": spec.name,
-                "county_fips": str(spec.metadata["county_fips"]),
-                "cell_members": [f"{member:05d}" for member in members],
-                "concept": spec.metadata.get("source_measure_id"),
-                "parent": spec.metadata.get(PARENT_KEY),
-                "target_value": float(spec.value),
-                "households": int(in_cell),
-                "reason": (
-                    "every household in the county cell has a zero measure, "
-                    "and the state row stores no zero"
-                ),
-            }
-        )
-    return rows
-
-
 def require_support(dropped, *, capped_smoke=False):
     if dropped and not capped_smoke:
         raise SystemExit(
@@ -1998,25 +2248,6 @@ def add_arguments(parser):
             "ladder population is positive but which has no household "
             f"(default {DEFAULT_COUNTY_MIN_SUPPORT}; 0 disables the step). "
             "Every move is recorded in county_support.json."
-        ),
-    )
-    parser.add_argument(
-        "--county-drop-empty-soi-rows",
-        action="store_true",
-        help=(
-            "Drop, with a receipt in county_surface.json, the run identity and "
-            "the county reliability report (its cells and CSV), "
-            "a county IRS SOI row that is empty although the county has "
-            "households: every household's measure is 0 (for example AGI), "
-            "and the state row stores no zero. Without the flag such a row "
-            "refuses the run after the engine pass. A county with no household "
-            "is refused either way. Off by default; passing it is a reviewed "
-            "decision (microcosm#922). Temporary for the County Files proof "
-            "of concept (microcosm#1647); removal tracked in microcosm#1661. "
-            "Do not use for the final County Files build: there a county "
-            "whose row would be empty needs a "
-            "real fix (more household support or a declared cell with its "
-            "own ruling), not a dropped target."
         ),
     )
 
@@ -2140,10 +2371,15 @@ def prepare_run(args, geographies, populations, *, surface=None):
             raise SystemExit(str(error)) from error
 
 
-def check_support(frame, populations, args):
+def check_support(frame, populations, args, *, household_agi=None):
     """Apply minimum support, write county_support.json, refuse what remains.
 
     Returns the frame, with county columns rewritten for any moved household.
+    ``household_agi`` (each household's AGI as the SOI materializer stores
+    it, in the household table's order) turns on the SOI support pass of
+    :func:`plan_minimum_support`, and a county that still has households but
+    none with a nonzero AGI is refused here, before the engine pass, rather
+    than by ``attach_surface`` after it (microcosm#1661).
     """
     if "county" not in populations:
         return frame
@@ -2157,13 +2393,23 @@ def check_support(frame, populations, args):
         needed = unsupported_counties(
             households, populations["county"], county_column=column
         )
-        overlaps = county_puma_overlaps(args.ladder, column) if needed else {}
+        without_agi = (
+            counties_without_agi(
+                households, household_agi, populations["county"], county_column=column
+            )
+            if household_agi is not None
+            else []
+        )
+        overlaps = (
+            county_puma_overlaps(args.ladder, column) if needed or without_agi else {}
+        )
         moves, support = plan_minimum_support(
             households,
             populations["county"],
             overlaps,
             county_column=column,
             per_county=per_county,
+            household_agi=household_agi,
         )
         if moves:
             frame = with_household_table(
@@ -2186,6 +2432,12 @@ def check_support(frame, populations, args):
             "moved_counties": support.get("moved_counties", []),
             "rewritten_columns": support["rewritten_columns"],
         }
+        if "soi_support" in support:
+            args.county_support_receipt["soi_supported_counties"] = sorted(
+                county
+                for county, record in support["soi_support"]["counties"].items()
+                if record["status"] == "moved"
+            )
     # A state_county run trains an ACS households row for every county, which
     # only household-universe records support; refuse a county with group
     # quarters alone here, before the engine pass, not after it.
@@ -2216,6 +2468,14 @@ def check_support(frame, populations, args):
         raise SystemExit(f"Households name counties outside the ladder: {unknown}.")
     smoke = bool(args.allow_partial_geography and args.sample_fraction < 1)
     require_support(report["unsupported_counties"], capped_smoke=smoke)
+    without_agi = ((support or {}).get("soi_support") or {}).get("still_without_agi")
+    if without_agi and not smoke:
+        raise SystemExit(
+            "County cells have households but none with a nonzero AGI after "
+            f"minimum support: {without_agi}. Their county AGI rows would be "
+            "empty, which the run refuses after the engine pass; refusing "
+            "before it (microcosm#1661)."
+        )
     return frame
 
 
@@ -2321,20 +2581,9 @@ def attach_surface(surface, materialized, frame, populations, args):
         "acs_households": acs.receipt,
         "unsupported_targets": empty,
     }
-    refused = empty
-    if getattr(args, "county_drop_empty_soi_rows", False):
-        # Only SOI rows of counties that have households; an ACS households
-        # row or a county without households is still refused.
-        dropped = zero_measure_soi_rows(
-            county.specs, households, empty, county_column=column
-        )
-        receipt[ZERO_MEASURE_SOI_ROWS_DROPPED] = dropped
-        args.zero_measure_soi_rows_dropped = dropped
-        names = {row["target"] for row in dropped}
-        refused = [name for name in empty if name not in names]
     (args.checkpoint_dir / SURFACE_FILENAME).write_text(json.dumps(receipt, indent=2))
     require_support(
-        refused,
+        empty,
         capped_smoke=bool(args.allow_partial_geography and args.sample_fraction < 1),
     )
     county_specs = [*county.specs, *acs.specs]
@@ -2392,15 +2641,6 @@ def run_metadata(args, county_holdout):
         "county_holdout": county_holdout,
         "county_targets_dropped": getattr(args, "county_targets_dropped", []),
     }
-    # Recorded only when set, so every other run identity keeps its bytes.
-    if getattr(args, "county_drop_empty_soi_rows", False):
-        metadata["county_drop_empty_soi_rows"] = True
-        # Each dropped row's county cell, for the reliability report: the
-        # calibrate stage grades those counties without the row.
-        metadata[ZERO_MEASURE_SOI_ROWS_DROPPED] = [
-            {field: row[field] for field in _DROPPED_ROW_IDENTITY_FIELDS}
-            for row in getattr(args, "zero_measure_soi_rows_dropped", [])
-        ]
     # Only a run that read county facts (or ran the county support step)
     # records them, so a no-county run identity keeps its pre-county bytes.
     for key, attribute in (
@@ -2413,6 +2653,34 @@ def run_metadata(args, county_holdout):
         if receipt is not None:
             metadata[key] = receipt
     return metadata
+
+
+#: The run identity keys that --county-drop-empty-soi-rows wrote. The County
+#: Files proof of concept (microcosm#1647) dropped empty county SOI rows with
+#: it; the flag is removed (microcosm#1661).
+DROPPED_SOI_ROWS_IDENTITY_KEYS = (
+    "county_drop_empty_soi_rows",
+    "zero_measure_soi_rows_dropped",
+)
+
+
+def refuse_dropped_soi_rows(identity):
+    """Refuse a run identity that records --county-drop-empty-soi-rows.
+
+    This code neither drops empty county SOI rows nor marks dropped rows in
+    the county reliability report, so a stage that loads such an identity
+    refuses it instead of ignoring the field.
+    """
+    recorded = [key for key in DROPPED_SOI_ROWS_IDENTITY_KEYS if key in identity]
+    if recorded:
+        raise SystemExit(
+            f"The run identity records {', '.join(recorded)}: it was "
+            "materialized with --county-drop-empty-soi-rows, the County Files "
+            "proof of concept's drop of empty county SOI rows (microcosm#1647). "
+            "That flag is removed (microcosm#1661), and this code does not "
+            "mark dropped rows in the county reliability report. Re-run "
+            "--stage materialize."
+        )
 
 
 def struct_columns(
@@ -2577,40 +2845,7 @@ def _bound_report(summary, identity):
     report["unsupported_targets"] = identity.get("county_targets_dropped", [])
     if identity.get("county_support"):
         report["minimum_support"] = identity["county_support"]
-    if identity.get("county_drop_empty_soi_rows"):
-        _mark_dropped_soi_rows(report, identity)
     return report
-
-
-def _mark_dropped_soi_rows(report, identity):
-    """Name each SOI row --county-drop-empty-soi-rows dropped in its cells.
-
-    Calibration grades such a county without the row, so its cell and the CSV
-    say which rows it lacks; a combined cell's row marks every member county.
-    Every cell gets the list, empty when no row of its own was dropped.
-    """
-    rows = identity.get(ZERO_MEASURE_SOI_ROWS_DROPPED)
-    if rows is None:
-        if identity.get("county_targets_dropped"):
-            raise SystemExit(
-                "The run identity records --county-drop-empty-soi-rows and "
-                "dropped county targets, but not the dropped rows' county "
-                "cells (materialized by older code); re-run --stage "
-                "materialize with this code."
-            )
-        rows = []
-    cells = report["counties"]
-    for cell in cells.values():
-        cell[ZERO_MEASURE_SOI_ROWS_DROPPED] = []
-    for row in rows:
-        for member in row["cell_members"]:
-            if member not in cells:
-                raise SystemExit(
-                    f"Dropped SOI row {row['target']} covers county {member}, "
-                    "which the county reliability report does not grade."
-                )
-            cells[member][ZERO_MEASURE_SOI_ROWS_DROPPED].append(row["target"])
-    report[ZERO_MEASURE_SOI_ROWS_DROPPED] = json.loads(json.dumps(rows))
 
 
 def feed_path(feed):
@@ -2692,8 +2927,6 @@ def refresh_recipe(command, materialize_rss):
     # or the run predates it), so its replay must turn the step off too.
     support = materialize_rss.get("county_support") or {}
     command += f" --county-min-support {int(support.get('households_per_county', 0))}"
-    if materialize_rss.get("county_drop_empty_soi_rows"):
-        command += " --county-drop-empty-soi-rows"
     return command
 
 

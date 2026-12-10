@@ -986,6 +986,27 @@ def certification_service_fixture(monkeypatch):
     patch_certification(monkeypatch)
 
 
+#: The early support check itself, before the fixture below stands it in.
+EARLY_SUPPORT_CHECK = cli._require_bound_spine_local_support
+
+
+@pytest.fixture(autouse=True)
+def early_support_check_calls(monkeypatch) -> list:
+    """Toy spines of a few households support none of the real local cells,
+    so the preparation and command tests stand the early support check in
+    (microcosm#1815) and record what each call is given.
+    ``test_uk_local_support_preflight`` holds the check itself, and
+    ``test_uk_full_build_preparation`` its wiring."""
+
+    calls: list[dict] = []
+
+    def stand_in(frame, **keywords):
+        calls.append(keywords)
+
+    monkeypatch.setattr(cli, "_require_bound_spine_local_support", stand_in)
+    return calls
+
+
 def run_dense_main(
     tmp_path,
     monkeypatch,
