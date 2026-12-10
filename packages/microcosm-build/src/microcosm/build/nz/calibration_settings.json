@@ -1,20 +1,20 @@
 {
   "version": 1,
   "country": "nz",
-  "status": "Updated after nz-v0-20261206-r3 measured weight collapse under US Build P donor weights (75.8% of households < 1.0, max/median = 3,390,011x, b12 Kish ESS 16.3/14.1). Replaying the saved nz-v0-20261206-r3 calibration problem with uniform initial weights and max_weight_ratio = 4 gave max/median = 4.94 (<= 5.0), ESS = 39,649 (>= 16,000), and b12 Kish ESS = 178.3/83.3 (>= 30); end-to-end graph execution with uniform_source_household design weights feeding upstream take-up remains to be verified on the next candidate run.",
+  "status": "Updated after the nz-v0-local-1209 candidate (microcosm c32b2aae16, July US donor 48b9d479) refused at export on two release gates: MC15 max/median 5.296 (> 5.0) and demography 62 of 64 within 2%, under learning_rate 0.15 and max_weight_ratio 4. Replaying that run's stored calibration problem reproduced its solution bit for bit at those settings (same selected epoch 1909, same solution SHA-256). At learning_rate 0.05 and max_weight_ratio 3 the replay gave MC15 3.81, demography 64 of 64 within 2% (worst 1.09%), all 181 targets within 2%, best loss 0.00260 (0.00780 before) and source-household ESS 31,026; neighbouring settings (max_weight_ratio 3.5 at 3000 and 6000 epochs) also passed both gates. The full graph still verifies every gate on the next candidate run.",
   "epochs": 3000,
-  "learning_rate": 0.15,
+  "learning_rate": 0.05,
   "mass": "free",
-  "max_weight_ratio": 4,
+  "max_weight_ratio": 3,
   "weight_anchor": "design",
   "reasons": {
     "epochs": "Allow 3000 fixed Adam epochs, matching the existing US build budget and exceeding the UK local budget of 2000; no NZ trajectory yet establishes convergence.",
-    "learning_rate": "Start Adam at 0.15, the existing UK and US operational setting; no NZ candidate supplies evidence yet.",
+    "learning_rate": "Use Adam at 0.05. At 0.15 the NZ loss oscillated around 0.010 from about epoch 100 and the best iterate (0.0078) left 2 demography targets outside the 2% gate; at 0.05 the replayed nz-v0-local-1209 problem converged to 0.0026 with every calibration target within 2%.",
     "mass": "Let calibration fit independently published target margins after CREATE scales the design population to June 2025 ERP; free mass avoids an additional conservation constraint.",
-    "max_weight_ratio": "Limit each final household weight to four times its uniform source-household design weight to tighten upper-tail weights relative to w0 under free mass (a replay of the saved nz-v0-20261206-r3 problem measured max/median = 4.94; free mass leaves the fitted median unconstrained so MC15 still verifies the final ratio independently).",
+    "max_weight_ratio": "Limit each final household weight to three times its uniform source-household design weight. Every source household carries the same combined design weight, so when the cap binds MC15 equals the cap over the fitted median share of that weight; free mass let the median fall to 0.755 of design at learning_rate 0.15, giving 5.296 under a cap of 4. A replay at learning_rate 0.05 and cap 3 gave MC15 3.81 with 44 rows at the cap; MC15 still verifies the final ratio independently.",
     "weight_anchor": "Anchor the solver cap to design weights because calibrate.ordered_adam@1 requires that anchor whenever a cap exists."
   },
-  "cap_disclosure": "The solver limits each row relative to its design weight. MC15 independently tests final weights after source-household aggregation and compares their maximum with their positive median; a design-weight cap of 4 does not algebraically guarantee MC15's ratio threshold of 5 under free mass.",
+  "cap_disclosure": "The solver limits each row relative to its design weight. MC15 independently tests final weights after source-household aggregation and compares their maximum with their positive median; a design-weight cap of 3 does not algebraically guarantee MC15's ratio threshold of 5 under free mass.",
   "execution_requirements": [
     "The operator must measure memory and capacity before a candidate and account for two CREATE executions on a cold run: the inventory probe and graph execution.",
     "The operator must retain the local graph store and plan resume before execution. The graph, solver settings and checkpoint identities govern replay.",
