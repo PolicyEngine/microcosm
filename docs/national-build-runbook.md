@@ -516,9 +516,9 @@ for key in ("differences", "shadow_errors"):
     if dry.get(key):
         problems.append(f"dry run shadow {key}: {dry[key]}")
 # The US check file: checks.json, listing its checks under "checks"; a commit
-# before tracker task 7b · 10 has checks.json, listing them under "gates".
+# before tracker task 7b · 10 has gates.json, listing them under "gates".
 package = "packages/microcosm-build/src/microcosm/build/us"
-for name, key in (("checks.json", "checks"), ("checks.json", "gates")):
+for name, key in (("checks.json", "checks"), ("gates.json", "gates")):
     shown = subprocess.run(["git", "-C", main, "show", f"{commit}:{package}/{name}"], capture_output=True, text=True)
     if shown.returncode == 0:
         break

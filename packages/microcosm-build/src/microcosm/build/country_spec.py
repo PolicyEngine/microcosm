@@ -172,9 +172,10 @@ ALLOWED_GATE_CRITICALITIES = frozenset({"release_blocking", "diagnostic"})
 
 #: Each country's committed check file (tracker task 7b · 9's name; it was
 #: ``gates.json`` until tracker task 7b · 10). It lists its checks under
-#: ``checks``, each naming the check it runs under ``check``; the copy of the
-#: entries a check report or graph node carries keeps ``gates`` and ``gate``
-#: (:meth:`GatesManifest.from_check_file`).
+#: ``checks``, each naming the check it runs under ``check``
+#: (:meth:`GatesManifest.from_check_file`). The digests are computed over the
+#: entries in the old layout, ``gates`` with each entry naming its ``gate``,
+#: and the UK graph steps carry the entries in that layout.
 CHECK_FILE_NAME = "checks.json"
 #: The check file's name before tracker task 7b · 10, which the loaders refuse
 #: with a pointer to the new one rather than read as no check file at all.
@@ -709,9 +710,10 @@ class GatesManifest:
         country: str | None = None,
         require_group: bool = False,
     ) -> GatesManifest:
-        """A manifest, from a manifest payload: the copy of the entries a check
-        report or graph node carries, under ``gates``, each naming its
-        ``gate``. A committed ``checks.json`` is read with
+        """A manifest, from a manifest payload: the entries under ``gates``,
+        each naming its ``gate``, the layout the digests are computed over, the
+        UK graph steps carry and a transport check report written before
+        tracker task 7b · 10 records. A committed ``checks.json`` is read with
         :meth:`from_check_file`, which gives this its entries in that layout.
 
         ``require_group`` refuses an entry without a ``group``
@@ -785,9 +787,9 @@ class GatesManifest:
         runs under ``check`` and declaring its ``group`` (tracker task 7b · 9
         named them; 7b · 10 renamed ``gates.json``, ``gates`` and ``gate``).
         The entries are read as :meth:`from_mapping` reads a payload's, so a
-        manifest has one set of digests whichever layout it came from: the
-        check reports' copies keep ``gates`` and ``gate``, because the release
-        contract pins their digests and every published build records them.
+        manifest has one set of digests whichever layout it came from. The
+        digests are computed over the old layout, because the release
+        contract pins them and every published build records them.
 
         Raises:
             ValueError: If the file is in the old layout (``gates``), an

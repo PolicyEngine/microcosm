@@ -2156,8 +2156,9 @@ _RETIRED_CHECK_FILE_RESOURCE = "gates"
 def check_file_entries(spec: Mapping[str, object]) -> tuple[object, ...]:
     """The entries of the spec's check file, or none when it has no check file.
 
-    A spec that still carries ``gates.json`` is refused: read as no check
-    file, it would drop the checks' support rows and cell contracts silently.
+    A spec that still carries ``gates.json``, or whose ``checks.json`` lists
+    its checks under ``gates``, is refused: read as no checks, it would drop
+    the checks' support rows and cell contracts silently.
     """
 
     if _has_resource(spec, _RETIRED_CHECK_FILE_RESOURCE):
@@ -2168,12 +2169,14 @@ def check_file_entries(spec: Mapping[str, object]) -> tuple[object, ...]:
         )
     if not _has_resource(spec, CHECK_FILE_RESOURCE):
         return ()
-    return tuple(
-        _sequence(
-            transport_resource(spec, CHECK_FILE_RESOURCE).get("checks", ()),
-            "checks.json checks",
+    document = transport_resource(spec, CHECK_FILE_RESOURCE)
+    if "gates" in document:
+        raise ValueError(
+            "Transport spec's checks.json lists its checks under 'gates', the "
+            "key of gates.json; tracker task 7b · 10 renamed it 'checks', each "
+            "entry naming its 'check'."
         )
-    )
+    return tuple(_sequence(document.get("checks", ()), "checks.json checks"))
 
 
 def support_structural_columns(spec: Mapping[str, object]) -> list[dict]:

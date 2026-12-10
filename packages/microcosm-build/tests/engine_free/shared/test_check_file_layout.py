@@ -2,11 +2,11 @@
 
 Tracker task 7b · 9 named the check file ``<country>/checks.json`` (it was
 ``gates.json``), listing its checks under ``checks``, each naming the check
-it runs under ``check``; tracker task 7b · 10 renamed it. The copy of the
-entries a check report carries keeps ``gates`` and ``gate``: its digests
-(``policy_sha256``, ``gates_manifest_sha256``) are pinned in the release
-contract and recorded by every published build, so the rename moves none of
-them.
+it runs under ``check``; tracker task 7b · 10 renamed it. The digests
+(``policy_sha256``, ``gates_manifest_sha256``) are computed over the entries
+in the old layout, ``gates`` with each naming its ``gate``; the release
+contract pins them and every published build records them, so the rename
+moves none of them.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ def _committed(country: str) -> dict:
 
 
 def _as_report_copy(committed: dict) -> dict:
-    """The committed file in the layout a check report's copy keeps."""
+    """The committed file in the old layout, which the digests are computed over."""
 
     copy = {key: value for key, value in committed.items() if key != "checks"}
     copy["gates"] = [
