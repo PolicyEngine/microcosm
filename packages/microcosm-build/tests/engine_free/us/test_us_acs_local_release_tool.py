@@ -907,13 +907,22 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     aca = by_id["acs_local_aca_take_up"]
     assert aca["status"] == "reviewed_modeling_decision"
     assert aca["calibration_blocker"] is False
-    assert aca["columns"] == [
-        "takes_up_aca_if_eligible",
-        "selected_marketplace_plan_benchmark_ratio",
-    ]
+    assert aca["columns"] == list(_ACA)
     for fragment in (
         "aca_marketplace_inputs",
         "floored at zero",
+        # microcosm#1985: the whole stage on ACS rows, the unsubsidized
+        # residual of the pinned counts and its own anchor (ruled 10 Dec
+        # 2026), and the price-response inputs.
+        "run whole on them",
+        "QHP minus APTC",
+        "pinned asset",
+        "reported_has_unsubsidized_marketplace_health_coverage_at_interview",
+        "acs_local_aca_unsubsidized_anchor_keep",
+        "ruled 10 Dec 2026",
+        "every unsubsidized buyer",
+        "weighted take-up rate in its state and CMS FPL band",
+        "static price-response inputs",
         # microcosm#1905: the donor's FPL-band fill draw and CMS binding;
         # R2's solve fits no state ACA row until microcosm#1994.
         "microcosm#1905",
@@ -944,9 +953,17 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "microcosm#168",
         "FPL-band mix",
         "digest",
+        "unsubsidized buyers",
+        "reproduces its flag",
     ):
         assert fragment in aca["treatment"], fragment
-    for stale in ("joint step", "closest to the residual average", "return count"):
+    for stale in (
+        "joint step",
+        "closest to the residual average",
+        "return count",
+        "run on the donor only",
+        "registered fills",
+    ):
         assert stale not in aca["reason"], stale
     assert "EITC take-up is the take-up contract's seeded draw" in defaults
     assert "WIC take-up the national generator's draw" in defaults
@@ -3034,11 +3051,28 @@ def test_reviewed_null_fill_refuses_to_default_fill_ssi_medicaid_take_up(
     assert person[column].isna().sum() == 2
 
 
-_ACA = ("takes_up_aca_if_eligible", "selected_marketplace_plan_benchmark_ratio")
+_ACA = (
+    "takes_up_aca_if_eligible",
+    "takes_up_unsubsidized_aca_marketplace",
+    "selected_marketplace_plan_benchmark_ratio",
+    "aca_take_up_draw",
+    "aca_take_up_reference_probability",
+    "aca_take_up_reference_net_premium_share",
+    "aca_take_up_reference_coshare",
+)
+
+
+#: Their policyengine-us defaults: universal take-up, the benchmark plan and
+#: no price response (a draw of -1.0).
+_ACA_ENGINE_DEFAULTS = dict(
+    zip(_ACA, (True, True, 1.0, -1.0, 1.0, 0.0, 0.0), strict=True)
+)
 
 
 def test_aca_inputs_are_never_default_filled() -> None:
-    """microcosm#1720: True is universal take-up, 1.0 the benchmark plan."""
+    """microcosm#1720: True is universal take-up, 1.0 the benchmark plan,
+    and from policyengine-us 2.180.7 (microcosm#1985) True is universal
+    full-price take-up and a draw of -1.0 no price response."""
 
     module = _load_tool_module()
     assert module.ACS_LOCAL_ACA_TAKE_UP_COLUMNS == _ACA
@@ -3047,6 +3081,11 @@ def test_aca_inputs_are_never_default_filled() -> None:
         assert ("tax_unit", column) in module.NEVER_DEFAULT_FILLED
         assert "microcosm#1720" in reason
         assert "ACA take-up stage first" in reason
+    # The pre-passes read every one at its engine default until the stage
+    # assigns it.
+    assert module._PREPASS_PENDING_COLUMNS == tuple(
+        ("tax_unit", column) for column in _ACA
+    )
 
 
 @pytest.mark.parametrize("column", _ACA)
@@ -3103,8 +3142,8 @@ def test_the_prepass_reads_pending_aca_cells_at_the_engine_default(
     assert acs.any() and not acs.all()
     system = SimpleNamespace(
         variables={
-            _ACA[0]: SimpleNamespace(default_value=True, value_type=bool),
-            _ACA[1]: SimpleNamespace(default_value=1.0, value_type=float),
+            column: SimpleNamespace(default_value=value, value_type=type(value))
+            for column, value in _ACA_ENGINE_DEFAULTS.items()
         }
     )
     seen = []
@@ -3119,15 +3158,16 @@ def test_the_prepass_reads_pending_aca_cells_at_the_engine_default(
     module._prepass_view_contract(view, summary_path=tmp_path / "s.json", system=system)
 
     (filled,) = seen
-    assert filled[_ACA[0]].dtype == bool
-    assert filled.loc[acs, _ACA[0]].all()
-    assert (filled.loc[acs, _ACA[1]] == 1.0).all()
-    # Stored donor cells are untouched.
-    assert (
-        filled.loc[~acs, _ACA[0]].tolist()
-        == stored.loc[~acs, _ACA[0]].astype(bool).tolist()
-    )
-    assert filled.loc[~acs, _ACA[1]].tolist() == stored.loc[~acs, _ACA[1]].tolist()
+    for column, value in _ACA_ENGINE_DEFAULTS.items():
+        kind = type(value)
+        if kind is bool:
+            assert filled[column].dtype == bool, column
+        assert (filled.loc[acs, column] == value).all(), column
+        # Stored donor cells are untouched.
+        assert (
+            filled.loc[~acs, column].tolist()
+            == stored.loc[~acs, column].astype(kind).tolist()
+        ), column
 
 
 def test_the_prepass_builds_no_engine_system_without_a_pending_cell(
@@ -3143,8 +3183,8 @@ def test_the_prepass_builds_no_engine_system_without_a_pending_cell(
     frame = fixtures._frame(n_donor=10, n_acs=20)
     view = frame.select(np.ones(frame.n("person"), dtype=bool))
     tax_unit = view.table("tax_unit")
-    tax_unit[_ACA[0]] = np.zeros(len(tax_unit), dtype=bool)
-    tax_unit[_ACA[1]] = np.ones(len(tax_unit), dtype=np.float64)
+    for column, value in _ACA_ENGINE_DEFAULTS.items():
+        tax_unit[column] = np.full(len(tax_unit), value, dtype=type(value))
     assert not module._prepass_pending_nulls(view)
     seen = []
 
@@ -3304,12 +3344,24 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(monkeypatch) -> None:
     receipt = {
         "engine_prepass": {},
         "take_up": {"column": "takes_up_aca_if_eligible", "filled_rows": 3},
+        "unsubsidized_take_up": {
+            "column": "takes_up_unsubsidized_aca_marketplace",
+            "filled_rows": 3,
+            "weighted_buyer_share_of_eligible": 0.1,
+            "anchor_share_of_buyers": None,
+        },
         "plan_ratio": {
             "column": "selected_marketplace_plan_benchmark_ratio",
             "filled_rows": 3,
         },
+        "price_response": {
+            "derived_rows": 2,
+            "static_rows": 1,
+            "draws_not_reproducing_take_up": 0,
+        },
     }
     receipt["take_up"]["weighted_take_up_share_of_eligible"] = 0.4
+    receipt["take_up"]["anchor_share_of_takers"] = None
     monkeypatch.setattr(
         module,
         "with_acs_local_aca_take_up",
@@ -3380,6 +3432,22 @@ def test_the_recorded_aca_assignment_file_round_trips(tmp_path) -> None:
         module._with_recorded_aca_take_up(
             frame, {**receipt, "assigned_sha256": "0" * 64}, path
         )
+    # A file recorded before policyengine-us 2.180.7 holds two columns.
+    older = tmp_path / "older.npz"
+    with np.load(path, allow_pickle=False) as recorded:
+        np.savez(
+            older,
+            **{
+                column: recorded[column]
+                for column in (
+                    "tax_unit_id",
+                    "takes_up_aca_if_eligible",
+                    "selected_marketplace_plan_benchmark_ratio",
+                )
+            },
+        )
+    with pytest.raises(SystemExit, match="Re-run --stage materialize"):
+        module._with_recorded_aca_take_up(frame, receipt, older)
 
 
 def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
@@ -7776,16 +7844,10 @@ _REVIEWED_FILLS_ADDED_SINCE_767312D60 = {
     ("person", "federal_student_loan_graduate_share"),
     ("person", "is_income_based_repayment_new_borrower"),
     ("person", "weeks_worked"),
-    # microcosm#1985: tax-unit inputs policyengine-us 2.180.7 adds and every
-    # national donor from #1985 on stores (the release's required tax-unit
-    # columns), which ACS rows lack: unsubsidized Marketplace take-up, the
-    # Option E1 draw (filled with the engine's -1.0 no-draw sentinel) and its
-    # three reference anchors.
-    ("tax_unit", "aca_take_up_draw"),
-    ("tax_unit", "aca_take_up_reference_coshare"),
-    ("tax_unit", "aca_take_up_reference_net_premium_share"),
-    ("tax_unit", "aca_take_up_reference_probability"),
-    ("tax_unit", "takes_up_unsubsidized_aca_marketplace"),
+    # The tax-unit inputs policyengine-us 2.180.7 adds (microcosm#1985),
+    # unsubsidized Marketplace take-up and the four price-response inputs,
+    # are no reviewed fill: the ACS ACA stage assigns them at materialize
+    # (NEVER_DEFAULT_FILLED).
 }
 #: Reviewed fills of release 767312d60 whose column the reviewed engine no longer
 #: defines, so their entries left the register: policyengine-us 2.145.3 removed
