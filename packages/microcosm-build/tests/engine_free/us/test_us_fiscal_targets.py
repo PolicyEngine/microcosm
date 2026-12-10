@@ -2403,8 +2403,9 @@ def test_state_snap_household_caseload_fact_compiles_with_state_fips() -> None:
 
 def test_snap_person_caseload_fact_counts_snap_unit_members() -> None:
     # microcosm#1843: FNS average monthly persons counts the people in SPM
-    # units with positive annual snap who are not excluded from the SNAP
-    # unit, so the persons target shares the household target's units.
+    # units with positive snap who are not excluded from the SNAP unit, so
+    # the persons target shares the household target's units. Like the
+    # household target, it averages the year's months (microcosm#1713).
     registry = compile_us_fiscal_target_registry(
         [
             *packaged_reference_facts(),
@@ -2428,6 +2429,7 @@ def test_snap_person_caseload_fact_counts_snap_unit_members() -> None:
     assert spec.metadata["indicator_less_than"] == "1.0"
     assert spec.metadata["indicator_map_to"] == "person"
     assert spec.metadata["indicator_filter_variable"] == "snap"
+    assert spec.metadata["indicator_months"] == "mean"
     assert "state_fips" not in spec.metadata
 
 
