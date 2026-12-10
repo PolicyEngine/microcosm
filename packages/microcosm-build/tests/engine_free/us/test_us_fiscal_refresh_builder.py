@@ -3464,15 +3464,19 @@ def test_fiscal_target_exclusion_receipt_replays_the_compile_into_source_coverag
     compile_keywords = {
         keyword.arg: ast.dump(keyword.value) for keyword in compile_call.keywords
     }
+    # The receipt replays the compile's period, crosswalk and attainment
+    # opt-in (microcosm#297), each passed the same expression.
     for keyword in receipt_call.keywords:
         assert keyword.arg in {
             "target_period",
             "congressional_district_vintage_crosswalk",
+            "attainment_targets",
         }
         assert ast.dump(keyword.value) == compile_keywords[keyword.arg]
     assert {keyword.arg for keyword in receipt_call.keywords} == {
         "target_period",
         "congressional_district_vintage_crosswalk",
+        "attainment_targets",
     }
 
     coverage_writes = [
@@ -15688,6 +15692,116 @@ def test_main_writes_scf_education_debt_fits_where_its_manifest_lists_them() -> 
     ) == ("args.scf_education_debt")
 
 
+@pytest.mark.parametrize("flag", (True, False), ids=("flag", "no_flag"))
+def test_build_manifests_lists_the_attainment_receipt_only_with_the_flag(
+    monkeypatch, tmp_path, flag
+) -> None:
+    """Review of #1356: a --cps-educational-attainment build's stage receipt
+    is a diagnostics artifact its manifests bind by hash, as the SCF stage's
+    fit tables are. A build without the flag lists none, even beside a stray
+    copy."""
+    from microcosm.data.contract import (
+        _check_local_artifact_hashes,
+        _check_release_manifest,
+    )
+
+    builder = _load_builder_module()
+    assert builder.US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS == {
+        "us_cps_educational_attainment": "us_cps_educational_attainment.json"
+    }
+    release_id, release_dir, artifact_root = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path, coverage={}
+    )
+    receipt = release_dir / builder.US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME
+    receipt.write_text('{"schema_version": 1}\n')
+    builder._build_manifests(
+        **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root),
+        cps_educational_attainment=flag,
+    )
+
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    listed = {
+        key: entry
+        for key, entry in manifest["artifacts"].items()
+        if entry["path"] == receipt.name
+    }
+    if not flag:
+        assert listed == {}
+        return
+    assert listed == {
+        "us_cps_educational_attainment": {
+            "kind": "diagnostics",
+            "path": receipt.name,
+            "repo_id": builder.REPO_ID,
+            "revision": release_id,
+            "sha256": hashlib.sha256(receipt.read_bytes()).hexdigest(),
+        }
+    }
+    failures: list[str] = []
+    _check_release_manifest(manifest, release_id, failures)
+    _check_local_artifact_hashes(release_dir, manifest, failures)
+    assert failures == []
+
+
+def test_build_manifests_refuses_an_attainment_build_missing_its_receipt(
+    monkeypatch, tmp_path
+) -> None:
+    builder = _load_builder_module()
+    release_id, release_dir, artifact_root = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path, coverage={}
+    )
+    with pytest.raises(RuntimeError, match="us_cps_educational_attainment.json"):
+        builder._build_manifests(
+            **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root),
+            cps_educational_attainment=True,
+        )
+    assert not (release_dir / "build_manifest.json").exists()
+    assert not (release_dir / "release_manifest.json").exists()
+
+
+def test_the_build_records_the_attainment_setting_and_pins_its_receipt(
+    tmp_path,
+) -> None:
+    """Certification reads the flag from the record's settings, and the record
+    pins the receipt _main writes into the build's directory."""
+    import ast
+    import inspect
+
+    builder = _load_builder_module()
+    assert "cps_educational_attainment" in builder.US_BUILD_RECORD_SETTINGS
+    tree = ast.parse(inspect.getsource(builder._main))
+    (stage,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", "")
+        == "_cps_educational_attainment_stage_if_requested"
+    ]
+    assert {kw.arg: ast.unparse(kw.value) for kw in stage.keywords}["receipt_path"] == (
+        "release_dir / US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME "
+        "if dry_run is None else None"
+    )
+    assert ast.unparse(
+        next(
+            kw.value
+            for kw in _manifest_call(builder).keywords
+            if kw.arg == "cps_educational_attainment"
+        )
+    ) == ("args.cps_educational_attainment")
+    release_dir = tmp_path / "build"
+    reads = {
+        flag: builder._us_build_files_certification_reads(
+            release_dir, scf_education_debt=False, cps_educational_attainment=flag
+        )
+        for flag in (True, False)
+    }
+    assert reads[True]["us_cps_educational_attainment"] == (
+        release_dir / "us_cps_educational_attainment.json"
+    )
+    assert "us_cps_educational_attainment" not in reads[False]
+    assert set(reads[True]) - set(reads[False]) == {"us_cps_educational_attainment"}
+
+
 @pytest.mark.parametrize("readable", (True, False), ids=("available", "unavailable"))
 def test_build_manifests_selects_population_structure_holdout_for_publication(
     monkeypatch, tmp_path, readable
@@ -22554,14 +22668,16 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
     # A build has no tier (microcosm#1585 item 11): the record names no
     # release, no evidence_release setting and no owner patterns, and its
     # own directory is build_dir.
-    assert payload["schema_version"] == 6
+    assert payload["schema_version"] == 7
     # Schema 4 added the build run's resource plan (tracker task 1.8 · 4),
     # which certification puts in the manifests beside its own; schema 5
     # added the feed's path and its target-period options (microcosm#1889);
-    # schema 6 the infant-support gate's verdict (microcosm#1888).
+    # schema 6 added the cps_educational_attainment setting (microcosm#297);
+    # schema 7 the infant-support gate's verdict (microcosm#1888).
     assert "infant_support_gate" in payload["manifest"]["gates"]
     assert payload.get("resource_plan") == BUILD_RESOURCE_PLAN
     assert getattr(record, "resource_plan", None) == BUILD_RESOURCE_PLAN
+    assert payload["settings"]["cps_educational_attainment"] is False
     assert "release" not in payload
     assert "evidence_failure_owner_patterns" not in payload
     assert "evidence_release" not in payload["settings"]
@@ -24498,7 +24614,7 @@ _SAMPLED_BASE_BYTES = b"sampled base"
 _SAMPLED_HOUSEHOLDS = 9_000
 
 #: The checks a sample build records as information (tracker task 1.9 · 2):
-#: the 25 whose verdict depends on the number of households and the 10 whose
+#: the 26 whose verdict depends on the number of households and the 10 whose
 #: dependence the code does not settle, less the two exact-k checks (a sample
 #: build cannot run --exact-k) and the reform-coverage smoke (certification's,
 #: which refuses a sample build).

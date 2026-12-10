@@ -87,16 +87,17 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # thresholds they compare against (review of #1635, round 2), and by
         # the QRF tail gate's notes, which now say it grades base weights, by
         # the child-support channel floor (0.002 to 0.001, #1676), by the
-        # relationship gate's unmarried-partner share band (#38), and by the
+        # relationship gate's unmarried-partner share band (#38), by the CPS
+        # educational-attainment signal gate's entry (#1356), and by the
         # infant-support entry (#1888), which grades only the age-0 count.
         "gates_manifest_sha256": (
-            "7457d0bf276e6531cb50da35de801f433c94293cdbf4bc7cc50671ffd29512cb"
+            "fe611a5529992d49ece4783a2c5d7201cdd0903ac6a65b45aa0e30f56cc14cbc"
         ),
         "policy_sha256": (
-            "9115784d7c4bb5ececb33af9a5bbb37db7246b338c88413a1d2eb056785317b8"
+            "493021957d247c5dd56ebb6e4d6b368a36730d7af01bc48a59666328dee5bd1f"
         ),
         "spec_fingerprint": (
-            "9e06636cb7efc13833ada830123fc978a1aa2a398a233c813fefe931d5b715b1"
+            "aef2240c9c2e8a319cdc66dc88d1497465434b6baa8297f1f2bde16a4c15aa78"
         ),
     },
     "us_local": {
