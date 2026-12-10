@@ -1143,21 +1143,33 @@ def test_static_aging_settings_are_the_annual_builders():
     """Every setting the annual builder gives ``static_aging`` under its
     default aging method (``adam``) is in STATIC_AGING_SETTINGS with the
     builder's value: a literal there, a constant of the builder's module, or
-    the default of the builder parameter it passes, as the builder resolves
-    it (a ``max_weight_ratio`` of None, the default, is the builder's cap).
-    The builder's command line passes those parameters explicitly, so its
-    defaults must agree too. Its one ``static_aging`` call passes the
-    harness's inputs, those options and, with a marital margin only,
-    ``nested``."""
+    the default of the builder parameter it passes. ``max_weight_ratio``
+    defaults to None, which the Adam branch resolves to the builder's cap
+    in the statement just before its options; nothing outside the raking
+    branch binds it otherwise. The options are changed afterwards only
+    under raking (its ladder's pooling) and used only in the one
+    ``static_aging`` call. The builder's command line passes those
+    parameters and the aging method explicitly, so its defaults must agree
+    too. That call passes the harness's inputs, those options and, with a
+    marital margin only, ``nested``."""
     from microcosm.build import us_annual_static_aging as builder_module
 
     builder = builder_module.build_annual_static_aging
     defaults = inspect.signature(builder).parameters
+    parser = builder_module.command_parser()
     assert defaults["aging_method"].default == "adam"
+    assert parser.get_default("aging_method") == "adam"
     tree = ast.parse(inspect.getsource(builder))
     assigned = _bound_names(tree)
+
+    def raking(test):
+        """Whether an ``if`` test holds only when the method is raking."""
+        if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+            test = test.values[0]
+        return ast.unparse(test) == "aging_method == RAKING"
+
     options = [
-        node.value
+        node
         for node in ast.walk(tree)
         if isinstance(node, ast.Assign)
         and [ast.unparse(target) for target in node.targets] == ["aging_options"]
@@ -1170,31 +1182,40 @@ def test_static_aging_settings_are_the_annual_builders():
         )
     ]
     assert len(options) == 1
-    settings = {}
-    for key, value in zip(options[0].keys, options[0].values, strict=True):
-        assert isinstance(key, ast.Constant), ast.unparse(options[0])
-        if isinstance(value, ast.Constant):
-            settings[key.value] = value.value
-            continue
-        assert isinstance(value, ast.Name), ast.unparse(value)
-        if value.id in defaults:
-            default = defaults[value.id].default
-            parser_default = builder_module.command_parser().get_default(value.id)
-            assert parser_default == default, value.id
-            if value.id == "max_weight_ratio":
-                assert default is None
-                # The builder's own resolution of None, for this method.
-                assert "max_weight_ratio = _DEFAULT_MAX_WEIGHT_RATIO" in (
-                    inspect.getsource(builder)
-                )
-                default = builder_module._DEFAULT_MAX_WEIGHT_RATIO
-            else:
-                assert value.id not in assigned, f"the builder reassigns {value.id}"
-            settings[key.value] = default
-        else:
-            settings[key.value] = getattr(builder_module, value.id)
-    assert settings == dict(us.STATIC_AGING_SETTINGS)
-    assert us.STATIC_AGING_SETTINGS["max_weight_ratio"] == 5.0
+    (adam,) = options
+    # The branch on the method: raking in its body, Adam in its else.
+    (branch,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.If)
+        and ast.unparse(node.test) == "aging_method == RAKING"
+        and any(statement is adam for statement in node.orelse)
+    ]
+    position = next(
+        index for index, statement in enumerate(branch.orelse) if statement is adam
+    )
+    assert position > 0
+    resolution = branch.orelse[position - 1]
+    assert ast.unparse(resolution) == (
+        "if max_weight_ratio is None:\n    max_weight_ratio = _DEFAULT_MAX_WEIGHT_RATIO"
+    )
+    in_raking = {
+        id(node)
+        for guard in ast.walk(tree)
+        if isinstance(guard, ast.If) and raking(guard.test)
+        for statement in guard.body
+        for node in ast.walk(statement)
+    }
+    resolved = {id(node) for node in ast.walk(resolution)}
+    rebinds = [
+        ast.unparse(node)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name)
+        and node.id == "max_weight_ratio"
+        and isinstance(node.ctx, ast.Store | ast.Del)
+        and id(node) not in in_raking | resolved
+    ]
+    assert not rebinds, "the builder binds max_weight_ratio outside raking"
     calls = [
         node
         for node in ast.walk(tree)
@@ -1206,9 +1227,44 @@ def test_static_aging_settings_are_the_annual_builders():
     (call,) = calls
     named = {keyword.arg for keyword in call.keywords if keyword.arg is not None}
     assert named == {"base_year", "years", "demographics", "series", "column_series"}
-    assert [
-        ast.unparse(keyword.value) for keyword in call.keywords if keyword.arg is None
-    ] == ["aging_options", "{'nested': nested} if nested else {}"]
+    spread = [keyword.value for keyword in call.keywords if keyword.arg is None]
+    assert [ast.unparse(value) for value in spread] == [
+        "aging_options",
+        "{'nested': nested} if nested else {}",
+    ]
+    # Every other use of the options is a binding or sits under raking.
+    stray = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name)
+        and node.id == "aging_options"
+        and node is not spread[0]
+        and id(node) not in in_raking
+        and not any(node is target for target in adam.targets)
+    ]
+    assert not stray, f"the builder uses aging_options outside raking: {stray}"
+    settings = {}
+    for key, value in zip(adam.value.keys, adam.value.values, strict=True):
+        assert isinstance(key, ast.Constant), ast.unparse(adam.value)
+        if isinstance(value, ast.Constant):
+            settings[key.value] = value.value
+            continue
+        assert isinstance(value, ast.Name), ast.unparse(value)
+        if value.id in defaults:
+            default = defaults[value.id].default
+            assert parser.get_default(value.id) == default, value.id
+            if value.id == "max_weight_ratio":
+                assert default is None
+                # Resolved just before the options, as checked above.
+                default = builder_module._DEFAULT_MAX_WEIGHT_RATIO
+            else:
+                assert value.id not in assigned, f"the builder reassigns {value.id}"
+            settings[key.value] = default
+        else:
+            assert value.id not in assigned, f"the builder binds {value.id}"
+            settings[key.value] = getattr(builder_module, value.id)
+    assert settings == dict(us.STATIC_AGING_SETTINGS)
+    assert us.STATIC_AGING_SETTINGS["max_weight_ratio"] == 5.0
     with pytest.raises(TypeError):
         us.STATIC_AGING_SETTINGS["epochs"] = 1  # type: ignore[index]
 

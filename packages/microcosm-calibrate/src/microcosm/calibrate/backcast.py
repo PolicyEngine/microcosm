@@ -177,10 +177,13 @@ integer types or pandas column types (sparse, nullable, Arrow): as NumPy
 stores them when it does, otherwise value by value, each number as the
 exact value it holds. The frame's own weights are placed by
 microcosm-frame, which matches ids as NumPy compares them (an int64 with
-a uint64, or a pandas column converted to floats, through floats);
-wherever the harness reads weights the frame places or derives through
-that match, a frame whose match differs from the exact one is refused
-(stored weights, which no match touches, are read as stored). Past those entry points
+a uint64, or a pandas column converted to floats, through floats). A
+frame whose match differs from the exact one for any of its groups is
+refused wherever the harness reads its weights, stored weights and
+another group's included, and before static aging runs: the frame's own
+operations, static aging's reads of each mapped column's entity among
+them, go through that match, and the harness refuses the frame rather
+than track which read goes through which group. Past those entry points
 the harness reads values it has already checked: a direct call to a query
 method (:meth:`ActualSet.years`, :meth:`ProjectionInputs.input_series`
 and the like) takes its arguments as given.
@@ -1226,11 +1229,14 @@ def _require_exact_membership(frame: Frame) -> None:
     derives a group's weights from its members', by matching ids as NumPy
     compares them: an int64 with a uint64, or a pandas column converted to
     floats, through floats, where ids past 2**53 can round together. Where
-    that match differs from the exact one (:func:`_group_positions`), the
-    frame's weights are not the ones it stores, so it is refused. Ids and
-    memberships NumPy stores as integers of types with an integer common
-    type (int32 with int64, say), or as floats of one type, match exactly
-    and need no check."""
+    that match differs from the exact one (:func:`_group_positions`) for
+    any group, the weights the frame places or derives through that group
+    are wrong, so the frame is refused, even where the caller reads only
+    stored weights or another group's: the harness does not track which of
+    the frame's operations go through which group. Ids and memberships
+    NumPy stores as integers of types with an integer common type (int32
+    with int64, say), or as floats of one type, match exactly and need no
+    check."""
     schema = frame.schema
     for group in schema.group_entities:
         members = frame.person[schema.membership_column(group)]
@@ -1255,8 +1261,9 @@ def _require_exact_membership(frame: Frame) -> None:
 
 
 def _frame_weights(frame: Frame, entity: str) -> np.ndarray:
-    """``frame``'s weights for ``entity``, once its join of persons to groups
-    is checked (:func:`_require_exact_membership`)."""
+    """``frame``'s weights for ``entity``, once its join of persons to every
+    group is checked (:func:`_require_exact_membership`): a frame whose join
+    to any group goes through floats is refused, stored weights included."""
     _require_exact_membership(frame)
     return frame.resolve_weights(entity).values
 
@@ -2916,18 +2923,30 @@ def uniform_growth(
 
 
 def require_cell_coverage(
-    frame: Frame, projection: DemographicProjection, base_year: int, method: str
+    frame: Frame,
+    projection: DemographicProjection,
+    base_year: int,
+    method: str,
+    *,
+    anchor: str = "frame",
 ) -> None:
     """Refuse a weighted person a reweighting method cannot place.
 
     Static aging matches cells by equality, so a person whose cell values
     the projection does not carry (an age of 82 against cells banded at 80)
-    is left out of every fitted cell, and one in a cell whose base-year count
-    is zero gets no growth from the projection (static aging raises if the
-    cell's count turns positive and otherwise keeps the frame's count). Both
-    are refused, naming examples.
-    The method is named by a string, the projection read as the harness
-    reads one (:func:`_read_projection`) and the base year as an integer.
+    is left out of every fitted cell: refused under either anchor. Under
+    ``anchor="frame"``, static aging's default, a cell's target is the
+    frame's base-year count grown as the projection grows it, so a cell
+    whose base-year count is zero gets no growth from the projection
+    (static aging raises if the cell's count turns positive and otherwise
+    keeps the frame's count): a person in one is refused too. Under
+    ``anchor="projection"`` static aging fits each cell to the projection's
+    count for the target year, so such a cell is fitted like any other and
+    a person in it is not refused. Examples are named.
+    The method and the anchor are named by strings (an anchor other than
+    ``"projection"`` is read as ``"frame"``; static aging refuses one it does
+    not know), the projection read as the harness reads one
+    (:func:`_read_projection`) and the base year as an integer.
     """
     plain = _text(method)
     if plain is None:
@@ -2935,6 +2954,12 @@ def require_cell_coverage(
             f"require_cell_coverage names its method by a string, not {_typed(method)}."
         )
     method = plain
+    plain = _text(anchor)
+    if plain is None:
+        raise BackcastInputError(
+            f"require_cell_coverage names its anchor by a string, not {_typed(anchor)}."
+        )
+    levels = plain == "projection"
     projection = _read_projection(projection, f"Method {method!r} cell projection")
     if not _is_integer(base_year):
         raise BackcastInputError(
@@ -2958,20 +2983,23 @@ def require_cell_coverage(
             f"{columns}."
         )
     base = projection.for_year(base_year)
-    positive = [
-        tuple(row)
-        for row in base.loc[base[CELL_COUNT] > 0, columns].itertuples(index=False)
-    ]
+    # A projection carries the same cells in every year, so its base-year
+    # rows are the cells it carries.
+    held = base if levels else base.loc[base[CELL_COUNT] > 0]
+    placed = [tuple(row) for row in held[columns].itertuples(index=False)]
     # Compared exactly, as provenance compares them (:func:`_in_cells`): an
     # int64 2**53 + 1 is in no cell coded as the float 2**53.
-    unmatched = ~_in_cells(occupied, columns, positive)
+    unmatched = ~_in_cells(occupied, columns, placed)
     if unmatched.any():
         examples = (
             occupied[unmatched].drop_duplicates().head(5).to_dict(orient="records")
         )
+        where = (
+            "the projection carries" if levels else f"with a positive {base_year} count"
+        )
         raise BackcastInputError(
             f"Method {method!r}: {int(unmatched.sum())} weighted persons fall in "
-            f"no cell with a positive {base_year} count (for example {examples}). "
+            f"no cell {where} (for example {examples}). "
             "Code the frame's cell columns as the projection codes them."
         )
 
@@ -3052,8 +3080,12 @@ def static_aging_method(name: Any = _NO_NAME, /, **options: Any) -> ProjectionMe
     :attr:`ProjectionMethod.cell_series`) and ``demographics_projected``
     whether they are projections (:attr:`ProjectionMethod.cells_projected`).
     Every other keyword is a setting passed to
-    :func:`~microcosm.calibrate.static_aging.static_aging`, so a distance or
-    bound added there needs no change here.
+    :func:`~microcosm.calibrate.static_aging.static_aging`, so a scalar
+    distance or bound added there needs no change here. Settings are
+    scalars (below): static aging's ``nested`` margins and its ladder's
+    ``pooling`` are objects, so they are refused, and a variant with
+    ``ratio_bounds="ladder"`` runs without the pooling step the annual
+    builder adds to its raking ladder.
 
     Every keyword is collected before any is bound, its name read as its
     characters (a name given twice is refused): Python binds a named
@@ -3065,8 +3097,9 @@ def static_aging_method(name: Any = _NO_NAME, /, **options: Any) -> ProjectionMe
     same value. A setting of any other type is refused. The description and a
     single ``demographics_series`` name are read as their characters.
 
-    Before fitting, every weighted person must fall in a projection cell with
-    a positive base-year count (:func:`require_cell_coverage`). Every column
+    Before fitting, every weighted person must fall in a cell the projection
+    carries, one with a positive base-year count unless ``anchor`` is
+    ``"projection"`` (:func:`require_cell_coverage`). Every column
     the inputs map to a series is read as floats first, and a value that is
     not finite, or that a float does not hold exactly, is refused, whatever
     its factor: static aging
@@ -3147,7 +3180,7 @@ def static_aging_method(name: Any = _NO_NAME, /, **options: Any) -> ProjectionMe
         )
         # Static aging matches members to groups as the frame does.
         _require_exact_membership(frame)
-        require_cell_coverage(frame, projection, base_year, name)
+        require_cell_coverage(frame, projection, base_year, name, anchor=anchor)
         result = static_aging(
             frame,
             base_year=base_year,

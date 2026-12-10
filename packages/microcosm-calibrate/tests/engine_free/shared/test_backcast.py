@@ -6682,6 +6682,50 @@ def test_static_aging_places_persons_in_cells_exactly():
     require_cell_coverage(person(2**53), cells, BASE, "static_aging")
 
 
+def test_a_zero_count_cell_is_refused_only_under_the_frame_anchor():
+    """The round-20d check. Coverage refused a weighted person in a cell
+    whose base-year count is zero under either anchor, but only
+    anchor="frame" grows a cell from its base-year count; under
+    anchor="projection" static aging fits the cell to the projection's
+    target-year count. Such a person is now refused under the frame anchor
+    only, and a person in no cell the projection carries under both."""
+    from microcosm.calibrate.backcast import require_cell_coverage
+
+    frame, inputs, _ = _small_case()
+    published = inputs.demographics
+    cells = list(published.cells)
+    counts = published.counts.copy()
+    first = frame.person.loc[0, cells]
+    assert frame.resolve_weights("person").values[0] > 0
+    zero = (counts["year"] == BASE) & (counts[cells] == first.to_numpy()).all(axis=1)
+    assert int(zero.sum()) == 1
+    counts.loc[zero, "count"] = 0.0
+    projection = DemographicProjection(
+        counts=counts, cells=published.cells, source="synthetic"
+    )
+    positive = f"fall in no cell with a positive {BASE} count"
+    with pytest.raises(BackcastInputError, match=positive):
+        require_cell_coverage(frame, projection, BASE, "static_aging")
+    require_cell_coverage(frame, projection, BASE, "levels", anchor="projection")
+    with pytest.raises(BackcastInputError, match="its anchor by a string, not 1"):
+        require_cell_coverage(frame, projection, BASE, "levels", anchor=1)
+    zeroed = replace(inputs, demographics=projection)
+    with pytest.raises(BackcastInputError, match=positive):
+        static_aging_method(epochs=5).project(frame, BASE, TARGET, zeroed)
+    levels = static_aging_method("levels", anchor="projection", epochs=5)
+    output = levels.project(frame, BASE, TARGET, zeroed)
+    assert output.frame.n("person") == frame.n("person")
+    # A cell the projection does not carry is refused under both anchors.
+    carried = projection.counts[
+        ~(projection.counts[cells] == first.to_numpy()).all(axis=1)
+    ]
+    missing = DemographicProjection(
+        counts=carried, cells=published.cells, source="synthetic"
+    )
+    with pytest.raises(BackcastInputError, match="fall in no cell the projection"):
+        require_cell_coverage(frame, missing, BASE, "levels", anchor="projection")
+
+
 def test_a_methods_own_cells_are_checked_as_the_inputs_are():
     """The round-17 review's fifth finding. A method's own cell projection
     skipped the check the inputs' projection has, so cell counts of 3e-324

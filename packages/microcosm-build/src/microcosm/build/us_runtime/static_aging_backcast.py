@@ -133,12 +133,13 @@ from microcosm.calibrate.backcast import (
     uniform_growth,
 )
 from microcosm.calibrate.static_aging import (
-    COUNT as CELL_COUNT,
-)
-from microcosm.calibrate.static_aging import (
+    ADAM,
     YEAR,
     DemographicProjection,
     SeriesProjection,
+)
+from microcosm.calibrate.static_aging import (
+    COUNT as CELL_COUNT,
 )
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.materialize import read_frame_table
@@ -222,14 +223,15 @@ AGE_BANDS: Mapping[int, int] = _SSA_AGE_BANDS
 _BUILDER_DEFAULTS = inspect.signature(build_annual_static_aging).parameters
 
 #: The annual builder's static-aging settings under its default aging method
-#: (``adam``), which the CLI's ``static_aging`` method uses. ``epochs`` and
-#: ``seed`` are the builder's defaults, read from its signature;
-#: ``max_weight_ratio`` is the cap the builder applies when it is given none,
-#: its default. ``method``, ``anchor``, ``learning_rate`` and ``l2_lambda``
-#: are literals the builder passes inline and exports nowhere, so they are
-#: copied here until it exports them (``us_annual_static_aging`` is not this
-#: change's file). A test reads the builder's options for that method and
-#: its command-line defaults, and fails if any setting differs.
+#: (``adam``), which the CLI's ``static_aging`` method uses. ``method`` is
+#: static aging's ``ADAM``, which the builder passes; ``epochs`` and ``seed``
+#: are the builder's defaults, read from its signature; ``max_weight_ratio``
+#: is the cap the builder applies under Adam when it is given none, its
+#: default. ``anchor``, ``learning_rate`` and ``l2_lambda`` are literals the
+#: builder passes inline and exports nowhere, so they are copied here until
+#: it exports them (``us_annual_static_aging`` is not this change's file). A
+#: test reads the builder's Adam options, its resolution of the cap and its
+#: command-line defaults, and fails if any setting differs.
 STATIC_AGING_SETTINGS: Mapping[str, Any] = MappingProxyType(
     {
         "anchor": "frame",
@@ -237,7 +239,7 @@ STATIC_AGING_SETTINGS: Mapping[str, Any] = MappingProxyType(
         "learning_rate": 0.02,
         "l2_lambda": 0.0,
         "max_weight_ratio": _DEFAULT_MAX_WEIGHT_RATIO,
-        "method": "adam",
+        "method": ADAM,
         "seed": _BUILDER_DEFAULTS["seed"].default,
     }
 )

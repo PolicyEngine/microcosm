@@ -15,7 +15,7 @@ published actuals and a command line.
 | `uniform_per_capita` | Every weight × total population growth; a column on a national total × (total growth ÷ population growth); a column on an index × the index ratio | policyengine-us `data/economic_assumptions.py`, `tools/per_capita_uprating.py` |
 | `uniform_aggregate` | As above, but a column on a total × the total's full growth | policyengine-us before per-capita uprating |
 | `static_aging` | Weights recalibrated to demographic cells, then one factor per column against the reweighted total (one for each sign in a column of both signs) | `microcosm.calibrate.static_aging`, with the annual builder's settings for its default method, Adam |
-| variants | Static aging with other settings or another margin set | `static_aging_method(name, **settings)`; on the command line `--static-aging-variant NAME:key=value,...`, which starts from the Adam settings (a raking variant sets `epochs`, `learning_rate`, `l2_lambda` and `seed` to `null`, and `max_weight_ratio` too under `ratio_bounds="ladder"`) |
+| variants | Static aging with other settings or another margin set | `static_aging_method(name, **settings)`; on the command line `--static-aging-variant NAME:key=value,...`, which starts from the Adam settings (a raking variant sets `epochs`, `learning_rate`, `l2_lambda` and `seed` to `null`, and `max_weight_ratio` too under `ratio_bounds="ladder"`). Settings are scalars: static aging's `nested` margins and ladder `pooling` are refused, so a ladder variant runs without the pooling step the annual builder adds |
 
 A method is a `ProjectionMethod`: a name, a `project(frame, base_year,
 target_year, inputs)` function and a declaration of what it fits. New methods,
@@ -172,11 +172,14 @@ such as bounded raking or added margins, plug in the same way.
   where it checks a projected frame's rows against the base frame's. The
   frame's own weights are placed by microcosm-frame, which matches ids as
   NumPy compares them: an int64 with a uint64, or a pandas column converted
-  to floats, through floats. Wherever the harness reads weights the frame
-  places or derives through that match (measurement, cell coverage, the
-  nesting checks, the cell filter and static aging's fit), a frame whose
-  match differs from the exact one (ids past 2**53 that round together) is
-  refused; stored weights, which no match touches, are read as stored. Each
+  to floats, through floats. A frame whose match differs from the exact one
+  for any of its groups (ids past 2**53 that round together) is refused
+  wherever the harness reads its weights (measurement, cell coverage, the
+  nesting checks, the cell filter and static aging's fit), stored weights
+  and another group's included: the frame's own operations, static aging's
+  reads of each mapped column's entity among them, go through that match,
+  and the harness refuses the frame rather than track which read goes
+  through which group. Each
   margin is reported as the list of its columns. The US entry points read
   their years the same way, and read every name, identifier, version, digest
   and file path that selects a statistic, its role or the file read as its
@@ -334,8 +337,10 @@ dates, durations or strings, a column value a float does not hold exactly, a
 filter bound a float does not hold exactly, a quantity whose column the
 frame lacks, a filter
 column with missing values, a count margin that does not decide its count,
-and a person a reweighting method cannot place in a cell with a positive
-base-year count.
+and a person a reweighting method cannot place: one in no cell the
+projection carries, or, under static aging's default `anchor="frame"`, in a
+cell with a zero base-year count (under `anchor="projection"` static aging
+fits that cell to the projection's target-year count).
 
 ## US actuals
 
