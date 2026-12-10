@@ -38,14 +38,17 @@ one `census_population` target per age-group fact and none for the all-ages
 rows. Without the flag, the default, the compile drops every Vintage 2025
 age-group fact before it builds targets, so every other build keeps its
 targets. On the pinned feed (measured again on 10 December 2026, at the
-re-pin to Chronicle `00151520`):
+re-pin to Chronicle `00151520`, and again for microcosm#1731, whose ten
+district measures add 4,290 district rows to both compiles):
 
-- the national release's compile gives 27,340 targets (`af4c8262dad1`) and
-  its `national_state` surface 6,353 (`2d3b382a0cdd`), the same counts as on
-  the feed without the Vintage 2025 rows;
-- the ACS local release's compile always sets the flag and gives 28,105
-  targets (`671c85b95284`): the national compile's 27,340, row for row and in
-  order, and the 765 age groups (51 x 15).
+- the national release's compile gives 31,630 targets (`4b31698a34db`;
+  27,340 `af4c8262dad1` before microcosm#1731) and its `national_state`
+  surface 6,353 (`2d3b382a0cdd`), the same counts as on the feed without the
+  Vintage 2025 rows;
+- the ACS local release's compile always sets the flag and gives 32,395
+  targets (`443173538317`; 28,105 `671c85b95284` before): the national
+  compile's 31,630, row for row and in order, and the 765 age groups
+  (51 x 15).
 
 `test_us_target_sets.py` holds both with the pinned feed. Only the ACS local
 release opens the fence. The target-parity manifest declares the
@@ -135,9 +138,9 @@ Nationally the 765 groups sum to 340,003,797, the 51 state totals, and the
 under-18 groups sum to 72,548,879.
 
 The other modes gain the same 765 targets. Their compiled surfaces go from 153
-to 918 (`totals`), from 25,622 to 26,387 (`full` and `state_cd`, which give
-the same rows) and from 14,116 to 14,881 (`state_county`, the rows of `state`
-and then the county rows).
+to 918 (`totals`), from 29,912 to 30,677 (`full` and `state_cd`, which give
+the same rows; from 25,622 to 26,387 before microcosm#1731) and from 14,116
+to 14,881 (`state_county`, the rows of `state` and then the county rows).
 `test_us_target_sets.py` pins the count and the registry version of each,
 and that each starts with the surface without the family, row for row.
 

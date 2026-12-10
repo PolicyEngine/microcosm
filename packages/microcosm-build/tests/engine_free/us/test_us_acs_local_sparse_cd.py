@@ -1268,7 +1268,10 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     Since 7 December 2026 the filer count binds at the state level too, so its
     district rows nest like the other measures'. Since the move of the SOI
     rows to tax year 2023 (microcosm#1760) the district file is on the 118th
-    Congress's plan and has 49 measures (no EITC amount).
+    Congress's plan and has 49 bound measures (no EITC amount). Since
+    microcosm#1731 it has 59: wages, taxable income, the child tax credit,
+    real estate taxes and limited state and local taxes, returns and amounts,
+    left the deferred register.
     """
 
     from microcosm.build.us_runtime.fiscal_targets import (
@@ -1284,20 +1287,22 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     receipt = surface.soi_receipt
     soi = [spec for spec in specs if spec.family == "irs_soi"]
     # Since microcosm#1720 the CMS 2024 ACA rows supersede the 102 state SOI
-    # premium tax credit rows here too (4,584 and 25,571 before).
+    # premium tax credit rows here too (4,584 and 25,571 before). Since
+    # microcosm#1731 the ten measures that left the deferred register add
+    # 429 district rows each (20,987 and 25,469 before).
     assert receipt["counts"] == {
         "historic_table_2_state": 4482,
         "cd_file_state": 0,
-        "congressional_district": 20987,
-        "congressional_district_by_parent_basis": {"historic_table_2": 20987},
-        "total": 25469,
+        "congressional_district": 25277,
+        "congressional_district_by_parent_basis": {"historic_table_2": 25277},
+        "total": 29759,
     }
-    assert len(soi) == 25469
-    assert len(specs) == 25469 + 102 + 51
+    assert len(soi) == 29759
+    assert len(specs) == 29759 + 102 + 51
     reconciliation = module.cd_surface.state_parent_reconciliation(soi)
-    # 44 states with district rows times 49 measures, less the three blocks
+    # 44 states with district rows times 59 measures, less the three blocks
     # that the bridge's bound unbinds.
-    assert len(reconciliation) == 44 * 49 - 3
+    assert len(reconciliation) == 44 * 59 - 3
     assert all(block["ok"] for block in reconciliation)
     state_rows = [
         spec for spec in soi if spec.metadata.get("ledger_geography_level") == "state"
@@ -1315,7 +1320,7 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     # North Carolina's 14 districts are bound since #1043's crosswalk.
     assert (
         len([spec for spec in districts if spec.metadata["state_fips"] == "37"])
-        == 14 * 49
+        == 14 * 59
     )
     assert not [
         spec.name
@@ -1355,7 +1360,7 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     rebase_n = {
         measure: entry["n"] for measure, entry in receipt["factor_by_measure"].items()
     }
-    assert len(rebase_n) == 49
+    assert len(rebase_n) == 59
     unbound_states = Counter(concept for _state, concept in banded)
     assert {measure: 44 - n for measure, n in rebase_n.items() if n != 44} == dict(
         unbound_states

@@ -418,15 +418,18 @@ Since the move of the SOI rows to tax year 2023 (8 December 2026,
 [the re-pin page](us-chronicle-feed-repin.md)) the compile held 27,436
 targets and `national_state` 6,449; since the merge of microcosm#1905, which
 replaces the 104 SOI premium tax credit rows with 53 CMS Marketplace rows,
-27,385 and 6,398; since fix 3 (below), 27,349 and 6,362; and since one
-national row holds each column (below), 27,340 and 6,353. The district
-file of tax year 2023 is
-on the 118th Congress's plan and has 49 measures (no EITC amount). National
-`full` binds 20,987 district rows, so 377 of the file's 21,364 rows leave
-it: 343 in the seven states that are at large on that plan (one seat for
-each measure; Montana has two districts there, and they nest), and 34 rows
-of states whose factor is outside the band (the capital-gains amount of
-Arkansas and Iowa 8, New York's rental and royalty income 26).
+27,385 and 6,398; since fix 3 (below), 27,349 and 6,362; since one
+national row holds each column (below), 27,340 and 6,353; and since ten
+district measures left the deferred register (microcosm#1731), 31,630 and
+6,353. The district file of tax year 2023 is on the 118th Congress's plan,
+and the compile binds 59 of its measures (no EITC amount; 49 before
+microcosm#1731). National `full` binds 25,277 district rows, so 447 of the
+file's 25,724 rows leave it: 413 in the seven states that are at large on
+that plan (one seat for each measure; Montana has two districts there, and
+they nest), and 34 rows of states whose factor is outside the band (the
+capital-gains amount of Arkansas and Iowa 8, New York's rental and royalty
+income 26). Before microcosm#1731 it bound 20,987, and 377 of 21,364 left
+(343 at large).
 
 **The matrix rows of the district rows.** The local tool does not
 materialize a district row. After the engine pass, a district row's matrix
@@ -1033,23 +1036,30 @@ the column of the US SSI total; they now have their relation.
 
 **On the pinned feed** the national compile and the local compile with the
 county facts and the ladder pass, and no target or version moves. I1 reads
-every target (27,339 national); I2 reads 2,153 district blocks (and 102
+every target (31,629 national); I2 reads 2,593 district blocks (and 102
 SOI county, 51 ACS households and 102 population blocks with the optional
 inputs). The households blocks joined the check after the review of
 microcosm#2014: the state row is the sum of its counties, so a later pass
 that moved one side went unseen. Of the rows
-below the top level of their column, 2,340 state rows and 20,987 district
-rows took a control; the rest are tied by a declared relation.
+below the top level of their column, 2,595 state rows and 25,277 district
+rows took a control; the rest are tied by a declared relation. The national
+counts were measured again for microcosm#1731, whose ten district measures
+add 4,290 district rows and 440 blocks (27,339 targets, 2,153 blocks and
+20,987 district rows before). This page gave 2,340 state rows before: the
+255 state rows of the five pairs that take their Table 1.4 control since
+the re-pin to `00151520` were not counted. The local compile with the
+county facts and the ladder was not measured again for microcosm#1731.
 
 **A control ties a row only when it names a row of the level above** (review
 of microcosm#2014). Before, any control tied its row. On the pinned feed the
-stricter rule refuses no row: of the 23,327 rows that took a control in the
-national compile, 22,313 name a row of the nearest level above that binds
-their column. The other 1,014 are state AGI-band rows whose control is a
-national row of another column (the all-band row); the declared relation
+stricter rule refuses no row: of the 27,872 rows that took a control in the
+national compile, 26,858 name a row of the nearest level above that binds
+their column (23,327 and 22,313 before, as above). The other 1,014 are
+state AGI-band rows whose control is a national row of another column (the
+all-band row); the declared relation
 `newer_national_soi_control_vs_historic_table_2_states` ties them to the
-Historic Table 2 US band rows. The local compile with the county facts and
-the ladder gives 35,323 and the same 1,014.
+Historic Table 2 US band rows. Before microcosm#1731 the local compile with
+the county facts and the ladder gave 35,323 and the same 1,014.
 
 **Known gaps on the pinned feed:**
 

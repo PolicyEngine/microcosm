@@ -147,26 +147,31 @@ PINNED_REGISTERS = {
 #: two Table 4.3 rows) and five more pairs (in place of five Historic Table 2
 #: US rows). No count moves; the state, band and district rows of the seven
 #: quantities take the level of their Table 1.4 rows.
+#: Measured again when ten district measures left the deferred register
+#: (microcosm#1731; 27,339 and 27,469 before): the 4,290 district rows of
+#: wages, taxable income, the child tax credit, real estate taxes and limited
+#: state and local taxes (429 each) nest in their Historic Table 2 state rows.
+#: No other target moves.
 PINNED_COMPILES = {
     "unaged": (
-        27_339,
-        "e506d08d8920",
-        "2450f6b921dae798f45da339735c216d5ae3492cba9779680616bd5b4573a8bc",
+        31_629,
+        "7fbe8e4b648c",
+        "7bd8652348031c884e4fb6295d205fc818ee6ef505889cdf6cf1e52c2a129e45",
     ),
     "aged": (
-        27_339,
-        "19d72d790039",
-        "a2e55d73df2e410ecdfe65e4a56581a0f6f64088d56835f883873828e7c7bacf",
+        31_629,
+        "42ec99b859c1",
+        "6f3eb7ba4e47c0aae1d6232206bbadbba350e3805c2e9818ecda57370ec0ab30",
     ),
     "unaged_student_loans": (
-        27_469,
-        "8704655fdfd8",
-        "3c83965df6fd076c3991b786c9dc4b437c9285c45060e7b464260ea4fe4a273f",
+        31_759,
+        "a47204d31a4d",
+        "2de0dfd0b0bee8c6b09656e6605b4697c0934518aef51db555b9f919b59ba25b",
     ),
     "aged_student_loans": (
-        27_469,
-        "e706910ae1fc",
-        "8f5f8170aba4ad3d6279883e380f450a79af70cca9561cf9e15db3a271e52110",
+        31_759,
+        "dc628ce0ca3a",
+        "54a42c01d81e06a3c10e419ca304b51fc0502ba57a55b958c28f740f2b8493f3",
     ),
 }
 COMPILE_FLAGS = {
@@ -182,8 +187,10 @@ COMPILE_FLAGS = {
 #: receipt names the excluded cells and the deferred district rows of tax year
 #: 2023. Measured again for fix 3 of microcosm#1760 (``72920b18…`` before):
 #: the receipt names the filing-season rows that the partial-year rule drops.
+#: Measured again for microcosm#1731 (``2f524a3e…`` before): the receipt names
+#: the deferred district facts of four measures, not fourteen.
 PINNED_EXCLUSION_RECEIPT_SHA256 = (
-    "2f524a3e27deb49fd1f2b7ffcc872f7657a4a9a2dfa3ca8e32ca0a928b238e68"
+    "4632475173ce862f96985a7dd5323388b512458112e3c4e92b2122cb65b85847"
 )
 
 #: The register sections of the file, and the names the code gives them.

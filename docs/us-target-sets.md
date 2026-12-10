@@ -128,7 +128,10 @@ the earned income credit) and the one call over the SOI levels, which nests
 every district row in the compile and runs the state AGI bands as a
 partition of their state row. The `TargetRegistry` version is an
 order-sensitive content hash. The counts are the same as on `e24e290e` with
-the SOI rows of tax year 2023. The last three columns give the counts on
+the SOI rows of tax year 2023. Since ten district measures left the deferred
+register (microcosm#1731), national `full` and local `full` and `state_cd`
+also bind their 4,290 district rows (27,340 and 25,622 before; see below).
+The last three columns give the counts on
 `e24e290e` with the SOI rows of tax year 2022 (the re-pin of 7 December
 2026), and on the two pins before it: `13294b93` (30 November 2026), and
 `41b2fb2`, where the counts and versions were the same as on main
@@ -137,12 +140,12 @@ the SOI rows of tax year 2023. The last three columns give the counts on
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 27,340 | `af4c8262dad1` | 27,653 | 28,099 | 31,748 |
+| `national` | `full` | 31,630 | `4b31698a34db` | 27,653 | 28,099 | 31,748 |
 | `national` | `national_state` | 6,353 | `2d3b382a0cdd` | 6,347 | 6,197 | 6,102 |
 | `local` | `state` | 4,635 compiled + 487 population = **5,122** | `00ca78db03e7` (without population), `8cb56576e3ee` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `totals` | 153 compiled | `b36bca3f10f8` | 255 | 255 | 255 |
-| `local` | `full` | 25,622 compiled | `8c1c9532369d` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 25,622 compiled | `8c1c9532369d` | 25,941 | 25,463 | 26,425 |
+| `local` | `full` | 29,912 compiled | `4eade44ba0b0` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 29,912 compiled | `4eade44ba0b0` | 25,941 | 25,463 | 26,425 |
 | `local` | `state_county` | 4,635 + 9,481 county rows = 14,116 compiled | `e4a55cd33508` | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
@@ -315,6 +318,16 @@ Local `state` goes from `3521d2a44213` to `00ca78db03e7`, and with its
 population rows from `d115b3bb9006` to `8cb56576e3ee`. `full` and
 `state_cd` go from `733b82385714` to `8c1c9532369d`, and `state_county`
 from `dcba94268b1e` to `e4a55cd33508`. `totals` keeps its version.
+
+Then ten district measures left the deferred register (microcosm#1731):
+wages, taxable income, the child tax credit, real estate taxes and limited
+state and local taxes, returns and amounts. Each has a Historic Table 2
+state row on the local surface, so their 429 district rows each nest in it,
+and the compile binds 4,290 district rows more. National `full` goes from
+27,340 (`af4c8262dad1`) to 31,630 (`4b31698a34db`), and local `full` and
+`state_cd` from 25,622 (`8c1c9532369d`) to 29,912 (`4eade44ba0b0`).
+`national_state`, local `state` and `totals` keep their counts and
+versions. `state_county` binds no district row.
 
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
@@ -516,13 +529,15 @@ On the pinned feed:
 | `usda_snap` | `country` | 2 | every local mode |
 | `cms_medicaid` | `country` | 3 | every local mode |
 | `irs_soi` | `country` | 335 | every local mode |
-| `irs_soi` | `congressional_district` | 20,987 | `state` and `state_county` |
+| `irs_soi` | `congressional_district` | 25,277 | `state` and `state_county` |
 | `census_population` | `country` | 18 | every local mode, with the `age` clause on |
 
-The district rows are the rows that the compile nests (microcosm#1760): 49
-measures x 436 districts of the 119th Congress, less the 343 rows of the
+The district rows are the rows that the compile nests (microcosm#1760): 59
+measures x 436 districts of the 119th Congress, less the 413 rows of the
 seven states that are at large on the district file's plan (the 118th), and
-the 34 rows of the three blocks outside the bridge's band. Before the one
+the 34 rows of the three blocks outside the bridge's band. They were 20,987
+(49 measures, less 343 at-large rows) until ten measures left the deferred
+register (microcosm#1731). Before the one
 call over the SOI levels they were 21,800, the district file's 50 bound
 measures x 436 districts, as the file gives them. They were 20,879 while the
 compile dropped the filer count's state rows, so that its district rows had

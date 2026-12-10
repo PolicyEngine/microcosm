@@ -1710,15 +1710,16 @@ PINNED_PAIRS = {
     "eitc_claims": (1.021604, 0.9995),
 }
 #: The district rows of each paired measure that the district file binds:
-#: eleven of the fourteen of microcosm#1243 (wages and taxable income are
-#: deferred there), the two charitable measures (SALT and real estate taxes
-#: are deferred), capital gains, taxable interest, the count of returns
-#: with the earned income credit (the file gives no amount), and the four
-#: dividend measures (since the re-pin to Chronicle 00151520). Each has 429
-#: rows: 436 districts less the seven of the states that are at-large on the
-#: source plan, the 118th Congress's since the move to tax year 2023. The capital
-#: gains amount has 421: its rows in Arkansas and Iowa (four districts each)
-#: are out of the band and do not bind.
+#: the fourteen of microcosm#1243, the six charitable, SALT and real estate
+#: taxes measures, capital gains, taxable interest, the count of returns
+#: with the earned income credit (the file gives no amount), the four
+#: dividend measures (since the re-pin to Chronicle 00151520), and the
+#: returns with taxable income. Until microcosm#1731 the compile deferred the
+#: district rows of wages, taxable income, SALT and real estate taxes. Each
+#: has 429 rows: 436 districts less the seven of the states that are at-large
+#: on the source plan, the 118th Congress's since the move to tax year 2023.
+#: The capital gains amount has 421: its rows in Arkansas and Iowa (four
+#: districts each) are out of the band and do not bind.
 PINNED_DISTRICT_ROWS = dict.fromkeys(
     (
         "adjusted_gross_income",
@@ -1732,6 +1733,14 @@ PINNED_DISTRICT_ROWS = dict.fromkeys(
         "unemployment_compensation_amount",
         "unemployment_compensation_returns",
         "itemized_deductions_amount",
+        "wages_salaries_amount",
+        "wages_salaries_returns",
+        "taxable_income_amount",
+        "taxable_income_returns",
+        "limited_state_local_taxes_amount",
+        "limited_state_local_taxes_returns",
+        "real_estate_taxes_amount",
+        "real_estate_taxes_claims",
         "charitable_returns",
         "charitable_amount",
         "net_capital_gains_returns",

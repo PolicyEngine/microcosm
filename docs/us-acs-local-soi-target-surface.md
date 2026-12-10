@@ -247,10 +247,10 @@ nesting](us-target-nesting.md).
 
 Since the 2026-11-30 re-pin (Chronicle `13294b93`, PolicyEngine/chronicle#451)
 the district file carries district rows only: it has no `<st>_total` row.
-Historic Table 2 carries the state row of each of the 49 district measures
-that the surface binds. `state_cd` keeps **Historic Table 2 as the single
-vintage of every state concept**, and uses the district file only for each
-district's **share** of its state:
+Historic Table 2 carries the state row of each of the 59 district measures
+that the surface binds (49 before microcosm#1731). `state_cd` keeps
+**Historic Table 2 as the single vintage of every state concept**, and uses
+the district file only for each district's **share** of its state:
 
 ```
 district target = Historic Table 2 state total
@@ -425,12 +425,15 @@ plans below).
 | `usda_snap` | 102 |
 | `cms_medicaid` (enrollment) | 51 |
 | `irs_soi` state, Historic Table 2 | 4,482 |
-| `irs_soi` district (429 districts x 49 measures, less 34 banded) | 20,987 |
-| **Admin specs** | **25,622** |
+| `irs_soi` district (429 districts x 59 measures, less 34 banded) | 25,277 |
+| **Admin specs** | **29,912** |
 
-Every district row nests in a Historic Table 2 parent. The 2,153 (state,
+Every district row nests in a Historic Table 2 parent. The 2,593 (state,
 concept) district blocks each sum to their parent within 1e-9. Adding the 487
-population marginals gives 26,109 targets, before the holdout. The Historic
+population marginals gives 30,399 targets, before the holdout. Since
+microcosm#1731 the ten measures that left the deferred register add 429
+district rows each and 44 blocks each (20,987 district rows, 25,622 admin
+specs, 2,153 blocks and 26,109 targets before). The Historic
 Table 2 state count includes the 408 state AGI-band rows of #940 and, since
 the 2026-11-30 re-pin, the 204 state rows of charitable contributions and the
 QBI deduction, since 7 December 2026 the 51 state rows of the filer count
@@ -624,8 +627,8 @@ district row is its parent's stored row restricted to the district's
 households (`cd_surface.split_district_rows`, on the shared
 `target_matrix.split_parent_rows` that also splits the county rows). The
 engine pass therefore materializes no column for a district row. On the
-pinned feed, the `state_cd` and `full` modes split 20,987 district rows from
-2,153 state parents.
+pinned feed, the `state_cd` and `full` modes split 25,277 district rows from
+2,593 state parents (20,987 from 2,153 before microcosm#1731).
 
 The split equals the direct materialization for two reasons:
 

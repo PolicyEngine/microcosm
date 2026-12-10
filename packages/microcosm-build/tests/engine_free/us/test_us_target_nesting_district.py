@@ -553,15 +553,19 @@ def test_a_district_row_that_is_not_of_the_district_file_is_refused(tool) -> Non
 #: (4,482, 21,306 and 25,788 before; 450 at-large rows and 44 out of band).
 #: Since microcosm#1720 the CMS 2024 ACA rows supersede the 102 state SOI
 #: premium tax credit rows in the local compile too (4,584 and 25,571 before).
+#: Since microcosm#1731 the district rows of ten more measures compile (wages,
+#: taxable income, the child tax credit, real estate taxes and limited state
+#: and local taxes, returns and amounts): 429 each, and their at-large rows
+#: leave with the others' (20,987 and 25,469 before; 343 at-large rows).
 PINNED_COUNTS = {
     "historic_table_2_state": 4_482,
     "cd_file_state": 0,
-    "congressional_district": 20_987,
-    "congressional_district_by_parent_basis": {"historic_table_2": 20_987},
-    "total": 25_469,
+    "congressional_district": 25_277,
+    "congressional_district_by_parent_basis": {"historic_table_2": 25_277},
+    "total": 29_759,
 }
 PINNED_DROPPED = {
-    "at_large_on_source_plan": 343,
+    "at_large_on_source_plan": 413,
     "rebase_out_of_band:net_capital_gains_amount": 8,
     "rebase_out_of_band:rental_royalty_income_amount": 26,
 }
@@ -643,4 +647,4 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
         ("qualified_business_income_deduction_amount", "qbi_amount"),
         ("qualified_business_income_deduction_returns", "qbi_claims"),
     }
-    assert sum(measures.values()) == 20_987
+    assert sum(measures.values()) == 25_277

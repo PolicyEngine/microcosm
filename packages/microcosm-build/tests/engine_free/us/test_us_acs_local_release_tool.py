@@ -4919,16 +4919,19 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     }
     assert {spec.metadata["ledger_geography_level"] for spec in soi} == {"state"}
     assert {spec.name for spec in state_specs} <= set(full_by_name)
-    # The compiler defers the district file's SALT and premium-tax-credit
+    # The compiler deferred the district file's SALT and premium-tax-credit
     # measures (they read the right IRS column since the re-pin, and would be
     # new district targets), so `totals` kept only the 51 states' Historic
     # Table 2 premium-tax-credit rows, returns and amounts; since the CMS 2024
     # rows supersede those (microcosm#1720), `totals` keeps no SOI row
     # (microcosm#1994 decides what it keeps). `full` nests its district rows
-    # in the Historic Table 2 state row, as `state_cd` does: 25,469 SOI specs.
+    # in the Historic Table 2 state row, as `state_cd` does: 29,759 SOI specs
+    # since ten district measures, SALT's among them, left the deferred
+    # register (microcosm#1731; 25,469 before). They add district rows only,
+    # so `totals` does not move.
     totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
     assert totals_soi == []
-    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_469
+    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 29_759
 
     assert not [
         spec

@@ -116,8 +116,12 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: 5 Historic Table 2 US rows (ordinary and qualified dividends, the returns
 #: with taxable income), so no count moves, and the state, band and district
 #: rows of the seven quantities take the level of their Table 1.4 rows.
+#: Measured again when ten district measures left the deferred register
+#: (microcosm#1731; 27,340 ``af4c8262dad1`` before): ``full`` gains their 4,290
+#: district rows (429 each), and ``national_state``, which binds no district
+#: row, keeps its count and version.
 PINNED_NATIONAL = {
-    "full": (27_340, "af4c8262dad1"),
+    "full": (31_630, "4b31698a34db"),
     "national_state": (6_353, "2d3b382a0cdd"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
@@ -159,11 +163,15 @@ PINNED_NATIONAL = {
 #: Table 1.4 pairs, and the district rows of taxable interest and of the four
 #: dividend measures, take the level of their Table 1.4 rows. No count moves,
 #: and ``totals`` keeps its version.
+#: Measured again when ten district measures left the deferred register
+#: (microcosm#1731; 25,622 ``8c1c9532369d`` before): ``full`` and ``state_cd``
+#: gain their 4,290 district rows. ``state`` and ``totals`` keep their
+#: versions; ``state_county`` binds no district row and was not measured again.
 PINNED_LOCAL = {
     "state": (4_635, "00ca78db03e7"),
     "totals": (153, "b36bca3f10f8"),
-    "full": (25_622, "8c1c9532369d"),
-    "state_cd": (25_622, "8c1c9532369d"),
+    "full": (29_912, "4eade44ba0b0"),
+    "state_cd": (29_912, "4eade44ba0b0"),
     "state_county": (14_116, "e4a55cd33508"),
 }
 #: The Census Vintage 2025 state age groups: fifteen in each state and DC.
@@ -171,12 +179,13 @@ STATE_AGE_GROUPS = 765
 #: The local surfaces of ``--families snap,medicaid,soi,age``, the default
 #: since microcosm#1528: each mode's surface above, then the age groups.
 #: Measured again for the re-pin to Chronicle 00151520, as above
-#: (``d2e5028aedc9``, ``29fff010c508`` and ``80acb104fc40`` before).
+#: (``d2e5028aedc9``, ``29fff010c508`` and ``80acb104fc40`` before), and for
+#: microcosm#1731, as above (26,387 ``d8a34bce28ac`` before).
 PINNED_LOCAL_WITH_AGE = {
     "state": (5_400, "c08a7f6ff7b2"),
     "totals": (918, "dfdfec16f1cc"),
-    "full": (26_387, "d8a34bce28ac"),
-    "state_cd": (26_387, "d8a34bce28ac"),
+    "full": (30_677, "ce8c13cf9a5f"),
+    "state_cd": (30_677, "ce8c13cf9a5f"),
     "state_county": (14_881, "d82bfb76ea45"),
 }
 #: The compiled targets of the local families that each local mode leaves out
@@ -185,7 +194,8 @@ PINNED_LOCAL_WITH_AGE = {
 #: modes also leave out every district row of IRS SOI: the district file's
 #: rows that the compile nests (21,800 before the one call of microcosm#1760:
 #: 50 bound measures x 436 districts; 20,879 before the filer count's rows;
-#: 21,306 before the move to tax year 2023).
+#: 21,306 before the move to tax year 2023; 20,987 before ten measures left
+#: the deferred register, microcosm#1731).
 _COUNTRY_ROWS_LEFT_OUT = {
     ("cms_medicaid", "country"): 3,
     # 387 before the rule of one target for each cell (two equal national
@@ -202,7 +212,7 @@ _COUNTRY_ROWS_LEFT_OUT = {
 }
 _STATE_ROWS_LEFT_OUT = {
     **_COUNTRY_ROWS_LEFT_OUT,
-    ("irs_soi", "congressional_district"): 20_987,
+    ("irs_soi", "congressional_district"): 25_277,
 }
 PINNED_LOCAL_LEVELS_LEFT_OUT = {
     "state": _STATE_ROWS_LEFT_OUT,
