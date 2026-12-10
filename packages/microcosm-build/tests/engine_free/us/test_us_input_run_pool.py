@@ -78,6 +78,7 @@ def test_the_formula_plans_the_build_process_and_its_results() -> None:
     assert settings.memory_cap_bytes == plan.memory_cap_bytes
     assert settings.max_units_per_worker is None
     assert settings.worker_environment is None
+    assert settings.planned_worker_peak_bytes == 6 * GIB
 
 
 def test_cores_and_batches_bound_the_formula() -> None:
@@ -85,6 +86,7 @@ def test_cores_and_batches_bound_the_formula() -> None:
     assert _plan(cores=1).workers == 1
     assert _plan(batches=5).workers == 5
     assert _plan(batch=5_000).worker_peak_bytes == 8 * GIB
+    assert _plan(batch=5_000).pool_settings().planned_worker_peak_bytes == 8 * GIB
     assert _plan(batch=5_000).workers == 75 // 8
 
 
@@ -180,6 +182,11 @@ def test_the_record_and_the_printed_plan() -> None:
         "The December SSI run: 177 household batches on up to 12 pool workers"
     )
     assert "batches of up to 2,000 households" in line
+    assert line.endswith(
+        " New units and worker starts wait while this machine's free memory, "
+        "less what busy workers may still grow by to reach 6.00 GiB each, is "
+        "below 6.00 GiB."
+    )
 
 
 def test_input_run_units_check_their_fields_and_name_their_batch() -> None:

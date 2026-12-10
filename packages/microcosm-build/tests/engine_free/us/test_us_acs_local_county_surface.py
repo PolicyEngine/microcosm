@@ -934,12 +934,7 @@ def _materialize_county_fixture(
         ]
     )
     parents = [_state_spec(), _state_spec("adjusted_gross_income", 1000.0)]
-    surface = SimpleNamespace(
-        registry=TargetRegistry(parents, country="us"),
-        ri_substitutions=[],
-        soi_receipt={},
-        levels_left_out=[],
-    )
+    surface = module.AdminSurface(TargetRegistry(parents, country="us"), [], {})
     populations = {
         "state": {1: 200.0},
         "county": {1001: 80.0, 1003: 120.0},
