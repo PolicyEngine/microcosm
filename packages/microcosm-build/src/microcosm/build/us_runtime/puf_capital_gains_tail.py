@@ -669,7 +669,15 @@ def transfer_puf_capital_gains_tail(
     agi_bands: Sequence[PufE19200AgiBand] | None = None,
     enforced_concentration_failures: Callable[[list[str]], list[str]] | None = None,
 ) -> tuple[Frame, dict[str, object]]:
-    """Split PUF households and transfer exact joint donor-tail vectors."""
+    """Split PUF households and transfer exact joint donor-tail vectors.
+
+    The transfer is refused when it worsened a capital-gains column's
+    weighted top-100 concentration above the threshold. A caller that passes
+    ``enforced_concentration_failures`` receives that check's failure lines
+    (an empty list when it passed) and returns the lines that still refuse
+    the transfer; a base built from a sample of the ASEC households records
+    them instead (tracker task 2.7 · 4). Without it every line refuses it.
+    """
 
     if frame.schema != US_SCHEMA:
         raise ValueError("PUF capital-gains tail transfer requires the US schema.")
@@ -805,10 +813,15 @@ def transfer_puf_capital_gains_tail(
         post_receipts,
         frame_concentration,
     )
-    if stage_attributable_failures:
+    refusing_failures = (
+        list(stage_attributable_failures)
+        if enforced_concentration_failures is None
+        else list(enforced_concentration_failures(list(stage_attributable_failures)))
+    )
+    if refusing_failures:
         raise ValueError(
             "PUF capital-gains tail transfer worsened weighted concentration "
-            "above the threshold:\n  " + "\n  ".join(stage_attributable_failures)
+            "above the threshold:\n  " + "\n  ".join(refusing_failures)
         )
     observed_tail = _observed_tail_transfer(transferred)
     carrier_reconciliation = _reconcile_observed_tail_transfer(

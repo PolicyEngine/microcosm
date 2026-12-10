@@ -450,7 +450,11 @@ def test_every_site_of_a_listed_check_goes_through_the_recording(base) -> None:
         if name == "fails" and len(node.args) == 2:
             entry = _literal(node.args[0])
             gate = node.args[1]
-            if isinstance(gate, ast.Name) and gate_names.get(gate.id) == entry:
+            if (
+                entry in named
+                and isinstance(gate, ast.Name)
+                and gate_names.get(gate.id) == entry
+            ):
                 recorded[entry] += 1
         if name == "_checked_gate_payload" and node.args:
             keywords = {keyword.arg: keyword.value for keyword in node.keywords}

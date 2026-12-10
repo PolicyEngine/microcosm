@@ -70,6 +70,7 @@ from collections.abc import (
 )
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import cache
 from typing import NoReturn
 
 import numpy as np
@@ -256,7 +257,10 @@ from microcosm.build.us_runtime.cps_source_geography import (
     household_source_keys,
     load_cps_household_geography,
 )
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+from microcosm.build.us_runtime.gate_scopes import (
+    us_scope_entry_ids,
+    us_scoped_gate_manifest,
+)
 from microcosm.build.us_runtime.gate_shadow import (
     GATE_BATTERY_SHADOW_DIRECTORY,
     GateBatteryShadow,
@@ -1699,43 +1703,210 @@ def _report_step_start(report_fd: int, step: str) -> None:
 US_BASE_GATE_SCOPE = "us_base"
 _GEOGRAPHY_LADDER_WAIVER = "--allow-geography-ladder-gate-failures"
 
-#: Stub for tracker task 2.7 · 4's failing tests: today's behaviour, in which
-#: every check fails the build and nothing is recorded.
+_ASEC_SAMPLE_WAIVER = "--asec-sample-fraction"
+
+#: The capital-gains tail transfer's refusal of a transfer that worsened a
+#: capital-gains column's weighted top-100 concentration above the threshold
+#: (``transfer_puf_capital_gains_tail``). It has no us/gates.json entry, so
+#: the sampled base's record names it by this key.
 TAIL_TRANSFER_CONCENTRATION_CHECK = "puf_capital_gains_tail_transfer_concentration"
-US_BASE_SAMPLE_INFORMATIONAL_CHECKS: dict[str, str] = {}
+
+#: Base checks whose verdict can change on a base built from a sample of the
+#: ASEC households (``--asec-sample-fraction``) only because the base holds
+#: fewer records, each with the reason. A sampled build records their
+#: verdicts instead of failing on them; every other check fails it as on a
+#: full build (tracker task 2.7 · 4, approved by Anthony on 10 and 11
+#: December 2026). The counts are for a 5% sample of the households.
+US_BASE_SAMPLE_INFORMATIONAL_CHECKS: dict[str, str] = {
+    "us_base_prior_year_income": (
+        "It needs a share of people matched to their record from the previous "
+        "survey year and at least one ASEC record with negative prior-year "
+        "self-employment income; how many of either the base holds depends on "
+        "how many households it holds."
+    ),
+    "us_base_retirement_distributions": (
+        "Keogh distributions are on about 14 ASEC records in the full file, so "
+        "a sample can hold none, which fails the share floor and the "
+        "two-distinct-values test."
+    ),
+    "us_base_casualty_loss": (
+        "Casualty losses are on about 130 PUF-copy records in the full file, so "
+        "a 5% sample holds about 7, and the floor is only a third below the "
+        "full file's share."
+    ),
+    "us_base_capital_gain_details": (
+        "Collectibles gains are on about 100 PUF-copy records in the full file, "
+        "so a 5% sample holds about 5 and can hold none."
+    ),
+    "us_base_qbi_inputs": (
+        "W-2 wages from a qualified business are on about 66 PUF-copy records "
+        "in a 5% sample, whose share is only a third above the 0.1% floor."
+    ),
+    "us_base_child_support": (
+        "Child-support payers on PUF copies are rare: a 5% sample holds about "
+        "40, so its share can fall below the floor by chance."
+    ),
+    "us_base_disability_benefits": (
+        "A 5% sample holds about 74 PUF-copy recipients, so its share can fall "
+        "below the 0.2% floor by chance."
+    ),
+    "us_base_energy_subsidy": (
+        "A 5% sample holds about 300 SPM units with the subsidy, grouped by "
+        "state, so the ASEC share can leave its band by chance."
+    ),
+    "us_base_spm_independence_role": (
+        "A 5% sample holds about 17 people aged 15 to 17 with the role, so the "
+        "share can fall below the 0.3% floor by chance."
+    ),
+    TAIL_TRANSFER_CONCENTRATION_CHECK: (
+        "It refuses a transfer that raises the weighted share a capital-gains "
+        "column's top 100 records hold above the threshold; a 5% sample keeps "
+        "about 520 carriers, so 100 records are a far larger part of them than "
+        "in the full file."
+    ),
+}
+
+
+@cache
+def _base_check_names() -> frozenset[str]:
+    """Every name a base check can be recorded under."""
+
+    return frozenset(us_scope_entry_ids(US_BASE_GATE_SCOPE)) | {
+        TAIL_TRANSFER_CONCENTRATION_CHECK
+    }
 
 
 class _BaseSampleChecks:
+    """Which failing base checks fail this build, and the record of the others.
+
+    On a base built from a sample of the ASEC households (``enabled``: the
+    arguments carry ``asec_sample_fraction``) each check in
+    :data:`US_BASE_SAMPLE_INFORMATIONAL_CHECKS` is recorded with its verdict,
+    its failure lines and its reason, and never fails the build; every other
+    check fails it as before. On a full build every check fails it as before
+    and nothing is recorded. The single-process run keeps one instance; each
+    checkpointed step keeps its own and stores its records in its step
+    metadata (:meth:`with_records`), which the export gathers
+    (:func:`_sample_checks_summary`).
+    """
+
     def __init__(self, *, enabled: bool) -> None:
-        self.enabled = False
+        self.enabled = bool(enabled)
+        self._results: dict[str, dict[str, object]] = {}
 
     @classmethod
     def for_args(cls, args: argparse.Namespace) -> _BaseSampleChecks:
-        return cls(enabled=False)
+        return cls(enabled=getattr(args, "asec_sample_fraction", None) is not None)
+
+    def _is_recorded(self, check: str) -> bool:
+        if check not in _base_check_names():
+            raise ValueError(
+                f"{check!r} is neither a {US_BASE_GATE_SCOPE!r} entry in "
+                f"us/gates.json nor {TAIL_TRANSFER_CONCENTRATION_CHECK!r}."
+            )
+        return self.enabled and check in US_BASE_SAMPLE_INFORMATIONAL_CHECKS
+
+    def _record(self, check: str, *, passed: bool, failures: Sequence[str]) -> None:
+        if check in self._results:
+            raise RuntimeError(
+                f"The sampled base's check {check!r} was recorded twice."
+            )
+        self._results[check] = {
+            "passed": bool(passed),
+            "failures": [str(failure) for failure in failures],
+            "reason": US_BASE_SAMPLE_INFORMATIONAL_CHECKS[check],
+        }
 
     def fails(self, check: str, gate: GateResult) -> bool:
-        return not gate.passed
+        """Whether ``gate``'s verdict fails this build (False when recorded)."""
+
+        if not self._is_recorded(check):
+            return not gate.passed
+        self._record(check, passed=gate.passed, failures=gate.failures)
+        return False
 
     def enforced(self, check: str, failures: Sequence[str]) -> list[str]:
-        return list(failures)
+        """The failure lines that fail this build (none when recorded)."""
+
+        if not self._is_recorded(check):
+            return list(failures)
+        self._record(check, passed=not failures, failures=failures)
+        return []
 
     def absorb(self, records: Mapping[str, Mapping[str, object]]) -> None:
-        return None
+        """Add records another step made (:meth:`with_records`)."""
+
+        for check, record in records.items():
+            if check not in US_BASE_SAMPLE_INFORMATIONAL_CHECKS:
+                raise ValueError(f"{check!r} is not a check a sampled base records.")
+            self._record(
+                check,
+                passed=bool(record["passed"]),
+                failures=list(record["failures"]),
+            )
 
     def results(self) -> dict[str, dict[str, object]]:
-        return {}
+        """A copy of this instance's records, by check."""
+
+        return {
+            check: {**result, "failures": list(result["failures"])}
+            for check, result in self._results.items()
+        }
 
     def with_records(self, metadata: dict[str, object]) -> dict[str, object]:
-        return metadata
+        """A step's metadata, with its records on a sampled build."""
+
+        if not self.enabled:
+            return metadata
+        return {**metadata, "sample_checks": self.results()}
 
     def section(self) -> dict[str, object] | None:
-        return None
+        """The summary's account of these checks; None on a full build."""
+
+        if not self.enabled:
+            return None
+        return {
+            "rule": (
+                "Each check here can change its verdict on a base built from a "
+                "sample of the ASEC households only because the base holds "
+                "fewer records, so a sampled build records its verdict instead "
+                "of failing on it. not_run lists the ones this build did not "
+                "reach."
+            ),
+            "checks": {check: self._results[check] for check in sorted(self._results)},
+            "failed": sorted(
+                check for check, result in self._results.items() if not result["passed"]
+            ),
+            "not_run": sorted(
+                set(US_BASE_SAMPLE_INFORMATIONAL_CHECKS) - set(self._results)
+            ),
+        }
 
 
 def _sample_checks_summary(
     args: argparse.Namespace, stage_metadata: Mapping[str, Mapping[str, object]]
 ) -> dict[str, object] | None:
-    return None
+    """The checkpointed build's account of the sampled base's recorded checks.
+
+    Gathers each step's records (:meth:`_BaseSampleChecks.with_records`);
+    None on a full build, whose summary gains no section.
+    """
+
+    checks = _BaseSampleChecks.for_args(args)
+    if not checks.enabled:
+        return None
+    recorded_by: dict[str, str] = {}
+    for stage, metadata in stage_metadata.items():
+        records = metadata.get("sample_checks", {})
+        for check in records:
+            if check in recorded_by:
+                raise ValueError(
+                    f"Steps {recorded_by[check]!r} and {stage!r} both recorded "
+                    f"the sampled base's check {check!r}."
+                )
+            recorded_by[check] = stage
+        checks.absorb(records)
+    return checks.section()
 
 
 def _final_gate_shadow_directory(args: argparse.Namespace) -> Path | None:
@@ -1764,11 +1935,14 @@ def _base_gate_shadow(args: argparse.Namespace, directory: Path) -> GateBatteryS
     """This build's gate battery in shadow, its files in ``directory``."""
 
     report_path, comparison_path = shadow_file_paths(directory, US_BASE_GATE_SCOPE)
-    waived = (
-        ("us_base_geography_ladder", "us_base_block_location")
-        if getattr(args, "allow_geography_ladder_gate_failures", False)
-        else ()
-    )
+    waivers: dict[str, tuple[str, ...]] = {}
+    if getattr(args, "allow_geography_ladder_gate_failures", False):
+        for entry_id in ("us_base_geography_ladder", "us_base_block_location"):
+            waivers[entry_id] = (_GEOGRAPHY_LADDER_WAIVER,)
+    if _BaseSampleChecks.for_args(args).enabled:
+        for entry_id in US_BASE_SAMPLE_INFORMATIONAL_CHECKS:
+            if entry_id != TAIL_TRANSFER_CONCENTRATION_CHECK:
+                waivers[entry_id] = (*waivers.get(entry_id, ()), _ASEC_SAMPLE_WAIVER)
     target_year = getattr(args, "target_year", PERIOD)
     return GateBatteryShadow(
         us_scoped_gate_manifest(US_BASE_GATE_SCOPE),
@@ -1777,7 +1951,7 @@ def _base_gate_shadow(args: argparse.Namespace, directory: Path) -> GateBatteryS
         report_path=report_path,
         comparison_path=comparison_path,
         registry=us_gate_registry(US_BASE_GATE_SCOPE, tool=globals()),
-        waivers={entry_id: (_GEOGRAPHY_LADDER_WAIVER,) for entry_id in waived},
+        waivers=waivers,
     )
 
 
@@ -2641,6 +2815,7 @@ def _run_all(
     out_dir.mkdir(parents=True, exist_ok=True)
     output_h5 = out_dir / _dataset_filename(args.target_year)
     summary_path = out_dir / _summary_filename(args.target_year)
+    sample_checks = _BaseSampleChecks.for_args(args)
 
     raw_base, base_source = _load_base_frame_from_args(args)
     _observe_frame_boundary(boundary_observer, "source_construction", raw_base)
@@ -2700,7 +2875,7 @@ def _run_all(
         lambda: us_spm_independence_role_signal_gate(base),
         base,
     )
-    if not spm_independence_role_gate.passed:
+    if sample_checks.fails("us_base_spm_independence_role", spm_independence_role_gate):
         raise SystemExit(
             "SPM independence role signal gate failed:\n  "
             + "\n  ".join(spm_independence_role_gate.failures)
@@ -2888,6 +3063,7 @@ def _run_all(
         imputed,
         donor=donor,
     )
+    sample_checks.absorb(capital_gains_tail_transfer.pop("sample_checks", {}))
     _observe_frame_boundary(
         boundary_observer,
         PUF_CAPITAL_GAINS_TAIL_STAGE_NAME,
@@ -2942,7 +3118,7 @@ def _run_all(
         lambda: us_prior_year_income_signal_gate(imputed),
         imputed,
     )
-    if not prior_year_income_gate.passed:
+    if sample_checks.fails("us_base_prior_year_income", prior_year_income_gate):
         raise SystemExit(
             "Prior-year-income signal gate failed:\n  "
             + "\n  ".join(prior_year_income_gate.failures)
@@ -2970,7 +3146,7 @@ def _run_all(
     qbi_inputs_gate = _shadow_frame_gate(
         "us_base_qbi_inputs", lambda: us_qbi_inputs_signal_gate(imputed), imputed
     )
-    if not qbi_inputs_gate.passed:
+    if sample_checks.fails("us_base_qbi_inputs", qbi_inputs_gate):
         raise SystemExit(
             "QBI-input signal gate failed:\n  " + "\n  ".join(qbi_inputs_gate.failures)
         )
@@ -3003,7 +3179,7 @@ def _run_all(
     child_support_gate = _shadow_frame_gate(
         "us_base_child_support", lambda: us_child_support_signal_gate(imputed), imputed
     )
-    if not child_support_gate.passed:
+    if sample_checks.fails("us_base_child_support", child_support_gate):
         raise SystemExit(
             "Child-support signal gate failed:\n  "
             + "\n  ".join(child_support_gate.failures)
@@ -3019,7 +3195,7 @@ def _run_all(
         lambda: us_disability_benefits_signal_gate(imputed),
         imputed,
     )
-    if not disability_benefits_gate.passed:
+    if sample_checks.fails("us_base_disability_benefits", disability_benefits_gate):
         raise SystemExit(
             "Disability-benefits signal gate failed:\n  "
             + "\n  ".join(disability_benefits_gate.failures)
@@ -3096,7 +3272,7 @@ def _run_all(
         lambda: us_capital_gain_details_signal_gate(imputed),
         imputed,
     )
-    if not capital_gain_details_gate.passed:
+    if sample_checks.fails("us_base_capital_gain_details", capital_gain_details_gate):
         raise SystemExit(
             "Capital-gain details signal gate failed:\n  "
             + "\n  ".join(capital_gain_details_gate.failures)
@@ -3140,7 +3316,7 @@ def _run_all(
         lambda: us_energy_subsidy_signal_gate(imputed),
         imputed,
     )
-    if not energy_subsidy_gate.passed:
+    if sample_checks.fails("us_base_energy_subsidy", energy_subsidy_gate):
         raise SystemExit(
             "Energy-subsidy signal gate failed:\n  "
             + "\n  ".join(energy_subsidy_gate.failures)
@@ -3155,7 +3331,7 @@ def _run_all(
     casualty_loss_gate = _shadow_frame_gate(
         "us_base_casualty_loss", lambda: us_casualty_loss_signal_gate(imputed), imputed
     )
-    if not casualty_loss_gate.passed:
+    if sample_checks.fails("us_base_casualty_loss", casualty_loss_gate):
         raise SystemExit(
             "Casualty-loss signal gate failed:\n  "
             + "\n  ".join(casualty_loss_gate.failures)
@@ -3201,7 +3377,9 @@ def _run_all(
         lambda: us_retirement_distributions_signal_gate(imputed),
         imputed,
     )
-    if not retirement_distributions_gate.passed:
+    if sample_checks.fails(
+        "us_base_retirement_distributions", retirement_distributions_gate
+    ):
         raise SystemExit(
             "Retirement-distribution signal gate failed:\n  "
             + "\n  ".join(retirement_distributions_gate.failures)
@@ -3605,6 +3783,9 @@ def _run_all(
     }
     if household_location is not None:
         summary["household_location"] = household_location
+    sample_checks_section = sample_checks.section()
+    if sample_checks_section is not None:
+        summary["sample_checks"] = sample_checks_section
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True))
     print(json.dumps(summary, indent=2, sort_keys=True))
     _observe_frame_boundary(boundary_observer, "final_export", imputed)
@@ -4218,6 +4399,7 @@ def _pre_clone_enrichment_stage(
             "Relationship-input signal gate failed",
         )
     }
+    sample_checks = _BaseSampleChecks.for_args(args)
     base = with_us_spm_independence_role(
         base,
         seed=args.seed,
@@ -4231,6 +4413,8 @@ def _pre_clone_enrichment_stage(
             base,
         ),
         "SPM independence role signal gate failed before support cloning",
+        check="us_base_spm_independence_role",
+        sample_checks=sample_checks,
     )
     base = with_us_medicare_take_up_input(
         base,
@@ -4362,7 +4546,7 @@ def _pre_clone_enrichment_stage(
         seed=args.seed,
         time_period=args.target_year,
     )
-    return base, {
+    step_metadata = {
         "acs_h5": str(args.acs_h5.resolve()) if args.acs_h5 is not None else None,
         "acs_sha256": _sha256(args.acs_h5) if args.acs_h5 is not None else None,
         "acs_rent_donor_rows": (
@@ -4377,15 +4561,31 @@ def _pre_clone_enrichment_stage(
             "audit": dict(weeks_source.attrs.get("source_audit", {})),
         },
     }
+    return base, sample_checks.with_records(step_metadata)
 
 
 def _checked_gate_payload(
-    gate, label: str, *, check: str | None = None, sample_checks=None
+    gate,
+    label: str,
+    *,
+    check: str | None = None,
+    sample_checks: _BaseSampleChecks | None = None,
 ) -> dict[str, object]:
+    """``gate``'s summary record; a failed verdict fails the build.
+
+    With ``check`` (its us/gates.json entry ID) and ``sample_checks``, a
+    sampled base records a listed check's verdict instead of failing on it.
+    """
+
+    if (check is None) != (sample_checks is None):
+        raise TypeError("Pass both check and sample_checks, or neither.")
     passed = bool(gate.passed)
     failures = list(gate.failures)
     details = dict(gate.details)
-    if not passed:
+    fails_build = (
+        not passed if sample_checks is None else sample_checks.fails(check, gate)
+    )
+    if fails_build:
         raise SystemExit(f"{label}:\n  " + "\n  ".join(failures))
     return {"passed": passed, "failures": failures, "details": details}
 
@@ -4477,10 +4677,18 @@ def _capital_gains_tail_transfer_stage(
             args.puf_h5,
             source_puf_csv=args.puf_source_year_csv,
         )
+    tail_checks = _BaseSampleChecks.for_args(args)
+    # A full build calls the transfer as before, which fails on every line.
+    recording: dict[str, Callable[[list[str]], list[str]]] = {}
+    if tail_checks.enabled:
+        recording["enforced_concentration_failures"] = lambda failures: (
+            tail_checks.enforced(TAIL_TRANSFER_CONCENTRATION_CHECK, failures)
+        )
     transferred, manifest = transfer_puf_capital_gains_tail(
         frame,
         tail_donor,
         seed=args.seed,
+        **recording,
     )
     ceiling = manifest["tail_distribution_receipts"]["frame_after_stage"]
     if not ceiling["positive_mass_five_x_target_exceeded"]:
@@ -4514,7 +4722,7 @@ def _capital_gains_tail_transfer_stage(
         raise AssertionError(
             "PUF capital-gains tail output and checkpoint manifests differ."
         )
-    return transferred, {
+    tail_metadata = {
         "manifest_path": str(manifest_path),
         "checkpoint_manifest_path": str(checkpoint_manifest_path),
         "manifest_file_sha256": manifest_file_sha256,
@@ -4535,6 +4743,7 @@ def _capital_gains_tail_transfer_stage(
             "frame_after_stage_concentration_gate"
         ],
     }
+    return transferred, tail_checks.with_records(tail_metadata)
 
 
 def _ensure_capital_gains_tail_manifest(
@@ -4717,6 +4926,7 @@ def _post_qrf_frame_stage(
 ) -> tuple[Frame, dict[str, object]]:
     signals: dict[str, object] = {}
     metadata: dict[str, object] = {"signals": signals}
+    sample_checks = _BaseSampleChecks.for_args(args)
     if stage == "qbi_reconciliation":
         frame = with_us_qbi_input_reconciliation(frame)
     elif stage == "wic_post_clone":
@@ -4756,6 +4966,8 @@ def _post_qrf_frame_stage(
                 frame,
             ),
             "Prior-year-income signal gate failed",
+            check="us_base_prior_year_income",
+            sample_checks=sample_checks,
         )
         signals["prior_year_income_source_reconciliation"] = _checked_gate_payload(
             _shadow_frame_gate(
@@ -4778,6 +4990,8 @@ def _post_qrf_frame_stage(
                 "us_base_qbi_inputs", lambda: us_qbi_inputs_signal_gate(frame), frame
             ),
             "QBI-input signal gate failed",
+            check="us_base_qbi_inputs",
+            sample_checks=sample_checks,
         )
         signals["farm_business_income_signal"] = _checked_gate_payload(
             _shadow_frame_gate(
@@ -4808,6 +5022,8 @@ def _post_qrf_frame_stage(
                 frame,
             ),
             "Child-support signal gate failed",
+            check="us_base_child_support",
+            sample_checks=sample_checks,
         )
     elif stage == "disability_benefits_post_clone":
         frame = with_us_disability_benefits(
@@ -4822,6 +5038,8 @@ def _post_qrf_frame_stage(
                 frame,
             ),
             "Disability-benefits signal gate failed",
+            check="us_base_disability_benefits",
+            sample_checks=sample_checks,
         )
     elif stage == "workers_compensation_post_clone":
         frame = with_us_workers_compensation(
@@ -4896,6 +5114,8 @@ def _post_qrf_frame_stage(
                 frame,
             ),
             "Capital-gain details signal gate failed",
+            check="us_base_capital_gain_details",
+            sample_checks=sample_checks,
         )
     elif stage == "childcare_post_clone":
         frame = with_us_childcare_inputs(
@@ -4934,6 +5154,8 @@ def _post_qrf_frame_stage(
                 frame,
             ),
             "Energy-subsidy signal gate failed",
+            check="us_base_energy_subsidy",
+            sample_checks=sample_checks,
         )
         signals["alimony_inputs_signal"] = _checked_gate_payload(
             _shadow_frame_gate(
@@ -4948,6 +5170,8 @@ def _post_qrf_frame_stage(
                 frame,
             ),
             "Casualty-loss signal gate failed",
+            check="us_base_casualty_loss",
+            sample_checks=sample_checks,
         )
         signals["misc_itemized_signal"] = _checked_gate_payload(
             _shadow_frame_gate(
@@ -4987,6 +5211,8 @@ def _post_qrf_frame_stage(
                 frame,
             ),
             "Retirement-distribution signal gate failed",
+            check="us_base_retirement_distributions",
+            sample_checks=sample_checks,
         )
     elif stage == "education_inputs_post_clone":
         education_assistance_source = load_asec_education_assistance_sources(
@@ -5109,7 +5335,7 @@ def _post_qrf_frame_stage(
         metadata["geography_ladder_assignment"] = assignment
     else:
         raise ValueError(f"Unknown post-QRF frame stage {stage!r}.")
-    return frame, metadata
+    return frame, sample_checks.with_records(metadata)
 
 
 def _export_staged_result(
@@ -5177,7 +5403,12 @@ def _export_staged_result(
     pre_clone = stage_metadata["pre_clone_enrichment"]
     clone = stage_metadata["clone_feature_extraction"]
     qrf = stage_metadata["qrf_finalization"]
-    capital_gains_tail = stage_metadata[PUF_CAPITAL_GAINS_TAIL_STAGE_NAME]
+    # The summary's sample_checks section holds the tail step's records.
+    capital_gains_tail = {
+        key: value
+        for key, value in stage_metadata[PUF_CAPITAL_GAINS_TAIL_STAGE_NAME].items()
+        if key != "sample_checks"
+    }
     e01000_reconciliation = finalize_puf_e01000_reconciliation(
         clone["puf_e01000_reconciliation_basis"],
         capital_gains_tail,
@@ -5266,6 +5497,9 @@ def _export_staged_result(
     }
     if household_location is not None:
         summary["household_location"] = household_location
+    sample_checks_section = _sample_checks_summary(args, stage_metadata)
+    if sample_checks_section is not None:
+        summary["sample_checks"] = sample_checks_section
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True))
     print(json.dumps(summary, indent=2, sort_keys=True))
     return {
