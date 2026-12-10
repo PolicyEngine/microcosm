@@ -2206,7 +2206,9 @@ def _chronicle_checkout(
         }
         if key in manifest_changes:
             manifest_changes[key](manifest)
-        (root / pin["manifest_path"]).write_text(yaml.safe_dump(manifest))
+        manifest_path = root / pin["manifest_path"]
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(yaml.safe_dump(manifest))
     return root
 
 
