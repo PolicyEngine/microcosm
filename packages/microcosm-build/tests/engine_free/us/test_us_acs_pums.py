@@ -491,6 +491,43 @@ def test_acs_loader_leaves_an_absent_other_income_source_absent(
     assert "OIP" not in tables["person"]
 
 
+def _race_source(tmp_path: Path) -> AcsPumsSource:
+    household_zip = tmp_path / "race-hh.zip"
+    person_zip = tmp_path / "race-person.zip"
+    _write_csv_zip(household_zip, {"psam_husa.csv": [_household("race", NP=2)]})
+    _write_csv_zip(
+        person_zip,
+        {
+            "psam_pusa.csv": [
+                _person("race", 1, 20, RAC1P=6, HISP=1),
+                _person("race", 2, 21, RAC1P=1, HISP=3),
+            ]
+        },
+    )
+    return AcsPumsSource(household_zip, person_zip)
+
+
+def test_acs_loader_keeps_race_and_hispanic_origin(tmp_path: Path) -> None:
+    """microcosm#1720: RAC1P and HISP reach the ACS rows raw, under their own
+    names, for the overtime and car-loan stages' ORG and SCF predictors; an
+    older source without them loads without them."""
+
+    tables, _ = load_acs_pums_tables(_race_source(tmp_path))
+    person = tables["person"]
+    assert person["RAC1P"].tolist() == [6, 1]
+    assert person["HISP"].tolist() == [1, 3]
+    absent, _ = load_acs_pums_tables(_source(tmp_path))
+    assert "RAC1P" not in absent["person"] and "HISP" not in absent["person"]
+
+
+def test_built_acs_frame_carries_race_and_hispanic_origin(tmp_path: Path) -> None:
+    pytest.importorskip("microunit")  # sanctioned tax-unit constructor (us extra)
+    frame, _metadata = build_acs_pums_unit_frame(_race_source(tmp_path))
+    person = frame.table("person").sort_values("source_row_id")
+    assert person["RAC1P"].tolist() == [6, 1]
+    assert person["HISP"].tolist() == [1, 3]
+
+
 def test_built_acs_frame_carries_the_immigration_sources(tmp_path: Path) -> None:
     pytest.importorskip("microunit")  # sanctioned tax-unit constructor (us extra)
     frame, _metadata = build_acs_pums_unit_frame(_immigration_source(tmp_path))

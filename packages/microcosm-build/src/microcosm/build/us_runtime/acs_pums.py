@@ -117,7 +117,10 @@ _PERSON_REQUIRED = (
 # items (HINS1, HINS2) the local lane writes has_esi and the two
 # direct-purchase flags from, with the subsidized Marketplace coverage recode
 # (HIMRKS) and its allocation flag (FHIMRKSP) that split direct purchase
-# (microcosm#1720, acs_local_coverage_anchors).
+# (microcosm#1720, acs_local_coverage_anchors), and race (RAC1P) and Hispanic
+# origin (HISP), which the local overtime and car-loan stages give the donor's
+# ORG and SCF models as PRDTRACE and PRDTHSP (microcosm#1720,
+# acs_local_cps_predictors).
 # The employment status (ESR) the immigration
 # stage reads and the weeks worked (WKWN) the local lane maps natively are
 # required above, for the work-experience inputs. Older or minimal source
@@ -150,6 +153,8 @@ _PERSON_OPTIONAL: tuple[str, ...] = (
     "MIL",
     "OIP",
     "PAP",
+    "RAC1P",
+    "HISP",
 )
 # ACS source columns renamed at the read boundary. ACS ``MIL`` is military
 # service (veteran status); CPS ``MIL`` is military health coverage, which the
