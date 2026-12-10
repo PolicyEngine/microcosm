@@ -3132,6 +3132,36 @@ def test_the_sum_check_allows_float_rounding_and_nothing_more():
         )
 
 
+def test_a_zero_float16_type_does_not_widen_the_sum_check() -> None:
+    """r2 of microcosm#1965, P0 3: the gap allowed was four epsilons of the
+    coarsest column times the record's scale, so a float16 type holding 0
+    let float64 amounts ``[20000, 20000]`` carry a sum ``[20000, 20070]``.
+    Each field now widens the gap only by its own amount's rounding."""
+    members = ("social_security_retirement", "social_security_disability")
+    zeros = [0.0] * 5
+    base = local_frame(default_households())
+
+    def check(retirement, disability, total):
+        frame = base.with_columns(
+            "person",
+            social_security_retirement=np.array([*retirement, *zeros]),
+            social_security_disability=np.array(
+                [*disability, *zeros], dtype=np.float16
+            ),
+            social_security=np.array([*total, *zeros]),
+        )
+        annual.check_social_security_sums(frame, members, ("social_security",))
+
+    check([20000.0, 20000.0], [0.0, 0.0], [20000.0, 20000.0])
+    with pytest.raises(ValueError, match=r"1 of 7 person records .* at row 1"):
+        check([20000.0, 20000.0], [0.0, 0.0], [20000.0, 20070.0])
+    # A float16 type holding 1000 widens the gap by its own rounding, about
+    # 3.9 (four float16 epsilons of 1000), and by no more.
+    check([19000.0, 20000.0], [1000.0, 0.0], [20003.0, 20000.0])
+    with pytest.raises(ValueError, match=r"1 of 7 person records .* at row 0"):
+        check([19000.0, 20000.0], [1000.0, 0.0], [20005.0, 20000.0])
+
+
 #: Three of the types, for the sum check's range tests.
 _SUMMED_TYPES = (
     "social_security_retirement",

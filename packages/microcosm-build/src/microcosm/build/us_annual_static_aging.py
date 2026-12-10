@@ -498,11 +498,15 @@ def check_social_security_sums(
     weights, so it refuses such a sum whichever way the weights move.
 
     Each record's stored sum must equal the sum of ``members`` on that record
-    to within a relative tolerance of the larger of the stored sum's
-    magnitude and the members' magnitudes summed: the wider of
-    :data:`SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE` and four machine epsilons
-    of the coarsest floating column among them. A record whose members are
-    all zero therefore needs a stored sum of exactly zero, and a non-finite
+    to within :data:`SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE` of the larger of
+    the stored sum's magnitude and the members' magnitudes summed (float64's
+    rounding of the sum), plus each field's own storage rounding on that
+    record: four machine epsilons of its column's dtype times its value
+    there. A coarse column (float16, float32) widens the gap only by its own
+    amounts, so a float16 type that holds 0 adds nothing (r2 of
+    microcosm#1965: a zero float16 type let a float64 sum sit $70 off). A
+    record whose members are all zero therefore needs a stored sum of
+    exactly zero, and a non-finite
     sum never matches. A record whose stored sum and members are finite but
     whose magnitudes sum past float64's largest value (members of opposite
     signs near it can still sum to a finite value) is refused too: the
@@ -529,17 +533,21 @@ def check_social_security_sums(
                 "do not, so its records cannot be checked against their sum."
             )
         table = frame.table(entity)
-        epsilon = max(
-            _machine_epsilon(table[name].dtype) for name in (column, *members)
-        )
-        tolerance = max(SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE, 4 * epsilon)
         stored = table[column].to_numpy(dtype=float)
         parts = [table[member].to_numpy(dtype=float) for member in members]
         # An overflow here is refused below, by name, so numpy need not warn.
-        with np.errstate(over="ignore"):
+        with np.errstate(over="ignore", invalid="ignore"):
             summed = np.sum(parts, axis=0)
             scale = np.maximum(np.abs(stored), np.sum(np.abs(parts), axis=0))
             gap = np.abs(stored - summed)
+            # Each field's storage rounding, on its own amount on the record.
+            rounding = sum(
+                4 * _machine_epsilon(table[name].dtype) * np.abs(values)
+                for name, values in zip(
+                    (column, *members), (stored, *parts), strict=True
+                )
+            )
+            allowed = SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE * scale + rounding
         # Finite amounts whose magnitudes sum past float64's largest value give
         # an infinite scale, and so an infinite tolerance that any stored value
         # meets: refuse such a record rather than compare it.
@@ -558,9 +566,7 @@ def check_social_security_sums(
                 f"types' sum {float(summed[first])!r}). Store amounts float64 can "
                 "sum, or pass social_security_factor='per_column'."
             )
-        differs = (
-            ~np.isfinite(stored) | ~np.isfinite(summed) | ~(gap <= tolerance * scale)
-        )
+        differs = ~np.isfinite(stored) | ~np.isfinite(summed) | ~(gap <= allowed)
         if differs.any():
             first = int(np.flatnonzero(differs)[0])
             raise ValueError(
@@ -568,7 +574,8 @@ def check_social_security_sums(
                 "factor, so it must hold exactly the sum of the types the base "
                 f"stores, {list(members)}, record by record; "
                 f"{int(differs.sum())} of {differs.size} {entity} records differ "
-                f"by more than a relative {tolerance:.3g}, the first at row "
+                f"by more than a relative {SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE:.3g} "
+                "plus each field's own storage rounding, the first at row "
                 f"{first} ({column} {float(stored[first])!r}, the types' sum "
                 f"{float(summed[first])!r}). A sum holding anything else, such as "
                 "a type the base does not store, takes a factor solved without it "

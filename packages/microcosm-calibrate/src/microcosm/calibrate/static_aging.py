@@ -195,6 +195,7 @@ import math
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, fields
+from fractions import Fraction
 from itertools import product
 from pathlib import Path
 from types import MappingProxyType
@@ -4067,6 +4068,25 @@ def _group_factor(
         factor = _component_factor(
             pooled, base_w, aged_w, growth, group, label=label, year=year
         )
+    # Each sign's factor must carry its members, as they will hold them, to
+    # g times the sign's base total (r2 of microcosm#1965 found a quotient
+    # rounded into float64's subnormals missing it by half, and a correct
+    # factor that scaled every member amount to zero).
+    for sign, held in (("positive", positive), ("negative", negative)):
+        base_total, aged_total = totals[f"base_{sign}"], totals[f"aged_{sign}"]
+        if base_total == 0.0 and aged_total == 0.0:
+            continue
+        _check_group_scale(
+            label,
+            year,
+            sign,
+            pooled[held],
+            aged_w[held],
+            getattr(factor, sign) if isinstance(factor, SignedScale) else factor,
+            growth,
+            base_total,
+            aged_total,
+        )
     return ColumnGroupFactor(
         name=group,
         columns=members,
@@ -4076,6 +4096,79 @@ def _group_factor(
         **totals,
         borrowers=tuple(borrowers),
     )
+
+
+#: How far a group's ``f A``, and its projected weighted total (the members'
+#: scaled amounts summed under the year's weights), may each lie from ``g B``,
+#: relatively and in exact arithmetic. Float64's rounding of the quotient, the
+#: scaled amounts and their sums stays below ``1e-13`` even over millions of
+#: records [I]; amounts or quotients rounded into the subnormals or to zero
+#: miss by far more (by half or all of ``g B`` on the inputs of r2 of
+#: microcosm#1965).
+_GROUP_SCALE_TOLERANCE = Fraction(1, 10**9)
+
+
+def _check_group_scale(
+    label: str,
+    year: int,
+    sign: str,
+    values: np.ndarray,
+    aged_weights: np.ndarray,
+    factor: float,
+    growth: float,
+    base_total: float,
+    aged_total: float,
+) -> None:
+    """Refuse a group factor that does not carry one sign to ``g B``.
+
+    Two checks, both against ``g B`` in exact arithmetic and both within
+    :data:`_GROUP_SCALE_TOLERANCE` of it. The factor's product with the
+    year's total ``A`` must lie there: a quotient rounded into float64's
+    subnormal range (growth ``5e-324``) or computed from a ``g B`` that
+    rounds there misses by far more. Then the members' amounts scaled by the
+    factor, as :func:`~microcosm.frame.apply_scale` scales them (in float64,
+    whatever the column's dtype), summed under the year's weights, must lie
+    there too: an amount of ``2 ** -1022`` scaled by ``2 ** -53`` rounds to
+    0, so a correct factor can still leave the group without its total.
+    Either failure raises, naming the group, the sign and the year. The
+    group is refused, not given a rescaled quotient: on each of the three
+    inputs of r2 of microcosm#1965 the true factor ``g B / A``
+    (``3.3e-324`` for growth ``5e-324``), the scaled amounts or ``g B``
+    itself falls below float64's normal range, so no float64 factor carries
+    the members to ``g B``.
+    """
+    target = Fraction(growth) * Fraction(base_total)
+    largest = Fraction(float(np.finfo(np.float64).max))
+    shown = f"{float(target)!r}" if abs(target) <= largest else "beyond float64"
+    miss = abs(Fraction(factor) * Fraction(aged_total) - target)
+    if miss > abs(target) * _GROUP_SCALE_TOLERANCE:
+        raise ValueError(
+            f"{label}'s {sign} factor {factor!r} in {year} misses by a relative "
+            f"{float(miss / abs(target)):.3g}: times its weighted total "
+            f"{aged_total!r} it should give the growth {growth!r} times its "
+            f"base-year total {base_total!r} ({shown}), but float64 rounds g B "
+            "or the quotient g B / A below its normal range."
+        )
+    try:
+        scaled = apply_scale(values, factor)
+    except ValueError as error:
+        raise ValueError(
+            f"{label}'s {sign} members, scaled by its factor {factor!r} in "
+            f"{year}, leave float64's range: {error}"
+        ) from error
+    with np.errstate(over="ignore"):
+        projected = float((aged_weights * scaled).sum())
+    if not (
+        math.isfinite(projected)
+        and abs(Fraction(projected) - target) <= abs(target) * _GROUP_SCALE_TOLERANCE
+    ):
+        raise ValueError(
+            f"{label}'s {sign} members, scaled by its factor {factor!r}, total "
+            f"{projected!r} under the {year} weights, not the growth times "
+            f"their base-year total ({shown}): float64 rounds the scaled amounts "
+            "(into its subnormal range or to zero, or past its largest value), "
+            f"so one factor cannot age the group in {year}."
+        )
 
 
 #: The smallest positive normal float64, 2**-1022. A weighted total below it

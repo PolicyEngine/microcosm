@@ -778,8 +778,12 @@ overflows and the year raises, although `g * (B / A)` may be finite.
 A column's own factor makes its own weighted total grow by its series' growth.
 When several columns are parts of one total, such as the types of Social
 Security benefit, that rule spreads the reweighting's effect unevenly: a type
-whose recipients the new weights favour gets a factor below `g`, and a type they
-disfavour gets one above it, although the series says nothing about the split.
+whose weighted benefit dollars the new weights raise gets a factor below `g`,
+and a type whose weighted dollars they lower gets one above it, although the
+series says nothing about the split. Weighted dollars, not weighted
+recipients, decide it: with benefits `[100, 1]` and weights moving from
+`[1, 1]` to `[0.5, 2]`, weighted recipients rise from 2 to 2.5 while weighted
+dollars fall from 101 to 52, so the type's own factor rises to about `1.94g`.
 
 `static_aging(column_groups={"name": (column, ...)})` gives a group's members
 one shared factor instead: `g * B / A`, where `B` and `A` are the members'
@@ -832,7 +836,15 @@ float64 sums, and each sign's total must be a normal float64 number in every
 year in which that sign has weighted support: one that overflows, or
 underflows to 0 or a subnormal, fails the year, naming the group and the year,
 since `g * B / A` recomputed from the record would divide by zero or lose
-digits. A sign without weighted support in a year records 0, its exact total.
+digits. Each sign's factor must also carry the members, as they will hold
+them, to `g * B`, within a relative `1e-9`, checked in exact arithmetic: its
+product with `A` must lie there (a quotient rounded into float64's
+subnormals, at growth `5e-324`, misses by half), and so must the members'
+amounts scaled by it and summed under the year's weights (an amount of
+`2 ** -1022` scaled by `2 ** -53` rounds to 0). Either miss fails the year,
+naming the group, the sign and the year; the group is refused rather than
+given a rescaled quotient. A sign without weighted support in a year records 0, its
+exact total.
 An ungrouped column has no recorded totals, so its factor survives such totals
 through the rescale in [income and losses](#income-and-losses), within the
 limits stated there.

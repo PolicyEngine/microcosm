@@ -5464,6 +5464,82 @@ def test_a_mixed_sign_group_scales_each_pooled_sign_by_the_growth() -> None:
     }
 
 
+def _one_member_group(value: float, weight: float, aged: float, growth: float):
+    """One person column ``a`` holding ``value`` on one household, weighted
+    ``weight`` in 2024 and ``aged`` in 2025, under a series growing by
+    ``growth``."""
+    from microcosm.frame import MassChange
+
+    frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {"person_id": [1], "person_household_id": [1], "a": [value]}
+            ),
+            "household": pd.DataFrame({"household_id": [1]}),
+        },
+        SCHEMA,
+        {"household": Weights(np.array([weight]), WeightKind.CALIBRATED)},
+    )
+    year = frame.with_weights(
+        "household",
+        Weights(np.array([aged]), WeightKind.CALIBRATED),
+        mass=MassChange(factor=None, reason="test demographic change"),
+    )
+    series = SeriesProjection(totals={"ss": {2024: 1.0, 2025: growth}})
+    return year, frame, series
+
+
+@pytest.mark.parametrize(
+    "value, weight, aged, growth, factor, miss",
+    [
+        # One member amount of 1e20, weights 1 -> 1.5, growth 5e-324: the
+        # totals and g B are normal, but g B / A rounds up to 5e-324, which
+        # carries the year's total to 7.41e-304 against g B = 4.94e-304.
+        (1e20, 1.0, 1.5, 5e-324, "5e-324", "0.5"),
+        # B = A = 2 ** -1022 and g the next float above 2 ** -53: g B rounds
+        # to 2 ** -1074, so the quotient is 2 ** -52, nearly twice g.
+        (
+            2.0**-1022,
+            1.0,
+            1.0,
+            float(np.nextafter(2.0**-53, 1.0)),
+            "2.220446049250313e-16",
+            "1",
+        ),
+    ],
+)
+def test_a_group_factor_rounded_into_the_subnormals_is_refused(
+    value, weight, aged, growth, factor, miss
+) -> None:
+    """r2 of microcosm#1965, P0 1: both of the review's inputs."""
+    from microcosm.calibrate.static_aging import _group_factor
+
+    year, frame, series = _one_member_group(value, weight, aged, growth)
+    with pytest.raises(
+        ValueError,
+        match=rf"Column group 'g''s positive factor {factor} in 2025 misses by "
+        rf"a relative {miss}: times its weighted total",
+    ):
+        _group_factor("g", ("a",), year, frame, 2024, 2025, series, "ss")
+
+
+def test_a_group_whose_scaled_amounts_round_to_zero_is_refused() -> None:
+    """r2 of microcosm#1965, P0 2: an amount of ``2 ** -1022`` on an
+    unchanged weight of ``2 ** 54`` under growth ``2 ** -53``. The totals,
+    ``g B`` and the factor ``2 ** -53`` are normal and exact, but the scaled
+    amount ``2 ** -1075`` rounds to 0, so the year's weighted total would be
+    0 against ``g B = 2 ** -1021``."""
+    from microcosm.calibrate.static_aging import _group_factor
+
+    year, frame, series = _one_member_group(2.0**-1022, 2.0**54, 2.0**54, 2.0**-53)
+    with pytest.raises(
+        ValueError,
+        match=r"Column group 'g''s positive members, scaled by its factor "
+        r"1\.1102230246251565e-16, total 0\.0 under the 2025 weights",
+    ):
+        _group_factor("g", ("a",), year, frame, 2024, 2025, series, "ss")
+
+
 def test_an_all_zero_group_keeps_its_values_and_still_checks_the_series() -> None:
     from microcosm.calibrate.static_aging import _group_factor
 
