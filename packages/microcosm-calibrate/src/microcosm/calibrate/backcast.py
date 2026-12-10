@@ -174,8 +174,11 @@ static aging would match to the cells other than exactly
 (:func:`_require_exact_cells`), and after the fit refuses a column whose
 factor would scale a value past a float's range or round one below its
 normal range (:func:`_scaling_loses`), as uniform growth does, and a
-column whose factor for a total static aging computed below a float's
-normal range (:func:`_require_normal_factors`).
+column whose factor for a total static aging computed through a value
+below a float's least normal value, or that is not above it
+(:func:`_require_normal_factors`). Called on its own, either method
+refuses a mapped series whose growth is not a finite factor above that
+value (:func:`_require_full_growths`), as a run does before any method.
 The harness's own classes (:class:`Actual`,
 :class:`ActualSet`, :class:`Quantity`, :class:`Filter`, :class:`Source`,
 :class:`ProjectionInputs`, :class:`ProjectionMethod`,
@@ -612,12 +615,12 @@ class Filter:
 
 def _given_values(values: Any) -> np.ndarray:
     """Values to filter, as given. A one-dimensional NumPy array, of that
-    class exactly and not structured, is read as stored and a pandas column
+    class exactly and neither structured nor void, is read as stored and a pandas column
     by :func:`_column_values`; a list or tuple becomes an object array of
     its elements as given, since NumPy would convert a mixed sequence to one
     type first (2**53 + 1 beside a float reads as 2**53). Anything else is
     refused: a subclass of NumPy's array (a masked array, whose mask the
-    missing-value check would not read, a matrix), a structured or
+    missing-value check would not read, a matrix), a structured, void or
     multi-dimensional array, and a string, mapping, set or table, which
     iterating would read as characters, keys or labels."""
     if type(values) is np.ndarray and values.ndim == 1 and values.dtype.kind != "V":
@@ -1307,6 +1310,31 @@ def _require_exact_membership(frame: Frame) -> None:
                 "hold values past 2**53 of two integer types, or of a pandas "
                 "type converted to floats. Store them as one NumPy integer "
                 "type."
+            )
+
+
+def _require_full_growths(
+    inputs: ProjectionInputs, base_year: int, target_year: int, method: str
+) -> None:
+    """Refuse a mapped series whose growth between the two years is not a
+    finite factor above the least normal float, 2**-1022, as
+    :meth:`ProjectionInputs.require_years` refuses one before
+    :func:`backcast` runs any method. Static aging applies the growth within
+    each column's factor (as the factor itself for a column mapped to an
+    index), and below a float's normal range the growth may have rounded by
+    more than a score can read; a method called on its own checks it here,
+    as uniform growth checks its own ratios."""
+    for series_name in dict.fromkeys(inputs.column_series.values()):
+        try:
+            base = inputs.series.value(series_name, base_year)
+            target = inputs.series.value(series_name, target_year)
+        except (KeyError, ValueError) as error:
+            raise BackcastInputError(str(error)) from error
+        if not _full_factor(_ratio(target, base)):
+            raise BackcastInputError(
+                f"Method {method!r}: input {series_name!r} grows from {base!r} "
+                f"in {base_year} to {target!r} in {target_year}, a factor that "
+                "is not finite and above the least normal float (2**-1022)."
             )
 
 
@@ -2933,6 +2961,7 @@ def uniform_growth(
         # every group is exact (:func:`_require_exact_membership`).
         _require_exact_membership(frame)
         _require_unscaled_keys(frame, inputs.column_series, label)
+        _require_full_growths(inputs, base_year, target_year, label)
         growth = inputs.population_growth(base_year, target_year)
         if not _full_factor(growth):
             raise BackcastInputError(
@@ -3287,6 +3316,9 @@ def _require_normal_factors(
     refused by name: a weight (base or aged) times a value whose exact
     product is below 2**-1022, the growth times the base total below it,
     or a factor not above it (as :func:`_full_factor` reads a factor). The
+    growth itself is refused below that range before static aging runs
+    (:meth:`ProjectionInputs.require_years` on a run,
+    :func:`_require_full_growths` on a method called on its own). The
     totals need no check of their own: a same-sign sum of products in the
     normal range is at least its largest term."""
     for column, factor in factors.items():
@@ -3546,6 +3578,7 @@ def static_aging_method(name: Any = _NO_NAME, /, **options: Any) -> ProjectionMe
                     f"Method {name!r} demographics have no year {year}."
                 )
         _require_unscaled_keys(frame, inputs.column_series, name)
+        _require_full_growths(inputs, base_year, target_year, name)
         # The mapped columns read as floats first, and these floats are what
         # static aging scales (:func:`_with_checked_columns`).
         frame = _with_checked_columns(
@@ -4997,11 +5030,15 @@ def _json_safe(value: Any) -> Any:
         return result
     if type(value) is np.ndarray and value.dtype.kind == "V":
         # A structured array's fields would be written as bare tuples, a
-        # date or duration field among them as its tick count.
+        # date or duration field among them as its tick count; a void
+        # array's raw bytes as bytes.
+        held = (
+            f"a structured NumPy array (fields {list(value.dtype.names)})"
+            if value.dtype.names
+            else f"a void NumPy array (raw bytes, {value.dtype})"
+        )
         raise BackcastInputError(
-            f"A report value is a structured NumPy array (fields "
-            f"{list(value.dtype.names or ())}); methods report plain arrays "
-            "of numbers or text."
+            f"A report value is {held}; methods report plain arrays of numbers or text."
         )
     if isinstance(value, (np.datetime64, np.timedelta64)) or (
         type(value) is np.ndarray and value.dtype.kind in "mM"

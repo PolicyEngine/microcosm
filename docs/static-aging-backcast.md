@@ -362,7 +362,8 @@ its normal range, and a column to scale with a value a float does not hold
 exactly; static aging, which does not read the population, runs, and refuses
 a column whose fitted factor would scale a value past its range or round one
 below its normal range, or whose factor for a total it computed through a
-value below 2**-1022), a series mapped to a column of the frame's ids or
+value below 2**-1022 or that is not above it; called on its own, either
+method refuses such a series growth too), a series mapped to a column of the frame's ids or
 group memberships, a demographic projection whose years do not carry
 exactly the same cells in the same order, an input and an actual of one statistic and kind not
 shown to grow alike, a series value, population or actual value that is not a real

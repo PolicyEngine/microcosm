@@ -8391,6 +8391,57 @@ def _totals_inputs(base: float, target: float) -> ProjectionInputs:
     )
 
 
+def test_a_method_called_on_its_own_refuses_a_growth_below_the_normal_range():
+    """Round-22b pre-review P2: backcast() refuses a series growth below
+    2**-1022 before any method runs, but a method called on its own did
+    not. For a column static aging maps to an index that growth is the
+    factor: an index from 1e300 to 7e-24 grows by 7e-324, which a float
+    holds only as 2**-1074. Uniform growth divided a total's growth by the
+    population's, which brought the rounded growth back into range. Both
+    now refuse it; a growth of the least normal float's successor passes."""
+    codes = np.array([0], dtype=np.int64)
+    frame = _cell_frame(codes, [1.0], benefit=[1e16])
+    for kind in ("indices", "totals"):
+        tiny = _cell_inputs(
+            [0],
+            [1],
+            [1],
+            series=SeriesProjection(
+                **{kind: {"payments": {BASE: 1e300, TARGET: 7e-24}}}
+            ),
+            column_series={"benefit": "payments"},
+            # Only a total carries a series id.
+            series_ids={"payments": SYNTHETIC} if kind == "totals" else {},
+        )
+        with pytest.raises(BackcastInputError, match="not finite and above the least"):
+            static_aging_method(epochs=5).project(frame, BASE, TARGET, tiny)
+    just = float(np.nextafter(2.0**-1022, 1))
+    inside = _cell_inputs(
+        [0],
+        [1],
+        [1],
+        series=SeriesProjection(indices={"payments": {BASE: 1.0, TARGET: just}}),
+        column_series={"benefit": "payments"},
+        series_ids={},
+    )
+    static_aging_method(epochs=5).project(frame, BASE, TARGET, inside)
+    # Uniform growth divides a total's growth by the population's, which
+    # can bring a growth that rounded below 2**-1022 back into range.
+    per_person = replace(
+        _cell_inputs(
+            [0],
+            [1],
+            [1],
+            series=SeriesProjection(totals={"payments": {BASE: 1e300, TARGET: 7e-24}}),
+            column_series={"benefit": "payments"},
+            series_ids={"payments": SYNTHETIC},
+        ),
+        population={BASE: 1e300, TARGET: 1.0},
+    )
+    with pytest.raises(BackcastInputError, match="not finite and above the least"):
+        uniform_growth().project(frame, BASE, TARGET, per_person)
+
+
 def test_static_aging_refuses_a_total_factor_computed_below_the_normal_range():
     """Round-22 ruling 2 (Sol r21's second P0). Two households of weight 0.5
     paid 2**-1074 each: static aging summed each weight times payment to 0
@@ -8544,6 +8595,16 @@ def test_the_normal_range_bounds_hold_at_each_place_and_sign():
         )
     zeros = _cell_frame(codes, [1.0], benefit=[0.0])
     _require_normal_factors(zeros, zeros, {"benefit": 1.0}, inputs, BASE, TARGET, "m")
+    # The aged weight times a value: exactly 2**-1022 passes, just below is
+    # refused.
+    small = _cell_frame(codes, [1.0], benefit=[2.0**-1021])
+    half = _cell_frame(codes, [0.5], benefit=[2.0**-1021])
+    _require_normal_factors(small, half, {"benefit": 2.0}, inputs, BASE, TARGET, "m")
+    under = _cell_frame(codes, [float(np.nextafter(0.5, 0))], benefit=[2.0**-1021])
+    with pytest.raises(BackcastInputError, match="an aged weight times a value"):
+        _require_normal_factors(
+            small, under, {"benefit": 2.0}, inputs, BASE, TARGET, "m"
+        )
 
 
 def test_array_subclasses_and_numpy_temporals_are_refused_by_name():
@@ -8586,6 +8647,8 @@ def test_structured_arrays_and_non_sequences_are_refused_by_name():
         _json_safe({"x": stamped})
     with pytest.raises(BackcastInputError, match="structured NumPy array"):
         _json_safe([np.zeros(2, dtype=[("a", "i8"), ("b", "f8")])])
+    with pytest.raises(BackcastInputError, match="void NumPy array"):
+        _json_safe({"x": np.zeros(2, dtype="V4")})
     keep = Filter("s", values=("a",))
     for given in (
         "ab",
