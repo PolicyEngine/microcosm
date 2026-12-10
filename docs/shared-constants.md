@@ -96,3 +96,23 @@ value again in a stage or a gate. A module added to this list must be bound in
 the hash of each stage and gate that reads it (`graph_kernels`,
 `gate_phase_codes`, `battery_bindings.UK_GATE_REGISTRY_MODULES`); the rule's
 tests in `test_uk_graph.py` name a missing binding.
+
+## CPS code constants
+
+[`microcosm.build.cps_constants`](../packages/microcosm-build/src/microcosm/build/cps_constants.py)
+holds CPS ASEC code tables that more than one US build module reads. It
+imports only the standard library, so a module outside
+`microcosm.build.us_runtime` can read them without running that package's
+initializer. It currently defines:
+
+- `A_MARITL_STATUS` (CPS `A_MARITL` codes 1 to 7 to the ACS B12002 status
+  rows: married, widowed, divorced, separated, never married), which the
+  population-structure holdout reads; it stays importable from
+  `microcosm.build.us_runtime.population_structure_holdout`
+- `A_MARITL_SS_AREA_STATUS` (the same codes in the Social Security area
+  projections' four statuses, separated counted as married), derived from
+  `A_MARITL_STATUS` beside it, which the annual static-aging builder's
+  marital margin and composition receipts read
+
+Add another view of these codes there, derived from its canonical table,
+rather than in a consumer.
