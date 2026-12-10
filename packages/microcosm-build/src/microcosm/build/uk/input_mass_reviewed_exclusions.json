@@ -46,6 +46,76 @@
         "release_lines": [
           "local"
         ]
+      },
+      "benunit_build_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "benunit_source_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "household_build_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "household_source_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "person_build_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "person_source_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "source_household_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
       }
     }
   }

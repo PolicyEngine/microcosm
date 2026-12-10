@@ -1021,18 +1021,17 @@ def test_committed_target_fit_register_retains_only_live_deferrals() -> None:
     # to +23.4 % across the C3 and final arms, inside the bound, and the gate
     # fails the deferral as stale.
     assert set(register) == {
-        "dwp/uc_payment_dist/COUPLE_WITH_CHILDREN_annual_payment_19_200_to_20_400@2025",
         "hmrc.spi.savings_interest_income.amount_by_total_income_band.band_12570@2025",
         "hmrc.spi.savings_interest_income.amount_by_total_income_band.band_15000@2025",
-        "hmrc.spi_region.taxpayers_by_region_200000_plus@S92000003@2025",
+        "hmrc.spi.savings_interest_income.amount_by_total_income_band.band_20000@2025",
+        "hmrc.spi.savings_interest_income.count_by_total_income_band.band_15000@2025",
         "hmrc/dividend_income_income_band_20_000_to_30_000@2025",
         "hmrc/dividend_income_income_band_30_000_to_40_000@2025",
         "hmrc/dividend_income_income_band_40_000_to_50_000@2025",
         "hmrc/dividend_income_income_band_50_000_to_70_000@2025",
         "hmrc/dividend_income_income_band_70_000_to_100_000@2025",
         "hmrc/private_pension_income_income_band_12_570_to_15_000@2025",
-        "hmrc/property_income_income_band_12_570_to_15_000@2025",
-        "hmrc/property_income_income_band_15_000_to_20_000@2025",
+        "hmrc/state_pension_count_income_band_500_000_to_1_000_000@2025",
     }
     assert {record.release_lines for record in register.values()} == {("local",)}
 
@@ -1057,43 +1056,31 @@ def test_committed_local_target_fit_register_is_empty_and_well_formed() -> None:
         assert "%" not in record.reason, key
     assert uk_default_local_target_fit_reviewed_exclusions() is register
     assert set(register) == {
-        "age_structure/E06000018/age/20_30",
-        "age_structure/E06000023/age/20_30",
         "age_structure/E07000008/age/20_30",
         "age_structure/E07000178/age/20_30",
-        "age_structure/E14001096/age/20_30",
+        "age_structure/E14001120/age/20_30",
         "age_structure/E14001131/age/20_30",
         "age_structure/E14001149/age/20_30",
         "age_structure/E14001182/age/20_30",
-        "age_structure/E14001231/age/20_30",
         "age_structure/E14001319/age/20_30",
         "age_structure/E14001327/age/20_30",
-        "age_structure/E14001338/age/20_30",
         "age_structure/E14001352/age/20_30",
         "age_structure/E14001353/age/20_30",
-        "age_structure/E14001410/age/20_30",
-        "age_structure/E14001412/age/20_30",
         "age_structure/E14001420/age/20_30",
         "age_structure/E14001467/age/20_30",
-        "age_structure/W07000091/age/20_30",
-        "council_tax/E06000014/council_tax/band_a",
-        "council_tax/E08000028/council_tax/band_f",
-        "council_tax/E09000017/council_tax/band_b",
-        "council_tax/E09000020/council_tax/band_b",
-        "council_tax/E09000020/council_tax/band_c",
-        "council_tax/E09000025/council_tax/band_g",
-        "council_tax/E09000033/council_tax/band_b",
-        "council_tax/E09000033/council_tax/band_f",
+        "age_structure/S14000085/age/20_30",
         "council_tax/S12000013/council_tax/band_c",
-        "domestic_energy/E14001352/energy/gas_connected_households",
-        "hmrc_income_by_area/E09000020/hmrc/self_employment_income/amount",
-        "hmrc_income_by_area/E09000030/hmrc/pension_income/count",
-        "hmrc_income_by_area/E14001310/hmrc/self_employment_income/amount",
-        "hmrc_income_by_area/E14001576/hmrc/self_employment_income/count",
-        "hmrc_income_by_area/S12000027/hmrc/self_employment_income/count",
-        "tenure/E09000033/tenure/owned_mortgage",
+        "domestic_energy/S12000013/energy/electricity_kwh",
+        "domestic_energy/S12000027/energy/electricity_kwh",
+        "domestic_energy/S14000027/energy/electricity_kwh",
+        "hmrc_income_by_area/E09000015/hmrc/self_employment_income/count",
+        "hmrc_income_by_area/E14001270/hmrc/self_employment_income/count",
+        "hmrc_income_by_area/E14001563/hmrc/self_employment_income/count",
+        "hmrc_income_by_area/S12000013/hmrc/self_employment_income/count",
+        "hmrc_income_by_area/S14000027/hmrc/self_employment_income/count",
+        "tenure/S12000039/tenure/private_rent",
         "tenure/S12000050/tenure/private_rent",
-        "uc_households/E14001098/uc_hh_3plus_children",
+        "uc_households/E14001430/uc_hh_3plus_children",
     }
     assert {record.release_lines for record in register.values()} == {("local",)}
 
@@ -1778,6 +1765,9 @@ def test_the_gross_receipts_exclusions_are_signed_for_the_current_builds() -> No
     """microcosm#1550 stops writing self_employment_gross_receipts; the current
     builds carry it, so it is excluded against them (María, 2026-11-10)."""
 
+    from microcosm.build.uk_runtime.national_frame import (
+        UK_LINEAGE_IDENTIFIER_COLUMNS,
+    )
     from microcosm.build.uk_runtime.terminal_gates import (
         UK_REVIEWED_EXPORT_EXCLUSIONS,
     )
@@ -1803,15 +1793,20 @@ def test_the_gross_receipts_exclusions_are_signed_for_the_current_builds() -> No
         assert entry.release_lines == line
     # microcosm#1765 (D2, María, 2026-12-07): the pooled local line's older FRS
     # years carry the reported tax credits the one-year reference lacks.
-    credits = register[pooled_local_reference]
-    assert set(credits) == {
-        "child_tax_credit_reported",
-        "working_tax_credit_reported",
-    }
-    for entry in credits.values():
+    credits = {"child_tax_credit_reported", "working_tax_credit_reported"}
+    # microcosm#1765 (María, 2026-12-10, at the first K = 5 sign-off): the
+    # reference predates microcosm#931's skip of the lineage ids in input
+    # mass, so a later candidate reads each one as absent.
+    lineage = {*UK_LINEAGE_IDENTIFIER_COLUMNS, "source_household_id"}
+    pooled = register[pooled_local_reference]
+    assert set(pooled) == credits | lineage
+    for name, entry in pooled.items():
         assert entry.approved_by == "juaristi22"
-        assert entry.approved_on == "2026-12-07"
-        assert entry.expires_on == "2027-06-07"
+        assert (entry.approved_on, entry.expires_on) == (
+            ("2026-12-07", "2027-06-07")
+            if name in credits
+            else ("2026-12-10", "2027-06-10")
+        )
         assert entry.release_lines == ("local",)
     assert "person.self_employment_gross_receipts" in UK_REVIEWED_EXPORT_EXCLUSIONS
     gate = uk_export_surface_gate(
