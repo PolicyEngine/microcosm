@@ -4017,7 +4017,7 @@ def test_uniform_growth_refuses_factors_below_a_floats_normal_range():
             totals={"benefit_total": {BASE: 1e100, TARGET: 3e-222}}
         ),
     )
-    with pytest.raises(BackcastInputError, match="positive number a float holds in"):
+    with pytest.raises(BackcastInputError, match="above the least normal float"):
         mapped.require_years(BASE, TARGET)
     light = _one_person(1e-300, benefit=1.0)
     shrinking = replace(inputs, population={BASE: 1.0, TARGET: 1e-10})
@@ -6205,8 +6205,10 @@ def test_numbers_are_read_once_from_their_exact_values():
     number type converting 2 to 1 passed, and an actual changing from 1 to
     it grew by 1 against an exact log growth of log 2. A value is now read
     as the float of its exact value and refused when its own conversion
-    disagrees. A decimal whose exponent passes 400 either way is refused
-    without building its exact value, an integer of that many digits."""
+    disagrees. A decimal whose adjusted exponent passes 400 either way is
+    refused without building its exact value, an integer of that many
+    digits. Since round 17 a subclass of a number type is not read at all
+    (``test_numbers_are_read_only_from_their_own_types``)."""
     from decimal import Decimal
 
     from microcosm.calibrate.backcast import _as_float, _exact, _is_number
@@ -6215,7 +6217,7 @@ def test_numbers_are_read_once_from_their_exact_values():
         def __float__(self):
             return 1.0
 
-    assert _exact(Miscast(2)) == 2
+    assert _exact(Miscast(2)) is None
     assert not _is_number(Miscast(2))
     with pytest.raises(BackcastInputError, match="not a real number a float can hold"):
         Actual(
@@ -6238,6 +6240,17 @@ def test_numbers_are_read_once_from_their_exact_values():
     )
     with pytest.raises(BackcastInputError, match=f"Series 'benefit_total' in {TARGET}"):
         miscast.require_years(BASE, TARGET)
+    # A series value is stored as the float the checks read, so a method
+    # never converts the value given a second time.
+    held = replace(
+        inputs,
+        series=SeriesProjection(
+            totals={"benefit_total": {BASE: Fraction(3, 2), TARGET: Decimal("4.5")}}
+        ),
+    )
+    table = held.series.totals["benefit_total"]
+    assert table == {BASE: 1.5, TARGET: 4.5}
+    assert {type(value) for value in table.values()} == {float}
     for far in (Decimal("1e-999999999"), Decimal("1e999999999"), Decimal("-1e401")):
         assert _exact(far) is None
         assert _as_float(far) is None
@@ -6290,8 +6303,9 @@ def test_an_actuals_average_is_decided_on_its_exact_quotient():
 
 def test_filters_read_sequences_as_given_and_order_only_real_numbers():
     """The round-16 review's fourth and ninth findings. NumPy orders complex
-    numbers by their real part, so a complex128 column holding 1+1j passed a
-    bound of 1 while the same value boxed was refused; and a list mixing
+    numbers lexicographically, real part first, so a complex128 column
+    holding 1+1j passed a bound of 1 while the same value boxed was refused;
+    and a list mixing
     2**53 + 1 with a float was read as floats, so 2**53 + 1 passed a bound
     of 2**53. Bounds now order only real numbers, refusing other columns
     by name, and a sequence is read element by element as given."""
@@ -6372,6 +6386,9 @@ def test_weights_nest_only_within_the_tolerance_in_exact_arithmetic():
     assert nested([1.0, 2.0], [1.0, 2.0])
     assert nested([1.0 + 5e-10, 2.0], [1.0, 2.0])
     assert not nested([1.0 + 1e-9, 2.0], [1.0, 2.0])
+    # A zero weight allows no difference, decided exactly.
+    assert nested([0.0, 1.0 + 5e-10], [0.0, 1.0])
+    assert not nested([unit, 1.0], [0.0, 1.0])
 
 
 def test_a_one_cell_flag_reads_only_the_cell_its_filter_selects():
@@ -6441,7 +6458,13 @@ def test_a_one_cell_flag_reads_only_the_cell_its_filter_selects():
         filters=(Filter("cell", values=(low,)),),
         count_margin=("cell",),
     )
-    method = _returns("projected", people([2.0, 1.0], {"projection_year": TARGET}))
+    # A method fitting the inputs' own cells (reweights_to=None), projected
+    # under this vintage, so the outturn's count is of the other kind.
+    method = _returns(
+        "projected",
+        people([2.0, 1.0], {"projection_year": TARGET}),
+        reweights_to=None,
+    )
     result = _run(
         people([1.0, 1.0]),
         inputs,
@@ -6466,3 +6489,230 @@ def test_cell_counts_below_the_normal_range_are_refused():
     )
     with pytest.raises(BackcastInputError, match="2 nonzero cell counts below"):
         _one_total_inputs(cells, {}, {})
+
+
+def test_numbers_are_read_only_from_their_own_types():
+    """The round-17 review's first finding. A fraction subclass that
+    converts 2 to 2.0 twice and to 1.0 after passed the checks, and a method
+    converting it again scored a flat amount as targeted with no error; a
+    subclass's own accessors could show a stored 2 as 1, and a decimal NaN
+    subclass converting to 1.0 passed as a number. A number is now read only
+    when its type is exactly one the harness knows, at every entry point,
+    and a series year only as an integer of such a type."""
+    from decimal import Decimal
+
+    from microcosm.calibrate.backcast import _as_float, _exact, _is_integer
+
+    class Flip(Fraction):
+        reads = 0
+
+        def __float__(self):
+            Flip.reads += 1
+            return 2.0 if Flip.reads <= 2 else 1.0
+
+    class ShownAsOne(Fraction):
+        @property
+        def numerator(self):
+            return 1
+
+    class OneNaN(Decimal):
+        def __float__(self):
+            return 1.0
+
+    class Year(int):
+        pass
+
+    assert _exact(Flip(2)) is None and _as_float(Flip(2)) is None
+    assert _exact(ShownAsOne(2)) is None
+    assert _as_float(OneNaN("NaN")) is None and _as_float(OneNaN("Infinity")) is None
+    assert math.isnan(_as_float(Decimal("NaN"))) and _as_float(Decimal("sNaN")) is None
+    assert not _is_integer(Year(2024)) and _is_integer(np.int16(2024))
+    assert _exact(True) == 1 and _as_float(True) is None
+    # Every NumPy integer and float scalar type this platform has: the set
+    # differs between platforms (longdouble, longlong and ulonglong).
+    for code in np.typecodes["AllInteger"] + np.typecodes["Float"]:
+        scalar = np.dtype(code).type(3)
+        assert _exact(scalar) == 3, code
+        assert _as_float(scalar) == 3.0, code
+    _, inputs, _ = _small_case()
+    flipped = replace(
+        inputs,
+        series=SeriesProjection(totals={"benefit_total": {BASE: 1.0, TARGET: Flip(2)}}),
+    )
+    with pytest.raises(BackcastInputError, match=f"Series 'benefit_total' in {TARGET}"):
+        flipped.require_years(BASE, TARGET)
+    with pytest.raises(BackcastInputError, match="Population totals must be real"):
+        replace(inputs, population={BASE: 1.0, TARGET: Flip(2)})
+    with pytest.raises(BackcastInputError, match="Population years must be integers"):
+        replace(inputs, population={Year(BASE): 1.0, TARGET: 2.0})
+    with pytest.raises(BackcastInputError, match="not a real number a float can hold"):
+        Actual(
+            OLD.name,
+            BASE,
+            "calendar_year",
+            {COUNT: ShownAsOne(2)},
+            SOURCE,
+            series=SYNTHETIC,
+            kind=OUTTURN,
+        )
+    with pytest.raises(BackcastInputError, match="year that is not an integer"):
+        replace(
+            inputs,
+            series=SeriesProjection(
+                totals={"benefit_total": {Year(BASE): 1.0, TARGET: 2.0}}
+            ),
+        )
+    read = replace(
+        inputs,
+        series=SeriesProjection(
+            totals={"benefit_total": {np.int64(BASE): 1.0, TARGET: np.float32(2.0)}}
+        ),
+    )
+    table = read.series.totals["benefit_total"]
+    assert table == {BASE: 1.0, TARGET: 2.0}
+    assert {type(year) for year in table} == {int}
+
+
+def test_membership_reads_both_sides_alike():
+    """The round-17 review's second finding. An object column holding
+    Decimal("1e-401") missed the equal Fraction(1, 10**401), though the
+    reverse matched; a boxed 1 matched an allowed one-nanosecond duration,
+    and a float 1.0 an allowed 1+0j. A unit's value and an allowed value are
+    now read alike: a string as its characters, a number by its exact value,
+    and anything else refused by name, on either side."""
+    from decimal import Decimal
+
+    def objects(*items):
+        array = np.empty(len(items), dtype=object)
+        array[:] = items
+        return array
+
+    tiny = Fraction(1, 10**401)
+    with pytest.raises(BackcastInputError, match="Filter on 'x' cannot compare"):
+        Filter("x", values=(tiny,)).mask(objects(Decimal("1e-401")))
+    for allowed in (Decimal("1e-401"), np.timedelta64(1, "ns"), 1 + 0j, None, math.nan):
+        with pytest.raises(ValueError, match="Filter on 'x' allows"):
+            Filter("x", values=(allowed,))
+    for value in (1 + 0j, np.timedelta64(1, "ns")):
+        with pytest.raises(BackcastInputError, match="Filter on 'x' cannot compare"):
+            Filter("x", values=(1,)).mask(objects(value))
+    assert Filter("x", values=(tiny,)).mask(objects(tiny, Fraction(1, 3))).tolist() == [
+        True,
+        False,
+    ]
+    half = objects(Fraction(1, 2), 0.5, np.float32(0.5), True)
+    assert Filter("x", values=(Decimal("0.5"),)).mask(half).tolist() == [
+        True,
+        True,
+        True,
+        False,
+    ]
+    ones = objects(1, np.int64(1), 1.0, "1")
+    assert Filter("x", values=(True,)).mask(ones).tolist() == [True, True, True, False]
+    # A string matches only a string and a number only a number: an allowed
+    # "3" on an integer column matches nothing, and is not refused.
+    assert Filter("x", values=("3",)).mask(np.array([3, 4])).tolist() == [False, False]
+    assert Filter("x", values=(3,)).mask(np.array(["3", "4"])).tolist() == [
+        False,
+        False,
+    ]
+    infinite = objects(Decimal("Infinity"), 1.0)
+    assert Filter("x", values=(math.inf,)).mask(infinite).tolist() == [True, False]
+    past = np.array([float(2**53)])
+    assert Filter("x", values=(2**53 + 1,)).mask(past).tolist() == [False]
+
+
+def test_static_aging_places_persons_in_cells_exactly():
+    """The round-17 review's fifth finding. Coverage read cells with pandas'
+    MultiIndex.isin, which placed a person coded as the int64 2**53 + 1 in
+    the sole cell, coded as the float 2**53. It now reads cells as the
+    provenance check does (:func:`_in_cells`)."""
+    from microcosm.calibrate.backcast import require_cell_coverage
+
+    def person(code):
+        return Frame(
+            {
+                "person": pd.DataFrame(
+                    {
+                        "person_id": np.arange(1, dtype="int64"),
+                        "person_household_id": np.arange(1, dtype="int64"),
+                        "cell": np.array([code], dtype="int64"),
+                    }
+                ),
+                "household": pd.DataFrame(
+                    {"household_id": np.arange(1, dtype="int64")}
+                ),
+            },
+            _one_person(1.0).schema,
+            {"household": Weights(values=np.array([1.0]), kind=WeightKind.CALIBRATED)},
+        )
+
+    cells = DemographicProjection(
+        counts=pd.DataFrame(
+            {"year": [BASE, TARGET], "cell": [float(2**53)] * 2, "count": [1.0, 1.0]}
+        ),
+        cells=("cell",),
+        source="synthetic",
+    )
+    with pytest.raises(BackcastInputError, match="1 weighted persons fall in no cell"):
+        require_cell_coverage(person(2**53 + 1), cells, BASE, "static_aging")
+    require_cell_coverage(person(2**53), cells, BASE, "static_aging")
+
+
+def test_a_methods_own_cells_are_checked_as_the_inputs_are():
+    """The round-17 review's fifth finding. A method's own cell projection
+    skipped the check the inputs' projection has, so cell counts of 3e-324
+    and 7e-324, both read as 5e-324, grew by 1 and flagged a flat actual.
+    Every projection a method fits is now checked when it is declared."""
+    from decimal import Decimal
+
+    cells = _age_projection(
+        {30: Decimal("3e-324"), 40: 1.0}, {30: Decimal("7e-324"), 40: 1.0}
+    )
+    with pytest.raises(
+        BackcastInputError, match="cell_projection has 2 nonzero cell counts below"
+    ):
+        static_aging_method(
+            "aged",
+            demographics=cells,
+            demographics_series=SYNTHETIC,
+            demographics_projected=True,
+        )
+
+
+def test_series_identifiers_are_read_as_their_characters():
+    """The round-17 review's sixth finding. A string subclass holding another
+    series' name, but equal to every string, passed the identifier check and
+    made the population role check read it as the actual's series. Every
+    series identifier is now read as its characters before it is checked,
+    and stored so."""
+
+    class Matches(str):
+        def __eq__(self, other):
+            return isinstance(other, str)
+
+        __hash__ = str.__hash__
+
+        def strip(self, *_):
+            return self
+
+    _, inputs, _ = _small_case()
+    read = replace(
+        inputs,
+        population_series=Matches("another_series"),
+        demographics_series=Matches(SYNTHETIC),
+        series_ids={"benefit_total": Matches(SYNTHETIC)},
+    )
+    assert type(read.population_series) is str
+    assert read.population_series == "another_series" != SYNTHETIC
+    assert {type(value) for value in read.series_ids.values()} == {str}
+    with pytest.raises(BackcastInputError, match="names no series identifier"):
+        Actual(
+            OLD.name,
+            BASE,
+            "calendar_year",
+            {COUNT: 1.0},
+            SOURCE,
+            series=Matches(" padded "),
+            kind=OUTTURN,
+        )

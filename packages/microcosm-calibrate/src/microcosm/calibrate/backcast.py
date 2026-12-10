@@ -74,8 +74,8 @@ Three rules shape the scorecard:
   that follow the total) is another statistic and held out, whatever its
   growth: a role never
   depends on the outcome scored. When such a part is predicted to grow and
-  grows as the total (within :data:`SAME_SERIES_GROWTH_RTOL` in log growth)
-  under a method that grows each column by it, aggregated where the method
+  grows as the total (log growths that could be within
+  :data:`SAME_SERIES_GROWTH_RTOL`, allowing for rounding) under a method that grows each column by it, aggregated where the method
   keeps each column's growth, its error of about zero may be a fit to a
   total that measures that part alone, undeclared, so the row is flagged
   (``same_growth_part_of_total``) for the declaration to be checked. An
@@ -119,8 +119,8 @@ it also refuses a
 quantity whose actuals change kind between the years. Growth corroborates a
 declared identity and never establishes one: when the input a method would
 fit is of one kind (outturn or projection) and grows as an actual of the
-other (within :data:`SAME_SERIES_GROWTH_RTOL` in log growth), the row stays
-held out and is flagged, since an independent forecast can be right.
+other (log growths that could be within :data:`SAME_SERIES_GROWTH_RTOL`,
+allowing for rounding), the row stays held out and is flagged, since an independent forecast can be right.
 Growth is compared and scored as a difference of logs of the levels, so a
 factor out of a float's range keeps its precision; a frame's average grows
 as its amount less its count, so a quotient that rounds below a float's
@@ -135,17 +135,29 @@ its predicted log growth is within :data:`SAME_SERIES_GROWTH_RTOL` of its
 input's, and its input's of its actual's, whose levels are finite and
 positive, so its absolute log growth error is at most twice that, give or
 take rounding.
+
+What the harness reads, and what it trusts. A number is read only when its
+type is exactly a Python ``bool``, ``int``, ``float``, ``Fraction`` or
+``Decimal``, or one of NumPy's own boolean, integer or float scalar types;
+a subclass of any of them is refused, since its own operations could give
+another value on each read. A string is read as its characters before any
+check, so a subclass's comparison or ``repr`` never decides one. Each input
+mapping or collection is read once and stored as read: series names as
+strings, years as integers and values as the floats the checks read. The
+harness trusts the code it runs and the containers it is given (the method
+callables, the frame and its tables, and the demographic and series
+projection classes): it validates the values they hold, not their methods.
+It does not guard against a value changed after it was given.
 """
 
 from __future__ import annotations
 
 import math
-import numbers
 import re
 import sys
 import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
@@ -402,6 +414,21 @@ class Filter:
                     self.values, f"Filter on {_shown(self.column)} values", names=False
                 ),
             )
+            # Each allowed value is one a unit's value can equal: a string,
+            # a boolean or a number read exactly (:func:`_member_key`).
+            for value in self.values:
+                try:
+                    key = _member_key(value)
+                except TypeError as error:
+                    raise ValueError(
+                        f"Filter on {_shown(self.column)} allows a value it "
+                        f"cannot compare: {error}."
+                    ) from error
+                if key is None:
+                    raise ValueError(
+                        f"Filter on {_shown(self.column)} allows a missing value, "
+                        f"{_shown(value)}, which no unit can hold."
+                    )
         # A bound is a number a float holds exactly, so no unit passes or
         # fails a bound only because the bound rounded (2**53 + 1 would be
         # compared as 2**53).
@@ -409,9 +436,9 @@ class Filter:
             bound = getattr(self, label)
             if bound is None:
                 continue
-            exact = None if isinstance(bound, (bool, np.bool_)) else _exact(bound)
+            exact = None if type(bound) in (bool, np.bool_) else _exact(bound)
             try:
-                held = float(bound) if exact is not None else math.nan
+                held = float(exact) if exact is not None else math.nan
             except OverflowError:
                 held = math.nan
             if exact is None or not math.isfinite(held) or Fraction(held) != exact:
@@ -481,68 +508,123 @@ def _object_array(items: Sequence[Any]) -> np.ndarray:
     return array
 
 
-def _isin_exactly(values: np.ndarray, allowed: tuple[Any, ...]) -> np.ndarray:
-    """Whether each value is one of ``allowed``, compared exactly. pandas
-    compares an integer column with a float as floats, so 2**53 + 1 would
-    match 2**53.0; an integer or boolean column is compared only with the
-    allowed values that are whole numbers, each read as its integer in the
-    column's own type (one outside the type's range matches nothing). A
-    float column matches only allowed numbers a float holds exactly. An
-    object column, or a float column wider than a float, is compared value
-    by value: a number by its exact value, so neither it nor an allowed
-    value is rounded to a float, and anything else as pandas compares it. A
-    string column is compared as pandas compares strings. A column of
-    another type (complex numbers, dates, durations) raises TypeError."""
+def _member_key(value: Any) -> tuple[str, Any] | None:
+    """The value a membership test compares, the same for a unit's value and
+    an allowed or cell value: a string as its characters, a number of a type
+    :func:`_exact` reads by its exact value (a boolean as 0 or 1), and an
+    infinity of a float or decimal type by its sign. None for a missing
+    value (None, NA, NaT or NaN), which matches nothing. Anything else
+    raises TypeError, naming it: a complex number, a date, a duration, a
+    byte string, a subclass of a number type, or a decimal whose adjusted
+    exponent passes :data:`_DECIMAL_EXPONENT_LIMIT` (its exact value is not
+    built, and no other reading of it would be exact)."""
+    if isinstance(value, str):
+        return ("text", str.__str__(value))
+    if value is None or value is pd.NA or value is pd.NaT:
+        return None
+    exact = _exact(value)
+    if exact is not None:
+        return ("number", exact)
+    kind = type(value)
+    if kind is float or kind in _NUMPY_FLOAT_TYPES:
+        # Not finite: NaN, or an infinity.
+        return None if value != value else ("infinity", bool(value > 0))
+    if kind is Decimal:
+        if value.is_nan():
+            return None
+        if value.is_infinite():
+            return ("infinity", value > 0)
+        raise TypeError(
+            f"{_shown(value)} is a decimal whose adjusted exponent passes "
+            f"{_DECIMAL_EXPONENT_LIMIT}, which is not compared exactly"
+        )
+    raise TypeError(
+        f"{_shown(value)} is not a string or a real number of a type the harness reads"
+    )
+
+
+def _member_codes(
+    values: np.ndarray, keys: Sequence[tuple[str, Any] | None]
+) -> np.ndarray:
+    """For each value, the position in ``keys`` of the one it equals
+    (:func:`_member_key`), or -1. ``keys`` are distinct; a None key matches
+    nothing. An integer or boolean column is looked up among the keys that
+    are whole numbers in its type's range, each as that type; a float column
+    among the numbers a float holds exactly and the infinities; a string
+    column among the strings; each vectorized, so no value is rounded. An
+    object column, or a float column wider than a float, is read value by
+    value (:func:`_member_key`; one it cannot read raises TypeError). A
+    column of another type (complex numbers, dates, durations, byte strings)
+    raises TypeError."""
     kind = values.dtype.kind
     if kind == "f" and values.dtype.itemsize > 8:
         values, kind = _object_array(list(values)), "O"
+    codes = np.full(len(values), -1, dtype=np.int64)
     if kind == "O":
-        exact = [_exact(value) for value in allowed]
-        wanted = {each for each in exact if each is not None}
-        others = [
-            value for value, each in zip(allowed, exact, strict=True) if each is None
-        ]
-        kept = (
-            pd.Series(values).isin(others).to_numpy()
-            if others
-            else np.zeros(len(values), dtype=bool)
-        )
-        numeric = np.array([_exact(value) in wanted for value in values], dtype=bool)
-        return kept | numeric
-    if kind == "f":
-        # Compared as float64 with the allowed numbers a float holds exactly.
-        # pandas widens a narrower column itself; widening here does not
-        # rely on it.
+        index = {key: at for at, key in enumerate(keys) if key is not None}
+        for row, value in enumerate(values):
+            key = _member_key(value)
+            if key is not None:
+                codes[row] = index.get(key, -1)
+        return codes
+    typed: list[Any] = []
+    positions: list[int] = []
+    if kind in "biu":
+        if kind == "b":
+            values = values.astype(np.int8)
+        info = np.iinfo(values.dtype)
+        for at, key in enumerate(keys):
+            if key is not None and key[0] == "number":
+                exact = key[1]
+                if exact.denominator == 1 and info.min <= exact.numerator <= info.max:
+                    typed.append(int(exact.numerator))
+                    positions.append(at)
+        lookup = np.array(typed, dtype=values.dtype)
+    elif kind == "f":
         if values.dtype.itemsize < 8:
             values = values.astype(np.float64)
-        held = []
-        for value in allowed:
-            exact = None if isinstance(value, str) else _exact(value)
-            if exact is None:
-                held.append(value)
+        for at, key in enumerate(keys):
+            if key is None or key[0] == "text":
+                continue
+            if key[0] == "infinity":
+                typed.append(math.inf if key[1] else -math.inf)
+                positions.append(at)
                 continue
             try:
-                converted = float(exact)
+                held = float(key[1])
             except OverflowError:
                 continue
-            if Fraction(converted) == exact:
-                held.append(converted)
-        return pd.Series(values).isin(held).to_numpy()
-    if kind in "US":
-        return pd.Series(values).isin(allowed).to_numpy()
-    if kind == "b":
-        values = values.astype(np.int8)
-    elif kind not in "iu":
+            if Fraction(held) == key[1]:
+                typed.append(held)
+                positions.append(at)
+        lookup = np.array(typed, dtype=np.float64)
+    elif kind == "U":
+        for at, key in enumerate(keys):
+            if key is not None and key[0] == "text":
+                typed.append(key[1])
+                positions.append(at)
+        lookup = np.array(typed, dtype=str)
+    else:
         raise TypeError(f"its values are {values.dtype}, which a filter does not read")
-    info = np.iinfo(values.dtype)
-    whole = set()
-    for value in allowed:
-        exact = None if isinstance(value, str) else _exact(value)
-        if exact is not None and exact.denominator == 1:
-            if info.min <= exact.numerator <= info.max:
-                whole.add(int(exact.numerator))
-    typed = np.array(sorted(whole), dtype=values.dtype)
-    return np.isin(values, typed)
+    if not len(lookup) or not len(values):
+        return codes
+    order = np.argsort(lookup, kind="stable")
+    ordered = lookup[order]
+    at = np.minimum(np.searchsorted(ordered, values), len(ordered) - 1)
+    hit = ordered[at] == values
+    codes[hit] = np.asarray(positions, dtype=np.int64)[order[at[hit]]]
+    return codes
+
+
+def _isin_exactly(values: np.ndarray, allowed: tuple[Any, ...]) -> np.ndarray:
+    """Whether each value is one of ``allowed``, compared exactly and alike
+    on both sides (:func:`_member_key`, :func:`_member_codes`): a string
+    equals only the same string, a number only the same exact value, and
+    neither is rounded to a float first (pandas compares an integer column
+    with a float as floats, so 2**53 + 1 would match 2**53.0). A value of
+    either side that is neither raises TypeError, naming it."""
+    keys = list(dict.fromkeys(_member_key(value) for value in allowed))
+    return _member_codes(values, keys) >= 0
 
 
 def _compare_exactly(values: np.ndarray, bound: float, *, at_least: bool) -> np.ndarray:
@@ -574,8 +656,9 @@ def _compare_exactly(values: np.ndarray, bound: float, *, at_least: bool) -> np.
             exact = _exact(value)
             if exact is not None:
                 kept.append(exact >= edge if at_least else exact <= edge)
-            elif isinstance(value, Decimal) or (
-                isinstance(value, (float, np.floating)) and math.isinf(value)
+            elif type(value) is Decimal or (
+                (type(value) is float or type(value) in _NUMPY_FLOAT_TYPES)
+                and math.isinf(value)
             ):
                 kept.append(bool(value >= bound if at_least else value <= bound))
             else:
@@ -704,11 +787,18 @@ _EXACT_PRODUCT_FLOOR = 2.0**-968
 #: float within one part in 2**53 of it; one below it may round by more.
 _MIN_NORMAL = Fraction(sys.float_info.min)
 
-#: A decimal whose exponent passes this, either way, is far past a float's
+#: A decimal whose adjusted exponent passes this, either way, is far past a float's
 #: range or far below its least subnormal (about 5e-324). Its exact value
 #: is not read: that would build an integer with as many digits as the
 #: exponent (1e-999999999 from a JSON file).
 _DECIMAL_EXPONENT_LIMIT = 400
+
+#: NumPy's integer and float scalar types, by exact type: every one this
+#: NumPy has (the set differs by platform; ``longdouble`` among them).
+_NUMPY_INTEGER_TYPES = frozenset(
+    np.dtype(code).type for code in np.typecodes["AllInteger"]
+)
+_NUMPY_FLOAT_TYPES = frozenset(np.dtype(code).type for code in np.typecodes["Float"])
 
 #: Every finite float times 2**1074 is an integer.
 _FLOAT_SCALE_BITS = 1074
@@ -735,41 +825,46 @@ def _rounded(exact: int, bits: int) -> float:
 
 
 def _exact(value: Any) -> Fraction | None:
-    """A finite real scalar's exact value: a boolean, an integer, a float, a
-    decimal or a fraction, Python's or NumPy's. None for anything else (a
-    string, None, a missing value, a complex number, a date, or a duration,
-    which NumPy stores as an integer), for a value that is not finite, and
-    for a decimal whose exponent passes :data:`_DECIMAL_EXPONENT_LIMIT`.
-    NumPy's integers are read as Python integers, since comparing one with
-    a float would first round it to a float."""
-    if isinstance(value, (np.datetime64, np.timedelta64)):
-        return None
-    if isinstance(value, (bool, np.bool_, int, np.integer)):
+    """A finite real scalar's exact value, read once. Only a value whose type
+    is exactly a Python ``bool``, ``int``, ``float``, ``Fraction`` or
+    ``Decimal``, or NumPy's own boolean, integer or float scalar type, is
+    read: a subclass of any of them could report another value on each read
+    (its conversions and accessors are its own), so it is not. None for
+    anything else (a string, None, a missing value, a complex number, a date,
+    a duration, which NumPy stores as an integer), for a value that is not
+    finite, and for a decimal whose adjusted exponent passes
+    :data:`_DECIMAL_EXPONENT_LIMIT` either way. NumPy's integers are read as
+    Python integers, since comparing one with a float would first round it
+    to a float."""
+    kind = type(value)
+    if kind is int:
+        return Fraction(value)
+    if kind is bool or kind is np.bool_ or kind in _NUMPY_INTEGER_TYPES:
         return Fraction(int(value))
-    if isinstance(value, numbers.Rational):
-        return Fraction(int(value.numerator), int(value.denominator))
-    if (
-        isinstance(value, Decimal)
-        and value.is_finite()
-        and value
-        and abs(value.adjusted()) > _DECIMAL_EXPONENT_LIMIT
-    ):
-        return None
-    if isinstance(value, (float, np.floating, Decimal)):
-        try:
-            return Fraction(*value.as_integer_ratio())
-        except (OverflowError, ValueError):
+    if kind is Fraction:
+        return value
+    if kind is Decimal:
+        if (
+            value.is_finite()
+            and value
+            and abs(value.adjusted()) > _DECIMAL_EXPONENT_LIMIT
+        ):
             return None
-    return None
+    elif kind is not float and kind not in _NUMPY_FLOAT_TYPES:
+        return None
+    try:
+        return Fraction(*value.as_integer_ratio())
+    except (OverflowError, ValueError):
+        return None
 
 
 def _is_integer(value: Any) -> bool:
-    """A Python or NumPy integer: not a boolean, and not a NumPy duration,
-    which NumPy stores as an integer count of its unit's ticks (a duration of
-    2023 years would otherwise pass for the year 2023)."""
-    return isinstance(value, (int, np.integer)) and not isinstance(
-        value, (bool, np.bool_, np.timedelta64)
-    )
+    """A Python or NumPy integer, by exact type: not a boolean, not a
+    subclass (whose comparison and hash are its own), and not a NumPy
+    duration, which NumPy stores as an integer count of its unit's ticks (a
+    duration of 2023 years would otherwise pass for the year 2023)."""
+    kind = type(value)
+    return kind is int or kind in _NUMPY_INTEGER_TYPES
 
 
 def _float_values(
@@ -1093,12 +1188,85 @@ _NOT_A_NUMBER = (
 )
 
 
+def _checked_floats(name: str, table: Any) -> dict[int, Any]:
+    """A series table read once: each year as a plain integer, each value
+    :func:`_as_float` reads as that float, and every other value as given,
+    for the checks that refuse it by name. A year that is not an integer
+    (:func:`_is_integer`), or one given twice, is refused."""
+    if not isinstance(table, Mapping):
+        raise BackcastInputError(
+            f"Series {name!r} maps years to values, not {_shown(table)}."
+        )
+    checked: dict[int, Any] = {}
+    for year, value in list(table.items()):
+        if not _is_integer(year):
+            raise BackcastInputError(
+                f"Series {name!r} has a year that is not an integer: {_shown(year)}."
+            )
+        key = int(year)
+        if key in checked:
+            raise BackcastInputError(f"Series {name!r} gives {key} more than once.")
+        held = _as_float(value)
+        checked[key] = value if held is None else held
+    return checked
+
+
+def _checked_tables(tables: Any, kind: str) -> dict[str, dict[int, Any]]:
+    """Series tables read once: each name as a plain string (a subclass's
+    comparison never decides a lookup), each table by
+    :func:`_checked_floats`."""
+    checked: dict[str, dict[int, Any]] = {}
+    for name, table in list(tables.items()):
+        if not isinstance(name, str):
+            raise BackcastInputError(
+                f"Series {kind} are named by strings, not {_shown(name)}."
+            )
+        plain = str.__str__(name)
+        if plain in checked:
+            raise BackcastInputError(f"Series {kind} name {plain!r} more than once.")
+        checked[plain] = _checked_floats(plain, table)
+    return checked
+
+
+def _check_demographic_counts(projection: Any, what: str) -> None:
+    """Refuse a projection holding a nonzero cell count below a float's
+    normal range. The projection holds its counts as floats, so the harness
+    cannot tell whether such a count was rounded on the way in (3e-324 and
+    7e-324 both read as 5e-324, and would grow by 1, not 7/3): it refuses
+    every one, one a float holds exactly included."""
+    try:
+        counts = np.asarray(projection.counts[CELL_COUNT], dtype=float)
+    except (TypeError, ValueError) as error:
+        raise BackcastInputError(
+            f"{what} has a cell count that is not a real number: {error}"
+        ) from error
+    below = int(np.count_nonzero((counts != 0) & (np.abs(counts) < sys.float_info.min)))
+    if below:
+        raise BackcastInputError(
+            f"{what} has {below} nonzero cell counts below a float's normal "
+            "range. A float holds such a count with fewer than 53 bits, so "
+            "the harness cannot establish its original precision, and growth "
+            "from it could be rounded."
+        )
+
+
+def _identifier(value: Any) -> str | None:
+    """``value`` as a series identifier: a non-empty plain string with no
+    surrounding spaces, read as its characters before it is checked, so a
+    subclass's own comparison can neither pass the check nor match another
+    series later. None for anything else."""
+    if not isinstance(value, str):
+        return None
+    plain = str.__str__(value)
+    return plain if plain and plain == plain.strip() else None
+
+
 def _as_float(value: Any) -> float | None:
     """``value`` as a float, when it is a real number a float holds to one
-    part in 2**53 of it; None otherwise. The float is read from the exact
-    value, rounded once, and the value's own conversion must agree with it:
-    a number type whose conversion disagrees (a subclass that converts 2 to
-    1, say) is refused, so every later conversion reads this float.
+    part in 2**53 of it; None otherwise. Only a number of a type
+    :func:`_exact` reads, and not a boolean, is read, once: the float is
+    its exact value rounded once, so a subclass that converts 2 to 1, or
+    gives another value on a later read, is refused.
 
     Below a float's normal range rounding is not relative: decimals 3e-324
     and 7e-324 both read as 5e-324 and would grow by 1, not 7/3. Decided on
@@ -1108,31 +1276,28 @@ def _as_float(value: Any) -> float | None:
     value past a float's range is refused. NaN and infinity given as such
     (a float, a NumPy float or a decimal) are returned as themselves, for
     the checks that name them."""
-    if not isinstance(value, (numbers.Real, Decimal)) or isinstance(
-        value, (bool, np.bool_)
-    ):
-        return None
-    try:
-        converted = float(value)
-    except (OverflowError, TypeError, ValueError):
+    kind = type(value)
+    if kind is bool or kind is np.bool_:
         return None
     exact = _exact(value)
     if exact is None:
-        # NaN and infinity pass as themselves. Any other value whose exact
+        # NaN and infinity of a float or decimal type pass as themselves (a
+        # signalling NaN converts to none). Any other value whose exact
         # value is unknown is refused: a NumPy duration, whose float is its
         # count of ticks with the unit dropped; a decimal far past a float's
-        # range or below its least subnormal; or a real type the harness
-        # does not know, whose float may round it unseen.
-        if isinstance(value, Decimal):
-            return None if value.is_finite() else converted
-        if isinstance(value, (float, np.floating)) and not math.isfinite(converted):
-            return converted
+        # range or below its least subnormal; a subclass of a number type; or
+        # a real type the harness does not know, whose float may round it
+        # unseen.
+        if kind is Decimal:
+            if value.is_finite() or value.is_snan():
+                return None
+            return float(value)
+        if kind is float or kind in _NUMPY_FLOAT_TYPES:
+            return float(value)
         return None
     try:
         held = float(exact)
     except OverflowError:
-        return None
-    if converted != held or not math.isfinite(held):
         return None
     if abs(exact) >= _MIN_NORMAL:
         return held
@@ -1147,12 +1312,6 @@ def _is_number(value: Any) -> bool:
     """Whether ``value`` is a real number a float holds to one part in 2**53
     of it, or NaN or infinity given as such (:func:`_as_float`)."""
     return _as_float(value) is not None
-
-
-def _is_identifier(value: Any) -> bool:
-    """A series identifier: a non-empty string with no surrounding spaces,
-    never coerced, so a padded copy cannot pass for another series."""
-    return isinstance(value, str) and bool(value.strip()) and value == value.strip()
 
 
 @dataclass(frozen=True)
@@ -1202,12 +1361,13 @@ class Actual:
             )
         # Plain strings, so a subclass's own repr never reaches a message.
         object.__setattr__(self, "quantity", str.__str__(self.quantity))
-        if not _is_identifier(self.series):
+        series = _identifier(self.series)
+        if series is None:
             raise BackcastInputError(
                 f"Actual for {self.quantity!r} names no series identifier (a "
                 f"non-empty string with no surrounding spaces): {_shown(self.series)}."
             )
-        object.__setattr__(self, "series", str.__str__(self.series))
+        object.__setattr__(self, "series", series)
         # Checked as its characters: a string subclass's own comparison
         # could pass a kind it does not hold.
         if not isinstance(self.kind, str) or str.__str__(self.kind) not in ACTUAL_KINDS:
@@ -1235,6 +1395,7 @@ class Actual:
             )
         # Read once; each value as the float of its exact value.
         items = list(self.values.items())
+        exacts = [_exact(value) for _, value in items]
         converted = [_as_float(value) for _, value in items]
         if any(value is None for value in converted):
             raise BackcastInputError(
@@ -1250,7 +1411,10 @@ class Actual:
             str.__str__(metric): value
             for (metric, _), value in zip(items, converted, strict=True)
         }
-        exact = {str.__str__(metric): _exact(value) for metric, value in items}
+        exact = {
+            str.__str__(metric): each
+            for (metric, _), each in zip(items, exacts, strict=True)
+        }
         unknown = sorted(set(values) - set(METRICS))
         if unknown:
             raise BackcastInputError(
@@ -1486,29 +1650,34 @@ class ProjectionInputs:
                 f"vintage must be one of {VINTAGES}, got {_shown(self.vintage)}."
             )
         object.__setattr__(self, "vintage", str.__str__(self.vintage))
-        # A cell count below a float's normal range lost precision when the
-        # projection read it as a float (3e-324 and 7e-324 both read as
-        # 5e-324): refused, as the harness refuses such a value elsewhere.
-        if isinstance(self.demographics, DemographicProjection):
-            counts = np.asarray(self.demographics.counts[CELL_COUNT], dtype=float)
-            below = int(
-                np.count_nonzero((counts != 0) & (np.abs(counts) < sys.float_info.min))
+        # The series are read once, before any check, and stored as read:
+        # names as plain strings, years as integers, each value a float holds
+        # as the float of its exact value, so a method reads the float the
+        # checks read, never a second conversion of the value given. Any
+        # other value is kept as given, for the checks that refuse it.
+        if isinstance(self.series, SeriesProjection):
+            object.__setattr__(
+                self,
+                "series",
+                replace(
+                    self.series,
+                    totals=_checked_tables(self.series.totals, "totals"),
+                    indices=_checked_tables(self.series.indices, "indices"),
+                ),
             )
-            if below:
-                raise BackcastInputError(
-                    f"The demographic projection has {below} nonzero cell counts "
-                    "below a float's normal range, which a float holds with fewer "
-                    "than 53 bits; growth from them would be rounded."
-                )
+        if isinstance(self.demographics, DemographicProjection):
+            _check_demographic_counts(self.demographics, "The demographic projection")
         for label, value in (
             ("demographics_series", self.demographics_series),
             ("population_series", self.population_series),
         ):
-            if not _is_identifier(value):
+            plain = _identifier(value)
+            if plain is None:
                 raise BackcastInputError(
                     f"ProjectionInputs.{label} is empty or not a series identifier "
                     f"(a non-empty string with no surrounding spaces): {_shown(value)}."
                 )
+            object.__setattr__(self, label, plain)
         cells = tuple(self.demographics.cells)
         if len(set(cells)) != len(cells):
             raise BackcastInputError(
@@ -1523,9 +1692,11 @@ class ProjectionInputs:
                 "population maps years to totals, column_series maps columns "
                 "to series names, and series_ids maps totals to identifiers."
             )
+        # Read once: each total checked and stored from one snapshot.
+        given = list(self.population.items())
         bad = [
             f"{_shown(year)}: {_shown(value)}"
-            for year, value in self.population.items()
+            for year, value in given
             if not _is_number(value)
         ]
         if bad:
@@ -1535,28 +1706,35 @@ class ProjectionInputs:
                 "holds only past its range or rounded below its normal range: "
                 f"{', '.join(bad)}."
             )
-        if any(not _is_integer(year) for year in self.population):
+        if any(not _is_integer(year) for year, _ in given):
             raise BackcastInputError(
                 "Population years must be integers: "
-                f"{', '.join(_shown(year) for year in self.population)}."
+                f"{', '.join(_shown(year) for year, _ in given)}."
             )
-        population = {
-            int(year): _as_float(value) for year, value in self.population.items()
-        }
+        population = {int(year): _as_float(value) for year, value in given}
+        if len(population) != len(given):
+            raise BackcastInputError("The population series gives a year twice.")
         if any(not math.isfinite(v) or v <= 0 for v in population.values()):
             raise BackcastInputError("Population totals must be finite and positive.")
-        object.__setattr__(
-            self, "column_series", MappingProxyType(dict(self.column_series))
-        )
-        series_ids = dict(self.series_ids)
-        if any(
-            not isinstance(name, str) or not _is_identifier(value)
-            for name, value in series_ids.items()
-        ):
-            raise BackcastInputError(
-                "series_ids maps each total's name to a non-empty string "
-                "identifier with no surrounding spaces; it holds another value."
-            )
+        # Column and series names, and series identifiers, as plain strings.
+        column_series = {}
+        for column, name in list(self.column_series.items()):
+            if not isinstance(column, str) or not isinstance(name, str):
+                raise BackcastInputError(
+                    "column_series maps column names to series names, both "
+                    f"strings: {_shown(column)}: {_shown(name)}."
+                )
+            column_series[str.__str__(column)] = str.__str__(name)
+        object.__setattr__(self, "column_series", MappingProxyType(column_series))
+        series_ids = {}
+        for name, value in list(self.series_ids.items()):
+            plain = _identifier(value)
+            if not isinstance(name, str) or plain is None:
+                raise BackcastInputError(
+                    "series_ids maps each total's name to a non-empty string "
+                    "identifier with no surrounding spaces; it holds another value."
+                )
+            series_ids[str.__str__(name)] = plain
         totals = set(self.series.totals)
         unnamed = sorted(totals - set(series_ids))
         if unnamed:
@@ -1939,14 +2117,18 @@ class ProjectionMethod:
                 f"{list(self.cell_projection.cells)}, not its own "
                 f"{list(self.reweights_to or ())}."
             )
-        if (
-            self.cell_series is not None
-            and not isinstance(self.cell_series, Mapping)
-            and not _is_identifier(self.cell_series)
-        ):
-            raise ValueError(
-                f"Method {self.name!r} cell_series is not a series identifier (a "
-                f"non-empty string with no surrounding spaces): {_shown(self.cell_series)}."
+        if self.cell_series is not None and not isinstance(self.cell_series, Mapping):
+            plain = _identifier(self.cell_series)
+            if plain is None:
+                raise ValueError(
+                    f"Method {self.name!r} cell_series is not a series identifier (a "
+                    f"non-empty string with no surrounding spaces): "
+                    f"{_shown(self.cell_series)}."
+                )
+            object.__setattr__(self, "cell_series", plain)
+        if self.cell_projection is not None:
+            _check_demographic_counts(
+                self.cell_projection, f"Method {self.name!r} cell_projection"
             )
         if isinstance(self.cell_series, Mapping):
             margins = {}
@@ -1958,12 +2140,13 @@ class ProjectionMethod:
                         f"Method {self.name!r} names a cell_series margin {key} "
                         f"outside its cells {list(self.reweights_to or ())}."
                     )
-                if not _is_identifier(series):
+                plain = _identifier(series)
+                if plain is None:
                     raise ValueError(
                         f"Method {self.name!r} names an empty series for {key}, or "
                         f"one with surrounding spaces: {_shown(series)}."
                     )
-                margins[key] = series
+                margins[key] = plain
             object.__setattr__(self, "cell_series", MappingProxyType(margins))
         if isinstance(self.cells_projected, Mapping):
             if not isinstance(self.cell_series, Mapping):
@@ -2284,10 +2467,13 @@ def require_cell_coverage(
             f"{columns}."
         )
     base = projection.for_year(base_year)
-    positive = base.loc[base[CELL_COUNT] > 0, columns]
-    unmatched = ~pd.MultiIndex.from_frame(occupied).isin(
-        pd.MultiIndex.from_frame(positive.reset_index(drop=True))
-    )
+    positive = [
+        tuple(row)
+        for row in base.loc[base[CELL_COUNT] > 0, columns].itertuples(index=False)
+    ]
+    # Compared exactly, as provenance compares them (:func:`_in_cells`): an
+    # int64 2**53 + 1 is in no cell coded as the float 2**53.
+    unmatched = ~_in_cells(occupied, columns, positive)
     if unmatched.any():
         examples = (
             occupied[unmatched].drop_duplicates().head(5).to_dict(orient="records")
@@ -2582,7 +2768,7 @@ def _year_value(value: Any, key: str = "year") -> int | None:
     if _is_integer(value):
         return int(value)
     if isinstance(value, str):
-        match = _YEAR_TEXT.fullmatch(value.strip())
+        match = _YEAR_TEXT.fullmatch(str.__str__(value).strip())
         if match is not None:
             return int(match.group(1))
     raise BackcastInputError(f"Frame metadata {key}={_shown(value)} is not a year.")
@@ -2941,7 +3127,7 @@ def _only_cell_persons(
             keep &= condition.mask(_column_values(person[condition.column]))
         # Compared exactly, as the filters select the cells: an age of 30
         # matches a cell coded 30.0, and 2**53 + 1 never matches 2**53.
-        if not _in_cells(person.loc[keep], columns, cells).all():
+        if not _in_cells(person.loc[keep, columns], columns, cells).all():
             return False
     return True
 
@@ -2950,21 +3136,61 @@ def _in_cells(
     table: pd.DataFrame, columns: Sequence[str], cells: Sequence[tuple[Any, ...]]
 ) -> np.ndarray:
     """Whether each row of ``table`` holds, in ``columns``, the values of one
-    of ``cells``, each compared exactly (:func:`_isin_exactly`): pandas
+    of ``cells``, each compared exactly (:func:`_member_key`): pandas
     compares an integer with a float as floats, so 2**53 + 1 would match a
-    cell coded 2**53."""
-    values = [_column_values(table[column]) for column in columns]
+    cell coded 2**53. Each column is looked up once among its cells' values
+    (:func:`_member_codes`), and each row's codes once among the cells'."""
     found = np.zeros(len(table), dtype=bool)
-    for cell in cells:
-        match = np.ones(len(table), dtype=bool)
-        for column, column_values, value in zip(columns, values, cell, strict=True):
-            try:
-                match &= _isin_exactly(column_values, (value,))
-            except TypeError as error:
-                raise BackcastInputError(
-                    f"Cell column {column!r} cannot be compared with a cell: {error}"
-                ) from error
-        found |= match
+    if not len(cells) or not len(table):
+        return found
+    columns = list(columns)
+    try:
+        cell_keys = [tuple(_member_key(value) for value in cell) for cell in cells]
+    except TypeError as error:
+        raise BackcastInputError(
+            f"A cell of {columns} cannot be compared: {error}"
+        ) from error
+    known = np.ones(len(table), dtype=bool)
+    row_codes = []
+    cell_codes = []
+    sizes = []
+    for at, column in enumerate(columns):
+        keys = list(dict.fromkeys(key[at] for key in cell_keys))
+        try:
+            codes = _member_codes(_column_values(table[column]), keys)
+        except TypeError as error:
+            raise BackcastInputError(
+                f"Cell column {column!r} cannot be compared with a cell: {error}"
+            ) from error
+        known &= codes >= 0
+        row_codes.append(codes)
+        position = {key: index for index, key in enumerate(keys)}
+        cell_codes.append([position[key[at]] for key in cell_keys])
+        sizes.append(len(keys))
+    # A cell holding a missing value matches no row.
+    wanted = {
+        codes
+        for codes, keys in zip(zip(*cell_codes, strict=True), cell_keys, strict=True)
+        if None not in keys
+    }
+    rows = np.flatnonzero(known)
+    if not len(rows) or not wanted:
+        return found
+    if math.prod(sizes) < 2**62:
+        # Each row's codes as one integer, in mixed radix, looked up at once.
+        index = np.zeros(len(rows), dtype=np.int64)
+        for codes, size in zip(row_codes, sizes, strict=True):
+            index = index * size + codes[rows]
+        targets = []
+        for codes in wanted:
+            number = 0
+            for code, size in zip(codes, sizes, strict=True):
+                number = number * size + code
+            targets.append(number)
+        found[rows] = np.isin(index, np.array(targets, dtype=np.int64))
+    else:
+        stacked = np.stack([codes[rows] for codes in row_codes], axis=1)
+        found[rows] = [tuple(each) in wanted for each in stacked.tolist()]
     return found
 
 
@@ -3103,7 +3329,8 @@ def _fits_input(
 ) -> tuple[bool, bool]:
     """Whether a row whose statistic is an input's own fits its actual, and
     whether, not fitting, it grows as an input of the other kind (log
-    growths within :data:`SAME_SERIES_GROWTH_RTOL`).
+    growths that could be within :data:`SAME_SERIES_GROWTH_RTOL`, allowing
+    for rounding).
 
     Called only once the row is shown to measure the input's statistic: the
     same series, and the population or exactly the columns a total
@@ -3114,8 +3341,9 @@ def _fits_input(
     identity; it never establishes one.
 
     An input of the other kind does not fit: a projection is scored against
-    the outturn, and an outturn against a projection. When the two grow
-    alike (within :data:`SAME_SERIES_GROWTH_RTOL` in log growth) the row stays
+    the outturn, and an outturn against a projection. When the two could
+    grow alike (log growths that could be within
+    :data:`SAME_SERIES_GROWTH_RTOL`, allowing for rounding) the row stays
     held out and is flagged: an independent forecast can be right, and an
     input mislabelled by kind looks the same, so a reader checks the
     flagged rows' provenance.
@@ -3164,8 +3392,9 @@ def _role(
     other kind that it measures, and whether
     the row, held out as part of a total's statistic, is predicted to grow
     and grows as the total under a method that grows each column by it,
-    aggregated where the method keeps each column's growth (each in log
-    growth within :data:`SAME_SERIES_GROWTH_RTOL`).
+    aggregated where the method keeps each column's growth (each flag on
+    log growths that could be within :data:`SAME_SERIES_GROWTH_RTOL`,
+    allowing for rounding).
 
     It fits the row only when the statistic it fits is the one the row
     scores, and that is decided from declarations, never from the actual's
@@ -3761,12 +3990,13 @@ def backcast_report(result: BackcastResult) -> dict[str, Any]:
                 "only when the method's predicted growth is also the input's "
                 "(log growths within 1e-9); same_growth_other_kind flags a "
                 "held-out row that grows as an input of the other kind that the "
-                "method grows it by (log growths within 1e-9; for a count of "
+                "method grows it by (log growths that could be within 1e-9, "
+                "allowing for rounding; for a count of "
                 "one fitted cell of the other kind, its actual compared with "
                 "the cell's input); "
                 "same_growth_part_of_total flags a held-out part of a total's "
                 "statistic that is predicted to grow and grows as the total "
-                "(log growths within 1e-9), under a method "
+                "(log growths that could be within 1e-9), under a method "
                 "that grows each column by it, aggregated where the method "
                 "keeps each column's growth; flags never move a row; any "
                 "unscorable row (a predicted target-year level that is zero, "
@@ -3935,8 +4165,9 @@ def backcast_markdown(result: BackcastResult) -> str:
             "The population and a total measure the input's own statistic. A "
             "count of one cell the method fits is flagged on the cell's growth "
             "alone, which does not show the method kept the persons the fit "
-            "set. Its actual grows as that input does (log growths within "
-            "1e-9): an independent forecast that was right, or an "
+            "set. Its actual grows as that input does (log growths that "
+            "could be within 1e-9, allowing for rounding): an independent "
+            "forecast that was right, or an "
             "input whose vintage is mislabelled. Check its provenance before "
             "reading the row as evidence.",
         ]
@@ -3957,7 +4188,8 @@ def backcast_markdown(result: BackcastResult) -> str:
             "so it is another statistic and held out. The method grows each "
             "column by the total, on an entity where it keeps each column's "
             "growth, and both the prediction and the actual grow as the total "
-            "(log growths within 1e-9), so the error is about zero by "
+            "(log growths that could be within 1e-9, allowing for rounding), "
+            "so the error is about zero by "
             "construction. That is evidence if the "
             "total measures every column, and a fit if it measures only this "
             "row's: then declare its columns in total_columns.",

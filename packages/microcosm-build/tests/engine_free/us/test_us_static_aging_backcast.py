@@ -1837,3 +1837,49 @@ def test_the_base_reader_takes_only_an_integer_year(tmp_path):
             us.read_us_base_frame(tmp_path / "base.h5", year)
     frame = us.read_us_base_frame(tmp_path / "base.h5", np.int64(BASE))
     assert frame.metadata["time_period"] == BASE
+
+
+def test_parsers_read_numbers_as_the_file_writes_them():
+    """The round-17 review's fourth finding. The Census, FNS and CBO parsers
+    are public and take any bytes or text, and each read a value through a
+    float first, so 3e-324 and 7e-324 both became 5e-324 before any check.
+    Census codes and counts are now read as whole numbers from their digits,
+    CBO tokens as the decimals they write, and FNS totals as numbers of at
+    least one."""
+    import openpyxl
+
+    tiny = "0." + "0" * 323 + "3"
+    data = us.read_capture(us.CENSUS_CAPTURE)
+    table = pd.read_csv(io.BytesIO(data), dtype=str)
+    for column, value in (
+        ("POPESTIMATE2024", tiny),
+        ("POPESTIMATE2024", "3e-324"),
+        ("POPESTIMATE2024", ""),
+        ("POPESTIMATE2024", str(2**53)),
+        ("AGE", "4e1"),
+    ):
+        changed = table.copy()
+        changed.loc[0, column] = value
+        with pytest.raises(BackcastInputError, match="The Census file has a"):
+            us.census_population(changed.to_csv(index=False).encode())
+    # A whole number written with a zero fraction reads as the number.
+    written = table.assign(AGE=table["AGE"] + ".0")
+    assert us.census_population(written.to_csv(index=False).encode()).equals(
+        us.census_population(data)
+    )
+
+    captures = us.load_captures()
+    oasi, _ = us._cbo_rendering(us.CBO_OASI_CAPTURE, captures)
+    di, _ = us._cbo_rendering(us.CBO_DI_CAPTURE, captures)
+    with pytest.raises(BackcastInputError, match=r"hold to one part in 2\*\*53"):
+        us.cbo_beneficiaries(oasi.replace("62,461", tiny, 1), di)
+
+    workbook = openpyxl.load_workbook(io.BytesIO(us.read_capture("fns_snap_FY24.xlsx")))
+    rows = workbook["US Summary"].iter_rows()
+    total = next(row for row in rows if str(row[0].value).strip() == "Total")
+    for value in (3e-324, 0.5, "1,000", None, True):
+        total[1].value = value
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        with pytest.raises(BackcastInputError, match="Total row's households is"):
+            us.fns_snap_summary(buffer.getvalue(), 2024)

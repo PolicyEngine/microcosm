@@ -428,31 +428,32 @@ def census_population(data: bytes) -> pd.DataFrame:
     ``sex`` is the file's code (0 both, 1 male, 2 female) and ``age`` its
     single year (100 is 100 and over; 999 is all ages). The file must carry
     every year in :data:`CENSUS_YEARS`, and every year exactly the sexes and
-    ages above (integral codes, no others), with finite non-negative counts
-    that add up: single ages to the all-ages row, and male plus female to
-    both sexes.
+    ages above (integral codes, no others), with non-negative counts that
+    add up: single ages to the all-ages row, and male plus female to both
+    sexes. Every code and count is read from the digits the file writes, as
+    a whole number (:func:`_census_whole`), never through a float first.
     """
-    table = pd.read_csv(io.BytesIO(data))
+    table = pd.read_csv(io.BytesIO(data), dtype=str, keep_default_na=False)
     columns = [c for c in table.columns if re.fullmatch(r"POPESTIMATE\d{4}", c)]
     if not {"SEX", "AGE"} <= set(table.columns) or not columns:
         raise BackcastInputError(
             "The Census file lacks SEX, AGE or POPESTIMATE<year> columns."
         )
+    whole = table[["SEX", "AGE"]].copy()
     for column in ("SEX", "AGE"):
-        codes = pd.to_numeric(table[column], errors="coerce")
-        if codes.isna().any() or (codes % 1 != 0).any():
-            raise BackcastInputError(
-                f"The Census file has a missing or non-integer {column} code."
-            )
-    long = table.melt(
+        whole[column] = _census_whole(table[column], f"{column} code")
+    for column in columns:
+        whole[column] = _census_whole(table[column], f"{column} count")
+    long = whole.melt(
         id_vars=["SEX", "AGE"], value_vars=columns, var_name="column", value_name="n"
     )
     result = pd.DataFrame(
         {
             "year": long["column"].str.removeprefix("POPESTIMATE").astype(int),
-            "sex": pd.to_numeric(long["SEX"]).astype(int),
-            "age": pd.to_numeric(long["AGE"]).astype(int),
-            "count": pd.to_numeric(long["n"], errors="coerce").astype(float),
+            "sex": long["SEX"].astype(int),
+            "age": long["AGE"].astype(int),
+            # Whole numbers below 2**53, so each float is exact.
+            "count": long["n"].astype(float),
         }
     )
     if result.duplicated(["year", "sex", "age"]).any():
@@ -465,6 +466,31 @@ def census_population(data: bytes) -> pd.DataFrame:
         )
     _check_census(result)
     return result
+
+
+_WHOLE_TOKEN = re.compile(r"[+-]?[0-9]+(?:\.0*)?")
+
+
+def _census_whole(values: pd.Series, what: str) -> pd.Series:
+    """A Census column's values as the whole numbers its text writes, read
+    from the digits (``40`` or ``40.0``). The file writes every code and
+    count as an integer, so a blank, fractional or exponent-written value is
+    refused, as is one of 2**53 or more, which a float would round: no
+    value is read through a float first (3e-324 and 7e-324 would both read
+    as 5e-324)."""
+    tokens = values.astype(str).str.strip()
+    bad = ~tokens.str.fullmatch(_WHOLE_TOKEN)
+    if bad.any():
+        raise BackcastInputError(
+            f"The Census file has a missing or non-integer {what}: "
+            f"{tokens[bad].iloc[0]!r}."
+        )
+    numbers = [int(Decimal(token)) for token in tokens]
+    if any(abs(number) >= 2**53 for number in numbers):
+        raise BackcastInputError(
+            f"The Census file has a {what} of 2**53 or more, which a float rounds."
+        )
+    return pd.Series(numbers, index=values.index, dtype="int64")
 
 
 def _check_census(population: pd.DataFrame) -> None:
@@ -647,7 +673,11 @@ def fns_snap_summary(data: bytes, fiscal_year: int) -> dict[str, float]:
     """FNS ``US Summary`` fiscal-year total row.
 
     Returns average monthly ``households`` and ``persons`` and annual
-    ``benefits`` in dollars.
+    ``benefits`` in dollars. Each must be a number of at least one: a
+    national total below one household, person or dollar is not a total,
+    and the workbook reader hands over each cell as a float already, so one
+    that small could have been rounded (3e-324 and 7e-324 both read as
+    5e-324). A number of at least one is a float to one part in 2**53.
     """
     try:
         import openpyxl
@@ -681,8 +711,21 @@ def fns_snap_summary(data: bytes, fiscal_year: int) -> dict[str, float]:
         raise BackcastInputError(
             f"The FNS US Summary should have one Total row; found {len(totals)}."
         )
-    households, persons, benefits = (float(v) for v in totals[0][1:4])
-    return {"households": households, "persons": persons, "benefits": benefits}
+    cells = tuple(totals[0][1:4])
+    found = {}
+    for label, cell in zip(("households", "persons", "benefits"), cells, strict=False):
+        number = _as_float(cell)
+        if number is None or not math.isfinite(number) or number < 1:
+            raise BackcastInputError(
+                f"The FNS US Summary Total row's {label} is {cell!r}, not a "
+                "finite number of at least one."
+            )
+        found[label] = number
+    if len(found) != 3:
+        raise BackcastInputError(
+            "The FNS US Summary Total row lacks households, persons or benefits."
+        )
+    return found
 
 
 _CBO_VALUE = re.compile(r"-?\d[\d,]*(?:\.\d+)?|\*{1,2}|n\.a\.")
@@ -698,6 +741,10 @@ def _cbo_section(
     Keys are (heading, label); a heading is a line without values, such as
     "Survivors". Values are by the table's twelve year columns; ``*``,
     ``**`` and ``n.a.`` (under half a unit, or not applicable) are None.
+    Each other value is read as the decimal it writes and refused when a
+    float does not hold it to one part in 2**53 (:func:`_cbo_number`): a
+    long decimal below a float's normal range would otherwise round, and
+    two of them to one value.
     Every row must carry exactly as many values as the header has columns:
     the twelve years, then the two multi-year sums where the header has
     them, so a dropped or shifted cell is refused rather than misread.
@@ -747,13 +794,27 @@ def _cbo_section(
             raise BackcastInputError(f"The CBO table repeats {heading}: {label}.")
         rows[(heading, label)] = {
             year: (
-                None if token in ("*", "**", "n.a.") else float(token.replace(",", ""))
+                None
+                if token in ("*", "**", "n.a.")
+                else _cbo_number(token, f"{heading}: {label}", year)
             )
             for year, token in zip(years, tokens[: len(years)], strict=True)
         }
     if not rows:
         raise BackcastInputError(f"The CBO section {start!r} has no rows.")
     return rows
+
+
+def _cbo_number(token: str, row: str, year: int) -> float:
+    """A CBO value token as the float of the decimal it writes, refused when
+    a float does not hold it to one part in 2**53 (:func:`_as_float`)."""
+    number = _as_float(Decimal(token.replace(",", "")))
+    if number is None:
+        raise BackcastInputError(
+            f"The CBO row {row} has {_number_text(token.replace(',', ''))} in "
+            f"{year}, which a float does not hold to one part in 2**53."
+        )
+    return number
 
 
 def _cbo_total(
@@ -1350,9 +1411,10 @@ def chronicle_soi_actuals(
     feed with no wage rows for any of ``years`` (both years of a run) is
     refused. Each line is read as :func:`read_series` reads a file: a
     repeated key is refused, and numbers are read as the decimals the
-    file writes and checked by :class:`Actual`, so a value a float rounds
-    below its normal range, or holds only past its range, is refused (a
-    file of another digest may hold one).
+    file writes and checked by :class:`Actual`, so a value past a float's
+    range is refused, as is one below its normal range that a float holds
+    only rounded by more than one part in 2**53 (a file of another digest
+    may hold one); one below it that rounds by less passes.
     """
     from microcosm.build.us_runtime.chronicle_feed import load_us_chronicle_feed
 

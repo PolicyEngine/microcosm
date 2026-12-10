@@ -132,6 +132,18 @@ such as bounded raking or added margins, plug in the same way.
   and a prediction with one is unscorable. Actual levels are finite and
   positive, so a targeted row is always scorable.
 
+  The harness reads a number only when its type is exactly a Python
+  `bool`, `int`, `float`, `Fraction` or `Decimal`, or one of NumPy's own
+  boolean, integer or float scalar types. A subclass of any of them is
+  refused, since its own operations could give another value on each read.
+  A string is read as its characters before any check, and each input is
+  read once and stored as read. The harness trusts the code and containers
+  it is given (method callables, the frame, the projection classes) and
+  checks the values they hold. Filters and cells compare a unit's value
+  with an allowed or cell value alike: a string only with a string, a
+  number by its exact value; anything else, on either side, is refused by
+  column.
+
   A count of cells the method fits, one or several, is held out. When the
   method fits each cell's growth (`fits_cell_growth`), every person it
   counts, in both frames, is in a selected cell and the cells are of the
@@ -155,10 +167,11 @@ such as bounded raking or added margins, plug in the same way.
   Part of a total's statistic is held out whatever its growth. Under a
   method that grows each column by the total, and aggregated where the
   method keeps each column's growth, a part whose predicted growth and
-  actual growth are both the total's (log growths within 1e-9, same kind)
-  scores an error of about zero by the method's algebra. That is evidence if the total measures every column,
-  and a fit if it measures that part alone and its statistic was not
-  declared, so the row is flagged (`same_growth_part_of_total`, and a
+  actual growth are both the total's (log growths that could be within
+  1e-9 after allowing for rounding, same kind) scores an error of about
+  zero by the method's algebra. That is evidence if the total measures
+  every column, and a fit if it measures that part alone and its statistic
+  was not declared, so the row is flagged (`same_growth_part_of_total`, and a
   section of the Markdown) for the declaration to be checked. The role and
   the summaries do not change.
 
@@ -169,15 +182,16 @@ such as bounded raking or added margins, plug in the same way.
   from the actuals' growth. Growth only corroborates them: when a row would
   be targeted, the input must be shown to grow as the actual does (log
   growths within 1e-9, after allowing for rounding), or the run is refused:
-  an input and an actual that claim one statistic but grow apart are two
-  vintages, and a pair within 2e-11 of the tolerance cannot be told from
-  one. When the input a method grows a
-  row by is of one kind and grows as an actual of the other (log growths
-  within 1e-9), the row stays held out and is flagged
-  (`same_growth_other_kind`, and a section of the Markdown): an independent
-  forecast can be right, and an outturn mislabelled as a forecast
-  looks the same, so the flag asks the reader to check its provenance. A
-  quantity's actuals must be of one kind in both years.
+  an input and an actual that claim one statistic but grow apart contradict
+  that claim (two vintages, say, or a misread value), and a pair within
+  2e-11 of the tolerance cannot be told either way. When the input a
+  method grows a row by is of one kind and grows as an actual of the other
+  (log growths that could be within 1e-9, allowing for rounding), the row
+  stays held out and is flagged (`same_growth_other_kind`, and a section
+  of the Markdown): an independent forecast can be right, and an outturn
+  mislabelled as a forecast looks the same, so the flag asks the reader to
+  check its provenance. A quantity's actuals must be of one kind in both
+  years.
 
   `--series-from-engine` names engine totals from `ENGINE_OUTTURNS`, a
   registry by policyengine-us version of which parameter holds which outturn
@@ -374,10 +388,10 @@ uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-
   `series_ids` entry for no total is refused. Numbers are read as the
   decimals the file writes: one a float holds only past its range, or
   below its normal range to more than one part in 2**53 of it (3e-324 and
-  7e-324 would both read as 5e-324), is refused by name and year. In this example the four
-  types follow the payments total, which therefore measures their sum (no
-  `total_columns` needed), so `ssa_oasdi_benefit_payments` is its
-  statistic:
+  7e-324 would both read as 5e-324), is refused by name and year. In this
+  example the four types follow the payments total, which therefore
+  measures their sum (no `total_columns` needed), so
+  `ssa_oasdi_benefit_payments` is its statistic:
 
   ```json
   {
