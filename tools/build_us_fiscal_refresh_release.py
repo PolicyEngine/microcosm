@@ -7157,7 +7157,10 @@ PostExportKey = tuple[str, int, str | None]
 #: ``medicaid_slcsp_state_average_cost_index`` and
 #: ``medicaid_slcsp_state_denominator`` sum person weights by state
 #: (``sum_by_state``) and feed ``medicaid_cost_if_enrolled``, and through it
-#: ``medicaid_cost``, ``medicaid`` and ``household_health_benefits``; the two
+#: ``medicaid_cost``, ``medicaid`` and ``household_health_benefits``. From
+#: 2.180.7, ``medicaid_cost_if_enrolled`` reads
+#: ``medicaid_slcsp_relative_cost_index`` instead, which sums person weights
+#: by state and cost cell (``sum_by_state_and_group``). The two
 #: income deciles are weighted ranks over every household or SPM unit. Batched
 #: target materialization and the input-stage passes (through
 #: ``household_batches.refuse_batch_population_aggregates``) and multi-batch
@@ -7184,7 +7187,9 @@ TARGET_POPULATION_AGGREGATE_REMEDY = (
 
 #: policyengine-us formulas whose value reads the engine's ``baseline`` branch,
 #: which a batch reform engine does not have. ``medicaid_slcsp_state_denominator``
-#: holds a reform at the baseline's denominator; the others reach
+#: holds a reform at the baseline's denominator, and from policyengine-us
+#: 2.180.7 ``medicaid_slcsp_relative_cost_index`` returns the baseline's
+#: index on a reform branch; the others reach
 #: ``get_behavioral_response_measurements``, which measures a reform against
 #: ``get_branch("baseline")`` and would measure it against itself here. A reform
 #: pass refuses an engine that computed any of them, whatever its batch count;
@@ -11139,8 +11144,9 @@ def _refuse_batch_baseline_branch_readers(
 
     The engine has no ``baseline`` branch (see ``_reform_household_income_tax``),
     so these formulas compute from the reform where an engine given
-    ``reform=`` reads the baseline: the Medicaid state denominator from the
-    reform's own enrollment, and the behavioral-response measurements against
+    ``reform=`` reads the baseline: the Medicaid cost index (the state
+    denominator, and from policyengine-us 2.180.7 the relative cost index) from
+    the reform's own enrollment, and the behavioral-response measurements against
     the reform itself. ``record_engine_branches`` must be active, so that
     branches a formula created and then deleted are read too. The base frame
     holds no formula-owned column (``_assert_no_formula_owned_columns``), so
