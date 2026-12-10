@@ -25,6 +25,7 @@ from microcosm.calibrate import (
     kl_distance,
 )
 from microcosm.calibrate import raking as raking_module
+from microcosm.calibrate.raking import DEFAULT_MARGIN_TOLERANCE
 
 
 def _overlapping_problem(seed: int = 0, n: int = 12, k: int = 4):
@@ -696,7 +697,7 @@ def test_a_linear_program_model_error_is_no_infeasibility_verdict() -> None:
     problem = (np.array([[1e16]]), np.array([2e16]), np.ones(1))
     with pytest.raises(RakingConvergenceError, match="not proven infeasible") as caught:
         bounded_raking(*problem, lower=0.5, upper=3.0, max_iterations=1)
-    assert "finds weights that meet them" in str(caught.value)
+    assert "relative violations sum to at most 1e-07" in str(caught.value)
     result = bounded_raking(*problem, lower=0.5, upper=3.0)
     np.testing.assert_allclose(result.weights, [2.0], rtol=1e-9)
 
@@ -774,6 +775,79 @@ def test_duals_with_a_slightly_positive_record_term_are_shifted_into_a_proof(
         )
     assert raking_module._feasible(matrix, base, infeasible, 0.0, math.inf) is False
     assert raking_module._feasible(matrix, base, feasible, 0.0, math.inf) is None
+
+
+def test_a_weight_whose_ratio_rounds_onto_a_subnormal_lower_bound_is_no_proof() -> None:
+    """The review of round 8 of microcosm#1950: at ``L = 2 ** -1074`` and
+    ``d = 1.25``, ``d L`` rounds to ``2 ** -1074``, which meets the target
+    ``2 ** -574`` of ``X = [[2 ** 500]]`` exactly. Its exact ratio is
+    ``0.8 L``, but its float64 ratio rounds to ``L``, so the ratio check
+    accepts it, and the needed-ratio path's ``z = -1`` proved the margin
+    infeasible: a verdict on a problem raking could have returned weights
+    for. The certificate now loosens the lower bound by ``2 ** -1073``
+    absolute, so no unit multiplier proves it, and the solve does not call
+    it infeasible: it stops not proven infeasible, with no overflow warning
+    on the way."""
+    matrix, base = np.array([[2.0**500]]), np.array([1.25])
+    targets, lower = np.array([2.0**-574]), 2.0**-1074
+    witness = base * lower
+    assert witness[0] == 2.0**-1074
+    assert (matrix.T @ witness)[0] == targets[0]
+    assert Fraction(witness[0]) / Fraction(base[0]) == Fraction(4, 5) * Fraction(lower)
+    raking_module._check_ratios(witness, base, lower, math.inf, np.array([0]))
+    for sign in (1.0, -1.0):
+        assert not raking_module._proves_infeasible(
+            sparse.csr_matrix(matrix),
+            base,
+            targets,
+            lower,
+            math.inf,
+            DEFAULT_MARGIN_TOLERANCE,
+            np.array([sign]),
+        )
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            result = bounded_raking(matrix, targets, base, lower=lower)
+    except RakingInfeasibleError as error:
+        pytest.fail(f"a false infeasibility verdict: {error}")
+    except RakingError:
+        pass  # not proven infeasible: fails closed
+    else:
+        assert result.max_relative_error <= DEFAULT_MARGIN_TOLERANCE
+
+
+def test_a_stored_zero_gives_the_dense_verdict_and_leaves_the_rows_alone() -> None:
+    """The review of round 8 of microcosm#1950: ``_feasible`` built its
+    scaled matrix on the original CSR's index arrays, and
+    ``eliminate_zeros`` compacted them in place, so a stored zero
+    misaligned the rows and entries the certificate then read (an
+    ``IndexError``, not a verdict). ``X = [[1, 0], [1, 1]]`` with the zero
+    stored, ``T = [1.5, 1.2]``, ``d = 1``, bounds ``[0.5, 2]``: margin 0
+    alone needs a ratio of 0.75 and margin 1 of 1.2, but jointly the first
+    record needs 0.3. Stored and dense, the solve raises the same joint
+    ``RakingInfeasibleError``, and the program leaves its input's rows as
+    they were."""
+    dense = np.array([[1.0, 0.0], [1.0, 1.0]])
+    stored = sparse.csr_matrix(
+        (np.array([1.0, 0.0, 1.0, 1.0]), np.array([0, 1, 0, 1]), np.array([0, 2, 4])),
+        shape=(2, 2),
+    )
+    assert stored.nnz == 4
+    targets = np.array([1.5, 1.2])
+    messages = []
+    for matrix in (dense, stored):
+        with pytest.raises(RakingInfeasibleError, match="jointly") as caught:
+            bounded_raking(
+                matrix, targets, np.ones(2), lower=0.5, upper=2.0, max_iterations=1
+            )
+        messages.append(str(caught.value))
+    assert messages[0] == messages[1]
+    held = sparse.csr_matrix(stored, copy=True)
+    before = (held.indptr.copy(), held.indices.copy(), held.data.copy())
+    assert raking_module._feasible(held, np.ones(2), targets, 0.5, 2.0) is False
+    for kept, now in zip(before, (held.indptr, held.indices, held.data), strict=True):
+        np.testing.assert_array_equal(now, kept)
 
 
 def test_a_feasible_problem_highs_called_infeasible_gets_no_verdict() -> None:
@@ -992,7 +1066,8 @@ def test_a_support_sum_that_overflows_gives_no_false_verdict() -> None:
     though the ratio 0.75 meets the margin. The needed ratio is now formed
     from mantissas and powers of two: 0.75, inside the bounds. The start's
     margin sum still overflows, so the solve stops; the linear program, on
-    shares ``x d / T = 2/3``, finds weights that meet it."""
+    shares ``x d / T = 2/3``, finds weights within its own feasibility
+    tolerance of it (not a check at the caller's tolerance)."""
     matrix, base, targets = np.array([[1.0], [1.0]]), np.full(2, 1e308), [1.5e308]
     needed = raking_module._needed_ratios(
         sparse.csr_matrix(matrix), base, np.array(targets)
@@ -1001,7 +1076,7 @@ def test_a_support_sum_that_overflows_gives_no_false_verdict() -> None:
     assert needed[0] == pytest.approx(0.75, rel=1e-15, abs=0)
     with pytest.raises(RakingConvergenceError, match="not proven infeasible") as caught:
         bounded_raking(matrix, np.array(targets), base, lower=0.5, upper=2.0)
-    assert "finds weights that meet them" in str(caught.value)
+    assert "relative violations sum to at most 1e-07" in str(caught.value)
 
 
 def test_a_support_sum_that_underflows_is_still_support() -> None:

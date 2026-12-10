@@ -475,7 +475,10 @@ def _naive_proof(matrix, base, targets, lower, upper, tolerance, z) -> bool:
                 return False
             lhs += c * Fraction(upper) * (1 + slack)
         elif c < 0:
-            lhs += c * Fraction(lower) * (1 - slack)
+            lhs += c * max(
+                Fraction(lower) * (1 - slack) - raking_module._CERTIFICATE_LOWER_PAD,
+                Fraction(0),
+            )
     t = Fraction(tolerance) * (1 + Fraction(1, 2**50)) + Fraction(
         matrix.shape[0], 2**51
     ) * (1 + Fraction(tolerance))
@@ -530,6 +533,81 @@ def test_the_certificate_is_exact_rational_arithmetic(
             )
             is expected
         )
+
+
+@settings(
+    max_examples=300,
+    deadline=None,
+    derandomize=True,
+    suppress_health_check=(HealthCheck.too_slow, HealthCheck.filter_too_much),
+)
+@given(
+    steps=st.integers(min_value=1, max_value=(1 << 52) - 1),
+    bases=st.lists(st.floats(min_value=0.5, max_value=2.0**40), min_size=1, max_size=3),
+    powers=st.lists(st.integers(min_value=500, max_value=560), min_size=3, max_size=3),
+    upper=st.sampled_from((math.inf, 1.0, 4.0)),
+    multipliers=st.lists(_MULTIPLIER, min_size=1, max_size=1),
+)
+@example(
+    steps=1, bases=[1.25], powers=[500, 500, 500], upper=math.inf, multipliers=[-1.0]
+)
+@example(steps=1, bases=[1.4], powers=[520, 500, 500], upper=4.0, multipliers=[-1.0])
+@example(
+    steps=3,
+    bases=[0.75, 1.75],
+    powers=[530, 531, 500],
+    upper=math.inf,
+    multipliers=[-2.0],
+)
+def test_a_ratio_the_check_accepts_at_a_subnormal_lower_bound_proves_nothing(
+    steps, bases, powers, upper, multipliers
+) -> None:
+    """The review of round 8 of microcosm#1950: at a subnormal lower bound
+    ``L``, ``d L`` rounds absolutely (``L = 2 ** -1074`` and ``d = 1.25``
+    give ``2 ** -1074``, whose exact ratio is ``0.8 L``), and the ratio
+    check, also in float64, accepts it. The witness here is each record at
+    ``d L`` as float64 forms it, kept only when ``_check_ratios`` accepts
+    it, under one margin of power-of-two entries (so each product is exact)
+    whose target it meets to the tolerance. Such a witness defeats every
+    multiplier, the unit ones the needed-ratio path proposes included."""
+    lower = steps * 2.0**-1074
+    base = np.asarray(bases, dtype=np.float64)
+    witness = base * lower
+    assume((witness > 0.0).all())
+    try:
+        raking_module._check_ratios(witness, base, lower, upper, np.arange(base.size))
+    except raking_module.RakingError:
+        assume(False)
+    entries = [2.0**power for power in powers[: base.size]]
+    exact = sum(
+        (
+            Fraction(x) * Fraction(w)
+            for x, w in zip(entries, witness.tolist(), strict=True)
+        ),
+        Fraction(0),
+    )
+    target = _to_float(exact)
+    assume(target is not None and target > 0.0 and _close(target, exact, _WITNESS_GAP))
+    below = any(
+        Fraction(w) < Fraction(d) * Fraction(lower)
+        for w, d in zip(witness.tolist(), bases, strict=True)
+    )
+    event(f"an exact ratio below L: {below}")
+    matrix = sparse.csr_matrix(np.asarray(entries, dtype=np.float64).reshape(-1, 1))
+    for z in (
+        np.array([1.0]),
+        np.array([-1.0]),
+        np.asarray(multipliers, dtype=np.float64),
+    ):
+        assert not raking_module._proves_infeasible(
+            matrix,
+            base,
+            np.array([target]),
+            lower,
+            upper,
+            DEFAULT_MARGIN_TOLERANCE,
+            z,
+        ), (z, steps, bases, powers)
 
 
 # ---------------------------------------------------------------------------

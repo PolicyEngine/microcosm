@@ -226,7 +226,9 @@ weights meeting the cells to the tolerance would give (a Farkas
 certificate). That inequality is checked in exact rational arithmetic on
 the original rows, starting weights, targets and bounds, with the bounds and
 the tolerance loosened, never tightened, to every weight vector raking could
-return and accept. Float64 arithmetic and HiGHS only propose multipliers: a
+return and accept, including a ratio that rounds in float64's subnormals (at
+`L = 2 ** -1074` and `d = 1.25`, `d L` rounds to `2 ** -1074`, whose exact
+ratio is `0.8 L`). Float64 arithmetic and HiGHS only propose multipliers: a
 cell whose needed average ratio lies outside the bounds (or is not a normal
 float64 number) proposes that cell alone, and the duals of a linear program
 that minimizes the cells' total violation propose the rest, as given and
@@ -257,7 +259,8 @@ refuses them.
 
 What one raking solve enforces: it never loosens its own bounds and never
 drops a cell it was given. Every weight it returns has a ratio `w / d`
-inside `[L, U]` (to a relative `1e-12`, for float64 rounding of `d r`) and,
+inside `[L, U]` (to a relative `1e-12`, for float64 rounding of `d r`,
+and, where `w / d` is subnormal, to about `2 ** -1074`) and,
 for a positive base weight, is positive, and every cell it was given is met
 to `margin_tolerance`; otherwise it raises.
 With `ratio_bounds="fixed"` those bounds are

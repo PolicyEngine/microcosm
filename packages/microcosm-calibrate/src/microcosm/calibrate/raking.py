@@ -133,13 +133,25 @@ _HIGHS_INFINITE_BOUND = 1e20
 #: The largest power of two below that (about ``7.4e19``).
 _HIGHS_BELOW_INFINITE = 2.0**66
 #: A phase-one linear program whose total violation is at most this (HiGHS's
-#: default primal feasibility tolerance) found ratios that meet the margins.
-#: That only words the error message; it is no verdict.
+#: default primal feasibility tolerance) found ratios that come that close to
+#: the margins, summed over them; that is not a check at the caller's
+#: tolerance, which can be tighter. It only words the error message; it is
+#: no verdict.
 _PHASE_ONE_MET = 1e-7
 #: The certificate's slack on the ratio bounds: the returned weights' ratio
 #: check allows a relative 1e-12, and float64 rounding of ``w / d`` and of the
 #: bound adds less than ``2 ** -50``.
 _CERTIFICATE_RATIO_SLACK = Fraction(1, 10**12) + Fraction(1, 2**50)
+#: The certificate's further absolute slack on the lower ratio bound. Where
+#: ``w / d`` or ``L (1 - 1e-12)`` falls in float64's subnormals, rounding is
+#: absolute (up to ``2 ** -1075`` each), so a weight the ratio check accepts
+#: can have an exact ratio up to about ``2 ** -1074`` below ``L (1 - slack)``:
+#: at ``L = 2 ** -1074`` and ``d = 1.25``, ``d L`` rounds to ``2 ** -1074``,
+#: whose exact ratio is ``0.8 L`` but whose float64 ratio is ``L``
+#: (microcosm#1950's review of round 8). The upper bound is at least 1
+#: (:func:`_check_bounds`), so ratios near it are normal and the relative
+#: slack covers them.
+_CERTIFICATE_LOWER_PAD = Fraction(1, 2**1073)
 #: Records per block of the certificate's exact sums, which bounds the memory
 #: their integers take.
 _CERTIFICATE_BLOCK = 1 << 16
@@ -378,7 +390,13 @@ def _armijo_accepts(rest: float, step: float, slope: float) -> bool:
 
 
 def _relative_errors(estimates: np.ndarray, targets: np.ndarray) -> np.ndarray:
-    return np.abs(estimates - targets) / targets
+    """Each margin's relative error. An error past float64's range is ``inf``,
+    which every check reads as a miss, so the overflow is not warned about: a
+    solve that stops there (a ratio at a subnormal lower bound, at whose
+    weights ``2 ** 500`` entries overshoot ``2 ** -574`` targets) raises its
+    typed error under ``-W error`` too."""
+    with np.errstate(over="ignore"):
+        return np.abs(estimates - targets) / targets
 
 
 def _missed(errors: np.ndarray, tolerance: float) -> np.ndarray:
@@ -611,8 +629,10 @@ def _proves_infeasible(
 
     The region is loosened, never tightened, to every weight vector
     :func:`bounded_raking` could return and accept: the bounds by
-    :data:`_CERTIFICATE_RATIO_SLACK`, and the tolerance by float64 rounding
-    of the margin sums over ``m`` records: at most ``m 2 ** -52`` relative,
+    :data:`_CERTIFICATE_RATIO_SLACK`, and the lower bound further by
+    :data:`_CERTIFICATE_LOWER_PAD` (``2 ** -1073``) for ratios that round in
+    the subnormals, down to no lower than 0; and the tolerance by float64
+    rounding of the margin sums over ``m`` records: at most ``m 2 ** -52`` relative,
     taken twice over, plus ``a = (m + 2) 2 ** -1073`` absolute, for products
     and sums that round in the subnormals, where rounding is absolute (a
     target of ``1.25e-309`` is summed there). A record with ``c_h > 0``
@@ -670,7 +690,11 @@ def _proves_infeasible(
                 return False
             above += _dyadic_total(c_mantissa[positive], c_power[positive])
             below += _dyadic_total(c_mantissa[negative], c_power[negative])
-    lhs = below * Fraction(lower) * (1 - _CERTIFICATE_RATIO_SLACK)
+    floor = max(
+        Fraction(lower) * (1 - _CERTIFICATE_RATIO_SLACK) - _CERTIFICATE_LOWER_PAD,
+        Fraction(0),
+    )
+    lhs = below * floor
     if above:
         lhs += above * Fraction(upper) * (1 + _CERTIFICATE_RATIO_SLACK)
     t = Fraction(tolerance) * (1 + Fraction(1, 2**50)) + Fraction(records, 2**51) * (
@@ -842,9 +866,12 @@ def _feasible(
     low = np.where(low < _TINY, 0.0, np.minimum(low, _HIGHS_BELOW_INFINITE))
     high = np.maximum(high, _TINY)
     # Stored zeros (data 0) are dropped; no positive entry is 0 after the
-    # range check above.
+    # range check above. eliminate_zeros compacts the index arrays in place,
+    # and without the copy they are the original matrix's, which
+    # _proves_infeasible then reads: a stored zero misaligned its rows and
+    # entries (an IndexError; microcosm#1950's review of round 8).
     scaled = sparse.csr_matrix(
-        (data, matrix.indices, matrix.indptr), shape=matrix.shape
+        (data, matrix.indices, matrix.indptr), shape=matrix.shape, copy=True
     )
     scaled.eliminate_zeros()
     k = matrix.shape[1]
@@ -915,11 +942,13 @@ def _fail(
             exact arithmetic, that no weights within the bounds meet the
             margins to the tolerance (see :func:`_feasible` and
             :func:`_proves_infeasible`).
-        RakingConvergenceError: Otherwise: the program found such weights, or
-            gave no verdict (duals that prove nothing, a model error, another
-            status, coefficients HiGHS cannot hold even after scaling, or
-            weights found only within bounds loosened for HiGHS), so the
-            margins are not proven infeasible.
+        RakingConvergenceError: Otherwise: the program came within its own
+            feasibility tolerance of the margins (total relative violation at
+            most ``1e-7``, not a check at ``tolerance``), or gave no verdict
+            (duals that prove nothing, a model error, another status,
+            coefficients HiGHS cannot hold even after scaling, or weights
+            found only within bounds loosened for HiGHS), so the margins are
+            not proven infeasible.
     """
     missed = _missed(errors, tolerance)
     worst = [f"{_label(names, j)} off by {errors[j]:.3g}" for j in missed]
@@ -938,7 +967,9 @@ def _fail(
             "bounds or pool the cells; raking never loosens them."
         )
     feasibility = (
-        "a linear program over the same bounds finds weights that meet them"
+        "a linear program over the same bounds finds weights whose relative "
+        f"violations sum to at most {_PHASE_ONE_MET:g}, its feasibility "
+        "tolerance, not a check at the tolerance above"
         if verdict
         else "a linear program over the same bounds gave no verdict"
     )
