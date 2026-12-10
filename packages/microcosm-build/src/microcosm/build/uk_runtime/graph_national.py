@@ -1170,7 +1170,7 @@ class UKNationalGateKernel(_NationalKernel):
         import microcosm.calibrate.target as calibrate_target
         from microcosm.frame import table_copies as frame_table_copies
 
-        from .. import declared_registers, gate_battery, gates
+        from .. import declared_registers, gate_battery, gates, reviewed_exclusions
         from . import (
             battery_bindings,
             cgt_projection,
@@ -1211,6 +1211,10 @@ class UKNationalGateKernel(_NationalKernel):
                         calibration_run,
                         gate_scopes,
                         weighted_integrity,
+                        # The exception lists' shared reader, which
+                        # weighted_integrity reads them with (tracker task
+                        # 7b · 10).
+                        reviewed_exclusions,
                         # The reviewed exclusions' strict reader and windows
                         # (microcosm#1759).
                         declared_registers,

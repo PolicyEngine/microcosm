@@ -255,7 +255,9 @@ def uk_terminal_only_code_hash() -> str:
       exclusions it keys by the cut's reference releases (``cut_reference``;
       microcosm#1095) and reads, as the support floors read theirs, with the
       review core's strict reader and review windows
-      (``microcosm.build.declared_registers``; microcosm#1759), and the
+      (``microcosm.build.declared_registers``; microcosm#1759) and the shared
+      exception-list reader (``microcosm.build.reviewed_exclusions``; tracker
+      task 7b · 10), and the
       fit-weight records it rehydrates (``release_certification``);
     - the terminal gates' evaluators: the input-mass parity
       (``input_mass``), the CGT projection fence's conditioning facts
@@ -280,7 +282,13 @@ def uk_terminal_only_code_hash() -> str:
     import microcosm.diagnostics.schema as diagnostics_schema
     from microcosm.frame import table_copies as frame_table_copies
 
-    from .. import chronicle_epoch, declared_registers, input_mass, source_lineage
+    from .. import (
+        chronicle_epoch,
+        declared_registers,
+        input_mass,
+        reviewed_exclusions,
+        source_lineage,
+    )
     from . import (
         calibration_run,
         cgt_projection,
@@ -331,6 +339,7 @@ def uk_terminal_only_code_hash() -> str:
         rowwise_geography,
         release_certification,
         weighted_integrity,
+        reviewed_exclusions,
         declared_registers,
         source_lineage,
         household_lineage,

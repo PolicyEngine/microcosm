@@ -747,6 +747,7 @@ class UKFullProblemKernel(_TargetKernel):
         import microcosm.calibrate.monetary_binding as monetary_binding
         from microcosm.frame import table_copies as frame_table_copies
 
+        from .. import reviewed_exclusions
         from . import graph_population, local_geography, national_frame
         from .target_compile_modules import uk_full_problem_loss_weight_modules
 
@@ -759,7 +760,9 @@ class UKFullProblemKernel(_TargetKernel):
         # through the frame it rebuilds on national_frame's schema
         # (graph_population, national_frame), the area columns of the local
         # surface matrix local_rowwise builds (local_geography) and the
-        # constraint matrix's monetary check (monetary_binding) (microcosm#931).
+        # constraint matrix's monetary check (monetary_binding) (microcosm#931),
+        # and the shared reader of the exception lists weighted_integrity
+        # reads (reviewed_exclusions; tracker task 7b · 10).
         return hashlib.sha256(
             canonical_json(
                 {
@@ -771,6 +774,7 @@ class UKFullProblemKernel(_TargetKernel):
                         national_frame,
                         local_geography,
                         monetary_binding,
+                        reviewed_exclusions,
                     ),
                 }
             )

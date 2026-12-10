@@ -1477,6 +1477,7 @@ class UKFullHoldoutKernel(KernelBase):
             declared_registers,
             gate_battery,
             holdout,
+            reviewed_exclusions,
             stage_evidence,
         )
         from . import (
@@ -1514,7 +1515,9 @@ class UKFullHoldoutKernel(KernelBase):
         # geography_ladder, and the frame on national_frame's schema through
         # graph_population), the folds and rowwise solves it runs (holdout,
         # local_target_census, size_checkpoint, solve_progress,
-        # weighted_integrity, the engine adapter's contracts, and
+        # weighted_integrity and the shared exception-list reader it uses
+        # (reviewed_exclusions; tracker task 7b · 10), the engine adapter's
+        # contracts, and
         # microcosm.calibrate's solver, matrix, the compiler the solver calls
         # for target rows stored before calibration, gates, exact-K,
         # initialisation, targets, registry, hierarchy, monetary checks and
@@ -1558,6 +1561,7 @@ class UKFullHoldoutKernel(KernelBase):
                         size_checkpoint,
                         solve_progress,
                         weighted_integrity,
+                        reviewed_exclusions,
                         uk_engine_adapter,
                         calibrate_solve,
                         calibrate_matrix,
