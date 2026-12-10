@@ -497,6 +497,37 @@ the baseline (mean, median and p90 absolute relative error, share within 10%,
 the capped loss the solve minimizes, per family, and the share of targets
 where the calibration beats the baseline). It is report-only.
 
+## Scored-only district measures
+
+A district row trains unless an open issue or pull request says that the row
+and the household measure count different things. Otherwise it is compiled
+and scored in every run, and never trained. State rows train in every case
+(ruled on 10 December 2026, microcosm#1731). The `scored_only_district_measures`
+register in `us/fiscal_target_registers.json` lists these measures, each with
+its reason and the issues, pull requests or documents that hold the question:
+
+| Measures | References | What the row and the household measure count |
+|---|---|---|
+| `schedule_c_income_*`, `partnership_scorp_income_*`, `rental_royalty_income_*` (amounts and returns) | microcosm#1228, microcosm#1230 | The IRS amount is a net of income less loss, and its returns count every return with an entry. The row binds the positive part of each tax unit's total, and counts the tax units with a positive total. Rental and royalty keeps its sign, but adds farm rental income, which the IRS line leaves out |
+| `income_tax_liability_*` | microcosm#1539 | Form 1040 line 22 (A06500) against `income_tax`, which nets the refundable credits and adds the net investment income tax |
+| `return_count`, `tax_filer_individual_count` | microcosm#1644 | The returns filed, or the people on them, against every modeled tax unit, or its people, filer or not |
+| `net_capital_gains_returns` | [the capital gains concepts](us-soi-capital-gains-concepts.md) | The returns with a line-7 gain or loss. The state row is a share of the Table 1.4 control of gain returns (factor 0.4203), so a district row assumes its share of line-7 returns is its share of gain returns. The amount trains |
+
+**The role.** In materialize, before the draw, `assign_scored_only_roles`
+(`tools/us_acs_local_cd_surface.py`) gives each district row of a listed
+measure its (state, concept family) unit and the role `scored_only`. The draw
+never sees such a row and `calibration_target_set` never builds it, as for a
+held row. A district row of a listed measure with no state parent is refused,
+because the baseline could not score it. The draw does not depend on which
+other units exist, so these rows leave it without moving any other unit.
+Only `state_cd` reads the register: `full` in this tool and the national
+build bind the same district rows and train them.
+
+**The score.** `calibration_summary.json` → `cd_scored_only` scores these
+rows in the form of `cd_holdout`, against the same pro-rata baseline, with
+the register's measures, reasons and references at its head. It is
+report-only, and it stays apart from the random holdout's score.
+
 ## Effective sample size and weight by origin
 
 `calibration_summary.json` → `weight_origin` records, at the design and at
@@ -712,8 +743,10 @@ record one of the four modes, before any release directory exists.
 - `run_identity.json`: the sha256 of `target_registry.json`,
   `target_roles.json`, `target_matrix.npz` (with its shape and nnz) and the
   lean H5; the CD holdout (unit, salt, fraction, held units and targets); the
-  sampling rung. Calibrate and finalize refuse any of the four files whose
-  bytes changed.
+  scored-only receipt (`cd_scored_only`: each measure's rows, units, reason and
+  references); the sampling rung. Calibrate and finalize refuse any of the
+  four files whose bytes changed, and a `state_cd` identity without
+  `cd_scored_only`, which older code materialized with those rows trained.
 - `weights_latest.npz` and `calibration_summary.json` carry the digest of
   that run identity (`run_identity_sha256`) and the solver settings (weight
   cap, loss cap, `l2_lambda`, seed, epoch batch). `--resume` and the
@@ -738,17 +771,20 @@ record one of the four modes, before any release directory exists.
   requires the summary to record the saved weights' digest.
 - Materialize refuses a district row without a positive ladder district and
   state population, since the pro-rata baseline could not score it.
-- `calibration_summary.json`: `cd_holdout`, `weight_origin` (ESS nationally,
-  per spine, per state and per district, over distinct households, and the
-  top-1% weight share, at the design and the calibrated weights),
-  `n_holdout_targets` and the checkpoint matrix's shape and nnz, beside the
-  fit summary.
+- `calibration_summary.json`: `cd_holdout`, `cd_scored_only`, `weight_origin`
+  (ESS nationally, per spine, per state and per district, over distinct
+  households, and the top-1% weight share, at the design and the calibrated
+  weights), `n_holdout_targets`, `n_scored_only_targets` and the checkpoint
+  matrix's shape and nnz, beside the fit summary.
 - `materialize_rss.json`: the full SOI surface receipt (`soi_surface`: counts,
   every drop reason, rebase factors, crosswalk digest, sigma), the holdout
-  receipt with every held unit, and the carrier check.
-- `gate_summary.json`: `cd_holdout` and `weight_origin` (report-only),
-  `district_ess_collapse` (report-only unless `--district-ess-gate-blocking`),
-  and the calibrated surface's trained and held-out counts.
+  receipt with every held unit, the scored-only receipt, and the carrier
+  check.
+- `gate_summary.json`: `cd_holdout`, `cd_scored_only` and `weight_origin`
+  (report-only), `district_ess_collapse` (report-only unless
+  `--district-ess-gate-blocking`), and the calibrated surface's trained,
+  held-out and scored-only counts.
+- `build_manifest.json`, under `materialize.cd_scored_only` (package).
 - The release refresh recipe, which names `--cd-holdout-fraction`, and the
   district ESS gate's flags when they differ from the defaults.
 

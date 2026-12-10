@@ -574,7 +574,11 @@ The tool functions keep their names (`assign_target_roles`,
 `population_target_specs` and others) and call the shared modules. A record
 has at least `name`, `value`, `family` and `geography_level`. The role pass
 adds `holdout_unit` and `role`, and the training target set holds the
-training rows only.
+training rows only. A third role, `scored_only`, is set before the draw by a
+country's own pass and left alone by it: the US district rows of the measures
+in the `scored_only_district_measures` register never train and are scored
+in every `state_cd` run (`assign_scored_only_roles`, `score_cd_scored_only`;
+see [the scored-only district measures](us-acs-local-soi-target-surface.md#scored-only-district-measures)).
 
 The compile writes the level of a state or district population row from
 this file (`ladder_population.levels[].level`). `us_ladder_population` holds
@@ -635,6 +639,7 @@ comments that stood beside it in the code, as its `description` and as the
 | `soi_amount_measure_variables`, `soi_return_measure_variables`, `soi_variables`, `soi_base_variable_overrides` | The model variable of each IRS SOI measure and concept. |
 | `direct_targets`, `indicator_targets` | The model variable, family and metadata of each direct and indicator Ledger target. |
 | `m_chip_state_fips` | The M-CHIP states whose CHIP rows never calibrate (microcosm#321). |
+| `scored_only_district_measures` | The measures whose district rows compile and nest but never train, each with its reason and references (microcosm#1731). The compile does not read it; the ACS local release's `state_cd` pass gives their district rows the scored-only role. |
 
 A section has a `key` (one field, or a list of fields for a tuple key), a
 `value` (one field, a list of fields for a tuple value, or `null` for a set)

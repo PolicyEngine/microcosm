@@ -407,6 +407,111 @@
         }
       ]
     },
+    "scored_only_district_measures": {
+      "description": [
+        "Measures of an IRS SOI congressional-district file whose district rows compile",
+        "and nest in their state rows, but never train (ruled by María on 10 December",
+        "2026, microcosm#1731): a district row trains unless an open issue or pull request",
+        "says that the row and the household measure count different things. A state_cd",
+        "run of the ACS local release gives each district row of a listed measure the",
+        "scored_only role before the hold-out draw, so the row never reaches the solve and",
+        "is never drawn, and it scores the rows after every solve against the pro-rata",
+        "baseline, beside the held-out blocks. The measure's state rows train in every",
+        "mode. No other mode reads the register: local full and national full bind the",
+        "same district rows and train them. Each entry gives its reason and the issues, pull",
+        "requests or documents that hold the question; it leaves when they are settled."
+      ],
+      "key": "measure_id",
+      "value": [
+        "reason",
+        "references"
+      ],
+      "entries": [
+        {
+          "measure_id": "income_tax_liability_amount",
+          "reason": "IRS column A06500 is income tax after credits, Form 1040 line 22: after the nonrefundable credits, before every refundable credit, and without the Schedule 2 Part II taxes. The row binds the engine's income_tax, which nets the refundable credits and adds the net investment income tax, so the row and the household measure count different quantities. microcosm#1539 rebinds the rows to line 22.",
+          "references": [
+            "microcosm#1539"
+          ]
+        },
+        {
+          "measure_id": "income_tax_liability_returns",
+          "reason": "IRS column N06500 counts the returns with income tax after credits (Form 1040 line 22). The row counts tax units with a positive income_tax, which nets the refundable credits and adds the net investment income tax. microcosm#1539 rebinds the rows to line 22.",
+          "references": [
+            "microcosm#1539"
+          ]
+        },
+        {
+          "measure_id": "net_capital_gains_returns",
+          "reason": "IRS column N01000 counts the returns with a net capital gain or loss at Form 1040 line 7, distributions reported without Schedule D included. The state row is a share of the Table 1.4 control of the returns whose Schedule D nets to a gain, which the household measure (tax units with a positive capital_gains_gross) counts: the factor of the pair is 0.4203 on the pinned feed (docs/us-soi-capital-gains-concepts.md, docs/us-target-nesting.md). A district row assumes that its share of its state's line-7 returns is its share of the gain returns. The solve of 5 December 2026 met no state row of the measure within 10%.",
+          "references": [
+            "docs/us-soi-capital-gains-concepts.md"
+          ]
+        },
+        {
+          "measure_id": "partnership_scorp_income_amount",
+          "reason": "IRS column A26270 is partnership and S corporation net income less loss (Schedule E line 32), a signed amount. The row binds partnership_and_s_corp_income, and the materializer takes the positive part of each tax unit's total, so where losses are concentrated a district's share of the IRS net is not its share of the model's positive part (microcosm#1228). microcosm#1230 rebinds the rows to signed concepts.",
+          "references": [
+            "microcosm#1228",
+            "microcosm#1230"
+          ]
+        },
+        {
+          "measure_id": "partnership_scorp_income_returns",
+          "reason": "IRS column N26270 counts every return with partnership or S corporation net income or loss. The row counts tax units whose total is positive (microcosm#1228). microcosm#1230 rebinds the rows to signed concepts.",
+          "references": [
+            "microcosm#1228",
+            "microcosm#1230"
+          ]
+        },
+        {
+          "measure_id": "rental_royalty_income_amount",
+          "reason": "IRS column A25870 is rental and royalty net income less loss (Schedule E line 26). The row binds rent_and_royalty_net_income, which keeps its sign but adds farm rental income, which line 26 leaves out (microcosm#1228). microcosm#1230 rebinds the rows.",
+          "references": [
+            "microcosm#1228",
+            "microcosm#1230"
+          ]
+        },
+        {
+          "measure_id": "rental_royalty_income_returns",
+          "reason": "IRS column N25870 counts every return with rental or royalty net income or loss. The row counts tax units whose total is positive (microcosm#1228). microcosm#1230 rebinds the rows.",
+          "references": [
+            "microcosm#1228",
+            "microcosm#1230"
+          ]
+        },
+        {
+          "measure_id": "return_count",
+          "reason": "SOI counts the returns filed. The row counts every modeled tax unit in the district, filer or not: the mask of the SOI rows has no filer condition (microcosm#1644).",
+          "references": [
+            "microcosm#1644"
+          ]
+        },
+        {
+          "measure_id": "schedule_c_income_amount",
+          "reason": "IRS column A00900 is business or professional net income less loss (Schedule 1 line 3), a signed amount. The row binds business_net_profits, the positive part of each tax unit's self-employment income, so where losses are concentrated a district's share of the IRS net is not its share of the model's positive part (microcosm#1228). microcosm#1230 rebinds the rows to signed concepts.",
+          "references": [
+            "microcosm#1228",
+            "microcosm#1230"
+          ]
+        },
+        {
+          "measure_id": "schedule_c_income_returns",
+          "reason": "IRS column N00900 counts every return with business or professional net income or loss. The row counts tax units with a positive amount (microcosm#1228). microcosm#1230 rebinds the rows to signed concepts.",
+          "references": [
+            "microcosm#1228",
+            "microcosm#1230"
+          ]
+        },
+        {
+          "measure_id": "tax_filer_individual_count",
+          "reason": "SOI counts the individuals on the returns filed. The row counts the individuals of every modeled tax unit in the district, filer or not: the mask of the SOI rows has no filer condition (microcosm#1644).",
+          "references": [
+            "microcosm#1644"
+          ]
+        }
+      ]
+    },
     "partial_year_record_sets": {
       "description": [
         "IRS SOI record set families whose facts are running counts through",

@@ -125,6 +125,7 @@ __all__ = [
     "US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES",
     "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS",
     "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES",
+    "US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES",
     "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS",
     "US_FISCAL_LEDGER_PARITY_REGISTRY",
     "US_FISCAL_LEDGER_PARITY_REPORT",
@@ -309,6 +310,11 @@ US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS: dict[tuple[str, str], str] = (
 US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES: dict[str, str] = us_fiscal_target_register(
     "deferred_district_measures"
 )
+
+#: Declared in ``us/fiscal_target_registers.json`` (``scored_only_district_measures``): the measures of an IRS SOI congressional-district file whose district rows compile and nest but never train, each with its reason and references (microcosm#1731). The compile does not read it: the ACS local release's ``state_cd`` district pass gives their rows the scored-only role.
+US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES: dict[
+    str, tuple[str, tuple[str, ...]]
+] = us_fiscal_target_register("scored_only_district_measures")
 
 #: Declared in ``us/fiscal_target_registers.json`` (``partial_year_record_sets``): the prefixes of the IRS SOI record set families whose facts count a part of a year, each with its reason (microcosm#1760).
 US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS: dict[str, str] = us_fiscal_target_register(

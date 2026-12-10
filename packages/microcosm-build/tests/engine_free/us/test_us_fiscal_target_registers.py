@@ -14,7 +14,9 @@ Historic Table 2's QBI ids, the restamp register is empty (no fact of that
 feed is restamped), and ``deferred_district_measures`` is new. The support
 exclusions moved again when the SOI state, US and district rows moved to tax
 year 2023 (microcosm#1760): their 19 Historic Table 2 entries name the tax
-year 2023 cells.
+year 2023 cells. ``scored_only_district_measures`` is new with microcosm#1731
+and had no literal before it; the compile does not read it, so no compile pin
+moves with it.
 
 The pinned-feed tests compile the pinned feed under four flag sets and pin
 the full registry JSON, and pin the exclusion receipt; they were measured
@@ -75,6 +77,10 @@ PINNED_REGISTERS = {
     ),
     ("fiscal_targets", "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES"): (
         "f2e1133cbe06fc576fb22068403331d6be310732c7a3f5cbd545f06831cbe9be"
+    ),
+    # No literal before it: the district rows that never train (microcosm#1731).
+    ("fiscal_targets", "US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES"): (
+        "5b7f40c75951c8aa5fbe30081a77ab8b0aff4915cdc034129f891b07fb89ac7e"
     ),
     # No literal before it: the register of fix 3 (microcosm#1760).
     ("fiscal_targets", "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS"): (
@@ -183,6 +189,7 @@ SECTIONS = {
     "exclusion_vintage_bypasses": "US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES",
     "source_column_exclusions": "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS",
     "deferred_district_measures": "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES",
+    "scored_only_district_measures": "US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES",
     "partial_year_record_sets": "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS",
     "soi_amount_measure_variables": "SOI_AMOUNT_MEASURE_VARIABLES",
     "soi_return_measure_variables": "SOI_RETURN_MEASURE_VARIABLES",
@@ -255,6 +262,25 @@ def test_the_file_declares_exactly_the_registers_the_code_reads() -> None:
     assert sorted(SECTIONS.values()) == sorted(
         name for _module, name in PINNED_REGISTERS
     )
+
+
+def test_each_scored_only_district_measure_compiles_with_its_reason() -> None:
+    """A scored-only measure's district rows compile (microcosm#1731): the
+    measure binds a variable and is not deferred. Each entry says why it never
+    trains and where the question is held."""
+
+    scored_only = fiscal_targets.US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES
+    mapped = set(fiscal_targets.SOI_AMOUNT_MEASURE_VARIABLES) | set(
+        fiscal_targets.SOI_RETURN_MEASURE_VARIABLES
+    )
+    assert scored_only
+    assert set(scored_only) <= mapped
+    assert not set(scored_only) & set(
+        fiscal_targets.US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
+    )
+    for measure, (reason, references) in scored_only.items():
+        assert reason.strip(), measure
+        assert references and all(reference.strip() for reference in references)
 
 
 def _pinned_feed() -> str:

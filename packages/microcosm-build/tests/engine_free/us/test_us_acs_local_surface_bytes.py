@@ -10,8 +10,8 @@ the run identity. These tests pin those bytes.
 For each non-county ``--soi-mode``, the test follows the target part of
 ``do_materialize``: the admin surface with the population rows that the
 compile makes from the ladder, the role records, the district pro-rata
-populations (``state_cd``), the population rows' matrix, and the district
-and county hold-outs. The household frame
+populations and scored-only roles (``state_cd``), the population rows'
+matrix, and the district and county hold-outs. The household frame
 and the engine pass are not needed for that: a release keeps every compiled
 target (a lost one stops the run) and every ladder cell (a cell with no
 household stops the run without ``--allow-partial-geography``). So the test
@@ -271,9 +271,11 @@ def materialize_target_part(local_tool, feed: str, ladder: Path, soi_mode: str):
     local_tool.require_one_label_per_geography(registry, surface.population_specs)
     compiled_specs = list(registry.specs)
     admin_roles = [county_surface.target_record(spec) for spec in compiled_specs]
+    scored_only = None
     if soi_mode == local_tool.SOI_MODE_STATE_CD:
         local_tool._attach_pro_rata_populations(admin_roles, populations["cd"])
         local_tool._require_pro_rata_populations(admin_roles)
+        scored_only = cd_surface.assign_scored_only_roles(admin_roles)
     households, sizes = _supporting_households(populations)
     pop_roles, pop_matrix, pop_dropped = cd_surface.population_rows(
         households,
@@ -292,6 +294,7 @@ def materialize_target_part(local_tool, feed: str, ladder: Path, soi_mode: str):
     receipts = {
         "soi_surface": surface.soi_receipt,
         "cd_holdout": holdout,
+        **({"cd_scored_only": scored_only} if scored_only is not None else {}),
         "county_holdout": county_holdout,
     }
     return (*compiled_specs, *pop_specs), roles, receipts, pop_matrix

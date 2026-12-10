@@ -24,6 +24,10 @@ that makes a district-level SOI surface affordable and checkable:
 - **The CD holdout** (:func:`assign_target_roles`): hash-assigned blocks of
   district targets that never reach the calibrator, scored against a naive
   pro-rata baseline (:func:`score_cd_holdout`).
+- **The scored-only district measures** (:func:`assign_scored_only_roles`):
+  the district rows of the measures in the ``scored_only_district_measures``
+  register never reach the calibrator and are never drawn; they are scored in
+  every run against the same baseline (:func:`score_cd_scored_only`).
 - **Effective sample size over distinct households** and weight share by
   spine (:func:`weight_origin_summary`).
 - **Sampling rungs** for development runs (:func:`sample_staging_frame`).
@@ -47,7 +51,11 @@ from scipy import sparse
 from microcosm.build import ladder_population_targets, target_holdouts
 
 # The shared role names; the county module and tests read them from here.
-from microcosm.build.target_holdouts import ROLE_HOLDOUT, ROLE_TRAIN  # noqa: F401
+from microcosm.build.target_holdouts import (  # noqa: F401
+    ROLE_HOLDOUT,
+    ROLE_SCORED_ONLY,
+    ROLE_TRAIN,
+)
 from microcosm.build.target_matrix import split_parent_rows
 from microcosm.build.us_runtime.local_target_construction import (
     DISTRICT_HOLDOUT,
@@ -145,8 +153,8 @@ SIGMA_BASIS_NONE = "not_provided_by_feed"
 #: :mod:`microcosm.build.target_holdouts`. The held unit is every district
 #: target of one SOI concept family in one state: a single district target is
 #: not a fair holdout, because its state total and trained siblings pin it by
-#: adding up. Changing the salt re-draws every held unit. ``ROLE_TRAIN`` and
-#: ``ROLE_HOLDOUT`` are the shared role names.
+#: adding up. Changing the salt re-draws every held unit. ``ROLE_TRAIN``,
+#: ``ROLE_HOLDOUT`` and ``ROLE_SCORED_ONLY`` are the shared role names.
 _DISTRICT_HOLDOUT = us_holdout_pass(DISTRICT_HOLDOUT)
 CD_HOLDOUT_SALT = _DISTRICT_HOLDOUT.salt
 CD_HOLDOUT_UNIT = _DISTRICT_HOLDOUT.unit
@@ -744,12 +752,80 @@ def assign_target_roles(
     )
 
 
-#: The training and the held-out rows, the CSR-row measure and the training
-#: target set are shared code (microcosm.build.target_holdouts, microcosm#1728).
+def assign_scored_only_roles(
+    records: Sequence[dict], measures: Mapping[str, tuple] | None = None
+) -> dict:
+    """Give the district rows of the scored-only measures their role; the receipt.
+
+    ``measures`` is the ``scored_only_district_measures`` register (measure
+    id -> reason and references), read from the package when omitted. A
+    district SOI row of a listed measure that the district pass would make
+    eligible gets its unit key and the scored-only role, so the draw
+    (:func:`assign_target_roles`, run after this) never sees it and the
+    training target set leaves it out; :func:`score_cd_scored_only` scores it
+    after the solve. Every other record is left as it is: the state rows of a
+    listed measure train. A district row of a listed measure with no state
+    parent is refused, because the pro-rata baseline could not score it.
+
+    The receipt gives, for each listed measure, its rows, its (state, concept
+    family) units, its reason and its references, and lists the measures that
+    have no row on the surface.
+    """
+
+    if measures is None:
+        from microcosm.build.us_runtime.fiscal_targets import (
+            US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES,
+        )
+
+        measures = US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES
+    rows: Counter = Counter()
+    units: dict[str, set[str]] = defaultdict(set)
+    for record in records:
+        measure = record.get("source_measure_id")
+        if (
+            measure not in measures
+            or record.get("family") != "irs_soi"
+            or record.get("geography_level") != GEOGRAPHY_CD
+        ):
+            continue
+        unit = cd_holdout_unit_key(record)
+        if unit is None:
+            raise ValueError(
+                f"{record['name']}: a district row of the scored-only measure "
+                f"{measure} names no state parent, so the pro-rata baseline "
+                "could not score it."
+            )
+        record["holdout_unit"] = unit
+        record["role"] = ROLE_SCORED_ONLY
+        rows[measure] += 1
+        units[measure].add(unit)
+    return {
+        "register": "scored_only_district_measures",
+        "scored_only_targets": sum(rows.values()),
+        "scored_only_units": len(set().union(*units.values())) if units else 0,
+        "measures": {
+            measure: {
+                "targets": rows[measure],
+                "units": len(units[measure]),
+                "reason": reason,
+                "references": list(references),
+            }
+            for measure, (reason, references) in sorted(measures.items())
+        },
+        "measures_without_rows": sorted(set(measures) - set(rows)),
+    }
+
+
+#: The training, held-out and scored-only rows, the CSR-row measure and the
+#: training target set are shared code (microcosm.build.target_holdouts,
+#: microcosm#1728).
 train_rows = target_holdouts.train_rows
 
 
 holdout_rows = target_holdouts.holdout_rows
+
+
+scored_only_rows = target_holdouts.scored_only_rows
 
 
 calibration_target_set = target_holdouts.training_target_set
@@ -790,6 +866,34 @@ def score_cd_holdout(
         final_weights=final_weights,
         cap=cap,
         receipt=receipt,
+    )
+
+
+def score_cd_scored_only(
+    records: Sequence[Mapping],
+    matrix: sparse.csr_array,
+    *,
+    design_weights: np.ndarray,
+    final_weights: np.ndarray,
+    cap: float,
+    receipt: Mapping | None = None,
+) -> dict:
+    """Scored-only district targets, in the form of :func:`score_cd_holdout`.
+
+    ``receipt`` is the materialize receipt of :func:`assign_scored_only_roles`
+    as the run identity records it: its measures, with their reasons and
+    references, head the score.
+    """
+
+    return target_holdouts.score_holdout(
+        records,
+        matrix,
+        us_holdout_scoring(DISTRICT_HOLDOUT),
+        design_weights=design_weights,
+        final_weights=final_weights,
+        cap=cap,
+        receipt=receipt,
+        role=ROLE_SCORED_ONLY,
     )
 
 
