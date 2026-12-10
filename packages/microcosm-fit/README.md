@@ -52,20 +52,24 @@ The heavy dependencies (`scikit-learn`, `quantile-forest`) live here, never in
 doing only calibration never pulls them.
 
 `scikit-learn` needs 1.9 or later (`>=1.9`) and has no upper bound; the
-workspace lock holds 1.9.1. The recorded QRF output digests and parity pins
-hold 1.9.1's values: 1.9 bins the inputs of the sign classifier (the
+workspace lock holds 1.9.1. 1.9 bins the inputs of the sign classifier (the
 `HistGradientBoostingClassifier` that decides whether an imputed value is
 zero, positive or negative) at new edges (scikit-learn PR 29641), and some
 tree splits moved, so 1.8 imputes other values for the same seed
-(microcosm#1893). scikit-learn 1.9 needs quantile-forest 1.4.2 or later, the
-first release that tracks the sklearn-1.9 tree ABI
-(zillow/quantile-forest#152, #153); older `quantile-forest` fails to import
-under sklearn 1.9.
+(microcosm#1893).
 
-`quantile-forest` is pinned exactly (`==1.4.2`). `microcosm.fit.qrf` builds
-each forest with a subclass that replaces quantile-forest's private
-`BaseForestQuantileRegressor._get_y_train_leaves` with a copy of 1.4.2's that
-fills the leaf array in place instead of copying a list of per-tree arrays,
-and its `fit` refuses any other installed release. A scikit-learn release
-that breaks quantile-forest 1.4.2 therefore needs the pin, the copied method
-and `_SUPPORTED_QUANTILE_FOREST_VERSION` moved together.
+`quantile-forest` needs 1.5 (`>=1.5,<1.6`); the workspace lock holds 1.5.0,
+which requires scikit-learn 1.9. 1.5 stores each tree's leaf training rows one
+after another instead of in one array padded to the widest leaf, or to
+`max_samples_leaf` when one is set (zillow/quantile-forest#201), so a forest's leaf store holds one entry for each
+training row a leaf keeps, with no padding. `microcosm.fit.qrf` builds the library's own
+`RandomForestQuantileRegressor` and uses only its public interface. Its
+`predict` calls pass `interpolation="linear"`: 1.5's default,
+`"averaged_inverted_cdf"`, gives other values than the linear interpolation
+1.4 used by default (microcosm#1691). A new minor release can change the imputed
+values, so moving to one is a method change to review.
+
+The recorded QRF output digests and parity pins hold the values these two
+locked versions compute on macOS arm64. A lock change to either library fails
+the tests that compare the recorded versions with `uv.lock`, until the digests
+and pins are recorded again.

@@ -15,12 +15,18 @@ Two kinds of comparison:
   and the receipts it reports are checked against expressions written out here
   from what the stage computed before. These run on every platform.
 - Against SHA-256 digests recorded by running ``impute_uk_spi_income_support``
-  on the fixture with scikit-learn 1.9.1 and quantile-forest 1.4.2
-  (microcosm#1893). Until then they were the geography-first spine's
+  on the fixture with scikit-learn 1.9.1 and quantile-forest 1.5.0
+  (microcosm#1691). Before that they were recorded with quantile-forest 1.4.2
+  (microcosm#1893), and until then they were the geography-first spine's
   (microcosm#931, at its merge of main 8c51b6eff) under scikit-learn 1.8.0;
   scikit-learn 1.9 moved the output and receipts (the sign classifier's
   ``HistGradientBoostingClassifier`` bins its inputs at new edges,
-  scikit-learn PR 29641, and some tree splits moved). QRF draws are bitwise
+  scikit-learn PR 29641, and some tree splits moved). quantile-forest 1.5.0
+  moved a few values in each of most income and benefit columns by
+  floating-point rounding alone (at most 1.7e-13 of the value, none between
+  zero and non-zero); that changed the in-sample scenario's digests but not
+  the cross-fitted scenario's, which compare floats at eight significant
+  digits (below). QRF draws are bitwise
   reproducible only within one platform (``docs/graph-qrf-cross-platform.md``),
   so the digests are kept per operating system and machine. Only macOS arm64
   is recorded; Linux x86_64 (CI's platform) has no recording, so the
@@ -94,6 +100,7 @@ from microcosm.build.uk_runtime.spi_support import (
 )
 from microcosm.fit import RegimeGatedQRF
 from test_support.locked_versions import locked_versions
+from test_support.microcosm_build.qrf_chain_doubles import STORED_LEAF_ARRAYS
 from test_support.microcosm_build.uk_spi_forest_release import (
     REFERENCE_FIT,
     SPI_FOREST_ALL_SCENARIOS,
@@ -119,15 +126,19 @@ from test_support.microcosm_build.uk_spi_forest_release import (
 # The recorded digests, by platform
 # ---------------------------------------------------------------------------
 
-#: Recorded from the SPI stage with scikit-learn 1.9.1 (microcosm#1893), with
-#: ``python -m test_support.microcosm_build.uk_spi_forest_release``, and the
-#: receipts' again with the gift anchor's basis text, which says that its
-#: factors are clone 0's (microcosm#1815). Linux x86_64 is not recorded.
+#: Recorded from the SPI stage with scikit-learn 1.9.1 (microcosm#1893) and
+#: quantile-forest 1.5.0, which the forests ask to interpolate linearly
+#: (microcosm#1691), with
+#: ``python -m test_support.microcosm_build.uk_spi_forest_release``. Under
+#: quantile-forest 1.5.0 the in-sample scenario's digests changed and the
+#: cross-fitted scenario's person digest did not. The receipts' digests also
+#: carry the gift anchor's basis text, which says that its factors are clone
+#: 0's (microcosm#1815). Linux x86_64 is not recorded.
 _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
     ("Darwin", "arm64"): {
         "in_sample": {
-            "person": "211e7671ddc0de9acaafea8a9c3e29977f29a9997d225436df80904c8c490773",
-            "receipts": "95ada200a19fdce1f0e41f1dcd9015ab4a4183fc0ccf198956c5c1a0a4d4dea1",
+            "person": "c0b2e89071615ff012d0c63ca00a996eb0a718cb47a64d3b04f700aecf868260",
+            "receipts": "896941a9a422434557113308118a97245558a7adbba5b732dcf2121870d24fd9",
         },
         "cross_fitted_levels": {
             "person": "cf62d8a754218d47a76226eb1dda4bff1399054ce74bcd3dc3d034a0d21a7135",
@@ -164,7 +175,7 @@ _RECORDED_DEPENDENCIES = {
     "pandas": "3.0.3",
     "scipy": "1.17.1",
     "scikit-learn": "1.9.1",
-    "quantile-forest": "1.4.2",
+    "quantile-forest": "1.5.0",
 }
 
 
@@ -639,7 +650,7 @@ _IN_SAMPLE_GATE_PARTS = (
             "tree",
             "compiled tree",
             "leaf sorter",
-            "leaf array",
+            *STORED_LEAF_ARRAYS,
         )
     ),
 )
@@ -662,8 +673,12 @@ def test_the_lifetime_check_notices_one_kept_part(gate_calibration, kept_kind) -
     lifetimes = SPIForestLifetimes(seed=SPI_FOREST_SEED)
     model = _fitted_forest_target(gate_calibration)
     lifetimes.record(STAGE1_FIT, 0, "target", model)
-    kept = next(part for kind, part in fitted_target_parts(model) if kind == kept_kind)
-    del model
+    kept_parts = [
+        part for kind, part in fitted_target_parts(model) if kind == kept_kind
+    ]
+    assert kept_parts, f"the fitted target has no {kept_kind}"
+    kept = kept_parts[0]
+    del model, kept_parts
 
     with pytest.raises(AssertionError, match=kept_kind):
         lifetimes.check_before_fit(STAGE2_FIT, 0, "next_target")

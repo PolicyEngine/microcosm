@@ -505,11 +505,9 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
-    # microcosm#1893's lock move to scikit-learn 1.9.1 moves this digest: each
-    # QRF seed site's rng_version names the installed scikit-learn.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "3e500548d2f3d919a0b07d8d136cf9310b61ddfda80d6a8ed8661005593ddb3d"
+        == "b15f6efb111587a25367ff2e452df3f7cdde150ff7609c79116773e6a6635fbe"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
