@@ -1166,21 +1166,22 @@ The billed figure is in Modal's workspace billing report.
 
 **What runs.** Tool `us-puf-support-base` runs
 `tools/build_us_puf_support_base.py --stage all` with the command Route A's
-driver built for commit `4b57d15a` (`route_a.sh` section 4, recorded in the
-run directory's `base-config.json`), flag for flag and value for value. Only
-the paths differ: the inputs are staged at `/work/inputs/<role>/<file>`, the
+driver built for commit `4b57d15a` (`route_a.sh` section 4, recorded in the run
+directory's `base-config.json`), flag for flag and value for value. Only the
+paths differ: the inputs are staged at `/work/inputs/<role>/<file>`, the
 checkpoints go to `/work/state/base-checkpoints` and the output to
 `/work/state/base-out`. The scalar settings (target year 2024, seed 0, 32
-estimators, district seed 0, `--assign-congressional-districts`) are fixed
-in the registration, not plan options: a different setting is a different
-base, and changing it is a reviewed registry change. The tool's other flags
+estimators, district seed 0, `--assign-congressional-districts`) are fixed in
+the registration, not plan options: a different setting is a different base,
+and changing it is a reviewed registry change. The tool's other flags
 (`--base-h5`, the smoke limit, the equivalence harness, the ladder escape
-hatches, and the household-location flags that would switch the base off the
-certified `legacy` rule) are runner-owned, so no plan can pass them. A test
-refuses a registry option for each of the 29 owned flags, and another for every
-abbreviation of each withheld flag (argparse would read
-`--allow-geography` as `--allow-geography-ladder-gate-failures`) and for a
-flag with `=` in it.
+hatches, the household-location flags that would switch the base off the
+certified `legacy` rule, and the sample flags `--sample-fraction` and
+`--sample-seed` that would build it on a sample) are runner-owned, so no plan
+can pass them. A test refuses a registry option for each of the 31 owned flags,
+and another for every abbreviation of each withheld flag (argparse would read
+`--allow-geography` as `--allow-geography-ladder-gate-failures`) and for a flag
+with `=` in it.
 
 Two kinds of test hold the command:
 
