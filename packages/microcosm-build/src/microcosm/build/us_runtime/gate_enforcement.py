@@ -19,6 +19,10 @@ conditions and waivers. Moving an entry between ``release_blocking`` and
 - **A batched gate** (:meth:`USGateEnforcement.evaluate`, then
   :meth:`USGateEnforcement.close_phase`). It evaluates without stopping and
   blocks at the end of the phase, through ``record_phase`` and ``enforce``.
+- **A batched stage** (:meth:`USGateEnforcement.evaluate`, then
+  :meth:`USGateEnforcement.enforce_stage`). A stage that gathers its sites'
+  verdicts before it stops, in a phase a later stage goes on with, evaluates
+  them without stopping, then blocks on them as a stage gate would have.
 - **The carry between processes**. A tool whose stages run as separate
   processes saves each stage's outcomes (:meth:`USGateEnforcement.save_outcomes`)
   in the format a phase payload carries them in. Every later process loads
@@ -140,9 +144,10 @@ class USGateEnforcement:
 
     Build it with the run's posture, conditions and waivers, arm it for the
     gate sites (:func:`active_gate_enforcement`), evaluate each site's entries
-    where today's gate ran (:meth:`gate`, or :meth:`evaluate` and
-    :meth:`close_phase` for a batch), and :meth:`finish` once the last gate
-    has run and before anything the gates guard is written.
+    where today's gate ran (:meth:`gate`, or :meth:`evaluate` and then
+    :meth:`close_phase` or :meth:`enforce_stage` for a batch), and
+    :meth:`finish` once the last gate has run and before anything the gates
+    guard is written.
 
     Each entry is evaluated once on a run: here, or in an earlier stage
     process whose outcomes this one loaded.
@@ -289,10 +294,7 @@ class USGateEnforcement:
 
         with self._lock:
             outcomes = self._evaluate(entry_ids, context)
-            if self._enforcing:
-                blocking = self._run.blocking_outcomes(outcomes)
-                if blocking:
-                    self._block(blocking[0])
+            self._enforce_stage(outcomes)
             return outcomes
 
     def evaluate(
@@ -301,11 +303,56 @@ class USGateEnforcement:
         """Evaluate ``entry_ids`` without blocking: the batched path.
 
         The phase blocks when :meth:`close_phase` records it, as a batch of
-        checks at a phase's end does.
+        checks at a phase's end does, or the stage blocks when
+        :meth:`enforce_stage` is given the outcomes.
         """
 
         with self._lock:
             return self._evaluate(entry_ids, context)
+
+    def enforce_stage(self, outcomes: Sequence[GateOutcome]) -> None:
+        """Block on outcomes :meth:`evaluate` returned, as :meth:`gate` would have.
+
+        For a stage that gathers its sites' verdicts before it stops, in a
+        phase that a later stage goes on with, so the phase cannot close
+        here. When one of ``outcomes`` blocks and the run enforces, the run
+        records each earlier phase whole, then this phase stopped at the
+        first blocking outcome given, writes the report and raises. When none
+        blocks, nothing is recorded.
+
+        Raises:
+            GateBatteryBlockedError: An outcome blocks under the run's
+                posture, conditions and waivers; or closing an earlier phase
+                blocks first.
+            ValueError: An outcome is not the one this run holds for its
+                entry.
+            RuntimeError: The run has finished.
+        """
+
+        with self._lock:
+            if self._finished:
+                raise RuntimeError(
+                    f"the {self._scope!r} gate battery has finished; no stage "
+                    "may block."
+                )
+            outcomes = tuple(outcomes)
+            foreign = sorted(
+                outcome.entry.id
+                for outcome in outcomes
+                if self._outcomes.get(outcome.entry.id) is not outcome
+            )
+            if foreign:
+                raise ValueError(
+                    f"{foreign} are not the outcomes this {self._scope!r} run "
+                    "holds for those entries."
+                )
+            self._enforce_stage(outcomes)
+
+    def _enforce_stage(self, outcomes: Sequence[GateOutcome]) -> None:
+        if self._enforcing:
+            blocking = self._run.blocking_outcomes(outcomes)
+            if blocking:
+                self._block(blocking[0])
 
     def _evaluate(
         self, entry_ids: Sequence[str], context: EvidenceContext
