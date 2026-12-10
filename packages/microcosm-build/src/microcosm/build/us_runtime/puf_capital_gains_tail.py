@@ -668,6 +668,8 @@ def transfer_puf_capital_gains_tail(
     spec: PufAggregateDisaggregationSpec | None = None,
     agi_bands: Sequence[PufE19200AgiBand] | None = None,
     enforced_concentration_failures: Callable[[list[str]], list[str]] | None = None,
+    enforced_donor_concentration_failures: Callable[[list[str]], list[str]]
+    | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Split PUF households and transfer exact joint donor-tail vectors.
 

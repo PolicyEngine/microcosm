@@ -16,6 +16,7 @@ import pytest
 
 import microcosm.build.us_runtime.puf_capital_gains_tail as tail_module
 import microcosm.build.us_runtime.puf_interest_components as interest_module
+from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime.capital_gain_distributions import (
     load_capital_gain_distribution_shares,
 )
@@ -1120,6 +1121,88 @@ def test_a_caller_hears_of_a_passing_concentration_check() -> None:
         _donor(),
         seed=567,
         enforced_concentration_failures=record,
+    )
+    assert received == [[]]
+
+
+_CONCENTRATED_DONOR_LINE = "stand_in: the top 100 selected donors hold too much."
+
+
+def _concentrate_donor_tail(monkeypatch) -> None:
+    """Make the transfer's check on the selected donors report one failure."""
+
+    measure = tail_module.puf_capital_gains_tail_concentration_gate
+
+    def concentrated(tail, *, weights=None):
+        measured = measure(tail, weights=weights)
+        return GateResult(
+            name=measured.name,
+            passed=False,
+            failures=(_CONCENTRATED_DONOR_LINE,),
+            details=measured.details,
+        )
+
+    monkeypatch.setattr(
+        tail_module, "puf_capital_gains_tail_concentration_gate", concentrated
+    )
+
+
+def test_a_concentrated_donor_tail_fails_the_transfer_by_default(monkeypatch) -> None:
+    _concentrate_donor_tail(monkeypatch)
+    with pytest.raises(ValueError, match="fails the existing weighted concentration"):
+        transfer_puf_capital_gains_tail(_expanded_recipient_frame(), _donor(), seed=567)
+
+
+def test_a_caller_can_record_a_concentrated_donor_tail_instead(monkeypatch) -> None:
+    expected_frame, expected_manifest = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(), _donor(), seed=567
+    )
+    received: list[list[str]] = []
+
+    def record(failures):
+        received.append(list(failures))
+        return []
+
+    _concentrate_donor_tail(monkeypatch)
+    transferred, manifest = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(),
+        _donor(),
+        seed=567,
+        enforced_donor_concentration_failures=record,
+    )
+    assert received == [[_CONCENTRATED_DONOR_LINE]]
+    assert _frame_digest(transferred) == _frame_digest(expected_frame)
+    assert manifest["tail_concentration_gate"]["passed"] is False
+    assert manifest["tail_concentration_gate"]["failures"] == [_CONCENTRATED_DONOR_LINE]
+    unchanged = set(expected_manifest) - {"tail_concentration_gate", "manifest_sha256"}
+    assert {key: manifest[key] for key in unchanged} == {
+        key: expected_manifest[key] for key in unchanged
+    }
+
+
+def test_the_donor_lines_a_caller_returns_still_fail_the_transfer(monkeypatch) -> None:
+    _concentrate_donor_tail(monkeypatch)
+    with pytest.raises(ValueError, match="stand_in: the top 100 selected donors"):
+        transfer_puf_capital_gains_tail(
+            _expanded_recipient_frame(),
+            _donor(),
+            seed=567,
+            enforced_donor_concentration_failures=lambda failures: list(failures),
+        )
+
+
+def test_a_caller_hears_of_a_passing_donor_concentration_check() -> None:
+    received: list[list[str]] = []
+
+    def record(failures):
+        received.append(list(failures))
+        return []
+
+    transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(),
+        _donor(),
+        seed=567,
+        enforced_donor_concentration_failures=record,
     )
     assert received == [[]]
 

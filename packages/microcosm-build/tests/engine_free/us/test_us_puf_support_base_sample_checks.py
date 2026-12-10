@@ -26,9 +26,17 @@ from test_support.microcosm_build.us_gate_shadow import (
     us_gate_tool_path,
 )
 
+#: The capital-gains tail transfer's two concentration refusals, on the
+#: selected donors and on the frame after the transfer. Neither has a
+#: us/gates.json entry.
+COPY_STEP_CHECKS = {
+    "puf_capital_gains_tail_donor_concentration",
+    "puf_capital_gains_tail_transfer_concentration",
+}
+
 #: The list Anthony approved on 10 and 11 December 2026 (task 2.7 · 4's
-#: questions 2 and 3): nine named checks and the capital-gains tail
-#: transfer's concentration refusal, which has no us/gates.json entry.
+#: questions 2 and 3, and the donor-side question): nine named checks and
+#: the copy step's two concentration refusals.
 APPROVED_CHECKS = {
     "us_base_prior_year_income",
     "us_base_retirement_distributions",
@@ -39,8 +47,9 @@ APPROVED_CHECKS = {
     "us_base_disability_benefits",
     "us_base_energy_subsidy",
     "us_base_spm_independence_role",
-    "puf_capital_gains_tail_transfer_concentration",
+    *COPY_STEP_CHECKS,
 }
+NAMED_CHECKS = APPROVED_CHECKS - COPY_STEP_CHECKS
 
 
 @pytest.fixture
@@ -77,8 +86,8 @@ def test_the_list_holds_the_approved_checks(base) -> None:
     listed = set(base.US_BASE_SAMPLE_INFORMATIONAL_CHECKS)
     assert listed == APPROVED_CHECKS
     entries = {entry.id for entry in us_scoped_gate_manifest("us_base").gates}
-    named = listed - {base.TAIL_TRANSFER_CONCENTRATION_CHECK}
-    assert named <= entries
+    assert NAMED_CHECKS <= entries
+    assert COPY_STEP_CHECKS.isdisjoint(entries)
     for reason in base.US_BASE_SAMPLE_INFORMATIONAL_CHECKS.values():
         assert isinstance(reason, str) and reason.endswith(".")
 
@@ -323,8 +332,9 @@ def test_the_shadow_names_the_sample_option_for_each_listed_entry(
     waivers = base._base_gate_shadow(sampled, tmp_path).finish(stopped_at="test")[
         "waivers"
     ]
-    named = APPROVED_CHECKS - {base.TAIL_TRANSFER_CONCENTRATION_CHECK}
-    assert waivers == {entry: ["--asec-sample-fraction"] for entry in sorted(named)}
+    assert waivers == {
+        entry: ["--asec-sample-fraction"] for entry in sorted(NAMED_CHECKS)
+    }
     full = _full_args(
         allow_geography_ladder_gate_failures=False,
         out=tmp_path / "out",
@@ -368,25 +378,38 @@ def _run_tail_step(base, monkeypatch, tmp_path, args, transfer):
     return base._capital_gains_tail_transfer_stage(args, object(), donor=object())
 
 
-def test_a_sampled_tail_step_records_its_concentration_refusal(
+def test_a_sampled_tail_step_records_both_concentration_refusals(
     tmp_path, monkeypatch, base
 ) -> None:
+    concentrated = ["short_term_capital_gains: the top 100 donors hold too much."]
     worsened = ["long_term_capital_gains: over the threshold and worsened."]
     returned = []
 
-    def transfer(frame, donor, *, seed, enforced_concentration_failures):
-        returned.append(enforced_concentration_failures(worsened))
+    def transfer(frame, donor, *, seed, **recording):
+        assert sorted(recording) == [
+            "enforced_concentration_failures",
+            "enforced_donor_concentration_failures",
+        ]
+        returned.append(
+            recording["enforced_donor_concentration_failures"](concentrated)
+        )
+        returned.append(recording["enforced_concentration_failures"](worsened))
         return frame, _tail_manifest()
 
     _, metadata = _run_tail_step(base, monkeypatch, tmp_path, _sampled_args(), transfer)
-    assert returned == [[]]
-    tail = base.TAIL_TRANSFER_CONCENTRATION_CHECK
+    assert returned == [[], []]
+    reasons = base.US_BASE_SAMPLE_INFORMATIONAL_CHECKS
     assert metadata["sample_checks"] == {
-        tail: {
+        "puf_capital_gains_tail_donor_concentration": {
+            "passed": False,
+            "failures": concentrated,
+            "reason": reasons["puf_capital_gains_tail_donor_concentration"],
+        },
+        "puf_capital_gains_tail_transfer_concentration": {
             "passed": False,
             "failures": worsened,
-            "reason": base.US_BASE_SAMPLE_INFORMATIONAL_CHECKS[tail],
-        }
+            "reason": reasons["puf_capital_gains_tail_transfer_concentration"],
+        },
     }
 
 
@@ -440,7 +463,7 @@ def test_every_site_of_a_listed_check_goes_through_the_recording(base) -> None:
     checkpointed step; both sites must hand its verdict to the recording."""
 
     tree = ast.parse(us_gate_tool_path("us_base").read_text())
-    named = APPROVED_CHECKS - {base.TAIL_TRANSFER_CONCENTRATION_CHECK}
+    named = NAMED_CHECKS
     gate_names: dict[str, str] = {}
     for node in ast.walk(tree):
         if (
