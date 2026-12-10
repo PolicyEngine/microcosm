@@ -7,7 +7,8 @@ restated ``ledger_filter_*`` keys a spec may carry. microcosm#1728 moved them
 here from the tool, unchanged, so that the ACS local district surface
 (``tools/us_acs_local_cd_surface.py``) reads them without importing the tool.
 The tool imports them back under the same names. Function references in the
-comments below (``_materialize_target_frame`` and others) are the tool's.
+comments below (``_base_simulation_household_columns`` and others) are the
+tool's.
 """
 
 from __future__ import annotations
@@ -17,6 +18,9 @@ from collections.abc import Mapping
 
 import numpy as np
 
+from microcosm.build.us_runtime.educational_attainment import (
+    US_EDUCATIONAL_ATTAINMENT_TARGET_MATERIALIZER,
+)
 from microcosm.build.us_runtime.fiscal_targets import (
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
@@ -60,7 +64,7 @@ RESTATED_LEDGER_FILTER_BOUND_SIDES = (
 
 
 #: Compiled metadata the materializer slices the AGI band on, by bound
-#: side: the ``irs_soi`` loop in :func:`_materialize_target_frame` reads
+#: side: the ``irs_soi`` loop in :func:`_base_simulation_household_columns` reads
 #: both through :func:`_as_bound` into one half-open mask. A restated AGI
 #: bound is accepted only against its own side; the sibling side is judged
 #: by its own key.
@@ -97,7 +101,7 @@ RESTATED_EITC_CHILD_COUNT_REFUSED_SIDES = frozenset({"upper"})
 
 
 #: Compiled metadata the materializer slices a person-age band on, by bound
-#: side. Both age paths in :func:`_materialize_target_frame` read these
+#: side. Both age paths in :func:`_base_simulation_household_columns` read these
 #: through :func:`_as_bound` into one half-open mask ``lower <= age < upper``
 #: — the ``population_age`` loop in :func:`_population_age_household_values`
 #: and the age-banded ``policyengine_variable`` branch (the SSA SSI
@@ -128,16 +132,26 @@ RESTATED_AGE_BAND_COMPILED_KEYS = {
 
 
 #: Materializers that apply the compiled age band, and so the only ones for
-#: which ignoring an agreeing age restatement changes nothing. Both are read
-#: in :func:`_materialize_target_frame`: ``population_age`` through
-#: :func:`_population_age_household_values`, and ``policyengine_variable``
+#: which ignoring an agreeing age restatement changes nothing. Each is read
+#: in :func:`_base_simulation_household_columns`: ``population_age`` through
+#: :func:`_population_age_household_values`, ``policyengine_variable``
 #: through its age-banded branch, entered whenever either compiled age key is
-#: present. Every other materializer (the ``irs_soi`` slice, the direct
+#: present, the Federal Student Aid counts (microcosm#1074) through
+#: ``fsa_student_loan_household_values``, which reads the age band too,
+#: and the ACS S1501 attainment counts (``population_attainment``,
+#: microcosm#297) through :func:`_population_attainment_household_values`,
+#: which applies the same half-open band. Every other materializer (the
+#: ``irs_soi`` slice, the direct
 #: household-variable measures) never reads an age bound, so a restated age
 #: bound there would be silently ignored however well it agreed with metadata
 #: the materializer also ignores; it is refused instead.
 RESTATED_AGE_BAND_MATERIALIZERS = frozenset(
-    {"population_age", "policyengine_variable", FSA_MATERIALIZER}
+    {
+        "population_age",
+        "policyengine_variable",
+        FSA_MATERIALIZER,
+        US_EDUCATIONAL_ATTAINMENT_TARGET_MATERIALIZER,
+    }
 )
 
 
@@ -219,7 +233,7 @@ def _unsupported_soi_ledger_filters(metadata: Mapping[str, str]) -> tuple[str, .
     """Ledger filter keys the SOI slice does not act on, for one spec.
 
     A non-empty result drops the spec from SOI materialization silently in
-    the ``irs_soi`` loop of :func:`_materialize_target_frame`, so an
+    the ``irs_soi`` loop of :func:`_base_simulation_household_columns`, so an
     accepted restatement must clear here too — otherwise
     accepting it at the fatal guard would only move the spec from a refusal
     to a silent disappearance. A restatement that disagrees stays listed, and
@@ -486,7 +500,7 @@ def _restated_ledger_filter_refusal(
     Two compiled counterparts — the AGI band in
     :data:`RESTATED_AGI_BAND_COMPILED_KEYS` and
     :func:`_soi_eitc_child_count_filter` — are the ``irs_soi`` slice's, read
-    in the loop :func:`_materialize_target_frame` runs over ``irs_soi``
+    in the loop :func:`_base_simulation_household_columns` runs over ``irs_soi``
     specs, and this rule reads them off metadata without consulting the
     spec's family. That family-blindness is the guard's existing shape:
     ``ledger_filter_eitc_child_count`` is likewise a blanket supported key. A

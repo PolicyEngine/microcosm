@@ -374,6 +374,10 @@ def pool_report_record(report: WorkerPoolReport) -> dict[str, object]:
         "max_live_workers": report.max_live_workers,
         "peak_worker_memory_bytes": report.peak_worker_memory_bytes,
         "workers_stopped_over_cap": report.workers_stopped_over_cap,
+        "holds": report.holds,
+        "held_seconds": report.held_seconds,
+        "lowest_free_memory_bytes": report.lowest_free_memory_bytes,
+        "units_sent_while_held": report.units_sent_while_held,
     }
 
 
@@ -447,6 +451,10 @@ class TargetCompilationWorkerPlan:
             memory_cap_bytes=self.memory_cap_bytes,
             max_units_per_worker=None,
             max_units_ahead=self.max_units_ahead,
+            # New units and worker starts wait while free memory, less what
+            # busy workers may still grow by, is below one worker's planned
+            # peak (tracker task 2.6 · 3, Anthony's answer of 9 December).
+            planned_worker_peak_bytes=self.worker_peak_bytes,
         )
 
     def record(self) -> dict[str, object]:
@@ -505,7 +513,10 @@ class TargetCompilationWorkerPlan:
             f"{room}; {_gib(self.worker_peak_bytes)} per worker for "
             f"{self._batch_size_text()}, each capped at "
             f"{_gib(self.memory_cap_bytes)}; at most {self.max_units_ahead} units "
-            "at once."
+            "at once. New units and worker starts wait while this machine's free "
+            "memory, less what busy workers may still grow by to reach "
+            f"{_gib(self.worker_peak_bytes)} each, is below "
+            f"{_gib(self.worker_peak_bytes)}."
         )
 
 
@@ -546,6 +557,9 @@ def plan_target_compilation_workers(
     - Each worker is capped at ``max(W, room / workers)`` of memory
       footprint and replaced only when over it; it inherits the build
       process's thread variables.
+    - New units and worker starts wait while this machine's free memory,
+      less what busy workers may still grow by to reach W each, is below W
+      (the pool's ``planned_worker_peak_bytes``, tracker task 2.6 · 3).
 
     ``environment`` supplies the three settings. ``total_memory_bytes`` and
     ``usable_cores`` replace the machine's readings, for tests.

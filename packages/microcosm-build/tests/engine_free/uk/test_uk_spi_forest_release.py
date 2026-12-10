@@ -14,23 +14,27 @@ Two kinds of comparison:
   lifetimes and order the stage used to have. The inputs the stage passes it
   and the receipts it reports are checked against expressions written out here
   from what the stage computed before. These run on every platform.
-- Against SHA-256 digests recorded by running the geography-first spine's
-  ``impute_uk_spi_income_support`` (microcosm#931, at its merge of main
-  8c51b6eff) on the fixture: its keyed draws move the output and receipts
-  origin/main 402c3587d's recording froze. QRF draws are bitwise
+- Against SHA-256 digests recorded by running ``impute_uk_spi_income_support``
+  on the fixture with scikit-learn 1.9.1 and quantile-forest 1.4.2
+  (microcosm#1893). Until then they were the geography-first spine's
+  (microcosm#931, at its merge of main 8c51b6eff) under scikit-learn 1.8.0;
+  scikit-learn 1.9 moved the output and receipts (the sign classifier's
+  ``HistGradientBoostingClassifier`` bins its inputs at new edges,
+  scikit-learn PR 29641, and some tree splits moved). QRF draws are bitwise
   reproducible only within one platform (``docs/graph-qrf-cross-platform.md``),
-  so the digests are kept per operating system and machine. macOS arm64 is
-  recorded natively; Linux x86_64 (CI's platform) is recorded under Docker
-  emulation on Apple silicon, and awaits a recording of #931's draws, so the
-  frozen-digest tests skip there until it is made. On a platform without a
-  recording the test warns with the digests it observed before it skips, and
-  the run's warnings summary prints them, so a CI log can record the platform.
-  They are checked only where
-  the platform and the versions of the libraries that compute the draws match
-  the recording; elsewhere those tests skip. The in-sample scenario's digests are exact to the bit. The cross-fitted
-  scenario's compare floats at eight significant digits, because its gates are
-  calibrated through BLAS and the kernel BLAS loads on a given CPU moves the
-  last bits of the transport receipt; the same-run comparison stays exact.
+  so the digests are kept per operating system and machine. Only macOS arm64
+  is recorded; Linux x86_64 (CI's platform) has no recording, so the
+  frozen-digest tests skip there. On a platform without a recording the test
+  warns with the digests it observed before it skips, and the run's warnings
+  summary prints them, so a CI log can record the platform. They are checked
+  only where the platform and the versions of the libraries that compute the
+  draws match the recording; elsewhere those tests skip. Those versions must
+  be the ones ``uv.lock`` holds, so a lock change that moves one of them fails
+  here until the digests are recorded again. The in-sample scenario's digests
+  are exact to the bit. The cross-fitted scenario's compare floats at eight
+  significant digits, because its gates are calibrated through BLAS and the
+  kernel BLAS loads on a given CPU moves the last bits of the transport
+  receipt; the same-run comparison stays exact.
 
 A change that is meant to move these outputs records new digests from its own
 code on each platform with
@@ -89,6 +93,7 @@ from microcosm.build.uk_runtime.spi_support import (
     support_channel_column,
 )
 from microcosm.fit import RegimeGatedQRF
+from test_support.locked_versions import locked_versions
 from test_support.microcosm_build.uk_spi_forest_release import (
     REFERENCE_FIT,
     SPI_FOREST_ALL_SCENARIOS,
@@ -114,22 +119,19 @@ from test_support.microcosm_build.uk_spi_forest_release import (
 # The recorded digests, by platform
 # ---------------------------------------------------------------------------
 
-#: Recorded from the geography-first spine's SPI stage (microcosm#931); the
-#: receipts' digests again with the employed-income floor's receipt, and again
-#: with the gift anchor's basis text, which says that its factors are clone
-#: 0's (microcosm#1815): of the result's fields only ``gift_anchor`` moved, and
-#: the person table did not. Linux x86_64 is not recorded yet for its keyed
-#: draws: that needs Docker's x86_64 emulation, which the machine that recorded
-#: these lacks.
+#: Recorded from the SPI stage with scikit-learn 1.9.1 (microcosm#1893), with
+#: ``python -m test_support.microcosm_build.uk_spi_forest_release``, and the
+#: receipts' again with the gift anchor's basis text, which says that its
+#: factors are clone 0's (microcosm#1815). Linux x86_64 is not recorded.
 _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
     ("Darwin", "arm64"): {
         "in_sample": {
-            "person": "313f72f7b916b599549f2f6c6df60badac007ac58c67b03269b81146c19ef7f2",
-            "receipts": "bf56ec2d8951cf8f8a0cf068704d9bb3bde4635771d081b57597a56a00c42900",
+            "person": "211e7671ddc0de9acaafea8a9c3e29977f29a9997d225436df80904c8c490773",
+            "receipts": "95ada200a19fdce1f0e41f1dcd9015ab4a4183fc0ccf198956c5c1a0a4d4dea1",
         },
         "cross_fitted_levels": {
-            "person": "7d606fd83ea8ec045c61f7400ac0f944940d57e38cfd4812358eef6403f56741",
-            "receipts": "353ecc0cb0f35a3a0de86e52c49da1b03129d9f665d92da93b5ae6aca458dabc",
+            "person": "cf62d8a754218d47a76226eb1dda4bff1399054ce74bcd3dc3d034a0d21a7135",
+            "receipts": "2080867d12d3ca20223b43689cbce0d60c593f9abd2943bb4203b85cd0ccb863",
         },
     },
 }
@@ -156,12 +158,12 @@ _STAGE2_TARGETS_REWRITTEN_AFTER_THE_DRAW = frozenset(
     }
 )
 
-#: Versions of the libraries that compute the draws, on both recordings.
+#: Versions of the libraries that compute the draws, on the recording.
 _RECORDED_DEPENDENCIES = {
     "numpy": "2.4.6",
     "pandas": "3.0.3",
     "scipy": "1.17.1",
-    "scikit-learn": "1.8.0",
+    "scikit-learn": "1.9.1",
     "quantile-forest": "1.4.2",
 }
 
@@ -198,6 +200,17 @@ def _recorded_digests(scenario: str, observed: dict[str, str]) -> dict[str, str]
 
 def _installed_dependencies() -> dict[str, str]:
     return {name: version(name) for name in _RECORDED_DEPENDENCIES}
+
+
+def test_the_digests_were_recorded_with_the_locked_library_versions() -> None:
+    """A lock change that moves these libraries must record the digests again.
+
+    Where the installed versions differ from ``_RECORDED_DEPENDENCIES`` the
+    digest tests skip, so without this check a lock change would leave them
+    skipping on every platform.
+    """
+
+    assert _RECORDED_DEPENDENCIES == locked_versions(_RECORDED_DEPENDENCIES)
 
 
 # ---------------------------------------------------------------------------

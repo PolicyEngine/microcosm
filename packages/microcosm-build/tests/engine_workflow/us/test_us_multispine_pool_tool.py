@@ -388,7 +388,10 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # other_health_insurance moves it again through the seed protocol.
             # Calibration from stored target rows (target_rows on the
             # calibrate kernel's entries) moves it again.
-            "spec_sha256": 'f40657ada35d10f067de0a045a9272efd0ab365fd434c4481695df74631394a2',
+            # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again
+            # through the seed protocol: each QRF seed site's rng_version names
+            # the installed scikit-learn.
+            "spec_sha256": "94d00c458844bb9ddca5c8f69503c6dfc82381b20ce34eb4ccbf3b8adc746699",
         },
     }
 

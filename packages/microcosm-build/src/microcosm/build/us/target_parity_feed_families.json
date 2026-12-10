@@ -1,6 +1,6 @@
 {
  "feed": "consumer_facts_us_13294b9.jsonl",
- "feed_sha256": "2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c",
+ "feed_sha256": "9a5b1f9652fbef115e416cee9c263f9a0dff205fc7bad51e16758bb9ed29fac2",
  "families": {
   "bea_nipa.business_current_transfer_receipts": 1,
   "bea_nipa.defined_contribution_actual_contributions": 1,
@@ -44,6 +44,7 @@
   "census_acs.acs1_2023": 468,
   "census_pep.national_resident_population_age": 19,
   "census_pep.v2024": 918,
+  "census_pep.v2025": 816,
   "census_stc.individual_income_tax_collections": 46,
   "cms_aca.oep2024": 153,
   "cms_medicaid.state_enrollment": 515,
