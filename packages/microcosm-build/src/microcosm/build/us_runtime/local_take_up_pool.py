@@ -28,7 +28,11 @@ once per view, and runs each batch in a worker process of the shared pool
   result (``refusal``), and the tool raises it, so the step ends with the
   serial step's message and the pool does not retry the batch;
 - each worker reads its own footprint while a batch runs
-  (:class:`FootprintPeakSampler`), so each run records each worker's peak.
+  (:class:`FootprintPeakSampler`), so each run records each worker's peak;
+- new batches and worker starts wait while the machine's free memory, less
+  what busy workers may still grow by to reach one worker's planned peak, is
+  below that peak (tracker task 2.6 · 3), as in materialize's pool and the
+  build's other pools.
 
 :func:`plan_local_take_up_workers` chooses each run's workers and their
 limits from materialize's own plan (``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``,
@@ -171,6 +175,9 @@ class LocalTakeUpWorkerPlan:
         so it does not check the lock file again when it imports the release
         tools. Workers inherit this process's environment, thread variables
         included, so each engine runs with the thread counts a serial run uses.
+        New batches and worker starts wait while this machine's free memory,
+        less what busy workers may still grow by to reach one worker's planned
+        peak each, is below that peak (``planned_worker_peak_bytes``).
 
         Raises:
             ValueError: When the plan is serial or ``batches`` is below one.
@@ -190,6 +197,10 @@ class LocalTakeUpWorkerPlan:
             memory_cap_bytes=self.memory_cap_bytes,
             max_units_per_worker=self.max_units_per_worker,
             worker_environment=environment or None,
+            # New batches and worker starts wait while free memory, less what
+            # busy workers may still grow by, is below one worker's planned
+            # peak (tracker task 2.6 · 3; Anthony, 11 December 2026).
+            planned_worker_peak_bytes=self.worker_peak_bytes,
         )
 
     def record(self) -> dict[str, object]:
@@ -243,7 +254,11 @@ class LocalTakeUpWorkerPlan:
             f"process, {_gib(self.worker_peak_bytes)} per worker for {runs}), "
             f"{against} the budget of {_gib(self.memory_budget_bytes)}. Each "
             f"worker is capped at {_gib(self.memory_cap_bytes)} and replaced "
-            f"after {self.max_units_per_worker} batches."
+            f"after {self.max_units_per_worker} batches. New batches and worker "
+            "starts wait while this machine's free memory, less what busy "
+            "workers may still grow by to reach "
+            f"{_gib(self.worker_peak_bytes)} each, is below "
+            f"{_gib(self.worker_peak_bytes)}."
         )
 
 
@@ -267,7 +282,10 @@ def plan_local_take_up_workers(
     - no room for one worker (``budget - P < W``): the batches run in this
       process, as a serial run does;
     - each worker is capped at ``max(W, (budget - P) / workers)`` of memory
-      footprint and replaced after two batches.
+      footprint and replaced after two batches;
+    - new batches and worker starts wait while this machine's free memory,
+      less what busy workers may still grow by to reach W each, is below W
+      (the pool's ``planned_worker_peak_bytes``, tracker task 2.6 · 3).
     """
 
     budget = materialize_plan.budget

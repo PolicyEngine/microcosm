@@ -677,10 +677,16 @@ worker processes of the shared pool (tracker task 2.5 · 2):
   households. Where the budget leaves no room for one worker beside the
   materialize process, the run's batches run in that process, as a serial
   run does. Each worker is capped at max(W, (budget − P) ÷ workers) and
-  replaced after 2 batches.
+  replaced after 2 batches. New batches and worker starts, first starts and
+  replacements, wait while the machine's free memory, less what busy workers
+  may still grow by to reach W each, is below W, as in materialize's pool and
+  the build's other pools (tracker task 2.6 · 3; Anthony, 11 December 2026);
+  when no worker is starting or running a batch, the next one goes out
+  anyway, so at worst a run's batches run one at a time.
 - **Records.** Each run prints its plan, saying whether its planned peak
   is within the budget or above it (an operator's count of workers can plan
-  above it). The receipt's `engine_prepass` (`run_identity.json` →
+  above it), and one line naming the run when its pool starts holding batches
+  for lack of free memory and one when it stops. The receipt's `engine_prepass` (`run_identity.json` →
   `acs_local_ssi_medicaid_take_up`) records, under `engine_runs`, each run's
   variable, household and person counts, plan and wall time. For a run that
   uses the pool it also records the batch count, whether the run wrote or
@@ -688,7 +694,9 @@ worker processes of the shared pool (tracker task 2.5 · 2):
   its footprint when the batch ended and the largest footprint it reached
   while the batch ran (read every half second), and under `worker_peak_gb`
   each worker's peak, the largest over its batches: run metadata, from which
-  a full-size run measures W. A
+  a full-size run measures W. The pool's report includes the holds for free
+  memory, the seconds held, the lowest free-memory reading and the batches
+  sent while held. A
   worker that hands no batch back (one stopped over its memory cap) has no
   entry there; the pool's report counts it (`workers_stopped_over_cap`),
   holds its reading in `failed_attempts` and includes it in

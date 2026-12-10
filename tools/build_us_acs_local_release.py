@@ -4207,6 +4207,8 @@ class _TakeUpEngineRuns:
         work: str,
         record: dict,
     ) -> np.ndarray:
+        import build_us_fiscal_refresh_release as release_tool
+
         from microcosm.build.us_runtime.local_take_up_pool import (
             LocalTakeUpBatch,
             local_take_up_batch_values,
@@ -4255,6 +4257,10 @@ class _TakeUpEngineRuns:
             describe_unit=lambda _position, job: (
                 f"{work} batch {job.batch_index + 1}/{n_batches}"
             ),
+            # One line when the pool starts holding batches for lack of free
+            # memory and one when it stops, as the build's other pools print
+            # (tracker task 2.6 · 3).
+            report_hold=functools.partial(release_tool._print_pool_hold, work),
         ) as pool:
             for result in pool.map(jobs):
                 if result.refusal is not None:

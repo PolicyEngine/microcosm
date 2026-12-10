@@ -9800,8 +9800,8 @@ def _print_pool_hold(work: str, hold: MemoryHold) -> None:
     """One line, naming ``work``, when a pool starts holding new units for
     lack of free memory, and one when it stops: post-export scoring's, target
     compilation's and each input run's pool, and the local-area release's
-    materialize pool (``tools/build_us_acs_local_release.py``), through
-    ``report_hold``."""
+    materialize pool and SSI and Medicaid take-up runs
+    (``tools/build_us_acs_local_release.py``), through ``report_hold``."""
 
     def gibibytes(count: int) -> str:
         return f"{count / 1024**3:.2f} GiB"
