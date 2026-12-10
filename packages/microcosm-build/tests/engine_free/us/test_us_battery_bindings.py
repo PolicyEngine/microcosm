@@ -1,12 +1,15 @@
 """US gate scopes and bindings over today's gates (microcosm#1585 item 11).
 
-PR 2 of 4. ``us/gates.json`` declares every US gate the four build tools
-evaluate in shadow; these tests hold the spec to today's code. Each scope is
-a closed-world share of the spec with pinned digests; every declared
-threshold equals the constant or keyword default today's gate uses; every
-declared entry is wired at a site in its tool, calling the gate its binding
-calls; and a fault injected into any gate fails it identically in today's
-code and in the battery, in the entry's own phase.
+``us/gates.json`` declares every US gate the four build tools evaluate; the
+battery decides the base builder's (PR 3b) and runs beside the other three
+tools' own gates in shadow (PR 2). These tests hold the spec to today's
+code. Each scope is a closed-world share of the spec with pinned digests;
+every declared threshold equals the constant or keyword default today's gate
+uses; every declared entry is wired at a site in its tool, a shadow site
+calling the gate its binding calls; and a fault injected into a shadowed gate
+fails it identically in today's code and in the battery, in the entry's own
+phase. The base builder's own fault injection, where the battery blocks, is
+in ``test_us_puf_support_base_gate_battery.py``.
 """
 
 from __future__ import annotations
@@ -20,7 +23,12 @@ import pytest
 
 from microcosm.build import FitWeightRecord
 from microcosm.build.country_spec import load_gates_manifest
-from microcosm.build.gate_battery import DEFAULT_REGISTRY, EvidenceContext, GateStatus
+from microcosm.build.gate_battery import (
+    DEFAULT_REGISTRY,
+    EvidenceContext,
+    GateBatteryBlockedError,
+    GateStatus,
+)
 from microcosm.build.gates import UNWEIGHTED_KIND, GateResult
 from microcosm.build.us_runtime.battery_bindings import (
     FRAME,
@@ -30,6 +38,7 @@ from microcosm.build.us_runtime.battery_bindings import (
     us_gate_registry,
     us_gate_specs,
 )
+from microcosm.build.us_runtime.gate_enforcement import USGateEnforcement
 from microcosm.build.us_runtime.gate_scopes import (
     US_GATE_SCOPES,
     check_us_gate_scopes,
@@ -52,6 +61,8 @@ from test_support.microcosm_build.us_gate_shadow import (
 
 #: The scopes PR 2 has declared so far, each wired in its tool.
 WIRED_SCOPES = ("us_base", "us_pool", "us_national", "us_local")
+#: The scopes their tools still run in shadow; the battery decides us_base's.
+SHADOW_SCOPES = ("us_pool", "us_national", "us_local")
 
 #: Each scope's pinned digests. They move only when the scope's entries,
 #: parameters, phases or the manifest's policy line do. The policy line's
@@ -60,15 +71,17 @@ WIRED_SCOPES = ("us_base", "us_pool", "us_national", "us_local")
 SCOPE_PINS: dict[str, dict[str, str]] = {
     "us_base": {
         # Moved by the child-support channel floor (0.002 to 0.001, #1676),
-        # and by the relationship gate's unmarried-partner share band (#38).
+        # by the relationship gate's unmarried-partner share band (#38), and
+        # by the two location entries' run conditions, waivability and notes
+        # (#1585 item 11, PR 3b).
         "gates_manifest_sha256": (
-            "a5f0c51d6401bc4ddf1810c26237bb86873e8e82ae80cb374846a09cf8b6ced8"
+            "417ac9f07ba11534b8222b77c729e7fb60d1b70985ca8f522b01311305e0cd93"
         ),
         "policy_sha256": (
-            "5c6d03d8a13bce8a64a8b2bfe5ddb54a94805fd7f7b1af472068910e47a14fe0"
+            "c9163157cfdc2d466ef8b324b8431311191f7c71a2405936372e03e915b10351"
         ),
         "spec_fingerprint": (
-            "09eb8a475b1c796bd25fd0f94a33d27110a5a7d9ceab7ac6dd4acef06bd8f19f"
+            "d2c5816b857b847d88f3d2b95167ccce352c5c20f0581307699cf582be8cc956"
         ),
     },
     "us_pool": {
@@ -315,7 +328,7 @@ def _fault_cases(scope: str):
 
 @pytest.mark.parametrize(
     ("scope", "entry_id"),
-    [case for scope in WIRED_SCOPES for case in _fault_cases(scope)],
+    [case for scope in SHADOW_SCOPES for case in _fault_cases(scope)],
 )
 @pytest.mark.parametrize("fault", ["fails", "crashes"])
 def test_an_injected_fault_fails_both_verdicts_alike(
@@ -395,7 +408,7 @@ def test_an_injected_fault_fails_both_verdicts_alike(
     assert shadow.differences() == ()
 
 
-@pytest.mark.parametrize("scope", ["us_base", "us_pool"])
+@pytest.mark.parametrize("scope", ["us_pool"])
 def test_the_shared_weights_audit_fails_both_verdicts_alike(tmp_path, scope) -> None:
     shadow = _shadow(tmp_path, scope)
     tool = vars(load_us_gate_tool(scope))
@@ -413,17 +426,21 @@ def test_the_shared_weights_audit_fails_both_verdicts_alike(tmp_path, scope) -> 
     assert shadow.differences() == ()
 
 
-@pytest.mark.parametrize("scope", ["us_base", "us_pool"])
+@pytest.mark.parametrize("scope", ["us_pool"])
 def test_the_audit_site_calls_the_shared_bindings_own_gate(scope) -> None:
     # The one binding not looked up in the tool: PR 1's shared weights_audit
     # holds the gate function itself, so the tool must call that same object.
+    # The base builder's audit site calls no gate: its battery does.
     tool = load_us_gate_tool(scope)
     assert tool.weights_audit_gate is DEFAULT_REGISTRY["weights_audit"].gate
 
 
-def test_a_declared_threshold_off_todays_constant_is_a_difference(tmp_path) -> None:
-    # The pin is live: a spec edit that today's constant does not follow is
-    # caught at the next evaluation, as a verdict difference.
+def test_a_declared_threshold_off_todays_constant_fails_closed_and_blocks(
+    tmp_path,
+) -> None:
+    # The pin is live: a spec edit that today's constant does not follow
+    # fails the gate closed at its next evaluation, and the base builder's
+    # battery, which decides, blocks there.
     scoped = us_scoped_gate_manifest("us_base")
     altered = replace(
         scoped,
@@ -437,24 +454,22 @@ def test_a_declared_threshold_off_todays_constant_is_a_difference(tmp_path) -> N
             for entry in scoped.gates
         ),
     )
-    report, comparison = shadow_file_paths(tmp_path, "us_base")
-    shadow = GateBatteryShadow(
+    battery = USGateEnforcement(
         altered,
         scope="us_base",
         release_id="us-base-altered",
-        report_path=report,
-        comparison_path=comparison,
+        report_path=tmp_path / "us_base.gate_battery_report.json",
         registry=_registry("us_base"),
+        release_candidate=True,
+        conditions={"block_ladder_artifact": True, "location_rule_block_v1": False},
     )
-    passing = GateResult(name="pregnancy_signal", passed=True)
-    with active_gate_shadow(shadow):
-        shadow_gate(
-            "us_base_pregnancy",
-            lambda: passing,
-            EvidenceContext(frame=object()),
-        )
-    (difference,) = shadow.differences()
-    assert "differs from today's" in difference
+    with pytest.raises(GateBatteryBlockedError) as blocked:
+        battery.gate(["us_base_pregnancy"], EvidenceContext(frame=object()))
+    assert blocked.value.blocking_gate_ids == ("us_base_pregnancy",)
+    outcome = battery.outcome("us_base_pregnancy")
+    assert outcome.status is GateStatus.FAILED
+    assert "evaluation_error" in outcome.result.details
+    assert "differs from today's" in outcome.result.failures[0]
 
 
 def test_a_blocking_district_collapse_fails_both_verdicts_on_one_line(

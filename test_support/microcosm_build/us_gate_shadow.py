@@ -1,8 +1,9 @@
-"""Shared helpers for the US gate battery's shadow tests (microcosm#1585 item 11).
+"""Shared helpers for the US gate battery's tests (microcosm#1585 item 11).
 
 Each US scope is evaluated by one build tool whose gate functions the
 bindings call through the tool's own globals, so the tests load the tools
-the way their own tests do: by path, without engines.
+the way their own tests do: by path, without engines. The base builder's
+gates are the battery's; the other tools still run it in shadow.
 """
 
 from __future__ import annotations
@@ -85,6 +86,11 @@ US_GATE_SCOPE_RUNTIME_SITES = {
 
 _HELPERS = frozenset(
     {
+        # The base builder's sites, where the battery decides.
+        "_battery_gate",
+        "_battery_gates",
+        "_battery_frame_gate",
+        # The shadow sites.
         "shadow_gate",
         "shadow_failures",
         "shadow_check",
@@ -118,23 +124,35 @@ def _sites(path: Path, namespace: str) -> list[tuple[str, str | None, str]]:
         name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
         if name not in _HELPERS:
             continue
-        entry_id = _literal_string(node.args[0])
-        if entry_id is None:
+        first = node.args[0]
+        # A site that evaluates several entries together names them in a
+        # tuple of literals.
+        entry_ids = (
+            [_literal_string(element) for element in first.elts]
+            if isinstance(first, (ast.Tuple, ast.List))
+            else [_literal_string(first)]
+        )
+        if not entry_ids or None in entry_ids:
             continue
         gate = _lambda_call_name(node.args[1]) if len(node.args) > 1 else None
         reference = None if gate is None else f"{namespace}:{gate}"
-        sites.append((entry_id, reference, f"{path.name}:{node.lineno}"))
+        sites.extend(
+            (entry_id, reference, f"{path.name}:{node.lineno}")
+            for entry_id in entry_ids
+        )
     return sites
 
 
 def shadow_wiring(scope: str) -> list[tuple[str, str | None, str]]:
-    """Every shadow call site of a scope: (entry id, gate reference, where).
+    """Every gate site of a scope: (entry id, gate reference, where).
 
     Reads the scope's tool and the runtime modules it observes gates in: a
-    call to one of the shadow helpers whose first argument is an entry id
-    literal. The gate reference names the function today's lambda calls at
-    that site, as a binding names it (``tool:<name>`` in the tool,
-    ``<module>:<name>`` in a runtime module), when the site has one.
+    call to one of the shadow helpers, or to one of the base builder's
+    battery helpers, whose first argument is an entry id literal or a tuple
+    of them. The gate reference names the function today's lambda calls at
+    a shadow site, as a binding names it (``tool:<name>`` in the tool,
+    ``<module>:<name>`` in a runtime module), when the site has one; a
+    battery site has none, since the battery's binding calls the gate.
     """
 
     sites = _sites(us_gate_tool_path(scope), "tool")

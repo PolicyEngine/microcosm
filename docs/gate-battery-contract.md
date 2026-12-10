@@ -391,8 +391,36 @@ them a scope of its own (`us_runtime/gate_scopes.py`): `us_base` (Route
 A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
 `us_national` (the national release, 77) and `us_local` (ACS local, 27). A
 scope owns the entries whose id starts with its name, checked
-closed-world. In this step the battery runs **in shadow**: each tool still
-gates as it did, and beside each gate it evaluates the declared entry
+closed-world.
+
+Route A's base has switched: the battery **decides** the `us_base` gates
+(`us_runtime/gate_enforcement.py`). Each gate site evaluates its entry
+through the scope's `GateBatteryRun` where the gate ran before, and the
+base stops only where the battery's rule blocks: a `release_blocking`
+failure in every posture, and an entry without an outcome on a release
+candidate. A full base is a release candidate; a sample base
+(`--asec-max-households`) is not. Moving an entry to `diagnostic` in
+`us/gates.json` is then the whole switch for it. The geography ladder
+applies when the run assigns one (`block_ladder_artifact`) and the
+block-location check on `--location-rule block_v1` runs
+(`location_rule_block_v1`). Both are declared `waivable`, and the base
+tool maps `--allow-geography-ladder-gate-failures` to them: a failure
+their gate measured is recorded `failed` and the base goes on, while a
+gate that could not measure still stops it. When an entry blocks, the
+battery records each earlier phase whole, then the phase as stopped at
+that entry, writes its report and the base exits with the battery's
+message. The report is `<out>/gate_battery/us_base.gate_battery_report.json`,
+written when the base blocks or before it writes the base, and a run
+removes an earlier run's report when it starts. A checkpointed base saves
+each step's outcomes in `<checkpoint dir>/gate_battery/<step>.outcomes.json`
+before the step completes, and each later step loads them, so the step
+that blocks or `final_export` records every phase whole. A completed step
+whose outcomes are missing or unreadable leaves its entries
+`evidence_absent`, which stops a release candidate. The base reads no
+shadow switch.
+
+For the other three scopes the battery still runs **in shadow**: each tool
+still gates as it did, and beside each gate it evaluates the declared entry
 through its scope's `GateBatteryRun` on the same evidence, with the
 record-without-enforce posture, then compares the verdicts
 (`us_runtime/gate_shadow.py`). Verdicts are compared, not enforcement: a
@@ -408,12 +436,10 @@ written, the warning says so and still lists the differences. When today's code 
 only if every entry there without an outcome is one today's code never
 reached. The run refuses a phase that marks unreached an entry it
 evaluated, but a scope rebuilt from stages run as separate processes
-(Route A's checkpointed base, ACS local) holds only their outcomes, so each
-stage's saved observations also name every entry it reached, and a stage
-that ran and saved none leaves the stopped phase unrecorded. A finished run
-names that stage where it would otherwise call an unobserved entry unwired,
-and Route A's base locks the switch in its run config when it is off, so a
-resume cannot mix stages run with and without the shadow. The national
+(ACS local) holds only their outcomes, so each stage's saved observations
+also name every entry it reached, and a stage that ran and saved none
+leaves the stopped phase unrecorded. A finished run names that stage where
+it would otherwise call an unobserved entry unwired. The national
 release's shadow is armed before its preflight gates, which run ahead of
 the refusal to reuse a certified release directory, so it holds its files
 until that refusal has passed: a refused rerun leaves the certified
@@ -430,8 +456,9 @@ its site calls, looked up in the tool's own globals or the runtime module
 where the site runs, so a test that patches one reaches both verdicts. A
 threshold the gate takes as a keyword is routed from the entry; one it
 reads from a module constant is declared at today's value and pinned equal
-to it until the flip, when the spec becomes the only source. The flip,
-the verifier and head-to-head certification are the next three steps.
+to it, so an entry whose constant moves fails closed until the two agree.
+The other three scopes' switches, the verifier and head-to-head
+certification are the next steps.
 
 ## The reference rule
 

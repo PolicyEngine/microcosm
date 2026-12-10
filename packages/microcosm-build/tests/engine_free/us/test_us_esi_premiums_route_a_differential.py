@@ -4,8 +4,8 @@ Route A reaches ``esi_premiums.py`` in two places, both with the default
 ``allow_transferred_rows=False``:
 
 * the base builder (``tools/build_us_puf_support_base.py``) stages the
-  premium, runs the signal gate, runs the PUF support clone and runs the
-  signal gate again; and
+  premium, has its gate battery run the signal gate, runs the PUF support
+  clone and has the battery run the signal gate again; and
 * the release (``tools/build_us_fiscal_refresh_release.py``) runs the signal
   gate on the base, then the signal and anchor gates on the calibrated export.
 
@@ -36,14 +36,15 @@ Fixtures, by the branch the row rule takes:
 
 The last tests check, statically, that neither tool imports the ACS local
 lane's modules, which pass ``allow_transferred_rows=True``, and that the
-tools' own calls to the summary and gates, the stage's call and the shadow's
-bindings keep the default.
+tools' own calls to the summary and gates, the stage's call and the gate
+battery's bindings keep the default.
 """
 
 from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
@@ -510,6 +511,7 @@ _GRADERS = (
 _US_RUNTIME = (
     REPOSITORY_ROOT / "packages/microcosm-build/src/microcosm/build/us_runtime"
 )
+_US_GATES_JSON = _US_RUNTIME.parent / "us" / "gates.json"
 
 
 def _called_name(call: ast.Call) -> str | None:
@@ -539,18 +541,38 @@ def _keyword_lines(tree: ast.AST) -> list[int]:
 
 @pytest.mark.parametrize("tool", _ROUTE_A_TOOLS)
 def test_route_as_tools_call_the_gates_with_the_default_keyword(tool: str) -> None:
-    """Static, from the source (it imports nothing): the tool calls the ESI
-    summary and gates by their own names, passes ``allow_transferred_rows``
-    to no call, spells it in no string and passes no ``**`` keywords to them,
-    so each call grades with the default. The differential above calls the
-    gates directly; this pins the tools' own call sites."""
+    """Static, from the source (it imports nothing): the release calls the
+    ESI summary and gates by their own names, and the base's gate battery
+    calls the signal gate through its binding. Neither tool passes
+    ``allow_transferred_rows`` to a call, spells it in a string or passes
+    ``**`` keywords to the gates, so each call grades with the default. The
+    differential above calls the gates directly; this pins the tools' own
+    call sites."""
 
     tree = ast.parse((REPOSITORY_ROOT / "tools" / tool).read_bytes(), filename=tool)
     calls = _grader_calls(tree)
     called = {_called_name(call) for call in calls}
     # Not vacuous: the signal gate runs in both tools, the anchor gate in the
     # release.
-    assert "us_esi_premiums_signal_gate" in called
+    if tool == "build_us_puf_support_base.py":
+        # The base's gate battery calls the signal gate through its binding
+        # (``tool:us_esi_premiums_signal_gate``), which the next test keeps on
+        # the default, from the parameters the base's two entries declare,
+        # none of them the keyword. The tool names the gate for the binding.
+        names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        assert "us_esi_premiums_signal_gate" in names
+        entries = json.loads(_US_GATES_JSON.read_text(encoding="utf-8"))["gates"]
+        esi = [
+            entry
+            for entry in entries
+            if entry["id"].startswith("us_base_esi_premiums_")
+        ]
+        assert [entry["parameters"]["check"] for entry in esi] == [
+            "esi_premiums_signal"
+        ] * 2
+        assert [entry for entry in esi if _KEYWORD in entry["parameters"]] == []
+    else:
+        assert "us_esi_premiums_signal_gate" in called
     if tool == "build_us_fiscal_refresh_release.py":
         assert "us_esi_premiums_anchor_gate" in called
     assert _keyword_lines(tree) == []
@@ -573,7 +595,8 @@ def test_the_stage_and_the_shadow_bindings_keep_the_default_keyword() -> None:
     """Static: inside ``esi_premiums.py`` only the two gates pass the keyword,
     and only their own parameter on to the summary; the stage's own gate call
     (``with_us_esi_premium_inputs``, which the base builder runs) passes none.
-    The battery bindings Route A's shadow evaluates never name it."""
+    The battery bindings, which decide the base's gates and run in shadow
+    beside the release's, never name it."""
 
     tree = ast.parse((_US_RUNTIME / "esi_premiums.py").read_bytes())
     pass_through = ast.dump(
