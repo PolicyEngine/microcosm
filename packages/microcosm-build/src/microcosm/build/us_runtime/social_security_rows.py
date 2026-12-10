@@ -1,4 +1,4 @@
-"""Two engine-free Social Security rows: #957 against SSA, and the G test.
+"""Two engine-free Social Security rows: microcosm#957 against SSA, and the G test.
 
 Both rows read committed captures of SSA publications (listed in the
 static-aging backcast's ``captures.json``, digests checked on read) and
@@ -10,7 +10,7 @@ row is read once, as the manifest is. The parsers and derivation helpers
 their arguments as given, as the harness's US file parsers do: the rows call
 them only with committed captures and the values read from them.
 
-* :func:`published_run_row` scores the retired-worker figures that #957
+* :func:`published_run_row` scores the retired-worker figures that microcosm#957
   published for 2025 (static aging, and the engine's uniform extension, both
   from a 2024 base) against SSA's retired-worker outturn, December 2024 to
   December 2025 and on a two-point calendar-year approximation.
@@ -72,16 +72,16 @@ __all__ = [
 ]
 
 # --------------------------------------------------------------------------
-# The #957 row
+# The microcosm#957 row
 # --------------------------------------------------------------------------
 
 #: The pull request whose body publishes the 2025 figures below.
 PUBLISHED_RUN_PR = "https://github.com/PolicyEngine/microcosm/pull/957"
-#: The policyengine-us commit #957's run used (pyproject version 2.6.15 plus
+#: The policyengine-us commit microcosm#957's run used (pyproject version 2.6.15 plus
 #: the cycle fix in policyengine-us#9539), as its body records.
 PUBLISHED_RUN_ENGINE_COMMIT = "909176a9402c41a29f8722d7428888febfe2c8af"
 
-#: #957's published 2025 rows, from the base ``populace-us-2024-spm-20260909``:
+#: microcosm#957's published 2025 rows, from the base ``populace-us-2024-spm-20260909``:
 #: persons with ``social_security_retirement`` above zero (millions) and
 #: their mean annual retirement benefit (dollars). ``uniform`` is the
 #: engine's own extension of the 2024 base; ``static_aging`` reweights to
@@ -108,9 +108,9 @@ ENGINE_CBO_SOCIAL_SECURITY: Mapping[int, int] = {
 
 
 def published_run_base() -> tuple[float, float]:
-    """The 2024 base of #957's retired-worker rows, inferred.
+    """The 2024 base of microcosm#957's retired-worker rows, inferred.
 
-    #957 publishes no 2024 figures (its rows are 2025, 2030 and 2035). Under
+    microcosm#957 publishes no 2024 figures (its rows are 2025, 2030 and 2035). Under
     the engine's uniform extension the weights grow with the population and
     each record's benefit grows with the per-capita Social Security series,
     so the 2024 count is the 2025
@@ -253,7 +253,7 @@ def ssa_retired_worker_outturn(
 def published_run_row(
     captures: Mapping[str, Capture] | None = None,
 ) -> pd.DataFrame:
-    """#957's 2024-to-2025 retired-worker growth against SSA's outturn.
+    """microcosm#957's 2024-to-2025 retired-worker growth against SSA's outturn.
 
     One row per method (``static_aging``, ``uniform``) and per SSA basis
     (``ssa_december``, ``ssa_calendar_two_point``), with count and average

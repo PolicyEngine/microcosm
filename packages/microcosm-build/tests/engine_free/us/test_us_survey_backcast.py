@@ -212,7 +212,7 @@ def test_the_known_wrong_method_fails_where_static_aging_does_not(frames):
     # fixture each under-18 group has persons in only one of them), so each
     # is held out with its constituents fitted. The cells' inputs are measured on the same two
     # frames as the actuals, so each cell's target is the later frame's own
-    # count: each error is the calibration's residual (up to 1.28e-4 here),
+    # count: each error is the calibration's residual (under 1e-3 here),
     # not evidence. Uniform growth fits only the total; here it misses five
     # of the six groups by more than 0.12.
     for name in CENSUS_COUNTS:
@@ -238,6 +238,33 @@ def test_the_known_wrong_method_fails_where_static_aging_does_not(frames):
         abs(row(sb.KNOWN_WRONG_METHOD, "ssa_retirement", AVERAGE)["log_growth_error"])
         > 0.05
     )
+
+
+def test_the_reader_passes_both_sidecars_to_the_carried_inputs(
+    frames, tmp_path, monkeypatch
+):
+    """The PAW_TYP and pension-source sidecars reach the carried inputs as
+    given: main's pension split refuses a person with a public and a private
+    pension unless the source amounts come with the file or the sidecar."""
+    survey, _ = frames
+    seen = {}
+    carried = sb.derive_us_cps_carried_inputs
+
+    def recording(frame, **sidecars):
+        seen.update(sidecars)
+        return carried(frame)
+
+    monkeypatch.setattr(sb, "derive_us_cps_carried_inputs", recording)
+    path = Path(survey.provenance["path"])
+    paw = pd.DataFrame()
+    pensions = pd.DataFrame()
+    sb.read_asec_year_frame(
+        path, BASE, public_assistance_type_source=paw, pension_source=pensions
+    )
+    assert seen["public_assistance_type_source"] is paw
+    assert seen["pension_source"] is pensions
+    sb.read_asec_year_frame(path, BASE)
+    assert seen == {"public_assistance_type_source": None, "pension_source": None}
 
 
 def test_cell_counts_refuse_a_missing_or_coded_sex(frames):

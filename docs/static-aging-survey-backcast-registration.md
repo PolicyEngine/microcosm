@@ -42,7 +42,7 @@ toward the pass rule. `survey_backcast.REGISTERED_PAIRS` holds these pairs.
 
 | Quantity | Metrics | Role |
 | --- | --- | --- |
-| Population total and six age-by-sex groups | count | the total is fitted under uniform growth. Under static aging each sums several fitted cells, so it is held out with `constituents_fitted` set. Here each cell's input is measured on the same two survey frames as the actuals, so static aging's target for each cell is the later survey's own count: the group's error is the calibration's residual (static aging fits weights by gradient descent), not evidence of composition. In the synthetic test the absolute log growth errors are 1.28e-4 for the under-18 groups and men 18 to 64, 9.6e-5 for the total and women 18 to 64, and 7.1e-5 for the groups 65 and over. Whether these rows enter the score is for the registration review |
+| Population total and six age-by-sex groups | count | the total is fitted under uniform growth. Under static aging each sums several fitted cells, so it is held out with `constituents_fitted` set. Here each cell's input is measured on the same two survey frames as the actuals, so static aging's target for each cell is the later survey's own count: the group's error is the calibration's residual (static aging's default, Adam, fits weights by gradient descent), not evidence of composition. In the synthetic test each absolute log growth error is under 1e-3, the test's bound. Whether these rows enter the score is for the registration review |
 | Social Security payments, all types | amount | fitted by any method that factors Social Security to the later total; not evidence |
 | Retirement, disability, survivors and dependents | count, amount, average | **held out under every method: the test** |
 | Beneficiaries, all types | count | held out |
@@ -52,10 +52,10 @@ per capita and static aging both predict each type's amount at the total's
 growth: the amounts by type are the same under the two, and only the counts
 and averages by type tell them apart. A type whose actual amount grows as
 the total too (log growths within 1e-9) scores an error of about zero under
-both and is flagged `same_growth_part_of_total` (#1949) for the total's
+both and is flagged `same_growth_part_of_total` (microcosm#1949) for the total's
 statistic to be checked; here the total is the sum of the four types, so the
 row stays held out and in the score. No count is targeted through the cells
-a method fits (#1949): every registered age-by-sex group sums several SSA age
+a method fits (microcosm#1949): every registered age-by-sex group sums several SSA age
 cells, held out with `constituents_fitted` set, and a test enumerates them.
 
 Counts are persons with receipt in the income year, amounts are annual
@@ -101,7 +101,11 @@ stops.
 
 ## Before any run
 
-1. Pin income year 2018 (ASEC 2019) the way the other years are pinned.
+1. Pin income year 2018 (ASEC 2019) the way the other years are pinned,
+   with its pension source amounts (`PEN_VAL1`, `PEN_VAL2`): main pins
+   those for income years 2022 to 2025, and the carried inputs refuse a
+   person with a public and a private pension without them
+   (microcosm#1068).
 2. Pin the replicate weights for 2018, 2023, 2022 and 2025.
 3. Review this registration (an independent reviewer), then fix the
    tolerance rule.

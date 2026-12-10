@@ -182,7 +182,7 @@ def test_the_g_table_compares_g_with_ssa_by_single_age():
     assert not {"men", "women", "sex"} & set(table.columns)
 
 
-#: #957's published retirement totals in billions of dollars (its body's CSV,
+#: microcosm#957's published retirement totals in billions of dollars (its body's CSV,
 #: ``ss_retirement_b``) for the years after 2025, by method.
 PUBLISHED_LATER_TOTALS = {
     ("uniform", 2030): 1590.7383369903478,
@@ -203,7 +203,7 @@ def test_both_957_methods_reach_the_same_retirement_total():
     cbo = rows.ENGINE_CBO_SOCIAL_SECURITY
     assert round(100 * (cbo[2025] / cbo[2024] - 1), 2) == 8.31
     # The 2025 uniform figures define the inferred base, so they cannot test
-    # it; #957's later totals, under both methods, are the base grown by the
+    # it; microcosm#957's later totals, under both methods, are the base grown by the
     # same series, which checks the inference.
     base_count, base_average = rows.published_run_base()
     base_total = base_count * base_average / 1000  # billions of dollars
@@ -285,8 +285,8 @@ def test_the_doc_tables_match_the_module(g_table):
     }
     run = rows.published_run_row()
     growth_rows = {
-        "Static aging (#957)": "static_aging",
-        "Uniform extension (#957)": "uniform",
+        "Static aging (microcosm#957)": "static_aging",
+        "Uniform extension (microcosm#957)": "uniform",
         "SSA, December to December": "ssa_december",
         "SSA, calendar year (two-point approximation)": "ssa_calendar_two_point",
     }

@@ -10,7 +10,7 @@ the module on the committed captures. `test_us_social_security_rows.py` checks
 every table below, cells and headings, against the module's output, and pins
 the per-age spans and the January-basis extremes stated in the text.
 
-## #957 against SSA's retired workers
+## microcosm#957 against SSA's retired workers
 
 [#957](https://github.com/PolicyEngine/microcosm/pull/957) projected the base
 `populace-us-2024-spm-20260909` from 2024 to 2025 in two ways, with
@@ -23,8 +23,8 @@ against SSA's retired workers.
 
 | 2024 to 2025, retired workers | Count growth | Average growth |
 | --- | ---: | ---: |
-| Static aging (#957) | +3.03% | +5.12% |
-| Uniform extension (#957) | +0.93% | +7.32% |
+| Static aging (microcosm#957) | +3.03% | +5.12% |
+| Uniform extension (microcosm#957) | +0.93% | +7.32% |
 | SSA, December to December | +3.58% | +4.86% |
 | SSA, calendar year (two-point approximation) | +3.43% | +4.12% |
 
@@ -38,7 +38,7 @@ Gaps, method minus SSA, in percentage points:
 Static aging sits nearer the outturn than the uniform extension on every
 column.
 
-**The 2024 base is inferred.** #957 publishes no 2024 figures (its rows are
+**The 2024 base is inferred.** microcosm#957 publishes no 2024 figures (its rows are
 2025, 2030 and 2035). Under the uniform
 extension at `909176a9`, the weights grow with the population
 (`calibration/gov/census/populations/total.yaml`) and each record's retirement
@@ -52,7 +52,7 @@ growth out of the uniform 2025 figures:
 - average: $22,967.59 / [(1,575,309 / 1,454,424) / (349,806,000 / 346,588,000)]
   = $21,402.00.
 
-#957's 2030 and 2035 rows check the inference: under both methods, their
+microcosm#957's 2030 and 2035 rows check the inference: under both methods, their
 retirement totals equal this 2024 total ($1,110.833 billion) grown by the same
 series (2,082,769 and 2,631,845 million dollars in 2030 and 2035) to within
 two parts in a billion.
@@ -73,7 +73,7 @@ Limits:
   `social_security_retirement` uprates by follows past 2021): 1,575,309 /
   1,454,424 million dollars, +8.31%. It grows through per-capita growth and
   the population under the uniform extension, and through a factor on the
-  column under static aging. #957's published 2025 figures give the same
+  column under static aging. microcosm#957's published 2025 figures give the same
   total under both, $1,203.160 billion (recipients times mean benefit). That
   growth is not on SSA's calendar basis: the series' 2025 value comes from
   CBO's February 2026 budget projections, likely by fiscal year (inferred),
@@ -86,7 +86,7 @@ Limits:
   annual amounts; SSA counts beneficiaries in current-payment status in a
   month and their monthly benefit. The calendar basis narrows that gap; it
   does not close it.
-- #957 ran an earlier static aging, with a factor for each column. The row
+- microcosm#957 ran an earlier static aging, with a factor for each column. The row
   does not separate static-aging variants or test the annual builder's
   settings.
 
