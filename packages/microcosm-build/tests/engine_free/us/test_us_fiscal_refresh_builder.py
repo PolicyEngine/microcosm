@@ -46,7 +46,6 @@ from microcosm.data.stored_inputs import register_sha256
 from microcosm.frame import (
     EntitySchema,
     Frame,
-    SharedColumnChangedError,
     WeightKind,
     Weights,
 )
@@ -1085,30 +1084,55 @@ def test__given_mismatched_warm_start_initial_weights__then_builder_rejects_npz(
         )
 
 
-def test__given_target_frame_checkpoint__then_builder_round_trips_frame(
-    monkeypatch,
-    tmp_path,
-    small_frame,
-) -> None:
-    builder = _load_builder_module()
-    monkeypatch.setattr(builder, "US_SCHEMA", small_frame.schema)
+def _checkpoint_rows(frame: Frame, names: tuple[str, ...] = ()) -> TargetRows:
+    """The target rows a cache file stores for ``frame``'s household ``names``."""
+
+    return target_rows_from_household_columns(frame.table("household"), names)
+
+
+def _mock_target_frame(small_frame: Frame) -> Frame:
+    """``small_frame`` with the household columns target compilation adds."""
+
     tables = {
         entity: small_frame.table(entity).copy() for entity in small_frame.entities
     }
     tables["household"]["mock_measure"] = np.asarray([1.5, 2.5])
     tables["household"]["mock_filter"] = np.asarray([1, 0], dtype=np.int64)
-    frame = Frame(
+    return Frame(
         tables,
         small_frame.schema,
         {"household": small_frame.weights_for("household")},
         small_frame.strata,
     )
+
+
+def test__given_target_frame_checkpoint__then_builder_round_trips_rows(
+    monkeypatch,
+    tmp_path,
+    small_frame,
+) -> None:
+    """The cache file stores the target rows and the household weights;
+    a hit returns the rows unchanged with the staged frame, and compiles the
+    registry from the staged columns and the stored rows."""
+
+    builder = _load_builder_module()
+    monkeypatch.setattr(builder, "US_SCHEMA", small_frame.schema)
+    rows = _checkpoint_rows(
+        _mock_target_frame(small_frame), ("mock_measure", "mock_filter")
+    )
+    # No filter: a hit refuses a target whose filter is a stored row.
     target = TargetSpec(
         name="mock.measure",
         entity="household",
         measure="mock_measure",
-        filter="mock_filter",
         value=1500.0,
+        source="Mock source",
+    )
+    unmaterialized = TargetSpec(
+        name="mock.unmaterialized",
+        entity="household",
+        measure="mock_unmaterialized",
+        value=1.0,
         source="Mock source",
     )
     identity = builder._target_frame_checkpoint_identity(
@@ -1124,9 +1148,9 @@ def test__given_target_frame_checkpoint__then_builder_round_trips_frame(
         staged_frame_sha256="staged-frame-sha",
     )
     # 12 = the identity carries the staged-frame digest (microcosm#956); 13 =
-    # the batched base pass. Schema 2 distinguishes the values+mask codec from
-    # schema-1 checkpoints.
-    assert identity["schema_version"] == 2
+    # the batched base pass. Schema 3 stores the target rows and the household
+    # weights instead of the target frame's tables (decision 1.1 · 3).
+    assert identity["schema_version"] == 3
     assert (
         identity["materializer_version"]
         == builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION
@@ -1140,204 +1164,91 @@ def test__given_target_frame_checkpoint__then_builder_round_trips_frame(
 
     payload = builder._write_target_frame_checkpoint(
         path,
-        frame=frame,
+        rows=rows,
+        household_weights=small_frame.weights_for("household"),
         identity=identity,
-        compilation={"declared_targets": 1},
+        compilation={"declared_targets": 2},
         build_commit="fixture-commit",
     )
     loaded = builder._read_target_frame_checkpoint(
         path,
+        base_frame=small_frame,
         identity=identity,
-        target_specs=(target,),
+        target_specs=(target, unmaterialized),
     )
 
     assert payload["status"] == "miss_written"
+    assert payload["schema_version"] == 3
+    with h5py.File(path, "r") as h5:
+        assert set(h5) == {"rows", "weights"}
+        assert int(h5.attrs["schema_version"]) == 3
     assert loaded is not None
-    loaded_frame, loaded_registry, loaded_compilation = loaded
-    assert np.array_equal(
-        loaded_frame.table("household")["mock_measure"].to_numpy(),
-        np.asarray([1.5, 2.5]),
-    )
-    assert np.array_equal(
-        loaded_frame.table("household")["mock_filter"].to_numpy(),
-        np.asarray([1, 0], dtype=np.int64),
-    )
+    loaded_frame, loaded_rows, loaded_registry, loaded_compilation = loaded
+    assert loaded_rows.names == rows.names
+    np.testing.assert_array_equal(loaded_rows.household_ids, rows.household_ids)
+    for attribute in ("data", "indices", "indptr"):
+        assert getattr(loaded_rows.matrix, attribute).tobytes() == (
+            getattr(rows.matrix, attribute).tobytes()
+        )
+    for entity in small_frame.entities:
+        pd.testing.assert_frame_equal(
+            loaded_frame.table(entity), small_frame.table(entity), check_exact=True
+        )
     assert np.array_equal(
         loaded_frame.weights_for("household").values,
         small_frame.weights_for("household").values,
     )
     assert loaded_frame.weights_for("household").kind is WeightKind.DESIGN
-    pd.testing.assert_series_equal(
-        loaded_frame.strata,
-        small_frame.strata,
-        check_dtype=False,
-    )
-    assert len(loaded_registry) == 1
+    pd.testing.assert_series_equal(loaded_frame.strata, small_frame.strata)
+    assert [spec.name for spec in loaded_registry.specs] == ["mock.measure"]
     assert loaded_compilation["compiled_candidate_targets"] == 1
+    assert loaded_compilation["dropped_target_names"] == ["mock.unmaterialized"]
     assert loaded_compilation["target_frame_checkpoint"]["status"] == "hit"
+    assert loaded_compilation["target_frame_checkpoint"]["schema_version"] == 3
     assert (
         loaded_compilation["target_frame_checkpoint"]["stored_compilation"][
             "declared_targets"
         ]
-        == 1
+        == 2
     )
-
-
-def test_target_frame_checkpoint_nullable_boolean_storage_is_explicit(
-    monkeypatch,
-    tmp_path,
-    small_frame,
-) -> None:
-    builder = _load_builder_module()
-    monkeypatch.setattr(builder, "US_SCHEMA", small_frame.schema)
-    tables = {
-        entity: small_frame.table(entity).copy() for entity in small_frame.entities
-    }
-    tables["person"]["native_boolean"] = np.asarray(
-        [False, True, False, True], dtype=np.bool_
-    )
-    tables["person"]["complete_nullable_boolean"] = pd.Series(
-        [True, False, True, False], dtype="boolean"
-    )
-    tables["person"]["missing_nullable_boolean"] = pd.Series(
-        [True, pd.NA, False, pd.NA], dtype="boolean"
-    )
-    frame = Frame(
-        tables,
-        small_frame.schema,
-        {"household": small_frame.weights_for("household")},
-        small_frame.strata,
-    )
-    identity = {
-        "schema_version": builder.TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION,
-        "materializer_version": builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
-    }
-    path = tmp_path / "nullable-booleans.h5"
-
-    builder._write_target_frame_checkpoint(
-        path,
-        frame=frame,
-        identity=identity,
-        compilation={},
-        build_commit="fixture-commit",
-    )
-    loaded = builder._read_target_frame_checkpoint(
-        path,
-        identity=identity,
-        target_specs=(),
-    )
-
-    assert loaded is not None
-    observed = loaded[0].table("person")
-    assert observed["native_boolean"].dtype == np.dtype(np.bool_)
-    assert observed["complete_nullable_boolean"].dtype == pd.BooleanDtype()
-    assert observed["missing_nullable_boolean"].dtype == pd.BooleanDtype()
-    pd.testing.assert_series_equal(
-        observed["missing_nullable_boolean"],
-        tables["person"]["missing_nullable_boolean"],
-    )
-    with h5py.File(path, mode="r") as h5:
-        person = h5["tables"]["person"]
-        columns = json.loads(str(person.attrs["columns_json"]))
-        groups = {
-            column: person["columns"][f"{columns.index(column):05d}"]
-            for column in (
-                "native_boolean",
-                "complete_nullable_boolean",
-                "missing_nullable_boolean",
-            )
-        }
-        assert bool(groups["native_boolean"].attrs["nullable"]) is False
-        assert bool(groups["complete_nullable_boolean"].attrs["nullable"]) is True
-        assert bool(groups["complete_nullable_boolean"].attrs["has_null_mask"]) is False
-        missing = groups["missing_nullable_boolean"]
-        assert bool(missing.attrs["nullable"]) is True
-        assert bool(missing.attrs["has_null_mask"]) is True
-        assert (
-            np.asarray(missing["values"]).tobytes()
-            == np.asarray([True, False, False, False], dtype=np.bool_).tobytes()
-        )
-        assert np.asarray(missing["null_mask"]).dtype == np.dtype(np.uint8)
-        np.testing.assert_array_equal(
-            np.asarray(missing["null_mask"]),
-            np.asarray([0, 1, 0, 1], dtype=np.uint8),
-        )
 
 
 @pytest.mark.parametrize(
-    "corrupt",
-    (
-        "missing_mask",
-        "noncanonical_hidden_bit",
-        "nonbinary_mask",
-        "unexpected_mask",
-        "missing_metadata",
-    ),
+    "stored_schema_version", [1, 2, 4], ids=["schema 1", "schema 2", "schema 4"]
 )
-def test_target_frame_checkpoint_rejects_malformed_boolean_storage(
-    tmp_path,
-    small_frame,
-    corrupt,
-) -> None:
-    builder = _load_builder_module()
-    tables = {
-        entity: small_frame.table(entity).copy() for entity in small_frame.entities
-    }
-    tables["person"]["flag"] = pd.Series([True, pd.NA, False, pd.NA], dtype="boolean")
-    frame = Frame(
-        tables,
-        small_frame.schema,
-        {"household": small_frame.weights_for("household")},
-        small_frame.strata,
-    )
-    path = tmp_path / f"malformed-{corrupt}.h5"
-    builder._write_target_frame_checkpoint(
-        path,
-        frame=frame,
-        identity={},
-        compilation={},
-        build_commit="fixture-commit",
-    )
-
-    with h5py.File(path, mode="r+") as h5:
-        person = h5["tables"]["person"]
-        columns = json.loads(str(person.attrs["columns_json"]))
-        group = person["columns"][f"{columns.index('flag'):05d}"]
-        if corrupt == "missing_mask":
-            del group["null_mask"]
-        elif corrupt == "noncanonical_hidden_bit":
-            group["values"][1] = True
-        elif corrupt == "nonbinary_mask":
-            group["null_mask"][1] = 2
-        elif corrupt == "unexpected_mask":
-            group.attrs["has_null_mask"] = False
-        else:
-            del group.attrs["nullable"]
-
-    with h5py.File(path, mode="r") as h5, pytest.raises(RuntimeError):
-        builder._read_checkpoint_dataframe(h5["tables"]["person"])
-
-
-def test_target_frame_checkpoint_rejects_schema_one(
+def test_target_frame_checkpoint_in_another_schema_is_a_miss(
     monkeypatch,
     tmp_path,
     small_frame,
+    stored_schema_version,
 ) -> None:
+    """A cache file in another layout is read as a miss, never as a refusal,
+    so the build recomputes the targets and replaces it."""
+
     builder = _load_builder_module()
     monkeypatch.setattr(builder, "US_SCHEMA", small_frame.schema)
-    path = tmp_path / "schema-one.h5"
+    assert builder.TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION == 3
+    path = tmp_path / "other-schema.h5"
     builder._write_target_frame_checkpoint(
         path,
-        frame=small_frame,
+        rows=_checkpoint_rows(small_frame),
+        household_weights=small_frame.weights_for("household"),
         identity={},
         compilation={},
         build_commit="fixture-commit",
     )
     with h5py.File(path, mode="r+") as h5:
-        h5.attrs["schema_version"] = 1
+        h5.attrs["schema_version"] = stored_schema_version
 
-    with pytest.raises(RuntimeError, match="schema mismatch.*got 1, expected 2"):
-        builder._read_target_frame_checkpoint(path, identity={}, target_specs=())
+    assert (
+        builder._read_target_frame_checkpoint(
+            path, base_frame=small_frame, identity={}, target_specs=()
+        )
+        is None
+    )
+    assert builder._stored_target_frame_checkpoint_schema_version(path) == (
+        stored_schema_version
+    )
 
 
 def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
@@ -1355,16 +1266,8 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
     """
     builder = _load_builder_module()
     monkeypatch.setattr(builder, "US_SCHEMA", small_frame.schema)
-    tables = {
-        entity: small_frame.table(entity).copy() for entity in small_frame.entities
-    }
-    tables["household"]["mock_measure"] = np.asarray([1.5, 2.5])
-    tables["household"]["mock_filter"] = np.asarray([1, 0], dtype=np.int64)
-    frame = Frame(
-        tables,
-        small_frame.schema,
-        {"household": small_frame.weights_for("household")},
-        small_frame.strata,
+    rows = _checkpoint_rows(
+        _mock_target_frame(small_frame), ("mock_measure", "mock_filter")
     )
     target = TargetSpec(
         name="mock.measure",
@@ -1395,7 +1298,8 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
     path = tmp_path / "target_frame_checkpoint.h5"
     builder._write_target_frame_checkpoint(
         path,
-        frame=frame,
+        rows=rows,
+        household_weights=small_frame.weights_for("household"),
         identity=stale_identity,
         compilation={"declared_targets": 1},
         build_commit="fixture-commit",
@@ -1403,6 +1307,7 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
 
     loaded = builder._read_target_frame_checkpoint(
         path,
+        base_frame=small_frame,
         identity=identity,
         target_specs=(target,),
     )
@@ -1411,7 +1316,8 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
 
     builder._write_target_frame_checkpoint(
         path,
-        frame=frame,
+        rows=rows,
+        household_weights=small_frame.weights_for("household"),
         identity=older_identity,
         compilation={"declared_targets": 1},
         build_commit="fixture-commit",
@@ -1419,6 +1325,7 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
     assert (
         builder._read_target_frame_checkpoint(
             path,
+            base_frame=small_frame,
             identity=identity,
             target_specs=(target,),
         )
@@ -1448,7 +1355,8 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
     basis_path = tmp_path / "target_frame_checkpoint_basis.h5"
     builder._write_target_frame_checkpoint(
         basis_path,
-        frame=frame,
+        rows=rows,
+        household_weights=small_frame.weights_for("household"),
         identity=identity,
         compilation={"declared_targets": 1},
         build_commit="fixture-commit",
@@ -1456,6 +1364,7 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
 
     loaded_with_basis = builder._read_target_frame_checkpoint(
         basis_path,
+        base_frame=small_frame,
         identity=basis_identity,
         target_specs=(target,),
     )
@@ -1586,7 +1495,8 @@ def test__given_stale_target_frame_checkpoint__then_builder_ignores_it(
     path = tmp_path / "target_frame_checkpoint.h5"
     builder._write_target_frame_checkpoint(
         path,
-        frame=small_frame,
+        rows=_checkpoint_rows(small_frame),
+        household_weights=small_frame.weights_for("household"),
         identity=stale_identity,
         compilation={},
         build_commit="fixture-commit",
@@ -1594,6 +1504,7 @@ def test__given_stale_target_frame_checkpoint__then_builder_ignores_it(
 
     loaded = builder._read_target_frame_checkpoint(
         path,
+        base_frame=small_frame,
         identity=fresh_identity,
         target_specs=(),
     )
@@ -1632,11 +1543,13 @@ def test__given_matching_target_frame_checkpoint__then_builder_skips_materializa
         raise AssertionError("materialization should not run on checkpoint hit")
 
     monkeypatch.setattr(builder, "_materialize_target_frame", fail_materialize)
+    stored_rows = _checkpoint_rows(small_frame, ("household_id",))
     monkeypatch.setattr(
         builder,
         "_read_target_frame_checkpoint",
         lambda path, **kwargs: (
             small_frame,
+            stored_rows,
             registry,
             {"target_frame_checkpoint": {"status": "hit"}},
         ),
@@ -1655,12 +1568,8 @@ def test__given_matching_target_frame_checkpoint__then_builder_skips_materializa
     assert loaded_frame is small_frame
     assert loaded_registry is registry
     assert compilation["target_frame_checkpoint"]["status"] == "hit"
-    # The hit stores the measure its target reads from the loaded columns.
-    assert loaded_rows.names == ("household_id",)
-    positions, values = loaded_rows.row("household_id")
-    household_ids = small_frame.table("household")["household_id"].to_numpy()
-    np.testing.assert_array_equal(positions, np.flatnonzero(household_ids))
-    np.testing.assert_array_equal(values, household_ids[positions])
+    # A hit returns the rows the cache file stores.
+    assert loaded_rows is stored_rows
 
 
 def _restaged_frame(
@@ -3555,15 +3464,19 @@ def test_fiscal_target_exclusion_receipt_replays_the_compile_into_source_coverag
     compile_keywords = {
         keyword.arg: ast.dump(keyword.value) for keyword in compile_call.keywords
     }
+    # The receipt replays the compile's period, crosswalk and attainment
+    # opt-in (microcosm#297), each passed the same expression.
     for keyword in receipt_call.keywords:
         assert keyword.arg in {
             "target_period",
             "congressional_district_vintage_crosswalk",
+            "attainment_targets",
         }
         assert ast.dump(keyword.value) == compile_keywords[keyword.arg]
     assert {keyword.arg for keyword in receipt_call.keywords} == {
         "target_period",
         "congressional_district_vintage_crosswalk",
+        "attainment_targets",
     }
 
     coverage_writes = [
@@ -10203,35 +10116,19 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     real_write_target_frame_checkpoint = builder._write_target_frame_checkpoint
 
     def recording_write_target_frame_checkpoint(
-        path, *, frame, identity, compilation, build_commit
+        path, *, rows, household_weights, identity, compilation, build_commit
     ):
         captured["checkpoint_write"] = {
             "path": path,
-            "frame": frame,
+            "rows": rows,
+            "household_weights": household_weights,
             "identity": dict(identity),
             "build_commit": build_commit,
         }
-        # The harness frame is a household-only fake the HDF writer cannot
-        # serialize. The real writer runs on a one-household stand-in, so the
-        # payload that reaches the diagnostics is the writer's own.
-        stand_in = Frame(
-            {
-                "person": pd.DataFrame(
-                    {
-                        "person_id": np.asarray([1], dtype="int64"),
-                        "person_household_id": np.asarray([1], dtype="int64"),
-                    }
-                ),
-                "household": pd.DataFrame(
-                    {"household_id": np.asarray([1], dtype="int64")}
-                ),
-            },
-            EntitySchema(group_entities=("household",)),
-            {"household": Weights(np.ones(1), WeightKind.DESIGN)},
-        )
         return real_write_target_frame_checkpoint(
             path,
-            frame=stand_in,
+            rows=rows,
+            household_weights=household_weights,
             identity=identity,
             compilation=compilation,
             build_commit=build_commit,
@@ -11134,11 +11031,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     ]
     if checkpoint_run:
         # microcosm#956: main() hands the writer this build's full commit and
-        # the materialized frame, and the writer's payload reaches the written
-        # diagnostics unchanged.
+        # the materialized frame's household weights, and the writer's
+        # payload reaches the written diagnostics unchanged.
         checkpoint_write = captured["checkpoint_write"]
         assert checkpoint_write["path"] == target_frame_checkpoint_path
-        assert checkpoint_write["frame"] is captured["materialize_frame"]
+        staged_weights = captured["materialize_frame"].weights_for("household")
+        assert checkpoint_write["household_weights"].kind is staged_weights.kind
+        np.testing.assert_array_equal(
+            checkpoint_write["household_weights"].values, staged_weights.values
+        )
+        assert isinstance(checkpoint_write["rows"], TargetRows)
         assert checkpoint_write["identity"] == dict(expected_materializer_identity)
         assert checkpoint_write["build_commit"] == harness_full_commit
         assert checkpoint_payload == {
@@ -11151,6 +11053,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "schema_version": builder.TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION,
             "staged_frame_sha256": "staged-frame-sentinel",
             "source_build_commit": harness_full_commit,
+            "replaced_file_schema_version": None,
         }
         with h5py.File(target_frame_checkpoint_path, "r") as h5:
             assert str(h5.attrs["build_commit"]) == harness_full_commit
@@ -15724,6 +15627,116 @@ def test_main_writes_scf_education_debt_fits_where_its_manifest_lists_them() -> 
     ) == ("args.scf_education_debt")
 
 
+@pytest.mark.parametrize("flag", (True, False), ids=("flag", "no_flag"))
+def test_build_manifests_lists_the_attainment_receipt_only_with_the_flag(
+    monkeypatch, tmp_path, flag
+) -> None:
+    """Review of #1356: a --cps-educational-attainment build's stage receipt
+    is a diagnostics artifact its manifests bind by hash, as the SCF stage's
+    fit tables are. A build without the flag lists none, even beside a stray
+    copy."""
+    from microcosm.data.contract import (
+        _check_local_artifact_hashes,
+        _check_release_manifest,
+    )
+
+    builder = _load_builder_module()
+    assert builder.US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS == {
+        "us_cps_educational_attainment": "us_cps_educational_attainment.json"
+    }
+    release_id, release_dir, artifact_root = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path, coverage={}
+    )
+    receipt = release_dir / builder.US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME
+    receipt.write_text('{"schema_version": 1}\n')
+    builder._build_manifests(
+        **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root),
+        cps_educational_attainment=flag,
+    )
+
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    listed = {
+        key: entry
+        for key, entry in manifest["artifacts"].items()
+        if entry["path"] == receipt.name
+    }
+    if not flag:
+        assert listed == {}
+        return
+    assert listed == {
+        "us_cps_educational_attainment": {
+            "kind": "diagnostics",
+            "path": receipt.name,
+            "repo_id": builder.REPO_ID,
+            "revision": release_id,
+            "sha256": hashlib.sha256(receipt.read_bytes()).hexdigest(),
+        }
+    }
+    failures: list[str] = []
+    _check_release_manifest(manifest, release_id, failures)
+    _check_local_artifact_hashes(release_dir, manifest, failures)
+    assert failures == []
+
+
+def test_build_manifests_refuses_an_attainment_build_missing_its_receipt(
+    monkeypatch, tmp_path
+) -> None:
+    builder = _load_builder_module()
+    release_id, release_dir, artifact_root = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path, coverage={}
+    )
+    with pytest.raises(RuntimeError, match="us_cps_educational_attainment.json"):
+        builder._build_manifests(
+            **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root),
+            cps_educational_attainment=True,
+        )
+    assert not (release_dir / "build_manifest.json").exists()
+    assert not (release_dir / "release_manifest.json").exists()
+
+
+def test_the_build_records_the_attainment_setting_and_pins_its_receipt(
+    tmp_path,
+) -> None:
+    """Certification reads the flag from the record's settings, and the record
+    pins the receipt _main writes into the build's directory."""
+    import ast
+    import inspect
+
+    builder = _load_builder_module()
+    assert "cps_educational_attainment" in builder.US_BUILD_RECORD_SETTINGS
+    tree = ast.parse(inspect.getsource(builder._main))
+    (stage,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", "")
+        == "_cps_educational_attainment_stage_if_requested"
+    ]
+    assert {kw.arg: ast.unparse(kw.value) for kw in stage.keywords}["receipt_path"] == (
+        "release_dir / US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME "
+        "if dry_run is None else None"
+    )
+    assert ast.unparse(
+        next(
+            kw.value
+            for kw in _manifest_call(builder).keywords
+            if kw.arg == "cps_educational_attainment"
+        )
+    ) == ("args.cps_educational_attainment")
+    release_dir = tmp_path / "build"
+    reads = {
+        flag: builder._us_build_files_certification_reads(
+            release_dir, scf_education_debt=False, cps_educational_attainment=flag
+        )
+        for flag in (True, False)
+    }
+    assert reads[True]["us_cps_educational_attainment"] == (
+        release_dir / "us_cps_educational_attainment.json"
+    )
+    assert "us_cps_educational_attainment" not in reads[False]
+    assert set(reads[True]) - set(reads[False]) == {"us_cps_educational_attainment"}
+
+
 @pytest.mark.parametrize("readable", (True, False), ids=("available", "unavailable"))
 def test_build_manifests_selects_population_structure_holdout_for_publication(
     monkeypatch, tmp_path, readable
@@ -18728,7 +18741,7 @@ def test_checkpoint_identity_protection_key_and_stale_checkpoint_miss(
     protected run MISSES a column-less legacy checkpoint instead of loading
     it (a load would silently drop the protection spec, because
     _compile_materialized_target_registry keeps only specs whose measures
-    exist on the materialized household table)."""
+    are a staged household column or a stored target row)."""
     builder = _load_builder_module()
     monkeypatch.setattr(builder, "US_SCHEMA", small_frame.schema)
 
@@ -18776,13 +18789,16 @@ def test_checkpoint_identity_protection_key_and_stale_checkpoint_miss(
     path = tmp_path / "target_frame_checkpoint.h5"
     builder._write_target_frame_checkpoint(
         path,
-        frame=small_frame,
+        rows=_checkpoint_rows(small_frame),
+        household_weights=small_frame.weights_for("household"),
         identity=legacy,
         compilation={"declared_targets": 0},
         build_commit="fixture-commit",
     )
     assert (
-        builder._read_target_frame_checkpoint(path, identity=protected, target_specs=())
+        builder._read_target_frame_checkpoint(
+            path, base_frame=small_frame, identity=protected, target_specs=()
+        )
         is None
     )
 
@@ -18833,7 +18849,8 @@ def test_checkpoint_identity_tracks_selection_and_rejects_prefix_shape(
     path = tmp_path / "target_frame_checkpoint.h5"
     builder._write_target_frame_checkpoint(
         path,
-        frame=small_frame,
+        rows=_checkpoint_rows(small_frame),
+        household_weights=small_frame.weights_for("household"),
         identity=prefix_shape,
         compilation={},
         build_commit="fixture-commit",
@@ -18841,6 +18858,7 @@ def test_checkpoint_identity_tracks_selection_and_rejects_prefix_shape(
     assert (
         builder._read_target_frame_checkpoint(
             path,
+            base_frame=small_frame,
             identity=full_pool,
             target_specs=(),
         )
@@ -22307,27 +22325,6 @@ def test_a_build_that_must_send_telemetry_stops_before_any_input_without_an_emit
     assert not output.exists()
 
 
-def test__given_changed_shared_column__then_target_frame_checkpoint_is_refused(
-    tmp_path,
-    small_frame,
-) -> None:
-    builder = _load_builder_module()
-    shared = small_frame.replace_tables()
-    np.add.at(small_frame.table("person")["income"].to_numpy(), [0], 1.0)
-
-    with pytest.raises(SharedColumnChangedError) as raised:
-        builder._write_target_frame_checkpoint(
-            tmp_path / "target_frame_checkpoint.h5",
-            frame=shared,
-            identity={},
-            compilation={},
-            build_commit="fixture-commit",
-        )
-
-    assert raised.value.changed_columns == (("person", "income"),)
-    assert list(tmp_path.iterdir()) == []
-
-
 # ---------------------------------------------------------------------------
 # Build, then certify (microcosm#1585 item 11, PR 4a): the build ends with its
 # record; certification runs from it.
@@ -22541,12 +22538,14 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
     # A build has no tier (microcosm#1585 item 11): the record names no
     # release, no evidence_release setting and no owner patterns, and its
     # own directory is build_dir.
-    assert payload["schema_version"] == 5
+    assert payload["schema_version"] == 6
     # Schema 4 added the build run's resource plan (tracker task 1.8 · 4),
     # which certification puts in the manifests beside its own; schema 5
-    # added the feed's path and its target-period options (microcosm#1889).
+    # added the feed's path and its target-period options (microcosm#1889);
+    # schema 6 added the cps_educational_attainment setting (microcosm#297).
     assert payload.get("resource_plan") == BUILD_RESOURCE_PLAN
     assert getattr(record, "resource_plan", None) == BUILD_RESOURCE_PLAN
+    assert payload["settings"]["cps_educational_attainment"] is False
     assert "release" not in payload
     assert "evidence_failure_owner_patterns" not in payload
     assert "evidence_release" not in payload["settings"]
@@ -24940,7 +24939,7 @@ def _two_measure_frame() -> Frame:
     )
 
 
-def test_a_target_cache_hit_stores_each_measure_its_targets_read_once() -> None:
+def test_stored_target_rows_compile_like_the_frame_columns() -> None:
     builder = _load_builder_module()
     frame = _two_measure_frame()
     registry = TargetRegistry(
@@ -24952,10 +24951,9 @@ def test_a_target_cache_hit_stores_each_measure_its_targets_read_once() -> None:
         country="us",
     )
 
-    rows = builder._target_rows_for_registry(frame, registry)
+    rows = _checkpoint_rows(frame, ("snap", "eitc"))
     stored = builder._stored_target_rows(rows)
 
-    assert rows.names == ("snap", "eitc")
     assert stored.row_names == rows.names
     # The kernel reads the same matrix object; nothing is copied.
     assert stored.matrix is rows.matrix

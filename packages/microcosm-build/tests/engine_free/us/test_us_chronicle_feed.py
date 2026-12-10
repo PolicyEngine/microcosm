@@ -35,7 +35,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 
 _ROOT = _TEST_PATHS.repository
 _CHRONICLE_COMMIT = "e24e290e131a067b82c04b591c5d1378b341dcad"
-_FACTS_SHA256 = "b49adecb3a0bcc6ecd063e3a8287a791b5abdaa8b44b2031a008c613d8baf753"
+_FACTS_SHA256 = "db8c24db6121415a945363fb2c0f755d450f5ad14978b50283fd4e5d12636c86"
 _SCHEMA_SHA256 = "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970"
 
 
@@ -58,7 +58,7 @@ def test_pin_records_the_rebuilt_bare_feed() -> None:
     assert pin.source_repo == "PolicyEngine/chronicle"
     assert pin.source_commit == _CHRONICLE_COMMIT
     assert pin.scope == "us_fiscal_targets"
-    assert pin.fact_row_count == 60018
+    assert pin.fact_row_count == 60834
     assert pin.facts_sha256 == _FACTS_SHA256
     assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
     assert pin.consumer_fact_schema_sha256 == _SCHEMA_SHA256
@@ -214,8 +214,10 @@ def test_parity_resources_and_generator_restate_the_pin() -> None:
     assert generator.DEFAULT_FEED_PATH.name == generator.DEFAULT_FEED_NAME
     # 32 and 64 until one national row held each column (microcosm#1760): the
     # filing-season and state_2023 IRS SOI families bind no target since.
+    # census_pep.v2025, the state age rows, is the third exclusion more
+    # (microcosm#1528).
     assert manifest["reference"]["compiled_families"] == "30"
-    assert manifest["reference"]["reviewed_exclusions"] == "66"
+    assert manifest["reference"]["reviewed_exclusions"] == "67"
 
 
 #: The dimension values the pinned feed labels more than one way, as the
@@ -254,12 +256,15 @@ def test_scope_names_every_pinned_pair_once() -> None:
     # tips table, whose TY2020 pair is in the scope (microcosm#1760). The move
     # of the SOI state, US and district rows to tax year 2023 (microcosm#1760)
     # replaced each TY2022 pair with its TY2023 twin and left out the 51
-    # TY2022 state AGI-band pairs, whose TY2023 twins were already in the scope.
-    assert len(scope["pairs"]) == 654 == raw["pair_count"]
+    # TY2022 state AGI-band pairs, whose TY2023 twins were already in the scope:
+    # 654 pairs. The 51 Census Vintage 2025 state age-group pairs joined them at
+    # the same commit (microcosm#1528).
+    assert len(scope["pairs"]) == 705 == raw["pair_count"]
     # 62 package runs, plus the B4923C package in its three years (#454),
     # plus the six packages/ed_fsa packages at build year 2026 (#1074). The
-    # move to tax year 2023 took six TY2022 runs out and five TY2023 runs in.
-    assert sum(len(p) for p in scope["runs"].values()) == 71
+    # move to tax year 2023 took six TY2022 runs out and five TY2023 runs in,
+    # and the Census Vintage 2025 state age-group package joined at 2024 (#1528).
+    assert sum(len(p) for p in scope["runs"].values()) == 72
     assert set(scope["runs"]) == {
         2020,
         2021,

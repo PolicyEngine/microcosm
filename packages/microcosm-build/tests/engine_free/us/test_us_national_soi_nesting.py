@@ -25,6 +25,7 @@ from __future__ import annotations
 import math
 import os
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
@@ -1195,6 +1196,91 @@ def test_a_ladder_far_from_the_state_total_is_refused() -> None:
             (),
             crosswalk=CROSSWALK,
             population_ladder=_ladder(totals),
+        )
+
+
+def test_each_state_total_is_of_the_newest_estimate_that_the_compile_holds() -> None:
+    """Property of the population tier (decision 4 of microcosm#1760): the
+    compile can hold the age rows of more than one Census PEP estimate (the
+    ACS local-area release compiles the Vintage 2025 age groups beside the
+    Vintage 2024 five-year groups, microcosm#1528). Each state's total is the
+    sum of its age rows of the newest declared estimate that the compile
+    holds, whatever the other estimates' rows are, and the population rows'
+    sources name that estimate. An age row of a record set that no estimate
+    names is refused."""
+
+    pytest.importorskip("hypothesis")
+    from hypothesis import given, settings
+    from hypothesis import strategies as st
+
+    estimates = target_nesting.PEP_STATE_AGE_ESTIMATES
+    # The newest estimate is the record set that the age clause selects.
+    assert estimates[0][0] == fiscal_targets.US_STATE_AGE_BAND_RECORD_SET_SPEC_ID
+    codes = tuple(STATE_VALUES)
+    bands = st.lists(st.floats(min_value=1.0, max_value=4e7), min_size=1, max_size=4)
+    each = {"min_size": len(estimates), "max_size": len(estimates)}
+
+    def age_rows(record_set: str, code: str, values) -> list[TargetSpec]:
+        return [
+            replace(row, name=f"{record_set}|{row.name}")
+            for row in us_population_tier.pep_age_rows(
+                int(code), values, record_set_spec_id=record_set
+            )
+        ]
+
+    @settings(max_examples=50, deadline=None)
+    @given(
+        held=st.lists(st.booleans(), **each).filter(any),
+        values=st.lists(
+            st.lists(bands, min_size=len(codes), max_size=len(codes)), **each
+        ),
+    )
+    def check(held, values):
+        specs = [
+            row
+            for (record_set, _name), on, by_state in zip(
+                estimates, held, values, strict=True
+            )
+            if on
+            for code, state_values in zip(codes, by_state, strict=True)
+            for row in age_rows(record_set, code, state_values)
+        ]
+        newest = held.index(True)
+        record_set, name = estimates[newest]
+        totals = target_nesting.pep_state_totals(specs)
+        assert sorted(totals) == sorted(int(code) for code in codes)
+        for code, state_values in zip(codes, values[newest], strict=True):
+            total = totals[int(code)]
+            assert total.total == pytest.approx(math.fsum(state_values), rel=1e-12)
+            assert (total.estimate, total.record_set_spec_id) == (name, record_set)
+            assert total.age_rows == len(state_values)
+        made = fiscal_targets._nest_soi_levels(
+            TargetRegistry([*_registry(), *specs], country="us"),
+            (),
+            crosswalk=CROSSWALK,
+            population_ladder=_ladder(
+                {code: totals[int(code)].total for code in codes}
+            ),
+        ).specs
+        population = [
+            spec
+            for spec in made
+            if spec.metadata.get("target_role") == target_nesting.POPULATION_TOTAL_ROLE
+        ]
+        assert len(population) == len(codes) + len(DISTRICT_CODES)
+        for spec in population:
+            assert f"{name} population estimate" in spec.source, spec.source
+            assert not any(
+                other in spec.source for _set, other in estimates if other != name
+            ), spec.source
+
+    check()
+
+    stray = "census_pep.v2023.state_resident_population_age.v1"
+    with pytest.raises(ValueError, match="no declared estimate names"):
+        target_nesting.pep_state_totals(
+            age_rows(stray, "06", [600.0, 400.0])
+            + age_rows(estimates[0][0], "06", [1000.0])
         )
 
 

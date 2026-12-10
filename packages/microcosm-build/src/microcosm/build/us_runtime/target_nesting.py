@@ -2073,6 +2073,19 @@ PEP_POPULATION_CONCEPT = "census_pep.resident_population"
 PEP_STATE_TOTAL = "pep_state_total"
 PUMA_LADDER = "puma_ladder"
 POPULATION_QUANTITY = "resident_population"
+#: The Census PEP state age estimates whose sum can be a state's total, newest
+#: first, by the record set of their rows, each with the name that the
+#: population rows' sources give it (microcosm#1760, decision 4). The compile
+#: takes the newest estimate that it holds, for every state: the Vintage 2025
+#: age groups, which the ACS local-area release always compiles
+#: (``state_age_band_targets``, microcosm#1528), else the Vintage 2024
+#: five-year groups.
+PEP_STATE_AGE_ESTIMATES: tuple[tuple[str, str], ...] = (
+    ("census_pep.v2025.state_resident_population_age_bands.v1", "Vintage 2025"),
+    ("census_pep.v2024.state_resident_population_age.v1", "Vintage 2024"),
+)
+#: The metadata key of a compiled row that names its Ledger record set.
+RECORD_SET_SPEC_KEY = "ledger_layout_record_set_spec_id"
 
 
 @dataclass(frozen=True)
@@ -2097,28 +2110,39 @@ class LadderPopulations:
 
 @dataclass(frozen=True)
 class PepStateTotal:
-    """A state's Census PEP total: the sum of its age rows."""
+    """A state's Census PEP total: the sum of its age rows of one estimate.
+
+    ``estimate`` is the estimate's name and ``record_set_spec_id`` the record
+    set of its rows (:data:`PEP_STATE_AGE_ESTIMATES`).
+    """
 
     total: float
     age_rows: int
     period: Any
     source_period: str
+    estimate: str
+    record_set_spec_id: str
 
 
 def pep_state_totals(specs: Sequence) -> dict[int, PepStateTotal]:
     """Each state's Census PEP total, the sum of its age rows, by state FIPS.
 
-    The age rows of a state (family ``census_population``, role
-    ``population_age``, concept ``census_pep.resident_population``) must
-    cover every age once, from zero with no upper bound, and be of one
-    period.
+    The age rows (family ``census_population``, role ``population_age``,
+    concept ``census_pep.resident_population``) are of the estimates that
+    :data:`PEP_STATE_AGE_ESTIMATES` names by record set. Every total is of
+    the newest estimate that ``specs`` hold, so no state's total mixes two
+    estimates and no two states' totals are of two estimates. A state's age
+    rows of that estimate must cover every age once, from zero with no upper
+    bound, and be of one period.
 
     Raises:
-        ValueError: If a state's age rows leave a gap, overlap, or are of two
+        ValueError: If an age row is of a record set that no declared estimate
+            names, if a state's age rows leave a gap, overlap, or are of two
             periods, or if a row is not a finite count at or above zero.
     """
 
-    rows_of_state: dict[int, list] = defaultdict(list)
+    names = dict(PEP_STATE_AGE_ESTIMATES)
+    rows_of_estimate: dict[str, dict[int, list]] = {}
     for spec in specs:
         metadata = spec.metadata
         if (
@@ -2127,9 +2151,29 @@ def pep_state_totals(specs: Sequence) -> dict[int, PepStateTotal]:
             and metadata.get("ledger_geography_level") == "state"
             and metadata.get("ledger_measure_concept") == PEP_POPULATION_CONCEPT
         ):
-            rows_of_state[int(metadata["state_fips"])].append(spec)
+            record_set = metadata.get(RECORD_SET_SPEC_KEY)
+            if record_set not in names:
+                raise ValueError(
+                    f"{spec.name} is a Census PEP state age row of the record set "
+                    f"{record_set!r}, which no declared estimate names "
+                    f"({sorted(names)}): a state total is the sum of the age rows "
+                    "of one estimate."
+                )
+            rows_of_estimate.setdefault(record_set, defaultdict(list))[
+                int(metadata["state_fips"])
+            ].append(spec)
+    newest = next(
+        (
+            record_set
+            for record_set, _name in PEP_STATE_AGE_ESTIMATES
+            if record_set in rows_of_estimate
+        ),
+        None,
+    )
+    if newest is None:
+        return {}
     totals: dict[int, PepStateTotal] = {}
-    for state, rows in sorted(rows_of_state.items()):
+    for state, rows in sorted(rows_of_estimate[newest].items()):
         bands = sorted(
             (
                 float(row.metadata["age_lower_bound"]),
@@ -2145,8 +2189,8 @@ def pep_state_totals(specs: Sequence) -> dict[int, PepStateTotal]:
             )
         ):
             raise ValueError(
-                f"The Census PEP age rows of state {state:02d} do not cover every "
-                f"age once ({bands}); the state total is their sum."
+                f"The Census PEP {names[newest]} age rows of state {state:02d} do "
+                f"not cover every age once ({bands}); the state total is their sum."
             )
         values = [float(row.value) for row in rows]
         if any(not math.isfinite(value) or value < 0.0 for value in values):
@@ -2166,6 +2210,8 @@ def pep_state_totals(specs: Sequence) -> dict[int, PepStateTotal]:
             age_rows=len(rows),
             period=next(iter(periods)),
             source_period=next(iter(source_periods)),
+            estimate=names[newest],
+            record_set_spec_id=newest,
         )
     return totals
 
@@ -2462,8 +2508,8 @@ def _population_specs(
                 replace(
                     parent,
                     source=(
-                        "US Census Bureau Vintage 2024 population estimates (PEP), "
-                        "state: the sum of its age rows"
+                        f"US Census Bureau {block.total.estimate} population "
+                        "estimates (PEP), state: the sum of its age rows"
                     ),
                     metadata={
                         **dict(parent.metadata),
@@ -2487,7 +2533,8 @@ def _population_specs(
                         spec,
                         source=(
                             "US Census Bureau 2020 PUMA ladder district share of "
-                            "the state's Vintage 2024 population estimate"
+                            f"the state's {block.total.estimate} population "
+                            "estimate"
                         ),
                         metadata={
                             **dict(spec.metadata),
@@ -2517,7 +2564,7 @@ def _population_specs(
                         period=block.total.period,
                         source=(
                             "US Census Bureau 2020 PUMA ladder county share of the "
-                            "state's Vintage 2024 population estimate"
+                            f"state's {block.total.estimate} population estimate"
                         ),
                         family=POPULATION_FAMILY,
                         metadata={
@@ -2552,6 +2599,9 @@ def _population_specs(
                 "factor": factor,
             }
         )
+    (estimate,) = {
+        (block.total.record_set_spec_id, block.total.estimate) for block in tier.blocks
+    }
     receipt = {
         "family": POPULATION_FAMILY,
         "bridges": [
@@ -2561,6 +2611,7 @@ def _population_specs(
             "state_rows": nesting.higher_period,
             "ladder": nesting.lower_period,
         },
+        "state_estimate": {"record_set_spec_id": estimate[0], "name": estimate[1]},
         "ladder_sha256": tier.ladder.sha256,
         "new_state_targets": len(tier.blocks),
         "district_targets": sum(len(block.districts) for block in tier.blocks),
@@ -2568,9 +2619,10 @@ def _population_specs(
         "factor": _factor_summary([row["factor"] for row in receipts]),
         "note": (
             "Decision 4 of microcosm#1760: each state's total is the sum of its "
-            "Census PEP Vintage 2024 age rows, and its district and county rows "
-            "are the 2020 PUMA ladder's populations times the state's total over "
-            "the state's ladder total."
+            "age rows of the newest Census PEP estimate that the compile holds "
+            f"({estimate[1]}), and its district and county rows are the 2020 PUMA "
+            "ladder's populations times the state's total over the state's "
+            "ladder total."
         ),
         "blocks": receipts,
     }

@@ -1646,6 +1646,24 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): education inputs after their stage. Raises at once today."
     },
     {
+      "id": "us_national_cps_educational_attainment",
+      "gate": "stage_health",
+      "phase": "assembled",
+      "criticality": "release_blocking",
+      "parameters": {
+        "check": "cps_educational_attainment_signal",
+        "less_than_high_school_share_band": [
+          0.05,
+          0.16
+        ],
+        "bachelors_or_higher_share_band": [
+          0.25,
+          0.45
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): CPS educational attainment, with --cps-educational-attainment only. Raises at once today."
+    },
+    {
       "id": "us_national_pregnancy",
       "gate": "stage_health",
       "phase": "assembled",
@@ -2270,6 +2288,19 @@
         "us_medicaid_enrollment_tolerance": 0.02
       },
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): ACS SSI and Medicaid take-up after materialize assigns them; the verdict is recorded in run_identity.json. Exits at once on failure."
+    },
+    {
+      "id": "us_local_aca_take_up_materialize",
+      "gate": "stage_health",
+      "phase": "assembled",
+      "criticality": "diagnostic",
+      "parameters": {
+        "check": "aca_take_up_signal",
+        "residual_relative_tolerance": 1e-09,
+        "saturated_relative_tolerance": 1e-06,
+        "acs_local_aca_returns_relative_tolerance": 0.02
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ACS ACA take-up and plan ratio after materialize assigns them (microcosm#1720); the verdict is recorded in run_identity.json. Report-only: materialize never stops on it."
     },
     {
       "id": "us_local_hours_calibrate",

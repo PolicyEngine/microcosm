@@ -70,7 +70,7 @@ US_PACKAGE_DIR = (
 MANIFEST_PATH = US_PACKAGE_DIR / "target_parity_manifest.json"
 FEED_FAMILIES_PATH = US_PACKAGE_DIR / "target_parity_feed_families.json"
 
-DEFAULT_FEED_NAME = "consumer_facts_us_e24e290_ty2023.jsonl"
+DEFAULT_FEED_NAME = "consumer_facts_us_e24e290_ty2023_age.jsonl"
 DEFAULT_FEED_PATH = (
     Path.home() / "PolicyEngine" / "_buildh-runtime" / "inputs" / DEFAULT_FEED_NAME
 )
@@ -545,6 +545,49 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
             ),
         ),
     ),
+    # microcosm#297: the ACS S1501 state attainment package (chronicle#347)
+    # enters the feed at the re-pin that adds its record sets. Its cells bind
+    # only in a --cps-educational-attainment build, so the default compile
+    # turns none into a target; this entry lets that re-pin regenerate the
+    # manifest without a hand edit.
+    "census_acs.acs1_2024": (
+        "off_by_default",
+        "American Community Survey 2024 1-year tables. The S1501 state "
+        "attainment cells (chronicle#347, packages/census/acs_s1501_state_2024) "
+        "bind only in a build that carries the auxiliary "
+        "cps_educational_attainment person column (microcosm#297: "
+        "attainment_targets=True, set by the release tool's "
+        "--cps-educational-attainment); the default compile, which this "
+        "manifest describes, turns none of them into a target. Any other "
+        "state-grain acs1_2024 table stays inert, as acs1_2023's does: the "
+        "compiler admits other ACS facts only at congressional-district "
+        "geography.",
+        "compile_us_fiscal_target_registry(age_targets=True) leaves out every "
+        "census_educational_attainment reference unless attainment_targets=True; "
+        "sample fact "
+        "census_acs.acs1_2024.s1501.state_attainment_25_plus.06.bachelors_degree."
+        "population",
+        _fence(
+            origin=(
+                "microcosm#297 (chronicle#347's S1501 package): a source new to "
+                "the feed, bound as an opt-in family. Written before the re-pin "
+                "that adds it, as the jct.obbba_title_vii entry was."
+            ),
+            purpose=(
+                "a default build has no attainment column, so it cannot "
+                "materialize these targets; the opt-in keeps a default build "
+                "and a --cps-educational-attainment build from failing each "
+                "other on the one-surface contract."
+            ),
+            verdict_basis=(
+                "off by default until a default build carries the attainment "
+                "column. The family id also collects any other 2024 ACS table, "
+                "so a --cps-educational-attainment compile checks the S1501 "
+                "cells themselves: none, or exactly the reviewed 357 "
+                "(require_complete_us_s1501_attainment_cells)."
+            ),
+        ),
+    ),
     "cms_nhe.medicaid_title_xix_expenditures": (
         "non_linear",
         "CMS NHE Medicaid Title XIX spending — a real us-data target (PR #292) "
@@ -679,6 +722,52 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
                 "column (fix 3); the adjusted gross income and the credit "
                 "amount carry the generic measure id amount, which no SOI "
                 "measure map routes."
+            ),
+        ),
+    ),
+    # microcosm#1528: Census Vintage 2025 state population by age group
+    # (chronicle#417) is in the feed's scope at e24e290e. The ACS local-area
+    # release's compile always holds it (state_age_band_targets=True), and its
+    # default ``age`` family binds it; the default compile drops those facts
+    # before it selects references.
+    "census_pep.v2025": (
+        "off_by_default",
+        "Census Vintage 2025 state resident population by age group "
+        "(chronicle#417): single years 0 to 5, then 6 to 11, 12 to 17, 18 to "
+        "24, ten-year groups to 64, 65 to 74, and 75 and over, for every state "
+        "and DC at July 1, 2024, beside each state's all-ages total. The ACS "
+        "local-area release's compile always holds the age groups "
+        "(compile_us_fiscal_target_registry(state_age_band_targets=True)), its "
+        "default age family binds them, and its population tier makes each "
+        "state's population target their sum (decision 4 of microcosm#1760); "
+        "the default compile, which this manifest describes, turns none of "
+        "them into a target.",
+        "compile_us_fiscal_target_registry(age_targets=True) + "
+        "apply_us_medicaid_enrollment_substitutions on the e24e290e feed: "
+        "27,340 targets, none from the feed's 816 census_pep.v2025 facts; "
+        "with state_age_band_targets=True the same compile adds 765 "
+        "targets, one per age-group fact, and changes no other (27,340 to "
+        "28,105); sample fact "
+        "census_pep.v2025.cy2024.state_resident_population_age_bands.18."
+        "age_0.population",
+        _fence(
+            origin=(
+                "microcosm#1528 (the scope takes chronicle#417's package): a Census "
+                "vintage new to the feed, bound by the ACS local-area release "
+                "to hold each state's age mix to Census. This re-pin did not "
+                "search the retired us-data pipeline for a state single-year "
+                "age target."
+            ),
+            purpose=(
+                "the opt-in leaves the default registry every other US release "
+                "compiles exactly as it was (the same 27,340 targets) while "
+                "the ACS local-area release binds the new groups."
+            ),
+            verdict_basis=(
+                "off by default; the ACS local-area release "
+                "(tools/build_us_acs_local_release.py, family age) binds all "
+                "765 age-group facts. Promote the family to compiled if the "
+                "default compile ever binds it."
             ),
         ),
     ),

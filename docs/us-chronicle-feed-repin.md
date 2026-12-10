@@ -139,6 +139,48 @@ ids (the 118th-Congress district, or the state row's value), not the derived
 row's. No code reads the field, so no label, value or refusal changes; v4's
 `geography.publisher_name` is copied the same way.
 
+## The 2026-12-10 merge: the Census Vintage 2025 state age groups at `e24e290e` (microcosm#1528)
+
+Main pinned the Census Vintage 2025 state age groups of microcosm#1528 at
+Chronicle `13294b93` (main's re-pin, below). This branch had moved the pin to
+`e24e290e` and the SOI rows to tax year 2023 (the next two sections). The
+merge keeps `e24e290e` and the scope of tax year 2023, and adds main's 51
+pairs: Chronicle `e24e290e` carries the package of PolicyEngine/chronicle#417
+too.
+
+- **Scope.** 705 pairs (654 and main's 51) and 72 package runs. The package
+  joins the 2024 runs.
+- **Build.** `tools/build_us_chronicle_feed.py --skip-artifact` from a clean
+  checkout at `e24e290e`, with no network: 60,834 rows, 258,044,749 bytes,
+  all on `chronicle.consumer_fact.v5`, `facts_sha256` `db8c24db…`. Home:
+  `~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_e24e290_ty2023_age.jsonl`.
+  The new suffix keeps the tax-year-2023 build (`…_ty2023.jsonl`,
+  `b49adecb…`) beside it.
+- **The rows.** Without the 816 new rows, the feed is the tax-year-2023 feed
+  line for line and in order. The 816 rows are the ones of main's re-pin
+  (`experiments/us-feed-census-age-bands/added_rows.json`): sixteen for each
+  state and DC, the fifteen age groups and the all-ages total, all from
+  source `census_pep` (`experiments/us-feed-e24e290e-census-age-bands/`).
+- **The compile.** The national compile reads none of the new rows: `full`
+  and `national_state` keep their counts and versions (27,340
+  `0556df040b7f` and 6,353 `13c14c2ccffd`). The ACS local-area release's
+  compile always holds the 765 age groups (`state_age_band_targets`), and its
+  population tier takes each state's total from them, the newest Census
+  estimate that the compile holds (decision 4 of microcosm#1760). Against the
+  sum of the state's Vintage 2024 age rows, a state's total moves by -1.56%
+  (District of Columbia) to +0.68% (New York), median -0.04%, and the US
+  total by -0.03% (340,110,988 to 340,003,797 residents).
+- **Parity resources.** Regenerated on the new feed
+  (`tools/build_us_target_parity_manifest.py`, one compile). The feed-family
+  inventory gains `census_pep.v2025` (816 facts), and the manifest gains its
+  `off_by_default` reviewed exclusion: 30 compiled families and 67 reviewed
+  exclusions (66 before). No other entry moves.
+- **ESI anchor.** The three BEA B4923C rows are the same in both feeds.
+  `test_us_esi_premiums.py` follows
+  `experiments/us-feed-e24e290e-census-age-bands/compare.json` as its fourth
+  row-changing report, with the source `census_pep` and the namespace
+  `census_pep.v2025.cy2024.state_resident_population_age_bands.`.
+
 ## The 2026-12-08 move to tax year 2023 (microcosm#1760)
 
 Ruled on 8 December 2026. The feed stays at Chronicle `e24e290e`, and the
@@ -287,6 +329,76 @@ in comments only. The US feed and the county facts moved there together.
   deduction follow it (SALT and real estate taxes have no district target).
   `national_state` goes from 6,197 to 6,295 targets: four US rows fewer, and
   the 102 charitable state rows, which a known gap held out, bind again.
+
+## The 2026-12-08 re-pin on main: Census Vintage 2025 state age groups (microcosm#1528)
+
+This is main's pin before the merge above.
+
+microcosm#1528 binds the Census Vintage 2025 state population by age group as
+ACS local-area calibration targets
+([the state age groups note](us-acs-local-state-age.md)). Its compile reads
+them from the pinned feed, so the feed has to carry them.
+PolicyEngine/chronicle#417 added the package
+`packages/census/pep_2025_state_age_bands` (`census-pep-2025-state-age-bands`),
+and Chronicle `13294b93`, the commit of both pins, carries it. So this re-pin
+moves no commit: the scope takes 51 pairs, the feed is rebuilt at `13294b93`,
+and the county facts pin stays as it is.
+
+The scope adds 51 pairs, one per state and DC, each the record set
+`census_pep.v2025.cy2024.state_resident_population_age_bands.<ff>` at period
+2024 and built at 2024, the package's own year. The scope has 756 pairs and
+73 package runs; the package joins the 2024 runs.
+
+Built at `13294b93` with `tools/build_us_chronicle_feed.py --skip-artifact`
+(63,084 rows, 267,307,806 bytes, `facts_sha256` `9a5b1f96…`), and compared with the
+feed of 30 November by `experiments/us-feed-agi-age-labels/compare_feeds.py`
+(report in `experiments/us-feed-census-age-bands/compare.json`; the added
+rows, with their source, in `added_rows.json`):
+
+- the feed keeps all 62,268 rows of the 30 November feed: the same keys, and
+  no field of any of them changes. Dropping the 816 new rows leaves that feed
+  byte for byte and in order (`2e880fd3…`);
+- it adds 816 rows, every one from source `census_pep`, in the 51 new pairs:
+  sixteen per state, the fifteen age groups and the all-ages total. They are
+  on `chronicle.consumer_fact.v5` like every other row, so the pin keeps its
+  row contract and schema digest;
+- compiled at 2024 as the release does, both feeds give the same 28,048
+  targets in the same order, with no changed field, the same registry
+  version (`129b1df58dee`) and the same `national_state` surface (6,146
+  targets, `5d9b9a958936`). No `census_pep.v2025` fact compiles by default:
+  `state_age_band_targets=True` binds the 765 age groups, adds no other
+  target and changes none (28,152 to 28,917 in the ACS local release's
+  compile; 28,048 to 28,813 since microcosm#1720, which drops the stale SOI
+  premium tax credit rows from it), and the ACS local release reads the 51
+  all-ages rows as state totals;
+- the parity resources change in the feed digest, and the feed carries one
+  new family (`census_pep.v2025`, 94 feed families). The generator
+  declares it an `off_by_default` reviewed exclusion, so the manifest counts
+  32 compiled families and 65 reviewed exclusions. The feed has no label
+  variants, as before.
+
+The B4923C anchor test (`test_us_esi_premiums.py`) follows this report after
+the one of the 30 November re-pin: it names its listing, the source
+`census_pep` and the namespace
+`census_pep.v2025.cy2024.state_resident_population_age_bands.`.
+
+The feed file keeps its name, `consumer_facts_us_13294b9.jsonl`: the name is
+the Chronicle commit's. A copy of the 30 November build under that name has
+the previous digest, and every reader of the pin refuses it by its digest, so
+build the file again from the scope.
+
+The feed holds no Vintage 2024 state total. Chronicle dropped those 51 rows
+in PolicyEngine/chronicle#417, since Vintage 2025 publishes the same line
+(PolicyEngine/chronicle#397), and the feed of 30 November is already past
+that drop: the state record sets of `census_pep.v2024` hold 918 rows, 18 age
+groups in each state and DC. The all-ages rows of Vintage 2025 are the feed's
+only state totals.
+
+An earlier form of this change (5 November 2026) pinned `e86a83bb`, one
+cherry-pick of chronicle#417 on `41b2fb2b` (Chronicle branch
+`feed/us-41b2fb2-pep-2025-state-age`, tag `microcosm-us-feed-1528-v1`). Main
+never held that pin, and nothing in this repository reads the branch or the
+tag.
 
 ## The 2026-11-30 re-pin: Chronicle 13294b93 (microcosm#1760)
 
@@ -662,14 +774,21 @@ the first labelled US export.
 | Field | Value |
 |---|---|
 | Chronicle commit | `e24e290e131a067b82c04b591c5d1378b341dcad` (Chronicle main, the merge of chronicle#461) |
-| Feed file | `consumer_facts_us_e24e290.jsonl`, 62,290 rows, 255,780,715 bytes |
-| `facts_sha256` | `266558149f6e36fb81b741a9fd0caa1b18808bc340c4b2831fefda517650bf82` |
+| Feed file | `consumer_facts_us_e24e290_ty2023_age.jsonl`, 60,834 rows, 258,044,749 bytes |
+| `facts_sha256` | `db8c24db6121415a945363fb2c0f755d450f5ad14978b50283fd4e5d12636c86` |
 | Consumer fact schema | `chronicle.consumer_fact.v5`, schema file sha256 `acd33a09…` |
 | Scope | 705 (record set, period) pairs; 72 package runs over build years 2020 to 2029 |
 | Consumer artifact | none: refused at this commit, see below |
 
-The previous pins were `13294b93baf9f18d347312827de2f95e8c14a62d`
-(`consumer_facts_us_13294b9.jsonl`, 62,268 rows, 255,695,534 bytes,
+The previous pins were `e24e290e131a067b82c04b591c5d1378b341dcad` with the
+scope of tax year 2023 (`consumer_facts_us_e24e290_ty2023.jsonl`, 60,018 rows,
+246,432,477 bytes, `facts_sha256` `b49adecb…`, 654 pairs, 71 runs), the same
+commit with the scope of tax year 2022 (`consumer_facts_us_e24e290.jsonl`,
+62,290 rows, 255,780,715 bytes, `facts_sha256` `26655814…`, 705 pairs, 72
+runs), on main `13294b93baf9f18d347312827de2f95e8c14a62d` with the Vintage
+2025 age groups (`consumer_facts_us_13294b9.jsonl`, 63,084 rows, 267,307,806
+bytes, `facts_sha256` `9a5b1f96…`, 756 pairs, 73 runs), the same commit
+without them (a file of the same name, 62,268 rows, 255,695,534 bytes,
 `facts_sha256` `2e880fd3…`, v5, 705 pairs, 72 runs),
 `41b2fb2b864a28c0eda03322b77a97ef147dfa3c`
 (`consumer_facts_us_41b2fb2.jsonl`, 40,642 rows, 171,661,396 bytes,
@@ -689,7 +808,7 @@ The previous pins were `13294b93baf9f18d347312827de2f95e8c14a62d`
 this document describes the 2026-09-18 rebuild unless it says otherwise.
 
 The feed is too large for the repository. Its home on the build machine is
-`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_e24e290.jsonl`,
+`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_e24e290_ty2023_age.jsonl`,
 beside the previous pins; `tools/build_us_target_parity_manifest.py` reads it
 there by default. A holder of the Chronicle commit regenerates it byte for
 byte with the commands below.

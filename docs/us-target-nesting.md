@@ -32,7 +32,8 @@ Chronicle 13294b93 (30 Nov 2026) the ruled changes of the targets apply.
   county SOI rows and the ACS households rows (see "The county tier in the
   one call" below). Decision 4 is in the code too: a run that passes the
   PUMA ladder gets its population rows from the same call. Each state's row
-  is the sum of its Census PEP age rows, and the ladder gives only the
+  is the sum of its Census PEP age rows of the newest estimate that the
+  compile holds, and the ladder gives only the
   shares of its districts and counties (see "The population tier in the one
   call" below).
 - **Not in the code yet.** Decision 7. See "Not done yet" below.
@@ -109,7 +110,7 @@ county population pass when the run passes county populations too.
 | 5 | `historic_table_2_state_vs_district_file` | `target_nesting.nest_soi_levels`, in the compile | The Historic Table 2 state row | District-file rows of the state |
 | 6 | `state_soi_vs_county_file` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the county facts | The broad state SOI row that exists, after it took its national control | County facts of the state. One declared combined cell covers a county with no IRS row |
 | 7 | `acs_households_state_is_the_county_sum` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the county facts | The sum of the county estimates. It is a new state target | The county estimates |
-| 8 | `pep_state_total_vs_ladder_districts`, `pep_state_total_vs_ladder_counties` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the ladder | The sum of the state's Census PEP Vintage 2024 age rows. It is a new state target | The ladder's district populations; the ladder's county overlaps, summed by county |
+| 8 | `pep_state_total_vs_ladder_districts`, `pep_state_total_vs_ladder_counties` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the ladder | The sum of the state's Census PEP age rows of the newest estimate in the compile (Vintage 2025 in a local run). It is a new state target | The ladder's district populations; the ladder's county overlaps, summed by county |
 
 The county population function of the tool keeps its name and signature. It
 now gives the compile the ladder's own county counts and runs no pass. Each
@@ -157,7 +158,10 @@ These are US rules, with US texts.
     refused.
   - The surface is checked again after the pass: each district block must add
     up to a bound state parent (`closure_rtol`).
-- **Population.** The Census PEP age rows of a state cover every age once,
+- **Population.** Every state's total is of the newest Census PEP estimate
+  that the compile holds, of those that `PEP_STATE_AGE_ESTIMATES` declares
+  by record set, and an age row of another record set is refused. The age
+  rows of a state of that estimate cover every age once,
   from zero with no upper bound, in one period: the period that the
   population bridges declare for the state rows (`year_relation`). The
   ladder's districts are the districts of the current plan, and its states
@@ -1108,7 +1112,12 @@ Decision 4 of microcosm#1760: the current Census estimate holds the state
 level, and the ladder gives only the shares below it. Before, a local run
 took each state's population from the 2020 PUMA ladder, and the national
 build bound the Census PEP age rows of the same state, so the two products
-bound two different state populations.
+bound two different state populations. Now both bind a Census estimate for
+July 1, 2024, of the newest vintage that each compile holds. The local
+compile holds the Vintage 2025 age groups (microcosm#1528), and the
+national compile only the Vintage 2024 groups, so a state's total differs
+between the two by -1.56% (District of Columbia) to +0.68% (New York), and
+the US total by -0.03%.
 
 A local run passes the ladder to the compile
 (`compile_us_fiscal_target_registry(..., population_ladder=...)`): the
@@ -1118,8 +1127,13 @@ national build passes no ladder, and none of its targets moves. With the
 ladder, the one call adds these rows:
 
 - **The state row** (`pop_state_SS`): the sum of the state's Census PEP
-  Vintage 2024 age rows. It is a new state target (`new_state_target`), and
-  every local mode selects it in place of the ladder's state total.
+  age rows of the newest estimate that the compile holds
+  (`pep_state_totals`): in a local run, which always compiles the Vintage
+  2025 age groups, the sum of its fifteen groups; in a compile without them,
+  the sum of its eighteen Vintage 2024 five-year groups. It is a new state
+  target (`new_state_target`), and every local mode selects it in place of
+  the ladder's state total. The state rows of the run's sources name the
+  estimate.
 - **The district rows** (`pop_cd_SSDD`, by
   `pep_state_total_vs_ladder_districts`): the state row times each
   district's share of the state's ladder districts.
@@ -1132,11 +1146,13 @@ of 2024, and the ladder's counts of 2020 give only shares. A factor is the
 state row over the sum of the ladder's rows of the state. The bound is a
 shift of +0.25 and -0.20 around one, and a state outside it refuses the
 compile: a factor that far from one means that the two sources no longer
-count one population. On the pinned feed and ladder the Census states hold
-340,110,988 people and the ladder 331,449,281. The factors of the 51 states
-are from 0.9835 (New York) to 1.0884 (Idaho), with a median of 1.0192, for
-the districts and for the counties of both county columns: the ladder's
-districts and counties of a state hold the same people.
+count one population. On the pinned feed and ladder the Vintage 2025 states
+hold 340,003,797 people and the ladder 331,449,281. The factors of the 51
+states are from 0.9853 (West Virginia) to 1.0880 (Idaho), with a median of
+1.0183, for the districts and for the counties of both county columns: the
+ladder's districts and counties of a state hold the same people. On the
+Vintage 2024 groups (340,110,988 people) they are from 0.9835 (New York) to
+1.0884 (Idaho), with a median of 1.0192.
 
 The rows are children, so they move no row that the call makes without the
 ladder. A property test holds this, with the sums and the shares, on

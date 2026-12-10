@@ -31,11 +31,14 @@ def pep_age_rows(
     *,
     ages: Sequence[float] | None = None,
     period: str = PEP_PERIOD,
+    record_set_spec_id: str = target_nesting.PEP_STATE_AGE_ESTIMATES[0][0],
 ) -> list[TargetSpec]:
     """The Census PEP age rows of a state, whose sum is its population total.
 
     ``ages`` are the band edges, from zero with no upper bound: one band for
     each value. By default the values divide the ages evenly up to 85.
+    ``record_set_spec_id`` names the estimate of the rows; by default the
+    newest that the compile declares.
     """
 
     if ages is None:
@@ -58,6 +61,7 @@ def pep_age_rows(
                 metadata={
                     "ledger_geography_level": "state",
                     "ledger_measure_concept": target_nesting.PEP_POPULATION_CONCEPT,
+                    target_nesting.RECORD_SET_SPEC_KEY: record_set_spec_id,
                     "target_role": target_nesting.POPULATION_AGE_ROLE,
                     "state_fips": f"{state:02d}",
                     "age_lower_bound": str(lower),

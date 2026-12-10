@@ -4,14 +4,14 @@
   "scope": "us_fiscal_targets",
   "source_repo": "PolicyEngine/chronicle",
   "source_commit": "e24e290e131a067b82c04b591c5d1378b341dcad",
-  "build": "tools/build_us_chronicle_feed.py --skip-artifact: one `chronicle build-bundle --year Y --source <package>` per build year in chronicle_feed_scope.json, rows kept for exactly the scope's (record set, period) pairs and sorted by aggregate_fact_key. The commit is Chronicle main e24e290e (the merge of PolicyEngine/chronicle#461, 4 Dec 2026: the Historic Table 2 US rows read the charitable deduction), so it needs no branch or tag. The scope is the 41b2fb2b scope with ten pairs renamed to the record sets that carry their true tax year (chronicle#117) or, for the JCT tax expenditures, their fiscal year, and the TY2023 copy of the W-2 tips table left out (microcosm#1760). The IRS SOI state, US and district rows are then on tax year 2023: Historic Table 2, the state file and the congressional-district file of tax year 2023 (on the 118th Congress plan) replace those of tax year 2022, and the tax year 2022 state AGI-band record sets leave, because their tax year 2023 twins carry the same measures (microcosm#1760). The rows are on the chronicle.consumer_fact.v5 contract. Bare feed; see docs/us-chronicle-feed-repin.md.",
+  "build": "tools/build_us_chronicle_feed.py --skip-artifact: one `chronicle build-bundle --year Y --source <package>` per build year in chronicle_feed_scope.json, rows kept for exactly the scope's (record set, period) pairs and sorted by aggregate_fact_key. The commit is Chronicle main e24e290e (the merge of PolicyEngine/chronicle#461, 4 Dec 2026: the Historic Table 2 US rows read the charitable deduction), so it needs no branch or tag. The scope is the 41b2fb2b scope with ten pairs renamed to the record sets that carry their true tax year (chronicle#117) or, for the JCT tax expenditures, their fiscal year, and the TY2023 copy of the W-2 tips table left out (microcosm#1760). The IRS SOI state, US and district rows are then on tax year 2023: Historic Table 2, the state file and the congressional-district file of tax year 2023 (on the 118th Congress plan) replace those of tax year 2022, and the tax year 2022 state AGI-band record sets leave, because their tax year 2023 twins carry the same measures (microcosm#1760). The scope also holds the 51 Census PEP Vintage 2025 state age-group pairs of chronicle#417's package, which the commit carries (microcosm#1528). The rows are on the chronicle.consumer_fact.v5 contract. Bare feed; see docs/us-chronicle-feed-repin.md.",
   "artifact_schema_version": null,
   "consumer_fact_schema_versions": [
     "chronicle.consumer_fact.v5"
   ],
   "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-  "fact_row_count": 60018,
-  "facts_sha256": "b49adecb3a0bcc6ecd063e3a8287a791b5abdaa8b44b2031a008c613d8baf753",
+  "fact_row_count": 60834,
+  "facts_sha256": "db8c24db6121415a945363fb2c0f755d450f5ad14978b50283fd4e5d12636c86",
   "manifest_sha256": null,
-  "scope_sha256": "51817725333d62e38a448f7ef166e7c66877b7f2903f5c1e868dd92143318b32"
+  "scope_sha256": "f0aed5bc147307f9ed76ea712bf438e5fb288c47562735070944d5f14bcdeb4a"
 }

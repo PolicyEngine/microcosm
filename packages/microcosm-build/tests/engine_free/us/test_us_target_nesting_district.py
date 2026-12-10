@@ -550,12 +550,14 @@ def test_a_district_row_that_is_not_of_the_district_file_is_refused(tool) -> Non
 #: measures (no EITC amount). Seven states are at large there, one seat each
 #: (Montana's two districts nest), and the band unbinds three legs, not five
 #: (4,482, 21,306 and 25,788 before; 450 at-large rows and 44 out of band).
+#: Since microcosm#1720 the CMS 2024 ACA rows supersede the 102 state SOI
+#: premium tax credit rows in the local compile too (4,584 and 25,571 before).
 PINNED_COUNTS = {
-    "historic_table_2_state": 4_584,
+    "historic_table_2_state": 4_482,
     "cd_file_state": 0,
     "congressional_district": 20_987,
     "congressional_district_by_parent_basis": {"historic_table_2": 20_987},
-    "total": 25_571,
+    "total": 25_469,
 }
 PINNED_DROPPED = {
     "at_large_on_source_plan": 343,

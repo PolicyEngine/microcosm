@@ -155,17 +155,6 @@ FRAME_TABLE_SERIALIZERS = (
         nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
     ),
     FrameSerializerSpec(
-        serializer_id="fiscal_target_frame_checkpoint",
-        writer=HdfWriteSite(
-            "tools/build_us_fiscal_refresh_release.py",
-            "_write_target_frame_checkpoint",
-        ),
-        backend="h5py",
-        routes=("US fiscal-refresh target-frame checkpoint",),
-        version_owner="TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION",
-        nullable_boolean_storage="bool_values_optional_uint8_mask",
-    ),
-    FrameSerializerSpec(
         serializer_id="spm_role_derivation_projection",
         writer=HdfWriteSite(
             "packages/microcosm-build/src/microcosm/build/us_runtime/"
@@ -178,20 +167,6 @@ FRAME_TABLE_SERIALIZERS = (
             "certified derive_spm_role_source",
         ),
         version_owner="derive_spm_role_source parent person/spm_unit contract",
-        nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
-    ),
-    FrameSerializerSpec(
-        serializer_id="us_acs_donor_column_patch",
-        writer=HdfWriteSite(
-            "tools/patch_us_acs_donor_columns.py",
-            "_rewrite_entity_tables",
-        ),
-        backend="pandas.HDFStore in the input table's own format",
-        routes=(
-            "County Files proof-of-concept donor copy for the ACS staging "
-            "(microcosm#922): entity tables that gain reviewed columns",
-        ),
-        version_owner="RECEIPT_VERSION in tools/patch_us_acs_donor_columns.py",
         nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
     ),
 )
@@ -217,6 +192,19 @@ HDF_WRITE_EXCLUSIONS = (
             "copy_microcosm_root_attrs",
         ),
         reason="Copies Microcosm-owned root attributes only.",
+    ),
+    HdfWriteExclusion(
+        exclusion_id="us_target_cache_rows",
+        writer=HdfWriteSite(
+            "tools/build_us_fiscal_refresh_release.py",
+            "_write_target_frame_checkpoint",
+        ),
+        reason=(
+            "Writes the US target cache file: target rows as float64 values "
+            "with int32 household positions and row offsets, their names and "
+            "household IDs, and the household weights; accepts no "
+            "Frame or table collection (decision 1.1 · 3)."
+        ),
     ),
     HdfWriteExclusion(
         exclusion_id="us_release_location_root_attrs",
@@ -339,6 +327,21 @@ HDF_WRITE_EXCLUSIONS = (
             "Copies existing HDF compound-record bytes and appends validated "
             "non-nullable Boolean arrays to the person and spm_unit tables; "
             "accepts no Frame or table collection."
+        ),
+    ),
+    HdfWriteExclusion(
+        exclusion_id="release_simulation_household_sample",
+        writer=HdfWriteSite(
+            "packages/microcosm-build/src/microcosm/build/release_simulation_script.py",
+            "write_sample",
+        ),
+        reason=(
+            "Writes a seeded household sample of a published dataset file, in "
+            "the throwaway environment that simulates it before an upload or a "
+            "promotion: the tables pandas reads from that file, in their stored "
+            "formats, with weight columns scaled, and its root attributes and "
+            "other nodes copied; only the country model's loader reads it, and "
+            "it is never published. Accepts no Frame (microcosm#1976)."
         ),
     ),
 )

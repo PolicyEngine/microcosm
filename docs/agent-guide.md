@@ -12,6 +12,30 @@ the PEP 420 namespace `microcosm.<x>`: `frame`, `fit`, `calibrate`, `build`,
 `data`. There is no top-level `microcosm` package directory — never add an
 `__init__.py` to the namespace root.
 
+## Check for related work first
+
+Before you start a model change, a source or calibration fix, or an analysis that uses a build,
+search PolicyEngine's open and recent issues and PRs for the same program, source or code:
+
+```bash
+gh search issues --owner PolicyEngine "<program, source or stage>" --limit 30
+gh search prs --owner PolicyEngine "<program, source or stage>" --limit 30
+```
+
+Search the program's name, the source (for example SIPP, SCF or ASEC), and the stages and
+variables you plan to change. Search the whole organization, not only this repository: an
+estimate of the same policy can live in policyengine-us or policyengine-app-v2. Check team
+Slack threads and meeting notes where you can reach them.
+
+When a colleague's work estimates the same policy or changes the same stage:
+
+- Tell the person you work for before you start.
+- Agree with the colleague, on their PR or in Slack, who owns which piece.
+- Use the same Microcosm build and policyengine-us version before either estimate goes out.
+
+Avoiding a merge conflict is not enough. Two PolicyEngine numbers for one policy confuse
+readers, even when the code merges cleanly.
+
 ## Commands
 
 UK builds write and stage their graph's Orrery inputs (the compiler schema,
@@ -434,7 +458,7 @@ overrides, and the build manifest records it); a build that declared
 (one made before builds recorded their checks, or a US certification whose
 final checks refused it after scoring, which keeps its manifests).
 `tools/run_uk_cut.py`
-([uk-cut-anyone.md](uk-cut-anyone.md)) runs a UK national cut's steps in
+([national-build-runbook.md](national-build-runbook.md)) runs a UK national cut's steps in
 order from one checkout, each skipped once its outputs exist and verify.
 After the comparison with the reference it scores HMRC's ready-reckoner
 changes on the candidate (`tools/validate_uk_reforms.py`, reforms in
@@ -627,16 +651,10 @@ worked-last-year inputs on every final person row and binds that verdict to
 the H5 hash. ACS staging checks its preserved ASEC donor before acquisition;
 historical donors and staging files missing these inputs must be rebuilt
 through the exact ASEC restoration/fiscal carry and native ACS mapping.
-The one reviewed exception is the County Files proof of concept
-(microcosm#922): `tools/patch_us_acs_donor_columns.py` writes a patched copy of
-766b7c7's donor, with the three work columns restored from the pinned ASEC
-person files by source year and `PERIDNUM`, and a receipt (and, when asked, a
-build-folder release manifest for the copy, for `--donor-release-manifest`),
-and the staging builder's
-`--allow-default-donor-column COLUMN=REASON` accepts named all-default donor
-columns and records each one in the staging summary. Neither changes a
-default. Both are temporary for the County Files proof of concept
-(microcosm#1647; removal tracked in microcosm#1661): do not use them for the
+The staging builder's `--allow-default-donor-column COLUMN=REASON` accepts
+named all-default donor columns and records each one in the staging summary;
+it changes no default. It is temporary, from the County Files proof of concept
+(microcosm#1647; removal tracked in microcosm#1661): do not use it for the
 final County Files build, whose donor is a new national build.
 US household ladders carry both `county_fips` (2020 counties for the locked
 policyengine-us rules) and `county_fips_2023` (3,144 county-equivalents for

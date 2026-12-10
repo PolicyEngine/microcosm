@@ -949,6 +949,9 @@ _COUNTY_FACTS_ENV = "MICROCOSM_US_CHRONICLE_COUNTY_FACTS"
 #: rows (decision 4 of microcosm#1760): each county row is the ladder's share
 #: of its state's Census Vintage 2024 total, where it was a share of the
 #: ladder's own 2020 state total. ``soi`` and ``households`` keep their bytes.
+#: And again at the merge of main (microcosm#1528): the local compile holds
+#: the Census Vintage 2025 state age groups, the newest estimate, so each state
+#: total is their sum. ``soi`` and ``households`` keep their bytes.
 #: ``test_the_pinned_county_rows_are_the_old_rows`` holds the tier's rows to
 #: the code before microcosm#1760, to the last bits, and
 #: ``test_the_compiled_county_rows_are_the_tier_rows`` holds these rows to the
@@ -956,11 +959,11 @@ _COUNTY_FACTS_ENV = "MICROCOSM_US_CHRONICLE_COUNTY_FACTS"
 PINNED_COUNTY_ROWS: dict[str, object] = {
     "population_county_fips": {
         "counties": 3143,
-        "sha256": "72c8de0755cb584d64c7bf4628a3ac38ef4d1ea294d22a75c2837ffbde71334d",
+        "sha256": "c58ae29b40124c4411feec46f4f23018910cdbe320a36026bb229177dbcdd27c",
     },
     "population_county_fips_2023": {
         "counties": 3144,
-        "sha256": "bdb8b39f60c6535be15682998ee46f295db06f3ed749b4f7e36e09ff1d2491d7",
+        "sha256": "b9a4034dbef0a3cbbb80c2cac109f55ebf7829202fbfcea03d59107ae3ba0b42",
     },
     "soi": {
         "rows": 6286,
