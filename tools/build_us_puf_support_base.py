@@ -235,15 +235,15 @@ from microcosm.build.us_runtime import (
     with_us_workers_compensation,
     write_puf_capital_gains_tail_manifest,
 )
-from microcosm.build.us_runtime.asec_household_sample import (
-    ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME,
-    AsecHouseholdSample,
-    asec_household_sample_receipt,
-    pending_asec_household_sample_receipt,
-    read_asec_household_sample_receipt_beside,
-    write_asec_household_sample_receipt,
-)
 from microcosm.build.us_runtime.asec_sources import ASEC_SOURCE_ARTIFACTS
+from microcosm.build.us_runtime.base_sample import (
+    BASE_SAMPLE_RECEIPT_FILENAME,
+    BaseSample,
+    base_sample_receipt,
+    pending_base_sample_receipt,
+    read_base_sample_receipt_beside,
+    write_base_sample_receipt,
+)
 from microcosm.build.us_runtime.battery_bindings import us_gate_registry
 from microcosm.build.us_runtime.block_location import (
     POPULACE_BLOCK_LADDER_SHA256_ATTR,
@@ -533,7 +533,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Optional smoke limit applied to every raw ASEC source.",
     )
     parser.add_argument(
-        "--asec-sample-fraction",
+        "--sample-fraction",
         type=float,
         help=(
             "Build the base on a seeded sample of each --asec-h5 year's "
@@ -553,10 +553,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--asec-sample-seed",
+        "--sample-seed",
         type=int,
         help=(
-            "Seed of the --asec-sample-fraction draw (default 0), separate "
+            "Seed of the --sample-fraction draw (default 0), separate "
             "from --seed so the sample can change without changing the "
             "models' random numbers."
         ),
@@ -841,7 +841,7 @@ def _validate_common_args(
 ) -> argparse.Namespace:
     if args.support_spine_spec is not None and args.asec_h5 is None:
         parser.error("--support-spine-spec requires --asec-h5")
-    _validate_asec_household_sample_args(parser, args)
+    _validate_base_sample_args(parser, args)
     if args.stage != "all" and args.checkpoint_dir is None:
         parser.error("a named --stage requires --checkpoint-dir")
     if args.equivalence_boundary_dir is not None and (
@@ -863,36 +863,36 @@ def _validate_common_args(
     return args
 
 
-def _validate_asec_household_sample_args(
+def _validate_base_sample_args(
     parser: argparse.ArgumentParser, args: argparse.Namespace
 ) -> None:
     """Refuse a household sample the build cannot draw (tracker task 2.7 · 3)."""
 
-    if args.asec_sample_fraction is None:
-        if args.asec_sample_seed is not None:
-            parser.error("--asec-sample-seed requires --asec-sample-fraction")
+    if args.sample_fraction is None:
+        if args.sample_seed is not None:
+            parser.error("--sample-seed requires --sample-fraction")
         return
     if args.base_h5 is not None:
         parser.error(
-            "--asec-sample-fraction draws households from the --asec-h5 "
+            "--sample-fraction draws households from the --asec-h5 "
             "files; --base-h5 pools none"
         )
     if args.asec_max_households is not None:
         parser.error(
-            "--asec-sample-fraction and --asec-max-households are exclusive: "
+            "--sample-fraction and --asec-max-households are exclusive: "
             "the limit keeps each year's first households in file order, the "
             "sample a seeded draw of them"
         )
     try:
-        AsecHouseholdSample(
-            fraction=args.asec_sample_fraction,
-            seed=0 if args.asec_sample_seed is None else args.asec_sample_seed,
+        BaseSample(
+            fraction=args.sample_fraction,
+            seed=0 if args.sample_seed is None else args.sample_seed,
         )
     except ValueError as error:
         option = (
-            "--asec-sample-seed"
-            if args.asec_sample_seed is not None and args.asec_sample_seed < 0
-            else "--asec-sample-fraction"
+            "--sample-seed"
+            if args.sample_seed is not None and args.sample_seed < 0
+            else "--sample-fraction"
         )
         parser.error(f"{option}: {error}")
     held = _other_sample_receipt(
@@ -917,7 +917,7 @@ def _other_sample_receipt(output_h5: Path) -> Path | None:
     holds nothing.
     """
 
-    path = Path(output_h5).parent / ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME
+    path = Path(output_h5).parent / BASE_SAMPLE_RECEIPT_FILENAME
     try:
         described = Path(str(json.loads(path.read_bytes())["output"]["path"])).name
     except (OSError, ValueError, KeyError, TypeError):
@@ -1127,7 +1127,7 @@ def main(argv: list[str] | None = None) -> None:
     # per-stage cost model leaves its figures out (tracker task 2.6 · 1).
     # A sampled build's plan records its sample, so the per-stage cost model
     # keeps its figures apart from full-size runs' (tracker task 2.7 · 3).
-    sample = _asec_household_sample(args)
+    sample = _base_sample(args)
     plan = resource_plan(
         budget,
         options=args,
@@ -1979,13 +1979,13 @@ def _stage_cli_args(args: argparse.Namespace, stage: str) -> list[str]:
     command.extend(("--target-year", str(args.target_year)))
     if args.asec_max_households is not None:
         command.extend(("--asec-max-households", str(args.asec_max_households)))
-    sample = _asec_household_sample(args)
+    sample = _base_sample(args)
     if sample is not None:
         command.extend(
             (
-                "--asec-sample-fraction",
+                "--sample-fraction",
                 repr(sample.fraction),
-                "--asec-sample-seed",
+                "--sample-seed",
                 str(sample.seed),
             )
         )
@@ -2234,12 +2234,12 @@ def _stage_run_config(args: argparse.Namespace) -> dict[str, object]:
         "thread_environment": thread_environment,
         "without_block_ladder": bool(args.without_block_ladder),
     }
-    sample = _asec_household_sample(args)
+    sample = _base_sample(args)
     if sample is not None:
         # Only on a sampled build, so a full build's run config (and every
         # checkpoint directory that locked one) is unchanged, and a sampled
         # build's checkpoints never resume as a full build's.
-        config["asec_sample"] = sample.record()
+        config["sample"] = sample.record()
     if not tool_gate_shadows_enabled():
         # microcosm#1585 item 11: a stage run with the gate battery's shadow
         # off saves no observations, and the run that finishes the scope
@@ -3438,7 +3438,7 @@ def _run_all(
                 }
             )
         _observe_frame_boundary(boundary_observer, "block_ladder_assignment", imputed)
-    _reset_asec_household_sample_receipt(args, output_h5)
+    _reset_base_sample_receipt(args, output_h5)
     _write_policyengine_dataset(args, imputed, output_h5)
     if household_location is not None:
         import h5py
@@ -3694,7 +3694,7 @@ def _run_all(
     if household_location is not None:
         summary["household_location"] = household_location
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True))
-    _write_asec_household_sample_receipt(args, summary)
+    _write_base_sample_receipt(args, summary)
     print(json.dumps(summary, indent=2, sort_keys=True))
     _observe_frame_boundary(boundary_observer, "final_export", imputed)
     return imputed
@@ -4052,7 +4052,7 @@ def _repair_completed_final_stage(
         # The H5 and summary stand; write a sampled build's receipt again from
         # the summary, in case it was removed since (the same bytes
         # otherwise), or remove a sample receipt naming a full build's H5.
-        _write_asec_household_sample_receipt(args, json.loads(summary_path.read_text()))
+        _write_base_sample_receipt(args, json.loads(summary_path.read_text()))
     _link_all_stage_checkpoint(args.checkpoint_dir, loaded.path)
 
 
@@ -5216,7 +5216,7 @@ def _export_staged_result(
     out_dir.mkdir(parents=True, exist_ok=True)
     output_h5 = out_dir / _dataset_filename(args.target_year)
     summary_path = out_dir / _summary_filename(args.target_year)
-    _reset_asec_household_sample_receipt(args, output_h5)
+    _reset_base_sample_receipt(args, output_h5)
     _write_policyengine_dataset(args, frame, output_h5)
     household_location: dict[str, object] | None = None
     if _is_block_v1(args):
@@ -5360,7 +5360,7 @@ def _export_staged_result(
     if household_location is not None:
         summary["household_location"] = household_location
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True))
-    _write_asec_household_sample_receipt(args, summary)
+    _write_base_sample_receipt(args, summary)
     print(json.dumps(summary, indent=2, sort_keys=True))
     return {
         "output_h5": str(output_h5),
@@ -5569,7 +5569,7 @@ def _pooled_asec_sources_from_args(
             _parse_asec_source(
                 value,
                 max_households=args.asec_max_households,
-                sample=_asec_household_sample(args),
+                sample=_base_sample(args),
             )
             for value in args.asec_h5
         )
@@ -5601,7 +5601,7 @@ def _pooled_asec_sources_from_args(
                 path=path_by_year[year],
                 share=source_spec.share,
                 max_households=args.asec_max_households,
-                sample=_asec_household_sample(args),
+                sample=_base_sample(args),
             )
         )
     return tuple(sources)
@@ -5641,19 +5641,19 @@ def _support_spine_spec_metadata(
     }
 
 
-def _asec_household_sample(args: object) -> AsecHouseholdSample | None:
+def _base_sample(args: object) -> BaseSample | None:
     """The build's household sample (tracker task 2.7 · 3), ``None`` for a
     full build. Reads the options with ``getattr``: hand-built namespaces
     without them are full builds."""
 
-    fraction = getattr(args, "asec_sample_fraction", None)
+    fraction = getattr(args, "sample_fraction", None)
     if fraction is None:
         return None
-    seed = getattr(args, "asec_sample_seed", None)
-    return AsecHouseholdSample(fraction=fraction, seed=0 if seed is None else seed)
+    seed = getattr(args, "sample_seed", None)
+    return BaseSample(fraction=fraction, seed=0 if seed is None else seed)
 
 
-def _reset_asec_household_sample_receipt(args: object, output_h5: Path) -> None:
+def _reset_base_sample_receipt(args: object, output_h5: Path) -> None:
     """Before the base H5 is written: mark a sampled build's H5 as a sample.
 
     A sampled build writes a pending receipt naming the H5, replacing any
@@ -5661,11 +5661,11 @@ def _reset_asec_household_sample_receipt(args: object, output_h5: Path) -> None:
     leaves a base the release refuses to run as a full build; it refuses a
     receipt there naming another file that is there. A full build
     does nothing here: an earlier sampled build's receipt stays until the new
-    H5 has replaced the sampled one (:func:`_write_asec_household_sample_receipt`),
+    H5 has replaced the sampled one (:func:`_write_base_sample_receipt`),
     since the dataset writer may refuse before replacing it.
     """
 
-    sample = _asec_household_sample(args)
+    sample = _base_sample(args)
     if sample is not None:
         held = _other_sample_receipt(output_h5)
         if held is not None:
@@ -5674,13 +5674,13 @@ def _reset_asec_household_sample_receipt(args: object, output_h5: Path) -> None:
                 f"writing {Path(output_h5).name}'s would leave that sample to "
                 "run as a full build. Use another --out."
             )
-        write_asec_household_sample_receipt(
-            pending_asec_household_sample_receipt(sample, output_h5=output_h5),
+        write_base_sample_receipt(
+            pending_base_sample_receipt(sample, output_h5=output_h5),
             output_h5=output_h5,
         )
 
 
-def _write_asec_household_sample_receipt(
+def _write_base_sample_receipt(
     args: object, summary: Mapping[str, object]
 ) -> Path | None:
     """After the base H5 and its summary: write or clear its sample receipt.
@@ -5694,9 +5694,9 @@ def _write_asec_household_sample_receipt(
     """
 
     output_h5 = Path(str(summary["output_h5"]))
-    sample = _asec_household_sample(args)
+    sample = _base_sample(args)
     if sample is None:
-        stale = read_asec_household_sample_receipt_beside(output_h5)
+        stale = read_base_sample_receipt_beside(output_h5)
         if stale is not None:
             stale.unlink()
         return None
@@ -5705,7 +5705,7 @@ def _write_asec_household_sample_receipt(
         "puf_source_year_csv": ("puf_source_year_csv", "puf_source_year_csv_sha256"),
         "acs_h5": ("acs_h5", "acs_sha256"),
     }
-    receipt = asec_household_sample_receipt(
+    receipt = base_sample_receipt(
         sample,
         base_source=summary["base_source"],
         inputs={
@@ -5716,14 +5716,14 @@ def _write_asec_household_sample_receipt(
         output_sha256=str(summary["output_sha256"]),
         households=int(summary["expanded_rows"]["household"]),
     )
-    return write_asec_household_sample_receipt(receipt, output_h5=output_h5)
+    return write_base_sample_receipt(receipt, output_h5=output_h5)
 
 
 def _parse_asec_source(
     value: str,
     *,
     max_households: int | None,
-    sample: AsecHouseholdSample | None = None,
+    sample: BaseSample | None = None,
 ) -> AsecSource:
     if "=" not in value:
         raise ValueError(f"ASEC source must be YEAR=PATH, got {value!r}.")

@@ -3,8 +3,8 @@
 Tracker task 2.7 · 3. The 5% national run builds its own base from the raw
 inputs on a sample of the Census households, so the whole build, the base
 included, runs on part of the population. ``tools/build_us_puf_support_base.py
---asec-sample-fraction F [--asec-sample-seed S]`` passes an
-:class:`AsecHouseholdSample` to every pooled ASEC year
+--sample-fraction F [--sample-seed S]`` passes an
+:class:`BaseSample` to every pooled ASEC year
 (``asec_pool.AsecSource.sample``), and the pool draws the year's households
 with :func:`draw_asec_households`:
 
@@ -19,7 +19,7 @@ with :func:`draw_asec_households`:
   question 1, answer (b)). The export sampler's two rules, which the base sampler also applies
   (``tools/sample_us_export_households.py``, at its defaults), applied within
   the year to each Census-reported amount of
-  :data:`ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS`: :data:`CERTAINTY_RULE` keeps
+  :data:`ASEC_KEEP_AMOUNT_COLUMNS`: :data:`CERTAINTY_RULE` keeps
   every household holding an amount too few households hold for a draw to
   catch, and :data:`SIZE_CERTAINTY_RULE` every household holding a large
   share of an amount's weighted total. Kept households enter at their own
@@ -53,8 +53,8 @@ with :func:`draw_asec_households`:
 The base build records the draw in the pool metadata (each year's
 ``sample`` record), its resource plan (``sample``), its run config (so a
 sampled build's checkpoints never resume as a full build's) and the receipt
-it writes beside the base H5 as :data:`ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME`
-(:func:`asec_household_sample_receipt`). The receipt has its own ``kind``,
+it writes beside the base H5 as :data:`BASE_SAMPLE_RECEIPT_FILENAME`
+(:func:`base_sample_receipt`). The receipt has its own ``kind``,
 since it names the raw inputs where the base sampler's receipt names a
 full base, and keeps the base sampler's paths for the fields the release
 reads: ``design.fraction``, ``design.seed``, ``selection.households`` (base
@@ -82,36 +82,36 @@ import pandas as pd
 from microcosm.build.artifact_files import materialize_bytes
 
 __all__ = [
-    "ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS",
-    "ASEC_HOUSEHOLD_SAMPLE_CERTAINTY_THRESHOLD",
-    "ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME",
-    "ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND",
-    "ASEC_HOUSEHOLD_SAMPLE_RECEIPT_SCHEMA_VERSION",
-    "ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER",
-    "ASEC_HOUSEHOLD_SAMPLE_TOOL",
-    "AsecHouseholdSample",
+    "ASEC_KEEP_AMOUNT_COLUMNS",
+    "BASE_SAMPLE_CERTAINTY_THRESHOLD",
+    "BASE_SAMPLE_RECEIPT_FILENAME",
+    "BASE_SAMPLE_RECEIPT_KIND",
+    "BASE_SAMPLE_RECEIPT_SCHEMA_VERSION",
+    "BASE_SAMPLE_SIZE_CERTAINTY_MULTIPLIER",
+    "BASE_SAMPLE_TOOL",
+    "BaseSample",
     "asec_household_draw_number",
-    "asec_household_sample_count",
-    "asec_household_sample_receipt",
+    "base_sample_count",
+    "base_sample_receipt",
     "draw_asec_households",
-    "pending_asec_household_sample_receipt",
-    "read_asec_household_sample_receipt_beside",
-    "write_asec_household_sample_receipt",
+    "pending_base_sample_receipt",
+    "read_base_sample_receipt_beside",
+    "write_base_sample_receipt",
 ]
 
 #: The receipt the base build writes beside a base H5 built on a sample.
-ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND = "us_base_build_asec_household_sample"
+BASE_SAMPLE_RECEIPT_KIND = "us_base_build_sample"
 #: Raise with any change to the draw, the weights or the receipt layout.
-ASEC_HOUSEHOLD_SAMPLE_RECEIPT_SCHEMA_VERSION = 1
+BASE_SAMPLE_RECEIPT_SCHEMA_VERSION = 1
 #: The release looks for a base sample's receipt under this name beside the
 #: base H5 (``_base_sample_receipt_beside``), as for the base sampler's.
-ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME = "sample_receipt.json"
-ASEC_HOUSEHOLD_SAMPLE_TOOL = "tools/build_us_puf_support_base.py"
+BASE_SAMPLE_RECEIPT_FILENAME = "sample_receipt.json"
+BASE_SAMPLE_TOOL = "tools/build_us_puf_support_base.py"
 #: The Census-reported amounts the keep rules read, by the raw ASEC person
 #: column the base build later reads each from (``cps_carried``). The base
 #: splits dividends and capital gains and takes a fixed share of interest,
 #: each by a constant fraction, so the households kept are the same.
-ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS: dict[str, str] = {
+ASEC_KEEP_AMOUNT_COLUMNS: dict[str, str] = {
     "wages": "WSAL_VAL",
     "self_employment": "SEMP_VAL",
     "interest": "INT_VAL",
@@ -122,8 +122,8 @@ ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS: dict[str, str] = {
 }
 #: The export sampler's defaults (``DEFAULT_CERTAINTY_THRESHOLD`` and
 #: ``DEFAULT_SIZE_CERTAINTY_MULTIPLIER`` in tools/sample_us_export_households.py).
-ASEC_HOUSEHOLD_SAMPLE_CERTAINTY_THRESHOLD = 30.0
-ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER = 2.0
+BASE_SAMPLE_CERTAINTY_THRESHOLD = 30.0
+BASE_SAMPLE_SIZE_CERTAINTY_MULTIPLIER = 2.0
 
 UNIT_RULE = (
     "the draw's unit is the Census household (H_SEQ) of one pooled ASEC "
@@ -247,7 +247,7 @@ def _ids_sha256(ids: Iterable[int]) -> str:
 
 
 @dataclass(frozen=True)
-class AsecHouseholdSample:
+class BaseSample:
     """A seeded sample of each pooled ASEC year's households.
 
     Attributes:
@@ -290,7 +290,7 @@ class AsecHouseholdSample:
         return {"fraction": self.fraction, "seed": self.seed}
 
 
-def asec_household_sample_count(households: int, fraction: float) -> int:
+def base_sample_count(households: int, fraction: float) -> int:
     """How many of a year's non-certainty ``households`` the draw takes
     (:data:`NONCERTAINTY_COUNT_RULE`)."""
 
@@ -307,7 +307,7 @@ def _size_certainty(mass: np.ndarray, fraction: float) -> np.ndarray:
     while residual.any():
         expected = fraction * int(residual.sum())
         cutoff = (
-            ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER
+            BASE_SAMPLE_SIZE_CERTAINTY_MULTIPLIER
             * float(mass[residual].sum())
             / max(expected, 1.0)
         )
@@ -337,7 +337,7 @@ def _certainty_households(
 
     missing = [
         column
-        for column in ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS.values()
+        for column in ASEC_KEEP_AMOUNT_COLUMNS.values()
         if column not in person.columns
     ]
     if missing:
@@ -349,7 +349,7 @@ def _certainty_households(
         )
     certain = np.zeros(len(weights), dtype=bool)
     amounts: dict[str, dict[str, object]] = {}
-    for name, column in ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS.items():
+    for name, column in ASEC_KEEP_AMOUNT_COLUMNS.items():
         values = (
             pd.to_numeric(person[column], errors="coerce")
             .fillna(0.0)
@@ -360,9 +360,7 @@ def _certainty_households(
         carriers = held > 0.0
         carrier_count = int(carriers.sum())
         expected = fraction * carrier_count
-        rare = bool(
-            carrier_count > 0 and expected < ASEC_HOUSEHOLD_SAMPLE_CERTAINTY_THRESHOLD
-        )
+        rare = bool(carrier_count > 0 and expected < BASE_SAMPLE_CERTAINTY_THRESHOLD)
         by_size = _size_certainty(held * weights, fraction)
         kept = by_size | carriers if rare else by_size
         certain |= kept
@@ -382,7 +380,7 @@ def draw_asec_households(
     person: pd.DataFrame,
     *,
     year: int,
-    sample: AsecHouseholdSample,
+    sample: BaseSample,
     weight_scale: float,
 ) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray, dict[str, Any]]:
     """One ASEC year's sampled households, their persons, and the record.
@@ -437,7 +435,7 @@ def draw_asec_households(
     )
     certainty_ids = sorted_ids[certain]
     eligible_ids = sorted_ids[~certain]
-    count = asec_household_sample_count(len(eligible_ids), sample.fraction)
+    count = base_sample_count(len(eligible_ids), sample.fraction)
     if count == len(eligible_ids):
         drawn_ids = eligible_ids
     else:
@@ -505,16 +503,16 @@ def draw_asec_households(
     return sampled_household, sampled_person, person_rows, record
 
 
-def _design(sample: AsecHouseholdSample) -> dict[str, object]:
+def _design(sample: BaseSample) -> dict[str, object]:
     return {
         "unit": "asec_household",
         "unit_rule": UNIT_RULE,
         **sample.record(),
         "group_rule": GROUP_RULE,
-        "amounts": dict(ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS),
-        "certainty_threshold": ASEC_HOUSEHOLD_SAMPLE_CERTAINTY_THRESHOLD,
+        "amounts": dict(ASEC_KEEP_AMOUNT_COLUMNS),
+        "certainty_threshold": BASE_SAMPLE_CERTAINTY_THRESHOLD,
         "certainty_rule": CERTAINTY_RULE,
-        "size_certainty_multiplier": ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER,
+        "size_certainty_multiplier": BASE_SAMPLE_SIZE_CERTAINTY_MULTIPLIER,
         "size_certainty_rule": SIZE_CERTAINTY_RULE,
         "noncertainty_count_rule": NONCERTAINTY_COUNT_RULE,
         "draw_rule": DRAW_RULE,
@@ -522,8 +520,8 @@ def _design(sample: AsecHouseholdSample) -> dict[str, object]:
     }
 
 
-def pending_asec_household_sample_receipt(
-    sample: AsecHouseholdSample, *, output_h5: Path
+def pending_base_sample_receipt(
+    sample: BaseSample, *, output_h5: Path
 ) -> dict[str, object]:
     """The receipt written before a sampled base H5 is written.
 
@@ -533,17 +531,17 @@ def pending_asec_household_sample_receipt(
     """
 
     return {
-        "kind": ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND,
-        "schema_version": ASEC_HOUSEHOLD_SAMPLE_RECEIPT_SCHEMA_VERSION,
-        "tool": ASEC_HOUSEHOLD_SAMPLE_TOOL,
+        "kind": BASE_SAMPLE_RECEIPT_KIND,
+        "schema_version": BASE_SAMPLE_RECEIPT_SCHEMA_VERSION,
+        "tool": BASE_SAMPLE_TOOL,
         "complete": False,
         "design": _design(sample),
         "output": {"path": str(output_h5), "sha256": None},
     }
 
 
-def asec_household_sample_receipt(
-    sample: AsecHouseholdSample,
+def base_sample_receipt(
+    sample: BaseSample,
     *,
     base_source: Mapping[str, Any],
     inputs: Mapping[str, Mapping[str, Any]],
@@ -609,9 +607,9 @@ def asec_household_sample_receipt(
         int(record["drawn_households"]) for record in records.values()
     )
     return {
-        "kind": ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND,
-        "schema_version": ASEC_HOUSEHOLD_SAMPLE_RECEIPT_SCHEMA_VERSION,
-        "tool": ASEC_HOUSEHOLD_SAMPLE_TOOL,
+        "kind": BASE_SAMPLE_RECEIPT_KIND,
+        "schema_version": BASE_SAMPLE_RECEIPT_SCHEMA_VERSION,
+        "tool": BASE_SAMPLE_TOOL,
         "complete": True,
         "source": {
             "asec": asec,
@@ -637,32 +635,32 @@ def asec_household_sample_receipt(
     }
 
 
-def write_asec_household_sample_receipt(
+def write_base_sample_receipt(
     receipt: Mapping[str, object], *, output_h5: Path
 ) -> Path:
     """Write ``receipt`` beside ``output_h5``, replacing any file there whole."""
 
-    path = Path(output_h5).parent / ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME
+    path = Path(output_h5).parent / BASE_SAMPLE_RECEIPT_FILENAME
     materialize_bytes(
         (json.dumps(receipt, indent=2, sort_keys=True) + "\n").encode(), path
     )
     return path
 
 
-def read_asec_household_sample_receipt_beside(output_h5: Path) -> Path | None:
+def read_base_sample_receipt_beside(output_h5: Path) -> Path | None:
     """The base build's sample receipt beside ``output_h5`` that names it.
 
     ``None`` when there is none, when the file there does not read as JSON,
     is another tool's receipt, or names another H5.
     """
 
-    path = Path(output_h5).parent / ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME
+    path = Path(output_h5).parent / BASE_SAMPLE_RECEIPT_FILENAME
     try:
         receipt = json.loads(path.read_bytes())
         described = Path(str(receipt["output"]["path"])).name
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    if receipt.get("kind") != ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND:
+    if receipt.get("kind") != BASE_SAMPLE_RECEIPT_KIND:
         return None
     if described != Path(output_h5).name:
         return None

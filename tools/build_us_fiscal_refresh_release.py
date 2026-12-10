@@ -307,8 +307,8 @@ from microcosm.build.us_runtime import (
 from microcosm.build.us_runtime.acs_release_predictors import (
     join_acs_release_predictors,
 )
-from microcosm.build.us_runtime.asec_household_sample import (
-    ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND,
+from microcosm.build.us_runtime.base_sample import (
+    BASE_SAMPLE_RECEIPT_KIND,
 )
 from microcosm.build.us_runtime.battery_bindings import (
     us_flag_overrides,
@@ -3469,12 +3469,12 @@ def _read_sample_receipt(path: Path, *, base_h5: Path) -> dict[str, object]:
 #: The kinds of receipt that say the base H5 beside them is a sample: the
 #: base sampler's, and the base build's for a base it built on a seeded
 #: sample of the Census households (tools/build_us_puf_support_base.py
-#: --asec-sample-fraction, tracker task 2.7 · 3). --sample-receipt reads only
+#: --sample-fraction, tracker task 2.7 · 3). --sample-receipt reads only
 #: the first; a build without the flag refuses a base beside either, so a
 #: sample never runs as a full build.
 US_BASE_SAMPLE_RECEIPT_KINDS = (
     US_SAMPLE_RECEIPT_KIND,
-    ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND,
+    BASE_SAMPLE_RECEIPT_KIND,
 )
 
 
@@ -3485,7 +3485,7 @@ def _base_sample_refusal(base_h5: Path, receipt: Path) -> str:
         kind = json.loads(Path(receipt).read_bytes()).get("kind")
     except (OSError, ValueError, AttributeError):
         kind = None
-    if kind == ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND:
+    if kind == BASE_SAMPLE_RECEIPT_KIND:
         return (
             f"--base-h5 {base_h5} was built on a household sample: the base "
             f"build's sample receipt {receipt} describes it. The release runs "

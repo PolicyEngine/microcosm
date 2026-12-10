@@ -1296,14 +1296,14 @@ The sample is diagnostic input, not a base to publish from.
 
 ## Building a base on a household sample
 
-`tools/build_us_puf_support_base.py --asec-sample-fraction` builds the base
+`tools/build_us_puf_support_base.py --sample-fraction` builds the base
 itself on a seeded sample of the Census households, so every stage of the
 base build, not only the release, runs on part of the population:
 
 ```bash
 uv run --no-sync python tools/build_us_puf_support_base.py \
   --asec-h5 2023=/path/to/asec_2023.h5 --asec-h5 2024=/path/to/asec_2024.h5 \
-  --asec-sample-fraction 0.05 --asec-sample-seed 0 \
+  --sample-fraction 0.05 --sample-seed 0 \
   --out /path/to/base-sample-out \
   …
 ```
@@ -1353,8 +1353,8 @@ The other options are the full build's.
   scales each year to the anchor year's weighted person count times the
   year's share, so every year's scale, and the pooled population, equal the
   full build's. A draw whose households all weigh 0 is refused.
-- **Options.** `--asec-sample-fraction` is above 0 and below 1.
-  `--asec-sample-seed` (default 0) is separate from `--seed`, so the sample
+- **Options.** `--sample-fraction` is above 0 and below 1.
+  `--sample-seed` (default 0) is separate from `--seed`, so the sample
   can change without changing the models' random numbers. Both are refused
   with `--base-h5`, which pools no ASEC file, and with
   `--asec-max-households`, which keeps each year's first households in file
@@ -1365,13 +1365,13 @@ The other options are the full build's.
   each list of household IDs; the weight factor; and, for each amount, its
   holders and the households each rule kept. Each year in the source receipt
   names the fraction and seed. The run config locked in a `--checkpoint-dir` holds
-  `asec_sample`, so a sampled build's checkpoints never resume as a full
+  `sample`, so a sampled build's checkpoints never resume as a full
   build's, nor a full build's as a sampled one's. The resource plan records
   `sample` with the fraction. Every stage process gets both options.
 - **Receipt.** Before the base H5 is written, a pending receipt naming it is
   written beside it as `sample_receipt.json` (`complete` false, no SHA-256);
   after the H5 and its summary are written, it is replaced by the complete
-  receipt (receipt `kind` `us_base_build_asec_household_sample`). It names
+  receipt (receipt `kind` `us_base_build_sample`). It names
   each ASEC file (path, SHA-256, households, persons, weighted persons), the
   PUF, its source-year CSV and the ACS (path and SHA-256), the rules (named as
   the base sampler's receipt names its own), each year's record under
@@ -1391,7 +1391,7 @@ The other options are the full build's.
   role step compares it with the person's row in the full Census person
   file.
 
-A build without `--asec-sample-fraction` writes the same files as before:
+A build without `--sample-fraction` writes the same files as before:
 the options add no key to its pool metadata, source receipt, run config or
 plan.
 

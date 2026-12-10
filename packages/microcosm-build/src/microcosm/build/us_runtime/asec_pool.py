@@ -18,7 +18,7 @@ When a source carries a household sample (``AsecSource.sample``, tracker task
 2.7 · 3), the year's households are drawn after that restoration, which needs
 every person of the file, and the drawn households' weights are scaled so the
 year's weighted person count equals the whole file's
-(:mod:`.asec_household_sample`).
+(:mod:`.base_sample`).
 """
 
 from __future__ import annotations
@@ -34,8 +34,8 @@ import pandas as pd
 from microcosm.build.us_runtime.asec_census_person_columns import (
     restore_asec_census_person_columns,
 )
-from microcosm.build.us_runtime.asec_household_sample import (
-    AsecHouseholdSample,
+from microcosm.build.us_runtime.base_sample import (
+    BaseSample,
     draw_asec_households,
 )
 from microcosm.build.us_runtime.spm_role_source import AsecSpmRoleSource
@@ -79,7 +79,7 @@ class AsecSource:
     #: A seeded sample of the year's households (tracker task 2.7 · 3),
     #: drawn after the Census person columns are restored; ``None`` keeps
     #: every household.
-    sample: AsecHouseholdSample | None = None
+    sample: BaseSample | None = None
 
     def __post_init__(self) -> None:
         if self.max_households is not None and self.sample is not None:
