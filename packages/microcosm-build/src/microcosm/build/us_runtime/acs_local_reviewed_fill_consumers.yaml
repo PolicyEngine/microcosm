@@ -38,7 +38,16 @@
 #   eligibility bars CHIP (is_chip_eligible_child), so a Medicaid bias moves them
 #   the opposite way; SSI and TANF are SNAP unearned income, and TANF receipt
 #   confers SNAP categorical eligibility; Medicaid, SNAP and TANF receipt confer
-#   Lifeline, WIC, school-meal and Head Start eligibility. Register validation
+#   Lifeline, WIC, school-meal and Head Start eligibility. From policyengine-us
+#   2.180.7 SNAP also counts the county general assistance and relief grants,
+#   the District of Columbia, Massachusetts, New York and Washington cash
+#   assistance programs outside TANF, California CAPI and Illinois AABD as
+#   unearned income (gov.usda.snap.income.sources), so a bias in them moves SNAP
+#   the opposite way; a parent's Medicaid adult-group eligibility reads whether
+#   the children have Medicaid, CHIP or Marketplace coverage
+#   (has_child_coverage_for_medicaid_adult_group, 42 CFR 435.119(c)); and, with
+#   a stored take-up draw, the PTC's take-up responds to the net premium
+#   (effective_takes_up_aca) in the PTC's own direction. Register validation
 #   (REVIEWED_FILL_COUPLINGS, and so the release gate) fails when an entry marks
 #   Medicaid, CHIP, SSI or TANF known_bias and leaves the PTC or SNAP harmless,
 #   or gives the PTC Medicaid's own direction; the engine-tier test checks that
@@ -182,7 +191,7 @@ entries:
     fill_value: "0"
     spines: [acs_2024_1yr]
     rows: "every ACS person"
-    summary: "No policyengine-us 2.145.3 variable reads it."
+    summary: "No policyengine-us 2.180.7 variable reads it."
     consumers: []
     notes: []
   - entity: person
@@ -293,10 +302,11 @@ entries:
     summary: >-
       Federal Parent PLUS loan balance, which the national build imputes from the SCF
       (scf_education_debt, microcosm#1073); the ACS asks no debt item. Read only by
-      the Parent PLUS and combined standard repayment payments
-      (parent_plus_standard_repayment_payment, parent_plus_standard_amortized_payment,
-      combined_standard_repayment_payment, tiered_standard_repayment_payment), which
-      reach no means-tested program. At 0, ACS parents carry no Parent PLUS debt.
+      the standard repayment payments (parent_plus_standard_repayment_payment,
+      parent_plus_standard_amortized_payment, combined_standard_repayment_payment,
+      tiered_standard_repayment_payment and, from policyengine-us 2.180.7,
+      standard_repayment_payment and direct_standard_amortized_payment), which reach
+      no means-tested program. At 0, ACS parents carry no Parent PLUS debt.
     consumers: []
     notes: []
   - entity: person
@@ -744,7 +754,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS person"
     summary: >-
-      No policyengine-us 2.145.3 variable reads it; it is a provenance flag the
+      No policyengine-us 2.180.7 variable reads it; it is a provenance flag the
       prior-year income gate reads.
     consumers: []
     notes: []
@@ -912,7 +922,7 @@ entries:
       ACS persons under 15 (outside the SSIP universe) and donor-spine persons without a
       reported amount
     summary: >-
-      Read only by applicable_ssi, which policyengine-us 2.145.3 documents as
+      Read only by applicable_ssi, which policyengine-us 2.180.7 documents as
       deprecated: no program reads it, and programs count ssi directly
       (policyengine-us#9111).
     consumers: []
@@ -969,7 +979,7 @@ entries:
     summary: >-
       Weeks worked in the past 12 months. Staging maps ACS WKWN natively on every ACS
       row (microcosm#1021) and leaves it blank, with WKHP, below age 16, where the ACS
-      does not ask it. policyengine-us 2.145.3 reads it as an input (its 2.2.1
+      does not ask it. policyengine-us 2.180.7 reads it as an input (its 2.2.1
       formula_2025 is gone, policyengine-us#9660): SNAP's work tests average usual hours
       over the year with it, Wisconsin Works averages the W-2 parent's hours, Hawaii TDI
       counts qualifying weeks and SPM work expenses count adults' weeks. 0 is the
@@ -1074,7 +1084,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.145.3 variable reads it. Donor-spine-only geography (reviewed
+      No policyengine-us 2.180.7 variable reads it. Donor-spine-only geography (reviewed
       limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
@@ -1270,7 +1280,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.145.3 variable reads it; SNAP's asset test reads snap_assets
+      No policyengine-us 2.180.7 variable reads it; SNAP's asset test reads snap_assets
       (bank, stock and bond holdings).
     consumers: []
     notes: []
@@ -1346,7 +1356,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.145.3 variable reads it. Donor-spine-only geography (reviewed
+      No policyengine-us 2.180.7 variable reads it. Donor-spine-only geography (reviewed
       limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
@@ -1356,7 +1366,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.145.3 variable reads it. Donor-spine-only geography (reviewed
+      No policyengine-us 2.180.7 variable reads it. Donor-spine-only geography (reviewed
       limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
@@ -1407,7 +1417,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.145.3 variable reads it. Donor-spine-only geography (reviewed
+      No policyengine-us 2.180.7 variable reads it. Donor-spine-only geography (reviewed
       limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []

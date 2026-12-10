@@ -20,7 +20,8 @@ The walk tests hold only for the engine the register was reviewed against.
 On any other engine the ACS local release gate refuses the release (fail
 closed), so they skip until the register is re-reviewed, and one test checks
 that the gate refuses any other engine meanwhile. The register was re-reviewed
-against policyengine-us 2.145.3 in microcosm#1675.
+against policyengine-us 2.145.3 in microcosm#1675 and against 2.180.7 after
+microcosm#1985 moved the engine.
 """
 
 from __future__ import annotations
@@ -177,7 +178,7 @@ def test_each_program_coupling_is_an_engine_edge(index) -> None:
 
     # The bars: Medicaid and CHIP eligibility keep a person off the Marketplace
     # (gov.aca.ineligible_coverage); only an enrollee pays an age-rated premium,
-    # which the PTC requires (policyengine-us 2.145.3).
+    # which the PTC requires (policyengine-us 2.180.7).
     for upstream in ("is_medicaid_eligible", "is_chip_eligible"):
         assert "is_aca_marketplace_enrollee" in consumers(upstream), upstream
     assert "pays_aca_premium" in consumers("is_aca_marketplace_enrollee")
@@ -223,7 +224,7 @@ def test_the_key_snap_paths(index) -> None:
         assert reach(column) == {}, column
     # Weeks unemployed set the months of UC receipt, which exempt a recipient from
     # SNAP work registration and so from the ABAWD time limit (policyengine-us
-    # 2.145.3); the modeled UI programs need claim-wage inputs no stage produces
+    # 2.180.7); the modeled UI programs need claim-wage inputs no stage produces
     # (test_us_weeks_unemployed.py).
     assert "unemployment_compensation_months" in consumers("weeks_unemployed")
     assert "is_receiving_unemployment_compensation" in consumers(
@@ -236,11 +237,30 @@ def test_the_key_snap_paths(index) -> None:
         "is_snap_work_registration_exempt_non_age"
     )
     assert "snap" in reach("weeks_unemployed")
-    # The household tenure is read only by Colorado's in-kind support and
-    # maintenance exemption for a client who owns their home (_ism_exempt), which
-    # Colorado OAP and AND-CS count, and SNAP counts those grants.
+    # The household tenure reaches the programs only through Colorado's in-kind
+    # support and maintenance exemption for a client who owns their home
+    # (_ism_exempt), which Colorado OAP and AND-CS count, and SNAP counts those
+    # grants. Hawaii LIHEAP's flat-rate rule also reads it and reaches none.
     assert "co_ssa_in_kind_support_and_maintenance" in consumers("tenure_type")
     assert "snap" in reach("tenure_type")
+    assert "hi_liheap_flat_rate" in consumers("tenure_type")
+    assert reach("hi_liheap_flat_rate") == {}
+    # From 2.180.7 SNAP counts the county general assistance and relief grants
+    # as unit-level unearned income (gov.usda.snap.income.sources), so a column
+    # that moves a grant reaches SNAP through it: the educational-assistance and
+    # vehicle-count notes rest on these.
+    for grant in (
+        "ca_oc_general_relief",
+        "ca_sbd_general_relief",
+        "ca_sf_caap",
+        "la_general_relief",
+    ):
+        assert "snap_gross_test_income" in consumers(grant), grant
+    assert "ca_sbd_general_relief_gross_unearned_income" in consumers(
+        "educational_assistance"
+    )
+    # SSI counts strike benefits as unearned income from 2.180.7.
+    assert "ssi_unearned_income" in consumers("strike_benefits")
     # SNAP's medical deduction reads the medical-expense aggregate, which
     # treats a zero direct premium as not supplied (the shortest path from the
     # premiums runs through Orange County general relief on policyengine-us
