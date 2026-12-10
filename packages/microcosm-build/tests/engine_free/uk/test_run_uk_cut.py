@@ -853,6 +853,18 @@ def test_certification_chains_on_the_national_build_row(tmp_path):
     assert fake.argv["certify"][2:] == [str(runner.paths.cut)]
 
 
+def test_the_verification_step_is_named_verify(tmp_path):
+    """Tracker task 7b · 10 renamed the driver's certify step verify: the
+    state records it, and its log is logs/verify.log."""
+    runner, _ = _runner(tmp_path)
+    _all(runner)
+    steps = json.loads(runner.paths.state.read_text())["steps"]
+    assert "certify" not in steps
+    assert steps.get("verify", {}).get("status") == "done"
+    assert (runner.paths.logs / "verify.log").is_file()
+    assert not (runner.paths.logs / "certify.log").exists()
+
+
 @pytest.mark.parametrize("rows", [0, 2])
 def test_certification_needs_exactly_one_build_row(tmp_path, rows):
     runner, fake = _runner(tmp_path)
@@ -1604,8 +1616,8 @@ def test_a_cut_re_resolved_after_assembly_refuses_to_certify_over_its_release(
 
 def test_status_reads_a_state_that_recorded_the_old_assembly_step(tmp_path):
     """A state.json written when assembly was a step of its own still reads:
-    status lists the certify step, which now assembles, and no assembly
-    step."""
+    status lists the verify step (named certify until tracker task
+    7b · 10), which now assembles, and no assembly step."""
     runner, _ = _runner(tmp_path)
     _all(runner)
     state = json.loads(runner.paths.state.read_text())
@@ -1617,7 +1629,8 @@ def test_status_reads_a_state_that_recorded_the_old_assembly_step(tmp_path):
             runner.paths, check_current=lambda release: {"build": REFERENCE_BUILD}
         )
     text = out.getvalue()
-    assert f"done certify: verified and assembled {ASSEMBLED_BUILD}" in text
+    assert f"done verify: verified and assembled {ASSEMBLED_BUILD}" in text
+    assert "certify:" not in text
     assert "assemble:" not in text
 
 

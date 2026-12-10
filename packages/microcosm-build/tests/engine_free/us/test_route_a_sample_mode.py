@@ -98,7 +98,7 @@ def test_the_sample_mode_is_a_mode_of_its_own(tmp_path: Path) -> None:
     assert known.returncode == 64
     assert b"missing settings" in known.stderr
     both = subprocess.run(
-        ["bash", str(script), "--sample", "--certify"],
+        ["bash", str(script), "--sample", "--verify"],
         capture_output=True,
         env=env,
         timeout=20,

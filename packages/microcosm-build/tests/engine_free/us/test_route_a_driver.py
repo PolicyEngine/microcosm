@@ -1456,11 +1456,12 @@ def test_the_stop_before_release_sits_after_the_release_config_and_before_its_ru
 
 def test_route_a_stops_after_the_build_and_certifies_only_when_asked() -> None:
     """The release tool builds and stops; the driver hands the build over
-    unless --certify (or ROUTE_A_CERTIFY=1) asks it to certify it, which reruns
-    no accepted stage (microcosm#1585 item 11, PR 4a)."""
+    unless --verify (or ROUTE_A_CERTIFY=1) asks it to verify it, which reruns
+    no accepted stage (microcosm#1585 item 11, PR 4a; the option was --certify
+    until tracker task 7b · 10)."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
 
-    assert "--certify) CERTIFY_FLAG=1 ;;" in source
+    assert "--verify) CERTIFY_FLAG=1 ;;" in source
     assert ': "${ROUTE_A_CERTIFY=0}"' in source
     assert 'case "$ROUTE_A_CERTIFY" in 0|1)' in source
     built = source.index('[ -f "$REL_OUT/build_record.json" ]')
@@ -1636,7 +1637,7 @@ def test_route_a_refuses_a_tier_setting_it_cannot_use(
     }
     env["ROUTE_A_ENV"] = str(_settings_file(tmp_path, **overrides))
     result = subprocess.run(
-        ["bash", str(ROUTE_A_TOOLS / "route_a.sh"), "--certify"],
+        ["bash", str(ROUTE_A_TOOLS / "route_a.sh"), "--verify"],
         capture_output=True,
         env=env,
         timeout=20,
@@ -1844,7 +1845,7 @@ def test_route_a_checks_the_certification_parser_for_the_tier_flags() -> None:
 
 def test_route_a_certifies_an_accepted_build_without_hashing_its_inputs() -> None:
     """Certification reads none of the raw inputs, which the build verified
-    when it ran, so --certify on an accepted build hashes them neither at the
+    when it ran, so --verify on an accepted build hashes them neither at the
     start nor after the wait (microcosm#1585 item 11, PR 4a)."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     decided = source.index(
@@ -1864,7 +1865,7 @@ def test_route_a_certifies_an_accepted_build_without_hashing_its_inputs() -> Non
 
 
 @pytest.mark.parametrize(
-    "flag", ["--certify", "--resolve", "--rebuild", "--probe", "--sample"]
+    "flag", ["--verify", "--resolve", "--rebuild", "--probe", "--sample"]
 )
 def test_route_a_parses_its_modes_before_reading_settings(
     tmp_path: Path, flag: str
@@ -1880,15 +1881,30 @@ def test_route_a_parses_its_modes_before_reading_settings(
         ["bash", str(script), "--bogus"], capture_output=True, env=env, timeout=20
     )
     assert unknown.returncode == 64
-    assert b"[--resolve|--rebuild|--probe|--certify|--sample]" in unknown.stderr
+    assert b"[--resolve|--rebuild|--probe|--verify|--sample]" in unknown.stderr
     both = subprocess.run(
-        ["bash", str(script), flag, "--certify"],
+        ["bash", str(script), flag, "--verify"],
         capture_output=True,
         env=env,
         timeout=20,
     )
     assert both.returncode == 64
     assert b"one mode at a time" in both.stderr
+
+
+def test_route_a_refuses_the_old_certify_option_and_names_the_new_one(
+    tmp_path: Path,
+) -> None:
+    """Tracker task 7b · 10 renamed --certify to --verify. The old option is
+    refused, before any setting is read, with the new one's name."""
+    script = ROUTE_A_TOOLS / "route_a.sh"
+    env = {**os.environ, "ROUTE_A_ENV": str(tmp_path / "absent.env")}
+    old = subprocess.run(
+        ["bash", str(script), "--certify"], capture_output=True, env=env, timeout=20
+    )
+    assert old.returncode == 64
+    assert b"--verify" in old.stderr
+    assert b"missing settings" not in old.stderr
 
 
 def _run_functions(names: list[str], settings: dict[str, str], commands: str):
