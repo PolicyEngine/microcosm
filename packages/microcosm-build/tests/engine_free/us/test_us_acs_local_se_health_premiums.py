@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -23,6 +24,15 @@ from microcosm.build.us_runtime.other_health_insurance import (
     attribute_us_se_health_premiums,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.fragmented_tables import (
+    fragmentation_warning_messages,
+    with_fragmented_table,
+)
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 
 #: Eight ACS persons after the shared transfer, one per household:
 #: 0 self-employed, premium, no ESI       -> flagged, premium kept
@@ -301,3 +311,43 @@ def test_the_seam_attributes_after_the_transfer_and_before_pooling(
     result = acs_multispine.build_optional_acs_multispine(cast(Frame, base), source)
     assert events == [("transfer",), ("pool", transferred)]
     assert "acs_local_se_health_premiums" not in result.provenance
+
+
+# ---------------------------------------------------------------------------
+# The result is built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's result, measured before the
+#: stage stopped copying every table.
+_SE_HEALTH_PREMIUMS_RESULT_SHA256 = (
+    "421aaa364984dbba55ddddb989dbcafa5b2dea53cadc03aaec3cef81fa060e75"
+)
+
+
+def _se_health_premiums_input_and_result() -> tuple[Frame, Frame]:
+    frame = with_receipts(_acs_frame())
+    result, _ = with_acs_local_se_health_premiums(frame)
+    return frame, result
+
+
+def test_se_health_premiums_result_shares_the_inputs_unchanged_columns() -> None:
+    frame, result = _se_health_premiums_input_and_result()
+
+    assert frame_columns_in_other_memory(result, frame) == {}
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_se_health_premiums_result_contents_are_unchanged() -> None:
+    _, result = _se_health_premiums_input_and_result()
+
+    assert frame_contents_sha256(result) == _SE_HEALTH_PREMIUMS_RESULT_SHA256
+
+
+def test_se_health_premiums_on_a_fragmented_table_prints_no_warning() -> None:
+    frame = with_fragmented_table(_acs_frame(), "person")
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        with_acs_local_se_health_premiums(frame)
+
+    assert fragmentation_warning_messages(recorded) == []

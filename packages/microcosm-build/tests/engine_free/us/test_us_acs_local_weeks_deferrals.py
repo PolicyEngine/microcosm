@@ -44,6 +44,10 @@ from microcosm.build.us_runtime.weeks_unemployed import (
     postprocess_us_weeks_unemployed_predictions,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+)
 
 TAG = spine_column("person")
 _WEEKS = "weeks_unemployed"
@@ -453,3 +457,66 @@ def test_a_donor_without_a_column_or_the_asec_role_is_refused() -> None:
                 donor.strata,
             )
         )
+
+
+# ---------------------------------------------------------------------------
+# The result is built without copying the transferred frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the pass's result on the fixture, measured
+#: before the pass stopped copying every table.
+_WEEKS_DEFERRALS_RESULT_SHA256 = (
+    "0863255703c8c0079629c63615ac8ed8dffe795a5599744a979d2564de6563ec"
+)
+
+
+def _weeks_deferrals_transfer_and_result(monkeypatch, tmp_path) -> tuple[Frame, Frame]:
+    """The frame this pass's own transfer returns, and the pass's result."""
+
+    transfers: list = []
+    results: list = []
+    real_transfer = acs_local_weeks_deferrals.transfer_acs_inputs
+    real_pass = acs_multispine.with_acs_local_weeks_deferrals
+
+    def recorded_transfer(recipient, donor, **kwargs):
+        transfer = real_transfer(recipient, donor, **kwargs)
+        transfers.append(transfer)
+        return transfer
+
+    def recorded_pass(*args, **kwargs):
+        result = real_pass(*args, **kwargs)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(
+        acs_local_weeks_deferrals, "transfer_acs_inputs", recorded_transfer
+    )
+    monkeypatch.setattr(acs_multispine, "with_acs_local_weeks_deferrals", recorded_pass)
+    _multispine(monkeypatch, tmp_path, weeks_deferrals=True, calls=[])
+    (transfer,) = transfers
+    (result,) = results
+    return transfer.frame, result.frame
+
+
+def test_weeks_deferrals_result_shares_the_transfers_unchanged_columns(
+    monkeypatch, tmp_path
+) -> None:
+    transferred, result = _weeks_deferrals_transfer_and_result(monkeypatch, tmp_path)
+    in_other_memory = frame_columns_in_other_memory(result, transferred)
+    # The pass writes its own four columns again even where post-processing
+    # leaves their values as the transfer drew them.
+    written = set(ACS_LOCAL_WEEKS_DEFERRALS_COLUMNS)
+    in_other_memory["person"] = [
+        column for column in in_other_memory.get("person", []) if column not in written
+    ]
+
+    assert {
+        entity: columns for entity, columns in in_other_memory.items() if columns
+    } == {}
+    assert result.mass_log == transferred.mass_log
+    assert result.metadata == transferred.metadata
+
+
+def test_weeks_deferrals_result_contents_are_unchanged(monkeypatch, tmp_path) -> None:
+    _, result = _weeks_deferrals_transfer_and_result(monkeypatch, tmp_path)
+
+    assert frame_contents_sha256(result) == _WEEKS_DEFERRALS_RESULT_SHA256

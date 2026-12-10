@@ -41,6 +41,11 @@ from microcosm.frame import (
     put_frame_table,
     read_frame_table,
 )
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 
 _ESI, _MARKETPLACE, _OTHER = ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS
 _ANCHOR = acs_local_aca_reported_true_anchor()
@@ -853,3 +858,33 @@ def test_a_real_transfer_keeps_every_other_draw_and_takes_the_acs_items(
         receipt["direct_purchase"]["choice"]["type_drawn_by_type"]
     )
     json.dumps(with_step.provenance, allow_nan=False)
+
+
+# ---------------------------------------------------------------------------
+# The result is built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's result, measured before the
+#: stage stopped copying every table.
+_COVERAGE_ANCHORS_RESULT_SHA256 = (
+    "8d6cb6cf33b1ade5f33892770819d4ff3b6a2efc371cfa12799b4c575fab57d8"
+)
+
+
+def _coverage_anchors_input_and_result() -> tuple[Frame, Frame]:
+    frame = with_receipts(_acs_frame())
+    result, _ = with_acs_local_coverage_anchors(frame, _support_donor(), seed=7)
+    return frame, result
+
+
+def test_coverage_anchors_result_shares_the_inputs_unchanged_columns() -> None:
+    frame, result = _coverage_anchors_input_and_result()
+
+    assert frame_columns_in_other_memory(result, frame) == {}
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_coverage_anchors_result_contents_are_unchanged() -> None:
+    _, result = _coverage_anchors_input_and_result()
+
+    assert frame_contents_sha256(result) == _COVERAGE_ANCHORS_RESULT_SHA256

@@ -28,6 +28,11 @@ from microcosm.build.us_runtime.voluntary_filing import (
     impute_us_voluntary_filing_from_tables,
 )
 from microcosm.frame import US_SCHEMA, Frame
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 from test_support.microcosm_build.us_voluntary_filing import _donor, _frame
 
 _OUTPUT = ACS_LOCAL_VOLUNTARY_FILING_COLUMN
@@ -255,3 +260,39 @@ def test_the_loader_verifies_the_pinned_file_it_is_given(monkeypatch, tmp_path) 
     }
     assert identity["path"] == str(source.resolve())
     assert identity["sha256"] == SIPP_2023_VOLUNTARY_FILING_DONOR_SHA256
+
+
+# ---------------------------------------------------------------------------
+# The result is built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's result, measured before the
+#: stage stopped copying every table.
+_VOLUNTARY_FILING_RESULT_SHA256 = (
+    "a50f17d86133a77f7fe4b3f7231e5d98360ba9546d579e6f03de56bdf237a04c"
+)
+
+
+def _voluntary_filing_input_and_result() -> tuple[Frame, Frame]:
+    frame = with_receipts(_pooled())
+    result, _ = with_acs_local_voluntary_filing(
+        frame,
+        sipp_donor=_donor(120),
+        seed=_SEED,
+        donor_identity={"sha256": "5" * 64},
+        n_estimators=_TREES,
+    )
+    return frame, result
+
+
+def test_voluntary_filing_result_shares_the_inputs_unchanged_columns() -> None:
+    frame, result = _voluntary_filing_input_and_result()
+
+    assert frame_columns_in_other_memory(result, frame) == {}
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_voluntary_filing_result_contents_are_unchanged() -> None:
+    _, result = _voluntary_filing_input_and_result()
+
+    assert frame_contents_sha256(result) == _VOLUNTARY_FILING_RESULT_SHA256
