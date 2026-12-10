@@ -27,6 +27,7 @@ from test_support.microcosm_calibrate.target_rows import (
     assembled_rows,
     assert_rows_are_columns_without_zeros,
     rows_equal,
+    rows_of_people,
 )
 
 
@@ -115,21 +116,11 @@ def _rows_with_int64_positions() -> StoredTargetRows:
     )
 
 
-def _rows_of_people() -> StoredTargetRows:
-    rows = assembled_rows().finish()
-    return StoredTargetRows(
-        matrix=rows.matrix,
-        record_ids=rows.record_ids,
-        row_names=rows.row_names,
-        weight_entity="person",
-    )
-
-
 @pytest.mark.parametrize(
     ("rows", "error", "message"),
     [
         (_rows_with_int64_positions(), TypeError, "int32"),
-        (_rows_of_people(), ValueError, "'person' records"),
+        (rows_of_people(), ValueError, "'person' records"),
     ],
     ids=["int64 household positions", "person records"],
 )

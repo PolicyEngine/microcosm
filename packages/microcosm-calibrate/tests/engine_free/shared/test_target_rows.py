@@ -31,6 +31,7 @@ from test_support.microcosm_calibrate.target_rows import (
     float_bits,
     row_arrays,
     rows_equal,
+    rows_of_people,
 )
 
 BATCH_BOUNDS = {
@@ -49,18 +50,6 @@ def _spec(name, *, measure=None, entity="household", filter=None) -> TargetSpec:
         value=1.0,
         source="fixture",
         filter=filter,
-    )
-
-
-def _person_rows() -> StoredTargetRows:
-    """Rows of person records, which these functions do not read."""
-
-    rows = assembled_rows().finish()
-    return StoredTargetRows(
-        matrix=rows.matrix,
-        record_ids=rows.record_ids,
-        row_names=rows.row_names,
-        weight_entity="person",
     )
 
 
@@ -347,6 +336,18 @@ def test_a_constraint_matrix_beyond_int32_offsets_is_refused(monkeypatch) -> Non
         constraint_matrix_for_targets(rows, targets)
 
 
+def test_a_constraint_matrix_for_more_households_than_int32_indices_hold_is_refused(
+    monkeypatch,
+) -> None:
+    """Stored rows may hold int64 household positions; the matrix casts them
+    to int32 column indices, which must still reach every household."""
+
+    rows = assembled_rows().finish()
+    monkeypatch.setattr(target_rows_module, "_ROW_INDEX_LIMIT", 6)
+    with pytest.raises(ValueError, match="int32 column indices"):
+        constraint_matrix_for_targets(rows, (_spec("agi_amount"),))
+
+
 def test_rows_from_household_columns_equal_the_rows_built_batch_by_batch() -> None:
     household = pd.DataFrame(
         {
@@ -459,7 +460,7 @@ def test_the_constraint_matrix_refuses_a_household_table_of_other_households() -
 
 def test_the_constraint_matrix_refuses_rows_of_another_entity() -> None:
     with pytest.raises(ValueError, match="'person' records"):
-        constraint_matrix_for_targets(_person_rows(), (_spec("agi_amount"),))
+        constraint_matrix_for_targets(rows_of_people(), (_spec("agi_amount"),))
 
 
 # ---------------------------------------------------------------------------
@@ -519,4 +520,4 @@ def test_household_values_refuse_a_household_table_in_another_order() -> None:
 
 def test_household_values_refuse_rows_of_another_entity() -> None:
     with pytest.raises(ValueError, match="'person' records"):
-        household_values(_person_rows(), "agi_amount")
+        household_values(rows_of_people(), "agi_amount")

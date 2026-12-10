@@ -1210,8 +1210,9 @@ def test_main_frees_the_target_frame_before_the_export(builder) -> None:
 
 def test_main_frees_the_stored_target_rows_with_the_target_frame(builder) -> None:
     """``del target_rows`` follows the rows' last reader and precedes the
-    export write, nothing reads the name afterwards, and no other name holds
-    the rows: the solves read ``target_rows`` itself."""
+    export write, nothing reads the name afterwards, and ``_main`` no longer
+    names ``stored_target_rows``, the converted rows it used to hold beside
+    them: the solves read ``target_rows`` itself."""
     _, tree = _function_source(builder, "_main")
     deletes = [
         node

@@ -44,6 +44,21 @@ def assembled_rows(
     return assembler
 
 
+def rows_of_people() -> StoredTargetRows:
+    """:func:`assembled_rows`' rows as rows of person records.
+
+    The household readers and the target cache file refuse them.
+    """
+
+    rows = assembled_rows().finish()
+    return StoredTargetRows(
+        matrix=rows.matrix,
+        record_ids=rows.record_ids,
+        row_names=rows.row_names,
+        weight_entity="person",
+    )
+
+
 def float_bits(values) -> np.ndarray:
     """Float64 values as their bit patterns, so NaN compares equal to NaN."""
 
