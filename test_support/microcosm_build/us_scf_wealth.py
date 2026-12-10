@@ -56,11 +56,11 @@ from microcosm.build.us_runtime import (
 from microcosm.build.us_runtime.scf_wealth import (
     SCF_2022_INCOME_LAG_FACTOR,
     SCF_MASKED_BUSINESS_LOSS,
-    _balance_sheet_carries_signal,
     _balance_sheet_state_sha256,
     _decode_scf_business_farm_rental_income,
     _household_head_mask,
     _household_head_predictor_table,
+    _integral_ids,
     _recipient_cps_race,
     _recipient_tenure_flags,
     _replace_sentinels,

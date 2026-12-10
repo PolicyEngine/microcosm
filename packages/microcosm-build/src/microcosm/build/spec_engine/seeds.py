@@ -917,9 +917,10 @@ LEGACY_V1_PROTOCOL = _validated_legacy_v1()
 # legacy-v1.1 retires the unused ``source_joint_count_calibration`` site after
 # decision d3800 dropped the stale TY2022 IRS SOI PTC joint-calibration override
 # from ``aca_marketplace_inputs`` and attests ``us_runtime.aca_take_up`` while
-# keeping ``legacy-v1`` and its kernel inventory 100% immutable so historical
-# and non-US bundles carrying ``seed_protocol: legacy-v1`` preserve their exact
-# digest and lock identity.
+# keeping ``legacy-v1``'s site list and kernel inventory fixed, so historical
+# and non-US bundles carrying ``seed_protocol: legacy-v1`` keep their sites.
+# (Their ``implementation_sha256`` still moves with any edit to an attested
+# kernel module's source, ``scf_wealth`` among them.)
 _DIRECT_KERNEL_MODULES_V1_1 = tuple(
     sorted((*_DIRECT_KERNEL_MODULES, "microcosm.build.us_runtime.aca_take_up"))
 )
@@ -935,18 +936,32 @@ LEGACY_V1_1_KERNELS = (
         source_sha256=source_inventory_sha256(_QRF_KERNEL_MODULES),
     ),
 )
-# legacy-v1.1 also records what the ``scf_net_worth_qrf_model`` draw consumes
-# since microcosm#49: net worth is the signed sum of a drawn household balance
-# sheet, so its QRF chain draws these 14 components, in this order, after the
+LEGACY_V1_1_SITES: tuple[DrawSiteProtocol, ...] = tuple(
+    site for site in LEGACY_V1_SITES if site.id != "source_joint_count_calibration"
+)
+
+
+def _validated_legacy_v1_1() -> SeedProtocol:
+    return SeedProtocol(
+        id="legacy-v1.1",
+        implementation_id="microcosm.seed-protocol.legacy-v1.1",
+        kernels=LEGACY_V1_1_KERNELS,
+        sites=LEGACY_V1_1_SITES,
+    )
+
+
+LEGACY_V1_1_PROTOCOL = _validated_legacy_v1_1()
+
+# legacy-v1.2 (microcosm#49) changes one site: US net worth is the signed sum of
+# a drawn household balance sheet, so the ``scf_net_worth_qrf_model`` draw now
+# consumes these 14 components, in this order, on its own seed stream after the
 # blended liquid leaves (``scf_wealth.SCF_BALANCE_SHEET_COMPONENTS``; a test
 # keeps the two lists equal, since this module may not import us_runtime).
-# legacy-v1.1 is the protocol the US bundle runs, so its sites follow the US
-# draws as the code makes them, and this site changed in place. A protocol id
-# names a family of implementations; ``implementation_sha256`` names one. It
-# covers the site list and the kernel modules' source (``scf_wealth`` among
-# them, so any edit there moves it, for legacy-v1 too), and a lock records it,
-# so a lock made before this change no longer verifies. legacy-v1 keeps the
-# direct draw in its site list; no bundle that runs the US SCF stage uses it.
+# Consumed target order and seed material are spec-normative
+# (docs/spec-engine.md), so the change takes a new protocol id rather than
+# editing legacy-v1.1, as legacy-v1.1 did for legacy-v1. legacy-v1 and
+# legacy-v1.1 keep the retired direct draw in their site lists; the US bundle
+# runs legacy-v1.2, and no other bundle runs the US SCF stage.
 _SCF_BALANCE_SHEET_DRAW_ORDER = (
     "scf_primary_residence_value",
     "scf_primary_residence_debt",
@@ -979,26 +994,26 @@ _SCF_BALANCE_SHEET_SITE = _site(
         "SeedSequence(model_seed).spawn(2): fit_child_0 draw_child_1"
     ),
 )
-LEGACY_V1_1_SITES: tuple[DrawSiteProtocol, ...] = tuple(
+LEGACY_V1_2_SITES: tuple[DrawSiteProtocol, ...] = tuple(
     _SCF_BALANCE_SHEET_SITE if site.id == "scf_net_worth_qrf_model" else site
-    for site in LEGACY_V1_SITES
-    if site.id != "source_joint_count_calibration"
+    for site in LEGACY_V1_1_SITES
 )
 
 
-def _validated_legacy_v1_1() -> SeedProtocol:
+def _validated_legacy_v1_2() -> SeedProtocol:
     return SeedProtocol(
-        id="legacy-v1.1",
-        implementation_id="microcosm.seed-protocol.legacy-v1.1",
+        id="legacy-v1.2",
+        implementation_id="microcosm.seed-protocol.legacy-v1.2",
         kernels=LEGACY_V1_1_KERNELS,
-        sites=LEGACY_V1_1_SITES,
+        sites=LEGACY_V1_2_SITES,
     )
 
 
-LEGACY_V1_1_PROTOCOL = _validated_legacy_v1_1()
+LEGACY_V1_2_PROTOCOL = _validated_legacy_v1_2()
 F0_SEED_PROTOCOLS: Mapping[str, SeedProtocol] = {
     LEGACY_V1_PROTOCOL.id: LEGACY_V1_PROTOCOL,
     LEGACY_V1_1_PROTOCOL.id: LEGACY_V1_1_PROTOCOL,
+    LEGACY_V1_2_PROTOCOL.id: LEGACY_V1_2_PROTOCOL,
 }
 
 
@@ -1008,6 +1023,8 @@ __all__ = [
     "KernelAttestation",
     "LEGACY_V1_1_PROTOCOL",
     "LEGACY_V1_1_SITES",
+    "LEGACY_V1_2_PROTOCOL",
+    "LEGACY_V1_2_SITES",
     "LEGACY_V1_KERNELS",
     "LEGACY_V1_PROTOCOL",
     "LEGACY_V1_SITES",

@@ -281,21 +281,21 @@ def test_legacy_seed_vintage_and_publication_grammars_are_pinned(
         "country": "us",
         "dataset_run": {"target_period": 2024},
         "identity_generation": 1,
-        "seed_protocol": LEGACY_V1_1_PROTOCOL.id,
+        "seed_protocol": LEGACY_V1_2_PROTOCOL.id,
     }
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 52
-    assert len(LEGACY_V1_1_PROTOCOL.streams) == 14
-    assert LEGACY_V1_1_PROTOCOL.site("survey_sample_asec").default == 578
-    assert LEGACY_V1_1_PROTOCOL.site("puf_live_aggregate_disaggregation").default == 0
+    assert len(LEGACY_V1_2_PROTOCOL.sites) == 52
+    assert len(LEGACY_V1_2_PROTOCOL.streams) == 14
+    assert LEGACY_V1_2_PROTOCOL.site("survey_sample_asec").default == 578
+    assert LEGACY_V1_2_PROTOCOL.site("puf_live_aggregate_disaggregation").default == 0
     assert (
-        LEGACY_V1_1_PROTOCOL.site("puf_archived_aggregate_disaggregation").default == 42
+        LEGACY_V1_2_PROTOCOL.site("puf_archived_aggregate_disaggregation").default == 42
     )
     assert (
-        LEGACY_V1_1_PROTOCOL.site("ssi_weighted_replacement_training").default
+        LEGACY_V1_2_PROTOCOL.site("ssi_weighted_replacement_training").default
         == 8_386_123_572_872_638_692
     )
     assert (
-        LEGACY_V1_1_PROTOCOL.site("sipp_tip_training_cap").default
+        LEGACY_V1_2_PROTOCOL.site("sipp_tip_training_cap").default
         == 5_559_651_045_748_063_828
     )
     assert geography["phase"] == "legacy"

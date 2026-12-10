@@ -2263,7 +2263,8 @@ US_DONORS: Mapping[str, DonorSpec] = {
         survey="Fed SCF 2022 + Fed SCF 2025 + Census SIPP 2023",
         source="https://www.federalreserve.gov/econres/scfindex.htm",
         notes=(
-            "SCF anchors signed net worth and one half of household liquid-asset "
+            "SCF supplies the household balance sheet whose signed sum is net "
+            "worth (microcosm#49) and one half of household liquid-asset "
             "vectors; the immutable SIPP 2023 public-use donor supplies the "
             "other half and restores low liquid-asset mass. Auto loans use the "
             "full SCF separately. Federal education debt reads the 2025 SCF "

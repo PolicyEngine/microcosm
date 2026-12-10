@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 4885d8dc596fab52327c6c7e888e9b4207c2baef1113fd33404431a167f7fe31
+  sha256: f0cd3d828e2c2cf96cdea9437fa35626148a0636f340c0d1f17738a04733f6ee
 stage_manifest:
   version: 1
   country: us
@@ -1524,37 +1524,39 @@ stages:
     The full SCF joins all five implicates to the summary extract on (y1, yy1). Household net_worth is
     the signed sum of a drawn balance sheet (microcosm#49): after the blend picks the liquid leaves, one
     chained SCF QRF draws the 14 other components of the summary extract''s networth identity, conditioned
-    on the ten asset predictors, the household''s owner and mortgage flags and its blended liquid leaves;
-    a non-owner gets no home value or mortgage and an owner without a mortgage gets no mortgage. The stage
-    writes home_equity on the reference person and household_business_assets_equity and household_other_real_estate_equity;
-    the residence value, vehicle, education-debt and residual terms stay inside net_worth, because the
-    vehicle, student-loan and PUF mortgage stages own those inputs and the residual terms have no PolicyEngine-US
-    variable. Archived commit 42ed5d45 instead drew networth directly (utils/asset_imputation.py lines
-    15-19; calibration/source_impute.py lines 1146-1164 and 1227-1240) and rescaled construction-only
-    components to sum back to it (lines 1324-1338); Microcosm drew that anchor directly until microcosm#49.
-    Legacy auto_loan_balance preserves the retired pipeline''s name for original financed amounts, not
-    remaining principal. Auto outputs, net_worth and the two household equity inputs stay Household-grain;
-    the three SSI liquid-asset leaves and home_equity are head-carried to Person. The OBBBA qualifying-interest
-    proxy uses Treasury/IRS''s approximately six million qualifying loans issued annually and is bounded
-    by total auto-loan interest. Negative amount/rate codes are floored at the source boundary for the
-    nonnegative auto outputs; signed net_worth is never clipped. Federal education debt (microcosm#1073)
-    reads the 2025 SCF while every other output stays on 2022. For education loans 1-6 the full file records
-    the amount owed, the federal flag (X7879/X7884/X7889/X7894/X7899/X7994 = 1), whose education the loan
-    paid for (X7978/X7883/X7888/X7893/X7898/X7993), the year borrowed (X9332-X9337), the program (X9338-X9343)
-    and the amount borrowed (X7805/X7828/X7851/X7905/X7928/X7951); only federal loans count, and a blank
-    federal flag counts as non-federal. X7179, the total owed on loans beyond the sixth, carries none
-    of these items, so every loan 1-6 is scaled by 1 + X7179 / (balance on loans 1-6): X7179 takes the
-    family''s federal share and holder split of loans 1-6. Whose education: code 1 (the reference person)
-    and code 2 (spouse or partner) are each person''s own federal_student_loan_balance. Where X8000 =
-    1 the public file reverses respondent and spouse/partner codes, but not those of loans 4 and 6 (X7893,
-    X7993): completed degree loans consistent with exactly one partner''s highest degree (X5931, X6111)
-    match the coded person on loans 1, 2, 3 and 5 and on loans 4 and 6 of unreversed families (25 of 25),
-    but on loans 4 and 6 of reversed families match in none of 54 (all implicates), so codes 1 and 2 of
-    those two loans are swapped back in reversed families. Code 3 (child, with grandchild and other relative
-    folded in by the public file) is a co-resident child''s own federal_student_loan_balance when the
-    household listing (X108-X226) has a child aged 18 or over who could have been in school in the year
-    borrowed (16 or older then, at the oldest age of the public file''s age band), unless only a parent
-    could have borrowed it: an associate''s, bachelor''s or professional-certification loan (programs
+    on the nine asset predictors, the household''s owner and mortgage flags and its blended liquid leaves;
+    a non-owner gets no home value or mortgage and an owner without a mortgage gets no mortgage. The networth
+    terms are fully imputed signed dollars, not missing-data codes, so the stage-level replace_sentinels
+    step (not-applicable or missing fields) leaves them as reported, and their own step reads them without
+    replacement. The stage writes home_equity on the reference person and household_business_assets_equity
+    and household_other_real_estate_equity; the residence value, vehicle, education-debt and residual
+    terms stay inside net_worth, because the vehicle, student-loan and PUF mortgage stages own those inputs
+    and the residual terms have no PolicyEngine-US variable. Archived commit 42ed5d45 instead drew networth
+    directly (utils/asset_imputation.py lines 15-19; calibration/source_impute.py lines 1146-1164 and
+    1227-1240) and rescaled construction-only components to sum back to it (lines 1324-1338); Microcosm
+    drew that anchor directly until microcosm#49. Legacy auto_loan_balance preserves the retired pipeline''s
+    name for original financed amounts, not remaining principal. Auto outputs, net_worth and the two household
+    equity inputs stay Household-grain; the three SSI liquid-asset leaves and home_equity are head-carried
+    to Person. The OBBBA qualifying-interest proxy uses Treasury/IRS''s approximately six million qualifying
+    loans issued annually and is bounded by total auto-loan interest. Negative amount/rate codes are floored
+    at the source boundary for the nonnegative auto outputs; signed net_worth is never clipped. Federal
+    education debt (microcosm#1073) reads the 2025 SCF while every other output stays on 2022. For education
+    loans 1-6 the full file records the amount owed, the federal flag (X7879/X7884/X7889/X7894/X7899/X7994
+    = 1), whose education the loan paid for (X7978/X7883/X7888/X7893/X7898/X7993), the year borrowed (X9332-X9337),
+    the program (X9338-X9343) and the amount borrowed (X7805/X7828/X7851/X7905/X7928/X7951); only federal
+    loans count, and a blank federal flag counts as non-federal. X7179, the total owed on loans beyond
+    the sixth, carries none of these items, so every loan 1-6 is scaled by 1 + X7179 / (balance on loans
+    1-6): X7179 takes the family''s federal share and holder split of loans 1-6. Whose education: code
+    1 (the reference person) and code 2 (spouse or partner) are each person''s own federal_student_loan_balance.
+    Where X8000 = 1 the public file reverses respondent and spouse/partner codes, but not those of loans
+    4 and 6 (X7893, X7993): completed degree loans consistent with exactly one partner''s highest degree
+    (X5931, X6111) match the coded person on loans 1, 2, 3 and 5 and on loans 4 and 6 of unreversed families
+    (25 of 25), but on loans 4 and 6 of reversed families match in none of 54 (all implicates), so codes
+    1 and 2 of those two loans are swapped back in reversed families. Code 3 (child, with grandchild and
+    other relative folded in by the public file) is a co-resident child''s own federal_student_loan_balance
+    when the household listing (X108-X226) has a child aged 18 or over who could have been in school in
+    the year borrowed (16 or older then, at the oldest age of the public file''s age band), unless only
+    a parent could have borrowed it: an associate''s, bachelor''s or professional-certification loan (programs
     10-12 and 16) above the aggregate limit on a dependent undergraduate''s own loans in its loan year
     ($31,000 from July 1, 2008, Pub. L. 110-227 and 34 CFR 685.203(e)(1); $23,000 from July 1, 1993, Pub.
     L. 102-325; $17,250 before; a 2008 or 1993 loan counts as on or after July 1, since most disbursements

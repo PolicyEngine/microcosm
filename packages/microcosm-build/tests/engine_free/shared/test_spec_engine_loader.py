@@ -57,7 +57,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Calibration from stored target rows (the target_rows argument of
     # microcosm.calibrate.solve's entries) moves it again.
     assert first.spec_sha256 == (
-        '4aa9073d36106ac9ff7580604fd8516899a85e29a69b4fd2a43ce37dc37e2814'
+        'c02d75e59c2aa0df8ad96d7419a930461332c511f829a99e86106008d5043288'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
