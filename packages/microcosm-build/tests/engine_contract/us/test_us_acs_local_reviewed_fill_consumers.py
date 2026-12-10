@@ -264,14 +264,15 @@ def test_the_key_snap_paths(index) -> None:
     # SNAP's medical deduction reads the medical-expense aggregate, which
     # treats a zero direct premium as not supplied (the shortest path from the
     # premiums runs through Orange County general relief on policyengine-us
-    # 2.180.7, so check the edges).
+    # 2.180.7, so check the edges, then that SNAP's medical deduction itself
+    # reaches SNAP).
     assert "medical_expense_health_insurance_premiums" in consumers(
         "health_insurance_premiums"
     )
     assert "snap_allowable_medical_expenses" in consumers(
         "medical_expense_health_insurance_premiums"
     )
-    assert "snap" in reach("health_insurance_premiums")
+    assert "snap" in reach("snap_allowable_medical_expenses")
 
     # SNAP's shelter deduction reads rent through housing_cost (the shortest
     # path from the rent runs through Arizona TANF, so check the edges).
