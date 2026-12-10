@@ -260,6 +260,47 @@ def test_cell_counts_refuse_a_missing_or_coded_sex(frames):
         sb._cell_counts(coded, BASE)
 
 
+def test_age_cells_are_read_before_they_are_grouped(frames):
+    """The round-19 review. Age cells were grouped as given, so an age cell
+    whose type compared and hashed as another number (18 as 17) joined that
+    number's cell. Each is now read by its exact value; one that is not a
+    whole number of a Python or NumPy integer or float type is refused."""
+    survey, _ = frames
+    cells = survey.frame.person[sb.AGE_CELL_COLUMN].to_numpy()
+    plain = sb._cell_counts(survey.frame, BASE)
+
+    def counted(values):
+        return sb._cell_counts(
+            survey.frame.with_columns("person", **{sb.AGE_CELL_COLUMN: values}),
+            BASE,
+        )
+
+    class Lower(int):
+        def __eq__(self, other):
+            return other == int(self) - 1
+
+        def __hash__(self):
+            return hash(int(self) - 1)
+
+    odd = cells.astype(object)
+    odd[0] = Lower(int(cells[0]))
+    with pytest.raises(BackcastInputError, match="holds a value that is not a whole"):
+        counted(odd)
+    for bad, shown in ((30.5, "30.5"), (2.0**63, "9.223372036854776e")):
+        wrong = cells.astype(np.float64)
+        wrong[0] = bad
+        with pytest.raises(BackcastInputError, match=f"for example {shown}"):
+            counted(wrong)
+    # int64 holds -2**63, as a float or a Python integer too.
+    for low in (np.array([-(2.0**63)]), np.array([-(2**63)], dtype=object)):
+        assert sb._age_cells(low).tolist() == [-(2**63)]
+    # Object and float cells count as the native int64 ones.
+    pd.testing.assert_frame_equal(
+        counted(np.array(cells.tolist(), dtype=object)), plain
+    )
+    pd.testing.assert_frame_equal(counted(cells.astype(np.float64)), plain)
+
+
 @pytest.mark.parametrize(
     ("column", "value"),
     [("A_SEX", 3), ("A_SEX", np.nan), ("A_AGE", np.nan), ("A_AGE", 30.5)],
@@ -324,7 +365,8 @@ def test_raw_codes_are_read_as_the_file_holds_them(column, value):
     person.loc[0, column] = value
     with pytest.raises(BackcastInputError, match=f"{column} has 1 value that is"):
         sb._require_raw_age_and_sex(person)
-    # Whole numbers of any number type pass, a float 64.0 among them.
+    # Python and NumPy integers and whole floats pass, a float 64.0 among
+    # them; the guard refuses a Fraction or a decimal of any value.
     sb._require_raw_age_and_sex(
         pd.DataFrame({"A_AGE": [30.0, 64.0], "A_SEX": np.array([1, 2], "int8")})
     )
@@ -406,6 +448,8 @@ def test_is_female_is_read_by_its_exact_value():
 
     with pytest.raises(BackcastInputError, match=r"2023 \(a Year\)"):
         sb.read_asec_year_frame("/nonexistent.h5", Year(2023))
+    with pytest.raises(BackcastInputError, match="The ASEC H5 is a path, not"):
+        sb.read_asec_year_frame(5, 2023)
 
 
 def test_survey_years_and_names_are_read_where_they_enter(frames):

@@ -52,6 +52,7 @@ from microcosm.build.us_runtime.cps_carried import derive_us_cps_carried_inputs
 from microcosm.build.us_runtime.static_aging_backcast import (
     AGE_CELL_COLUMN,
     SOCIAL_SECURITY_COLUMNS,
+    _read_path,
     _require_unchanged,
     _sha256,
     us_quantity,
@@ -71,6 +72,7 @@ from microcosm.calibrate.backcast import (
     Source,
     _column_values,
     _exact,
+    _frame_weights,
     _is_integer,
     _is_one_of,
     _member_key,
@@ -220,7 +222,7 @@ def read_asec_year_frame(
         )
     # The file is named once: the digest, the raw-code check, unit
     # construction and the second digest all read this one path.
-    file = Path(path)
+    file = _read_path(path, "The ASEC H5")
     # The raw codes are checked as the file holds them, before unit
     # construction reads A_AGE (its tax units read ages as integers) and
     # before the carried inputs read both. Census column restoration neither
@@ -332,7 +334,7 @@ def _cell_counts(frame: Frame, year: int) -> pd.DataFrame:
         raise BackcastInputError(
             f"The survey frame lacks {missing}; read it with read_asec_year_frame."
         )
-    weights = frame.resolve_weights(frame.schema.person_entity).values
+    weights = _frame_weights(frame, frame.schema.person_entity)
     # astype(bool) would read a missing sex, or a sex coded 2, as female.
     absent = np.zeros(len(person), dtype=bool)
     for column in _CELLS:
@@ -345,7 +347,7 @@ def _cell_counts(frame: Frame, year: int) -> pd.DataFrame:
         )
     table = pd.DataFrame(
         {
-            AGE_CELL_COLUMN: person[AGE_CELL_COLUMN].to_numpy(),
+            AGE_CELL_COLUMN: _age_cells(_column_values(person[AGE_CELL_COLUMN])),
             "is_female": _female(_column_values(person["is_female"])),
             CELL_COUNT: weights,
         }
@@ -353,6 +355,63 @@ def _cell_counts(frame: Frame, year: int) -> pd.DataFrame:
     counts = table.groupby(list(_CELLS), as_index=False)[CELL_COUNT].sum()
     counts.insert(0, YEAR, year)
     return counts
+
+
+def _age_cells(values: np.ndarray) -> np.ndarray:
+    """Age cells as int64, each read by its exact value before anything
+    groups them: an integer of a Python or NumPy integer type, or a whole
+    float of a Python or NumPy float type (matched by identity, as
+    :func:`_is_code` reads codes). Any other value is refused, never
+    grouped: grouped as given, a value whose type compares and hashes as
+    another number (18 as 17) would join that number's cell."""
+    kind = values.dtype.kind
+    bad: list[Any] = []
+    if kind in "iu":
+        if len(values) and int(values.max()) > np.iinfo(np.int64).max:
+            bad = [
+                int(value) for value in values if int(value) > np.iinfo(np.int64).max
+            ]
+        else:
+            return values.astype(np.int64)
+    elif kind == "f":
+        whole = np.isfinite(values) & (np.floor(values) == values)
+        # int64 holds -2**63 but not 2**63.
+        whole &= (values >= -(2.0**63)) & (values < 2.0**63)
+        if whole.all():
+            return values.astype(np.int64)
+        bad = values[~whole].tolist()
+    elif kind == "O":
+        read = []
+        for value in values:
+            number = type(value)
+            exact = (
+                _exact(value)
+                if _is_integer(value)
+                or number is float
+                or _is_one_of(number, _NUMPY_FLOAT_TYPES)
+                else None
+            )
+            if (
+                exact is None
+                or exact.denominator != 1
+                or not (
+                    np.iinfo(np.int64).min <= exact.numerator <= np.iinfo(np.int64).max
+                )
+            ):
+                bad.append(value)
+            else:
+                read.append(exact.numerator)
+        if not bad:
+            return np.array(read, dtype=np.int64)
+    else:
+        bad = list(values[:3])
+    examples = ", ".join(_shown(value) for value in bad[:3])
+    raise BackcastInputError(
+        f"The survey frame's {AGE_CELL_COLUMN} holds a value that is not a whole "
+        "number of a Python or NumPy integer or float type within int64's "
+        f"range, for example {examples}; a cell count would group it by its "
+        "own comparison."
+    )
 
 
 def _female(values: np.ndarray) -> np.ndarray:
