@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: f0cd3d828e2c2cf96cdea9437fa35626148a0636f340c0d1f17738a04733f6ee
+  sha256: 0d45ea9d8c57d59e548b7f88e5086ccdbab6af5ddaa87fc6570b22eb90d6f3cf
 stage_manifest:
   version: 1
   country: us
@@ -1308,7 +1308,7 @@ stages:
       from whichever source the blend chose
     recipient_tenure_flags:
       is_homeowner: household tenure_type in (OWNED_WITH_MORTGAGE, OWNED_OUTRIGHT)
-      has_mortgage: is_homeowner and the reference person's spm_unit_tenure_type == OWNER_WITH_MORTGAGE
+      has_mortgage: is_homeowner and the householder's (is_household_head) spm_unit_tenure_type == OWNER_WITH_MORTGAGE
     seed_from_build_config: true
   - kind: derive
     outputs:
@@ -1518,17 +1518,21 @@ stages:
   - federal_parent_plus_loan_balance
   - federal_student_loan_graduate_share
   notes: 'Microcosm #374 restores the retired 50/50 SIPP/SCF financial-asset blend: a seeded recipient-household
-    draw selects one complete three-leaf vector, and the reference person carries it while all other people
-    receive zero. The SIPP mapping matches archived commit 42ed5d45''s final 13-predictor asset QRF, while
-    the explicitly requested immutable pu2023.csv artifact replaces that commit''s later pu2024 default.
-    The full SCF joins all five implicates to the summary extract on (y1, yy1). Household net_worth is
-    the signed sum of a drawn balance sheet (microcosm#49): after the blend picks the liquid leaves, one
-    chained SCF QRF draws the 14 other components of the summary extract''s networth identity, conditioned
-    on the nine asset predictors, the household''s owner and mortgage flags and its blended liquid leaves;
-    a non-owner gets no home value or mortgage and an owner without a mortgage gets no mortgage. The networth
-    terms are fully imputed signed dollars, not missing-data codes, so the stage-level replace_sentinels
-    step (not-applicable or missing fields) leaves them as reported, and their own step reads them without
-    replacement. The stage writes home_equity on the reference person and household_business_assets_equity
+    draw selects one complete three-leaf vector, and the household''s lowest-line-number member (main''s
+    reference-person rule) carries it while all other people receive zero. The SIPP mapping matches archived
+    commit 42ed5d45''s final 13-predictor asset QRF, while the explicitly requested immutable pu2023.csv
+    artifact replaces that commit''s later pu2024 default. The full SCF joins all five implicates to the
+    summary extract on (y1, yy1). Household net_worth is the signed sum of a drawn balance sheet (microcosm#49):
+    after the blend picks the liquid leaves, one chained SCF QRF draws the 14 other components of the
+    summary extract''s networth identity, conditioned on the householder''s nine asset predictors, the
+    household''s owner flag, the householder''s SPM-unit mortgage flag and the household''s blended liquid
+    leaves; a non-owner gets no home value or mortgage and an owner without a mortgage gets no mortgage.
+    The householder is the CPS P_SEQ == 1 person marked is_household_head (the relationship-inputs stage
+    writes it on the CPS arm), who is not always on line 1; a frame without that column falls back to
+    the lowest line number, and the build''s gate refuses a sheet drawn that way. A null or unknown tenure
+    is refused. The networth terms are fully imputed signed dollars, not missing-data codes, so the stage-level
+    replace_sentinels step (not-applicable or missing fields) leaves them as reported, and their own step
+    reads them without replacement. The stage writes home_equity on the householder and household_business_assets_equity
     and household_other_real_estate_equity; the residence value, vehicle, education-debt and residual
     terms stay inside net_worth, because the vehicle, student-loan and PUF mortgage stages own those inputs
     and the residual terms have no PolicyEngine-US variable. Archived commit 42ed5d45 instead drew networth
@@ -1536,18 +1540,19 @@ stages:
     1227-1240) and rescaled construction-only components to sum back to it (lines 1324-1338); Microcosm
     drew that anchor directly until microcosm#49. Legacy auto_loan_balance preserves the retired pipeline''s
     name for original financed amounts, not remaining principal. Auto outputs, net_worth and the two household
-    equity inputs stay Household-grain; the three SSI liquid-asset leaves and home_equity are head-carried
-    to Person. The OBBBA qualifying-interest proxy uses Treasury/IRS''s approximately six million qualifying
-    loans issued annually and is bounded by total auto-loan interest. Negative amount/rate codes are floored
-    at the source boundary for the nonnegative auto outputs; signed net_worth is never clipped. Federal
-    education debt (microcosm#1073) reads the 2025 SCF while every other output stays on 2022. For education
-    loans 1-6 the full file records the amount owed, the federal flag (X7879/X7884/X7889/X7894/X7899/X7994
-    = 1), whose education the loan paid for (X7978/X7883/X7888/X7893/X7898/X7993), the year borrowed (X9332-X9337),
-    the program (X9338-X9343) and the amount borrowed (X7805/X7828/X7851/X7905/X7928/X7951); only federal
-    loans count, and a blank federal flag counts as non-federal. X7179, the total owed on loans beyond
-    the sixth, carries none of these items, so every loan 1-6 is scaled by 1 + X7179 / (balance on loans
-    1-6): X7179 takes the family''s federal share and holder split of loans 1-6. Whose education: code
-    1 (the reference person) and code 2 (spouse or partner) are each person''s own federal_student_loan_balance.
+    equity inputs stay Household-grain; the three SSI liquid-asset leaves are carried to the lowest-line-number
+    member and home_equity to the householder, so where the householder is not on the lowest line they
+    sit on different people (a microcosm#49 follow-up). The OBBBA qualifying-interest proxy uses Treasury/IRS''s
+    approximately six million qualifying loans issued annually and is bounded by total auto-loan interest.
+    Negative amount/rate codes are floored at the source boundary for the nonnegative auto outputs; signed
+    net_worth is never clipped. Federal education debt (microcosm#1073) reads the 2025 SCF while every
+    other output stays on 2022. For education loans 1-6 the full file records the amount owed, the federal
+    flag (X7879/X7884/X7889/X7894/X7899/X7994 = 1), whose education the loan paid for (X7978/X7883/X7888/X7893/X7898/X7993),
+    the year borrowed (X9332-X9337), the program (X9338-X9343) and the amount borrowed (X7805/X7828/X7851/X7905/X7928/X7951);
+    only federal loans count, and a blank federal flag counts as non-federal. X7179, the total owed on
+    loans beyond the sixth, carries none of these items, so every loan 1-6 is scaled by 1 + X7179 / (balance
+    on loans 1-6): X7179 takes the family''s federal share and holder split of loans 1-6. Whose education:
+    code 1 (the reference person) and code 2 (spouse or partner) are each person''s own federal_student_loan_balance.
     Where X8000 = 1 the public file reverses respondent and spouse/partner codes, but not those of loans
     4 and 6 (X7893, X7993): completed degree loans consistent with exactly one partner''s highest degree
     (X5931, X6111) match the coded person on loans 1, 2, 3 and 5 and on loans 4 and 6 of unreversed families
@@ -3111,9 +3116,10 @@ stages:
     first and vehicle value is then drawn conditionally; both are clipped nonnegative, count is rounded
     int32, and value is float32. The 65.6 MB tip-only slim SIPP file lacks this family. Microcosm deliberately
     does not execute the old placeholder fold into net_worth: the retired pipeline blended SIPP/SCF vehicle
-    value before reconciling construction-only balance-sheet components, while Microcosm now persists
-    the independently source-backed direct SCF networth anchor. Keeping the vehicle leaves and signed
-    SCF anchor as separate policy inputs avoids inventing a partial component formula.'
+    value before reconciling construction-only balance-sheet components, while Microcosm''s net_worth
+    is the signed sum of the scf_wealth stage''s balance sheet (microcosm#49), which draws its own SCF
+    vehicle value and vehicle debt. These SIPP vehicle outputs stay separate policy inputs and do not
+    enter net_worth, so the two vehicle measures can differ for a household.'
 - stage: voluntary_filing_input
   survey: Census SIPP
   source: https://www.census.gov/programs-surveys/sipp.html

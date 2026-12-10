@@ -56,6 +56,7 @@ from microcosm.build.us_runtime import (
 from microcosm.build.us_runtime.scf_wealth import (
     SCF_2022_INCOME_LAG_FACTOR,
     SCF_MASKED_BUSINESS_LOSS,
+    _balance_sheet_head,
     _balance_sheet_state_sha256,
     _decode_scf_business_farm_rental_income,
     _household_head_mask,
@@ -383,6 +384,10 @@ def _us_frame(
     n = len(person)
     household_ids = person["person_household_id"].to_numpy()
     unique_households = np.unique(household_ids)
+    if "is_household_head" not in person:
+        # The relationship-inputs stage writes the householder (P_SEQ == 1)
+        # before scf_wealth; in these rows that is each line-1 person.
+        person["is_household_head"] = _household_head_mask(person)
     person["person_tax_unit_id"] = person["person_household_id"] + 1_000
     person["person_spm_unit_id"] = person["person_household_id"] + 2_000
     person["person_family_id"] = person["person_household_id"] + 3_000

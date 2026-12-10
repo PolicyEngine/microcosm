@@ -1309,6 +1309,17 @@ def test_signal_gate_requires_signed_net_worth_support() -> None:
         "home_equity_moved",
         "zero_to_nan",
         "tenure_changed",
+        "mortgage_changed",
+        "head_changed",
+        "offsetting_business",
+        "offsetting_home",
+        "offsetting_other_real_estate",
+        "offsetting_net_worth",
+        "overflow",
+        "too_large_for_float",
+        "no_audit_nan_equity",
+        "renter_head_changed",
+        "renter_became_owner",
     ],
 )
 def test_signal_gate_checks_the_balance_sheet_audit(damage: str) -> None:
@@ -1351,7 +1362,7 @@ def test_signal_gate_checks_the_balance_sheet_audit(damage: str) -> None:
         audit["liquid_sum"] += 1e9
         audit["net_worth_sum"] += 1e9
         household.attrs[BALANCE_SHEET_AUDIT_KEY] = audit
-        message = "records a liquid total"
+        message = "records liquid total"
     if damage == "nonfinite_sum":
         # A NaN would make every closure comparison False, so pass vacuously.
         audit = dict(household.attrs[BALANCE_SHEET_AUDIT_KEY])
@@ -1390,7 +1401,7 @@ def test_signal_gate_checks_the_balance_sheet_audit(damage: str) -> None:
         # The household total is unchanged; only a per-person check sees it.
         person.loc[partner_row, "home_equity"] = person.loc[head_row, "home_equity"]
         person.loc[head_row, "home_equity"] = 0.0
-        message = "not their household's reference person"
+        message = "not their household's householder"
     if damage == "zero_to_nan":
         assert person.loc[partner_row, "home_equity"] == 0.0
         person.loc[partner_row, "home_equity"] = np.nan
@@ -1407,6 +1418,93 @@ def test_signal_gate_checks_the_balance_sheet_audit(damage: str) -> None:
         unit["spm_unit_tenure_type"] = unit["spm_unit_tenure_type"].astype(object)
         unit.loc[unit["spm_unit_id"] == unit_id, "spm_unit_tenure_type"] = "RENTER"
         message = "tenure_type is not an owner's"
+    if damage == "mortgage_changed":
+        # A later stage says a mortgaged householder owns outright; the sheet
+        # was drawn with a mortgage, and the owner flag alone cannot see it.
+        unit = tables["spm_unit"]
+        unit["spm_unit_tenure_type"] = unit["spm_unit_tenure_type"].astype(object)
+        mortgaged = np.flatnonzero(
+            unit["spm_unit_tenure_type"].to_numpy() == "OWNER_WITH_MORTGAGE"
+        )
+        assert mortgaged.size
+        unit.loc[unit.index[mortgaged[0]], "spm_unit_tenure_type"] = (
+            "OWNER_WITHOUT_MORTGAGE"
+        )
+        message = "no longer matches its draw"
+    if damage == "head_changed":
+        # A later stage names the partner householder; the home equity still
+        # sits on the person the sheet was drawn for.
+        person["is_household_head"] = person["is_household_head"].astype(bool)
+        person.loc[head_row, "is_household_head"] = False
+        person.loc[partner_row, "is_household_head"] = True
+        message = "not their household's householder"
+    if damage == "offsetting_net_worth":
+        # The audit still closes, and its liquid and equity totals are the
+        # frame's, but its net worth is not.
+        audit = dict(household.attrs[BALANCE_SHEET_AUDIT_KEY])
+        sums = dict(audit["component_sums"])
+        sums["scf_retirement_assets"] += 1e9
+        audit["component_sums"] = sums
+        audit["net_worth_sum"] += 1e9
+        household.attrs[BALANCE_SHEET_AUDIT_KEY] = audit
+        message = "records net-worth total"
+    if damage == "too_large_for_float":
+        # float() raises OverflowError; the gate reports it, not raises it.
+        audit = dict(household.attrs[BALANCE_SHEET_AUDIT_KEY])
+        audit["liquid_sum"] = 10**400
+        household.attrs[BALANCE_SHEET_AUDIT_KEY] = audit
+        message = "cannot be verified"
+    if damage.startswith("offsetting_") and damage != "offsetting_net_worth":
+        # The audit still closes, and its liquid and net-worth totals are the
+        # frame's, but the component sum behind one shipped equity is not.
+        moved, message = {
+            "offsetting_business": ("scf_business_equity", "business-equity total"),
+            "offsetting_home": ("scf_primary_residence_value", "home-equity total"),
+            "offsetting_other_real_estate": (
+                "scf_other_residential_real_estate_value",
+                "other real-estate equity total",
+            ),
+        }[damage]
+        audit = dict(household.attrs[BALANCE_SHEET_AUDIT_KEY])
+        sums = dict(audit["component_sums"])
+        sums[moved] += 1e9
+        sums["scf_retirement_assets"] -= 1e9
+        audit["component_sums"] = sums
+        household.attrs[BALANCE_SHEET_AUDIT_KEY] = audit
+    if damage == "overflow":
+        # Each sum is finite; their total overflows to infinity.
+        audit = dict(household.attrs[BALANCE_SHEET_AUDIT_KEY])
+        audit["component_sums"] = {
+            **audit["component_sums"],
+            "scf_retirement_assets": 1e308,
+            "scf_other_nonfinancial_assets": 1e308,
+        }
+        household.attrs[BALANCE_SHEET_AUDIT_KEY] = audit
+        message = "does not close"
+    if damage == "no_audit_nan_equity":
+        # An H5 readback has no audit; its outputs are still checked.
+        household.attrs.pop(BALANCE_SHEET_AUDIT_KEY)
+        household.loc[household.index[0], "household_business_assets_equity"] = np.nan
+        message = "household_business_assets_equity: 1 nonfinite"
+    if damage.startswith("renter_"):
+        # A renter household holds no home equity, so no placement check
+        # fires on it; only the digest's householder and owner bits bind it.
+        renter = household.loc[
+            household["tenure_type"].astype(str) == "RENTED", "household_id"
+        ].to_numpy()[0]
+        rows = person.index[person["person_household_id"].to_numpy() == renter]
+        assert len(rows) == 2
+        assert (person.loc[rows, "home_equity"] == 0.0).all()
+        if damage == "renter_head_changed":
+            flags = person["is_household_head"].astype(bool)
+            flags.loc[rows] = ~flags.loc[rows]
+            person["is_household_head"] = flags
+        else:
+            household["tenure_type"] = household["tenure_type"].astype(object)
+            household.loc[household["household_id"] == renter, "tenure_type"] = (
+                "OWNED_WITH_MORTGAGE"
+            )
+        message = "no longer matches its draw"
     damaged = Frame(
         tables,
         out.schema,
@@ -2605,7 +2703,6 @@ def test_balance_sheet_refuses_a_household_without_members() -> None:
         ("NONE", "RENTER", 0.0, 0.0),
         # A renting household cannot hold its unit's mortgage.
         ("RENTED", "OWNER_WITH_MORTGAGE", 0.0, 0.0),
-        (None, None, 0.0, 0.0),
     ],
 )
 def test_tenure_flags_decode_the_housing_vocabulary(
@@ -2633,6 +2730,19 @@ def test_tenure_flags_refuse_an_unknown_value(table: str) -> None:
         )
 
 
+@pytest.mark.parametrize("table", ["household", "spm_unit"])
+def test_tenure_flags_refuse_a_null_value(table: str) -> None:
+    # A null would match no owner value, so the household would silently rent.
+    tables = _balance_sheet_tables(3)
+    column = "tenure_type" if table == "household" else "spm_unit_tenure_type"
+    tables[table] = tables[table].astype({column: object})
+    tables[table].loc[tables[table].index[0], column] = None
+    with pytest.raises(ValueError, match="1 null"):
+        _recipient_tenure_flags(
+            tables["person"], tables["household"], tables["spm_unit"]
+        )
+
+
 def test_tenure_flags_refuse_duplicate_household_ids() -> None:
     tables = _balance_sheet_tables(3)
     household = pd.concat([tables["household"], tables["household"].iloc[[0]]])
@@ -2649,22 +2759,24 @@ def test_state_digest_ignores_row_order_but_not_values() -> None:
     )
     person = out.table("person")
     household = out.table("household")
-    digest = _balance_sheet_state_sha256(person, household)
+    spm_unit = out.table("spm_unit")
+    digest = _balance_sheet_state_sha256(person, household, spm_unit)
     assert household.attrs[BALANCE_SHEET_AUDIT_KEY]["state_sha256"] == digest
     assert (
         _balance_sheet_state_sha256(
-            person.iloc[::-1], household.sample(frac=1.0, random_state=1)
+            person.iloc[::-1], household.sample(frac=1.0, random_state=1), spm_unit
         )
         == digest
     )
     moved = household.copy()
     moved.loc[moved.index[0], "household_other_real_estate_equity"] += 1.0
-    assert _balance_sheet_state_sha256(person, moved) != digest
+    assert _balance_sheet_state_sha256(person, moved, spm_unit) != digest
     # Integral ids hash the same whatever their dtype.
     assert (
         _balance_sheet_state_sha256(
             person.astype({"person_id": "float64", "person_household_id": "Int64"}),
             household.astype({"household_id": "float64"}),
+            spm_unit,
         )
         == digest
     )
@@ -2680,14 +2792,14 @@ def test_state_digest_ignores_row_order_but_not_values() -> None:
     for edit in ("move", "nan"):
         edited = shifted.copy() if edit == "move" else person.copy()
         if edit == "move":
-            base = _balance_sheet_state_sha256(shifted, household)
+            base = _balance_sheet_state_sha256(shifted, household, spm_unit)
             edited.loc[partner_row, "home_equity"] = 1.0
             edited.loc[head_row, "home_equity"] -= 1.0
-            assert _balance_sheet_state_sha256(edited, household) != base
+            assert _balance_sheet_state_sha256(edited, household, spm_unit) != base
         else:
             assert edited.loc[partner_row, "home_equity"] == 0.0
             edited.loc[partner_row, "home_equity"] = np.nan
-            assert _balance_sheet_state_sha256(edited, household) != digest
+            assert _balance_sheet_state_sha256(edited, household, spm_unit) != digest
 
 
 def test_state_digest_refuses_fractional_or_duplicate_ids() -> None:
@@ -2699,20 +2811,21 @@ def test_state_digest_refuses_fractional_or_duplicate_ids() -> None:
     )
     person = out.table("person")
     household = out.table("household")
+    spm_unit = out.table("spm_unit")
     fractional = person.astype({"person_id": "float64"})
     fractional.loc[fractional.index[0], "person_id"] = 0.5
     with pytest.raises(ValueError, match="non-integral person_id"):
-        _balance_sheet_state_sha256(fractional, household)
+        _balance_sheet_state_sha256(fractional, household, spm_unit)
     beyond = person.astype({"person_id": "float64"})
     beyond.loc[beyond.index[0], "person_id"] = 2.0**53 + 2.0
     with pytest.raises(ValueError, match="non-integral person_id"):
-        _balance_sheet_state_sha256(beyond, household)
+        _balance_sheet_state_sha256(beyond, household, spm_unit)
     duplicate = person.copy()
     duplicate.loc[duplicate.index[1], "person_id"] = duplicate.loc[
         duplicate.index[0], "person_id"
     ]
     with pytest.raises(ValueError, match="duplicate person_id"):
-        _balance_sheet_state_sha256(duplicate, household)
+        _balance_sheet_state_sha256(duplicate, household, spm_unit)
     assert _integral_ids(pd.Series([3, 1, 2]), "x", unique=True).tolist() == [3, 1, 2]
 
 
@@ -2877,3 +2990,242 @@ def test_stage_spec_refuses_a_floored_or_split_component_step(
     monkeypatch.setattr(scf_wealth, "load_source_manifest", drifted)
     with pytest.raises(ValueError, match="component step has drifted"):
         us_scf_wealth_stage_spec()
+
+
+def test_balance_sheet_sits_on_the_declared_householder() -> None:
+    # The CPS householder (P_SEQ == 1) is not always the lowest line number
+    # (1,382 households in the 2026-11-15 release). The draw follows
+    # is_household_head: that person's predictors, SPM-unit mortgage flag
+    # and home equity.
+    tables = _balance_sheet_tables(90)
+    person = tables["person"]
+    line_two = person["A_LINENO"].to_numpy() == 2
+    person["is_household_head"] = line_two
+    # Line-2 householders own outright in their own SPM units; the line-1
+    # members' units keep their mortgages.
+    household_of = person.loc[line_two, "person_household_id"].to_numpy()
+    person.loc[line_two, "person_spm_unit_id"] = household_of + 5_000
+    owners = tables["household"].loc[
+        tables["household"]["tenure_type"] != "RENTED", "household_id"
+    ]
+    tables["spm_unit"] = pd.concat(
+        [
+            tables["spm_unit"],
+            pd.DataFrame(
+                {
+                    "spm_unit_id": household_of + 5_000,
+                    "spm_unit_tenure_type": np.where(
+                        np.isin(household_of, owners),
+                        "OWNER_WITHOUT_MORTGAGE",
+                        "RENTER",
+                    ),
+                }
+            ),
+        ],
+        ignore_index=True,
+    )
+    donor = _donor_table()
+    assets = impute_us_scf_financial_assets(person, donor, seed=3, n_estimators=10)
+
+    def draw(recipients: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+        return impute_us_scf_balance_sheet(
+            recipients,
+            tables["household"],
+            tables["spm_unit"],
+            donor,
+            assets,
+            seed=3,
+            n_estimators=10,
+        )
+
+    household_result, person_result = draw(person)
+    assert household_result.attrs["head_selector"] == "is_household_head"
+    assert (household_result["scf_primary_residence_debt"] == 0.0).all()
+    home_equity = person_result["home_equity"].to_numpy()
+    assert (home_equity[~line_two] == 0.0).all()
+    assert (home_equity[line_two] != 0.0).any()
+    # Without the column the line-number rule picks line 1, whose unit owes.
+    fallback, fallback_person = draw(person.drop(columns="is_household_head"))
+    assert fallback.attrs["head_selector"] == "A_LINENO"
+    assert (fallback["scf_primary_residence_debt"] > 0.0).any()
+    assert (fallback_person["home_equity"].to_numpy()[line_two] == 0.0).all()
+
+
+@pytest.mark.parametrize(
+    ("bad", "message"),
+    [
+        ("two", "exactly one"),
+        ("none", "exactly one"),
+        ("nan", "other than 0 or 1"),
+        ("text", "other than 0 or 1"),
+        ("half", "other than 0 or 1"),
+    ],
+)
+def test_balance_sheet_head_refuses_other_than_one_householder(
+    bad: str, message: str
+) -> None:
+    person = _balance_sheet_tables(5)["person"]
+    flags = person["is_household_head"].astype(object).to_numpy().copy()
+    assert flags[0] and not flags[1]
+    if bad == "two":
+        flags[1] = True
+    if bad == "none":
+        flags[0] = False
+    # A bad flag on a non-householder leaves every household one householder,
+    # so only the 0/1 check refuses it.
+    if bad == "nan":
+        flags[1] = np.nan
+    if bad == "text":
+        flags[1] = "yes"
+    if bad == "half":
+        flags[1] = 0.5
+    person["is_household_head"] = flags
+    with pytest.raises(ValueError, match=message):
+        _balance_sheet_head(person)
+    with pytest.raises(ValueError, match="requires the person column"):
+        _balance_sheet_head(
+            person.drop(columns="is_household_head"), require_declared=True
+        )
+
+
+def test_required_gate_refuses_a_sheet_drawn_on_line_numbers() -> None:
+    frame = _us_frame(_person_rows(200))
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables["person"] = tables["person"].drop(columns="is_household_head")
+    out = with_us_scf_wealth_inputs(
+        Frame(
+            tables,
+            frame.schema,
+            {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        ),
+        seed=42,
+        time_period=TIME_PERIOD,
+        scf_donor=_donor_table(),
+    )
+    audit = out.table("household").attrs[BALANCE_SHEET_AUDIT_KEY]
+    assert audit["head_selector"] == "A_LINENO"
+    assert us_scf_wealth_signal_gate(out).passed
+    gate = us_scf_wealth_signal_gate(out, require_balance_sheet_audit=True)
+    assert not gate.passed
+    assert any("head rule 'A_LINENO'" in failure for failure in gate.failures)
+    # The build passes only require_sipp_blend, which requires the declared
+    # head too.
+    gate = us_scf_wealth_signal_gate(out, require_sipp_blend=True)
+    assert any("head rule 'A_LINENO'" in failure for failure in gate.failures)
+
+
+def test_gate_follows_a_householder_off_line_one() -> None:
+    # With every householder on line 2, the draw, the placement checks and
+    # the digest all read is_household_head: the clean frame passes the
+    # required gate, and naming line 1 instead fails it.
+    rows = _person_rows(200)
+    rows["is_household_head"] = rows["A_LINENO"].to_numpy() == 2
+    out = with_us_scf_wealth_inputs(
+        _us_frame(rows),
+        seed=42,
+        time_period=TIME_PERIOD,
+        scf_donor=_donor_table(),
+    )
+    person = out.table("person")
+    line_two = person["A_LINENO"].to_numpy() == 2
+    home_equity = person["home_equity"].to_numpy()
+    assert (home_equity[~line_two] == 0.0).all()
+    assert (home_equity[line_two] != 0.0).any()
+    gate = us_scf_wealth_signal_gate(out, require_balance_sheet_audit=True)
+    assert gate.passed, gate.failures
+    tables = {entity: out.table(entity).copy() for entity in out.entities}
+    tables["person"]["is_household_head"] = ~line_two
+    renamed = Frame(
+        tables,
+        out.schema,
+        {entity: out.weights_for(entity) for entity in out.weighted_entities},
+    )
+    gate = us_scf_wealth_signal_gate(renamed, require_balance_sheet_audit=True)
+    assert not gate.passed
+    assert any("not their household's householder" in f for f in gate.failures)
+    # The digest bound the line-2 householders too.
+    assert any("no longer matches its draw" in f for f in gate.failures)
+
+
+def test_gate_can_require_the_balance_sheet_audit_without_the_blend() -> None:
+    out = with_us_scf_wealth_inputs(
+        _us_frame(_person_rows(200)),
+        seed=42,
+        time_period=TIME_PERIOD,
+        scf_donor=_donor_table(),
+    )
+    gate = us_scf_wealth_signal_gate(out, require_balance_sheet_audit=True)
+    assert gate.passed, gate.failures
+    tables = {entity: out.table(entity).copy() for entity in out.entities}
+    tables["household"].attrs.pop(BALANCE_SHEET_AUDIT_KEY)
+    stripped = Frame(
+        tables,
+        out.schema,
+        {entity: out.weights_for(entity) for entity in out.weighted_entities},
+    )
+    assert us_scf_wealth_signal_gate(stripped).passed
+    gate = us_scf_wealth_signal_gate(stripped, require_balance_sheet_audit=True)
+    assert not gate.passed
+    assert any("Balance-sheet audit is missing" in f for f in gate.failures)
+    assert not any("SIPP/SCF blend" in f for f in gate.failures)
+
+
+def test_integral_ids_read_wide_ids_exactly() -> None:
+    big = 2**53
+    exact = _integral_ids(pd.Series([big, big + 1], dtype=object), "x", unique=True)
+    assert exact.tolist() == [big, big + 1]
+    assert _integral_ids(
+        pd.Series([1, 2], dtype="UInt64"), "x", unique=True
+    ).tolist() == [
+        1,
+        2,
+    ]
+    for wide in (pd.Series([2**63], dtype="uint64"), pd.Series([2**63], dtype=object)):
+        with pytest.raises(ValueError, match="beyond int64"):
+            _integral_ids(wide, "x", unique=False)
+    with pytest.raises(ValueError, match="boolean"):
+        _integral_ids(pd.Series([True, False]), "x", unique=False)
+    for bad in (pd.Series([1, "2"], dtype=object), pd.Series([1, 2.5], dtype=object)):
+        with pytest.raises(ValueError, match="non-integral"):
+            _integral_ids(bad, "x", unique=False)
+
+
+@pytest.mark.parametrize(
+    ("moved", "column"),
+    [("person_id", "person_id"), ("household", "person_household_id")],
+)
+def test_with_inputs_refuses_a_fractional_id_before_any_fit(
+    monkeypatch, moved: str, column: str
+) -> None:
+    frame = _us_frame(_person_rows(5))
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    person, household = tables["person"], tables["household"]
+    if moved == "person_id":
+        person["person_id"] = person["person_id"].astype("float64")
+        person.loc[person.index[0], "person_id"] = 0.5
+    else:
+        # The frame requires household_id to hold exactly the persons'
+        # household ids, so household 1 moves to 1.5 in both tables.
+        person["person_household_id"] = person["person_household_id"].astype("float64")
+        person.loc[person["person_household_id"] == 1, "person_household_id"] = 1.5
+        household["household_id"] = household["household_id"].astype("float64")
+        household.loc[household["household_id"] == 1, "household_id"] = 1.5
+    damaged = Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+    )
+
+    def no_fit(*args, **kwargs):
+        raise AssertionError("a fit ran before the ids were checked")
+
+    for name in (
+        "impute_us_scf_financial_assets",
+        "impute_us_sipp_scf_financial_assets",
+        "impute_us_scf_balance_sheet",
+    ):
+        monkeypatch.setattr(scf_wealth_runtime, name, no_fit)
+    with pytest.raises(ValueError, match=f"non-integral {column}"):
+        with_us_scf_wealth_inputs(
+            damaged, seed=1, time_period=TIME_PERIOD, scf_donor=_donor_table()
+        )
