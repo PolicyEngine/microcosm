@@ -750,6 +750,57 @@ def test_a_changed_donor_only_output_is_refused(frame, monkeypatch) -> None:
             _assign(frame)
 
 
+def test_a_changed_donor_only_step_is_refused(frame, monkeypatch) -> None:
+    """The skipped steps are closed too, with the outputs unchanged: the E1
+    derivation gone or doubled, the unsubsidized steps reordered, or a skipped
+    step on another draw or anchor stops here until this stage is reviewed
+    (microcosm#1985)."""
+
+    stage = us_runtime.US_SOURCE_MANIFEST.stage_map()[ACS_LOCAL_ACA_STAGE]
+    ops = stage.operations
+    unsubsidized = [
+        index
+        for index, operation in enumerate(ops)
+        if UNSUBSIDIZED
+        in (
+            operation.parameters.get("output"),
+            operation.parameters.get("variable"),
+        )
+    ]
+    assign, calibrate = unsubsidized
+    (derive,) = [
+        index
+        for index, operation in enumerate(ops)
+        if operation.kind == "derive_aca_price_response_inputs"
+    ]
+
+    def replaced(index: int, **parameters) -> tuple:
+        operation = dataclasses.replace(
+            ops[index], parameters={**ops[index].parameters, **parameters}
+        )
+        return (*ops[:index], operation, *ops[index + 1 :])
+
+    swapped = list(ops)
+    swapped[assign], swapped[calibrate] = ops[calibrate], ops[assign]
+    for operations in (
+        (*ops[:derive], *ops[derive + 1 :]),
+        (*ops, ops[derive]),
+        tuple(swapped),
+        replaced(assign, draw="another_draw"),
+        replaced(calibrate, preserve_true_anchor="another_anchor"),
+        replaced(derive, base_draw="aca_fill_draw"),
+    ):
+        changed = dataclasses.replace(stage, operations=tuple(operations))
+        assert changed.outputs == stage.outputs
+        monkeypatch.setattr(
+            us_runtime,
+            "US_SOURCE_MANIFEST",
+            SimpleNamespace(stage_map=lambda changed=changed: {stage.stage: changed}),
+        )
+        with pytest.raises(ValueError, match="review this stage"):
+            _assign(frame)
+
+
 def test_the_acs_person_table_never_reads_the_unsubsidized_anchor(
     frame, monkeypatch
 ) -> None:

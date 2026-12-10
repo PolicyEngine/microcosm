@@ -1446,11 +1446,16 @@ entries:
           share, co-share and zero-premium status equal its anchors the response's
           probability is the reference probability. In a run whose net premiums
           differ from the anchors, such as a later year or a reform, donor take-up
-          moves with price and ACS take-up does not. Where the ACS flag is True the
-          response could only turn take-up off, and where it is False only on, so
-          assigned_aca_ptc and the filing-gated aca_ptc (files_return_for_aca_ptc) on
-          ACS rows are overstated where net premiums rise and understated where they
-          fall.
+          moves with price and ACS take-up does not. The response applies only where
+          the potential credit (aca_ptc_before_filing_gate) is positive, and its
+          direction follows one combined index of the changes in net premium share of
+          MAGI, benchmark co-share and zero-premium status, not the net premium
+          alone: a higher premium share with a much lower co-share can raise
+          take-up. Where the ACS flag is True the response could only turn take-up
+          off, and where it is False only on, so assigned_aca_ptc and the
+          filing-gated aca_ptc (files_return_for_aca_ptc) on ACS rows are overstated
+          where the combined response would induce exit and understated where it
+          would induce entry.
       - programs: [chip, ctc, eitc, general_assistance, head_start, housing_assistance,
           lifeline, medicaid, school_meals, snap, ssi, state_benefits, tanf, wic]
         verdict: harmless
