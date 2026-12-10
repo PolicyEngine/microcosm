@@ -264,7 +264,9 @@ def test_the_reader_refuses_a_raw_age_or_sex_it_would_invent(tmp_path, column, v
     """The round-16 review's #1954 finding. The carried inputs read A_SEX and
     A_AGE with a missing or unreadable value as 0, so a sex coded 3, or
     missing, read as male, and a missing age as 0, before the cell counts'
-    own check could see them. The reader refuses each by column first."""
+    own check could see them. Since round 17 the reader refuses each by
+    column before unit construction, which would otherwise stop first on a
+    missing age (its tax units read ages as integers)."""
     path = tmp_path / "census_cps_2018.h5"
     _write_asec(path, old_weight=1.0, growth=1.0)
     person = pd.read_hdf(path, "person")
@@ -275,6 +277,54 @@ def test_the_reader_refuses_a_raw_age_or_sex_it_would_invent(tmp_path, column, v
     household.to_hdf(path, key="household", mode="a")
     with pytest.raises(BackcastInputError, match=f"{column} has 1 values"):
         sb.read_asec_year_frame(path, BASE)
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("A_SEX", "1.99999999999999999999"),
+        ("A_SEX", True),
+        ("A_SEX", 2.5),
+        ("A_AGE", np.timedelta64(64, "ns")),
+        ("A_AGE", 30 + 0j),
+        ("A_AGE", "30"),
+        ("A_AGE", -1),
+        ("A_AGE", 30.5),
+    ],
+    ids=[
+        "sex-long-decimal-text",
+        "sex-boolean",
+        "sex-fractional",
+        "age-duration",
+        "age-complex",
+        "age-text",
+        "age-negative",
+        "age-fractional",
+    ],
+)
+def test_raw_codes_are_read_as_the_file_holds_them(column, value):
+    """The round-17 review's #1954 finding. The check converted each value
+    with pandas first, so the text "1.99999999999999999999" read as sex 2, a
+    64 ns duration as age 64, and a complex age passed; and it skipped A_AGE
+    when a derived age existed, though the Social Security split reads A_AGE
+    itself. Each value is now read as the file holds it, by column, whatever
+    derived columns the table carries."""
+    person = pd.DataFrame(
+        {"A_AGE": [30, 64], "A_SEX": [1, 2], "age": [30, 64]}, dtype=object
+    )
+    person.loc[0, column] = value
+    with pytest.raises(BackcastInputError, match=f"{column} has 1 values"):
+        sb._require_raw_age_and_sex(person)
+    # Whole numbers of any number type pass, a float 64.0 among them.
+    sb._require_raw_age_and_sex(
+        pd.DataFrame({"A_AGE": [30.0, 64.0], "A_SEX": np.array([1, 2], "int8")})
+    )
+    with pytest.raises(BackcastInputError, match="A_SEX has 2 values"):
+        sb._require_raw_age_and_sex(
+            pd.DataFrame({"A_AGE": [30, 64], "A_SEX": [True, False]})
+        )
+    with pytest.raises(BackcastInputError, match="has no A_SEX"):
+        sb._require_raw_age_and_sex(pd.DataFrame({"A_AGE": [30, 64]}))
 
 
 def test_registered_pairs_and_quantities_are_named():

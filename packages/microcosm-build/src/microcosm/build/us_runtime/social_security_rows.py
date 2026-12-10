@@ -26,6 +26,7 @@ import html
 import math
 import re
 from collections.abc import Mapping
+from decimal import Decimal
 
 import pandas as pd
 
@@ -34,7 +35,7 @@ from microcosm.build.us_runtime.static_aging_backcast import (
     load_captures,
     read_capture,
 )
-from microcosm.calibrate.backcast import BackcastInputError
+from microcosm.calibrate.backcast import BackcastInputError, _as_float
 
 __all__ = [
     "AWI_CAPTURE",
@@ -125,10 +126,27 @@ def _text(fragment: str) -> str:
 
 
 def _number(text: str, what: str) -> float:
+    """A published value as the float of the decimal it writes, refused
+    when a float does not hold it to one part in 2**53 (a long decimal
+    below a float's normal range would round, and two of them to one)."""
     cleaned = text.replace(",", "")
     if not re.fullmatch(r"\d+(\.\d+)?", cleaned):
         raise BackcastInputError(f"{what} is {text!r}, not a number.")
-    return float(cleaned)
+    number = _as_float(Decimal(cleaned))
+    if number is None:
+        raise BackcastInputError(
+            f"{what} is {text!r}, which a float does not hold to one part in 2**53."
+        )
+    return number
+
+
+def _count(text: str, what: str) -> int:
+    """A published count, read from its digits as a whole number: a
+    fractional one is refused, not truncated."""
+    cleaned = text.replace(",", "")
+    if not re.fullmatch(r"\d+", cleaned):
+        raise BackcastInputError(f"{what} is {text!r}, not a whole number.")
+    return int(cleaned)
 
 
 def snapshot_retired_workers(data: bytes, year: int, month: int) -> tuple[int, float]:
@@ -164,8 +182,8 @@ def snapshot_retired_workers(data: bytes, year: int, month: int) -> tuple[int, f
     }
     if "c5" not in cells or "c4" not in cells:
         raise BackcastInputError("Snapshot Table 2's retired-worker row lacks a value.")
-    count = _number(cells["c5"], "Retired workers (thousands)")
-    return int(count), _number(cells["c4"], "Retired workers' average benefit")
+    count = _count(cells["c5"], "Retired workers (thousands)")
+    return count, _number(cells["c4"], "Retired workers' average benefit")
 
 
 #: Snapshot months the outturn reads: December 2023 to 2025, and November
@@ -443,7 +461,7 @@ def retired_workers_by_age(
         if label in rows:
             raise BackcastInputError(f"Table 5.A1.1 repeats row {label!r}.")
         rows[label] = (
-            int(_number(_text(values[start]), f"Table 5.A1.1 {label} number")),
+            _count(_text(values[start]), f"Table 5.A1.1 {label} number"),
             _number(_text(values[start + 1]), f"Table 5.A1.1 {label} average"),
         )
     missing = sorted(wanted - set(rows))

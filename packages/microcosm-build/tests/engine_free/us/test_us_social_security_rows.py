@@ -367,3 +367,18 @@ def test_the_per_age_statements_about_g_hold(g_table):
     later = g_table[g_table.period == late].set_index("age")
     assert later.g.idxmax() in range(83, 86)
     assert later.ssa.idxmax() in range(83, 86)
+
+
+def test_published_values_are_read_as_written():
+    """The round-17 review's fourth finding, for this module's parsers. A
+    value was read through a float, so a long decimal below a float's normal
+    range rounded (two of them to one value), and a count through a float
+    and then truncated. A value is now read as the decimal it writes and a
+    count from its digits."""
+    tiny = "0." + "0" * 323 + "3"
+    with pytest.raises(BackcastInputError, match="does not hold to one part"):
+        rows._number(tiny, "A value")
+    assert rows._number("2,072.5", "A value") == 2072.5
+    with pytest.raises(BackcastInputError, match="not a whole number"):
+        rows._count("53,841.7", "A count")
+    assert rows._count("53,841", "A count") == 53_841

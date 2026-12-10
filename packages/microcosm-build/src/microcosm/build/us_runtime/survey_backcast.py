@@ -40,11 +40,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from microcosm.build.us_runtime.asec_pool import (
     AsecSource,
     build_pooled_asec_unit_frame,
+    load_asec_h5_tables,
 )
 from microcosm.build.us_runtime.cps_carried import derive_us_cps_carried_inputs
 from microcosm.build.us_runtime.static_aging_backcast import (
@@ -63,6 +65,9 @@ from microcosm.calibrate.backcast import (
     ProjectionInputs,
     Quantity,
     Source,
+    _column_values,
+    _exact,
+    _shown,
     actuals_from_frame,
     measure_quantity,
 )
@@ -171,6 +176,13 @@ def read_asec_year_frame(
         tax_unit_mode: Passed to unit construction.
     """
     income_year = int(income_year)
+    # The raw codes are checked as the file holds them, before unit
+    # construction reads A_AGE (its tax units read ages as integers) and
+    # before the carried inputs read both. Census column restoration neither
+    # supplies nor replaces A_AGE or A_SEX (it refuses an A_AGE that
+    # disagrees with its member), so the file's own columns are the ones
+    # every later step reads.
+    _require_raw_age_and_sex(load_asec_h5_tables(Path(path))["person"])
     frame, pooled = build_pooled_asec_unit_frame(
         [
             AsecSource(
@@ -182,7 +194,6 @@ def read_asec_year_frame(
         target_year=income_year,
         tax_unit_mode=tax_unit_mode,
     )
-    _require_raw_age_and_sex(frame)
     frame = derive_us_cps_carried_inputs(
         frame, public_assistance_type_source=public_assistance_type_source
     )
@@ -193,43 +204,61 @@ def read_asec_year_frame(
     )
 
 
-#: The raw person columns the carried inputs read ``age`` and ``is_female``
-#: from when a frame lacks them, and the values each must hold.
-_RAW_CELLS = (
-    ("age", "A_AGE", "a whole number of years from 0 to 150"),
-    ("is_female", "A_SEX", "1 (male) or 2 (female)"),
+#: The raw person codes unit construction and the carried inputs read, and
+#: the codes each may hold.
+_RAW_CODES = (
+    ("A_AGE", "a whole number of years from 0 to 150", tuple(range(151))),
+    ("A_SEX", "1 (male) or 2 (female)", (1, 2)),
 )
 
 
-def _require_raw_age_and_sex(frame: Frame) -> None:
-    """Refuse a survey frame whose age or sex the carried inputs would
-    invent. When the frame lacks ``age`` or ``is_female``,
-    :func:`~microcosm.build.us_runtime.cps_carried.derive_us_cps_carried_inputs`
-    reads them from ``A_AGE`` and ``A_SEX``: a missing or unreadable value
-    as 0, and an absent column as zeros. That is an age of 0, or a sex that
-    is not female (a code of 3 too), so a cell count would misplace the
-    person. Each such value is refused by column, as the cell counts refuse
-    a missing ``age`` or ``is_female``."""
-    person = frame.person
-    for column, raw, meaning in _RAW_CELLS:
-        if column in person.columns:
-            continue
+def _require_raw_age_and_sex(person: pd.DataFrame) -> None:
+    """Refuse a survey file whose raw age or sex is not a whole code.
+
+    Unit construction reads ``A_AGE`` as an integer, the carried inputs read
+    ``A_AGE`` and ``A_SEX`` for ``age`` and ``is_female`` (a missing or
+    unreadable value as 0, so a sex coded 3 reads as male), and the Social
+    Security split reads ``A_AGE`` on its own, whatever derived age a file
+    carries. Each code is read as the file holds it, never converted first:
+    an integer, or a float or decimal holding a whole number (64.0 is 64),
+    in the code's range. A string, a boolean, a duration, a complex number
+    or a fraction is refused, so no value is rounded or truncated into a
+    valid code (30.5 is refused, not read as 30). Age and sex are refused
+    separately, each naming examples."""
+    for raw, meaning, codes in _RAW_CODES:
         if raw not in person.columns:
             raise BackcastInputError(
-                f"The survey frame has neither {column} nor {raw}; the carried "
-                f"inputs would read every person's {column} as 0."
+                f"The survey file's person table has no {raw}; each person "
+                f"needs {meaning}."
             )
-        values = pd.to_numeric(person[raw], errors="coerce")
-        if raw == "A_SEX":
-            valid = values.isin([1, 2])
+        values = _column_values(person[raw])
+        kind = values.dtype.kind
+        if kind in "iuf":
+            # Compared exactly: NumPy compares a float with a small integer
+            # without rounding either, and NaN equals no code.
+            valid = np.isin(values, codes)
+        elif kind == "O":
+            allowed = set(codes)
+            valid = np.array([_is_code(value, allowed) for value in values], dtype=bool)
         else:
-            valid = (values >= 0) & (values <= 150) & (values == values.round())
-        bad = int((~valid.fillna(False).astype(bool)).sum())
-        if bad:
+            # Booleans, durations, dates, complex numbers or text.
+            valid = np.zeros(len(values), dtype=bool)
+        bad = np.flatnonzero(~valid)
+        if len(bad):
+            examples = ", ".join(_shown(value) for value in values[bad[:3]])
             raise BackcastInputError(
-                f"The survey frame's {raw} has {bad} values that are missing or "
-                f"not {meaning}; the carried inputs would read them as 0."
+                f"The survey file's {raw} has {len(bad)} values that are "
+                f"missing or not {meaning}, for example {examples}."
             )
+
+
+def _is_code(value: object, allowed: set[int]) -> bool:
+    """Whether one stored value is a whole number in ``allowed``, read
+    exactly (a boolean is not a code)."""
+    if type(value) in (bool, np.bool_):
+        return False
+    exact = _exact(value)
+    return exact is not None and exact.denominator == 1 and exact.numerator in allowed
 
 
 def _cell_counts(frame: Frame, year: int) -> pd.DataFrame:
