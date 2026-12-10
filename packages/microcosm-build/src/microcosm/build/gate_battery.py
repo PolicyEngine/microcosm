@@ -1541,7 +1541,8 @@ class GateBatteryRun:
     A posture that must keep going past failed gates (an evidence build, a
     dry run) runs every phase and never calls :meth:`enforce`: nothing is
     marked blocked, every phase is recorded, and the report stays
-    unshippable while a release-blocking entry has not passed.
+    unshippable while a release-blocking entry has not passed, unless the
+    run waives a failure its gate measured.
 
     Args:
         gates: The country's gate manifest.
@@ -1565,10 +1566,12 @@ class GateBatteryRun:
             manifest uses any.
         waivers: The entries the build waives, each with the flags or
             reasons that waive it. Each must be declared ``waivable``. A
-            waived entry's measured failure is recorded and does not block
-            (:func:`blocking_outcomes`); the report still records the
-            failure, so it is not shippable. Carried in the report and its
-            attestation when any is in force.
+            waived entry's measured failure is recorded as ``failed`` and
+            neither blocks (:func:`blocking_outcomes`) nor keeps the report
+            from shipping, as an allow flag lets a build go on today. A
+            failure the battery failed closed, and absent evidence, are not
+            waived. Carried in the report and its attestation when any is in
+            force.
     """
 
     def __init__(
@@ -2018,7 +2021,13 @@ class GateBatteryRun:
         policy_sha256 = self._policy_sha256()
         recorded = set(self._phase_reports)
         blocking_ok = all(
-            outcome.status in _SHIPPABLE_STATUSES
+            (
+                outcome.status in _SHIPPABLE_STATUSES
+                # A failure the gate measured on an entry the run waives
+                # ships: the check file lets the run waive the entry, and the
+                # report and its attestation record the waiver.
+                or (outcome.entry.id in self._waivers and _measured_failure(outcome))
+            )
             # A stage's outcome counts only once its phase is recorded; a
             # declared excuse, or one the run's conditions give, holds
             # whether or not its phase ran.

@@ -595,8 +595,9 @@ class TestWaivers:
         report = _report(tmp_path)
         assert report["gates"]["t_waivable"]["status"] == "failed"
         assert report["gates"]["t_waivable"]["failures"] == ["exported_nonzero failed"]
-        # Recorded, not excused: the report does not ship.
-        assert report["shippable"] is False
+        # Recorded as failed, and the waiver lets the report ship, as an allow
+        # flag lets a build go on today.
+        assert report["shippable"] is True
         assert report["blocked_at_phase"] is None
         assert report["waivers"] == {"t_waivable": ["--allow-x"]}
         assert report["attestation"]["waivers"] == report["waivers"]
@@ -635,6 +636,44 @@ class TestWaivers:
         with pytest.raises(GateBatteryBlockedError) as blocked:
             run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
         assert blocked.value.blocking_gate_ids == ("t_waivable",)
+        assert _report(tmp_path)["shippable"] is False
+
+    def test_a_waived_failure_ships_only_once_its_phase_is_recorded(self, tmp_path):
+        manifest = _manifest([_entry("t_waivable", waivable=True)])
+        run = _run(
+            tmp_path,
+            manifest,
+            {"exported_nonzero": _binding("exported_nonzero", passes=False)},
+            waivers={"t_waivable": ("--allow-x",)},
+        )
+        run.run_phase("preflight", EvidenceContext())
+        (waived,) = run.evaluate_entries(["t_waivable"], EvidenceContext())
+        assert waived.status is GateStatus.FAILED
+        assert run.report_payload()["shippable"] is False
+
+        run.record_phase(assemble_phase_report(manifest, "terminal", [waived]))
+
+        assert run.report_payload()["shippable"] is True
+
+    def test_a_failure_on_a_waivable_entry_the_run_does_not_waive_blocks(
+        self, tmp_path
+    ):
+        run = _run(
+            tmp_path,
+            self._waivable(),
+            {
+                "exported_nonzero": _binding("exported_nonzero", passes=False),
+                "nonconstant_columns": _binding("nonconstant_columns"),
+                "support": _binding("support"),
+            },
+        )
+        run.run_phase("preflight", EvidenceContext())
+        run.run_phase("terminal", EvidenceContext())
+
+        with pytest.raises(GateBatteryBlockedError) as blocked:
+            run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+        assert blocked.value.blocking_gate_ids == ("t_waivable",)
+        assert _report(tmp_path)["shippable"] is False
 
     def test_a_waiver_does_not_excuse_absent_evidence(self, tmp_path):
         run = _run(

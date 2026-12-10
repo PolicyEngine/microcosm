@@ -187,7 +187,9 @@ Five statuses, one per declared entry per report:
 | `not_applicable` | Declared with a reviewed reason not to run, or an `applies_when` entry whose condition is false on this run. Reported even if its phase never ran. |
 | `unreached` | Its phase never ran because an earlier phase blocked, or, in a phase evaluated stage by stage, an earlier stage of the same phase blocked before this entry's stage ran. Its reason then names the entry that blocked, and `blocked_at_phase` is that phase. An entry the run itself evaluated at its stage is never `unreached`. |
 
-`passed` and `not_applicable` are the only shippable statuses.
+`passed` and `not_applicable` are the only shippable statuses, with one
+exception: a `failed` entry the run waives ships when its gate measured the
+failure (see [run conditions and waivers](#run-conditions-and-waivers)).
 
 Blocking is a two-axis decision at each phase boundary:
 
@@ -268,7 +270,8 @@ report check refuses a phase that stopped part way.
 A posture that must keep going past failed gates, such as an evidence build
 or a dry run, runs every phase and never calls `enforce`. Every phase is
 recorded, nothing is marked blocked, and the report stays unshippable while a
-release-blocking entry has not passed.
+release-blocking entry has not passed, unless the run waives a failure its
+gate measured.
 
 The report carries no signature, and writing it needs no key. Its
 attestation (schema 7) records the SHA-256 digests of the gates manifest,
@@ -313,9 +316,10 @@ waives with the flags or reasons that waive them:
 The run refuses an entry that is not declared waivable. It passes its
 waivers to `blocking_outcomes` (`waived`), `enforce` and `record_phase`;
 its own `blocking_outcomes(outcomes)` applies them, with its posture, to the
-outcomes of a stage. A waived failure stays `failed` in the report, so the
-report is not shippable: the waiver lets the build go on, and the report
-still says the gate failed.
+outcomes of a stage. A waived failure stays `failed` in the report, with
+the waiver beside it, and it does not keep the report from shipping, as an
+allow flag lets a build go on today. A failure the battery failed closed,
+and absent evidence, still block, and the report does not ship.
 
 The report and its attestation carry `conditions` when the manifest uses
 any, and `waivers` when one is in force. A report of a run with neither
