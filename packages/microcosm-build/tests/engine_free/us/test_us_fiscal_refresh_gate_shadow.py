@@ -398,16 +398,14 @@ def test_waivers_and_flag_overrides_are_recorded_by_entry(tmp_path, release):
         input_mass_relative_tolerance=0.2,
     )
     waivers = release._national_gate_waivers(args)
-    assert waivers["us_national_input_mass_reference"] == ["--allow-input-mass-drift"]
+    assert waivers["us_national_export_input_mass"] == ["--allow-input-mass-drift"]
     assert waivers["us_national_esi_premiums_anchor"] == ["--allow-esi-premium-gaps"]
     assert "us_national_ecps_parity" not in waivers
     overrides = us_flag_overrides(gates, us_gate_specs("us_national"), args)
     assert overrides == {
-        entry_id: {"relative_tolerance": {"declared": 0.5, "runtime": 0.2}}
-        for entry_id in (
-            "us_national_input_mass_reference",
-            "us_national_export_input_mass",
-        )
+        "us_national_export_input_mass": {
+            "relative_tolerance": {"declared": 0.5, "runtime": 0.2}
+        }
     }
     # A build has no tier, so no tier waives a terminal entry: the build
     # records its terminal failures and refuses as the certified tier did

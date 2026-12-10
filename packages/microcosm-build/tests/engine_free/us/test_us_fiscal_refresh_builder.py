@@ -10376,7 +10376,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             # must arrive here, failures intact, and ride the single
             # terminal batch. Emitting from the argument (the real
             # function's contract) proves the un-raised object reached us.
-            degenerate_gate = args[8]
+            degenerate_gate = args[7]
             assert degenerate_gate is not None
             assert not degenerate_gate.passed
             return [
@@ -23733,7 +23733,6 @@ def test_a_build_its_certification_checks_refused_is_no_reference(
 @pytest.mark.parametrize(
     ("flag", "role"),
     [
-        ("--input-mass-reference-h5", "dataset"),
         ("--export-input-mass-reference-h5", "dataset"),
         ("--incumbent-diagnostics", "calibration_diagnostics"),
     ],
@@ -24544,7 +24543,7 @@ _SAMPLED_BASE_BYTES = b"sampled base"
 _SAMPLED_HOUSEHOLDS = 9_000
 
 #: The checks a sample build records as information (tracker task 1.9 · 2):
-#: the 25 whose verdict depends on the number of households and the 10 whose
+#: the 24 whose verdict depends on the number of households and the 10 whose
 #: dependence the code does not settle, less the two exact-k checks (a sample
 #: build cannot run --exact-k) and the reform-coverage smoke (certification's,
 #: which refuses a sample build).
@@ -24560,7 +24559,6 @@ _SAMPLE_SIZE_DEPENDENT_CHECKS = (
     "us_national_ssi_take_up",
     "us_national_medicaid_take_up",
     "us_national_snap_state_take_up",
-    "us_national_input_mass_reference",
     "us_national_degenerate_input",
     "us_national_ecps_parity",
     "us_national_ssi_take_up_final",
@@ -25124,7 +25122,7 @@ def test_a_sample_run_records_its_household_count_checks_instead_of_failing() ->
         == []
     )
     assert checks.enforced("us_national_pregnancy", ["share 0.1"]) == ["share 0.1"]
-    assert checks.is_informational("us_national_input_mass_reference") is True
+    assert checks.is_informational("us_national_degenerate_input") is True
     assert checks.is_informational("us_national_pregnancy") is False
     record = checks.record()
     farm_reason = builder.US_SAMPLE_INFORMATIONAL_CHECKS[
@@ -25152,7 +25150,7 @@ def test_a_sample_run_records_its_household_count_checks_instead_of_failing() ->
         plain.enforced("us_national_release_gates.zero_support_targets", zero_support)
         == zero_support
     )
-    assert plain.is_informational("us_national_input_mass_reference") is False
+    assert plain.is_informational("us_national_degenerate_input") is False
     assert plain.record() is None
 
 
@@ -25305,7 +25303,6 @@ def test_a_sample_builds_files_start_no_later_build_and_judge_none(
             "--export-input-mass-reference-h5",
             str(tmp_path / "reference.h5"),
         ],
-        ["--input-mass-reference-h5", str(sample_h5)],
         ["--export-input-mass-reference-h5", str(sample_h5)],
         ["--incumbent-diagnostics", str(diagnostics)],
     )

@@ -635,25 +635,3 @@ def test_the_release_export_gate_refuses_lost_line_32_mass(
     )
     assert not gate.passed
     assert gate.failures[0].startswith("partnership_income:")
-
-
-def test_the_release_base_gate_reads_line_32_on_the_reference_terms(
-    builder, monkeypatch, tmp_path
-) -> None:
-    frames = _sentinel_frames(
-        monkeypatch,
-        builder,
-        carriers_from=("base", "reference"),
-        base=EXPORT,
-        reference=REFERENCE,
-    )
-    monkeypatch.setattr(builder, "load_us_frame", lambda path: frames["reference"])
-    gate = builder._input_mass_reference_gate(
-        frames["base"],
-        reference_h5=tmp_path / "populace_us_2024.h5",
-        relative_tolerance=TOLERANCE,
-        minimum_reference_total=FLOOR,
-    )
-    assert gate is not None
-    assert gate.passed, gate.failures
-    assert gate.details["partnership_income_counts"] == BOTH_COLUMNS

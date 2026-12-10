@@ -1183,22 +1183,6 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             parameters=frozenset({"tolerance"}),
         ),
         USGateSpec(
-            check="input_mass_parity",
-            legacy_name="input_mass_parity",
-            gate="tool:us_input_mass_parity_gate",
-            positional=("candidate_input_mass_totals", "reference_input_mass_totals"),
-            arguments={
-                "carriers": "input_mass_carriers",
-                "candidate_name": "input_mass_candidate_name",
-                "reference_name": "input_mass_reference_name",
-            },
-            parameters=frozenset({"relative_tolerance", "minimum_reference_total"}),
-            flags={
-                "relative_tolerance": "input_mass_relative_tolerance",
-                "minimum_reference_total": "input_mass_minimum_reference_total",
-            },
-        ),
-        USGateSpec(
             check="degenerate_input_signal",
             legacy_name="degenerate_input_signal",
             gate="tool:_degenerate_input_signal_gate",
@@ -1256,7 +1240,6 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                     "base_population_gate",
                     "incumbent_diagnostics",
                     "immigration_gate",
-                    "input_mass_reference_gate",
                     "degenerate_input_gate",
                     "ecps_parity_gate",
                     "hours_worked_gate",

@@ -1324,8 +1324,8 @@ It differs from a full build in these ways:
   full build's default and a third of the sampled households, so every
   batched step runs in at least three batches. An explicit value above that
   third, or `0`, is refused.
-- Checks. 35 checks are recorded as information instead of failing the
-  build: the 25 whose verdict can change with about twenty times fewer
+- Checks. 34 checks are recorded as information instead of failing the
+  build: the 24 whose verdict can change with about twenty times fewer
   households, and the 10 whose dependence on the household count the code
   does not settle (the full-file value that decides them is not recorded).
   `US_SAMPLE_INFORMATIONAL_CHECKS` in the release tool lists them, each with
@@ -1348,8 +1348,8 @@ It differs from a full build in these ways:
   (`qrf_tail_register`, `export_input_mass`, `degenerate_input_register`,
   `ecps_parity_register`, `input_coverage_register` and
   `zero_support_preview`) hold only recorded checks. The recorded
-  reported-coverage vintage and input-mass reference results leave
-  `pre_solve_battery` for `pre_solve_battery_recorded_on_sample`, and the
+  reported-coverage vintage result leaves `pre_solve_battery` for
+  `pre_solve_battery_recorded_on_sample`, and the
   export re-grade of the reported-coverage vintage leaves
   `export_signal_regrades` for `export_signal_regrades_recorded_on_sample`.
   A check the dry run could not evaluate, or a QRF tail register it could
@@ -1381,8 +1381,8 @@ calibrate a sample under an ID that claims none. The release refuses any
 file under its `--out` as `--base-h5` (even beside
 `--export-input-mass-reference-h5`), `--selection-source-h5`,
 `--selection-source-manifest`, `--warm-start-calibration-npz`,
-`--ssi-take-up-prior-weight-basis`, `--input-mass-reference-h5`,
-`--export-input-mass-reference-h5` or `--incumbent-diagnostics`. The
+`--ssi-take-up-prior-weight-basis`, `--export-input-mass-reference-h5` or
+`--incumbent-diagnostics`. The
 preflight (`tools/preflight_us_release_gates.py`) refuses its H5 as
 `--export-input-mass-reference-h5`, and the probe
 (`tools/probe_us_post_export.py`) refuses its directories and files as the

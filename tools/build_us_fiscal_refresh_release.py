@@ -1484,22 +1484,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--input-mass-reference-h5",
-        type=Path,
-        help=(
-            "Optional certified release H5 whose persisted PolicyEngine input "
-            "mass the RAW BASE frame must carry. Catches a rebuilt base "
-            "pipeline that silently drops input bases the incumbent populates "
-            "(issue #278: IRA/HSA/pension-contribution/childcare inputs). NOTE: "
-            "this compares the PRE-calibration base to the reference, so a "
-            "certified (calibrated) reference will over-fire on PUF-imputed "
-            "income columns the raw base structurally under-reports; use it "
-            "only when the reference is itself an uncalibrated base of the same "
-            "lineage. For the calibrated-export comparison, use "
-            "--export-input-mass-reference-h5 (microcosm#327)."
-        ),
-    )
-    parser.add_argument(
         "--export-input-mass-reference-h5",
         type=Path,
         help=(
@@ -1509,8 +1493,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "scales PUF-imputed income up toward SOI/CBO targets, so comparing "
             "the export to the raw base flags those correct gains; a certified "
             "reference puts them in-band while a genuine #278 zeroing still "
-            "fails. Distinct from --input-mass-reference-h5, which gates the "
-            "raw base and must not use a calibrated reference."
+            "fails."
         ),
     )
     parser.add_argument(
@@ -1519,7 +1502,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=0.5,
         help=(
             "Maximum allowed relative drift of a persisted input column's "
-            "weighted total in the input-mass parity gates."
+            "weighted total in the export input-mass parity gate."
         ),
     )
     parser.add_argument(
@@ -2943,7 +2926,7 @@ US_FAILED_BUILD_WEIGHT_EVIDENCE = (
 )
 
 #: The options whose file is a reference a gate judges this build against:
-#: the two input-mass references, and the incumbent diagnostics a critical
+#: the export input-mass reference, and the incumbent diagnostics a critical
 #: target may improve on. A failed build's files are refused there, as the
 #: release-gate preflight refuses them as its export input-mass reference.
 #: As a starting point (--base-h5, --selection-source-h5,
@@ -2953,7 +2936,6 @@ US_FAILED_BUILD_WEIGHT_EVIDENCE = (
 #: --export-input-mass-reference-h5, since without one the export input-mass
 #: gate judges the export against its base (review of #1681).
 _REFERENCE_OPTIONS = (
-    ("input_mass_reference_h5", "--input-mass-reference-h5"),
     ("export_input_mass_reference_h5", "--export-input-mass-reference-h5"),
     ("incumbent_diagnostics", "--incumbent-diagnostics"),
 )
@@ -3364,12 +3346,6 @@ US_SAMPLE_INFORMATIONAL_CHECKS: Mapping[str, _SampleInformationalCheck] = {
         "A small state can have sampled households but no SNAP-eligible SPM "
         "unit, which the per-state test of a positive count with zero "
         "eligible weight fails.",
-    ),
-    "us_national_input_mass_reference": _size_dependent(
-        "us_national_input_mass_reference",
-        "Compares the sample's input totals with a full-size reference: a "
-        "column whose total sits on few records can move beyond 50% or fall "
-        "to zero.",
     ),
     "us_national_degenerate_input": _size_dependent(
         "us_national_degenerate_input",
@@ -12695,55 +12671,6 @@ def _esi_anchor_feed_evidence(
     }
 
 
-def _input_mass_reference_gate(
-    base_frame: Frame,
-    *,
-    reference_h5: Path | None,
-    relative_tolerance: float,
-    minimum_reference_total: float,
-) -> GateResult | None:
-    """Gate the base frame's persisted input mass against a certified release.
-
-    A rebuilt base pipeline can drop input bases the incumbent release
-    carries (issue #278: IRA/HSA/pension-contribution/childcare inputs) while
-    every calibration target still fits. Comparing weighted totals of the
-    engine's input variables against the reference release catches that
-    before calibration burns hours on a base that cannot score those reforms.
-    """
-    if reference_h5 is None:
-        shadow_not_run(
-            "us_national_input_mass_reference",
-            "no --input-mass-reference-h5 was given",
-        )
-        return None
-    input_variables = _engine_input_variables()
-    reference_frame = load_us_frame(reference_h5)
-    candidate_totals = us_input_mass_totals(base_frame, columns=input_variables)
-    reference_totals = us_input_mass_totals(reference_frame, columns=input_variables)
-    carriers = us_line_32_carriers(base_frame, reference_frame)
-    return shadow_gate(
-        "us_national_input_mass_reference",
-        lambda: us_input_mass_parity_gate(
-            candidate_totals,
-            reference_totals,
-            carriers=carriers,
-            candidate_name="base_frame",
-            reference_name=reference_h5.name,
-            relative_tolerance=relative_tolerance,
-            minimum_reference_total=minimum_reference_total,
-        ),
-        lambda: EvidenceContext(
-            artifacts={
-                "candidate_input_mass_totals": candidate_totals,
-                "reference_input_mass_totals": reference_totals,
-                "input_mass_carriers": carriers,
-                "input_mass_candidate_name": "base_frame",
-                "input_mass_reference_name": reference_h5.name,
-            }
-        ),
-    )
-
-
 def _retire_ecps_reference_layers(
     nonzero_shares: Mapping[str, float],
     engine_inputs: Collection[str],
@@ -12848,10 +12775,9 @@ def _ecps_parity_gate(
 
     The launch contract for replacing the enhanced-CPS: every layer the
     incumbent populates, the candidate must populate or exempt by documented
-    name (microcosm #313). Unlike :func:`_input_mass_reference_gate`, whose
-    reference mass is recomputed live from a reference H5, the parity reference
-    is a *pinned* per-variable nonzero-share file computed once from the
-    sha-verified incumbent artifact — a candidate cannot move the bar by
+    name (microcosm #313). The parity reference is not recomputed live from
+    a reference H5: it is a *pinned* per-variable nonzero-share file computed
+    once from the sha-verified incumbent artifact — a candidate cannot move the bar by
     changing which reference it is compared against. The candidate's own shares
     are measured live over the engine's input-variable surface (formula-owned
     excluded, so a formula-owned output the engine computes is never a parity
@@ -14711,17 +14637,15 @@ def _pre_solve_gate_failures(
     pregnancy_gate: GateResult | None = None,
     reported_coverage_vintage_gate: GateResult | None = None,
     snap_discretionary_exemption_gate: GateResult | None = None,
-    input_mass_reference_gate: GateResult | None = None,
     degenerate_input_gate: GateResult | None = None,
     ecps_parity_gate: GateResult | None = None,
 ) -> list[str]:
     """The release failure lines of the gates graded before the solve.
 
-    The frame-signal, input-mass-reference, degenerate-input and eCPS
-    parity groups of :func:`_release_gate_failures`, in its order and
-    wording. They depend on the staged frame alone, so
-    ``--dry-run-gates-report`` reports them from the same function. Pass
-    ``None`` for a gate the caller does not enforce.
+    The frame-signal, degenerate-input and eCPS parity groups of
+    :func:`_release_gate_failures`, in its order and wording. They depend on
+    the staged frame alone, so ``--dry-run-gates-report`` reports them from
+    the same function. Pass ``None`` for a gate the caller does not enforce.
     """
     failures: list[str] = []
     if target_profile_gate is not None and not target_profile_gate.passed:
@@ -14778,11 +14702,6 @@ def _pre_solve_gate_failures(
         failures.extend(
             f"SNAP discretionary-exemption signal failed: {failure}"
             for failure in snap_discretionary_exemption_gate.failures
-        )
-    if input_mass_reference_gate is not None and not input_mass_reference_gate.passed:
-        failures.extend(
-            f"Input mass parity failed: {failure}"
-            for failure in input_mass_reference_gate.failures
         )
     if degenerate_input_gate is not None and not degenerate_input_gate.passed:
         failures.extend(
@@ -14883,7 +14802,6 @@ def _release_gate_failures(
     base_population_gate: GateResult | None = None,
     incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
     immigration_gate: GateResult | None = None,
-    input_mass_reference_gate: GateResult | None = None,
     degenerate_input_gate: GateResult | None = None,
     ecps_parity_gate: GateResult | None = None,
     hours_worked_gate: GateResult | None = None,
@@ -14905,7 +14823,6 @@ def _release_gate_failures(
         pregnancy_gate=pregnancy_gate,
         reported_coverage_vintage_gate=reported_coverage_vintage_gate,
         snap_discretionary_exemption_gate=snap_discretionary_exemption_gate,
-        input_mass_reference_gate=input_mass_reference_gate,
         degenerate_input_gate=degenerate_input_gate,
         ecps_parity_gate=ecps_parity_gate,
     )
@@ -15343,7 +15260,6 @@ def _write_release_calibration_diagnostics(
     support_value_repairs: Mapping[str, object] | None,
     audit_export_targets: bool,
     immigration_gate: GateResult | None = None,
-    input_mass_reference_gate: GateResult | None = None,
     hours_worked_gate: GateResult | None = None,
     snap_take_up_gate: GateResult | None = None,
     eligibility_inputs_gate: GateResult | None = None,
@@ -15513,15 +15429,10 @@ def _write_release_calibration_diagnostics(
                 else None
             ),
             "documented_absent_inputs": dict(US_DOCUMENTED_ABSENT_INPUTS),
-            "input_mass_reference": (
-                {
-                    "passed": input_mass_reference_gate.passed,
-                    "failures": list(input_mass_reference_gate.failures),
-                    "details": dict(input_mass_reference_gate.details),
-                }
-                if input_mass_reference_gate is not None
-                else None
-            ),
+            # The base-versus-reference input-mass check is gone
+            # (microcosm#1585 item 11); the key stays, null as every build
+            # without --input-mass-reference-h5 wrote it.
+            "input_mass_reference": None,
             "ecps_parity": (
                 {
                     "passed": ecps_parity_gate.passed,
@@ -16196,7 +16107,6 @@ def _build_manifests(
     base_population_gate: GateResult | None = None,
     incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
     immigration_gate: GateResult | None = None,
-    input_mass_reference_gate: GateResult | None = None,
     degenerate_input_gate: GateResult | None = None,
     ecps_parity_gate: GateResult | None = None,
     hours_worked_gate: GateResult | None = None,
@@ -16336,7 +16246,6 @@ def _build_manifests(
             base_population_gate,
             incumbent_diagnostics,
             immigration_gate,
-            input_mass_reference_gate,
             degenerate_input_gate,
             ecps_parity_gate=ecps_parity_gate,
             hours_worked_gate=hours_worked_gate,
@@ -18153,7 +18062,6 @@ class _ReleaseDryRun:
         target_specs: Sequence[TargetSpec],
         early_terminal_gate_failures: Sequence[str],
         pre_solve_gates: Mapping[str, GateResult | None],
-        input_mass_reference_gate: GateResult | None,
         degenerate_input_gate: GateResult,
         ecps_parity_gate: GateResult,
         binding: Mapping[str, object],
@@ -18174,7 +18082,6 @@ class _ReleaseDryRun:
             target_specs=target_specs,
             early_terminal_gate_failures=early_terminal_gate_failures,
             pre_solve_gates=pre_solve_gates,
-            input_mass_reference_gate=input_mass_reference_gate,
             degenerate_input_gate=degenerate_input_gate,
             ecps_parity_gate=ecps_parity_gate,
             evidence_owner_patterns=evidence_owner_patterns,
@@ -18371,7 +18278,6 @@ def _release_dry_run_checks(
     target_specs: Sequence[TargetSpec],
     early_terminal_gate_failures: Sequence[str],
     pre_solve_gates: Mapping[str, GateResult | None],
-    input_mass_reference_gate: GateResult | None,
     degenerate_input_gate: GateResult,
     ecps_parity_gate: GateResult,
     evidence_owner_patterns: Sequence[tuple[str, str]] = (),
@@ -18423,19 +18329,12 @@ def _release_dry_run_checks(
 
     def pre_solve_battery() -> CheckResult:
         enforced_gates = dict(pre_solve_gates)
-        reference_gate = (
-            None if args.allow_input_mass_drift else input_mass_reference_gate
-        )
         if sample_build:
             # Recorded as information: pre_solve_battery_recorded_on_sample.
             enforced_gates.pop("reported_coverage_vintage_gate", None)
-            reference_gate = None
         lines = [
             *early_terminal_gate_failures,
-            *_pre_solve_gate_failures(
-                **enforced_gates,
-                input_mass_reference_gate=reference_gate,
-            ),
+            *_pre_solve_gate_failures(**enforced_gates),
         ]
         release_lines["pre_solve_battery"] = lines
         return certain_lines_check(
@@ -18445,9 +18344,8 @@ def _release_dry_run_checks(
                 "every check a sample build enforces before the solve passes on "
                 "the staged frame"
                 if sample_build
-                else "every signal, take-up, input-mass-reference and early "
-                "terminal gate the release grades before the solve passes on "
-                "the staged frame"
+                else "every signal, take-up and early terminal gate the "
+                "release grades before the solve passes on the staged frame"
             ),
             failed_summary=(
                 f"{len(lines)} line(s) the release has already decided before "
@@ -18457,25 +18355,20 @@ def _release_dry_run_checks(
         )
 
     def pre_solve_recorded_on_sample() -> CheckResult:
-        # The two pre-solve checks a sample build records, each with its own
-        # verdict, as the build records it whatever --allow-input-mass-drift
-        # says.
+        # The pre-solve check a sample build records, with its own verdict.
         lines = _pre_solve_gate_failures(
             reported_coverage_vintage_gate=pre_solve_gates.get(
                 "reported_coverage_vintage_gate"
             ),
-            input_mass_reference_gate=input_mass_reference_gate,
         )
         return certain_lines_check(
             "pre_solve_battery_recorded_on_sample",
             lines=lines,
             passed_summary=(
-                "the reported-coverage vintage and input-mass reference checks "
-                "pass on the staged frame"
+                "the reported-coverage vintage check passes on the staged frame"
             ),
             failed_summary=(
-                f"{len(lines)} line(s) of the reported-coverage vintage and "
-                "input-mass reference checks"
+                f"{len(lines)} line(s) of the reported-coverage vintage check"
             ),
         )
 
@@ -18738,10 +18631,7 @@ def _release_dry_run_checks(
         run(
             "pre_solve_battery_recorded_on_sample",
             pre_solve_recorded_on_sample,
-            recorded=(
-                "us_national_reported_coverage_vintage",
-                "us_national_input_mass_reference",
-            ),
+            recorded=("us_national_reported_coverage_vintage",),
         )
     run("qrf_tail_register", qrf_tail, recorded_groups["qrf_tail_register"])
     run("export_input_mass", export_input_mass, recorded_groups["export_input_mass"])
@@ -18772,12 +18662,6 @@ def _release_dry_run_checks(
         # build for a certification to own that refusal in.
         refused_before_solve: set[str] = set()
         if not early_terminal_gate_failures:
-            if (
-                input_mass_reference_gate is not None
-                and not input_mass_reference_gate.passed
-                and not args.allow_input_mass_drift
-            ):
-                refused_before_solve.add("pre_solve_battery")
             if not degenerate_input_gate.passed:
                 refused_before_solve.add("degenerate_input_register")
             if not ecps_parity_gate.passed and not args.allow_ecps_parity_gaps:
@@ -20535,7 +20419,7 @@ _NATIONAL_GATE_WAIVERS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "allow_input_mass_drift",
         "--allow-input-mass-drift",
-        ("us_national_input_mass_reference", "us_national_export_input_mass"),
+        ("us_national_export_input_mass",),
     ),
     (
         "allow_ecps_parity_gaps",
@@ -23453,61 +23337,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 for failure in esi_premiums_base_gate.failures
             )
         )
-    if telemetry is not None and args.input_mass_reference_h5 is not None:
-        telemetry.stage(
-            "input_mass_reference_gate",
-            message="Gating base-frame input mass against the reference release.",
-        )
-    input_mass_reference_gate = _input_mass_reference_gate(
-        base_frame,
-        reference_h5=args.input_mass_reference_h5,
-        relative_tolerance=args.input_mass_relative_tolerance,
-        minimum_reference_total=args.input_mass_minimum_reference_total,
-    )
-    if (
-        input_mass_reference_gate is not None
-        and sample_checks.fails(
-            "us_national_input_mass_reference", input_mass_reference_gate
-        )
-        and not args.allow_input_mass_drift
-    ):
-        # Degraded pre-solve (PR #557 rounds 2-3): when the retirement
-        # boundary already failed, this raise would supersede the specific
-        # missing-leaf diagnosis. The gate object already rides
-        # _release_gate_failures into the single terminal batch, so the
-        # degraded branch simply does NOT raise — no duplicate append — and
-        # its telemetry is guarded so a reporting crash cannot mask the
-        # pending diagnosis (the #547 secure-before-report pattern). A green
-        # run keeps today's fail-fast raise.
-        if early_terminal_gate_failures or dry_run is not None:
-            try:
-                if telemetry is not None:
-                    telemetry.stage(
-                        "input_mass_reference_gate",
-                        status="failed",
-                        message="Base-frame input mass parity gate failed.",
-                        failures=list(input_mass_reference_gate.failures),
-                    )
-            except Exception as error:
-                early_terminal_gate_failures.append(
-                    "Input-mass gate failure telemetry crashed in degraded "
-                    f"mode; recorded instead of masking the diagnosis: {error}"
-                )
-        else:
-            if telemetry is not None:
-                telemetry.stage(
-                    "input_mass_reference_gate",
-                    status="failed",
-                    message="Base-frame input mass parity gate failed.",
-                    failures=list(input_mass_reference_gate.failures),
-                )
-            raise RuntimeError(
-                "Release gates failed: "
-                + "; ".join(
-                    f"Input mass parity failed: {failure}"
-                    for failure in input_mass_reference_gate.failures
-                )
-            )
     degenerate_input_engine = PolicyEngineUSEngine()
     degenerate_input_gate = shadow_gate(
         "us_national_degenerate_input",
@@ -23732,7 +23561,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     snap_discretionary_exemption_gate
                 ),
             },
-            input_mass_reference_gate=input_mass_reference_gate,
             degenerate_input_gate=degenerate_input_gate,
             ecps_parity_gate=ecps_parity_gate,
             evidence_owner_patterns=evidence_failure_owner_patterns,
@@ -24518,12 +24346,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             incumbent_fit_gate=exact_k_incumbent_fit_gate,
             puf_tail_gate=exact_k_puf_tail_gate,
         )
-    enforced_input_mass_reference_gate = (
-        None
-        if args.allow_input_mass_drift
-        or sample_checks.is_informational("us_national_input_mass_reference")
-        else input_mass_reference_gate
-    )
     enforced_ecps_parity_gate = (
         None
         if args.allow_ecps_parity_gaps
@@ -24551,7 +24373,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 base_population_gate,
                 incumbent_diagnostics,
                 immigration_gate,
-                enforced_input_mass_reference_gate,
                 enforced_degenerate_input_gate,
                 ecps_parity_gate=enforced_ecps_parity_gate,
                 hours_worked_gate=hours_worked_gate,
@@ -24574,9 +24395,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                             "base_population_gate": base_population_gate,
                             "incumbent_diagnostics": incumbent_diagnostics,
                             "immigration_gate": immigration_gate,
-                            "input_mass_reference_gate": (
-                                enforced_input_mass_reference_gate
-                            ),
                             "degenerate_input_gate": enforced_degenerate_input_gate,
                             "ecps_parity_gate": enforced_ecps_parity_gate,
                             "hours_worked_gate": hours_worked_gate,
@@ -24659,7 +24477,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         health_input_gate=health_input_gate,
         base_population_gate=base_population_gate,
         immigration_gate=immigration_gate,
-        input_mass_reference_gate=input_mass_reference_gate,
         hours_worked_gate=hours_worked_gate,
         snap_take_up_gate=snap_take_up_gate,
         eligibility_inputs_gate=eligibility_inputs_gate,
@@ -24989,9 +24806,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # flags those correct gains. When --export-input-mass-reference-h5 is given
     # (the live default, per #327's reference decision), compare against it so
     # calibration-driven upward alignment is in-band while a genuine #278 zeroing
-    # still fails. This is a DISTINCT flag from --input-mass-reference-h5: the
-    # base-vs-reference gate compares the *pre-calibration* base and would
-    # over-fire against a calibrated reference on the same PUF columns.
+    # still fails.
     # Route A PR-3: the gate details carry only the reference's basename, so
     # the manifests record its path and the sha256 of the bytes loaded here.
     export_reference_name = (
@@ -25042,15 +24857,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     and not sample_checks.is_informational(
                         "us_national_export_input_mass"
                     ),
-                    "base_frame_vs_reference": (
-                        {
-                            "passed": input_mass_reference_gate.passed,
-                            "failures": list(input_mass_reference_gate.failures),
-                            "details": dict(input_mass_reference_gate.details),
-                        }
-                        if input_mass_reference_gate is not None
-                        else None
-                    ),
+                    # The base-versus-reference check is gone (microcosm#1585
+                    # item 11); the key stays, null as every build without
+                    # --input-mass-reference-h5 wrote it.
+                    "base_frame_vs_reference": None,
                     "export_vs_base_frame": {
                         "passed": export_input_mass_gate.passed,
                         "failures": list(export_input_mass_gate.failures),
@@ -25783,7 +25593,6 @@ def _certify_us_build(
     snap_discretionary_exemption_gate = gates["snap_discretionary_exemption_gate"]
     # Read only by the gate summary, which the build recorded.
     incumbent_diagnostics = None
-    enforced_input_mass_reference_gate = None
     current_target_surface = inputs["target_surface"]
     compilation = inputs["dropped"]
     warm_start_calibration = inputs["warm_start_calibration"]
@@ -26236,7 +26045,6 @@ def _certify_us_build(
         base_population_gate=base_population_gate,
         incumbent_diagnostics=incumbent_diagnostics,
         immigration_gate=immigration_gate,
-        input_mass_reference_gate=enforced_input_mass_reference_gate,
         degenerate_input_gate=degenerate_input_gate,
         ecps_parity_gate=enforced_ecps_parity_gate,
         hours_worked_gate=hours_worked_gate,
