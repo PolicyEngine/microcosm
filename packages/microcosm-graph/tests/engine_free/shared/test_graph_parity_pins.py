@@ -83,13 +83,23 @@ def test_the_pinned_implementation_hash_is_the_registered_kernel_s(name: str) ->
     assert set(pins["dependencies"]) == set(kernel.capabilities.dependencies)
 
 
+# The Linux platforms CI runs H1 on. The fit.qrf case pins no bytes for them,
+# so H1 checks there that the executed key differs from every pinned key; their
+# keys are derived here to check that each differs from the others.
+CI_LINUX_PLATFORMS = ("x86_64/linux/py3.13", "x86_64/linux/py3.14")
+
+
 def test_platform_bitwise_pins_partition_identity_across_platforms() -> None:
     """Amendment 16: a shared store never serves another platform's output."""
-    _, pins = _case("fit.qrf")
+    case, pins = _case("fit.qrf")
     assert pins["numeric"] == "platform_bitwise"
-    platforms = _platforms(pins)
-    assert len(platforms) >= 2, "the whole point is more than one platform"
-    keys = [entry["node_key"] for entry in platforms.values()]
+    graph = graph_from_json((case / "graph.json").read_text())
+    fingerprints = sorted({*_platforms(pins), *CI_LINUX_PLATFORMS})
+    keys = [
+        derived_node_key(graph, pins["node"], case / "inputs.csv", fingerprint)
+        for fingerprint in fingerprints
+    ]
+    assert len(fingerprints) >= 2, "the whole point is more than one platform"
     assert len(set(keys)) == len(keys)
 
 
