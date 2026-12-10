@@ -1332,9 +1332,21 @@ The other options are the full build's.
   sampled year without one of the seven columns is refused.
 - **Count and draw.** Of a year's N other households,
   `min(N, max(2, floor(fraction * N)))` are drawn, the base sampler's count
-  rule. `numpy.random.default_rng((seed, year))` chooses them from their
-  sorted household IDs without replacement, so a year's draw depends only on
-  its file, the seed and the year.
+  rule. Each household gets a draw number from the seed and its Census
+  household identifier `H_IDNUM` (the first 20 digits of its persons'
+  `PERIDNUM`): the first 8 bytes of the SHA-256 of
+  `asec_household_sample:<seed>:<H_IDNUM>`, read as a big-endian unsigned
+  integer. A year draws its other households of smallest number, ties by
+  `H_SEQ`. Each year's draw is a simple random sample of its other
+  households and depends only on its file and the seed. The Census
+  interviews many households again the next year under the same `H_IDNUM`,
+  and the prior-year income step finds a person's previous-year record by
+  `PERIDNUM` in the previous pooled year, so a household interviewed in two
+  pooled years tends to be drawn in both, and a sample keeps about the full
+  build's share of persons with that record; independent draws per year
+  would keep it for about one person in `1 / fraction`. A sampled year
+  refuses persons without an exact 22-digit `PERIDNUM`, or whose `PERIDNUM`
+  disagree on their household's `H_IDNUM`.
 - **Weights.** Every drawn household's `HSUP_WGT` is multiplied by one factor
   per year, so the drawn households carry the weighted person count of the
   households not kept, and the year's equals the whole file's. The pool then

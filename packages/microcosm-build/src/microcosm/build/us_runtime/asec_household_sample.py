@@ -28,10 +28,20 @@ with :func:`draw_asec_households`:
   draw must not miss.
 - **Count.** :data:`NONCERTAINTY_COUNT_RULE`, the base and export samplers' rule,
   applied to the year's other households.
-- **Draw.** :data:`DRAW_RULE`: one ``numpy.random.default_rng((seed, year))``
-  stream per year over the sorted IDs of the year's other households, so a
-  year's draw depends only on its file, the seed and the year, not on the
-  other years pooled or the file's row order.
+- **Draw.** :data:`DRAW_RULE`: each household gets a draw number from the
+  seed and its Census household identifier ``H_IDNUM``, the first 20 digits
+  of its persons' ``PERIDNUM`` (:func:`asec_household_draw_number`), and a
+  year draws its other households of smallest number. Each year's draw is
+  still a simple random sample of its other households, and depends only on
+  its file and the seed, not on the year, the other years pooled or the
+  file's row order. The Census interviews many households again the next
+  year under the same ``H_IDNUM``, and the prior-year income step finds a
+  person's previous-year record by ``PERIDNUM`` in the previous pooled year
+  (``prior_year_income``), so a household interviewed in two pooled years
+  tends to be drawn in both, and a sample keeps about the full build's share
+  of persons with that record (tracker task 2.7 · 3, Anthony's answer "1A,
+  coordinate years"). Independent draws per year would keep it for about
+  one person in ``1 / fraction``.
 - **Weights.** :data:`WEIGHT_RULE`: every drawn household's ``HSUP_WGT`` is
   multiplied by one factor per year, so the drawn households carry the
   weighted person count (each person at its household's weight) of the
@@ -80,6 +90,7 @@ __all__ = [
     "ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER",
     "ASEC_HOUSEHOLD_SAMPLE_TOOL",
     "AsecHouseholdSample",
+    "asec_household_draw_number",
     "asec_household_sample_count",
     "asec_household_sample_receipt",
     "draw_asec_households",
@@ -142,10 +153,16 @@ NONCERTAINTY_COUNT_RULE = (
     "households (N when N < 2)"
 )
 DRAW_RULE = (
-    "numpy.random.default_rng((seed, year)).choice(the sorted H_SEQ of the "
-    "year's non-certainty households, count, replace=False); a year that takes "
-    "every non-certainty household consumes no draws"
+    "a household's draw number is the first 8 bytes, read as a big-endian "
+    "unsigned integer, of the SHA-256 of the ASCII text "
+    "'asec_household_sample:<seed>:<H_IDNUM>', H_IDNUM being the first 20 "
+    "digits of its persons' 22-digit PERIDNUM, which a household keeps in "
+    "every survey year that interviews it (a household without persons uses "
+    "'<year>:H_SEQ:<H_SEQ>' in place of H_IDNUM); a year draws the count "
+    "non-certainty households of smallest draw number, ties by H_SEQ"
 )
+#: Prefix of the text whose SHA-256 gives a household its draw number.
+_DRAW_NUMBER_PREFIX = "asec_household_sample"
 WEIGHT_RULE = (
     "certainty households keep their HSUP_WGT; every drawn household's "
     "HSUP_WGT is multiplied by E / e, E the weighted person count of the "
@@ -153,6 +170,72 @@ WEIGHT_RULE = (
     "at its household's HSUP_WGT), so the year's weighted person count equals "
     "the whole file's"
 )
+
+
+def asec_household_draw_number(seed: int, household_key: str) -> int:
+    """A household's draw number under :data:`DRAW_RULE`.
+
+    ``household_key`` is the household's ``H_IDNUM``. The number depends on
+    nothing else, so a household interviewed in two pooled years has the
+    same number in both.
+    """
+
+    digest = hashlib.sha256(
+        f"{_DRAW_NUMBER_PREFIX}:{int(seed)}:{household_key}".encode("ascii")
+    ).digest()
+    return int.from_bytes(digest[:8], "big")
+
+
+def _household_keys(person: pd.DataFrame, *, year: int) -> dict[int, str]:
+    """Each household's ``H_IDNUM`` by ``H_SEQ``, from its persons' PERIDNUM.
+
+    Refuses a person table without ``PERIDNUM``, an ID that is not an exact
+    22-digit string (bytes are decoded, as the SPM role step reads them), and
+    a household whose persons' IDs begin with different ``H_IDNUM``.
+    """
+
+    if "PERIDNUM" not in person:
+        raise ValueError(
+            f"ASEC {year} person table has no PERIDNUM: a household sample "
+            "draws each household by its H_IDNUM, the first 20 digits of its "
+            "persons' PERIDNUM."
+        )
+    decoded = person["PERIDNUM"].map(
+        lambda value: value.decode("ascii") if isinstance(value, bytes) else value
+    )
+    exact = decoded.map(
+        lambda value: (
+            isinstance(value, str)
+            and len(value) == 22
+            and value.isascii()
+            and value.isdigit()
+        )
+    ).to_numpy(dtype=bool)
+    if not exact.all():
+        examples = decoded[~exact].head().tolist()
+        raise ValueError(
+            f"ASEC {year} PERIDNUM must be exact 22-digit strings for a "
+            f"household sample, which draws by their first 20 digits; "
+            f"{int((~exact).sum())} are not, e.g. {examples}."
+        )
+    pairs = pd.DataFrame(
+        {
+            "H_SEQ": person["PH_SEQ"].to_numpy(),
+            "H_IDNUM": decoded.str.slice(0, 20).to_numpy(),
+        }
+    ).drop_duplicates()
+    split = pairs["H_SEQ"].duplicated(keep=False)
+    if split.any():
+        households = sorted(set(pairs.loc[split, "H_SEQ"].tolist()))[:5]
+        raise ValueError(
+            f"ASEC {year} household(s) {households} hold persons whose PERIDNUM "
+            "begin with different H_IDNUM, so a household sample cannot give "
+            "each household one draw number."
+        )
+    return {
+        int(household_id): str(key)
+        for household_id, key in zip(pairs["H_SEQ"], pairs["H_IDNUM"], strict=True)
+    }
 
 
 def _ids_sha256(ids: Iterable[int]) -> str:
@@ -315,8 +398,10 @@ def draw_asec_households(
     record are in the pool's units (``HSUP_WGT`` times ``weight_scale``).
 
     Refuses a household table that repeats an ``H_SEQ``, a person whose
-    household is not in it, a person table without an amount column, and a
-    draw whose households weigh 0 while the non-certainty households do not.
+    household is not in it, a person table without an amount column or
+    without exact ``PERIDNUM`` agreeing on each household's ``H_IDNUM``
+    (:func:`_household_keys`), and a draw whose households weigh 0 while the
+    non-certainty households do not.
     """
 
     household_ids = household["H_SEQ"]
@@ -333,6 +418,7 @@ def draw_asec_households(
             "ASEC person rows reference household ids missing from household: "
             f"{missing}."
         )
+    household_keys = _household_keys(person, year=year)
     weights = (
         pd.to_numeric(household["HSUP_WGT"], errors="coerce").fillna(0.0).astype(float)
     )
@@ -355,8 +441,21 @@ def draw_asec_households(
     if count == len(eligible_ids):
         drawn_ids = eligible_ids
     else:
-        rng = np.random.default_rng((sample.seed, int(year)))
-        drawn_ids = np.sort(rng.choice(eligible_ids, size=count, replace=False))
+        draw_numbers = np.array(
+            [
+                asec_household_draw_number(
+                    sample.seed,
+                    household_keys.get(
+                        int(household_id), f"{int(year)}:H_SEQ:{int(household_id)}"
+                    ),
+                )
+                for household_id in eligible_ids
+            ],
+            dtype=np.uint64,
+        )
+        # Smallest draw number first, ties by H_SEQ (eligible_ids is sorted).
+        order = np.lexsort((eligible_ids, draw_numbers))
+        drawn_ids = np.sort(eligible_ids[order[:count]])
 
     certain_persons = person["PH_SEQ"].isin(certainty_ids).to_numpy()
     drawn_persons = person["PH_SEQ"].isin(drawn_ids).to_numpy()
