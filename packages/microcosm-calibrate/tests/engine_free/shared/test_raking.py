@@ -692,32 +692,114 @@ def test_a_linear_program_model_error_is_no_infeasibility_verdict() -> None:
     np.testing.assert_allclose(result.weights, [2.0], rtol=1e-9)
 
 
-def test_the_linear_program_reads_only_highs_infeasibility_as_infeasible(
-    monkeypatch,
-) -> None:
-    """SciPy maps both HiGHS's ``kInfeasible`` and its ``kModelError`` to
-    linprog status 2; only the first carries "The problem is infeasible."
-    Status 2 without that message, or any status but 0 and 2, gives no
-    verdict."""
-    replies = {
-        "infeasible": (2, "The problem is infeasible. (HiGHS Status 8: ...)", False),
-        "model error": (2, "(HiGHS Status 2: Model error)", None),
-        "other": (4, "The problem is unbounded or infeasible. (HiGHS Status 10)", None),
-        "solved": (0, "Optimization terminated successfully.", True),
-    }
+def test_no_solver_status_is_an_infeasibility_verdict(monkeypatch) -> None:
+    """r4 of microcosm#1950: HiGHS called a feasible problem infeasible after
+    presolve, so no status is a verdict. The program minimizes the margins'
+    total violation, and only its duals, confirmed in exact arithmetic, give
+    ``False``. On the jointly infeasible problem ``X = [[1, 0], [1, 1]]``,
+    ``T = [1.5, 1.2]``, bounds ``[0.5, 2]``, every status, "The problem is
+    infeasible" included, gives no verdict without such duals. The
+    multipliers ``z = (-1, 1)`` prove it: record 0 is in margin A alone, so
+    ``z' X' w = -r_0 <= -0.5 < -0.3 = z' T``. The duals weight rows divided
+    by their targets, so the reply carries ``z T``, of either sign. On the
+    same problem made feasible on its bound (``T = [1.5, 1]``: ratios 0.5
+    and 1), the same duals prove nothing."""
     matrix = sparse.csr_matrix(np.array([[1.0, 0.0], [1.0, 1.0]]))
-    for status, message, verdict in replies.values():
+    infeasible, feasible = np.array([1.5, 1.2]), np.array([1.5, 1.0])
+    solved = "Optimization terminated successfully."
+    replies = [
+        (infeasible, (2, "The problem is infeasible. (HiGHS Status 8: ...)"), None),
+        (infeasible, (2, "(HiGHS Status 2: Model error)"), None),
+        (infeasible, (4, "The problem is unbounded or infeasible."), None),
+        (infeasible, (0, solved, 0.3, None), None),
+        (infeasible, (0, solved, 0.3, [1.0, 1.0]), None),
+        (infeasible, (0, solved, 0.3, [-1.5, 1.2]), False),
+        (infeasible, (0, solved, 0.3, [1.5, -1.2]), False),
+        (feasible, (0, solved, 0.3, [-1.5, 1.0]), None),
+        (feasible, (0, solved, 0.0, None), True),
+    ]
+    for targets, reply, verdict in replies:
+        status, message, *rest = reply
+        fields = {"status": status, "message": message}
+        if rest:
+            fields["fun"] = rest[0]
+            if rest[1] is not None:
+                fields["eqlin"] = optimize.OptimizeResult(marginals=np.array(rest[1]))
         monkeypatch.setattr(
             optimize,
             "linprog",
-            lambda *args, status=status, message=message, **kwargs: (
-                optimize.OptimizeResult(status=status, message=message)
-            ),
+            lambda *args, fields=fields, **kwargs: optimize.OptimizeResult(**fields),
         )
         assert (
-            raking_module._feasible(matrix, np.ones(2), np.array([1.5, 1.2]), 0.5, 2.0)
-            is verdict
-        ), message
+            raking_module._feasible(matrix, np.ones(2), targets, 0.5, 2.0) is verdict
+        ), reply
+
+
+def test_a_feasible_problem_highs_called_infeasible_gets_no_verdict() -> None:
+    """r4 of microcosm#1950: ``X = [[16384, 512], [2 ** -21, 2 ** -14],
+    [2 ** -28, 2 ** -25]]``, ``d = [0.0625, 1, 4]``, bounds ``[0.5, 4]``,
+    and targets exactly ``X' w`` for the witness ``w = [0.25, 0.5, 2]``
+    (ratios 4, 0.5 and 0.5, on the bounds). After one Newton iteration the
+    feasibility program ended, after presolve, in HiGHS's ``kInfeasible``,
+    and the solver raised ``RakingInfeasibleError``; with presolve off it was
+    optimal. No multipliers prove a feasible problem infeasible, so the
+    solver now says the margins are not proven infeasible."""
+    matrix = np.array([[16384.0, 512.0], [2.0**-21, 2.0**-14], [2.0**-28, 2.0**-25]])
+    base = np.array([0.0625, 1.0, 4.0])
+    witness = [0.25, 0.5, 2.0]
+    exact = [
+        sum(
+            (Fraction(x) * Fraction(w) for x, w in zip(column, witness, strict=True)),
+            Fraction(0),
+        )
+        for column in matrix.T.tolist()
+    ]
+    targets = np.array([float(value) for value in exact])
+    assert [Fraction(value) for value in targets.tolist()] == exact
+    with pytest.raises(RakingConvergenceError, match="not proven infeasible"):
+        bounded_raking(matrix, targets, base, lower=0.5, upper=4.0, max_iterations=1)
+    assert (
+        raking_module._feasible(sparse.csr_matrix(matrix), base, targets, 0.5, 4.0)
+        is not False
+    )
+
+
+def test_a_support_sum_that_rounds_low_gives_no_false_verdict() -> None:
+    """r4 of microcosm#1950: one record with entry 1 and ``2 ** 19`` with
+    entry ``2 ** -53``, all at weight 1, ``T = 2 + 2 ** -33`` and bounds
+    ``[0.5, 2]``. The exact support is ``1 + 2 ** -34``, so ratio 2 on every
+    record meets the margin exactly; the float64 support sums to 1, the
+    needed ratio read ``2 + 5.8e-11``, above ``U = 2`` by more than the
+    1e-12 slack, and the solver raised ``RakingInfeasibleError``. The ratio
+    now only proposes the margin, the exact check proves nothing, and the
+    solver meets the margin to the tolerance."""
+    n = 2**19
+    column = np.full((n + 1, 1), 2.0**-53)
+    column[0, 0] = 1.0
+    target = 2.0 + 2.0**-33
+    assert Fraction(target) == 2 * (1 + n * Fraction(2) ** -53)
+    result = bounded_raking(
+        column, np.array([target]), np.ones(n + 1), lower=0.5, upper=2.0
+    )
+    assert result.max_relative_error <= 1e-9
+    assert (result.weights >= 0.5).all() and (result.weights <= 2.0).all()
+
+
+@pytest.mark.parametrize("excess, refused", [(5e-10, False), (3e-9, True)])
+def test_a_verdict_covers_margins_met_to_the_tolerance(excess, refused) -> None:
+    """r4 advisor check: a verdict says no weights within the bounds meet the
+    margins to the tolerance, which is what the solver accepts. ``X = [[1]]``,
+    ``d = 1``, bounds ``[0.5, 2]``: ``w = 2`` meets ``T = 2 (1 + 5e-10)``
+    within 5e-10 (it was refused with "needs ratio 2"), and nothing within
+    the bounds meets ``T = 2 (1 + 3e-9)``, which is refused."""
+    problem = (np.array([[1.0]]), np.array([2.0 * (1.0 + excess)]), np.ones(1))
+    if refused:
+        with pytest.raises(RakingInfeasibleError, match="needs ratio 2"):
+            bounded_raking(*problem, lower=0.5, upper=2.0)
+    else:
+        result = bounded_raking(*problem, lower=0.5, upper=2.0)
+        assert result.weights.tolist() == [2.0]
+        assert result.max_relative_error <= 1e-9
 
 
 @pytest.mark.parametrize(

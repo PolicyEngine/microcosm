@@ -1632,8 +1632,9 @@ def static_aging(
         RakingInfeasibleError: Under ``method="raking"``, only on a proof:
             with fixed bounds, when no weights within the ratio bounds meet a
             year's cells (a cell no record with a positive base weight
-            holds, a cell whose needed average ratio lies outside the
-            bounds, a linear program's infeasibility verdict, or, with
+            holds, multipliers checked in exact arithmetic that prove the
+            cells infeasible, proposed by a cell's needed average ratio or
+            by a linear program's duals, or, with
             ``min_weight_ratio > 0``, a zero target on a cell such a record
             holds); under the ladder, when
             every rung fails and the last pooling step's unbounded solve or

@@ -39,6 +39,7 @@ import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -59,6 +60,7 @@ from microcosm.calibrate import (
     static_aging,
     weight_shift,
 )
+from microcosm.calibrate import raking as raking_module
 from microcosm.calibrate.raking import DEFAULT_MARGIN_TOLERANCE
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
 
@@ -147,7 +149,7 @@ def _assert_finite_or_withheld(
 @dataclass(frozen=True)
 class _RakingCase:
     """A bounded raking problem with a witness: weights within the bounds
-    whose exact margins are within ``1e-12`` of ``targets``."""
+    whose exact margins are within ``_WITNESS_GAP`` of ``targets``."""
 
     matrix: tuple[tuple[float, ...], ...]
     base: tuple[float, ...]
@@ -157,6 +159,19 @@ class _RakingCase:
     upper: float
     max_iterations: int
 
+
+#: Powers of two across many binades (r4 of microcosm#1950 found a false
+#: verdict on entries from ``2 ** -28`` to ``2 ** 14``).
+_BINADE = st.integers(min_value=-80, max_value=80).map(lambda power: 2.0**power)
+_RAKING_MAGNITUDE = st.one_of(_MAGNITUDE, _BINADE)
+_RAKING_ENTRY = st.one_of(st.just(0.0), _RAKING_MAGNITUDE)
+
+#: How far, relatively, a case's targets may lie from its witness's exact
+#: margins: within the 1e-9 tolerance, so the witness meets them as the solver
+#: accepts them. Targets are moved by up to 5e-10 (r4 advisor check: a margin
+#: met to the tolerance on its bound was refused with "needs ratio").
+_WITNESS_GAP = 6e-10
+_TARGET_SHIFTS = (0.0, 0.0, 1e-10, -1e-10, 5e-10, -5e-10)
 
 _LOWERS = (0.0, 1e-300, 0.25, 0.5, 0.9, 1.0)
 _UPPERS = (1.0, 1.25, 1.9, 3.0, 1e10, 1e300, math.inf)
@@ -187,21 +202,34 @@ def _exact_margins(
 @st.composite
 def _feasible_raking_cases(draw: st.DrawFn) -> _RakingCase:
     """Feasible by construction: a non-negative matrix, positive starting
-    weights ``d``, ratios ``r`` inside ``[L (1 + 1e-6), U (1 - 1e-6)]`` and
-    targets ``X' (d r)``, kept when finite, positive and within ``1e-12`` of
-    the witness's exact margins (so the witness meets them to tolerance)."""
+    weights ``d``, ratios ``r`` inside ``[L (1 + 1e-6), U (1 - 1e-6)]`` or
+    exactly on a finite bound (where the solver's own ratios end up; r4 of
+    microcosm#1950 found a false verdict on such a witness), and targets
+    ``X' (d r)`` moved by a relative shift of 0, ``1e-10`` or ``5e-10``,
+    kept when finite, positive and within ``_WITNESS_GAP`` of the witness's
+    exact margins (so the witness meets them to the tolerance)."""
     lower = draw(st.sampled_from(_LOWERS))
     upper = draw(st.sampled_from(_UPPERS))
     low, high = lower * (1.0 + 1e-6), upper * (1.0 - 1e-6)
     assume(lower < upper and low <= high)
-    n = draw(st.integers(min_value=1, max_value=4))
+    n = draw(st.integers(min_value=1, max_value=5))
     k = draw(st.integers(min_value=1, max_value=3))
-    matrix = [[draw(_ENTRY) for _ in range(k)] for _ in range(n)]
+    matrix = [[draw(_RAKING_ENTRY) for _ in range(k)] for _ in range(n)]
     for j in range(k):  # every margin holds a record
-        matrix[draw(st.integers(min_value=0, max_value=n - 1))][j] = draw(_MAGNITUDE)
-    base = [draw(_MAGNITUDE) for _ in range(n)]
+        matrix[draw(st.integers(min_value=0, max_value=n - 1))][j] = draw(
+            _RAKING_MAGNITUDE
+        )
+    base = [draw(_RAKING_MAGNITUDE) for _ in range(n)]
+    sides = [draw(st.sampled_from(("inside", "lower", "upper"))) for _ in range(n)]
     raw = [draw(st.one_of(_MAGNITUDE, st.floats(0.0, 4.0))) for _ in range(n)]
-    ratios = [min(max(value, low), high) for value in raw]
+    ratios = [
+        lower
+        if side == "lower"
+        else upper
+        if side == "upper" and math.isfinite(upper)
+        else min(max(value, low), high)
+        for side, value in zip(sides, raw, strict=True)
+    ]
     witness = [d * r for d, r in zip(base, ratios, strict=True)]
     assume(all(math.isfinite(w) for w in witness))
     # A product rounded in the subnormals can leave the bounds: drop it.
@@ -211,10 +239,11 @@ def _feasible_raking_cases(draw: st.DrawFn) -> _RakingCase:
             for w, d in zip(witness, base, strict=True)
         )
     )
+    shift = Fraction(draw(st.sampled_from(_TARGET_SHIFTS)))
     targets = []
     for exact in _exact_margins(matrix, witness):
-        value = _to_float(exact)
-        assume(value is not None and value > 0.0 and _close(value, exact, 1e-12))
+        value = _to_float(exact * (1 + shift))
+        assume(value is not None and value > 0.0 and _close(value, exact, _WITNESS_GAP))
         targets.append(value)
     return _RakingCase(
         matrix=tuple(tuple(row) for row in matrix),
@@ -291,9 +320,25 @@ _SUBNORMAL_ROUNDING = _RakingCase(
 )
 
 
+#: r4 of microcosm#1950: a witness on both bounds (ratios 4, 0.5 and 0.5)
+#: and entries from ``2 ** -28`` to ``2 ** 14``, with targets exactly
+#: ``X' w``. After one Newton iteration HiGHS's presolve called the
+#: feasibility program infeasible, and the solver raised
+#: ``RakingInfeasibleError``.
+_R4_PRESOLVE = _RakingCase(
+    matrix=((16384.0, 512.0), (2.0**-21, 2.0**-14), (2.0**-28, 2.0**-25)),
+    base=(0.0625, 1.0, 4.0),
+    targets=(4096.000000245869, 128.00003057718277),
+    witness=(0.25, 0.5, 2.0),
+    lower=0.5,
+    upper=4.0,
+    max_iterations=1,
+)
+
+
 def _assert_feasible(case: _RakingCase) -> None:
     """The case's premise, in exact arithmetic: the witness keeps every ratio
-    within the bounds and meets every margin to ``1e-12``."""
+    within the bounds and meets every margin to ``_WITNESS_GAP``."""
     for w, d in zip(case.witness, case.base, strict=True):
         assert (
             d > 0.0 and math.isfinite(w) and _ratio_inside(w, d, case.lower, case.upper)
@@ -302,7 +347,7 @@ def _assert_feasible(case: _RakingCase) -> None:
         case.targets, _exact_margins(case.matrix, case.witness), strict=True
     ):
         assert math.isfinite(value) and value > 0.0
-        assert _close(value, exact, 1e-12), (value, float(exact))
+        assert _close(value, exact, _WITNESS_GAP), (value, float(exact))
 
 
 def _assert_meets_the_documented_checks(case: _RakingCase, result) -> None:
@@ -330,7 +375,7 @@ def _assert_meets_the_documented_checks(case: _RakingCase, result) -> None:
 
 
 @settings(
-    max_examples=150,
+    max_examples=300,
     deadline=None,
     derandomize=True,
     suppress_health_check=(HealthCheck.too_slow, HealthCheck.filter_too_much),
@@ -341,6 +386,7 @@ def _assert_meets_the_documented_checks(case: _RakingCase, result) -> None:
 @example(case=_F1_SUPPORT_UNDERFLOW)
 @example(case=_F7_WEIGHT_ROUNDS_TO_ZERO)
 @example(case=_SUBNORMAL_ROUNDING)
+@example(case=_R4_PRESOLVE)
 def test_bounded_raking_never_calls_a_feasible_problem_infeasible(
     case: _RakingCase,
 ) -> None:
@@ -369,6 +415,121 @@ def test_bounded_raking_never_calls_a_feasible_problem_infeasible(
         return
     event("returned")
     _assert_meets_the_documented_checks(case, result)
+
+
+_MULTIPLIER = st.one_of(
+    st.just(0.0), _RAKING_MAGNITUDE, _RAKING_MAGNITUDE.map(lambda value: -value)
+)
+
+
+def _case_arrays(case: _RakingCase, targets=None):
+    return (
+        sparse.csr_matrix(np.asarray(case.matrix, dtype=np.float64)),
+        np.asarray(case.base, dtype=np.float64),
+        np.asarray(case.targets if targets is None else targets, dtype=np.float64),
+    )
+
+
+def _padded(values: Sequence[float], size: int) -> np.ndarray:
+    return np.asarray((list(values) * size)[:size], dtype=np.float64)
+
+
+@settings(
+    max_examples=200,
+    deadline=None,
+    derandomize=True,
+    suppress_health_check=(HealthCheck.too_slow, HealthCheck.filter_too_much),
+)
+@given(
+    case=_feasible_raking_cases(),
+    multipliers=st.lists(_MULTIPLIER, min_size=1, max_size=3),
+)
+@example(case=_R4_PRESOLVE, multipliers=[-1.0, 1.0])
+@example(case=_R4_PRESOLVE, multipliers=[1.0, -32.0])
+def test_no_multipliers_prove_a_feasible_problem_infeasible(
+    case: _RakingCase, multipliers
+) -> None:
+    """r4 of microcosm#1950: every ``RakingInfeasibleError`` now rests on
+    ``_proves_infeasible``. On a problem whose witness meets every margin
+    to the tolerance within the bounds, no multipliers, however chosen, prove
+    it infeasible."""
+    _assert_feasible(case)
+    matrix, base, targets = _case_arrays(case)
+    z = _padded(multipliers, targets.size)
+    assert not raking_module._proves_infeasible(
+        matrix, base, targets, case.lower, case.upper, DEFAULT_MARGIN_TOLERANCE, z
+    ), z
+
+
+def _naive_proof(matrix, base, targets, lower, upper, tolerance, z) -> bool:
+    """``_proves_infeasible``'s inequality, in plain Fractions."""
+    slack = raking_module._CERTIFICATE_RATIO_SLACK
+    lhs = Fraction(0)
+    for row, d in zip(matrix.toarray().tolist(), base.tolist(), strict=True):
+        c = Fraction(d) * sum(
+            (Fraction(x) * Fraction(v) for x, v in zip(row, z.tolist(), strict=True)),
+            Fraction(0),
+        )
+        if c > 0:
+            if not math.isfinite(upper):
+                return False
+            lhs += c * Fraction(upper) * (1 + slack)
+        elif c < 0:
+            lhs += c * Fraction(lower) * (1 - slack)
+    t = Fraction(tolerance) * (1 + Fraction(1, 2**50)) + Fraction(
+        matrix.shape[0], 2**51
+    ) * (1 + Fraction(tolerance))
+    pad = Fraction(matrix.shape[0] + 2, 2**1073)
+    rhs = sum(
+        (
+            Fraction(v) * Fraction(T) - abs(Fraction(v)) * (t * Fraction(T) + pad)
+            for v, T in zip(z.tolist(), targets.tolist(), strict=True)
+        ),
+        Fraction(0),
+    )
+    return any(z) and lhs < rhs
+
+
+@settings(
+    max_examples=200,
+    deadline=None,
+    derandomize=True,
+    suppress_health_check=(HealthCheck.too_slow, HealthCheck.filter_too_much),
+)
+@given(
+    case=_feasible_raking_cases(),
+    stretch=st.sampled_from((1.0, 0.25, 0.75, 1.5, 4.0, 1e6, 1e-6)),
+    multipliers=st.lists(_MULTIPLIER, min_size=1, max_size=3),
+    block=st.sampled_from((1, 2, 3, 1 << 16)),
+)
+def test_the_certificate_is_exact_rational_arithmetic(
+    case: _RakingCase, stretch, multipliers, block
+) -> None:
+    """r4 of microcosm#1950: ``_proves_infeasible`` forms its sums from
+    integer mantissas and powers of two, in blocks of records. It decides as
+    the same inequality in plain Fractions does, on feasible and stretched
+    (often infeasible) targets, for blocks of 1, 2, 3 and 65536 records."""
+    targets = [value * stretch for value in case.targets]
+    assume(all(math.isfinite(value) and value > 0.0 for value in targets))
+    matrix, base, targets = _case_arrays(case, targets)
+    z = _padded(multipliers, targets.size)
+    expected = _naive_proof(
+        matrix, base, targets, case.lower, case.upper, DEFAULT_MARGIN_TOLERANCE, z
+    )
+    event(f"proof: {expected}")
+    with patch.object(raking_module, "_CERTIFICATE_BLOCK", block):
+        assert (
+            raking_module._proves_infeasible(
+                matrix,
+                base,
+                targets,
+                case.lower,
+                case.upper,
+                DEFAULT_MARGIN_TOLERANCE,
+                z,
+            )
+            is expected
+        )
 
 
 # ---------------------------------------------------------------------------

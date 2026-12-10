@@ -218,22 +218,30 @@ year from the base-year weights.
 Raking fails closed. It raises `RakingInfeasibleError` only on a proof that
 no weights within the bounds meet the cells: a cell no record with a
 positive base weight holds (read from which records hold it, not from a
-weighted sum that can underflow), a cell that needs an average ratio outside
-the bounds (where that ratio is a normal float64 number), cells that a
-linear program finds infeasible together, or, with a positive lower bound,
-a zero target on a cell a positive-weight record holds. The linear program
-works in the ratios `w / d`, with each cell's row divided by its target and
-each record's column scaled by a power of two halfway between its largest
-and smallest share of a cell's target, so a household whose weight is tiny
-beside its cells' targets (`1e-10` against a target of 1) keeps its
-coefficients near 1 and the proof stands. It counts only HiGHS's
-infeasibility verdict: a model error (SciPy reports one with the same
-status), any other status, a record whose shares spread over more than
-about `1.4e17` (`2 ** 57`), which leaves a coefficient HiGHS would drop or
-refuse, or weights found only within bounds loosened because float64 or
-HiGHS could not hold them as given gives no verdict. A problem not proven
-infeasible that stops before meeting the tolerance raises
-`RakingConvergenceError`. A numerical failure
+weighted sum that can underflow), multipliers that prove the cells
+infeasible, or, with a positive lower bound, a zero target on a cell a
+positive-weight record holds. Multipliers `z`, one per cell, prove it when
+every ratio within the bounds gives `sum_k z_k X'_k w` below what any
+weights meeting the cells to the tolerance would give (a Farkas
+certificate). That inequality is checked in exact rational arithmetic on
+the original rows, starting weights, targets and bounds, with the bounds and
+the tolerance loosened, never tightened, to every weight vector raking could
+return and accept. Float64 arithmetic and HiGHS only propose multipliers: a
+cell whose needed average ratio lies outside the bounds (or is not a normal
+float64 number) proposes that cell alone, and the duals of a linear program
+that minimizes the cells' total violation propose the rest. The linear
+program works in the ratios `w / d`, with each cell's row divided by its
+target and each record's column scaled by a power of two halfway between its
+largest and smallest share of a cell's target, so a household whose weight
+is tiny beside its cells' targets (`1e-10` against a target of 1) keeps its
+coefficients near 1. Neither a float64 comparison nor a solver status is a
+verdict: a support sum that rounds (`2 ** 19` entries of `2 ** -53` beside
+an entry of 1 sum to 1 in float64), HiGHS calling a feasible program
+infeasible after presolve, a model error, any other status, or a record
+whose shares spread over more than about `1.4e17` (`2 ** 57`), which leaves
+a coefficient HiGHS would drop or refuse, gives no verdict unless the exact
+check confirms one. A problem not proven infeasible that stops before
+meeting the tolerance raises `RakingConvergenceError`. A numerical failure
 raises a plain `RakingError` that says the cells are not proven infeasible:
 an overflow in the scaled problem or the damping, float64 rounding that
 moves a returned weight outside its bounds or to zero, or a zero target
@@ -311,7 +319,8 @@ The solver does not trust its own arithmetic for the answer:
   cell's total from the original matrix and the weights it returns, and
   every ratio from the original starting weights. A missed cell raises
   `RakingConvergenceError` (or `RakingInfeasibleError` if the linear
-  program finds the cells infeasible), and a ratio outside the bounds, or a
+  program's duals prove the cells infeasible in exact arithmetic), and a
+  ratio outside the bounds, or a
   weight rounded to 0, raises `RakingError`: float64 rounding of `d r`, not
   infeasibility. `RakingResult.estimates` and `max_relative_error` come
   from that recompute. The linear program that tells an infeasible problem
@@ -322,8 +331,8 @@ The solver does not trust its own arithmetic for the answer:
   two (`d = 1e-10` against targets of 1 and 2 gives coefficients of about
   1.7 and 0.86, where the shares `1e-10` and `5e-11` alone are values
   HiGHS drops as zero). A scaled bound float64 or HiGHS cannot hold as
-  given is loosened, never tightened, so the loosened program's
-  infeasibility is still a proof; weights it finds prove nothing.
+  given is loosened, never tightened; the exact check reads the bounds as
+  given, and weights the loosened program finds prove nothing.
 
 ### Distance form
 

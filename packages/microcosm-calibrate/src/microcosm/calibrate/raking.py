@@ -43,15 +43,21 @@ rather than their sum. The dual is the same problem with constraint rows
 
 A margin set the bounds cannot meet fails closed. :class:`RakingInfeasibleError`
 names the margins, and the bounds are never loosened. It is raised only on a
-proof: a margin that no record with a positive starting weight holds (read
-from the matrix's sparsity pattern), a margin whose needed average ratio is a
-normal float64 number outside the bounds, or a linear program's infeasibility
-verdict (HiGHS's ``kInfeasible``, on rows scaled to their targets and each
-record's column scaled by a power of two). A
-computation that failed numerically proves nothing: an overflow, a linear
-program that ends in a model error or any other status, or rounding that moves
-a returned weight outside its bounds or to zero raises :class:`RakingError` or
-:class:`RakingConvergenceError`, saying the margins are not proven infeasible.
+proof, checked in exact rational arithmetic on the original rows, starting
+weights, targets and bounds: a margin that no record with a positive starting
+weight holds (read from the matrix's sparsity pattern), or multipliers, one
+per margin, under which every ratio within the bounds falls short of what any
+weights meeting the margins to the tolerance would give (a Farkas
+certificate; see :func:`_proves_infeasible`). Float64 arithmetic and the
+HiGHS linear program only propose multipliers: a margin's needed average
+ratio proposes that margin alone, and the duals of a linear program that
+minimizes the margins' total violation propose the rest. Neither a float64
+comparison nor a solver status is a verdict. A proposal the exact check does
+not confirm proves nothing, nor does a computation that failed numerically:
+an overflow, a linear program that ends in a model error or any other status,
+or rounding that moves a returned weight outside its bounds or to zero raises
+:class:`RakingError` or :class:`RakingConvergenceError`, saying the margins are
+not proven infeasible.
 
 Starting weights that already meet every margin to the tolerance, summed over
 the original matrix, are returned unchanged (every ratio 1, inside any
@@ -83,6 +89,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import NoReturn
 
 import numpy as np
@@ -124,9 +131,17 @@ _HIGHS_LARGE_MATRIX_VALUE = 1e15
 _HIGHS_INFINITE_BOUND = 1e20
 #: The largest power of two below that (about ``7.4e19``).
 _HIGHS_BELOW_INFINITE = 2.0**66
-#: How SciPy's message for HiGHS's ``kInfeasible`` begins. SciPy (1.17) maps
-#: ``kModelError`` to linprog status 2 too, with a message that does not.
-_HIGHS_INFEASIBLE = "The problem is infeasible"
+#: A phase-one linear program whose total violation is at most this (HiGHS's
+#: default primal feasibility tolerance) found ratios that meet the margins.
+#: That only words the error message; it is no verdict.
+_PHASE_ONE_MET = 1e-7
+#: The certificate's slack on the ratio bounds: the returned weights' ratio
+#: check allows a relative 1e-12, and float64 rounding of ``w / d`` and of the
+#: bound adds less than ``2 ** -50``.
+_CERTIFICATE_RATIO_SLACK = Fraction(1, 10**12) + Fraction(1, 2**50)
+#: Records per block of the certificate's exact sums, which bounds the memory
+#: their integers take.
+_CERTIFICATE_BLOCK = 1 << 16
 
 
 class RakingError(ValueError):
@@ -504,8 +519,13 @@ def _needed_ratios(
     pushes below the normal range is below ``2 ** -1020`` times the margin's
     largest, so its lost bits change the sum by far less than one rounding.
     A ratio that is still not a normal float64 number (its power of two
-    over- or underflows) is ``NaN``: no verdict for that margin, whose
-    feasibility the solver and the linear program decide.
+    over- or underflows) is ``NaN``.
+
+    The ratio only proposes a margin to :func:`_proves_infeasible`, which
+    decides in exact arithmetic: the support sum still rounds (``2 ** 19``
+    entries of ``2 ** -53`` beside an entry of 1 sum to 1 in float64, though
+    their exact sum is ``1 + 2 ** -34``), so a ratio just outside the bounds
+    proves nothing by itself.
 
     ``matrix`` holds the rows of the records with a positive starting weight
     ``base``, and every margin has one with a positive entry.
@@ -535,14 +555,151 @@ def _needed_ratios(
         return np.where(np.isfinite(needed) & (needed >= _TINY), needed, np.nan)
 
 
+def _parts(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each float64 value exactly as an integer times a power of two.
+
+    The integers are Python ints in an object array (their products and
+    shifts never overflow), the powers int64. ``frexp`` gives a mantissa in
+    ``[0.5, 1)`` with 53 significant bits at most, so ``2 ** 53`` times it is
+    an integer below ``2 ** 53``, held exactly in int64; subnormal values
+    come back normalized, with powers below ``-1021``.
+    """
+    mantissa, exponent = np.frexp(np.asarray(values, dtype=np.float64))
+    return (
+        np.ldexp(mantissa, 53).astype(np.int64).astype(object),
+        exponent.astype(np.int64) - 53,
+    )
+
+
+def _dyadic_total(mantissas: np.ndarray, powers: np.ndarray) -> Fraction:
+    """The exact sum of ``mantissas * 2 ** powers`` (Python ints, int64 powers)."""
+    if not mantissas.size:
+        return Fraction(0)
+    low = int(powers.min())
+    total = int(np.left_shift(mantissas, (powers - low).astype(object)).sum())
+    return Fraction(total) * Fraction(2) ** low
+
+
+def _proves_infeasible(
+    matrix: sparse.csr_matrix,
+    base: np.ndarray,
+    targets: np.ndarray,
+    lower: float,
+    upper: float,
+    tolerance: float,
+    multipliers: np.ndarray,
+) -> bool:
+    """Whether ``multipliers`` prove that no weights within the bounds meet the margins.
+
+    The check runs in exact rational arithmetic on the original rows ``x``,
+    starting weights ``d`` and targets ``T`` (each float64 value is an
+    integer times a power of two, so every sum is an exact integer), and no
+    float64 comparison or solver status enters it. For multipliers ``z``,
+    one per margin, let ``c_h = d_h sum_k x_hk z_k``. Weights ``w = d r``
+    with every ratio in ``[L, U]`` give
+    ``sum_k z_k X'_k w = sum_h c_h r_h``, at most
+    ``lhs = sum_h max(c_h L, c_h U)``. Weights that meet every margin to the
+    relative tolerance ``t`` give at least
+    ``rhs = sum_k z_k T_k - sum_k |z_k| (t T_k + a)``, with ``a`` the
+    absolute padding below. So ``lhs < rhs`` proves
+    that no weights within the bounds meet the margins to the tolerance (a
+    Farkas certificate). Any ``z`` that passes is a proof, however it was
+    found; a ``z`` that fails proves nothing.
+
+    The region is loosened, never tightened, to every weight vector
+    :func:`bounded_raking` could return and accept: the bounds by
+    :data:`_CERTIFICATE_RATIO_SLACK`, and the tolerance by float64 rounding
+    of the margin sums over ``m`` records: at most ``m 2 ** -52`` relative,
+    taken twice over, plus ``a = (m + 2) 2 ** -1073`` absolute, for products
+    and sums that round in the subnormals, where rounding is absolute (a
+    target of ``1.25e-309`` is summed there). A record with ``c_h > 0``
+    under ``U = inf`` voids the certificate. The sums are formed in blocks
+    of records, which bounds the memory their integers take.
+
+    ``matrix`` and ``base`` hold the records with a positive starting weight.
+    """
+    multipliers = np.asarray(multipliers, dtype=np.float64)
+    if multipliers.shape != (matrix.shape[1],) or not np.isfinite(multipliers).all():
+        return False
+    margins = np.flatnonzero(multipliers)
+    if not margins.size:
+        return False
+    records = matrix.shape[0]
+    rows = np.repeat(np.arange(records), np.diff(matrix.indptr))
+    used = (matrix.data != 0.0) & (multipliers[matrix.indices] != 0.0)
+    rows, columns, entries = rows[used], matrix.indices[used], matrix.data[used]
+    # Exact sums of the positive and of the negative c_h.
+    above, below = Fraction(0), Fraction(0)
+    if rows.size:
+        # Each record's run of entries (CSR keeps a record's entries together).
+        starts = np.flatnonzero(np.r_[True, rows[1:] != rows[:-1]])
+        for first in range(0, starts.size, _CERTIFICATE_BLOCK):
+            block = starts[first : first + _CERTIFICATE_BLOCK]
+            stop = (
+                int(starts[first + _CERTIFICATE_BLOCK])
+                if first + _CERTIFICATE_BLOCK < starts.size
+                else rows.size
+            )
+            span = slice(int(block[0]), stop)
+            entry_mantissa, entry_power = _parts(entries[span])
+            weight_mantissa, weight_power = _parts(multipliers[columns[span]])
+            product = entry_mantissa * weight_mantissa
+            power = entry_power + weight_power
+            offsets = block - block[0]
+            # sum_k x_hk z_k for each record, as an integer times 2 ** low.
+            low = np.minimum.reduceat(power, offsets)
+            run = np.repeat(
+                np.arange(offsets.size), np.diff(np.r_[offsets, stop - block[0]])
+            )
+            sums = np.add.reduceat(
+                np.left_shift(product, (power - low[run]).astype(object)), offsets
+            )
+            base_mantissa, base_power = _parts(base[rows[block]])
+            c_mantissa = sums * base_mantissa
+            c_power = low + base_power
+            positive = np.fromiter(
+                (value > 0 for value in c_mantissa), dtype=bool, count=c_mantissa.size
+            )
+            negative = np.fromiter(
+                (value < 0 for value in c_mantissa), dtype=bool, count=c_mantissa.size
+            )
+            if positive.any() and not math.isfinite(upper):
+                return False
+            above += _dyadic_total(c_mantissa[positive], c_power[positive])
+            below += _dyadic_total(c_mantissa[negative], c_power[negative])
+    lhs = below * Fraction(lower) * (1 - _CERTIFICATE_RATIO_SLACK)
+    if above:
+        lhs += above * Fraction(upper) * (1 + _CERTIFICATE_RATIO_SLACK)
+    t = Fraction(tolerance) * (1 + Fraction(1, 2**50)) + Fraction(records, 2**51) * (
+        1 + Fraction(tolerance)
+    )
+    pad = Fraction(records + 2, 2**1073)
+    z = [Fraction(float(multipliers[j])) for j in margins]
+    held = [Fraction(float(targets[j])) for j in margins]
+    rhs = sum((v * T for v, T in zip(z, held, strict=True)), Fraction(0)) - sum(
+        (abs(v) * (t * T + pad) for v, T in zip(z, held, strict=True)), Fraction(0)
+    )
+    return lhs < rhs
+
+
 def _feasible(
     matrix: sparse.csr_matrix,
     base: np.ndarray,
     targets: np.ndarray,
     lower: float,
     upper: float,
+    tolerance: float = DEFAULT_MARGIN_TOLERANCE,
 ) -> bool | None:
     """Whether some ratios within the bounds meet the margins (HiGHS LP).
+
+    The linear program minimizes the margins' total violation
+    ``sum_k |sum_h a_hk r_h - 1|`` over the bounds (a phase-one program,
+    which always has a solution), and its equality duals, divided by the
+    targets, propose multipliers to :func:`_proves_infeasible`. Only that
+    exact check gives ``False``: HiGHS's statuses, its presolve and the
+    scaling below decide only whether a proposal is found, never a verdict.
+    (r4 of microcosm#1950 found a three-record problem with a feasible
+    witness on its bounds that HiGHS called infeasible after presolve.)
 
     In the ratios ``r_h = w_h / d_h`` in ``[L, U]``, margin ``k`` is
     ``sum_h a_hk r_h = 1``, where ``a_hk = x_hk d_h / T_k`` is record
@@ -552,7 +709,8 @@ def _feasible(
     infeasibility). Each record's column is scaled too, by a power of two
     ``2 ** s_h``: the program's variable is ``y_h = 2 ** s_h r_h``, in
     ``[2 ** s_h L, 2 ** s_h U]``, with coefficients ``a_hk 2 ** -s_h``, the
-    same problem. ``s_h`` is halfway, in powers of two, between the
+    same problem (its rows divided by their targets are rounded, which
+    matters only to the proposal). ``s_h`` is halfway, in powers of two, between the
     record's largest and smallest positive share, so its coefficients lie
     between about ``2 ** -(m / 2)`` and ``2 ** (m / 2)``, where ``2 ** m``
     is the spread of its shares. Scaling rows alone left a record whose
@@ -574,13 +732,15 @@ def _feasible(
     arises at ``L = 0`` and ``U = inf``.
 
     Returns:
-        ``True`` when HiGHS finds such ratios within the bounds as given.
-        ``False`` only when it reports ``kInfeasible``: linprog status 2
-        with the message SciPy gives that status ("The problem is
-        infeasible."), a proof for loosened bounds too. ``None``, with no
-        verdict, otherwise: when HiGHS finds ratios only within loosened
-        bounds, when any other status ends the solve (a model error
-        included), and before any solve when a positive entry's coefficient
+        ``False`` only when the program's duals, or their negation, pass
+        :func:`_proves_infeasible` on the original rows, targets and bounds:
+        no weights within the bounds meet the margins to the tolerance.
+        ``True`` when HiGHS finds ratios within the bounds as given with a
+        total violation of at most ``1e-7`` (this only words the error
+        message). ``None``, with no verdict, otherwise: when the duals prove
+        nothing, when HiGHS finds ratios only within loosened bounds, when
+        any status but optimal ends the solve (a model error included), and
+        before any solve when a positive entry's coefficient
         is not finite, is at or below HiGHS's ``small_matrix_value``
         (``1e-9``; HiGHS would drop it as zero, which can turn a feasible
         margin infeasible) or is at or above its ``large_matrix_value``
@@ -647,17 +807,40 @@ def _feasible(
         (data, matrix.indices, matrix.indptr), shape=matrix.shape
     )
     scaled.eliminate_zeros()
+    k = matrix.shape[1]
+    # Each margin's violation is p_k + q_k, with p_k - q_k its slack.
+    slack = sparse.identity(k, format="csr")
     result = linprog(
-        c=np.zeros(n),
-        A_eq=scaled.T.tocsr(),
-        b_eq=np.ones(matrix.shape[1]),
-        bounds=np.column_stack([low, high]),
+        c=np.r_[np.zeros(n), np.ones(2 * k)],
+        A_eq=sparse.hstack([scaled.T.tocsr(), slack, -slack], format="csr"),
+        b_eq=np.ones(k),
+        bounds=np.vstack(
+            [
+                np.column_stack([low, high]),
+                np.column_stack([np.zeros(2 * k), np.full(2 * k, np.inf)]),
+            ]
+        ),
         method="highs",
     )
-    if result.status == 0:
+    if getattr(result, "status", None) != 0:
+        return None
+    violation = getattr(result, "fun", None)
+    if violation is None or not math.isfinite(violation):
+        return None
+    duals = getattr(getattr(result, "eqlin", None), "marginals", None)
+    if violation > 0.0 and duals is not None:
+        # The duals weight rows divided by their targets; divided by the
+        # targets too, they weight the original rows. Either sign is tried:
+        # a proposal costs nothing but the check.
+        with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+            proposal = np.asarray(duals, dtype=np.float64) / targets
+        for multipliers in (proposal, -proposal):
+            if _proves_infeasible(
+                matrix, base, targets, lower, upper, tolerance, multipliers
+            ):
+                return False
+    if violation <= _PHASE_ONE_MET:
         return None if loosened.any() else True
-    if result.status == 2 and str(result.message).startswith(_HIGHS_INFEASIBLE):
-        return False
     return None
 
 
@@ -679,14 +862,15 @@ def _fail(
     an infeasible margin set from a stalled solve never reads scaled values.
 
     Raises:
-        RakingInfeasibleError: When the linear program finds no weights within
-            the bounds that meet the margins (HiGHS's ``kInfeasible``; see
-            :func:`_feasible`).
+        RakingInfeasibleError: When the linear program's duals prove, in
+            exact arithmetic, that no weights within the bounds meet the
+            margins to the tolerance (see :func:`_feasible` and
+            :func:`_proves_infeasible`).
         RakingConvergenceError: Otherwise: the program found such weights, or
-            gave no verdict (a model error, another status, coefficients
-            HiGHS cannot hold even after scaling, or weights found only
-            within bounds loosened for HiGHS), so the margins are not proven
-            infeasible.
+            gave no verdict (duals that prove nothing, a model error, another
+            status, coefficients HiGHS cannot hold even after scaling, or
+            weights found only within bounds loosened for HiGHS), so the
+            margins are not proven infeasible.
     """
     missed = _missed(errors, tolerance)
     worst = [f"{_label(names, j)} off by {errors[j]:.3g}" for j in missed]
@@ -695,11 +879,12 @@ def _fail(
         if worst
         else "no margin measured above the relative tolerance"
     )
-    verdict = _feasible(matrix, base, targets, lower, upper)
+    verdict = _feasible(matrix, base, targets, lower, upper, tolerance)
     if verdict is False:
         raise RakingInfeasibleError(
             f"No weights with ratios in [{lower:g}, {upper:g}] meet the margins "
-            "jointly (a linear program over the same bounds finds none). The "
+            "jointly (multipliers from a linear program over the same bounds "
+            "prove it in exact arithmetic). The "
             f"solver stopped after {stop}, with {shown}. Widen the "
             "bounds or pool the cells; raking never loosens them."
         )
@@ -849,16 +1034,16 @@ def bounded_raking(
             to zero though its starting weight is positive. Each is a
             numerical failure, not proven infeasibility.
         RakingInfeasibleError: Only when no weights within the bounds meet
-            the margins, proven: a margin has no record with a positive
-            starting weight and a positive entry, a margin alone needs an
-            average ratio outside the bounds (checked only when the start
-            misses a margin, and only where that ratio is a normal float64
-            number), or (after the solver stops) a linear program over rows
-            scaled to their targets and columns scaled by powers of two
-            finds the margins jointly infeasible (HiGHS's ``kInfeasible``; a
-            model error, any other status, coefficients HiGHS cannot hold,
-            or weights found only within bounds loosened for HiGHS give no
-            verdict).
+            the margins to the tolerance, proven: a margin has no record
+            with a positive starting weight and a positive entry, or exact
+            arithmetic on the original rows, starting weights, targets and
+            bounds confirms a certificate (see :func:`_proves_infeasible`)
+            for a margin alone, proposed when its needed average ratio
+            (checked only when the start misses a margin) lies outside the
+            bounds or is not a normal float64 number, or (after the solver
+            stops) for the margins jointly, proposed by a linear program's
+            duals. A proposal the exact check does not confirm gives no
+            verdict.
         RakingConvergenceError: If the margins are not proven infeasible but
             the solver stopped first: at ``max_iterations``, when the line
             search stalls, when an iterate turns non-finite, or when the
@@ -944,17 +1129,33 @@ def bounded_raking(
         )
 
     # Each margin's needed average ratio, computed so that its support's
-    # over- or underflow cannot give a false 0 or inf; NaN (no verdict) where
-    # the ratio is not a normal float64 number. NaN compares false, so such a
-    # margin is left to the solver and the linear program.
+    # over- or underflow cannot give a false 0 or inf; NaN where the ratio is
+    # not a normal float64 number. A ratio outside the bounds, or NaN, only
+    # proposes the margin: exact arithmetic decides (the support sum still
+    # rounds in float64).
     needed = _needed_ratios(matrix_active, base_active, targets)
     slack = 1e-12
     with np.errstate(invalid="ignore"):
-        beyond = (needed < lower * (1.0 - slack)) | (needed > upper * (1.0 + slack))
-    outside = [
-        f"{_label(names, j)} needs ratio {needed[j]:.6g}"
-        for j in np.flatnonzero(beyond)
-    ]
+        proposed = (
+            np.isnan(needed)
+            | (needed < lower * (1.0 - slack))
+            | (needed > upper * (1.0 + slack))
+        )
+    outside = []
+    for j in np.flatnonzero(proposed):
+        unit = np.zeros(k)
+        for sign, side in ((1.0, f"above {upper:g}"), (-1.0, f"below {lower:g}")):
+            unit[j] = sign
+            if _proves_infeasible(
+                matrix_active, base_active, targets, lower, upper, tolerance, unit
+            ):
+                ratio = (
+                    f"ratio {needed[j]:.6g}"
+                    if np.isfinite(needed[j])
+                    else f"a ratio {side}"
+                )
+                outside.append(f"{_label(names, j)} needs {ratio}")
+                break
     if outside:
         raise RakingInfeasibleError(
             f"No weights with ratios in [{lower:g}, {upper:g}] meet these margins, "
