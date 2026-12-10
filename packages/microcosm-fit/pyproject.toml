@@ -14,22 +14,20 @@ dependencies = [
     # and parity pins hold its values. 1.9 bins the sign classifier's
     # (HistGradientBoostingClassifier's) inputs at new edges (scikit-learn
     # PR 29641), so 1.8 imputes other values for the same seed (microcosm#1893).
-    # scikit-learn 1.9 also removed sklearn.tree._tree.DTYPE and changed the
-    # sample-weight signature of the forest bootstrap helpers; quantile-forest
-    # 1.4.2 (2026-06-21) tracks both (zillow/quantile-forest#152, #153), so it
-    # is the first release compatible with sklearn 1.9. No upper bound: the
-    # lock fixes the version, and a lock change fails the tests that compare
-    # recorded versions with uv.lock until their values are recorded again.
-    # The leaf-array copy in microcosm.fit.qrf also calls sklearn's private
-    # bootstrap helpers, through quantile-forest's module, with the arguments
-    # 1.4.2 passes them for the installed sklearn version.
+    # No upper bound: the lock fixes the version, and a lock change fails the
+    # tests that compare recorded versions with uv.lock until their values are
+    # recorded again.
     "scikit-learn>=1.9",
-    # Exact: microcosm.fit.qrf._InPlaceLeafQRF replaces the private
-    # BaseForestQuantileRegressor._get_y_train_leaves with a copy of 1.4.2's
-    # that fills the leaf array in place, and refuses to fit under any other
-    # release (_SUPPORTED_QUANTILE_FOREST_VERSION). Raise both together, after
-    # comparing the override with the new release's method.
-    "quantile-forest==1.4.2",
+    # 1.5 stores each leaf's training rows without padding them to the longest
+    # leaf's (zillow/quantile-forest#201) and requires scikit-learn 1.9.
+    # microcosm.fit.qrf uses only its public interface and passes
+    # interpolation="linear" to predict, since 1.5's default differs
+    # (microcosm#1691). Below 1.6: a new minor release can change the imputed
+    # values, so moving to one is a method change to review. A lock change
+    # within 1.5 can change them too, and fails the tests that compare
+    # recorded versions with uv.lock until the QRF output digests and parity
+    # pins are recorded again.
+    "quantile-forest>=1.5,<1.6",
     "numpy>=2",
     "pandas>=2.3",
 ]

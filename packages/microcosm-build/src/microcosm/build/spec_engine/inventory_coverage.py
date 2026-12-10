@@ -442,6 +442,14 @@ EXPECTED_HASHES = {
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
+    # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
+    # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
+    # the sign classifier's inputs at new edges, so some imputed values change.
+    # The lock move to quantile-forest 1.5.0 moves both again: each QRF seed
+    # site's rng_version names it, and microcosm.fit.qrf drops its leaf-array
+    # subclass and passes interpolation="linear" to predict. Imputed values
+    # change by floating-point rounding, and wherever a leaf holds more rows
+    # than its cap, by which rows the leaf keeps (zillow/quantile-forest#181).
     # The US runtime stage functions building their results with
     # Frame.with_columns and Frame.replace_tables, in place of copying every
     # table, move both again: the attested us_runtime modules' bytes change; no
@@ -451,11 +459,8 @@ EXPECTED_HASHES = {
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
-    # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
-    # the sign classifier's inputs at new edges, so some imputed values change.
-    "seed_map": 'a4d4ea5f768ceda61312ca76c7ff0c78ff5b6d18246c8cb4d24ea027a26ad28e',
-    "seed_protocol": '1a9ec8fe7d91ceee434e90244534233bb762a631ce036b08d4ae55a923770872',
+    "seed_map": '950bd3f01de64d58aea5af15e6e061150168aba875c603dbc1e75756942c391a',
+    "seed_protocol": 'f604628f1f2cea94ff9c2c27804f818ebffb80581c4966a97310ab9256e9d2db',
     "source_manifest": "5faef4e012ac40fbf0c47a1567c215feffe2d7e6ffc4a86e015fe648dab377ae",
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
