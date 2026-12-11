@@ -61,8 +61,10 @@ def test_uk_contract_loads_and_selects_build_year_rates() -> None:
         0.85,
     ]
     assert [contract.rate(entry.key) for entry in contract.stochastic] == [
-        0.95,
-        0.1252,
+        # The BBC's 2024-25 reach of licensable content and evasion rate, which
+        # level the LCFS licence flag (microcosm#2040).
+        0.8996,
+        0.1229,
         0.384,
         0.0385,
         0.593,
@@ -144,7 +146,13 @@ def test_year_selection_uses_latest_value_at_or_before_build_year() -> None:
     assert contract.rate("child_benefit", 2023) == 0.89
     assert contract.rate("tax_free_childcare", 2024) == 0.9134
     assert contract.rate("tax_free_childcare", 2023) == 0.586
-    assert contract.rate("tv_licence_evasion_rate", 2024) == 0.1252
+    # The BBC restated 2024-25 evasion in its 2025-26 Trust Statement, and its
+    # reach of licensable content is the share that needs a licence
+    # (microcosm#2040).
+    assert contract.rate("tv_licence_evasion_rate", 2024) == 0.1229
+    assert contract.rate("tv_licence_evasion_rate", 2025) == 0.1193
+    assert contract.rate("tv_licence_required_rate", 2024) == 0.8996
+    assert contract.rate("tv_licence_required_rate", 2025) == 0.8722
     assert contract.rate("tax_free_childcare_spend_routed_share", 2017) == 0.359
     assert contract.rate("tax_free_childcare_spend_routed_share", 2024) == 0.593
     assert contract.rate("tax_free_childcare_spend_routed_share", 2025) == 0.582

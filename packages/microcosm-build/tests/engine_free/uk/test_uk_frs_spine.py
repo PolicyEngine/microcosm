@@ -1080,16 +1080,6 @@ def _synthetic_spec(
                     operations=[
                         {
                             "kind": "assign_binary_from_rate",
-                            "output": "household_owns_tv",
-                            "seed": 0,
-                        },
-                        {
-                            "kind": "assign_binary_from_rate",
-                            "output": "would_evade_tv_licence_fee",
-                            "seed": 0,
-                        },
-                        {
-                            "kind": "assign_binary_from_rate",
                             "output": "main_residential_property_purchased_is_first_home",
                             "seed": 0,
                         },
@@ -1100,8 +1090,6 @@ def _synthetic_spec(
                         },
                     ],
                     outputs=(
-                        "household_owns_tv",
-                        "would_evade_tv_licence_fee",
                         "main_residential_property_purchased_is_first_home",
                         "property_purchased",
                     ),
@@ -3409,8 +3397,6 @@ def test_driver_writes_spine_h5_sidecars_and_logbook(
         "max_free_entitlement_hours_used",
     } <= set(frame.table("person"))
     assert {
-        "household_owns_tv",
-        "would_evade_tv_licence_fee",
         "main_residential_property_purchased_is_first_home",
         "property_purchased",
     } <= set(frame.table("household"))
@@ -5481,6 +5467,8 @@ def test_e8_manifest_seeds_all_reach_the_build_sidecar_harvester() -> None:
         "gas_disconnection": 0,
         # The prepayment-meter flag (microcosm#1110).
         "uses_energy_prepayment_meter": 0,
+        # The TV licence flag (microcosm#2040).
+        "pays_tv_licence_fee": 0,
     }
     assert declared["uc_capital_coherence"] == {"frs_benunit_capital": 0}
     assert declared["uc_deduction_attributes"] == {

@@ -454,7 +454,9 @@ _POOLS_THE_CLONES: Mapping[str, str] = {
         "rakes household energy to the NEED cell means and the published "
         "levels, walks gas connections to the published meter shares, levels "
         "road fuel, the COICOP divisions and the excise quantities to "
-        "published totals, and tops gambling participation up to its shares"
+        "published totals, tops gambling participation up to its shares, and "
+        "shifts the TV licence gate by one logit to the BBC's paid licences "
+        "(microcosm#2040)"
     ),
     "etb_services": (
         "divides each published NHS cell total by the frame's weighted "

@@ -68,6 +68,7 @@ from .. import (
     clone_expansion,
     gates,
     ledger_targets,
+    logit_level,
     raking,
     replicate_strata,
     source_lineage,
@@ -920,7 +921,9 @@ _STAGE_HELPER_MODULES = {
     # assigns car attributes, tops up gambling and reads the DfT boardings of
     # each recipient's region through the FRS region map (microcosm#931). The
     # spending draws through microcosm.fit's forest neighbourhoods and keyed
-    # donors (microcosm#1717).
+    # donors (microcosm#1717). The TV licence flag levels its gate through
+    # logit_level to the BBC rates it reads from the take-up contract
+    # (microcosm#2040).
     "lcfs_consumption": (
         *_ENGINE_STAGE_MODULES,
         energy_pricing,
@@ -934,12 +937,14 @@ _STAGE_HELPER_MODULES = {
         gates,
         household_income,
         ledger_targets,
+        logit_level,
         nts_car_attributes,
         qrf_gates,
         raking,
         rowwise_geography,
         support_clip,
         stochastic_assignment,
+        take_up_contract,
     ),
     "etb_vat": (
         *_ENGINE_STAGE_MODULES,

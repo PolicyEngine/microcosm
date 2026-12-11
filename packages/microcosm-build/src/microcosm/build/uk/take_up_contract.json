@@ -877,18 +877,19 @@
   ],
   "stochastic": [
     {
-      "key": "tv_ownership_rate",
+      "key": "tv_licence_required_rate",
       "output": "household_owns_tv",
       "entity": "household",
       "values": {
-        "2015-01-01": 0.96,
-        "2020-01-01": 0.95
+        "2024-01-01": 0.8996,
+        "2025-01-01": 0.8722
       },
       "source": {
-        "source": "Ofcom TV ownership estimate",
-        "agency": "Ofcom",
-        "citation": "95% of UK homes had at least one TV set in 2020.",
-        "status": "sourced_industry"
+        "source": "BBC Television Licence Fee Trust Statement for the year ended 31 March 2026 (HC 523), Figure 1 of the Comptroller and Auditor General's report",
+        "agency": "BBC / National Audit Office",
+        "citation": "Estimated proportion of households watching licensable content (the reach of licensable content), annual average on the BARB panel: 89.96% in 2024-25 and 87.22% in 2025-26. It is the share of all households that need a licence; policyengine-uk reads household_owns_tv as that need (tv_licence_required). The LCFS stage's licence step levels to it (microcosm#2040).",
+        "url": "https://assets.publishing.service.gov.uk/media/6a578e479e63154454413739/Licence_Fee_Trust_Statement_Accessible.pdf",
+        "status": "sourced_administrative"
       }
     },
     {
@@ -899,13 +900,14 @@
         "2015-01-01": 0.05,
         "2018-01-01": 0.0657,
         "2022-01-01": 0.1058,
-        "2024-01-01": 0.1252
+        "2024-01-01": 0.1229,
+        "2025-01-01": 0.1193
       },
       "source": {
-        "source": "TV Licensing annual evader statistics and House of Commons Library CBP-8101",
-        "agency": "BBC / House of Commons Library",
-        "citation": "Official BBC estimates as carried by the incumbent stochastic parameter.",
-        "url": "https://commonslibrary.parliament.uk/research-briefings/cbp-8101/",
+        "source": "BBC Television Licence Fee Trust Statement for the year ended 31 March 2026 (HC 523), Figure 1 of the Comptroller and Auditor General's report; earlier years TV Licensing annual evader statistics and House of Commons Library CBP-8101",
+        "agency": "BBC / National Audit Office / House of Commons Library",
+        "citation": "Estimated evasion rate, annual average on the BARB panel: 12.29% in 2024-25 (restated from 12.52% on revised household growth data) and 11.93% in 2025-26; earlier years are the incumbent stochastic parameter's official BBC estimates. It is a share of the households that need a licence, not of all households. The LCFS stage's licence step levels to it (microcosm#2040).",
+        "url": "https://assets.publishing.service.gov.uk/media/6a578e479e63154454413739/Licence_Fee_Trust_Statement_Accessible.pdf",
         "status": "sourced_administrative"
       }
     },
