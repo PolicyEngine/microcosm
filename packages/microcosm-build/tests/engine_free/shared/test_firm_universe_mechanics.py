@@ -321,3 +321,59 @@ def test_weighted_selection_draws_nothing_for_an_empty_or_zero_target() -> None:
     zero = select_to_weighted_target(np.arange(3), np.ones(3), 0.0, rng)
     assert len(empty) == len(zero) == 0
     assert rng.bit_generator.state == state
+
+
+class _InOrder:
+    """A generator double that keeps the candidates in the order given."""
+
+    def permutation(self, n: int) -> np.ndarray:
+        return np.arange(n)
+
+
+def _selected(weights, target) -> int:
+    weights = np.asarray(weights)
+    chosen = select_to_weighted_target(
+        np.arange(len(weights)), weights, target, _InOrder()
+    )
+    np.testing.assert_array_equal(chosen, np.arange(len(chosen)))
+    return len(chosen)
+
+
+def test_registration_stops_once_small_weights_add_up_to_the_target() -> None:
+    # Ten weights of 0.1 add up to 0.9999999999999999. With seed 20 the heavy
+    # firm comes last, and must not be registered to cover the rounding.
+    weights = np.array([0.1] * 10 + [1000.0])
+    _, registered = assign_scope_and_registration(
+        FOUR_BANDS,
+        np.zeros(11, dtype=np.int64),
+        np.ones(11, dtype=bool),
+        weights,
+        np.array([1.0, 0.0, 0.0, 0.0]),
+        seed=20,
+    )
+    np.testing.assert_array_equal(registered, [True] * 10 + [False])
+
+
+@pytest.mark.parametrize("scale", [1e-9, 1.0, 1e9])
+@pytest.mark.parametrize(("weight", "rows"), [(0.1, 10), (0.7, 10), (0.1, 100_000)])
+def test_selection_allows_for_rounding_at_any_scale(scale, weight, rows) -> None:
+    # The allowance follows the numbers: the same rows at every scale.
+    weights = np.append(np.full(rows, weight * scale), 1000.0 * rows * scale)
+    target = round(weight * rows) * scale
+    assert _selected(weights, target) == rows
+
+
+def test_selection_allows_for_single_precision_weights() -> None:
+    # 0.7 in float32 is 0.699999988, so ten of them fall short of 7 by 1.2e-7.
+    weights = np.append(np.full(10, 0.7), 1000.0).astype(np.float32)
+    assert _selected(weights, 7.0) == 10
+    assert _selected(weights.astype(np.float64), 7.0) == 11
+
+
+@pytest.mark.parametrize("scale", [1e-9, 1.0, 1e9])
+def test_selection_still_covers_a_real_shortfall(scale) -> None:
+    # A shortfall of one part in a billion is not rounding in ten rows.
+    weights = np.append(np.full(10, 0.1), 1000.0) * scale
+    assert _selected(weights, (1.0 + 1e-9) * scale) == 11
+    assert _selected(weights, (1.0 - 1e-9) * scale) == 10
+    assert _selected(weights, 0.85 * scale) == 9
