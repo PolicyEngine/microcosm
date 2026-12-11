@@ -12,8 +12,8 @@ Design E4 of the light sample prototype, ported without retuning:
    Division, region x legal form and section x employee band cells are raised
    to an expected :data:`UK_FIRM_LIGHT_CELL_FLOOR` rows.
 2. **Always kept.** Firms with at least :data:`UK_FIRM_LIGHT_KEEP_SHARE` of one
-   of the eight totals, or whose chance reaches one. They keep their parent
-   weight.
+   of the eight totals, or whose chance reaches
+   :data:`UK_FIRM_LIGHT_KEEP_CHANCE`. They keep their parent weight.
 3. **Draw.** The household process's ``select_exact_k``, unchanged, after its
    own feasibility check.
 4. **Refit.** The other rows start at parent weight over chance and are
@@ -103,7 +103,8 @@ _PAYBILL_EDGES = (0, 1e6, 2e6, 3e6, 4e6, 5e6, 10e6)
 _NIC_EDGES = (0, 5e3, 20e3, 70e3, 100e3, 130e3)
 _RATEABLE_VALUE_EDGES = (0, 12e3, 15e3, 51e3, 500e3)
 
-#: Parent columns the step reads besides the ones the tax doubles check.
+#: Parent columns the step reads itself. The tax doubles read others, and take
+#: policyengine-uk's default for one that is missing.
 UK_FIRM_LIGHT_COLUMNS: tuple[str, ...] = (
     "firm_id",
     "firm_weight",

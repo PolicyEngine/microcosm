@@ -160,6 +160,13 @@ def drawn(design) -> tuple[pd.DataFrame, dict]:
     return draw_uk_firm_light_sample(design, seed=3)
 
 
+@pytest.fixture
+def few_epochs(monkeypatch) -> None:
+    """A short refit, for tests that do not read its accuracy."""
+
+    monkeypatch.setattr(light_sample, "UK_FIRM_LIGHT_EPOCHS", 10)
+
+
 # --- the Frame adapter ----------------------------------------------------------
 
 
@@ -358,11 +365,17 @@ def test_every_firm_above_the_share_is_always_kept(plain, design) -> None:
 
 
 def test_thin_cells_are_raised_to_the_floor(design) -> None:
-    by_division = pd.Series(design.probability).groupby(
-        design.parent["firm_sic_division"].to_numpy()
-    )
-    wanted = np.minimum(UK_FIRM_LIGHT_CELL_FLOOR, by_division.size())
-    assert (by_division.sum() >= 0.97 * wanted).all()
+    parent = design.parent
+    band = np.searchsorted([4, 9, 19, 49, 99, 249], parent["firm_employees"])
+    for keys in (
+        [parent["firm_sic_division"]],
+        [parent["firm_region"], parent["firm_legal_form"]],
+        [parent["firm_sic_section"], band],
+    ):
+        cells = pd.Series(design.probability).groupby([np.asarray(k) for k in keys])
+        wanted = np.minimum(UK_FIRM_LIGHT_CELL_FLOOR, cells.size())
+        # The passes stop near the floor, not on it.
+        assert (cells.sum() >= 0.9 * wanted).all()
 
 
 def test_targets_are_the_parents_own_totals(design) -> None:
@@ -396,30 +409,47 @@ def test_targets_with_few_parent_rows_are_dropped_and_listed(design, drawn) -> N
     assert len(receipt["targets"]) == len(design.targets)
 
 
-def test_a_target_without_a_refitted_row_is_refused(design) -> None:
-    """One target whose only firms have almost no chance of selection."""
+def _with_a_rare_target(design, kept_value: float):
+    """``design`` plus a target carried by one always-kept firm and 60 firms
+    with almost no chance of selection, worth 1,000 between them."""
 
     lowest = np.argsort(design.probability)[:60]
-    code = np.full(len(design.parent), -1, dtype=np.int16)
-    code[lowest] = 0
-    columns = design.columns.assign(cell_rare=code)
-    rare = Target(
-        name="rare/all",
-        entity=UK_FIRM_ENTITY,
-        measure="amount_firms",
-        filter=light_sample.in_cell("cell_rare", 0),
-        value=1_000.0,
-    )
+    kept = int(np.argmax(design.probability == 1.0))
+    weight = design.parent["firm_weight"].to_numpy()
+    amount = np.zeros(len(design.parent))
+    amount[lowest] = 1_000.0 / 60 / weight[lowest]
+    amount[kept] = kept_value / weight[kept]
     probability = design.probability.copy()
     probability[lowest] = 1e-12
-    broken = dataclasses.replace(
+    return dataclasses.replace(
         design,
-        columns=columns,
-        targets=(*design.targets, rare),
+        columns=design.columns.assign(amount_rare=amount),
+        targets=(
+            *design.targets,
+            Target(
+                name="rare/all",
+                entity=UK_FIRM_ENTITY,
+                measure="amount_rare",
+                value=1_000.0 + kept_value,
+            ),
+        ),
         probability=probability,
     )
-    with pytest.raises(ValueError, match=r"too few rows.*rare/all"):
+
+
+def test_a_target_without_a_refitted_row_is_refused(design) -> None:
+    broken = _with_a_rare_target(design, kept_value=1_000.0)
+    with pytest.raises(ValueError, match=r"too few rows.*rare/all \(missed by 50"):
         draw_uk_firm_light_sample(broken, seed=SEED)
+
+
+def test_a_small_uncarried_miss_is_listed_not_refused(design, few_epochs) -> None:
+    allowed = _with_a_rare_target(design, kept_value=1_000_000.0)
+    _, receipt = draw_uk_firm_light_sample(allowed, seed=SEED)
+    entry = receipt["targets"][-1]
+    assert entry["name"] == "rare/all" and not entry["refitted"]
+    assert entry["miss"] == pytest.approx(-1_000 / 1_001_000)
+    assert all(other["refitted"] for other in receipt["targets"][:-1])
 
 
 def test_the_receipt_names_the_parent_the_seed_and_the_misses(sampled) -> None:
@@ -508,3 +538,191 @@ def test_only_small_reforms_use_the_five_million_line() -> None:
 
 def test_a_single_draw_cannot_pass() -> None:
     assert not _judged("1 tax totals", 100.0, [100.0])["holds"]
+
+
+def test_the_line_six_limit_has_no_five_million_alternative() -> None:
+    assert not _judged("6 between-cell reforms", 40e6, [39e6, 41e6])["holds"]
+
+
+def test_the_judge_refuses_incomplete_draws() -> None:
+    tool = _tool("report_uk_firm_light_sample")
+    parent = pd.DataFrame(
+        [("1 tax totals", name, "", 1.0) for name in "ab"],
+        columns=["line", "output", "cell", "value"],
+    )
+    good = [parent.assign(seed=seed) for seed in (1, 2)]
+    for bad in (
+        [good[0], good[1].iloc[:1]],
+        [good[0], good[0]],
+        [good[0], good[1].assign(value=[1.0, np.nan])],
+    ):
+        with pytest.raises(ValueError, match="parent's outputs|not finite"):
+            tool.judge(parent, pd.concat(bad))
+    with pytest.raises(ValueError, match="parent's totals"):
+        tool.judge(parent.assign(value=[1.0, np.nan]), pd.concat(good))
+
+
+# --- the acceptance tool ------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def stored(plain: dict, tmp_path_factory) -> tuple[Path, pd.DataFrame]:
+    """Stand-ins for policyengine-uk's columns: the doubles for the baseline,
+    the tool's plain formulas or a scaled tax for the reforms."""
+
+    tool = _tool("report_uk_firm_light_sample")
+    parent = pd.read_parquet(plain["table_path"])
+    doubles = uk_firm_tax_doubles(parent)
+    names = [*tool.TAXES.values(), "firm_rd_expenditure_credit"]
+    columns = {f"base.{name}": doubles[name].astype(float) for name in names}
+    vat, levy, ct, allowance = tool.between_cell_formulas(parent, pd.DataFrame(columns))
+    effects = {
+        "vat_100k": vat(100e3),
+        "levy_allow_10k": levy(10e3),
+        "levy_allow_20k": levy(20e3),
+        "ct_lower_limit_60k": ct(60e3, 250e3),
+        "ea_10500": allowance(10.5e3),
+    }
+    for reform, tax in (tool.ASKED_REFORMS | tool.EXTRA_REFORMS).values():
+        base = columns[f"base.{tax}"]
+        columns[f"{reform}.{tax}"] = base + effects.get(reform, 0.1 * base)
+    path = tmp_path_factory.mktemp("stored") / "taxes.parquet"
+    pd.DataFrame(columns).to_parquet(path, index=False)
+    return path, pd.DataFrame(columns)
+
+
+@pytest.fixture
+def accept(plain, stored, tmp_path, monkeypatch, few_epochs):
+    """Run the tool as the pre-registered run, scaled down to this table."""
+
+    tool = _tool("report_uk_firm_light_sample")
+    settings = {"rows": ROWS, "first_seed": SEED, "draws": 2}
+    monkeypatch.setattr(tool, "PREREGISTERED", settings)
+    monkeypatch.setattr(tool, "_commit", lambda: "0" * 40)
+    builds = tmp_path / "builds.json"
+    builds.write_text(json.dumps({"commit": "HEAD", "checks": {"C1": True}}))
+
+    def run(*extra: str, rows: int = ROWS) -> tuple[int, dict | None]:
+        arguments = ["--firms", str(plain["table_path"]), "--rows", str(rows)]
+        arguments += ["--tax-columns", str(stored[0]), "--first-seed", str(SEED)]
+        arguments += ["--draws", "2", "--out", str(tmp_path / "out"), *extra]
+        code = tool.main(arguments)
+        path = tmp_path / "out" / "report.json"
+        return code, json.loads(path.read_text()) if path.exists() else None
+
+    def released_peuk(scale: float = 1.0) -> str:
+        table = pd.read_parquet(
+            tmp_path / "out" / "released" / UK_FIRM_LIGHT_TABLE_FILE
+        )
+        parent_id = pd.read_parquet(plain["table_path"], columns=["firm_id"])["firm_id"]
+        index = np.searchsorted(parent_id, table["firm_id"])
+        weight = table["firm_weight"].to_numpy()
+        totals = {
+            name: scale * float(stored[1][name].to_numpy()[index] @ weight)
+            for name in stored[1]
+        }
+        path = tmp_path / "peuk.json"
+        path.write_text(json.dumps({"rows": len(table), "totals": totals}))
+        return str(path)
+
+    run.tool, run.builds, run.released_peuk = tool, builds, released_peuk
+    return run
+
+
+def test_the_tool_needs_every_part_before_it_gives_a_verdict(accept, capsys) -> None:
+    code, record = accept()
+    assert code == 4 and record["verdict"] == "INCOMPLETE"
+    assert record["missing"] == ["builds", "released_policyengine_uk"]
+    assert [entry["seed"] for entry in record["draws_saved"]["draws"]] == [7, 8]
+
+    parts = ["--report-only", "--build-checks", str(accept.builds), "--released-peuk"]
+    code, record = accept(*parts, accept.released_peuk())
+    assert record["missing"] == []
+    # Ten epochs refit poorly, so the rule may fail; every check must hold.
+    assert all(check["holds"] for check in record["checks"].values())
+    assert (code, record["verdict"]) == (
+        (0, "PASS") if record["rule"]["holds"] else (3, "FAIL")
+    )
+
+    code, record = accept(*parts, accept.released_peuk(scale=1.00001))
+    assert code == 3 and not record["checks"]["released_policyengine_uk"]["holds"]
+
+    accept.builds.write_text(json.dumps({"commit": "HEAD", "checks": {"C1": False}}))
+    code, record = accept(*parts, accept.released_peuk())
+    assert code == 3 and not record["checks"]["builds"]["holds"]
+
+    # Draws of another size are refused, and no old report is left behind.
+    code, record = accept("--report-only", rows=ROWS + 1)
+    assert code == 2 and record is None
+    assert (
+        "saved draws differ from what was asked in ['rows']" in capsys.readouterr().err
+    )
+
+
+def test_the_tool_catches_a_released_file_that_is_not_the_draw(
+    accept, tmp_path
+) -> None:
+    assert accept()[0] == 4
+    path = tmp_path / "out" / "released" / UK_FIRM_LIGHT_TABLE_FILE
+    table = pd.read_parquet(path)
+    table.loc[0, "firm_weight"] *= 1 + 1e-12
+    table.to_parquet(path, index=False)
+    _, record = accept("--report-only")
+    assert not record["checks"]["released_file"]["holds"]
+
+
+def test_a_sampler_stop_is_replaced_and_a_refusal_fails(accept, monkeypatch) -> None:
+    real = accept.tool.draw_uk_firm_light_sample
+
+    def draw(design, *, seed):
+        if seed == SEED:
+            raise RuntimeError("Sampford rejection sampling exhausted its budget")
+        if seed == SEED + 2:
+            raise ValueError("UK firm light sample: too few rows")
+        return real(design, seed=seed)
+
+    monkeypatch.setattr(accept.tool, "draw_uk_firm_light_sample", draw)
+    monkeypatch.setitem(accept.tool.PREREGISTERED, "draws", 3)
+    code, record = accept("--draws", "3")
+    saved = record["draws_saved"]
+    assert saved["sampler_stops"] == [SEED]
+    assert [entry["seed"] for entry in saved["draws"]] == [8, 9, 10]
+    assert "refused" in saved["draws"][1] and not saved["draws"][1]["holds"]
+    assert record["released"]["seed"] == 8
+    assert code == 4 and not record["checks"]["draws"]["holds"]
+
+
+def test_another_error_stops_the_tool(accept, monkeypatch) -> None:
+    def draw(design, *, seed):
+        raise RuntimeError("something else")
+
+    monkeypatch.setattr(accept.tool, "draw_uk_firm_light_sample", draw)
+    assert accept() == (2, None)
+
+
+def test_the_tool_checks_the_doubles_and_the_formulas(plain, stored) -> None:
+    tool = _tool("report_uk_firm_light_sample")
+    parent, taxes = pd.read_parquet(plain["table_path"]), stored[1]
+    assert tool.check_doubles(parent, taxes)["holds"]
+    assert tool.check_formulas(parent, taxes)["holds"]
+    for check, column, scale in (
+        (tool.check_doubles, "base.firm_business_rates", 1 + 1e-5),
+        (tool.check_formulas, "levy_allow_10k.apprenticeship_levy", 1.01),
+    ):
+        assert not check(parent, taxes.assign(**{column: taxes[column] * scale}))[
+            "holds"
+        ]
+
+
+def test_the_tool_checks_each_draw(drawn) -> None:
+    tool = _tool("report_uk_firm_light_sample")
+    table = drawn[0]
+    assert tool.check_draw(table, ROWS)["holds"]
+    assert not tool.check_draw(table, ROWS + 1)["holds"]
+    kept = table[UK_FIRM_LIGHT_PROBABILITY_COLUMN] == 1.0
+    moved = table["firm_weight"].where(~kept, table["firm_weight"] * (1 + 1e-12))
+    assert not tool.check_draw(table.assign(firm_weight=moved), ROWS)["holds"]
+    raised = table["firm_weight"].where(kept, 3 * table["firm_weight"])
+    assert not tool.check_draw(table.assign(firm_weight=raised), ROWS)["holds"]
+    twice = table.assign(firm_id=table["firm_id"].iloc[0])
+    assert not tool.check_draw(twice, ROWS)["holds"]

@@ -18,24 +18,31 @@ draws, as a share of the parent's value. The rule has six lines:
 4. payers of each tax within 2%;
 5. each tax by employer size within 5%, by industry and by region within 10%:
    cells with at least 2% of the tax, 95% of which must hold;
-6. eight reforms with thresholds between the refit's cells within 5%, or
-   GBP 5m if larger.
+6. eight reforms with thresholds between the refit's cells within 5%.
 
 It also checks the doubles the step uses against policyengine-uk's columns,
-the plain formulas behind line 6 against five policyengine-uk reforms, and
-each draw's row count, always-kept weights and weight cap.
+the plain formulas behind line 6 against five policyengine-uk reforms, each
+draw, the released file, and policyengine-uk's own run on that file. The
+checks made on the thinned builds (the default build unchanged, the adapter's
+matrix) are read from ``--build-checks``.
 
-``--released-peuk`` adds policyengine-uk's totals on the released sample file
-(the first seed's) and checks them against the same file's row sums.
+Draws are kept with the hashes of what they came from, and ``--report-only``
+refuses draws from anything else. A seed on which ``select_exact_k`` runs out
+of tries is recorded and replaced by the next unused seed; a draw the step
+refuses is recorded and fails.
 
-Exit codes: 0, every check and line holds; 3, a line fails; 2, a check fails
-or any exception.
+Exit codes: 0, the pre-registered run is complete and every check and line
+holds; 3, it is complete and a check or line fails; 4, it is not the
+pre-registered run or a part is missing, whatever the lines say; 2, an
+exception.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -95,10 +102,24 @@ LINES = {
     "6 between-cell reforms": 0.05,
 }
 MONEY_FLOOR = 5e6
-MONEY_FLOOR_LINES = ("3 extra reforms", "6 between-cell reforms")
+MONEY_FLOOR_LINES = ("3 extra reforms",)
 BREAKDOWNS = {"size": 0.05, "industry": 0.10, "region": 0.10}
 CELL_SHARE = 0.02
 CELLS_MEETING = 0.95
+PREREGISTERED = {"rows": 200_000, "first_seed": 4001, "draws": 20}
+MAX_SAMPLER_STOPS = 5
+SAMPLER_STOP = "Sampford rejection sampling exhausted"
+#: Checks an accepted run must have; the first is read, the last needs its file.
+REQUIRED_CHECKS = (
+    "builds",
+    "doubles",
+    "formulas",
+    "draws",
+    "released_file",
+    "released_policyengine_uk",
+)
+SOURCES = "packages/*/src"
+REPOSITORY = Path(__file__).resolve().parents[1]
 DOUBLES_TOLERANCE = 1e-6
 FORMULA_TOLERANCE = 1e-3
 RELEASED_TOLERANCE = 1e-6
@@ -209,9 +230,21 @@ def totals(blocks, weight: np.ndarray, index: np.ndarray | None = None) -> pd.Da
 
 
 def judge(parent: pd.DataFrame, draws: pd.DataFrame) -> dict[str, Any]:
-    """The six lines, from the parent's totals and every draw's."""
+    """The six lines, from the parent's totals and every draw's.
+
+    Every draw must hold every output of the parent once, all of them finite.
+    """
 
     keys = ["line", "output", "cell"]
+    outputs = pd.MultiIndex.from_frame(parent[keys])
+    if outputs.has_duplicates or not np.isfinite(parent["value"]).all():
+        raise ValueError("The parent's totals are repeated or not finite.")
+    if not np.isfinite(draws["value"]).all():
+        raise ValueError("A draw has a total that is not finite.")
+    for seed, rows in draws.groupby("seed"):
+        seen = pd.MultiIndex.from_frame(rows[keys])
+        if seen.has_duplicates or set(seen) != set(outputs):
+            raise ValueError(f"Seed {seed}'s totals are not the parent's outputs.")
     joined = draws.merge(parent, on=keys, suffixes=("", "_parent"), validate="m:1")
     joined["error"] = joined["value"] / joined["value_parent"] - 1
     summary = (
@@ -356,104 +389,210 @@ def check_released(
     return {"totals": out, "holds": bool(holds)}
 
 
+def check_builds(path: Path) -> dict[str, Any]:
+    """The thinned builds' checks, if the sources have not changed since."""
+
+    saved = json.loads(path.read_text())
+    unchanged = (
+        subprocess.run(
+            ["git", "diff", "--quiet", saved["commit"], "HEAD", "--", SOURCES],
+            cwd=REPOSITORY,
+            check=False,
+        ).returncode
+        == 0
+    )
+    flags = saved["checks"]
+    return {
+        **saved,
+        "sources_unchanged_since": unchanged,
+        "holds": bool(flags) and all(v is True for v in flags.values()) and unchanged,
+    }
+
+
+def _commit() -> str:
+    def git(*arguments: str) -> str:
+        return subprocess.run(
+            ["git", *arguments],
+            cwd=REPOSITORY,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    if git("status", "--porcelain", "--", "packages", "tools"):
+        raise ValueError("There are uncommitted changes under packages/ or tools/.")
+    return git("rev-parse", "HEAD")
+
+
+def _digest(table: pd.DataFrame) -> str:
+    """One hash over a sample's firms and their weights."""
+
+    digest = hashlib.sha256(table["firm_id"].to_numpy(np.int64).tobytes())
+    digest.update(table["firm_weight"].to_numpy(np.float64).tobytes())
+    return digest.hexdigest()
+
+
+def make_draws(
+    parent: pd.DataFrame, blocks, provenance: dict[str, Any], out: Path
+) -> None:
+    """Draw until ``draws`` seeds are used, saving after each one."""
+
+    design = design_uk_firm_light_sample(parent, rows=provenance["rows"])
+    frames: list[pd.DataFrame] = []
+    used: list[dict[str, Any]] = []
+    stopped: list[int] = []
+    seed = provenance["first_seed"]
+    while len(used) < provenance["draws"]:
+        started = time.time()
+        try:
+            table, receipt = draw_uk_firm_light_sample(design, seed=seed)
+        except RuntimeError as error:
+            if SAMPLER_STOP not in str(error) or len(stopped) == MAX_SAMPLER_STOPS:
+                raise
+            stopped.append(seed)
+        except ValueError as error:
+            used.append({"seed": seed, "refused": str(error), "holds": False})
+        else:
+            index = np.searchsorted(parent["firm_id"], table["firm_id"])
+            weight = table["firm_weight"].to_numpy()
+            frames.append(totals(blocks, weight, index).assign(seed=seed))
+            used.append(
+                {
+                    "seed": seed,
+                    **check_draw(table, provenance["rows"]),
+                    "digest": _digest(table),
+                    "largest_weight": receipt["output"]["largest_weight"],
+                    "effective_sample_size": receipt["output"]["effective_sample_size"],
+                    "largest_target_miss": receipt["largest_target_miss"],
+                    "targets_off_by_over_1pct": {
+                        t["name"]: t["miss"]
+                        for t in receipt["targets"]
+                        if abs(t["miss"]) > 0.01
+                    },
+                    "targets_not_refitted": [
+                        t["name"] for t in receipt["targets"] if not t["refitted"]
+                    ],
+                    "seconds": round(time.time() - started, 1),
+                }
+            )
+            print(json.dumps(used[-1]), file=sys.stderr, flush=True)
+            pd.concat(frames).to_parquet(out / "draws.parquet", index=False)
+        saved = {"provenance": provenance, "sampler_stops": stopped, "draws": used}
+        (out / "draws.json").write_text(json.dumps(saved, indent=1) + "\n")
+        seed += 1
+
+
+def target_misses(used: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every target off by more than 1% in any draw, worst first."""
+
+    misses: dict[str, list[float]] = {}
+    for entry in used:
+        for name, miss in entry.get("targets_off_by_over_1pct", {}).items():
+            misses.setdefault(name, []).append(miss)
+    return sorted(
+        (
+            {"name": name, "draws": len(found), "largest": max(found, key=abs)}
+            for name, found in misses.items()
+        ),
+        key=lambda entry: -abs(entry["largest"]),
+    )
+
+
 def run(args: argparse.Namespace) -> dict[str, Any]:
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / "report.json").unlink(missing_ok=True)
+    released = args.out / "released"
     parent = pd.read_parquet(args.firms)
     taxes = pd.read_parquet(args.tax_columns)
     if len(parent) != len(taxes):
         raise ValueError(
             f"{args.tax_columns} has {len(taxes)} rows and the parent {len(parent)}."
         )
-    record: dict[str, Any] = {
-        "parent": {
-            "file": str(args.firms),
-            "sha256": sha256_file(args.firms),
-            "rows": len(parent),
-        },
-        "tax_columns_sha256": sha256_file(args.tax_columns),
+    settings = {
         "rows": args.rows,
-        "seeds": args.seeds,
-        "checks": {
-            "doubles": check_doubles(parent, taxes),
-            "formulas": check_formulas(parent, taxes),
-        },
+        "first_seed": args.first_seed,
+        "draws": args.draws,
     }
-    args.out.mkdir(parents=True, exist_ok=True)
-    draws_path = args.out / "draws.parquet"
-    released = args.out / "released"
+    provenance = {
+        **settings,
+        "parent_sha256": sha256_file(args.firms),
+        "tax_columns_sha256": sha256_file(args.tax_columns),
+    }
     blocks = measures(parent, taxes)
-    parent_totals = totals(blocks, parent["firm_weight"].to_numpy(np.float64))
     if not args.report_only:
-        design = design_uk_firm_light_sample(parent, rows=args.rows)
-        frames, per_draw = [], []
-        for seed in args.seeds:
-            started = time.time()
-            table, receipt = draw_uk_firm_light_sample(design, seed=seed)
-            index = np.searchsorted(parent["firm_id"], table["firm_id"])
-            frames.append(
-                totals(blocks, table["firm_weight"].to_numpy(), index).assign(seed=seed)
-            )
-            off = [t for t in receipt["targets"] if abs(t["miss"]) > 0.01]
-            per_draw.append(
-                {
-                    "seed": seed,
-                    **check_draw(table, args.rows),
-                    "largest_weight": receipt["output"]["largest_weight"],
-                    "effective_sample_size": receipt["output"]["effective_sample_size"],
-                    "largest_target_miss": receipt["largest_target_miss"],
-                    "targets_off_by_over_1pct": [t["name"] for t in off],
-                    "seconds": round(time.time() - started, 1),
-                }
-            )
-            print(json.dumps(per_draw[-1]), file=sys.stderr, flush=True)
-            pd.concat(frames).to_parquet(draws_path, index=False)
-            (args.out / "per_draw.json").write_text(json.dumps(per_draw, indent=1))
+        make_draws(parent, blocks, {**provenance, "commit": _commit()}, args.out)
+    saved = json.loads((args.out / "draws.json").read_text())
+    differs = [k for k, v in provenance.items() if saved["provenance"].get(k) != v]
+    if differs:
+        raise ValueError(f"The saved draws differ from what was asked in {differs}.")
+    used = saved["draws"]
+    completed = [entry for entry in used if "refused" not in entry]
+    if len(used) != args.draws or len(completed) < 2:
+        raise ValueError(
+            f"{len(used)} of {args.draws} draws are saved; {len(completed)} completed."
+        )
+    if not args.report_only:
         # The released file comes from the build's own writer, from the file.
         write_uk_firm_light_sample(
-            args.firms, released, rows=args.rows, seed=args.seeds[0]
+            args.firms, released, rows=args.rows, seed=completed[0]["seed"]
         )
-    draws = pd.read_parquet(draws_path)
-    per_draw = json.loads((args.out / "per_draw.json").read_text())
-    if [entry["seed"] for entry in per_draw] != args.seeds:
-        raise ValueError("The saved draws are not the asked seeds.")
+    draws = pd.read_parquet(args.out / "draws.parquet")
+    if sorted(draws["seed"].unique()) != [entry["seed"] for entry in completed]:
+        raise ValueError("The saved totals are not the saved draws' seeds.")
     table = pd.read_parquet(released / UK_FIRM_LIGHT_TABLE_FILE)
     receipt = json.loads((released / UK_FIRM_LIGHT_RECEIPT_FILE).read_text())
-    again = totals(
-        blocks,
-        table["firm_weight"].to_numpy(),
-        np.searchsorted(parent["firm_id"], table["firm_id"]),
-    )["value"].to_numpy()
-    first = draws.loc[draws["seed"] == args.seeds[0], "value"].to_numpy()
-    record["draws"] = per_draw
-    record["released"] = {
-        "seed": receipt["seed"],
-        "sha256": receipt["output"]["sha256"],
-        "targets": len(receipt["targets"]),
-        "dropped_targets": receipt["dropped_targets"],
+
+    checks: dict[str, Any] = {
+        "doubles": check_doubles(parent, taxes),
+        "formulas": check_formulas(parent, taxes),
+        "draws": {"holds": all(entry["holds"] for entry in used)},
+        "released_file": {
+            "holds": bool(
+                receipt["parent"]["sha256"] == provenance["parent_sha256"]
+                and receipt["seed"] == completed[0]["seed"]
+                and receipt["output"]["sha256"]
+                == sha256_file(released / UK_FIRM_LIGHT_TABLE_FILE)
+                and _digest(table) == completed[0]["digest"]
+            )
+        },
     }
-    record["checks"]["draws"] = {"holds": all(entry["holds"] for entry in per_draw)}
-    record["checks"]["released_file"] = {
-        "holds": bool(
-            receipt["parent"]["sha256"] == record["parent"]["sha256"]
-            and receipt["seed"] == args.seeds[0]
-            and np.array_equal(again, first)
-        )
-    }
+    if args.build_checks is not None:
+        checks["builds"] = check_builds(args.build_checks)
     if args.released_peuk is not None:
-        record["checks"]["released_policyengine_uk"] = check_released(
+        checks["released_policyengine_uk"] = check_released(
             json.loads(args.released_peuk.read_text()), table, parent, taxes
         )
-    record["rule"] = judge(parent_totals, draws)
-    record["checks_hold"] = all(check["holds"] for check in record["checks"].values())
-    return record
+    missing = [name for name in REQUIRED_CHECKS if name not in checks]
+    if settings != PREREGISTERED:
+        missing.append(f"the pre-registered settings {PREREGISTERED}")
+    rule = judge(totals(blocks, parent["firm_weight"].to_numpy(np.float64)), draws)
+    holds = rule["holds"] and all(check["holds"] for check in checks.values())
+    return {
+        "verdict": "INCOMPLETE" if missing else "PASS" if holds else "FAIL",
+        "missing": missing,
+        "parent": {"file": str(args.firms), "rows": len(parent)},
+        "draws_saved": saved,
+        "released": {
+            "seed": receipt["seed"],
+            "sha256": receipt["output"]["sha256"],
+            "targets": len(receipt["targets"]),
+            "dropped_targets": receipt["dropped_targets"],
+        },
+        "target_misses_over_1pct": target_misses(used),
+        "checks": checks,
+        "rule": rule,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--firms", type=Path, required=True)
     parser.add_argument("--tax-columns", type=Path, required=True)
-    parser.add_argument("--rows", type=int, required=True)
-    parser.add_argument("--seeds", type=int, nargs="+", required=True)
+    parser.add_argument("--rows", type=int, default=PREREGISTERED["rows"])
+    parser.add_argument("--first-seed", type=int, default=PREREGISTERED["first_seed"])
+    parser.add_argument("--draws", type=int, default=PREREGISTERED["draws"])
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--build-checks", type=Path)
     parser.add_argument("--released-peuk", type=Path)
     parser.add_argument("--report-only", action="store_true")
     args = parser.parse_args(argv)
@@ -471,10 +610,23 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"line {name}: {'holds' if line['holds'] else 'FAILS'}; worst "
             f"{line['worst']} {line['worst_range95']:.2%}; failing {line['failing']}"
+            + (
+                f"; only by the 5m line {line['only_by_gbp_5m']}"
+                if line.get("only_by_gbp_5m")
+                else ""
+            )
         )
-    if not record["checks_hold"]:
-        return 2
-    return 0 if record["rule"]["holds"] else 3
+    for entry in record["target_misses_over_1pct"]:
+        print(
+            f"target {entry['name']}: off by over 1% in {entry['draws']} draws, "
+            f"most {entry['largest']:+.1%}"
+        )
+    for seed in record["draws_saved"]["sampler_stops"]:
+        print(f"seed {seed}: the sampler ran out of tries; replaced")
+    print(
+        f"{record['verdict']}" + (f"; missing {m}" if (m := record["missing"]) else "")
+    )
+    return {"PASS": 0, "FAIL": 3, "INCOMPLETE": 4}[record["verdict"]]
 
 
 if __name__ == "__main__":

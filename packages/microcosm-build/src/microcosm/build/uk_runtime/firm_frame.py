@@ -13,9 +13,14 @@ Two uses:
 - the light firm sample (``firm_light_sample.py``) compiles its totals from
   this ``Frame`` with the shared ``build_constraint_matrix``;
 - :func:`uk_firm_solve_system` states the firm solve's own targets as
-  ``Target``s and compiles them to the matrix and target vector that
-  ``build_firm_target_matrix`` gives, bit for bit. The default build does not
-  call it: a ``Frame`` copies its tables, and a full build is large.
+  ``Target``s and compiles them to the matrix that
+  ``build_firm_target_matrix`` gives, bit for bit. The target values are that
+  function's, passed through. The default build does not call it: a ``Frame``
+  copies its tables, and a full build is large.
+
+This is a stand-in, not a firm-only ``Frame``: the schema still calls the firm
+its person entity. It holds no link from firms to persons, and it does not
+settle how the core should describe a table with no persons in it.
 """
 
 from __future__ import annotations
