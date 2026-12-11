@@ -103,6 +103,7 @@ from microcosm.build.program_telemetry import (
 from microcosm.build.resource_plan import (
     HouseholdLimit,
     InvocationPlans,
+    SampleSize,
     resource_plan,
 )
 from microcosm.build.source_manifest import (
@@ -235,6 +236,16 @@ from microcosm.build.us_runtime import (
     write_puf_capital_gains_tail_manifest,
 )
 from microcosm.build.us_runtime.asec_sources import ASEC_SOURCE_ARTIFACTS
+from microcosm.build.us_runtime.base_sample import (
+    BASE_SAMPLE_RECEIPT_FILENAME,
+    BaseSample,
+    base_sample_receipt,
+    draw_acs_rent_donor_heads,
+    draw_puf_donor_returns,
+    pending_base_sample_receipt,
+    read_base_sample_receipt_beside,
+    write_base_sample_receipt,
+)
 from microcosm.build.us_runtime.battery_bindings import us_gate_registry
 from microcosm.build.us_runtime.block_location import (
     POPULACE_BLOCK_LADDER_SHA256_ATTR,
@@ -525,6 +536,38 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Optional smoke limit applied to every raw ASEC source.",
     )
     parser.add_argument(
+        "--sample-fraction",
+        type=float,
+        help=(
+            "Build the base on a seeded sample of the --asec-h5 years' "
+            "households (tracker task 2.7 · 3): once every year's Census "
+            "person columns are restored from its whole Census person file, "
+            "keep at their own weight the households the export sampler's "
+            "rules keep on seven Census-reported amounts and on retirement "
+            "distributions by account code, with any household sharing a "
+            "person with them in an adjacent year; draw this fraction of the "
+            "rest, a household with every person and together with the "
+            "adjacent-year household sharing a person with it, within groups "
+            "by the years the households cover; and scale the drawn "
+            "households' weights so each year's weighted person count equals "
+            "the whole file's. The PUF donor returns and the ACS rent-donor "
+            "household heads are drawn the same way, within filing status and "
+            "within state, keeping each group's total weight; the other "
+            "files stay whole. Writes sample_receipt.json beside the base "
+            "H5. Above 0 and below 1; not with --base-h5 or "
+            "--asec-max-households."
+        ),
+    )
+    parser.add_argument(
+        "--sample-seed",
+        type=int,
+        help=(
+            "Seed of the --sample-fraction draw (default 0), separate "
+            "from --seed so the sample can change without changing the "
+            "models' random numbers."
+        ),
+    )
+    parser.add_argument(
         "--support-spine-spec",
         type=Path,
         help=(
@@ -804,6 +847,7 @@ def _validate_common_args(
 ) -> argparse.Namespace:
     if args.support_spine_spec is not None and args.asec_h5 is None:
         parser.error("--support-spine-spec requires --asec-h5")
+    _validate_base_sample_args(parser, args)
     if args.stage != "all" and args.checkpoint_dir is None:
         parser.error("a named --stage requires --checkpoint-dir")
     if args.equivalence_boundary_dir is not None and (
@@ -823,6 +867,72 @@ def _validate_common_args(
             "boundary or checkpoint directory"
         )
     return args
+
+
+def _validate_base_sample_args(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> None:
+    """Refuse a household sample the build cannot draw (tracker task 2.7 · 3)."""
+
+    if args.sample_fraction is None:
+        if args.sample_seed is not None:
+            parser.error("--sample-seed requires --sample-fraction")
+        return
+    if args.base_h5 is not None:
+        parser.error(
+            "--sample-fraction draws households from the --asec-h5 "
+            "files; --base-h5 pools none"
+        )
+    if args.asec_max_households is not None:
+        parser.error(
+            "--sample-fraction and --asec-max-households are exclusive: "
+            "the limit keeps each year's first households in file order, the "
+            "sample a seeded draw of them"
+        )
+    try:
+        BaseSample(
+            fraction=args.sample_fraction,
+            seed=0 if args.sample_seed is None else args.sample_seed,
+        )
+    except ValueError as error:
+        option = (
+            "--sample-seed"
+            if args.sample_seed is not None and args.sample_seed < 0
+            else "--sample-fraction"
+        )
+        parser.error(f"{option}: {error}")
+    held = _other_sample_receipt(
+        Path(args.out).resolve() / _dataset_filename(args.target_year)
+    )
+    if held is not None:
+        parser.error(
+            f"--out {args.out} holds {held}, the sample receipt of another "
+            "file there; a sampled build would replace it and leave that "
+            "sample to run as a full build. Use another --out."
+        )
+
+
+def _other_sample_receipt(output_h5: Path) -> Path | None:
+    """The sample receipt beside ``output_h5`` when it names another file
+    that is there.
+
+    One receipt file serves a whole directory, and the release finds a
+    sample only by a receipt there naming it, so a sampled build must not
+    replace a receipt for another sample in the same --out (another target
+    year's, or the base sampler's). A receipt naming a file no longer there
+    holds nothing.
+    """
+
+    path = Path(output_h5).parent / BASE_SAMPLE_RECEIPT_FILENAME
+    try:
+        described = Path(str(json.loads(path.read_bytes())["output"]["path"])).name
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if described == Path(output_h5).name:
+        return None
+    if not (Path(output_h5).parent / described).exists():
+        return None
+    return path
 
 
 def _asec_source_year(raw_year: str, *, flag: str, value: str) -> int:
@@ -1021,6 +1131,9 @@ def main(argv: list[str] | None = None) -> None:
     # and so must not hold it. A child stage leaves it to its parent.
     # A smoke run's --asec-max-households cap goes in the plan, so the
     # per-stage cost model leaves its figures out (tracker task 2.6 · 1).
+    # A sampled build's plan records its sample, so the per-stage cost model
+    # keeps its figures apart from full-size runs' (tracker task 2.7 · 3).
+    sample = _base_sample(args)
     plan = resource_plan(
         budget,
         options=args,
@@ -1029,6 +1142,7 @@ def main(argv: list[str] | None = None) -> None:
             if args.asec_max_households is None
             else HouseholdLimit("--asec-max-households", args.asec_max_households)
         ),
+        sample=None if sample is None else SampleSize(fraction=sample.fraction),
     )
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE, resource_plan=plan
@@ -1871,6 +1985,16 @@ def _stage_cli_args(args: argparse.Namespace, stage: str) -> list[str]:
     command.extend(("--target-year", str(args.target_year)))
     if args.asec_max_households is not None:
         command.extend(("--asec-max-households", str(args.asec_max_households)))
+    sample = _base_sample(args)
+    if sample is not None:
+        command.extend(
+            (
+                "--sample-fraction",
+                repr(sample.fraction),
+                "--sample-seed",
+                str(sample.seed),
+            )
+        )
     _append_path_argument(command, "--support-spine-spec", args.support_spine_spec)
     command.extend(("--puf-h5", str(args.puf_h5)))
     _append_path_argument(
@@ -2116,6 +2240,12 @@ def _stage_run_config(args: argparse.Namespace) -> dict[str, object]:
         "thread_environment": thread_environment,
         "without_block_ladder": bool(args.without_block_ladder),
     }
+    sample = _base_sample(args)
+    if sample is not None:
+        # Only on a sampled build, so a full build's run config (and every
+        # checkpoint directory that locked one) is unchanged, and a sampled
+        # build's checkpoints never resume as a full build's.
+        config["sample"] = sample.record()
     if not tool_gate_shadows_enabled():
         # microcosm#1585 item 11: a stage run with the gate battery's shadow
         # off saves no observations, and the run that finishes the scope
@@ -2685,6 +2815,7 @@ def _run_all(
         )
     housing_inputs_gate = us_housing_inputs_signal_gate(base)
     acs_rent_donor: pd.DataFrame | None = None
+    acs_rent_donor_sample: dict[str, object] | None = None
     if not housing_inputs_gate.passed:
         if args.acs_h5 is None:
             _observe_frame_gate(
@@ -2695,7 +2826,7 @@ def _run_all(
                 "was not provided; exact pre_subsidy_rent restoration requires "
                 "the pinned ACS 2022 donor."
             )
-        acs_rent_donor = load_acs_2022_rent_donor(args.acs_h5)
+        acs_rent_donor, acs_rent_donor_sample = _load_acs_rent_donor(args)
         base = with_us_housing_inputs(
             base,
             seed=args.seed,
@@ -2824,6 +2955,7 @@ def _run_all(
         donor,
         donor_build_summary,
     )
+    donor, puf_donor_sample = _sampled_puf_donor(args, donor)
     _observe_frame_boundary(boundary_observer, "clone_feature_extraction", expanded)
     tail_bound_diagnostics: list[dict[str, object]] = []
     if boundary_observer is None:
@@ -3314,6 +3446,7 @@ def _run_all(
                 }
             )
         _observe_frame_boundary(boundary_observer, "block_ladder_assignment", imputed)
+    _reset_base_sample_receipt(args, output_h5)
     _write_policyengine_dataset(args, imputed, output_h5)
     if household_location is not None:
         import h5py
@@ -3400,6 +3533,7 @@ def _run_all(
         ),
         "channel_weight_totals": _channel_weight_totals(imputed),
         "puf_donor_rows": int(len(donor)),
+        **_donor_sample_fields(puf_donor_sample, acs_rent_donor_sample),
         "puf_donor_columns": sorted(donor.columns.tolist()),
         "puf_donor_build_summary": donor_build_summary,
         "puf_e01000_reconciliation": e01000_reconciliation,
@@ -3569,6 +3703,7 @@ def _run_all(
     if household_location is not None:
         summary["household_location"] = household_location
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True))
+    _write_base_sample_receipt(args, summary)
     print(json.dumps(summary, indent=2, sort_keys=True))
     _observe_frame_boundary(boundary_observer, "final_export", imputed)
     return imputed
@@ -3922,6 +4057,11 @@ def _repair_completed_final_stage(
                     f"Recreated final artifact {key} differs from the committed "
                     "stage metadata; refusing to bless a non-reproducible resume."
                 )
+    else:
+        # The H5 and summary stand; write a sampled build's receipt again from
+        # the summary, in case it was removed since (the same bytes
+        # otherwise), or remove a sample receipt naming a full build's H5.
+        _write_base_sample_receipt(args, json.loads(summary_path.read_text()))
     _link_all_stage_checkpoint(args.checkpoint_dir, loaded.path)
 
 
@@ -4210,6 +4350,7 @@ def _pre_clone_enrichment_stage(
     )
     housing_gate = us_housing_inputs_signal_gate(base)
     acs_rent_donor: pd.DataFrame | None = None
+    acs_rent_donor_sample: dict[str, object] | None = None
     if not housing_gate.passed:
         if args.acs_h5 is None:
             _observe_frame_gate("us_base_housing_inputs_pre_clone", housing_gate, base)
@@ -4218,7 +4359,7 @@ def _pre_clone_enrichment_stage(
                 "was not provided; exact pre_subsidy_rent restoration requires "
                 "the pinned ACS 2022 donor."
             )
-        acs_rent_donor = load_acs_2022_rent_donor(args.acs_h5)
+        acs_rent_donor, acs_rent_donor_sample = _load_acs_rent_donor(args)
         base = with_us_housing_inputs(
             base,
             seed=args.seed,
@@ -4331,6 +4472,7 @@ def _pre_clone_enrichment_stage(
         "acs_rent_donor_rows": (
             int(len(acs_rent_donor)) if acs_rent_donor is not None else None
         ),
+        **_donor_sample_fields(None, acs_rent_donor_sample),
         "signals": signals,
         "weeks_unemployed_source": {
             "path": str(weeks_path),
@@ -4367,6 +4509,7 @@ def _clone_feature_extraction_stage(
         donor,
         donor_build_summary,
     )
+    donor, puf_donor_sample = _sampled_puf_donor(args, donor)
     qrf_dir = args.checkpoint_dir / PRIMARY_QRF_DIRECTORY
     if qrf_dir.exists():
         # The outer context marks clone_feature_extraction only after both its
@@ -4387,6 +4530,7 @@ def _clone_feature_extraction_stage(
         "puf_source_year_csv": str(args.puf_source_year_csv.resolve()),
         "puf_source_year_csv_sha256": _sha256(args.puf_source_year_csv),
         "puf_donor_rows": int(len(donor)),
+        **_donor_sample_fields(puf_donor_sample, None),
         "puf_donor_columns": sorted(donor.columns.tolist()),
         "puf_donor_build_summary": donor_build_summary,
         "puf_e01000_reconciliation_basis": e01000_reconciliation_basis,
@@ -4434,9 +4578,12 @@ def _capital_gains_tail_transfer_stage(
 
     tail_donor = donor
     if tail_donor is None:
-        tail_donor = _puf_tax_unit_donor_from_h5(
-            args.puf_h5,
-            source_puf_csv=args.puf_source_year_csv,
+        tail_donor, _record = _sampled_puf_donor(
+            args,
+            _puf_tax_unit_donor_from_h5(
+                args.puf_h5,
+                source_puf_csv=args.puf_source_year_csv,
+            ),
         )
     transferred, manifest = transfer_puf_capital_gains_tail(
         frame,
@@ -5085,6 +5232,7 @@ def _export_staged_result(
     out_dir.mkdir(parents=True, exist_ok=True)
     output_h5 = out_dir / _dataset_filename(args.target_year)
     summary_path = out_dir / _summary_filename(args.target_year)
+    _reset_base_sample_receipt(args, output_h5)
     _write_policyengine_dataset(args, frame, output_h5)
     household_location: dict[str, object] | None = None
     if _is_block_v1(args):
@@ -5202,6 +5350,9 @@ def _export_staged_result(
         "acs_h5": pre_clone["acs_h5"],
         "acs_sha256": pre_clone["acs_sha256"],
         "acs_rent_donor_rows": pre_clone["acs_rent_donor_rows"],
+        **_donor_sample_fields(
+            clone.get("puf_donor_sample"), pre_clone.get("acs_rent_donor_sample")
+        ),
         "weeks_unemployed_source": pre_clone["weeks_unemployed_source"],
         "output_h5": str(output_h5),
         "output_sha256": _sha256(output_h5),
@@ -5228,6 +5379,7 @@ def _export_staged_result(
     if household_location is not None:
         summary["household_location"] = household_location
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True))
+    _write_base_sample_receipt(args, summary)
     print(json.dumps(summary, indent=2, sort_keys=True))
     return {
         "output_h5": str(output_h5),
@@ -5366,16 +5518,7 @@ def _load_base_frame_from_args(args: argparse.Namespace) -> tuple[Frame, dict]:
     receipt: dict[str, object] = {
         "kind": "pooled_asec",
         "target_year": args.target_year,
-        "sources": [
-            {
-                "year": source.year,
-                "path": str(source.path.resolve()),
-                "sha256": _sha256(source.path),
-                "share": source.share,
-                "max_households": source.max_households,
-            }
-            for source in sources
-        ],
+        "sources": [_source_receipt_entry(source) for source in sources],
         "support_spine_spec": _support_spine_spec_metadata(
             args,
             support_spine_spec=support_spine_spec,
@@ -5384,6 +5527,20 @@ def _load_base_frame_from_args(args: argparse.Namespace) -> tuple[Frame, dict]:
     }
     _require_receipt_digests_match_pins(args, receipt)
     return frame, receipt
+
+
+def _source_receipt_entry(source: AsecSource) -> dict[str, object]:
+    entry: dict[str, object] = {
+        "year": source.year,
+        "path": str(source.path.resolve()),
+        "sha256": _sha256(source.path),
+        "share": source.share,
+        "max_households": source.max_households,
+    }
+    if source.sample is not None:
+        # Only on a sampled build, so a full build's receipt is unchanged.
+        entry["sample"] = source.sample.record()
+    return entry
 
 
 def _support_spine_spec_from_args(args: argparse.Namespace) -> SupportSpineSpec | None:
@@ -5428,7 +5585,11 @@ def _pooled_asec_sources_from_args(
 ) -> tuple[AsecSource, ...]:
     if support_spine_spec is None:
         return tuple(
-            _parse_asec_source(value, max_households=args.asec_max_households)
+            _parse_asec_source(
+                value,
+                max_households=args.asec_max_households,
+                sample=_base_sample(args),
+            )
             for value in args.asec_h5
         )
     path_by_year = _parse_asec_source_paths(args.asec_h5)
@@ -5459,6 +5620,7 @@ def _pooled_asec_sources_from_args(
                 path=path_by_year[year],
                 share=source_spec.share,
                 max_households=args.asec_max_households,
+                sample=_base_sample(args),
             )
         )
     return tuple(sources)
@@ -5498,7 +5660,134 @@ def _support_spine_spec_metadata(
     }
 
 
-def _parse_asec_source(value: str, *, max_households: int | None) -> AsecSource:
+def _base_sample(args: object) -> BaseSample | None:
+    """The build's household sample (tracker task 2.7 · 3), ``None`` for a
+    full build. Reads the options with ``getattr``: hand-built namespaces
+    without them are full builds."""
+
+    fraction = getattr(args, "sample_fraction", None)
+    if fraction is None:
+        return None
+    seed = getattr(args, "sample_seed", None)
+    return BaseSample(fraction=fraction, seed=0 if seed is None else seed)
+
+
+def _load_acs_rent_donor(
+    args: argparse.Namespace,
+) -> tuple[pd.DataFrame, dict[str, object] | None]:
+    """The ACS 2022 rent donor, drawn on a sampled build, and the draw's
+    record (``None`` for a full build, which keeps every head)."""
+
+    donor = load_acs_2022_rent_donor(args.acs_h5)
+    sample = _base_sample(args)
+    if sample is None:
+        return donor, None
+    return draw_acs_rent_donor_heads(donor, sample=sample)
+
+
+def _sampled_puf_donor(
+    args: object, donor: pd.DataFrame
+) -> tuple[pd.DataFrame, dict[str, object] | None]:
+    """The PUF donor table a sampled build's models and capital-gains copy
+    step read, and the draw's record; a full build's table whole, and
+    ``None``. Called after the E01000 reconciliation basis, which reads every
+    return."""
+
+    sample = _base_sample(args)
+    if sample is None:
+        return donor, None
+    return draw_puf_donor_returns(donor, sample=sample)
+
+
+def _donor_sample_fields(
+    puf_donor_sample: Mapping[str, object] | None,
+    acs_rent_donor_sample: Mapping[str, object] | None,
+) -> dict[str, object]:
+    """The donor draws' records for a summary or stage's metadata: none on a
+    full build, so its files are unchanged."""
+
+    fields: dict[str, object] = {}
+    if puf_donor_sample is not None:
+        fields["puf_donor_sample"] = dict(puf_donor_sample)
+    if acs_rent_donor_sample is not None:
+        fields["acs_rent_donor_sample"] = dict(acs_rent_donor_sample)
+    return fields
+
+
+def _reset_base_sample_receipt(args: object, output_h5: Path) -> None:
+    """Before the base H5 is written: mark a sampled build's H5 as a sample.
+
+    A sampled build writes a pending receipt naming the H5, replacing any
+    receipt there, so a build stopped before its receipt is complete still
+    leaves a base the release refuses to run as a full build; it refuses a
+    receipt there naming another file that is there. A full build
+    does nothing here: an earlier sampled build's receipt stays until the new
+    H5 has replaced the sampled one (:func:`_write_base_sample_receipt`),
+    since the dataset writer may refuse before replacing it.
+    """
+
+    sample = _base_sample(args)
+    if sample is not None:
+        held = _other_sample_receipt(output_h5)
+        if held is not None:
+            raise ValueError(
+                f"{held} is the sample receipt of another file in this --out; "
+                f"writing {Path(output_h5).name}'s would leave that sample to "
+                "run as a full build. Use another --out."
+            )
+        write_base_sample_receipt(
+            pending_base_sample_receipt(sample, output_h5=output_h5),
+            output_h5=output_h5,
+        )
+
+
+def _write_base_sample_receipt(
+    args: object, summary: Mapping[str, object]
+) -> Path | None:
+    """After the base H5 and its summary: write or clear its sample receipt.
+
+    A sampled build writes its complete receipt beside the H5, from its
+    summary; the receipt holds only what the build determines, so a resumed
+    export writes the same bytes. A full build writes none, and removes a
+    receipt this command wrote for an earlier sampled build that names the
+    same H5, which would otherwise call the new full base a sample. Another
+    tool's receipt there, or one naming another H5, is left alone.
+    """
+
+    output_h5 = Path(str(summary["output_h5"]))
+    sample = _base_sample(args)
+    if sample is None:
+        stale = read_base_sample_receipt_beside(output_h5)
+        if stale is not None:
+            stale.unlink()
+        return None
+    inputs = {
+        "puf_h5": ("puf_h5", "puf_sha256"),
+        "puf_source_year_csv": ("puf_source_year_csv", "puf_source_year_csv_sha256"),
+        "acs_h5": ("acs_h5", "acs_sha256"),
+    }
+    receipt = base_sample_receipt(
+        sample,
+        base_source=summary["base_source"],
+        inputs={
+            name: {"path": summary.get(path_key), "sha256": summary.get(sha_key)}
+            for name, (path_key, sha_key) in inputs.items()
+        },
+        output_h5=output_h5,
+        output_sha256=str(summary["output_sha256"]),
+        households=int(summary["expanded_rows"]["household"]),
+        puf_donor=summary.get("puf_donor_sample"),
+        acs_rent_donor=summary.get("acs_rent_donor_sample"),
+    )
+    return write_base_sample_receipt(receipt, output_h5=output_h5)
+
+
+def _parse_asec_source(
+    value: str,
+    *,
+    max_households: int | None,
+    sample: BaseSample | None = None,
+) -> AsecSource:
     if "=" not in value:
         raise ValueError(f"ASEC source must be YEAR=PATH, got {value!r}.")
     raw_year, raw_path = value.split("=", 1)
@@ -5506,6 +5795,7 @@ def _parse_asec_source(value: str, *, max_households: int | None) -> AsecSource:
         year=int(raw_year),
         path=Path(raw_path),
         max_households=max_households,
+        sample=sample,
     )
 
 

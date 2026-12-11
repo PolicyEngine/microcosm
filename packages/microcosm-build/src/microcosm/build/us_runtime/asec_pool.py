@@ -13,6 +13,13 @@ H5 lacks are restored from that file by exact ``PERIDNUM`` identity before the
 year is prepared (:mod:`.asec_census_person_columns`, microcosm #720), so the
 relationship recode, unit construction and every later reader see the same
 columns for every vintage.
+
+When the sources carry a sample (``AsecSource.sample``, tracker task 2.7 · 3),
+the years' households are drawn once every year is prepared, after that
+restoration, which needs every person of the file: households of adjacent
+years that share a person are drawn together, and the drawn households'
+weights are scaled so each year's weighted person count equals the whole
+file's (:mod:`.base_sample`).
 """
 
 from __future__ import annotations
@@ -36,6 +43,10 @@ from microcosm.build.source_pool import (
 )
 from microcosm.build.us_runtime.asec_census_person_columns import (
     restore_asec_census_person_columns,
+)
+from microcosm.build.us_runtime.base_sample import (
+    BaseSample,
+    draw_asec_household_units,
 )
 from microcosm.build.us_runtime.spm_role_source import AsecSpmRoleSource
 from microcosm.frame import (
@@ -78,6 +89,19 @@ class AsecSource:
     #: Synthetic-test pin override for ``census_person_source``; production
     #: uses ``spm_role_source.ASEC_SPM_ROLE_SOURCES[year]``.
     census_person_pin: AsecSpmRoleSource | None = None
+    #: A seeded sample of the pooled years' households (tracker task
+    #: 2.7 · 3), drawn once every year's Census person columns are restored;
+    #: every pooled year takes the same sample or none. ``None`` keeps every
+    #: household.
+    sample: BaseSample | None = None
+
+    def __post_init__(self) -> None:
+        if self.max_households is not None and self.sample is not None:
+            raise ValueError(
+                f"ASEC {self.year} takes a household sample or a "
+                "max_households smoke limit, not both: the limit keeps the "
+                "first households in file order, the sample a seeded draw."
+            )
 
 
 @dataclass(frozen=True)
@@ -129,6 +153,7 @@ def pool_asec_sources(
     raw_inputs = [
         _prepare_year_input(source, weight_scale=weight_scale) for source in source_list
     ]
+    pool_sample = _drawn_sample(source_list, raw_inputs, weight_scale=weight_scale)
     target_population = anchor_total(
         years,
         [float(prepared["raw_person_population"]) for prepared in raw_inputs],
@@ -150,6 +175,7 @@ def pool_asec_sources(
             household=household,
             household_offset=household_offset,
             weight_scale=weight_scale * scale,
+            source_rows=prepared["source_rows"],
         )
         year = PooledYear(
             year=source.year,
@@ -159,20 +185,22 @@ def pool_asec_sources(
             pooled_total=float(pooled[ASEC_PERSON_WEIGHT_COLUMN].sum()),
         )
         pieces.append(pooled)
-        metadata_sources.append(
-            {
-                "year": year.year,
-                "source_file": source.path.name,
-                "share": year.share,
-                "raw_person_rows": int(len(person)),
-                "raw_household_rows": int(len(household)),
-                "raw_person_population": year.raw_total,
-                "relationship_recode_source": prepared["relationship_recode_source"],
-                "census_person_columns": prepared["census_person_columns"],
-                "scale": year.scale,
-                "weighted_person_population": year.pooled_total,
-            }
-        )
+        source_metadata: dict[str, Any] = {
+            "year": year.year,
+            "source_file": source.path.name,
+            "share": year.share,
+            "raw_person_rows": int(len(person)),
+            "raw_household_rows": int(len(household)),
+            "raw_person_population": year.raw_total,
+            "relationship_recode_source": prepared["relationship_recode_source"],
+            "census_person_columns": prepared["census_person_columns"],
+            "scale": year.scale,
+            "weighted_person_population": year.pooled_total,
+        }
+        if prepared["sample"] is not None:
+            # Only on a sampled year, so a full build's metadata is unchanged.
+            source_metadata["sample"] = prepared["sample"]
+        metadata_sources.append(source_metadata)
 
     pooled_person = pd.concat(pieces, ignore_index=True)
     pooled_person = globalize_unit_ids(pooled_person, "SPM_ID")
@@ -184,6 +212,9 @@ def pool_asec_sources(
         ),
         "sources": metadata_sources,
     }
+    if pool_sample is not None:
+        # Only on a sampled pool, so a full build's metadata is unchanged.
+        metadata["sample"] = pool_sample
     return PooledAsecSource(
         person=pooled_person,
         household_weights=_household_weights_for_pooled_person(pooled_person),
@@ -243,7 +274,25 @@ def _prepare_year_input(source: AsecSource, *, weight_scale: float) -> dict[str,
         keep = set(household["H_SEQ"].head(source.max_households).tolist())
         household = household[household["H_SEQ"].isin(keep)].copy()
         person = person[person["PH_SEQ"].isin(keep)].copy()
+    return {
+        "person": person.reset_index(drop=True),
+        "household": household.reset_index(drop=True),
+        "raw_person_population": _raw_person_population(
+            person, household, weight_scale=weight_scale
+        ),
+        "relationship_recode_source": relationship_source,
+        "census_person_columns": census_person_columns,
+        # The year's draw record; set by _drawn_sample on a sampled pool.
+        "sample": None,
+        # Each sampled person's row in the whole person table; None numbers
+        # the persons 0..n-1, as every full build and the first-N limit do.
+        "source_rows": None,
+    }
 
+
+def _raw_person_population(
+    person: pd.DataFrame, household: pd.DataFrame, *, weight_scale: float
+) -> float:
     raw_weights = _household_weights_by_raw_id(household, weight_scale=weight_scale)
     person_weights = person["PH_SEQ"].map(raw_weights).astype(float)
     if person_weights.isna().any():
@@ -251,13 +300,54 @@ def _prepare_year_input(source: AsecSource, *, weight_scale: float) -> dict[str,
         raise ValueError(
             f"ASEC person rows reference household ids missing from household: {missing}."
         )
-    return {
-        "person": person.reset_index(drop=True),
-        "household": household.reset_index(drop=True),
-        "raw_person_population": float(person_weights.sum()),
-        "relationship_recode_source": relationship_source,
-        "census_person_columns": census_person_columns,
-    }
+    return float(person_weights.sum())
+
+
+def _drawn_sample(
+    sources: tuple[AsecSource, ...],
+    raw_inputs: list[dict[str, Any]],
+    *,
+    weight_scale: float,
+) -> dict[str, Any] | None:
+    """Draw the pooled years' household units in place, when sampled.
+
+    Replaces each prepared year's tables with its sampled households and
+    persons, its person rows in the whole file and its draw record, and
+    returns the pool's draw record; ``None``, changing nothing, when no
+    source is sampled. Refuses sources that do not all take the same sample,
+    since households of adjacent years are drawn together.
+    """
+
+    samples = {source.sample for source in sources}
+    if samples == {None}:
+        return None
+    if len(samples) > 1:
+        described = ", ".join(f"{source.year}: {source.sample!r}" for source in sources)
+        raise ValueError(
+            "Every pooled ASEC year takes the same sample or none does, since "
+            f"households of adjacent years are drawn together; got {described}."
+        )
+    (sample,) = samples
+    assert sample is not None
+    drawn, pool_record = draw_asec_household_units(
+        [
+            (source.year, prepared["household"], prepared["person"])
+            for source, prepared in zip(sources, raw_inputs, strict=True)
+        ],
+        sample=sample,
+        weight_scale=weight_scale,
+    )
+    for prepared, (household, person, source_rows, record) in zip(
+        raw_inputs, drawn, strict=True
+    ):
+        prepared["household"] = household.reset_index(drop=True)
+        prepared["person"] = person.reset_index(drop=True)
+        prepared["raw_person_population"] = _raw_person_population(
+            prepared["person"], prepared["household"], weight_scale=weight_scale
+        )
+        prepared["source_rows"] = source_rows
+        prepared["sample"] = record
+    return pool_record
 
 
 def _remap_source_year(
@@ -267,6 +357,7 @@ def _remap_source_year(
     household: pd.DataFrame,
     household_offset: int,
     weight_scale: float,
+    source_rows: np.ndarray | None = None,
 ) -> tuple[pd.DataFrame, int]:
     household_map, next_offset = US_ASEC_POOL_ID_RULE.numbering(
         household["H_SEQ"], offset=household_offset
@@ -277,7 +368,17 @@ def _remap_source_year(
     result["source_year"] = int(source.year)
     result["source_household_id"] = result["PH_SEQ"].to_numpy()
     result["source_person_id"] = _source_person_id(result)
-    result["source_row_id"] = np.arange(len(result), dtype=np.int64)
+    if source_rows is None:
+        result["source_row_id"] = np.arange(len(result), dtype=np.int64)
+    else:
+        # A household sample keeps each person's row in the whole file, which
+        # the SPM role step compares with the full Census person file.
+        if len(source_rows) != len(result):
+            raise ValueError(
+                f"ASEC {source.year} has {len(result)} sampled persons but "
+                f"{len(source_rows)} source rows."
+            )
+        result["source_row_id"] = np.asarray(source_rows, dtype=np.int64)
     if "GESTFIPS" in household:
         state_by_household = (
             household[["H_SEQ", "GESTFIPS"]]

@@ -181,6 +181,11 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1765: us_runtime.asec_pool runs on the shared year-pool
         # core.
         "microcosm.build.source_pool",
+        # microcosm#2029: us_runtime.asec_pool imports the base build's
+        # sample (us_runtime.base_sample), which writes its receipt through
+        # microcosm.build.artifact_files.
+        "microcosm.build.us_runtime.base_sample",
+        "microcosm.build.artifact_files",
         # microcosm#1686: the five SIPP donor modules import the shared read
         # of the SIPP person file.
         "microcosm.build.us_runtime.sipp_december_person_rows",

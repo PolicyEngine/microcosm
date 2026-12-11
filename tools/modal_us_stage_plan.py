@@ -1110,6 +1110,9 @@ PUF_SUPPORT_BASE_BUILDER_FLAGS = frozenset(
 PUF_SUPPORT_BASE_LOCATION_FLAGS = frozenset(
     {"--location-rule", "--location-seed", "--location-clones"}
 )
+#: The base sample's flags (tracker task 2.7 · 3, after 4b57d15a2). A plan
+#: builds Route A's certified full base, so no plan may build it on a sample.
+PUF_SUPPORT_BASE_SAMPLE_FLAGS = frozenset({"--sample-fraction", "--sample-seed"})
 PUF_SUPPORT_BASE_WITHHELD_FLAGS = (
     frozenset(
         {
@@ -1125,6 +1128,7 @@ PUF_SUPPORT_BASE_WITHHELD_FLAGS = (
         }
     )
     | PUF_SUPPORT_BASE_LOCATION_FLAGS
+    | PUF_SUPPORT_BASE_SAMPLE_FLAGS
 )
 
 US_PUF_SUPPORT_BASE = ToolSpec(

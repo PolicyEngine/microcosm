@@ -363,6 +363,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # treatment. Remains subject to the all-runtime source-identity scan.
         "asec_sources.py",
         "base_pool.py",
+        # The base build's seeded sample (tracker task 2.7 · 3): with
+        # --sample-fraction, draws and reweights rows of the raw ASEC tables
+        # before pooling, of the PUF donor table and of the ACS rent donor,
+        # and writes the sample receipt; reads no frame. Outside the registry.
+        "base_sample.py",
         # The gate battery's US bindings (#1585 item 11): each declared check
         # calls the gate its site calls today, on the evidence it is handed;
         # no population treatment. Remains subject to the all-runtime

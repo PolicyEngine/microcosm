@@ -1589,6 +1589,9 @@ def _load_inputs(
     asec, asec_raw_stage_checkpoint = load_asec_raw_stage_checkpoint(
         args.asec_raw_stage_h5
     )
+    _refuse_sampled_asec_raw_stage(
+        asec_raw_stage_checkpoint, path=Path(args.asec_raw_stage_h5)
+    )
     acs_source = AcsPumsSource(
         household_zip=args.acs_household_zip,
         person_zip=args.acs_person_zip,
@@ -1608,6 +1611,39 @@ def _load_inputs(
         acs_native_inputs=mapped_acs.native_inputs,
         puf_donor_build=donor_build,
     )
+
+
+def _refuse_sampled_asec_raw_stage(
+    metadata: Mapping[str, object],
+    *,
+    path: Path,
+) -> None:
+    """Refuse an ASEC raw stage that a base build wrote on a sample.
+
+    A base build given ``--sample-fraction`` records each sampled year's draw
+    under ``source_receipt.sources`` (microcosm#2029). The pin check cannot
+    tell it from a full raw stage, since the sources keep the whole ASEC
+    files' SHA-256, and the release runs a pool's manifest as a full build. A
+    pool therefore starts only from a full raw stage. A sampled base build's
+    own resume reads its raw stage through ``load_asec_raw_stage_checkpoint``,
+    which accepts it.
+    """
+
+    source_receipt = metadata.get("source_receipt")
+    sources = (
+        source_receipt.get("sources", ()) if isinstance(source_receipt, Mapping) else ()
+    )
+    sampled_years = sorted(
+        source.get("year")
+        for source in sources
+        if isinstance(source, Mapping) and "sample" in source
+    )
+    if sampled_years:
+        raise ValueError(
+            f"ASEC raw stage {path} was built on a sample (income years "
+            f"{sampled_years}); a pool must start from a full base build, "
+            "because the release runs the pool's manifest as a full build."
+        )
 
 
 def _load_puf_donor(

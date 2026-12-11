@@ -320,6 +320,9 @@ from microcosm.build.us_runtime import (
 from microcosm.build.us_runtime.acs_release_predictors import (
     join_acs_release_predictors,
 )
+from microcosm.build.us_runtime.base_sample import (
+    BASE_SAMPLE_RECEIPT_KIND,
+)
 from microcosm.build.us_runtime.battery_bindings import (
     us_flag_overrides,
     us_gate_registry,
@@ -3527,13 +3530,48 @@ def _read_sample_receipt(path: Path, *, base_h5: Path) -> dict[str, object]:
     return sample
 
 
+#: The kinds of receipt that say the base H5 beside them is a sample: the
+#: base sampler's, and the base build's for a base it built on a seeded
+#: sample of the Census households (tools/build_us_puf_support_base.py
+#: --sample-fraction, tracker task 2.7 · 3). --sample-receipt reads only
+#: the first; a build without the flag refuses a base beside either, so a
+#: sample never runs as a full build.
+US_BASE_SAMPLE_RECEIPT_KINDS = (
+    US_SAMPLE_RECEIPT_KIND,
+    BASE_SAMPLE_RECEIPT_KIND,
+)
+
+
+def _base_sample_refusal(base_h5: Path, receipt: Path) -> str:
+    """Why a build without --sample-receipt refuses ``base_h5``."""
+
+    try:
+        kind = json.loads(Path(receipt).read_bytes()).get("kind")
+    except (OSError, ValueError, AttributeError):
+        kind = None
+    if kind == BASE_SAMPLE_RECEIPT_KIND:
+        return (
+            f"--base-h5 {base_h5} was built on a household sample: the base "
+            f"build's sample receipt {receipt} describes it. The release runs "
+            "a sample only as a sample build, and --sample-receipt does not "
+            "read the base build's receipt yet, so this base cannot run here."
+        )
+    return (
+        f"--base-h5 {base_h5} is a base sample: the base sampler's receipt "
+        f"{receipt} describes it. Run it with --sample-receipt {receipt}, "
+        "which records the build as a sample build that certification refuses."
+    )
+
+
 def _base_sample_receipt_beside(base_h5: Path) -> Path | None:
-    """The base sampler's receipt for ``base_h5``, when it sits beside it.
+    """The receipt that says ``base_h5`` is a sample, when it sits beside it.
 
     tools/sample_us_base_households.py writes its sample under the base's
-    file name with :data:`US_SAMPLE_RECEIPT_FILENAME` in the same directory.
-    A receipt there of the sampler's kind whose output has ``base_h5``'s name
-    says ``base_h5`` is a sample; a missing or unreadable receipt says
+    file name with :data:`US_SAMPLE_RECEIPT_FILENAME` in the same directory,
+    and the base build writes a base built on a household sample with a
+    receipt of that name beside it. A receipt there of either kind
+    (:data:`US_BASE_SAMPLE_RECEIPT_KINDS`) whose output has ``base_h5``'s
+    name says ``base_h5`` is a sample; a missing or unreadable receipt says
     nothing.
     """
 
@@ -3543,7 +3581,7 @@ def _base_sample_receipt_beside(base_h5: Path) -> Path | None:
         described = Path(str(receipt["output"]["path"])).name
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    if receipt.get("kind") != US_SAMPLE_RECEIPT_KIND:
+    if receipt.get("kind") not in US_BASE_SAMPLE_RECEIPT_KINDS:
         return None
     if described != Path(base_h5).name:
         return None
@@ -3863,12 +3901,7 @@ def _configure_sample_build(
         if args.base_h5 is not None:
             receipt = _base_sample_receipt_beside(args.base_h5)
             if receipt is not None:
-                parser.error(
-                    f"--base-h5 {args.base_h5} is a base sample: the base "
-                    f"sampler's receipt {receipt} describes it. Run it with "
-                    f"--sample-receipt {receipt}, which records the build as a "
-                    "sample build that certification refuses."
-                )
+                parser.error(_base_sample_refusal(args.base_h5, receipt))
         if args.target_surface is None:
             args.target_surface = TARGET_SURFACE_FULL
         if args.maximum_microsim_batch_size is None:
