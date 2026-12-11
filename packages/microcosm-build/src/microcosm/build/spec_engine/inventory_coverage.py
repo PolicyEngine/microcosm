@@ -113,9 +113,12 @@ EXPECTED_PROGRAM_IDS = (
     "csfp",
     "school_meals",
     "aca",
+    "aca_unsubsidized",
     "ca_premium_subsidy",
     "co_premium_assistance",
     "nm_premium_assistance",
+    "nm_puente_health",
+    "ri_rimap",
     "ak_permanent_fund_dividend",
 )
 
@@ -165,9 +168,15 @@ EXPECTED_TAKE_UP_MECHANISMS: Mapping[str, tuple[str, tuple[str, ...], str]] = {
             "count_calibration",
             "assignment",
             "assignment",
+            "assignment",
             "count_calibration",
         ),
         "out_of_scope",
+    ),
+    "aca_unsubsidized": (
+        "modeled",
+        ("assignment", "count_calibration"),
+        "count_calibrated",
     ),
     "ca_premium_subsidy": ("engine", ("engine_default",), "rate_unsourced"),
     "co_premium_assistance": (
@@ -179,6 +188,16 @@ EXPECTED_TAKE_UP_MECHANISMS: Mapping[str, tuple[str, tuple[str, ...], str]] = {
         "engine",
         ("engine_default",),
         "rate_unsourced",
+    ),
+    "nm_puente_health": (
+        "engine",
+        ("engine_default",),
+        "model_simulated",
+    ),
+    "ri_rimap": (
+        "engine",
+        ("engine_default",),
+        "model_simulated",
     ),
     "ak_permanent_fund_dividend": (
         "engine",
@@ -359,14 +378,14 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": "7c8d3cd358e4e3a990c8051d34ecbfec0be67f9f66ddd07225ef68ad5f31467a",
+    "authority": "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8",
     "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": 'e8091a1673f9f033cf2b3093e027a51a89f54839318a7995d032df59720de515',
+    "full_checkpoint": '26d0ac8f17cbd372c528fbf5395597fdfe430936ce4d42df7a88d946207dd6a0',
     "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
     "graph_nodes": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": 'e8f66b3052c62c047254b6583f8bc0b449e70b737f08923c3ee64ef685836214',
+    "late_resource_semantics": 'e211df7c3adc9bff6ac2f6375e16bc6a848c1203f76ff24d0ed03eaecf0d6273',
     "late_schedule": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -461,10 +480,10 @@ EXPECTED_HASHES = {
     # microcosm#1760's crosswalk for each source plan moves both again:
     # congressional_district_geography reads a district id of any plan's
     # prefix, as the 118th plan's district file needs; no draw changes.
-    "seed_map": '8e747d6d36157027c9ce1e2b23cca5af38cc83e09077eb7393931399a20ad6d7',
-    "seed_protocol": '70f404d4c53bfc035068c94244d2357f31c2adffbc29fa8cde920c1181b63b42',
-    "source_manifest": '866bd0c9f353ed8676559866e6f1338ec49beb8e96e6ac9d14c3d367d0c3e0ac',
-    "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
+    "seed_map": 'ecab18de0d83feb37c942aa0ca5fd46105b5af65c7f3f0b0ed7176d3ede56ee3',
+    "seed_protocol": '7182c93783d84a4f2349322f9a24b4e540abadb95ae62c9d1cb187d8bdcfedea',
+    "source_manifest": 'b7b55cac2f022114844cf0e42bf9279e5becd5b6e155c21f8bc21a6556d4b494',
+    "take_up": 'a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
 
@@ -535,7 +554,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
-    "resolved_references": 345,
+    "resolved_references": 351,
     "seed_owner_bindings": 111,
     "seed_owner_rows": 54,
     "seed_sites": 52,
@@ -546,10 +565,10 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "stacked_checkpoint_pool_code_components": 19,
     "stacked_checkpoint_static_components": 10,
     "tail_control_fields": 939,
-    "take_up_pipeline_steps": 32,
-    "take_up_programs": 21,
+    "take_up_pipeline_steps": 37,
+    "take_up_programs": 24,
     "typed_artifacts": 84,
-    "typed_columns": 181,
+    "typed_columns": 182,
     "typed_entities": 8,
     "typed_scopes": 7,
 }
@@ -1358,7 +1377,7 @@ def build_inventory_coverage(
         "take_up_program_order_exact",
         clauses={
             "program order differs": program_ids == EXPECTED_PROGRAM_IDS,
-            "legacy program count differs": len(legacy_programs) == 21,
+            "legacy program count differs": len(legacy_programs) == 24,
             "legacy variable order differs": [
                 _mapping(value, "legacy program")["variable"]
                 for value in legacy_programs
@@ -1381,7 +1400,7 @@ def build_inventory_coverage(
             "pipeline step count differs": sum(
                 len(value) for value in step_map.values()
             )
-            == 32,
+            == 37,
             "legacy contract differs from typed projection": _json_equal(
                 actual_take_up, expected_take_up
             ),

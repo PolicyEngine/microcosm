@@ -411,7 +411,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # compiled clauses of each local mode replace its built population
             # entry, and the ladder population's source text changes
             # (microcosm#1760, decision 4).
-            "spec_sha256": '16687876feb3aef78e800b84ae46b3b64d6a511863997ac13ab842d951e4f23e',
+            "spec_sha256": 'eb7d8f03947ff51d22d35efd76e6a913e74f9a75d4625ceab4e4053798051c61',
         },
     }
 

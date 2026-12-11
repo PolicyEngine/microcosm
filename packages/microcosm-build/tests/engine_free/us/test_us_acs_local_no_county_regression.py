@@ -45,7 +45,6 @@ _SOI_INPUTS = (
 
 _EXPECTED_ADMIN_NAMES = {
     "state": ("snap", "medicaid", "state_returns", "state_agi", "state_ptc"),
-    "totals": ("snap", "medicaid", "state_ptc"),
     "state_cd": (
         "snap",
         "medicaid",
@@ -272,7 +271,7 @@ def _expected_admin_record(name, mode):
     return record
 
 
-@pytest.mark.parametrize("soi_mode", ["state", "totals", "full", "state_cd"])
+@pytest.mark.parametrize("soi_mode", ["state", "full", "state_cd"])
 @pytest.mark.parametrize("geographies", ["state", "cd", "state,cd", "cd,state"])
 def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch, tmp_path, soi_mode, geographies
