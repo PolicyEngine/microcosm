@@ -1,0 +1,1 @@
+Remove the `supersede_stale_soi_ptc_with_cms_aca` argument of `compile_us_fiscal_target_registry` (#1994): the compile always lets newer CMS ACA rows supersede the stale IRS SOI premium tax credit rows of the same geography, as every build has done since #1754. Where a feed has no newer CMS row, the SOI rows still stay.
