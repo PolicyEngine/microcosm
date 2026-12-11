@@ -480,8 +480,9 @@ EXPECTED_HASHES = {
     # microcosm#1760's crosswalk for each source plan moves both again:
     # congressional_district_geography reads a district id of any plan's
     # prefix, as the 118th plan's district file needs; no draw changes.
-    "seed_map": 'a54175150a469fedd78077da24c16cfe3e0fb70a235e794e25a600b8786d55a1',
-    "seed_protocol": '76a809559d2a1c891cd2a1af774e4ff35f80622fa2911913bd6b6d833dbdc0ba',
+    # microcosm#1911's zcta/school_district arrays in geography_ladder move both again.
+    "seed_map": '5f49099b4edac27a5dd28c142f0dc0b2c756401b797b415df963a11334fe4fe0',
+    "seed_protocol": '6ba49101aca19d6f208581d24bcd99d01e0f56d8286185bd9211e7c59583e0f1',
     "source_manifest": '3a05b5a1e92de57e8cb53a419ccdc94e36ab05c4e2822c2908f1333d0e0ff801',
     "take_up": 'a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
