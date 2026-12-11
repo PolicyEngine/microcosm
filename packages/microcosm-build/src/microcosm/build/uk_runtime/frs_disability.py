@@ -149,16 +149,25 @@ class UKFRSDisabilityStageTransform:
         category_rates: UKDWPDisabilityCategoryRates | None = None,
         flag_rates: UKDWPDisabilityFlagRates | None = None,
         carer_min_hours: float | None = None,
+        survey_year: int | None = None,
     ) -> None:
         self.stage = stage
         self.category_rates = category_rates
         self.flag_rates = flag_rates
         self.carer_min_hours = carer_min_hours
+        #: The FRS survey year whose DWP rates a pooled year's amounts are
+        #: read against; the year rule's, the anchor's, when none is given
+        #: (microcosm#1765).
+        self.survey_year = survey_year
         self._carer_link: dict[str, object] | None = None
 
     def __call__(self, frame: Frame) -> Frame:
         _assert_frs_disability_stage_parameters(self.stage)
-        year = resolve_uk_year_rule(YEAR_RULE)
+        year = (
+            resolve_uk_year_rule(YEAR_RULE)
+            if self.survey_year is None
+            else int(self.survey_year)
+        )
         evidence: dict[str, object] = {}
         result = add_frs_disability(
             frame,
