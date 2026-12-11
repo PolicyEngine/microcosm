@@ -193,6 +193,8 @@ _KEPT_TENS: dict[str, tuple[tuple[str, int], ...]] = {
         ("goes to HMRC at least ten working days", 1),
     ),
     "tools/graph_uk_spine_fixture.py": (("4 <= band <= 9", 1),),
+    # A row number: the header must be among the published table's first ten rows.
+    "tools/extract_uk_firm_ashe_size_table.py": (("if r < 10 and", 1),),
     # The band edge of the BRMA distribution tool's shares (microcosm#931): a
     # cell whose counts read "3-9" prints no benefit-unit share or z, which
     # would narrow that band; its counts follow the floor of three.

@@ -159,6 +159,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--legal-status-counts",
+        action="store_true",
+        help=(
+            "post-stratify the drawn legal status to ONS Table 12 within "
+            "industry group x employment band at the final weights (tier 2 "
+            "step T3; opt-in; needs Table 12 in --attributes-dir)"
+        ),
+    )
+    parser.add_argument(
         "--paye-rti-check",
         action="store_true",
         help=(
@@ -186,6 +195,37 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             "directory with tax_total_bases.csv: record the seven firm taxes "
             "under the rule doubles against official figures (tier 2 step T2; "
             "check only, runs after the table is written)"
+        ),
+    )
+    parser.add_argument(
+        "--public-headcount-by-industry-dir",
+        type=Path,
+        default=None,
+        help=(
+            "directory with ons_public_sector_employment_by_industry.csv: "
+            "re-spread status 5 and 6 headcounts over industry class (O, P, Q, "
+            "other) to ONS Table 2 levels, keeping both Table 1 pins (tier 2 "
+            "step T4a; opt-in; needs --public-sector-dir)"
+        ),
+    )
+    parser.add_argument(
+        "--pay-by-size-dir",
+        type=Path,
+        default=None,
+        help=(
+            "directory with ashe_weekly_pay_by_employer_size.csv: scale each "
+            "non-public row's paybill by its ASHE 2011-2015 size band "
+            "relativity, holding each pay-level group's non-public paybill "
+            "(tier 2 step T5; opt-in; needs --paybill-dir)"
+        ),
+    )
+    parser.add_argument(
+        "--pay-by-size-post-hoc",
+        action="store_true",
+        help=(
+            "read the pay-by-size fixture with its window stability check (E4) "
+            "as a report, not a stop (T5-ph, post hoc, after the pre-registered "
+            "T5's stop S3; needs --pay-by-size-dir)"
         ),
     )
     parser.add_argument(
@@ -298,10 +338,14 @@ def main(argv: list[str] | None = None) -> int:
         rd_tax_credits_dir=args.rd_tax_credits_dir,
         sut_industry_dir=args.sut_industry_dir,
         sut_input_ratio=args.sut_input_ratio,
+        legal_status_counts=args.legal_status_counts,
         abs_check_dir=args.abs_check_dir,
         paye_rti_check=args.paye_rti_check,
         rti_section_dir=args.rti_section_dir,
         tax_totals_dir=args.tax_totals_dir,
+        public_headcount_by_industry_dir=args.public_headcount_by_industry_dir,
+        pay_by_size_dir=args.pay_by_size_dir,
+        pay_by_size_post_hoc=args.pay_by_size_post_hoc,
     )
     receipt = built["receipt"]
     print(

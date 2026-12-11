@@ -135,8 +135,7 @@ targets, moves the solved ratios off their centres by a few points.
 Compensation of employees and gross operating surplus are report-only
 checks.
 
-In the checks below, cell A is step 1 on the paper's targets. Step T3 (legal
-status counts) comes in a later pull request.
+In the checks below, cell A is step 1 on the paper's targets.
 
 Tier 2 step 4 (opt-in, `--abs-check-dir`, `uk_runtime/firm_abs_check.py`,
 status "assumed", role "check") records the solved frame against the ONS
@@ -247,6 +246,38 @@ gives a p99 weight ratio of 3.17-3.22, against limits of 2.66-2.70, and the
 maximum ratio also fails on seeds 43 and 44. T9b is not run, and payers by
 section become a named residual at T11.
 
+Legal status by size. Tier 2 step T3 (`uk_runtime/firm_legal_status_counts.py`)
+is an opt-in flag, `legal_status_counts`; the default build is unchanged. The
+paper's legal-status draw is blind to the solved weights. With the flag, after
+that draw and the small-band headcount redraw, each ONS UK Business 2025 Table
+12 cell (industry group by employment band) has its weighted status counts
+brought to Table 12's status shares of the cell's in-frame weight, by
+relabelling the fewest rows in a seeded order. Out-of-frame rows and the
+weights are unchanged, and it adds no target. Columns that read status change
+with it: the status flags, public-sector headcounts (rescaled), the mid-band
+headcount remap, paybill, the Employment Allowance flags, profit, R&D and
+rateable value. On thinned builds of seeds 42-44 it relabels 4,357-4,551 rows
+(25,800-30,300 weighted firms) and passes its pre-registered pass line. The
+policyengine-uk check holds: the rule doubles match policyengine-uk to within
+1.2e-8, and only the 19 pre-registered columns change. On those builds:
+
+- private firms with 250 or more employees fall by 296-351, from 1.12-1.13 to
+  1.08-1.09 times Table 12's 8,365;
+- corporation tax (0.987-0.992 of liabilities) and Employment Allowance
+  claimants (0.993-0.994 of HMRC's) stay in band.
+
+The weights, VAT and total rateable value do not move; corporation tax and
+claimants move by under 0.05%. Public-sector employment is pinned to ONS, so
+the headcount of rows relabelled into central or local government leaves the
+total. Weighted employment falls 1.7-2.0% and employer NICs 2.0-2.6%, so
+employer NICs move further below HMRC cash (0.86-0.87, from 0.88-0.89). The
+levy and paybill also move further below their official totals, and net rates
+further above. The rest of the 250+ excess, 7.4-9.2% above Table 12, comes
+from the solved weights' mix of industry groups, which this step does not
+change. So the large-firm headcount remap (T6) is not ready. The flag stays
+opt-in, as every step using Table 12 must until Table 12 is registered in
+Chronicle.
+
 Public sector coverage (check). Tier 2 step T4
 (`tools/report_uk_firm_public_sector_coverage.py`) reads the legal-status-counts
 builds and changes nothing in them; it is not a target. Every pre-registered
@@ -262,6 +293,54 @@ The check proposes a step on public headcount by industry (T4a), which would
 need ONS Public sector employment Table 2 (not held) or a rule on held sources
 only; adding it, and any download, are separate decisions.
 
+Public headcount by industry (opt-in). Tier 2 step T4a
+(`public_headcount_by_industry_dir`) places the pinned 5.997m of central and
+local government headcount by industry class, using ONS Public sector employment
+Table 2 (March 2025, a fixture rather than a Chronicle source): O 1.665m, P
+1.658m, Q 2.265m, and other 0.409m as the residual. It adds no rows and changes
+no weight or status, and the flag-off build is unchanged. On thinned builds of
+seeds 42-44, every pre-registered condition holds and the rule doubles match
+policyengine-uk. The two pass lines depend on Table 2 alone and were known before
+any build. Public rows are now 0.52 times RTI employees in education (all frame
+rows 0.68-0.69), 0.51 times in health (0.57-0.58) and 1.05 times in public
+administration. Employer NIC rises £0.59-0.78bn and the paybill £4.5-5.9bn,
+within public bodies only. NIC, the levy and the paybill move toward their
+official totals by under 1% and stay out of band. The paybill guard is
+0.767-0.774, which projects T6's guard to 1.236-1.239 against its 1.25 limit.
+Public corporations are assumed to sit outside O, P and Q, which nothing held can
+test; the bound on that error is their 154k. The model's own section mix places
+"other". Public health's 2.2m sits on 24-33 status 5 rows, with single rows up to
+239k, because there is no cap, so only totals are set: per-employer figures in
+public health (size bands, 250+ counts, levy payers) are not a credible employer
+structure. All figures are in-sample.
+
+Pay by employer size (opt-in; post hoc). Tier 2 step T5 (`pay_by_size_dir`) sets
+pay level by employer size from ONS ASHE ad hoc 004960 (mean weekly pay by
+employer size band, 2003-2015, a fixture rather than a Chronicle source). Each
+non-public row with employees takes its band's 2011-2015 mean ratio to the
+all-employee mean, rescaled within its industry section so that each section's
+paybill is unchanged; central and local government rows are untouched. The
+pre-registered step did not run (stop S3): its stability check stopped it,
+because the 50-99 band's ratio varies by 0.041 across the five years against a
+0.04 limit. A post hoc variant (T5-ph, opt-in `pay_by_size_post_hoc`), designed
+after that stop and before any value was read, knowing only which band had
+failed, reports the band as window-unstable and adds a stricter condition: the
+pass lines must also hold under each single year's ratios. T5-ph passes (post
+hoc): on thinned builds of seeds 42-44, every condition holds and the rule
+doubles match policyengine-uk. The levy rises about 11% (£0.25bn), to 0.61 of
+its cash total, the Employment Allowance falls 2.4-2.5% (£0.14bn), and employer NIC
+after the allowance rises by the same amount; total paybill and employer NIC
+before the allowance are unchanged to within 3.3e-9 relative (float32 storage),
+and every other tax total is unchanged. In the 50-249 employer band the
+Employment Allowance goes to no claimants: the few hundred firms that claimed
+sat just under its £100,000 NIC limit (as the take-up draw's proxy measures it),
+and their pay rise takes them over it. Measured against the frame's own mean,
+every size band but 1000+ sits above ASHE's ratio, because the frame has far
+more small-firm employment than ASHE's 2015 jobs shares. The ratios are
+2011-2015 and mix public pay into the 250+ bands; holding section paybill
+double-counts the gradient that industry mix already carries; public
+corporations take a private gradient. All figures are post hoc and in-sample.
+
 Tier 2 steps that did not pass. Each was pre-registered, and its code is not
 on this branch. Each closed pull request keeps its step's code and results.
 
@@ -274,6 +353,12 @@ on this branch. Each closed pull request keeps its step's code and results.
 | 5, headcount coverage | PolicyEngine/microcosm#1958 | Firms with 250-499 employees: 1.24-1.27 of BPE, against a 10% limit |
 | T9, VAT mix level check | PolicyEngine/microcosm#1974 | Check P6 is recorded as failed, though it could not be evaluated: its exclusion rule left no band. The step ran under its fallback (F3) and did not meet its bar |
 | T9a, VAT registration by sector | PolicyEngine/microcosm#1980 | The ONS population score: 0.9963-0.9979, against 0.9985 |
+| T5b, pay spread in micro employers | PolicyEngine/microcosm#2000 | Employment Allowance cost and its claimant count, on every seed |
+| T6, private headcount of 250 or more | PolicyEngine/microcosm#2005 | The paybill guard: paybill is 1.2505, 1.263 and 1.227 times ASHE on seeds 42, 43 and 44, against a limit of 1.25 |
+| T10p, headcount matched to turnover | none; local branch `uk-firm-headcount-turnover-pairing`, not on GitHub | Firm counts by legal status, size band and industry group on seeds 43 and 44: 2.74 and 2.37 row weights, against 2 |
+
+T10p was pre-registered, but its design came after trial figures were seen, so
+it is also labelled post hoc.
 
 The VAT formula that the report tools score with was written in steps 2 and 3.
 Those lines are kept, word for word, in
