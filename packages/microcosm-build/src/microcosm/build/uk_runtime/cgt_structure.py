@@ -37,6 +37,7 @@ from microcosm.build.uk_runtime.advani_summers import (
 from microcosm.build.uk_runtime.cgt_imputation import (
     UK_CGT_TAXABLE_INCOME_PROXY_COMPONENTS,
     UKCGTPolicyParameters,
+    uk_cgt_component_sum_income,
     uk_cgt_policy_parameters,
 )
 from microcosm.build.uk_runtime.hmrc_capital_gains import (
@@ -733,15 +734,17 @@ def _oldest_adult_indices(
 
 
 def _component_sum_income(person: pd.DataFrame) -> np.ndarray:
-    missing = sorted(set(UK_CGT_TAXABLE_INCOME_PROXY_COMPONENTS) - set(person.columns))
-    if missing:
-        raise ValueError(f"CGT income proxy components missing: {missing}.")
-    numeric = person.loc[:, UK_CGT_TAXABLE_INCOME_PROXY_COMPONENTS].apply(
-        pd.to_numeric, errors="coerce"
-    )
-    if not np.isfinite(numeric.to_numpy(dtype=float)).all():
+    """The total income the clone's prior and the anchor band carriers on.
+
+    It is the sum the Table 3 redraw's sub-AEA remainder bands on, so a
+    carrier sits in one Advani-Summers band at every CGT stage: the trading
+    profit counts after the losses brought forward (microcosm#1095,
+    microcosm#1879).
+    """
+    income = uk_cgt_component_sum_income(person)
+    if not np.isfinite(income).all():
         raise ValueError("CGT component-sum income contains non-finite values.")
-    return numeric.sum(axis=1).to_numpy(dtype=float)
+    return income
 
 
 def _incidence_propensity(

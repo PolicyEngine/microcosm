@@ -754,12 +754,18 @@ _STAGE_HELPER_MODULES = {
         target_materialization,
         stochastic_assignment,
     ),
+    # The clone's prior and the anchor band carriers on the CGT income proxy,
+    # whose trading profit counts after the losses brought forward through
+    # hmrc_income's declared term, which target_materialization evaluates
+    # (microcosm#1095, microcosm#1879).
     "cgt_incidence_clone": (
         rowwise_geography,
         copy_id_table,
         advani_summers,
         cgt_imputation,
+        hmrc_income,
         spi_support,
+        target_materialization,
         stochastic_assignment,
     ),
     "cgt_incidence_anchor": (
@@ -768,6 +774,8 @@ _STAGE_HELPER_MODULES = {
         advani_summers,
         cgt_imputation,
         hmrc_capital_gains,
+        hmrc_income,
+        target_materialization,
         stochastic_assignment,
     ),
     "cgt_residential_split": (

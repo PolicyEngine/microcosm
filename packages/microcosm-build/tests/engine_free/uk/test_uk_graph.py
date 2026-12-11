@@ -3952,7 +3952,8 @@ def test_every_node_reading_the_cgt_income_proxy_reads_loss_relief() -> None:
     whose surface is finite, declares loss relief: the CGT gains redraw did
     not, and on the H2 fixture it banded gainers with losses brought forward
     on their profit before losses and drew other gains than the legacy plan
-    (microcosm#1879)."""
+    (microcosm#1879). The incidence clone and anchor call it too, and the
+    anchor's surface is finite."""
     import ast
     import inspect
     from pathlib import Path
@@ -3973,7 +3974,12 @@ def test_every_node_reading_the_cgt_income_proxy_reads_loss_relief() -> None:
             for node in ast.walk(tree)
         ):
             readers[stage] = _STAGE_CONSUMES.get(stage)
-    assert {"hmrc_cgt_gains_spine", "isa_subscriptions"} <= set(readers)
+    assert {
+        "hmrc_cgt_gains_spine",
+        "isa_subscriptions",
+        "cgt_incidence_clone",
+        "cgt_incidence_anchor",
+    } <= set(readers)
     missing = sorted(
         stage
         for stage, consumes in readers.items()
