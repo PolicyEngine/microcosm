@@ -159,6 +159,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--paye-rti-check",
+        action="store_true",
+        help=(
+            "report paybill and headcount against the PAYE RTI and D.11 anchors "
+            "in four groups, and in-frame firm counts by ONS band and legal "
+            "status against ONS Table 12 (tier 2 step 6a; needs "
+            "--paybill-anchor-dir; report only, runs after the solve)"
+        ),
+    )
+    parser.add_argument(
         "--abs-check-dir",
         type=Path,
         help=(
@@ -269,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
         sut_industry_dir=args.sut_industry_dir,
         sut_input_ratio=args.sut_input_ratio,
         abs_check_dir=args.abs_check_dir,
+        paye_rti_check=args.paye_rti_check,
     )
     receipt = built["receipt"]
     print(
