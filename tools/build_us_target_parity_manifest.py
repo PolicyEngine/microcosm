@@ -210,28 +210,6 @@ _RETIREMENT_CONTRIBUTION_EXCLUSION = (
     ),
 )
 
-_SNAP_PERSONS_EXCLUSION = (
-    "not_modeled",
-    "USDA FNS SNAP average-monthly PERSONS. A person indicator overcounts FNS "
-    "participants ~50% (FY2024 persons-per-household 1.88 vs 2.82 simulated "
-    "members); the household caseload is the calibrated count.",
-    "INDICATOR_LEDGER_TARGETS average_monthly_households comment + "
-    "test_snap_person_caseload_fact_is_not_compiled",
-    _fence(
-        origin=(
-            "not a us-data calibration target as a persons row: us-data "
-            "calibrates SNAP dollars (CBO_PROGRAMS 'snap'), and the household "
-            "caseload (usda_snap.*_average_monthly_households) is compiled."
-        ),
-        purpose="n/a — the household caseload is the model counterpart, not persons.",
-        verdict_basis=(
-            "not_modeled: PolicyEngine-US does not model sub-unit SNAP "
-            "participation, so a person indicator overcounts ~50% vs the compiled "
-            "household caseload."
-        ),
-    ),
-)
-
 # (classification, reason, evidence, fence) keyed by exact family id.
 _JCT_OBBBA_NO_TAX_ANCHOR_EXCLUSION = (
     "deferred",
@@ -902,8 +880,6 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
             ),
         ),
     ),
-    "usda_snap.national_average_monthly_persons": _SNAP_PERSONS_EXCLUSION,
-    "usda_snap.state_average_monthly_persons": _SNAP_PERSONS_EXCLUSION,
 }
 
 #: Keyed by vintage-free family id, so a repin to the next IRS

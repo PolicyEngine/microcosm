@@ -61,6 +61,7 @@ __all__ = [
     "FixedFrameTableReader",
     "TableWithUnloadedColumns",
     "checked_row_positions",
+    "pandas_reads_object_block_as_strings",
     "with_unloaded_columns",
     "write_fixed_frame_table",
 ]
@@ -377,9 +378,6 @@ class FixedFrameTableReader:
         only those columns and one range are held.
         """
 
-        from pandas._config import using_string_dtype
-        from pandas._libs.lib import is_string_array
-
         _refuse_repeats(self._key, columns)
         for column in columns:
             self._block_of(column)
@@ -429,7 +427,7 @@ class FixedFrameTableReader:
                 index=index,
                 copy=False,
             )
-            if using_string_dtype() and is_string_array(block_values, skipna=True):
+            if pandas_reads_object_block_as_strings((block_values,)):
                 block_frame = block_frame.astype(pd.StringDtype(na_value=np.nan))
             for column in wanted:
                 decoded[column] = block_frame[column].copy()
@@ -456,6 +454,26 @@ class FixedFrameTableReader:
                 values[column][start:stop] = rows[:, position]
             del rows
         return values
+
+
+def pandas_reads_object_block_as_strings(block_values: Iterable[Any]) -> bool:
+    """Whether pandas reads a fixed-format object block back as strings.
+
+    ``block_values`` holds the block's object values: its two-dimensional
+    object array, or its columns one by one. As ``BlockManagerFixed.read``
+    decodes a block, under pandas' string default a block whose every value
+    is a string or missing is converted whole to the string dtype, an
+    all-missing column included; otherwise each column's type is inferred on
+    its own.
+    """
+
+    from pandas._config import using_string_dtype
+    from pandas._libs.lib import is_string_array
+
+    return using_string_dtype() and all(
+        is_string_array(np.asarray(values, dtype=object), skipna=True)
+        for values in block_values
+    )
 
 
 def _refuse_repeats(key: str, columns: Sequence[str]) -> None:

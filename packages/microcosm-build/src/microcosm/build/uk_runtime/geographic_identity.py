@@ -49,9 +49,14 @@ import pandas as pd
 
 from microcosm.build.source_lineage import copy_paths
 from microcosm.build.source_manifest import SourceStageSpec
+from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime.atomic_household_identity import household_draw_key
 from microcosm.build.uk_runtime.cgt_structure import _assert_closed_world_operations
-from microcosm.build.uk_runtime.frs_release import UKFRSRelease, load_uk_frs_release
+from microcosm.build.uk_runtime.frs_release import (
+    UKFRSRelease,
+    load_uk_frs_release,
+    load_uk_frs_releases,
+)
 from microcosm.build.uk_runtime.geographic_clones import (
     GEOGRAPHY_HOUSEHOLD_KEY_COLUMN,
     SOURCE_YEAR_COLUMN,
@@ -82,6 +87,7 @@ __all__ = [
     "UK_GEOGRAPHIC_IDENTITY_OUTPUT_COLUMNS",
     "UKGeographicIdentityResult",
     "UKGeographicIdentityStageTransform",
+    "frs_source_household_ids",
     "frs_vintages_by_source_year",
     "geographic_identity_operation_parameters",
     "key_uk_households_by_clone_path",
@@ -138,11 +144,33 @@ def frs_vintages_by_source_year(
     packaged pin.
     """
 
-    release = load_uk_frs_release() if release is None else release
-    vintage = str(release.vintage)
-    return MappingProxyType(
-        {int(release.survey_year): vintage, int(release.base_year): vintage}
-    )
+    if release is not None:
+        vintage = str(release.vintage)
+        return MappingProxyType(
+            {int(release.survey_year): vintage, int(release.base_year): vintage}
+        )
+    # Every pinned vintage's survey year maps to it, so a pooled older year's
+    # households key on their own vintage (microcosm#1765); the anchor's base
+    # year maps to the anchor, as before pooling.
+    anchor = load_uk_frs_release()
+    by_year = {
+        int(pinned.survey_year): str(vintage)
+        for vintage, pinned in load_uk_frs_releases().items()
+    }
+    by_year[int(anchor.base_year)] = str(anchor.vintage)
+    return MappingProxyType(by_year)
+
+
+def frs_source_household_ids(sources: object) -> np.ndarray:
+    """Each household's FRS SERNUM: its source household id with a pooled
+    year's ``vintage`` copy-id digits cleared (microcosm#1765).
+
+    An anchor-year household's id is its SERNUM, so its key does not move
+    when other years join the pool; an older household's key, with its own
+    vintage, depends on its own year and SERNUM, never on the anchor.
+    """
+
+    return copy_id_table.parent(sources, "vintage")
 
 
 @dataclass(frozen=True)
@@ -279,7 +307,9 @@ def key_uk_households_by_clone_path(
             source_household_id=source,
             clone_path=path,
         )
-        for source, vintage, path in zip(sources.tolist(), vintages, paths, strict=True)
+        for source, vintage, path in zip(
+            frs_source_household_ids(sources).tolist(), vintages, paths, strict=True
+        )
     ]
     if len(set(keys)) != len(keys):
         raise ValueError(

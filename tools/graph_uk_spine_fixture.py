@@ -80,10 +80,14 @@ from microcosm.build.uk_runtime.company_cars import UKCompanyCarsStageTransform
 from microcosm.build.uk_runtime.content_identity import uk_frame_content_identity
 from microcosm.build.uk_runtime.etb_services import UKETBServicesStageTransform
 from microcosm.build.uk_runtime.etb_vat import UKETBVATStageTransform
+from microcosm.build.uk_runtime.frs_aging import UKFRSYearAgingStageTransform
 from microcosm.build.uk_runtime.frs_annual_income import (
     UKFRSAnnualIncomeStageTransform,
 )
-from microcosm.build.uk_runtime.frs_council_tax import UKFRSCouncilTaxStageTransform
+from microcosm.build.uk_runtime.frs_council_tax import (
+    UKFRSCouncilTaxStageTransform,
+    UKScottishCouncilTaxLevelStageTransform,
+)
 from microcosm.build.uk_runtime.frs_disability import UKFRSDisabilityStageTransform
 from microcosm.build.uk_runtime.frs_education import UKFRSEducationStageTransform
 from microcosm.build.uk_runtime.frs_education_grants import (
@@ -100,8 +104,10 @@ from microcosm.build.uk_runtime.frs_person_draws import UKFRSPersonDrawsStageTra
 from microcosm.build.uk_runtime.frs_relationships import (
     UKFRSRelationshipsStageTransform,
 )
+from microcosm.build.uk_runtime.frs_release import uk_frs_anchor_vintage
 from microcosm.build.uk_runtime.frs_spine import (
     FRS_SPINE_TABLES,
+    FRS_TABLE_ROLE,
     UKFRSSpineStageTransform,
     uk_frs_spine_seed_frame,
 )
@@ -263,8 +269,11 @@ _SPI_DONOR_SAMPLE_SIZE = 64
 #: council_tax_localise, the council tax at each household's local authority
 #: just before the WAS chain, makes it 63 again (microcosm#931). Main's
 #: uc_new_claimant_draw (microcosm#1687) makes it 64, and its
-#: uc_housing_costs_claim (B1 of microcosm#1710) 65.
-UK_FIXTURE_STAGE_COUNT = 65
+#: uc_housing_costs_claim (B1 of microcosm#1710) 65. frs_year_aging, which
+#: ages a pooled frame's older FRS years before the clones, makes it 66, and
+#: scottish_council_tax_level, which levels Scotland's bills once after it,
+#: 67 (microcosm#1765).
+UK_FIXTURE_STAGE_COUNT = 67
 _QRF_ESTIMATORS = 4
 #: The fixture spine's geographic clone count K (microcosm#931). The config
 #: records it, the oracle builds geographic_expand and its engine with it, as
@@ -2225,6 +2234,10 @@ def _fixture_stages(
 ) -> tuple[SourceStageSpec, ...]:
     spec = load_country_spec("uk")
     assert spec.sources is not None
+    # The fixture is one FRS year: its synthetic tabs stand for the anchor
+    # vintage's, and the other pinned vintages' tabs are left out
+    # (microcosm#1765).
+    anchor = uk_frs_anchor_vintage()
     stages: list[SourceStageSpec] = []
     for committed in spec.sources.stages:
         artifacts = [
@@ -2232,6 +2245,8 @@ def _fixture_stages(
             if artifact.get("table") in frs_artifacts
             else dict(artifact)
             for artifact in committed.artifacts
+            if artifact.get("role") != FRS_TABLE_ROLE
+            or artifact.get("vintage") == anchor
         ]
         stage = SourceStageSpec.from_mapping(
             {**_stage_payload(committed), "artifacts": artifacts}
@@ -2587,6 +2602,12 @@ def _build_implementations(
         ),
         "frs_annual_income_spells": UKFRSAnnualIncomeStageTransform(
             raw_dir, stage=stages["frs_annual_income_spells"]
+        ),
+        # The fixture is one FRS year, so the year ager returns its frame
+        # unchanged (microcosm#1765).
+        "frs_year_aging": UKFRSYearAgingStageTransform(stage=stages["frs_year_aging"]),
+        "scottish_council_tax_level": UKScottishCouncilTaxLevelStageTransform(
+            stage=stages["scottish_council_tax_level"]
         ),
         # Every stage that reads the raw FRS tabs runs before the clones
         # exist: geographic_expand gives every household geographic_clones

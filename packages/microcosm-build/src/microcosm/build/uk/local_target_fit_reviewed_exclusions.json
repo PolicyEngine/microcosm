@@ -52,28 +52,8 @@
     "local"
    ]
   },
-  "age_structure/E14001338/age/20_30": {
-   "reason": "Gate-only sign-off of the local cell age_structure/E14001338/age/20_30 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261116T102715Z-e2745e59 (full gate report sha256 d98b453addd27cd8c9f346072c54f92108afb95bf20a3a092fd19ac16ac66a38), the local release of the pair built from microcosm main on 2026-11-15, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 22 November 2026, ahead of the local build paired with microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-22",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
   "age_structure/E14001353/age/20_30": {
    "reason": "Gate-only sign-off of the local cell age_structure/E14001353/age/20_30 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261116T102715Z-e2745e59 (full gate report sha256 d98b453addd27cd8c9f346072c54f92108afb95bf20a3a092fd19ac16ac66a38), the local release of the pair built from microcosm main on 2026-11-15, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 22 November 2026, ahead of the local build paired with microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-22",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "age_structure/E14001412/age/20_30": {
-   "reason": "Gate-only sign-off of the local cell age_structure/E14001412/age/20_30 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261116T102715Z-e2745e59 (full gate report sha256 d98b453addd27cd8c9f346072c54f92108afb95bf20a3a092fd19ac16ac66a38), the local release of the pair built from microcosm main on 2026-11-15, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
    "adjudication": "María's renewal of 22 November 2026, ahead of the local build paired with microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-22",
@@ -92,48 +72,8 @@
     "local"
    ]
   },
-  "age_structure/W07000091/age/20_30": {
-   "reason": "Gate-only sign-off of the local cell age_structure/W07000091/age/20_30 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261116T102715Z-e2745e59 (full gate report sha256 d98b453addd27cd8c9f346072c54f92108afb95bf20a3a092fd19ac16ac66a38), the local release of the pair built from microcosm main on 2026-11-15, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 22 November 2026, ahead of the local build paired with microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-22",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "council_tax/E06000014/council_tax/band_a": {
-   "reason": "Gate-only sign-off of the local cell council_tax/E06000014/council_tax/band_a on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261116T102715Z-e2745e59 (full gate report sha256 d98b453addd27cd8c9f346072c54f92108afb95bf20a3a092fd19ac16ac66a38), the local release of the pair built from microcosm main on 2026-11-15, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 22 November 2026, ahead of the local build paired with microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-22",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "council_tax/E09000020/council_tax/band_b": {
-   "reason": "Gate-only sign-off of the local cell council_tax/E09000020/council_tax/band_b on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261116T102715Z-e2745e59 (full gate report sha256 d98b453addd27cd8c9f346072c54f92108afb95bf20a3a092fd19ac16ac66a38), the local release of the pair built from microcosm main on 2026-11-15, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 22 November 2026, ahead of the local build paired with microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-22",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
   "age_structure/E07000178/age/20_30": {
    "reason": "Gate-only sign-off of the local cell age_structure/E07000178/age/20_30 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261116T102715Z-e2745e59 (full gate report sha256 d98b453addd27cd8c9f346072c54f92108afb95bf20a3a092fd19ac16ac66a38), the local release of the pair built from microcosm main on 2026-11-15, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 22 November 2026, ahead of the local build paired with microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-22",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "age_structure/E14001231/age/20_30": {
-   "reason": "Gate-only sign-off of the local cell age_structure/E14001231/age/20_30 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261116T102715Z-e2745e59 (full gate report sha256 d98b453addd27cd8c9f346072c54f92108afb95bf20a3a092fd19ac16ac66a38), the local release of the pair built from microcosm main on 2026-11-15, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
    "adjudication": "María's renewal of 22 November 2026, ahead of the local build paired with microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-22",
@@ -152,131 +92,11 @@
     "local"
    ]
   },
-  "council_tax/E08000028/council_tax/band_f": {
-   "reason": "Gate-only sign-off of the local cell council_tax/E08000028/council_tax/band_f on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-27",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "hmrc_income_by_area/E09000020/hmrc/self_employment_income/amount": {
-   "reason": "Gate-only sign-off of the local cell hmrc_income_by_area/E09000020/hmrc/self_employment_income/amount on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-27",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "hmrc_income_by_area/E14001310/hmrc/self_employment_income/amount": {
-   "reason": "Gate-only sign-off of the local cell hmrc_income_by_area/E14001310/hmrc/self_employment_income/amount on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-27",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "age_structure/E06000023/age/20_30": {
-   "reason": "Gate-only sign-off of the local cell age_structure/E06000023/age/20_30 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-27",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "council_tax/E09000020/council_tax/band_c": {
-   "reason": "Gate-only sign-off of the local cell council_tax/E09000020/council_tax/band_c on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-27",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "uc_households/E14001098/uc_hh_3plus_children": {
-   "reason": "Gate-only sign-off of the local cell uc_households/E14001098/uc_hh_3plus_children on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-27",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "age_structure/E14001410/age/20_30": {
-   "reason": "Gate-only sign-off of the local cell age_structure/E14001410/age/20_30 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-27",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "council_tax/E09000033/council_tax/band_b": {
-   "reason": "Gate-only sign-off of the local cell council_tax/E09000033/council_tax/band_b on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-27",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "council_tax/E09000033/council_tax/band_f": {
-   "reason": "Gate-only sign-off of the local cell council_tax/E09000033/council_tax/band_f on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-27",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
   "council_tax/S12000013/council_tax/band_c": {
    "reason": "Gate-only sign-off of the local cell council_tax/S12000013/council_tax/band_c on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
    "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-27",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "tenure/E09000033/tenure/owned_mortgage": {
-   "reason": "Gate-only sign-off of the local cell tenure/E09000033/tenure/owned_mortgage on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-27",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "age_structure/E06000018/age/20_30": {
-   "reason": "Gate-only sign-off of the local cell age_structure/E06000018/age/20_30 on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261123T000219Z-b2c44b35 (full gate report sha256 dddbb3d47e4d143cfb32f7b12cad84edd1bb7d9694f5f7a502da76411277821c) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's advance gate-only sign-off of 2026-11-22 for the local build standing on microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-23",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "age_structure/E14001096/age/20_30": {
-   "reason": "Gate-only sign-off of the local cell age_structure/E14001096/age/20_30 on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261123T000219Z-b2c44b35 (full gate report sha256 dddbb3d47e4d143cfb32f7b12cad84edd1bb7d9694f5f7a502da76411277821c) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's advance gate-only sign-off of 2026-11-22 for the local build standing on microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-23",
    "expires_on": "2027-02-15",
    "release_lines": [
     "local"
@@ -302,72 +122,132 @@
     "local"
    ]
   },
-  "council_tax/E09000017/council_tax/band_b": {
-   "reason": "Gate-only sign-off of the local cell council_tax/E09000017/council_tax/band_b on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261123T000219Z-b2c44b35 (full gate report sha256 dddbb3d47e4d143cfb32f7b12cad84edd1bb7d9694f5f7a502da76411277821c) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's advance gate-only sign-off of 2026-11-22 for the local build standing on microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-23",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "council_tax/E09000025/council_tax/band_g": {
-   "reason": "Gate-only sign-off of the local cell council_tax/E09000025/council_tax/band_g on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261123T000219Z-b2c44b35 (full gate report sha256 dddbb3d47e4d143cfb32f7b12cad84edd1bb7d9694f5f7a502da76411277821c) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's advance gate-only sign-off of 2026-11-22 for the local build standing on microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-23",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "domestic_energy/E14001352/energy/gas_connected_households": {
-   "reason": "Gate-only sign-off of the local cell domestic_energy/E14001352/energy/gas_connected_households on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261123T000219Z-b2c44b35 (full gate report sha256 dddbb3d47e4d143cfb32f7b12cad84edd1bb7d9694f5f7a502da76411277821c) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's advance gate-only sign-off of 2026-11-22 for the local build standing on microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-23",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "hmrc_income_by_area/E09000030/hmrc/pension_income/count": {
-   "reason": "Gate-only sign-off of the local cell hmrc_income_by_area/E09000030/hmrc/pension_income/count on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261123T000219Z-b2c44b35 (full gate report sha256 dddbb3d47e4d143cfb32f7b12cad84edd1bb7d9694f5f7a502da76411277821c) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's advance gate-only sign-off of 2026-11-22 for the local build standing on microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-23",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "hmrc_income_by_area/E14001576/hmrc/self_employment_income/count": {
-   "reason": "Gate-only sign-off of the local cell hmrc_income_by_area/E14001576/hmrc/self_employment_income/count on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261123T000219Z-b2c44b35 (full gate report sha256 dddbb3d47e4d143cfb32f7b12cad84edd1bb7d9694f5f7a502da76411277821c) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's advance gate-only sign-off of 2026-11-22 for the local build standing on microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-23",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
-  "hmrc_income_by_area/S12000027/hmrc/self_employment_income/count": {
-   "reason": "Gate-only sign-off of the local cell hmrc_income_by_area/S12000027/hmrc/self_employment_income/count on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261123T000219Z-b2c44b35 (full gate report sha256 dddbb3d47e4d143cfb32f7b12cad84edd1bb7d9694f5f7a502da76411277821c) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
-   "approved_by": "juaristi22",
-   "adjudication": "María's advance gate-only sign-off of 2026-11-22 for the local build standing on microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
-   "approved_on": "2026-11-23",
-   "expires_on": "2027-02-15",
-   "release_lines": [
-    "local"
-   ]
-  },
   "tenure/S12000050/tenure/private_rent": {
    "reason": "Gate-only sign-off of the local cell tenure/S12000050/tenure/private_rent on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261123T000219Z-b2c44b35 (full gate report sha256 dddbb3d47e4d143cfb32f7b12cad84edd1bb7d9694f5f7a502da76411277821c) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
    "adjudication": "María's advance gate-only sign-off of 2026-11-22 for the local build standing on microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-23",
    "expires_on": "2027-02-15",
+   "release_lines": [
+    "local"
+   ]
+  },
+  "age_structure/E14001120/age/20_30": {
+   "reason": "Gate-only sign-off of the local cell age_structure/E14001120/age/20_30 on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4 (full gate report sha256 284f58b3bb4fe935a09c2e1dc4068a3c76888eca122b74db3711f7ac8e64f888) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
+   "approved_by": "juaristi22",
+   "adjudication": "microcosm#1301 (build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4; sign-off 2026-12-10)",
+   "approved_on": "2026-12-10",
+   "expires_on": "2027-01-07",
+   "release_lines": [
+    "local"
+   ]
+  },
+  "age_structure/S14000085/age/20_30": {
+   "reason": "Gate-only sign-off of the local cell age_structure/S14000085/age/20_30 on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4 (full gate report sha256 284f58b3bb4fe935a09c2e1dc4068a3c76888eca122b74db3711f7ac8e64f888) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
+   "approved_by": "juaristi22",
+   "adjudication": "microcosm#1301 (build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4; sign-off 2026-12-10)",
+   "approved_on": "2026-12-10",
+   "expires_on": "2027-01-07",
+   "release_lines": [
+    "local"
+   ]
+  },
+  "domestic_energy/S12000013/energy/electricity_kwh": {
+   "reason": "Gate-only sign-off of the local cell domestic_energy/S12000013/energy/electricity_kwh on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4 (full gate report sha256 284f58b3bb4fe935a09c2e1dc4068a3c76888eca122b74db3711f7ac8e64f888) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
+   "approved_by": "juaristi22",
+   "adjudication": "microcosm#1301 (build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4; sign-off 2026-12-10)",
+   "approved_on": "2026-12-10",
+   "expires_on": "2027-01-07",
+   "release_lines": [
+    "local"
+   ]
+  },
+  "domestic_energy/S12000027/energy/electricity_kwh": {
+   "reason": "Gate-only sign-off of the local cell domestic_energy/S12000027/energy/electricity_kwh on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4 (full gate report sha256 284f58b3bb4fe935a09c2e1dc4068a3c76888eca122b74db3711f7ac8e64f888) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
+   "approved_by": "juaristi22",
+   "adjudication": "microcosm#1301 (build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4; sign-off 2026-12-10)",
+   "approved_on": "2026-12-10",
+   "expires_on": "2027-01-07",
+   "release_lines": [
+    "local"
+   ]
+  },
+  "domestic_energy/S14000027/energy/electricity_kwh": {
+   "reason": "Gate-only sign-off of the local cell domestic_energy/S14000027/energy/electricity_kwh on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4 (full gate report sha256 284f58b3bb4fe935a09c2e1dc4068a3c76888eca122b74db3711f7ac8e64f888) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
+   "approved_by": "juaristi22",
+   "adjudication": "microcosm#1301 (build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4; sign-off 2026-12-10)",
+   "approved_on": "2026-12-10",
+   "expires_on": "2027-01-07",
+   "release_lines": [
+    "local"
+   ]
+  },
+  "hmrc_income_by_area/E09000015/hmrc/self_employment_income/count": {
+   "reason": "Gate-only sign-off of the local cell hmrc_income_by_area/E09000015/hmrc/self_employment_income/count on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4 (full gate report sha256 284f58b3bb4fe935a09c2e1dc4068a3c76888eca122b74db3711f7ac8e64f888) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
+   "approved_by": "juaristi22",
+   "adjudication": "microcosm#1301 (build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4; sign-off 2026-12-10)",
+   "approved_on": "2026-12-10",
+   "expires_on": "2027-01-07",
+   "release_lines": [
+    "local"
+   ]
+  },
+  "hmrc_income_by_area/E14001270/hmrc/self_employment_income/count": {
+   "reason": "Gate-only sign-off of the local cell hmrc_income_by_area/E14001270/hmrc/self_employment_income/count on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4 (full gate report sha256 284f58b3bb4fe935a09c2e1dc4068a3c76888eca122b74db3711f7ac8e64f888) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
+   "approved_by": "juaristi22",
+   "adjudication": "microcosm#1301 (build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4; sign-off 2026-12-10)",
+   "approved_on": "2026-12-10",
+   "expires_on": "2027-01-07",
+   "release_lines": [
+    "local"
+   ]
+  },
+  "hmrc_income_by_area/E14001563/hmrc/self_employment_income/count": {
+   "reason": "Gate-only sign-off of the local cell hmrc_income_by_area/E14001563/hmrc/self_employment_income/count on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4 (full gate report sha256 284f58b3bb4fe935a09c2e1dc4068a3c76888eca122b74db3711f7ac8e64f888) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
+   "approved_by": "juaristi22",
+   "adjudication": "microcosm#1301 (build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4; sign-off 2026-12-10)",
+   "approved_on": "2026-12-10",
+   "expires_on": "2027-01-07",
+   "release_lines": [
+    "local"
+   ]
+  },
+  "hmrc_income_by_area/S12000013/hmrc/self_employment_income/count": {
+   "reason": "Gate-only sign-off of the local cell hmrc_income_by_area/S12000013/hmrc/self_employment_income/count on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4 (full gate report sha256 284f58b3bb4fe935a09c2e1dc4068a3c76888eca122b74db3711f7ac8e64f888) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
+   "approved_by": "juaristi22",
+   "adjudication": "microcosm#1301 (build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4; sign-off 2026-12-10)",
+   "approved_on": "2026-12-10",
+   "expires_on": "2027-01-07",
+   "release_lines": [
+    "local"
+   ]
+  },
+  "hmrc_income_by_area/S14000027/hmrc/self_employment_income/count": {
+   "reason": "Gate-only sign-off of the local cell hmrc_income_by_area/S14000027/hmrc/self_employment_income/count on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4 (full gate report sha256 284f58b3bb4fe935a09c2e1dc4068a3c76888eca122b74db3711f7ac8e64f888) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
+   "approved_by": "juaristi22",
+   "adjudication": "microcosm#1301 (build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4; sign-off 2026-12-10)",
+   "approved_on": "2026-12-10",
+   "expires_on": "2027-01-07",
+   "release_lines": [
+    "local"
+   ]
+  },
+  "tenure/S12000039/tenure/private_rent": {
+   "reason": "Gate-only sign-off of the local cell tenure/S12000039/tenure/private_rent on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4 (full gate report sha256 284f58b3bb4fe935a09c2e1dc4068a3c76888eca122b74db3711f7ac8e64f888) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
+   "approved_by": "juaristi22",
+   "adjudication": "microcosm#1301 (build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4; sign-off 2026-12-10)",
+   "approved_on": "2026-12-10",
+   "expires_on": "2027-01-07",
+   "release_lines": [
+    "local"
+   ]
+  },
+  "uc_households/E14001430/uc_hh_3plus_children": {
+   "reason": "Gate-only sign-off of the local cell uc_households/E14001430/uc_hh_3plus_children on the local line (microcosm#1301). On dense build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4 (full gate report sha256 284f58b3bb4fe935a09c2e1dc4068a3c76888eca122b74db3711f7ac8e64f888) it breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
+   "approved_by": "juaristi22",
+   "adjudication": "microcosm#1301 (build-1 attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4; sign-off 2026-12-10)",
+   "approved_on": "2026-12-10",
+   "expires_on": "2027-01-07",
    "release_lines": [
     "local"
    ]
