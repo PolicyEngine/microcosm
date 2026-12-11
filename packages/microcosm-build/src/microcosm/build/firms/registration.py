@@ -179,6 +179,29 @@ def registration_propensity(
     return propensity.astype(np.float64)
 
 
+def _cutoff_rounding(weights: np.ndarray, rows: int) -> np.ndarray:
+    """The relative rounding error of the running totals of ``rows`` weights.
+
+    Adding ``k`` non-negative float64 numbers one by one is wrong by at most
+    ``(k - 1) * eps / 2`` of their sum. The weights are themselves rounded, by
+    at most half the spacing of the type they arrive in, and the target by at
+    most half of float64's. ``k * eps`` plus the spacing of the weights' type
+    covers these and the rounding of the comparison. It is a share of the
+    running total, so it scales with the weights. At 600,000 rows it is
+    1.3e-10 of the total for float64 weights. For float32 weights it is at
+    least 1.2e-7, about a third of a firm at 2.7 million. Weights rounded to
+    float32 and then widened get only the float64 allowance.
+    """
+
+    float64 = np.finfo(np.float64).eps
+    stored = (
+        np.finfo(weights.dtype).eps
+        if np.issubdtype(weights.dtype, np.floating)
+        else float64
+    )
+    return np.arange(1, rows + 1) * float64 + max(stored, float64)
+
+
 def select_to_weighted_target(
     candidates: np.ndarray,
     weights: np.ndarray,
@@ -189,7 +212,10 @@ def select_to_weighted_target(
 
     The first row whose cumulative weight reaches the target is included, so
     the selected weight overshoots the target by less than one row's weight.
-    If the candidates' total weight falls short, every candidate is selected.
+    A cumulative weight counts as reaching the target when it is short of it
+    by no more than rounding (:func:`_cutoff_rounding`): ten weights of 0.1
+    reach 1, though they add up to 0.9999999999999999 in float64. If the
+    candidates' total weight falls short, every candidate is selected.
     With no candidates, or a target of zero or less, nothing is selected and
     ``rng`` is not drawn from.
 
@@ -206,7 +232,9 @@ def select_to_weighted_target(
     if len(candidates) == 0 or target <= 0:
         return candidates[:0]
     order = candidates[rng.permutation(len(candidates))]
-    cumulative = np.cumsum(weights[order])
+    ordered = np.asarray(weights)[order]
+    cumulative = np.cumsum(ordered.astype(np.float64))
+    cumulative *= 1.0 + _cutoff_rounding(ordered, len(order))
     cutoff = min(int(np.searchsorted(cumulative, target, side="left")), len(order) - 1)
     return order[: cutoff + 1]
 
@@ -225,8 +253,9 @@ def assign_scope_and_registration(
     Rows outside the frame are in scope and registered. Frame rows follow
     their band's role (module docstring). In each band that is not
     ``"excluded"``, the registered weight lies in ``[target, target + w)``
-    for the weight ``w`` of the last selected row, unless the band's weight
-    falls short of the target, when every row in the band is selected.
+    for the weight ``w`` of the last selected row, up to rounding
+    (:func:`select_to_weighted_target`), unless the band's weight falls short
+    of the target, when every row in the band is selected.
 
     One ``np.random.default_rng(seed)`` generator draws one permutation per
     band that is not ``"excluded"``, in band index order (none for a band
@@ -247,7 +276,7 @@ def assign_scope_and_registration(
     bands = _band_indices(spec, band_idx)
     n = len(bands)
     frame = as_1d("frame_mask", frame_mask, n).astype(bool)
-    row_weights = as_1d("weights", weights, n).astype(np.float64)
+    row_weights = as_1d("weights", weights, n)
     counts = _counts(spec, registered_counts)
     _check_out_of_frame_bands(spec, bands, frame)
     rng = np.random.default_rng(int(seed))
