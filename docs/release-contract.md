@@ -224,6 +224,16 @@ policyengine-us runtime) and a local-area build's check results in
 `gate_summary.json`. It still checks the required files, both manifests,
 their agreement, the certification record and the SHA-256 of every file.
 
+Publication preparation also validates any supplied `transport_donor_evidence`
+after hashing artifacts, even when `build_checks` is recorded. The draft
+consumer binds the receipt to the exact release/build and dataset, checks the
+graph and selected-profile provenance, and refuses measurement-only donor
+fills. Mandatory validation is selected only by the repository-owned
+`TRANSPORT_DONOR_EVIDENCE_RELEASES` set, initially empty pending producer
+binding and identity migration. Existing US/UK graphless routes and historic
+reads are unchanged. The [draft protocol and transition](release-donor-evidence-draft.md)
+records the current BE omission gap and the work required before activation.
+
 Three kinds of build still get data checks at upload:
 
 - a build without a `build_checks` record: one made before builds recorded
@@ -957,9 +967,11 @@ remains:
 - **New countries.** NZ's and AM's `release_contract.json` (under
   `packages/microcosm-build/src/microcosm/build/`) already name
   `releases.json` and build folders; neither country has a release in
-  `publishes_to_build_folder` or a registry entry yet. BE's spec declares no
-  transport graph, so no BE build runs through the spec-driven assembler
-  yet, and no BE builder in this repository writes staging.
+  `publishes_to_build_folder` or a registry entry yet. BE now declares a
+  transport graph and its release contract names the spec-driven assembler;
+  the existing BE identities also retain graphless legacy publication
+  coverage. The [donor-evidence transition](release-donor-evidence-draft.md)
+  must resolve that coexistence before mandatory transport checks are enabled.
 - **The default.** Nothing in this repository sets `releases.json`'s
   `default` in a live record, and nothing checks that it agrees with the
   registry.

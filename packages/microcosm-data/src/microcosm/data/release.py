@@ -56,6 +56,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from microcosm.data import contract as release_contract
 from microcosm.data.build_checks import (
     ALLOW_INCOMPLETE_REFORM_VALIDATION,
     ALLOW_MISSING_STAGING,
@@ -84,6 +85,7 @@ from microcosm.data.release_certification import (
     RELEASE_CERTIFICATION_FILENAME,
     RELEASE_CERTIFICATION_KIND,
 )
+from microcosm.data.transport_evidence import validate_transport_donor_evidence
 
 __all__ = [
     "BUILD_FOLDER_PUBLICATION_COMMAND",
@@ -343,6 +345,15 @@ def prepare_build_folder_release(
     names = [item.name for item in files]
     if len(set(names)) != len(names):
         raise ValueError(f"release {release!r} names a file twice: {sorted(names)}.")
+    # Always check publication evidence, including already-checked builds and
+    # retries. Reading an old published build does not call this boundary.
+    validate_transport_donor_evidence(
+        manifest,
+        json.loads((release_dir / "build_manifest.json").read_text()),
+        release=release,
+        build=build,
+        required=release in release_contract.TRANSPORT_DONOR_EVIDENCE_RELEASES,
+    )
     diagnostics_declaration = manifest.get("calibration_diagnostics")
     diagnostics_available = not (
         isinstance(diagnostics_declaration, Mapping)
