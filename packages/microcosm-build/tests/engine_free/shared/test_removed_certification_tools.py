@@ -3,9 +3,9 @@
 ``tools/certify_uk_cut_in_policyengine_py.py`` prepared a policyengine.py
 branch that certified a published UK national build, and its local-area
 build, into policyengine.py's bundle. policyengine.py's own
-``scripts/bundle.py certify-build`` now certifies US and UK builds, and
-policyengine.py's scheduled workflow runs it twice a week, so Microcosm no
-longer has the tool, and no source, test, document or setting names it.
+``scripts/bundle.py certify-build`` now certifies US and UK builds from a
+policyengine.py checkout, so Microcosm no longer has the tool, and no
+source, test, document or setting names it.
 ``changelog.d/`` is history and may still name it.
 """
 

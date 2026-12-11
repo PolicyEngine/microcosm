@@ -785,19 +785,19 @@ certification, both options are refused.
 ## Step 3: .py's certification
 
 policyengine.py serves a build only once its bundle pins it. That pin is a
-pull request in PolicyEngine/policyengine.py, made by policyengine.py's own
-`certify-data`, which checks that the published build loads and runs under
-the bundle's model and core versions. This step belongs to policyengine.py
-and checks compatibility only; it does not check the data again. A build need
-not be current to be pinned: the certificate pins one build, read from its
-folder at the Hugging Face commit that published it
+pull request in PolicyEngine/policyengine.py that certifies the published
+build for the bundle's model and core versions. This step belongs to
+policyengine.py and checks compatibility only; it does not check the data
+again. A build need not be current to be pinned: the certificate pins one
+build, read from its folder at the Hugging Face commit that published it
 (`hf://dataset/<repository>@<commit>/releases/<release>/<build>/release_manifest.json`).
 
 Both countries are certified the same way, with policyengine.py's
 `scripts/bundle.py certify-build`, run from a policyengine.py checkout. It
-checks each build not made with the target model version against that
-version, certifies the national build with its regional route through
-`certify-data`, regenerates everything derived from the bundle and, with
+checks each build not made with the model version it certifies for (by
+default the national build's own) against that version, certifies the
+national build with its regional route through `certify-data`,
+regenerates everything derived from the bundle and, with
 `--push --open-pr`, opens a draft pull request; it never merges or
 releases:
 
@@ -905,10 +905,11 @@ before a local-area build on that version exists. There are four routes:
    since take their defaults in area runs, and the mismatch record lists
    them. National figures are unaffected, but an area breakdown of a reform
    that works through any of those inputs would be wrong. `certify-build`
-   checks the local-area build against the model version first, so a
-   recorded mismatch is needed only when that check can't be run. The audit,
-   and the `certify-data` options that record the mismatch, are in
-   policyengine.py's
+   with `--keep-regional-release` (the local-area build the bundle routes
+   to now) or `--local-area-build <older build>` checks that build against
+   the model version first, so a recorded mismatch is needed only when that
+   check can't be run. The audit, and the `certify-data` options that record
+   the mismatch, are in policyengine.py's
    [An older local-area build, on an accepted mismatch](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#an-older-local-area-build-on-an-accepted-mismatch).
    Certification refuses any stored column the target model drops; there
    is no override.
