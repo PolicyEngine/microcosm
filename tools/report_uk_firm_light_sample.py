@@ -118,7 +118,13 @@ REQUIRED_CHECKS = (
     "released_file",
     "released_policyengine_uk",
 )
-SOURCES = "packages/*/src"
+BUILD_CHECKS = (
+    "C1_default_files_unchanged",
+    "C1_build_equals_tool",
+    "C2_adapter_matrix_same_bits",
+)
+#: Without ``:(glob)`` and ``/**`` git matches no file and sees no change.
+SOURCES = ":(glob)packages/*/src/**"
 REPOSITORY = Path(__file__).resolve().parents[1]
 DOUBLES_TOLERANCE = 1e-6
 FORMULA_TOLERANCE = 1e-3
@@ -389,39 +395,40 @@ def check_released(
     return {"totals": out, "holds": bool(holds)}
 
 
+def _git(*arguments: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *arguments],
+        cwd=REPOSITORY,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _commit() -> str:
+    status = _git("status", "--porcelain", "--", "packages", "tools")
+    if status.returncode or status.stdout.strip():
+        raise ValueError("There are uncommitted changes under packages/ or tools/.")
+    return _git("rev-parse", "HEAD").stdout.strip()
+
+
+def _sources_unchanged_since(commit: str) -> bool:
+    """Whether every package source is the same at ``commit`` and now."""
+
+    return _git("diff", "--quiet", commit, "HEAD", "--", SOURCES).returncode == 0
+
+
 def check_builds(path: Path) -> dict[str, Any]:
     """The thinned builds' checks, if the sources have not changed since."""
 
     saved = json.loads(path.read_text())
-    unchanged = (
-        subprocess.run(
-            ["git", "diff", "--quiet", saved["commit"], "HEAD", "--", SOURCES],
-            cwd=REPOSITORY,
-            check=False,
-        ).returncode
-        == 0
-    )
-    flags = saved["checks"]
+    unchanged = _sources_unchanged_since(saved["commit"])
     return {
         **saved,
         "sources_unchanged_since": unchanged,
-        "holds": bool(flags) and all(v is True for v in flags.values()) and unchanged,
+        "holds": unchanged
+        and all(saved["checks"].get(name) is True for name in BUILD_CHECKS),
     }
-
-
-def _commit() -> str:
-    def git(*arguments: str) -> str:
-        return subprocess.run(
-            ["git", *arguments],
-            cwd=REPOSITORY,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-
-    if git("status", "--porcelain", "--", "packages", "tools"):
-        raise ValueError("There are uncommitted changes under packages/ or tools/.")
-    return git("rev-parse", "HEAD")
 
 
 def _digest(table: pd.DataFrame) -> str:
@@ -502,6 +509,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "report.json").unlink(missing_ok=True)
     released = args.out / "released"
+    commit = _commit()
     parent = pd.read_parquet(args.firms)
     taxes = pd.read_parquet(args.tax_columns)
     if len(parent) != len(taxes):
@@ -520,18 +528,20 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     }
     blocks = measures(parent, taxes)
     if not args.report_only:
-        make_draws(parent, blocks, {**provenance, "commit": _commit()}, args.out)
+        make_draws(parent, blocks, {**provenance, "commit": commit}, args.out)
     saved = json.loads((args.out / "draws.json").read_text())
     differs = [k for k, v in provenance.items() if saved["provenance"].get(k) != v]
     if differs:
         raise ValueError(f"The saved draws differ from what was asked in {differs}.")
+    if not _sources_unchanged_since(saved["provenance"]["commit"]):
+        raise ValueError("The package sources have changed since the draws.")
     used = saved["draws"]
     completed = [entry for entry in used if "refused" not in entry]
     if len(used) != args.draws or len(completed) < 2:
         raise ValueError(
             f"{len(used)} of {args.draws} draws are saved; {len(completed)} completed."
         )
-    if not args.report_only:
+    if not args.report_only or not (released / UK_FIRM_LIGHT_RECEIPT_FILE).exists():
         # The released file comes from the build's own writer, from the file.
         write_uk_firm_light_sample(
             args.firms, released, rows=args.rows, seed=completed[0]["seed"]
@@ -570,6 +580,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "verdict": "INCOMPLETE" if missing else "PASS" if holds else "FAIL",
         "missing": missing,
+        "judged_at_commit": commit,
         "parent": {"file": str(args.firms), "rows": len(parent)},
         "draws_saved": saved,
         "released": {

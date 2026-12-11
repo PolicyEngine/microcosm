@@ -14,6 +14,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import json
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -598,9 +599,10 @@ def accept(plain, stored, tmp_path, monkeypatch, few_epochs):
     tool = _tool("report_uk_firm_light_sample")
     settings = {"rows": ROWS, "first_seed": SEED, "draws": 2}
     monkeypatch.setattr(tool, "PREREGISTERED", settings)
-    monkeypatch.setattr(tool, "_commit", lambda: "0" * 40)
+    monkeypatch.setattr(tool, "_commit", lambda: "HEAD")
     builds = tmp_path / "builds.json"
-    builds.write_text(json.dumps({"commit": "HEAD", "checks": {"C1": True}}))
+    flags = dict.fromkeys(tool.BUILD_CHECKS, True)
+    builds.write_text(json.dumps({"commit": "HEAD", "checks": flags}))
 
     def run(*extra: str, rows: int = ROWS) -> tuple[int, dict | None]:
         arguments = ["--firms", str(plain["table_path"]), "--rows", str(rows)]
@@ -629,7 +631,9 @@ def accept(plain, stored, tmp_path, monkeypatch, few_epochs):
     return run
 
 
-def test_the_tool_needs_every_part_before_it_gives_a_verdict(accept, capsys) -> None:
+def test_the_tool_needs_every_part_before_it_gives_a_verdict(
+    accept, capsys, monkeypatch
+) -> None:
     code, record = accept()
     assert code == 4 and record["verdict"] == "INCOMPLETE"
     assert record["missing"] == ["builds", "released_policyengine_uk"]
@@ -638,18 +642,24 @@ def test_the_tool_needs_every_part_before_it_gives_a_verdict(accept, capsys) -> 
     parts = ["--report-only", "--build-checks", str(accept.builds), "--released-peuk"]
     code, record = accept(*parts, accept.released_peuk())
     assert record["missing"] == []
-    # Ten epochs refit poorly, so the rule may fail; every check must hold.
     assert all(check["holds"] for check in record["checks"].values())
-    assert (code, record["verdict"]) == (
-        (0, "PASS") if record["rule"]["holds"] else (3, "FAIL")
-    )
+    # Ten epochs refit poorly, so the rule's own answer is set here.
+    for holds, expected in ((True, (0, "PASS")), (False, (3, "FAIL"))):
+        rule = {"holds": holds, "lines": {}}
+        monkeypatch.setattr(accept.tool, "judge", lambda *_, rule=rule: rule)
+        code, record = accept(*parts, accept.released_peuk())
+        assert (code, record["verdict"]) == expected
+    rule = {"holds": True, "lines": {}}
+    monkeypatch.setattr(accept.tool, "judge", lambda *_: rule)
 
     code, record = accept(*parts, accept.released_peuk(scale=1.00001))
     assert code == 3 and not record["checks"]["released_policyengine_uk"]["holds"]
 
-    accept.builds.write_text(json.dumps({"commit": "HEAD", "checks": {"C1": False}}))
-    code, record = accept(*parts, accept.released_peuk())
-    assert code == 3 and not record["checks"]["builds"]["holds"]
+    flags = dict.fromkeys(accept.tool.BUILD_CHECKS, True)
+    for bad in (flags | {accept.tool.BUILD_CHECKS[0]: False}, {"made up": True}):
+        accept.builds.write_text(json.dumps({"commit": "HEAD", "checks": bad}))
+        code, record = accept(*parts, accept.released_peuk())
+        assert code == 3 and not record["checks"]["builds"]["holds"]
 
     # Draws of another size are refused, and no old report is left behind.
     code, record = accept("--report-only", rows=ROWS + 1)
@@ -669,6 +679,41 @@ def test_the_tool_catches_a_released_file_that_is_not_the_draw(
     table.to_parquet(path, index=False)
     _, record = accept("--report-only")
     assert not record["checks"]["released_file"]["holds"]
+
+    # A missing file is written again from the saved draws' first seed.
+    shutil.rmtree(path.parent)
+    _, record = accept("--report-only")
+    assert record["checks"]["released_file"]["holds"]
+
+
+def test_the_tool_sees_a_changed_source(tmp_path, monkeypatch) -> None:
+    tool = _tool("report_uk_firm_light_sample")
+    monkeypatch.setattr(tool, "REPOSITORY", tmp_path)
+
+    def commit(path: str, text: str) -> str:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
+        for arguments in (["add", "-A"], [*identity, "commit", "-qm", "x"]):
+            done = tool._git(*arguments)
+            assert done.returncode == 0, done.stderr
+        return tool._commit()
+
+    assert tool._git("init", "-q").returncode == 0
+    first = commit("packages/a/src/b/c.py", "1")
+    commit("packages/a/tests/t.py", "1")
+    assert tool._sources_unchanged_since(first)
+    builds = tmp_path / "builds.json"
+    flags = dict.fromkeys(tool.BUILD_CHECKS, True)
+    builds.write_text(json.dumps({"commit": first, "checks": flags}))
+    assert tool.check_builds(builds)["holds"]
+
+    commit("packages/a/src/b/c.py", "2")
+    assert not tool._sources_unchanged_since(first)
+    assert not tool.check_builds(builds)["holds"]
+    (tmp_path / "packages/a/src/b/c.py").write_text("3")
+    with pytest.raises(ValueError, match="uncommitted"):
+        tool._commit()
 
 
 def test_a_sampler_stop_is_replaced_and_a_refusal_fails(accept, monkeypatch) -> None:
