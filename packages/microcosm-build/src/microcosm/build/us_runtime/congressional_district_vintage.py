@@ -5,10 +5,12 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -20,19 +22,39 @@ from microcosm.calibrate.geography_constants import (
     US_STATE_FIPS_TO_POSTAL,
 )
 
-SOURCE_CONGRESSIONAL_DISTRICT_PREFIX = "5001700US"
 CURRENT_CONGRESSIONAL_DISTRICT_PREFIX = "5001900US"
 CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE = "119th_congress"
 #: The Congress whose plan ``CURRENT_CONGRESSIONAL_DISTRICT_PREFIX`` identifies,
 #: as the Census Bureau's district names spell it.
 CURRENT_CONGRESS_NAME = "119th Congress"
-#: The packaged default crosswalk, built from Census sources by
+#: The packaged crosswalks onto the current plan, one for each source plan,
+#: built from Census sources by
 #: ``tools/build_us_congressional_district_vintage_crosswalk.py`` and shipped
-#: under ``microcosm.build.us_runtime.data``. See the sibling ``.provenance.json``
-#: and ``CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK.md`` for exact source files and
-#: per-state population conservation.
+#: under ``microcosm.build.us_runtime.data``. See each sibling
+#: ``.provenance.json`` and ``CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK.md`` for
+#: the exact source files and per-state population conservation. The national
+#: location draw reads the 117th crosswalk (its digest is pinned there).
+PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES: Mapping[str, str] = (
+    MappingProxyType(
+        {
+            "117th_congress": "congressional_district_vintage_crosswalk.csv",
+            "118th_congress": "congressional_district_vintage_crosswalk_118_to_119.csv",
+        }
+    )
+)
+#: The plan of the district facts in the pinned US feed: the plan of the
+#: Congress in office in the district file's tax year (the IRS SOI district
+#: file for tax year 2023 is on the 118th Congress's plan). The default
+#: crosswalk is the packaged crosswalk of this plan. A compile translates the
+#: district facts of one plan and refuses a district fact of another plan, so
+#: a feed on another plan passes that plan's crosswalk
+#: (:func:`packaged_congressional_district_vintage_crosswalk_path`). The
+#: location draw keeps the 117th plan's crosswalk, named by file and sha256.
+DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN = "118th_congress"
 DEFAULT_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCE = (
-    "congressional_district_vintage_crosswalk.csv"
+    PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES[
+        DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN
+    ]
 )
 CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_SHA256_ATTR = (
     "populace_congressional_district_vintage_crosswalk_sha256"
@@ -44,9 +66,90 @@ CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR = (
 #: row: copies of one quantity at one source district, which count one time.
 _COPIES_KEY = "also_given_by"
 
+_CONGRESS_PLAN = re.compile(r"^(1\d\d)(?:st|nd|rd|th)_congress$")
+_CONGRESS_PLAN_PREFIX = re.compile(r"^500(\d\d)00US$")
+
+
+def _ordinal(number: int) -> str:
+    suffix = "th"
+    if not 11 <= number % 100 <= 13:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{suffix}"
+
+
+def congressional_district_plan_prefix(plan: str) -> str:
+    """The geography-id prefix of a plan's districts.
+
+    The Census Bureau writes a district id as summary level ``500``, the last
+    two digits of the Congress, ``00US``, then the state and the district:
+    ``5001800US0101`` is Alabama's district 1 in the 118th Congress's plan.
+    """
+
+    match = _CONGRESS_PLAN.fullmatch(plan)
+    if match is None or plan != f"{_ordinal(int(match.group(1)))}_congress":
+        raise ValueError(
+            f"Unknown congressional-district plan {plan!r}; expected a plan id "
+            "such as '118th_congress'."
+        )
+    return f"500{int(match.group(1)) - 100:02d}00US"
+
+
+def congressional_district_plan_of_prefix(prefix: str) -> str:
+    """The plan whose districts carry ``prefix``: ``5001800US`` is ``118th_congress``."""
+
+    match = _CONGRESS_PLAN_PREFIX.fullmatch(prefix)
+    if match is None:
+        raise ValueError(
+            f"{prefix!r} is not a congressional-district plan prefix such as "
+            "'5001800US'."
+        )
+    return f"{_ordinal(100 + int(match.group(1)))}_congress"
+
+
+def congressional_district_plan_prefix_of_id(geography_id: str) -> str | None:
+    """The plan prefix of a district id (``5001800US0101`` gives ``5001800US``).
+
+    ``None`` for an id that is not a district of any plan.
+    """
+
+    prefix, geoid = geography_id[:-4], geography_id[-4:]
+    if _CONGRESS_PLAN_PREFIX.fullmatch(prefix) is None or not (
+        len(geoid) == 4 and geoid.isdigit()
+    ):
+        return None
+    return prefix
+
+
+def packaged_congressional_district_vintage_crosswalk_path(source_plan: str) -> Path:
+    """The packaged crosswalk from ``source_plan``'s districts onto the current plan."""
+
+    resource = PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES.get(
+        source_plan
+    )
+    if resource is None:
+        raise ValueError(
+            "No packaged congressional-district crosswalk from the "
+            f"{source_plan!r} plan; the package ships "
+            f"{sorted(PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES)}."
+        )
+    return Path(str(files("microcosm.build.us_runtime.data").joinpath(resource)))
+
+
+def _packaged_source_plan(path: Path) -> str | None:
+    for plan in PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES:
+        if path == packaged_congressional_district_vintage_crosswalk_path(plan):
+            return plan
+    return None
+
 
 def load_congressional_district_vintage_crosswalk(path: str | Path) -> pd.DataFrame:
-    """Load a CD-vintage crosswalk artifact from CSV, JSON, or JSONL."""
+    """Load a CD-vintage crosswalk artifact from CSV, JSON, or JSONL.
+
+    The source plan is read from the source district ids: every source
+    district of one crosswalk is on one plan. The target districts are on the
+    current plan. A packaged crosswalk is also held to the packaged contract
+    (:func:`validate_packaged_congressional_district_vintage_crosswalk`).
+    """
 
     source = Path(path)
     if not source.exists():
@@ -72,49 +175,46 @@ def load_congressional_district_vintage_crosswalk(path: str | Path) -> pd.DataFr
                     )
                 rows.append(dict(row))
         return _prepare_crosswalk(
-            rows,
-            source_prefix=SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
-            target_prefix=CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
+            rows, target_prefix=CURRENT_CONGRESSIONAL_DISTRICT_PREFIX
         )
     if source.suffix == ".json":
         payload = json.loads(source.read_text())
         if not isinstance(payload, list):
             raise ValueError("CD vintage crosswalk JSON artifact must be an array.")
         return _prepare_crosswalk(
-            payload,
-            source_prefix=SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
-            target_prefix=CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
+            payload, target_prefix=CURRENT_CONGRESSIONAL_DISTRICT_PREFIX
         )
     prepared = _prepare_crosswalk(
-        pd.read_csv(source),
-        source_prefix=SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
-        target_prefix=CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
+        pd.read_csv(source), target_prefix=CURRENT_CONGRESSIONAL_DISTRICT_PREFIX
     )
-    if source == default_congressional_district_vintage_crosswalk_path():
-        validate_packaged_congressional_district_vintage_crosswalk(prepared)
+    packaged_plan = _packaged_source_plan(source)
+    if packaged_plan is not None:
+        validate_packaged_congressional_district_vintage_crosswalk(
+            prepared, source_plan=packaged_plan
+        )
     return prepared
 
 
 def default_congressional_district_vintage_crosswalk_path() -> Path:
-    """Return the path to the packaged default CD-vintage crosswalk CSV."""
+    """The packaged crosswalk of the pinned feed's district plan.
 
-    return Path(
-        str(
-            files("microcosm.build.us_runtime.data").joinpath(
-                DEFAULT_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCE
-            )
-        )
+    That plan is :data:`DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN`.
+    """
+
+    return packaged_congressional_district_vintage_crosswalk_path(
+        DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN
     )
 
 
 def load_default_congressional_district_vintage_crosswalk() -> pd.DataFrame:
-    """Load the packaged Census-built default 117th->119th CD crosswalk.
+    """Load the packaged crosswalk of the pinned feed's district plan.
 
-    This is the canonical, versioned crosswalk built by
+    Each packaged crosswalk is built by
     ``tools/build_us_congressional_district_vintage_crosswalk.py`` from the
-    block -> congressional-district plan registry (117th and 119th plans on
-    2020 blocks, weighted by 2020 P.L. 94-171 block populations). Builds may
-    still pass an explicit crosswalk path to override it.
+    block -> congressional-district plan registry (the source plan and the
+    119th plan on 2020 blocks, weighted by 2020 P.L. 94-171 block
+    populations). Builds may still pass an explicit crosswalk path to
+    override it.
     """
 
     return load_congressional_district_vintage_crosswalk(
@@ -122,9 +222,11 @@ def load_default_congressional_district_vintage_crosswalk() -> pd.DataFrame:
     )
 
 
-#: Both-vintage at-large jurisdictions (single district in the 117th AND the
-#: 119th Congress): AK, DE, DC (delegate), ND, SD, VT, WY. Montana left this
-#: set in the 2020 apportionment (1 -> 2 seats), which is why it is absent.
+#: The jurisdictions at large on both plans of every packaged crosswalk
+#: (one district in the 117th or the 118th Congress and in the 119th): AK,
+#: DE, DC (delegate), ND, SD, VT, WY. Montana left this set in the 2020
+#: apportionment (1 -> 2 seats from the 118th Congress), so it is at large on
+#: the 117th plan only.
 _BOTH_VINTAGE_AT_LARGE_STATE_FIPS = frozenset(
     {"02", "10", "11", "38", "46", "50", "56"}
 )
@@ -151,8 +253,10 @@ def _district_roster_by_state(geoids: pd.Series) -> dict[str, list[str]]:
 
 def validate_packaged_congressional_district_vintage_crosswalk(
     prepared: pd.DataFrame,
+    *,
+    source_plan: str | None = None,
 ) -> None:
-    """Strict shape contract for the packaged Census-built crosswalk.
+    """Strict shape contract for a packaged Census-built crosswalk.
 
     The generic loader accepts any positive-mass crosswalk (external overrides
     may use e.g. ACS dollar proxies); the packaged artifact is held to the
@@ -160,6 +264,7 @@ def validate_packaged_congressional_district_vintage_crosswalk(
     51 jurisdictions, contiguous district rosters, normalized weights that sum
     to 1 per source district alongside their 2020 population masses, and
     identity rows for the jurisdictions that were at-large in both vintages.
+    ``source_plan``, when given, must be the plan of the source districts.
     """
 
     if "pair_population" not in prepared.columns:
@@ -167,9 +272,17 @@ def validate_packaged_congressional_district_vintage_crosswalk(
             "Packaged CD vintage crosswalk must carry the pair_population "
             "provenance column."
         )
-    source_geoids = prepared["source_geography_id"].str.removeprefix(
-        SOURCE_CONGRESSIONAL_DISTRICT_PREFIX
-    )
+    source_prefix = _crosswalk_source_prefix(prepared["source_geography_id"])
+    if source_prefix is None:
+        raise ValueError("Packaged CD vintage crosswalk has no rows.")
+    if source_plan is not None and (
+        congressional_district_plan_prefix(source_plan) != source_prefix
+    ):
+        raise ValueError(
+            f"Packaged CD vintage crosswalk of the {source_plan} plan has source "
+            f"districts on {congressional_district_plan_of_prefix(source_prefix)}."
+        )
+    source_geoids = prepared["source_geography_id"].str.removeprefix(source_prefix)
     target_geoids = prepared["target_geography_id"].str.removeprefix(
         CURRENT_CONGRESSIONAL_DISTRICT_PREFIX
     )
@@ -234,7 +347,7 @@ def translate_congressional_district_facts_to_current_vintage(
     facts: Iterable[Mapping[str, Any]],
     crosswalk: pd.DataFrame | Iterable[Mapping[str, Any]],
     *,
-    source_prefix: str = SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
+    source_prefix: str | None = None,
     target_prefix: str = CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
     target_vintage: str = CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
     crosswalk_basis: str = "population",
@@ -246,6 +359,10 @@ def translate_congressional_district_facts_to_current_vintage(
     source districts into one current district. Derived pieces are therefore
     aggregated before returning so downstream target compilation sees one fact
     per current geography/measure slice.
+
+    The crosswalk's source districts are on one plan, and ``source_prefix``
+    defaults to that plan's prefix. A district fact on another plan is
+    refused: one call translates the district facts of one plan.
 
     A slice is one quantity, whatever way a source row writes a dimension
     that restricts nothing: a row that states ``income_range=all`` and a row
@@ -271,12 +388,17 @@ def translate_congressional_district_facts_to_current_vintage(
         source_prefix=source_prefix,
         target_prefix=target_prefix,
     )
+    if source_prefix is None:
+        source_prefix = _crosswalk_source_prefix(
+            prepared_crosswalk["source_geography_id"]
+        )
     materialized_facts = tuple(facts)
-    materialized_facts = _with_state_total_proxy_source_districts(
-        materialized_facts,
-        prepared_crosswalk=prepared_crosswalk,
-        source_prefix=source_prefix,
-    )
+    if source_prefix is not None:
+        materialized_facts = _with_state_total_proxy_source_districts(
+            materialized_facts,
+            prepared_crosswalk=prepared_crosswalk,
+            source_prefix=source_prefix,
+        )
     rows_by_source = {
         source_id: source_rows
         for source_id, source_rows in prepared_crosswalk.groupby(
@@ -295,10 +417,13 @@ def translate_congressional_district_facts_to_current_vintage(
         if geography_id.startswith(target_prefix):
             passthrough.append(copy.deepcopy(dict(fact)))
             continue
-        if not geography_id.startswith(source_prefix):
+        if source_prefix is None or not geography_id.startswith(source_prefix):
             raise ValueError(
-                "Unsupported congressional-district geography id "
-                f"{geography_id!r}; expected {source_prefix!r} or {target_prefix!r}."
+                _unsupported_district_message(
+                    geography_id,
+                    source_prefix=source_prefix,
+                    target_prefix=target_prefix,
+                )
             )
         crosswalk_id = crosswalk_source_geography_id(
             geography_id, source_prefix=source_prefix
@@ -379,6 +504,59 @@ def translate_congressional_district_facts_to_current_vintage(
     )
 
 
+def _unsupported_district_message(
+    geography_id: str, *, source_prefix: str | None, target_prefix: str
+) -> str:
+    message = f"Unsupported congressional-district geography id {geography_id!r}"
+    fact_prefix = congressional_district_plan_prefix_of_id(geography_id)
+    if fact_prefix is None:
+        expected = " or ".join(
+            repr(prefix) for prefix in (source_prefix, target_prefix) if prefix
+        )
+        return f"{message}; expected {expected}."
+    fact_plan = congressional_district_plan_of_prefix(fact_prefix)
+    crosswalk_plan = (
+        f"the {congressional_district_plan_of_prefix(source_prefix)} plan"
+        if source_prefix is not None
+        else "no plan (it has no rows)"
+    )
+    packaged = (
+        " The package ships it: "
+        f"packaged_congressional_district_vintage_crosswalk_path({fact_plan!r})."
+        if fact_plan in PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES
+        else ""
+    )
+    return (
+        f"{message}: the fact is on the {fact_plan} plan, and the crosswalk maps "
+        f"{crosswalk_plan} onto the current plan. One compile translates the "
+        f"district facts of one plan; pass the crosswalk of the {fact_plan} "
+        f"plan.{packaged}"
+    )
+
+
+def congressional_district_crosswalk_source_plan(
+    crosswalk: pd.DataFrame | Iterable[Mapping[str, Any]],
+) -> str:
+    """The plan of a crosswalk's source districts, such as ``118th_congress``.
+
+    It reads only the source district ids, so a crosswalk that holds only the
+    district ids of the two plans (as the target nesting reads it) names its
+    plan too.
+    """
+
+    frame = (
+        crosswalk if isinstance(crosswalk, pd.DataFrame) else pd.DataFrame(crosswalk)
+    )
+    if "source_geography_id" not in frame.columns:
+        raise ValueError(
+            "CD vintage crosswalk is missing column(s): ['source_geography_id']."
+        )
+    prefix = _crosswalk_source_prefix(frame["source_geography_id"].astype(str))
+    if prefix is None:
+        raise ValueError("The CD vintage crosswalk has no rows, so it names no plan.")
+    return congressional_district_plan_of_prefix(prefix)
+
+
 @dataclass(frozen=True)
 class _SourceDistrictRow:
     """One source-plan district fact that the translation reads.
@@ -396,7 +574,7 @@ class _SourceDistrictRow:
 def prepare_congressional_district_vintage_crosswalk(
     crosswalk: pd.DataFrame | Iterable[Mapping[str, Any]],
     *,
-    source_prefix: str = SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
+    source_prefix: str | None = None,
     target_prefix: str = CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
 ) -> pd.DataFrame:
     """Check a crosswalk and read it into a frame, one time.
@@ -433,7 +611,7 @@ class CongressionalDistrictPlans:
 def congressional_district_plans(
     crosswalk: pd.DataFrame | Iterable[Mapping[str, Any]],
     *,
-    source_prefix: str = SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
+    source_prefix: str | None = None,
     target_prefix: str = CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
 ) -> CongressionalDistrictPlans:
     """The districts of the old and the current plan, as the crosswalk names them."""
@@ -452,7 +630,7 @@ def congressional_district_plans(
 def congressional_district_vintage_sources(
     fact: Mapping[str, Any],
     *,
-    source_prefix: str = SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
+    source_prefix: str | None = None,
 ) -> tuple[str, ...]:
     """The source districts that the translation added into a fact.
 
@@ -477,13 +655,19 @@ def congressional_district_vintage_sources(
     )
 
 
-def crosswalk_source_geography_id(geography_id: str, *, source_prefix: str) -> str:
+def crosswalk_source_geography_id(
+    geography_id: str, *, source_prefix: str | None = None
+) -> str:
     """The crosswalk's id of a source district: seat 98 is read at seat 00.
 
     Any other id is returned as it is. The translated fact keeps the source
-    id in its lineage.
+    id in its lineage. ``source_prefix`` defaults to the plan of the id.
     """
 
+    if source_prefix is None:
+        source_prefix = congressional_district_plan_prefix_of_id(geography_id)
+        if source_prefix is None:
+            return geography_id
     geoid = geography_id.removeprefix(source_prefix)
     if (
         geography_id.startswith(source_prefix)
@@ -727,11 +911,36 @@ def _is_period_token(value: str) -> bool:
     return normalized.isdigit() and len(normalized) == 4
 
 
+def _crosswalk_source_prefix(source_ids: pd.Series) -> str | None:
+    """The plan prefix of a crosswalk's source districts; ``None`` with no rows.
+
+    Every source district of one crosswalk is on one plan.
+    """
+
+    prefixes = sorted({str(value)[:-4] for value in source_ids})
+    if not prefixes:
+        return None
+    if len(prefixes) > 1:
+        raise ValueError(
+            "CD vintage crosswalk source districts must all be on one plan; "
+            f"found the prefixes {prefixes}. One compile translates the district "
+            "facts of one plan."
+        )
+    (prefix,) = prefixes
+    if _CONGRESS_PLAN_PREFIX.fullmatch(prefix) is None:
+        raise ValueError(
+            "CD vintage crosswalk source_geography_id must use a congressional-"
+            f"district plan prefix such as '5001800US'; invalid "
+            f"{source_ids.head(5).tolist()}."
+        )
+    return prefix
+
+
 def _prepare_crosswalk(
     crosswalk: pd.DataFrame | Iterable[Mapping[str, Any]],
     *,
-    source_prefix: str,
-    target_prefix: str,
+    source_prefix: str | None = None,
+    target_prefix: str = CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
 ) -> pd.DataFrame:
     frame = (
         crosswalk.copy()
@@ -748,6 +957,12 @@ def _prepare_crosswalk(
     prepared = frame.loc[:, columns].copy()
     prepared["source_geography_id"] = prepared["source_geography_id"].map(str)
     prepared["target_geography_id"] = prepared["target_geography_id"].map(str)
+    if source_prefix is None:
+        source_prefix = _crosswalk_source_prefix(prepared["source_geography_id"])
+        if source_prefix is None:
+            prepared["weight"] = prepared["weight"].astype(np.float64)
+            prepared["share"] = prepared["weight"]
+            return prepared
     bad_source = prepared[
         ~prepared["source_geography_id"].str.startswith(source_prefix, na=False)
     ]

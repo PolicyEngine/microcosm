@@ -54,6 +54,7 @@ uv sync --all-packages   # set up the whole workspace
 uv sync --all-packages --locked --extra us  # US engine environment
 uv sync --all-packages --locked --extra uk  # UK engine environment
 bash tools/run_engine_free_tests.sh  # complete engine-free test category
+bash tools/run_engine_free_tests.sh 2  # the files of engine-free's CI shard 2
 uv run pytest <path>     # focused test while developing
 uv run ruff check .      # lint
 ```
@@ -80,10 +81,11 @@ unless every other job passed, or skipped because `select-countries` succeeded
 and reported `false` for its country, or skipped because it runs after merge
 and the run's event (`GITHUB_EVENT_NAME`) is not a push. A skipped matrix job
 reports under its unexpanded name, so a ruleset cannot require `engine-us` or
-`engine-uk` by name. The ruleset also names each other check that runs on
-every pull request: `lint`, `wheels`, `select-countries`, `installed-emitter`
-and both `engine-free` legs. When `engine-free`'s matrix changes, change the
-ruleset too, because a leg's check name holds its Python version.
+`engine-uk` by name. The ruleset also names `lint`, `wheels`,
+`select-countries` and `installed-emitter`, and the two legs of `engine-free`
+shard 1, `engine-free (3.13, 1)` and `engine-free (3.14, 1)`, which run the
+plan's own tests. It leaves the other `engine-free` shards to `ci`. When `engine-free`'s matrix changes, change the
+ruleset too, because a leg's check name holds its Python version and shard.
 
 The workflow runs on a pull request only when it targets `main`. Retargeting a
 pull request to `main` starts no run, because GitHub reports a base change as
@@ -113,6 +115,7 @@ and refuses:
   `needs` context;
 - a `select-countries` job that doesn't publish the outputs its `plan` step
   writes;
+- a sharded job whose matrix `shard` list is not 1 to its shard count;
 - `continue-on-error` on any job or step, a step `if` other than `always()`,
   `success()` or `!cancelled()`, and a job-level `name`;
 - a workflow `defaults` other than `run: shell: bash`, a job-level `defaults`
@@ -120,9 +123,10 @@ and refuses:
   `bash -eo pipefail`, so a pipe cannot hide a failed command.
 
 The plan's tests in `test_ci_test_plan.py` run the same checks and test the
-code `ci` runs. The ruleset reads `engine-free` without `ci`, so those tests
-stay in that job, and `tools/ci_test_plan.py verify` refuses a plan that moves
-them out. After editing the workflow, run
+code `ci` runs. The ruleset reads `engine-free`'s
+shard 1 legs without `ci`, so those tests stay in that job, where the split
+always puts them in shard 1, and `tools/ci_test_plan.py verify` refuses a plan
+that moves them out. After editing the workflow, run
 `uv run python tools/ci_test_plan.py verify-workflow`. A pull request's run
 takes the workflow and the plan from the pull request's own merge with `main`,
 so a pull request that rewrites them can pass itself, and review has to catch
@@ -136,10 +140,46 @@ optional timing category. Shell scripts, Python executors, and pytest collection
 must query that module; they must not maintain another directory, job, category,
 or country mapping.
 
+`engine-free`, `engine-us` and `engine-uk` split their test files across
+shards: 6, 8 and 3 legs for each Python version (`SHARD_COUNTS` in
+`tools/ci_test_plan.py`). The leg with matrix value `shard: <i>` runs the files
+`tools/ci_test_plan.py list-job <job> --shard <i>` prints. Each file goes whole
+to one shard: files go in order of their recorded seconds, the most first, each
+to the shard whose files have the fewest seconds so far. The seconds come from
+`tools/ci_test_file_seconds.json`, and a file the table lacks counts as its
+job's median recorded file, or as one second when the table records none of the
+job's files. `test_ci_test_plan.py` always goes to shard 1. Before it lists a
+shard's files, `list-job` refuses unless the shards together run each of the
+job's files exactly once and no other file (`shard_assignment_errors`, which
+`verify` also runs), so every leg checks the whole split, as policyengine-us's
+`check_plan` does. No job reads the legs' results beyond their pass or fail:
+`ci` fails unless every leg passed, and each leg's pytest exit code covers its
+tests. Each leg's runner passes pytest `--junitxml`, which writes below
+`test-reports/` each test's seconds, and the leg uploads that directory, even
+when a test failed. To refresh the table from a run's reports:
+
+```bash
+gh run download <run id> --pattern '*-shard-*-python-*' --dir shard-reports
+python3 tools/ci_test_plan.py record-file-seconds shard-reports
+```
+
+`record-file-seconds` finds each test case's file from the class name pytest
+writes, the node ID's path with dots for slashes, as policyengine-us's
+`file_of` does.
+
 Each ordinary behavioral job has a Python 3.13/3.14 matrix and reports the 25
-slowest tests. The engine-free job installs no country extra, always runs every
-engine-free test, and distributes files across two pytest workers with
-`--dist loadfile`.
+slowest tests. The engine-free job installs no country extra, runs every
+engine-free test across its shards, and distributes each shard's files across
+four pytest workers (the
+runner's four vCPUs) with `--dist loadfile`. It passes
+`--freeze-objects-between-files` (`test_support.freeze_objects_between_files`,
+which the root `conftest.py` registers): each test file starts by collecting
+garbage and freezing every object still alive (`gc.freeze()`), so a full
+`gc.collect()` during the file scans only what the file created rather than the
+roughly 2.7 million objects a worker holds after collecting the tests, mostly
+packaged country specs. While the option is on, `gc.get_referrers()` and
+`gc.get_objects()` unfreeze every object before they list, so a test that asks
+what still refers to an object also sees caches created before its file.
 Changed-file selection only controls the more resource-intensive country jobs.
 A documentation-only pull request selects neither country; a US-only or UK-only
 pull request selects that country; shared, mixed, unknown, or empty changed-path
@@ -153,9 +193,16 @@ The UK integration job follows the same UK selection as the ordinary UK engine
 job.
 
 The US engine job runs contract and scenario categories in small pytest
-processes with at most two processes active at once, then runs each complete
-workflow module in its own fresh pytest process with at most two processes
-active at once. Process exit releases country-engine state after every workflow
+processes and each complete workflow module in its own fresh pytest process,
+with at most two processes active at once. Its runner
+(`tools/run_engine_test_categories.py`) starts them in order of their expected
+seconds (`expected_file_seconds` in `tools/ci_test_plan.py`), the longest
+first, so a long workflow file runs beside the rest rather than after them;
+after a process fails it starts no other. A workflow module of many slow tests
+sets a floor under its shard's time, so split one that takes much longer than
+the others into files a shard can run side by side, as
+`test_us_post_export_scoring*.py`, `test_us_acs_local_materialize*_chunks.py`
+and `test_us_jct_reform_batches_part_*.py` are. Process exit releases country-engine state after every workflow
 file rather than retaining it across the suite. The UK engine job and UK
 integration job remain serial. Shell orchestration lives in versioned scripts
 under `tools/`; the workflow invokes those scripts directly. Country jobs
@@ -254,7 +301,9 @@ remain independent and can finish validating their merged changes.
 Every workflow job sets `timeout-minutes` (at least 1.5 times its slowest
 observed successful run) so a hung job releases its runner from the
 organization's shared pool; raise a job's cap when its suite legitimately
-grows past it.
+grows past it. A job with no observed run yet, such as a newly sharded job,
+starts at about 1.5 times its expected leg, and the workflow's comment says how
+that was estimated.
 Every workflow job runs on `ubuntu-24.04`, and the workflow sets
 `UV_MANAGED_PYTHON=1`, so uv downloads its own Python and never takes the
 image's. Move every job to a newer image in one pull request.
@@ -265,6 +314,11 @@ re-read on every call. A test that patches something the loader itself runs and
 then loads a packaged spec by code must call
 `country_spec._load_packaged_country_spec.cache_clear()` before and after that
 load, or it silently receives the spec an earlier test cached.
+`spec_engine.load_bundle` has no such cache and takes about a minute for the
+US bundle, so a test that only reads a packaged bundle takes it from
+`test_support.microcosm_build.packaged_bundles.packaged_bundle("<code>")`,
+which loads each one once per pytest process. Tests about loading, or that
+need an independently loaded object, call `load_bundle` directly.
 
 Git exports an absolute `GIT_DIR` to the hooks, `rebase --exec` commands and
 shell aliases it runs in a linked worktree, and `GIT_DIR` outranks `-C` and the
@@ -497,7 +551,8 @@ offline, and leaves publication to Max.
 `route_a.sh --sample` builds no base: it draws a household sample of the base
 H5 `SAMPLE_BASE_H5` names (`SAMPLE_BASE_SHA` pins it) and builds the release
 on it with `--sample-receipt`, without staging and with every stage stopped
-above 28 GiB of memory, then stops at the build record with
+at the memory budget (24 GiB on a 32 GiB machine by default), then stops at
+the build record with
 `ROUTE_A_SAMPLED.json`. The build's ID begins `populace-us-2024-sample-`, as
 the release requires of a sample build. Certification refuses such a build.
 To check that a change leaves the 5% national run's outputs byte-identical,
@@ -542,6 +597,29 @@ includes PolicyEngine/policyengine-us#10106, which falls back to the earliest
 input year, so the holdout now reports payers. A Part with no weighted payer
 never reports a Trustees comparison. It is held out the same way: no
 calibration row, no release refusal.
+It also writes `us_snap_caseload_composition_holdout.json`: the SPM units
+receiving SNAP, split by whether they pass the federal gross and net income
+tests and the federal resource test, and take-up among eligible units,
+nationally and by state at the release's weights (microcosm#647). A unit is
+eligible on its December `is_snap_eligible` and receives when its annual
+`snap` is also positive: policyengine-core reports a monthly true-or-false
+variable for a year as its December value. A unit failing an income test and
+the resource test counts under income, as in USDA's shares. Persons are the
+unit's `snap_unit_size`, which leaves out the members SNAP excludes. Each
+unit's state and weight are the engine's own for the unit
+(`spm_unit_state_fips` and the weights on the result), never a household
+value mapped to its units, which shares the value out by head count. Units
+with `receives_snap`, the survey report the take-up stage anchors on, are
+split into those receiving, those eligible with no benefit and those the
+engine finds not eligible. The report lists
+the states where the share of eligible units carrying
+`takes_up_snap_if_eligible`, or receiving, reaches 0.999; the take-up stage's
+own diagnostic measures saturation at pre-calibration weights. The national
+shares sit beside USDA's estimates in its 2026 proposed rule on categorical
+eligibility (91 FR 72454, at 72457 and 72459): 5.4% of participating
+households above an income limit and 11.5% above the resource limit alone. It
+is held out the same way: no calibration row, no take-up input, no release
+refusal.
 It also writes `us_population_structure_holdout.json` from the written H5
 alone (no engine): marital status of people 65+ by sex (ACS 2024 B12002),
 people 65+ living alone (ACS 2024 B09021), people receiving Social Security in

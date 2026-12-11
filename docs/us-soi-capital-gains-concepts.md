@@ -13,7 +13,7 @@ one the model measures, and how `fiscal_targets.py` combines them
 | Table 1.4 (`23in14ar.xls`) | col 37 / 38, "Sales of capital assets reported on Form 1040, Schedule D: Taxable net gain" | Schedule D returns that net to a gain, and that gain |
 | Table 1.4 | col 39 / 40, "Taxable net loss" | Schedule D returns that net to a loss, and the loss after the $3,000 limit |
 | Table 1.4 | col 35 / 36, "Capital gain distributions reported on Form 1040" | Returns that report only distributions, without Schedule D |
-| Historic Table 2 (`22in55cmcsv.csv`), congressional-district file (`22incd.csv`) | N01000 / A01000 | "Number of returns with net capital gain (less loss)" and its amount, at Form 1040 line 7 (both documentation guides) |
+| Historic Table 2 (`22in55cmcsv.csv`, `23in55cmcsv.csv`), congressional-district file (`22incd.csv`, `23incd.csv`) | N01000 / A01000 | "Number of returns with net capital gain (less loss)" and its amount, at Form 1040 line 7 (both documentation guides) |
 
 Line 7 carries a Schedule D gain, a loss-limited Schedule D loss, or
 distributions reported without Schedule D (2022 Form 1040 instructions, line
@@ -36,7 +36,8 @@ small in dollars. The counts differ by 2.36x.
 
 The congressional-district file covers a subset of HT2: it leaves out
 territories, APO/FPO and foreign addresses and returns without a matched ZIP
-code. Its US N01000 is 98.0% of HT2's.
+code. Its US N01000 was 98.0% of HT2's in TY2022. In TY2023 the file has no
+US row, and its districts sum to 29,233,660, 99.2% of HT2's N01000.
 
 ## What the model measures
 
@@ -54,26 +55,38 @@ level.
 
 ## How the targets combine
 
-- **Controls.** Only a family registered with the model's concept
-  (`_SOI_CAPITAL_GAINS_FAMILY_CONCEPTS`, today Table 1.4 alone) can supply the
-  national level, and the latest national all-AGI fact not after the build
-  period wins. HT2 and congressional-district rows never do, whatever their
-  period stamp. Two different records at the winning period raise
-  `AmbiguousSoiCapitalGainsControlError`, so feed order never decides.
-- **Historic Table 2 rows** enter only as shares. Each state row is its share
-  of the HT2 US total, scaled to the control, landed at the control's period,
-  and tagged `soi_source_concept = form_1040_line_7_net_gain_or_loss` and
-  `soi_control_concept = schedule_d_taxable_net_gain`. A row with no control
-  at or after its own period is dropped, because a line-7 level would be a
-  2.36x mismatch. The HT2 national all-AGI rows retire because the control's
-  own row owns the national concept.
-- **Congressional-district rows** are not controls either, and their own
-  targets (on the `full` surface only) enter the same way: each state and
-  district row is its share of the congressional-district file's US row,
-  scaled to the control and tagged with the same two concept keys, and the
-  file's US row retires (microcosm#1038, below). Every share row names its
-  denominator, the HT2 or congressional-district US row, in
-  `soi_share_total_source_record_id`.
+- **Controls.** The two pairs of `us/cross_grain_declarations.json` name the
+  control: the Table 1.4 row of the model's concept
+  (`irs_soi.taxable_net_capital_gains`), at country level over all returns.
+  Since rows 1 to 3 of microcosm#1760 run in the one call of the operator,
+  the compile reads it from the registry after latest-vintage selection, as
+  for every pair, and two controls of one pair stop the compile. HT2 and
+  congressional-district rows are never the control. Before, a function of
+  the compile (`_rebase_stale_soi_capital_gains_distributions`) found the
+  control in the facts by concept and period, and two different records at
+  the winning period raised `AmbiguousSoiCapitalGainsControlError`.
+- **Historic Table 2 rows** enter only as shares. The control of the state
+  rows is derived: the Table 1.4 value times their share of the HT2 US
+  total. The operator divides it among them, so each state row takes one
+  factor and lands at the control's period. Each pair declares the two
+  publisher concepts (`source_concept`, `control_concept`), and the compile
+  checks each row's own (`ledger_source_concept`); the keys
+  `soi_source_concept` and `soi_control_concept` went in microcosm#1760.
+  With no control at or after the rows' own period, every line-7 row
+  leaves, at every level ("no control, no target", `without_control:
+  drop`), because a line-7 level would be a 2.36x mismatch. The HT2 US row,
+  and every other national row of the line-7 concept, stop binding, because
+  the control's own row owns the national concept. A line-7 row that took no
+  factor in the call stops the compile.
+- **Congressional-district rows** are not controls either. Each district
+  row nests in its HT2 state row, after that row took the control's level:
+  it is its share of its state's district rows times the state row, and it
+  takes the state row's period, so the two age by one factor
+  (microcosm#1760, one call of the operator in the compile). The file's own
+  state and US rows leave. Before that call, each state and district row of
+  the file was its share of the file's US row, scaled to the control
+  (microcosm#1038, below). Every HT2 share row names its denominator, the
+  HT2 US row, in `soi_share_total_source_record_id`.
 
 The share step assumes that each state's share of line-7 returns equals its
 share of Schedule D gain returns. No IRS state product publishes a gain-only
@@ -132,6 +145,19 @@ the invariant across all 63 SOI state families on the surface.
 
 ## Congressional-district rows on the full surface (microcosm#1038)
 
+Since microcosm#1760 the district rows nest in their HT2 state rows (see
+"How the targets combine" above), so the two families no longer split the
+control in two ways: the district rows of a state add up to its HT2 state
+row. On the e24e290e feed with the SOI rows of tax year 2023, the 429
+district rows of the returns in 44 states sum to 0.974 of the Table 1.4
+returns, and the 421 district rows of the amount in 42 states to 0.948 of
+the amount. The rest is in the seven states that are at large on the source
+plan (the 118th), whose state rows bind, in Arkansas and Iowa, whose amount
+blocks are outside the band and whose state rows bind, and in the other
+areas of HT2's US row. On the files of tax year 2022, 427 district rows of
+each measure in 43 states summed to 0.969 and 0.957. This section is the
+history of microcosm#1038.
+
 The release tool's default `--target-surface` is `full`, which also carries
 the congressional-district file's rows: a US row, 51 state rows and 436
 current districts per measure. Before microcosm#1038 they compiled as line-7
@@ -185,11 +211,16 @@ part of HT2's split is a share no model household can carry. The
 alternative, scaling the district file by HT2's 51-state share of its own US
 row, would mix the two families' totals in one factor.
 
-**Vintage.** A share divides a row by the US row of the same package, so the
-package's period stamp cancels. The value lands at the control's period
-(2023) and ages from there. It is the same whether 22incd.csv is stamped
-ty2023, as on the pinned feed, or truthfully at 2022
-(`test_congressional_district_capital_gains_ignore_the_package_stamp`).
+**Vintage.** A share divided a row by the US row of the same package, so the
+package's period stamp cancelled. The value landed at the control's period
+(2023) and aged from there, whether 22incd.csv was stamped ty2023, as on the
+feed of that time, or truthfully at 2022. Since microcosm#1760 a district
+row holds a share of its HT2 state row, so it must be of the state row's
+data year: the compile refuses a package stamped at another year, and a
+district row ages from the state row's period by the state row's factor
+(`test_congressional_district_capital_gains_take_their_state_rows_period`).
+Since the re-pin to Chronicle 13294b93 each package stamps its own tax
+year, so no restamp reaches the district rows.
 
 microcosm#1030 corrects restamped facts to age from their data year, but it
 refuses any restamped fact that was rebased, so as written it refuses every

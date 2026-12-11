@@ -8,28 +8,42 @@ code they replace (``test_support/microcosm_build/us_ladder_population_reference
 on random households and ladders: the same records, matrix rows, dropped
 cells and target specs. ``test_us_acs_local_surface_bytes.py`` checks the same
 on the pinned feed and ladder.
+
+Since decision 4 of microcosm#1760 the compile makes the state and district
+population rows from the ladder: each state's total is the sum of its Census
+PEP age rows, and each district row the ladder's share of it. The compile
+makes them with the same shared specs, so on the compiled values each row is
+the old row with the compile's source and keys.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
+import math
 from dataclasses import replace
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime import target_nesting
 from microcosm.build.us_runtime.congressional_district_vintage import (
     CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
 )
+from microcosm.build.us_runtime.cross_grain_declarations import (
+    DISTRICT_POPULATION,
+    us_pass_grains,
+)
 from microcosm.build.us_runtime.local_target_construction import (
-    require_declared_built_levels,
+    require_declared_population_levels,
     us_ladder_population,
 )
 from microcosm.build.us_runtime.target_sets import us_target_set_declarations
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_NAME
 from test_support.microcosm_build import us_ladder_population_reference as reference
+from test_support.microcosm_build import us_population_tier
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -114,16 +128,70 @@ def test_population_rows_match(tool, seed: int, geographies: list[str]) -> None:
     assert new_dropped == old_dropped
 
 
+#: The keys that the compile adds to the shared specs of the population rows
+#: (decision 4 of microcosm#1760), by level. It adds no other key and changes
+#: no key of the shared specs.
+_COMPILE_KEYS = {
+    "state": {
+        "state_fips",
+        "target_role",
+        "source_period",
+        "pep_age_rows",
+        "new_state_target",
+    },
+    "cd": {
+        "state_fips",
+        "congressional_district_geoid",
+        "target_role",
+        "source_period",
+        "share_source_period",
+        "cross_grain_value_before",
+        "cross_grain_factor",
+        "cross_grain_control",
+        "cross_grain_parent",
+    },
+}
+
+
 @pytest.mark.parametrize("seed", SEEDS)
-def test_population_specs_match(tool, seed: int) -> None:
+def test_the_compiled_population_rows_are_the_old_specs(seed: int) -> None:
+    """On the compiled values, each compiled state and district row is the
+    old tool's spec but for its source and the keys of ``_COMPILE_KEYS``.
+    Each state's Census total is the sum of its ladder districts times a
+    factor inside the declared band of the population bridge."""
+
     _households, _sizes, populations = _ladder(seed)
-    for geographies in GEOGRAPHY_LISTS:
-        old = reference.ladder_population_target_specs(populations, geographies)
-        new = tool.ladder_population_target_specs(populations, geographies)
-        assert new == old
-        assert json.dumps([spec.to_dict() for spec in new]) == json.dumps(
-            [spec.to_dict() for spec in old]
+    rng = np.random.default_rng(seed)
+    totals = {
+        state: math.fsum(
+            value for code, value in populations["cd"].items() if code // 100 == state
         )
+        * float(rng.uniform(0.85, 1.15))
+        for state in populations["state"]
+    }
+    rows = us_population_tier.population_rows(totals, districts=populations["cd"])
+    geographies = {"state": "state", "congressional_district": "cd"}
+    values = {"state": {}, "cd": {}}
+    for (level, code), spec in rows.items():
+        values[geographies[level]][code] = spec.value
+    assert values["state"] == totals
+    old = {
+        spec.name: spec
+        for spec in reference.ladder_population_target_specs(values, ["state", "cd"])
+    }
+    assert {spec.name for spec in rows.values()} == set(old)
+    for (level, _code), new in rows.items():
+        spec = old[new.name]
+        added = _COMPILE_KEYS[geographies[level]]
+        assert set(new.metadata) == set(spec.metadata) | added, new.name
+        assert not added & set(spec.metadata), new.name
+        assert dataclasses.replace(
+            new,
+            source=spec.source,
+            metadata={
+                key: value for key, value in new.metadata.items() if key not in added
+            },
+        ) == (spec), new.name
 
 
 def test_county_specs_keep_their_place(tool) -> None:
@@ -131,8 +199,15 @@ def test_county_specs_keep_their_place(tool) -> None:
     values = [3.9e7, 9.7e6, 7.6e5, 1.6e6]
     specs = tool.population_target_specs(names, values)
     assert [spec.name for spec in specs] == names
-    assert specs[0] == reference.population_target_specs(names[:1], values[:1])[0]
-    assert specs[2] == reference.population_target_specs(names[2:3], values[2:3])[0]
+    # The declared source names the Census state estimates since decision 4
+    # of microcosm#1760; nothing else of the specs moved.
+    source = us_ladder_population().spec_source
+    for position in (0, 2):
+        (old,) = reference.population_target_specs(
+            names[position : position + 1], values[position : position + 1]
+        )
+        assert specs[position].source == source
+        assert replace(specs[position], source=old.source) == old
     assert specs[1] == tool.county_surface.population_spec(
         names[1], values[1], period=tool.PERIOD
     )
@@ -194,29 +269,34 @@ def _ladder_with(geography: str, /, **changes):
     )
 
 
+def _bridge_levels() -> dict[str, str]:
+    state_level, district_level = us_pass_grains(DISTRICT_POPULATION)
+    return {"state": state_level, "cd": district_level}
+
+
 def test_the_ladder_levels_agree_with_the_declared_target_sets() -> None:
-    """The packaged construction file agrees with the declared target sets:
-    each ladder level is a value of the level rule, at the level that the
-    local modes declare for their built population rows."""
+    """The packaged construction file agrees with the declared target sets
+    and bridges: each ladder level is a value of the level rule, each local
+    mode keeps it in a population clause, and it is the level at which the
+    population bridges divide the geography's rows."""
 
     declarations = us_target_set_declarations()
     ladder = us_ladder_population()
-    require_declared_built_levels(ladder, declarations)
-    built = declarations.declaration("local", "state").built
-    # The ladder's rows are the entry that --geographies picks. The mode also
-    # declares the family's state totals from the feed (state_population,
-    # microcosm#1528), which names no ladder geography.
-    population, state_population = [
-        rows for rows in built if rows.family == ladder.spec_family
-    ]
-    assert (population.built_id, population.option) == ("population", "--geographies")
-    assert state_population.built_id == "state_population"
-    assert not {level.geography for level in ladder.levels} & set(
-        state_population.levels
+    require_declared_population_levels(ladder, declarations, _bridge_levels())
+    assert {level.geography: level.level for level in ladder.levels} == (
+        _bridge_levels()
     )
-    for level in ladder.levels:
-        assert population.levels[level.geography] == level.level
-        assert level.level in declarations.level_rule.values
+    for mode in declarations.products["local"].mode_names:
+        kept = {
+            level
+            for clause in declarations.declaration("local", mode).compiled
+            if clause.families is not None
+            and target_nesting.POPULATION_FAMILY in clause.families
+            for level in clause.levels
+        }
+        for level in ladder.levels:
+            assert level.level in kept, mode
+            assert level.level in declarations.level_rule.values
 
 
 @pytest.mark.parametrize(
@@ -236,25 +316,27 @@ def test_the_ladder_levels_agree_with_the_declared_target_sets() -> None:
             "geography 'cd' names the level 'district', which the level rule "
             "does not declare",
         ),
-        # A declared level that is not the one the modes declare for the
-        # geography.
+        # A declared level that is not the one at which the population
+        # bridges divide the geography's rows.
         (
             "state",
             {"level": "county"},
-            "local/state declares the level 'state' for geography 'state', "
-            "not 'county'",
+            "geography 'state' names the level 'county', but the population "
+            "bridges divide its rows at the level 'state'",
         ),
         (
             "cd",
             {"level": "state"},
-            "local/state_cd declares the level 'congressional_district' for "
-            "geography 'cd', not 'state'",
+            "geography 'cd' names the level 'state', but the population bridges "
+            "divide its rows at the level 'congressional_district'",
         ),
-        # A geography for which no mode declares built rows.
+        # A geography that no population bridge divides.
         (
             "cd",
             {"geography": "tract"},
-            "local/full declares no built census_population row for geography 'tract'",
+            "the population bridges divide the rows of geography 'cd', which "
+            "the ladder does not declare; no population bridge divides the "
+            "rows of geography 'tract'",
         ),
     ],
     ids=[
@@ -269,87 +351,27 @@ def test_a_ladder_level_the_target_sets_do_not_hold_is_refused(
     geography, changes, refusal
 ) -> None:
     with pytest.raises(ValueError, match=refusal):
-        require_declared_built_levels(
-            _ladder_with(geography, **changes), us_target_set_declarations()
+        require_declared_population_levels(
+            _ladder_with(geography, **changes),
+            us_target_set_declarations(),
+            _bridge_levels(),
         )
 
 
-def _with_built_rows(declarations, mode: str, change):
-    """The declarations with the built entries of one local mode changed."""
-
-    product = declarations.product("local")
-    declaration = product.mode(mode)
-    changed = replace(declaration, built=tuple(change(declaration.built)))
-    return replace(
-        declarations,
-        products={
-            **declarations.products,
-            "local": replace(product, modes={**product.modes, mode: changed}),
-        },
-    )
-
-
-def test_the_built_entries_of_a_mode_are_read_together() -> None:
-    """A mode may declare the ladder's family in two built entries
-    (microcosm#1528). The ladder's geographies are held to the entries read
-    together: one declares each geography, and none gives it another level."""
-
-    declarations = us_target_set_declarations()
-    ladder = us_ladder_population()
-    family = ladder.spec_family
-
-    # With the ladder's own entry gone, the feed's entry does not stand in for
-    # it: it names no ladder geography.
-    without_population = _with_built_rows(
-        declarations,
-        "state",
-        lambda built: [rows for rows in built if rows.built_id != "population"],
-    )
-    with pytest.raises(ValueError) as refused:
-        require_declared_built_levels(ladder, without_population)
-    for level in ladder.levels:
-        assert (
-            f"local/state declares no built {family} row for geography "
-            f"{level.geography!r}"
-        ) in str(refused.value)
-    assert "local/totals" not in str(refused.value)
-
-    # A second entry that gives a ladder geography another level is refused,
-    # although the first entry declares the right one.
-    def second_entry_at_another_level(built):
-        return [
-            replace(rows, levels={**rows.levels, "cd": "state"})
-            if rows.built_id == "state_population"
-            else rows
-            for rows in built
-        ]
-
-    with pytest.raises(
-        ValueError,
-        match="local/full declares the level 'state' for geography 'cd', not "
-        "'congressional_district'",
-    ) as refused:
-        require_declared_built_levels(
-            ladder,
-            _with_built_rows(declarations, "full", second_entry_at_another_level),
-        )
-    assert "declares no built" not in str(refused.value)
-
-    # A mode with no built entry of the family is not held.
-    no_family = _with_built_rows(
-        declarations,
-        "state",
-        lambda built: [rows for rows in built if rows.family != family],
-    )
-    require_declared_built_levels(ladder, no_family)
-
-
-def test_an_open_level_rule_still_holds_the_levels_to_the_built_rows() -> None:
+def test_an_open_level_rule_still_holds_the_levels_to_the_clauses() -> None:
     declarations = us_target_set_declarations()
     open_rule = replace(
         declarations, level_rule=replace(declarations.level_rule, values=None)
     )
-    require_declared_built_levels(us_ladder_population(), open_rule)
-    with pytest.raises(ValueError, match="not 'district'") as refused:
-        require_declared_built_levels(_ladder_with("cd", level="district"), open_rule)
+    require_declared_population_levels(
+        us_ladder_population(), open_rule, _bridge_levels()
+    )
+    with pytest.raises(
+        ValueError, match="local/state keeps no census_population row at the level "
+    ) as refused:
+        require_declared_population_levels(
+            _ladder_with("cd", level="district"),
+            open_rule,
+            {"state": "state", "cd": "district"},
+        )
     assert "which the level rule does not declare" not in str(refused.value)
