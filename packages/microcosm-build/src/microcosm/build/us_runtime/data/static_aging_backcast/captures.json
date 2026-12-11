@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "kind": "static_aging_backcast_source_captures",
+  "note": "Unmodified bytes of public US government publications, fetched 2026-12-07 (America/New_York) for the static-aging backcast scorecard. Each value the scorecard uses is parsed from these bytes at run time; the digest is checked before every parse. CBO publishes its baseline tables as PDFs; each is committed with its pdftotext -layout rendering, the file the parser reads, and both digests are checked.",
+  "captures": {
+    "nc-est2025-agesex-res.csv": {
+      "publisher": "U.S. Census Bureau",
+      "title": "Vintage 2025 national population estimates by single year of age and sex (July 1 resident population, 2020-2025)",
+      "url": "https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/national/asrh/nc-est2025-agesex-res.csv",
+      "retrieved": "2026-12-07",
+      "sha256": "6436d4f6972d415caf14cb20776807bc031fc9f1bfc9d6ff26055d592a2b0230"
+    },
+    "ssa_stat_snapshot_2022-12.html": {
+      "publisher": "Social Security Administration",
+      "title": "Monthly Statistical Snapshot, December 2022",
+      "url": "https://www.ssa.gov/policy/docs/quickfacts/stat_snapshot/2022-12.html",
+      "retrieved": "2026-12-07",
+      "sha256": "f2b5bdb96b54b7d3a57231b49c3876543be0ec60e14bc72f1e93ff808a90485a"
+    },
+    "ssa_stat_snapshot_2023-12.html": {
+      "publisher": "Social Security Administration",
+      "title": "Monthly Statistical Snapshot, December 2023",
+      "url": "https://www.ssa.gov/policy/docs/quickfacts/stat_snapshot/2023-12.html",
+      "retrieved": "2026-12-07",
+      "sha256": "06936bb3f9e3bd4e3ed2fc54370de9049d24b1207207d8f660b8817ed936356f"
+    },
+    "ssa_stat_snapshot_2024-12.html": {
+      "publisher": "Social Security Administration",
+      "title": "Monthly Statistical Snapshot, December 2024",
+      "url": "https://www.ssa.gov/policy/docs/quickfacts/stat_snapshot/2024-12.html",
+      "retrieved": "2026-12-07",
+      "sha256": "a8134520c9407032de683466015836fa5c34fac8e45c2cc4836a6af9f055ea2a"
+    },
+    "ssa_stat_snapshot_2025-12.html": {
+      "publisher": "Social Security Administration",
+      "title": "Monthly Statistical Snapshot, December 2025",
+      "url": "https://www.ssa.gov/policy/docs/quickfacts/stat_snapshot/2025-12.html",
+      "retrieved": "2026-12-07",
+      "sha256": "6806c14ebe0591b145705ea4288b09215411db69aa1a256f2accedb48b5de75d"
+    },
+    "ssa_oact_table4a3.html": {
+      "publisher": "Social Security Administration, Office of the Chief Actuary",
+      "title": "Table 4.A3: Old-Age, Survivors, and Disability Insurance Trust Funds, operations by calendar year",
+      "url": "https://www.ssa.gov/oact/STATS/table4a3.html",
+      "retrieved": "2026-12-07",
+      "sha256": "f27a26c922b568a1c169d205aa63057e87d69b777a089dc7005146891ca9824d"
+    },
+    "fns_snap_FY22.xlsx": {
+      "publisher": "USDA Food and Nutrition Service",
+      "title": "SNAP monthly state participation and benefit summary, fiscal year 2022 (member FY22.xlsx of the FY69-to-current archive)",
+      "url": "https://www.fns.usda.gov/sites/default/files/resource-files/snap-zip-fy69tocurrent-11.zip",
+      "retrieved": "2026-12-07",
+      "sha256": "1ae9c55d6c1ce6af10f53c09962273730fd6f17edeb8e679fb3f4236bbbf9177",
+      "archive_member": "FY22.xlsx",
+      "archive_sha256": "3feaab40ff04c232351fb5cd4f74378cd071c061f87c5e71e4c2e0b1f601a611"
+    },
+    "fns_snap_FY23.xlsx": {
+      "publisher": "USDA Food and Nutrition Service",
+      "title": "SNAP monthly state participation and benefit summary, fiscal year 2023 (member FY23.xlsx of the FY69-to-current archive)",
+      "url": "https://www.fns.usda.gov/sites/default/files/resource-files/snap-zip-fy69tocurrent-11.zip",
+      "retrieved": "2026-12-07",
+      "sha256": "89b7c9fbe277a7d0a52d8aaab5fbb29664e70e3e9c327cca17ce04cf5f093cba",
+      "archive_member": "FY23.xlsx",
+      "archive_sha256": "3feaab40ff04c232351fb5cd4f74378cd071c061f87c5e71e4c2e0b1f601a611"
+    },
+    "fns_snap_FY24.xlsx": {
+      "publisher": "USDA Food and Nutrition Service",
+      "title": "SNAP monthly state participation and benefit summary, fiscal year 2024 (member FY24.xlsx of the FY69-to-current archive)",
+      "url": "https://www.fns.usda.gov/sites/default/files/resource-files/snap-zip-fy69tocurrent-11.zip",
+      "retrieved": "2026-12-07",
+      "sha256": "4556749fc267b926b6847acad3c260528ecc1e84ed424ebb8d6e9ec2c86f310c",
+      "archive_member": "FY24.xlsx",
+      "archive_sha256": "3feaab40ff04c232351fb5cd4f74378cd071c061f87c5e71e4c2e0b1f601a611"
+    },
+    "fns_snap_FY25.xlsx": {
+      "publisher": "USDA Food and Nutrition Service",
+      "title": "SNAP monthly state participation and benefit summary, fiscal year 2025 (member FY25.xlsx of the FY69-to-current archive)",
+      "url": "https://www.fns.usda.gov/sites/default/files/resource-files/snap-zip-fy69tocurrent-11.zip",
+      "retrieved": "2026-12-07",
+      "sha256": "d90042b6e02efab1c5a56cf2a1aad84e62659421503e24ed99575e778263cadc",
+      "archive_member": "FY25.xlsx",
+      "archive_sha256": "3feaab40ff04c232351fb5cd4f74378cd071c061f87c5e71e4c2e0b1f601a611"
+    },
+    "cbo_51308-2026-02-socialsecurity.pdf": {
+      "publisher": "Congressional Budget Office",
+      "title": "Baseline Projections: Social Security Old-Age and Survivors Insurance, February 2026 (CBO data 51308); cbo.gov refuses scripted requests, so the bytes are the Internet Archive's raw capture of the CBO URL",
+      "url": "https://web.archive.org/web/20260213232255id_/https://www.cbo.gov/system/files/2026-02/51308-2026-02-socialsecurity.pdf",
+      "original_url": "https://www.cbo.gov/system/files/2026-02/51308-2026-02-socialsecurity.pdf",
+      "retrieved": "2026-12-07",
+      "sha256": "f68bd503646b6199c6c3c284843b4879e8dc1d3e9bbf9b233a8fd96d6a5001f8"
+    },
+    "cbo_51308-2026-02-socialsecurity.layout.txt": {
+      "publisher": "Congressional Budget Office",
+      "title": "Text rendering of cbo_51308-2026-02-socialsecurity.pdf, which the parser reads; no PDF parser is a dependency",
+      "url": "https://web.archive.org/web/20260213232255id_/https://www.cbo.gov/system/files/2026-02/51308-2026-02-socialsecurity.pdf",
+      "original_url": "https://www.cbo.gov/system/files/2026-02/51308-2026-02-socialsecurity.pdf",
+      "retrieved": "2026-12-07",
+      "sha256": "ea74443148b469938cf163f97680aef6522e2c0de00419910165887fc5c417a6",
+      "rendered_from": "cbo_51308-2026-02-socialsecurity.pdf",
+      "renderer": "pdftotext -layout (poppler 26.09.0)"
+    },
+    "cbo_51307-2026-02-ssdi.pdf": {
+      "publisher": "Congressional Budget Office",
+      "title": "Baseline Projections: Social Security Disability Insurance, February 2026 (CBO data 51307); cbo.gov refuses scripted requests, so the bytes are the Internet Archive's raw capture of the CBO URL",
+      "url": "https://web.archive.org/web/20260310154428id_/https://www.cbo.gov/system/files/2026-02/51307-2026-02-ssdi.pdf",
+      "original_url": "https://www.cbo.gov/system/files/2026-02/51307-2026-02-ssdi.pdf",
+      "retrieved": "2026-12-07",
+      "sha256": "cce780880e9e16c427c5a9c5afd594da894dc8cd2d00bb79c79958550dd69483"
+    },
+    "cbo_51307-2026-02-ssdi.layout.txt": {
+      "publisher": "Congressional Budget Office",
+      "title": "Text rendering of cbo_51307-2026-02-ssdi.pdf, which the parser reads; no PDF parser is a dependency",
+      "url": "https://web.archive.org/web/20260310154428id_/https://www.cbo.gov/system/files/2026-02/51307-2026-02-ssdi.pdf",
+      "original_url": "https://www.cbo.gov/system/files/2026-02/51307-2026-02-ssdi.pdf",
+      "retrieved": "2026-12-07",
+      "sha256": "42720e08f82f3735f456164a66bfa22cfd4d257b26204ca51535bbe1a4657baf",
+      "rendered_from": "cbo_51307-2026-02-ssdi.pdf",
+      "renderer": "pdftotext -layout (poppler 26.09.0)"
+    }
+  }
+}
