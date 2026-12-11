@@ -127,6 +127,12 @@ US_ACA_UNSUBSIDIZED_TARGET_TABLE = "cms_aca_unsubsidized_consumers_by_state"
 _MIN_POSITIVE_PROPENSITY = 1e-6
 _MAX_POSITIVE_PROPENSITY = 1e12
 _P_REF_BOUNDARY_MARGIN = 1e-5
+#: Takers' guard below p_ref, as a share of p_ref. The exit threshold
+#: p_ref * exp(-dq) moves by a share of p_ref, so this guard biases every
+#: group's exit share by the same 1e-5. The absolute _P_REF_BOUNDARY_MARGIN
+#: biased it by 1e-5 / p_ref: a tenth of a group's takers at p_ref = 1e-4,
+#: where no taker exited below dq of about 0.1 (microcosm#1985).
+_P_REF_RELATIVE_BOUNDARY_MARGIN = 1e-5
 _MIN_FEASIBLE_TAKER_P_REF = 1e-4
 _MAX_FEASIBLE_NONTAKER_P_REF = 1.0 - 1e-4
 _FLOAT32_BELOW_ONE = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
@@ -1004,13 +1010,20 @@ def _anchored_share(anchored: np.ndarray, weights: np.ndarray) -> float:
 
 
 def _safe_below_f32(bound: np.ndarray, floor: np.ndarray) -> np.ndarray:
+    """Return the takers' upper draw bound below ``bound`` (p_ref), not below ``floor``.
+
+    The guard is _P_REF_RELATIVE_BOUNDARY_MARGIN of p_ref, at most a tenth of
+    the interval, and at least one float32 step.
+    """
     bound_f32 = np.asarray(bound, dtype=np.float32)
     floor_f32 = np.asarray(floor, dtype=np.float32)
     span = np.maximum(
         np.float64(0.0),
         bound_f32.astype(np.float64) - floor_f32.astype(np.float64),
     )
-    margin = np.minimum(_P_REF_BOUNDARY_MARGIN, 0.1 * span)
+    margin = np.minimum(
+        _P_REF_RELATIVE_BOUNDARY_MARGIN * bound_f32.astype(np.float64), 0.1 * span
+    )
     candidate = (bound_f32.astype(np.float64) - margin).astype(np.float32)
     stepped = np.nextafter(bound_f32, np.float32(0.0))
     out = np.where(candidate < bound_f32, candidate, stepped)
@@ -1299,10 +1312,13 @@ def derive_us_aca_price_response_inputs(
     # [a * p_ref, p_ref), where a is the anchored share of the group's taker
     # weight. A group is a (state, band) cell on the domain and all the
     # unsubsidized buyers off it, as the ranks below are. Each group's taker
-    # draws are then uniform on [0, p_ref) by weight, so under the exit rule of
-    # effective_takes_up_aca (exit when draw >= p_ref * exp(-dq)) a share
-    # 1 - exp(-dq) of its taker weight exits whatever a is, as the constant
-    # semi-elasticity it documents requires, and anchored takers exit last.
+    # draws are then uniform on [0, p_ref) by weight, so where
+    # effective_takes_up_aca applies its exit rule (aca_ptc_before_filing_gate
+    # > 0: exit when draw >= p_ref * exp(-dq)), a share 1 - exp(-dq) of the
+    # group's taker weight exits whatever a is, to within the boundary guard
+    # (_P_REF_RELATIVE_BOUNDARY_MARGIN) and one taker's weight, as the constant
+    # semi-elasticity it documents requires. Anchored takers never exit before
+    # unanchored ones.
     # The split stays below p_ref so that zero-weight unanchored takers still
     # draw below it.
     anchored_share = np.zeros(n, dtype=np.float64)
@@ -1685,9 +1701,10 @@ def us_aca_source_operation_handlers() -> Mapping[str, SourceOperationHandler]:
 
     Extends the frozen ``legacy-v1`` :func:`us_source_operation_handlers` with
     ``prepare_aca_fpl_fill_draws``, ``derive_aca_price_response_inputs``, strict
-    ``require_draw`` enforcement, pinned CMS OEP unsubsidized target fallback,
-    and conjunction-domain ratio/Bronze calibration without mutating the
-    ``legacy-v1`` kernel module bytes.
+    ``require_draw`` enforcement, a required caller-supplied
+    ``cms_aca_unsubsidized_consumers_by_state`` table, and conjunction-domain
+    ratio/Bronze calibration without mutating the ``legacy-v1`` kernel module
+    bytes.
     """
 
     from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers

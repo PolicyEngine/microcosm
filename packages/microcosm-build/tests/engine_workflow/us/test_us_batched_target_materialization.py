@@ -226,7 +226,11 @@ def test_real_engine_refuses_a_batched_medicaid_cost_target() -> None:
     changed = ~np.isclose(unguarded_cost, pool_cost, rtol=1e-6, atol=0.0)
     assert changed.sum() >= 2
     np.testing.assert_allclose(
-        np.dot(unguarded_cost, weights), np.dot(pool_cost, weights), rtol=1e-9
+        # The engine computes the costs in float32, so the totals agree to
+        # float32 precision, not exactly.
+        np.dot(unguarded_cost, weights),
+        np.dot(pool_cost, weights),
+        rtol=1e-6,
     )
     print(
         f"Medicaid control: enrollees={enrolled}, "
