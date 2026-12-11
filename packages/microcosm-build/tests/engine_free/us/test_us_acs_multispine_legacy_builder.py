@@ -212,6 +212,27 @@ def test_parser_exposes_production_defaults_and_transfer_controls() -> None:
         ["--base-h5", "d.h5", "--out-h5", "c.h5", "--sipp-donor", "pu2023.csv"]
     )
     assert local.sipp_donor == Path("pu2023.csv")
+    # microcosm#1720: the OBBBA input donors resolve through their canonical
+    # caches unless a local copy is given.
+    obbba_flags = {
+        "sipp_tip_donor": ("--sipp-tip-donor", "tips.csv.gz"),
+        "org_wages_donor": ("--org-wages-donor", "org.csv.gz"),
+        "scf_summary_extract": ("--scf-summary-extract", "rscfp2022.dta"),
+        "scf_full_extract": ("--scf-full-extract", "p22i6.dta"),
+    }
+    for attribute in obbba_flags:
+        assert getattr(args, attribute) is None
+    given = builder._parse_args(
+        [
+            "--base-h5",
+            "d.h5",
+            "--out-h5",
+            "c.h5",
+            *(token for flag in obbba_flags.values() for token in flag),
+        ]
+    )
+    for attribute, (_, path) in obbba_flags.items():
+        assert getattr(given, attribute) == Path(path)
 
 
 @pytest.mark.parametrize(
@@ -290,6 +311,13 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     # What build_optional_acs_multispine records for the native FS receipt
     # anchor (microcosm#1022).
     anchor_receipt = {"issue": "microcosm#1022", "snap": {"units_anchored": 1}}
+    # What build_optional_acs_multispine records for the ACS rows' native
+    # marital, military and occupation status (microcosm#1720).
+    status_receipt = {"issue": "microcosm#1720", "acs_persons": 1}
+    se_health_receipt = {"issue": "microcosm#1720", "self_employed_rows": 0}
+    weeks_deferrals_receipt = {"issue": "microcosm#1720", "acs_persons": 1}
+    group_quarters_receipt = {"issue": "microcosm#975", "group_quarters_spm_units": 1}
+    coverage_receipt = {"issue": "microcosm#1720", "acs_persons": 1}
     # What the ACS local SSI disability-criteria stage returns
     # (microcosm#1022): the null audit, hours gate and export must see it.
     ssi_filled = Frame(
@@ -304,6 +332,22 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     sipp_path = tmp_path / "pu2023.csv"
     sipp_training = pd.DataFrame({"age": [40.0]})
     sipp_identity = {"path": str(sipp_path), "sha256": "5" * 64}
+    # microcosm#1720: the voluntary-filing model reads the same file.
+    filing_training = pd.DataFrame({"employment_income": [1.0]})
+    filing_identity = {"path": str(sipp_path), "sha256": "5" * 64}
+    filing_receipt = {"issue": "microcosm#1720", "filled_units": 1}
+    # microcosm#1720: the tip, overtime and car-loan donors, loaded before
+    # the ACS fetch and run inside the multispine build.
+    obbba_donors = {
+        keyword: builder.AcsLocalDonor(
+            pd.DataFrame({"weight": [1.0]}), {"path": f"{keyword}.file"}
+        )
+        for keyword in ("tips_donor", "overtime_donor", "auto_loans_donor")
+    }
+    obbba_receipts = {
+        key: {"issue": "microcosm#1720", "stage": key}
+        for key in ("acs_local_tips", "acs_local_overtime", "acs_local_auto_loans")
+    }
     base_h5 = tmp_path / "dense.h5"
     base_h5.write_bytes(b"dense-base")
     manifest_path = tmp_path / "acs_sources.json"
@@ -414,6 +458,12 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
                 "acs_local_work_disability": work_disability_receipt,
                 "acs_local_income_transfer": income_receipt,
                 "acs_local_receipt_anchors": anchor_receipt,
+                "acs_local_status_inputs": status_receipt,
+                "acs_local_se_health_premiums": se_health_receipt,
+                "acs_local_weeks_deferrals": weeks_deferrals_receipt,
+                "acs_local_group_quarters_housing": group_quarters_receipt,
+                "acs_local_coverage_anchors": coverage_receipt,
+                **obbba_receipts,
                 "spm_independence_role": _spm_role_receipt(persons=1),
             },
         )
@@ -467,6 +517,19 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         captured["ssi_seed"] = seed
         order.append("ssi_disability")
         return ssi_filled, ssi_receipt
+
+    def fake_filing_load(path):
+        captured["filing_load"] = path
+        order.append("filing_load")
+        return filing_training, filing_identity
+
+    def fake_filing_stage(frame, *, sipp_donor, donor_identity, seed):
+        assert frame is ssi_filled
+        assert sipp_donor is filing_training
+        assert donor_identity is filing_identity
+        captured["filing_seed"] = seed
+        order.append("voluntary_filing")
+        return ssi_filled, filing_receipt
 
     def fake_ssi_gate(frame, *, receipt):
         assert frame is ssi_filled
@@ -624,6 +687,28 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         builder, "with_acs_local_ssi_disability_criteria", fake_ssi_stage
     )
     monkeypatch.setattr(builder, "acs_local_ssi_disability_signal_gate", fake_ssi_gate)
+    monkeypatch.setattr(
+        builder, "load_acs_local_voluntary_filing_donor", fake_filing_load
+    )
+    monkeypatch.setattr(builder, "with_acs_local_voluntary_filing", fake_filing_stage)
+
+    def obbba_loader(keyword):
+        def load(*paths):
+            captured[f"{keyword}_load"] = paths
+            order.append(f"{keyword}_load")
+            return obbba_donors[keyword]
+
+        return load
+
+    monkeypatch.setattr(
+        builder, "load_acs_local_tips_donor", obbba_loader("tips_donor")
+    )
+    monkeypatch.setattr(
+        builder, "load_acs_local_overtime_donor", obbba_loader("overtime_donor")
+    )
+    monkeypatch.setattr(
+        builder, "load_acs_local_auto_loans_donor", obbba_loader("auto_loans_donor")
+    )
 
     # microcosm#454: the ESI employer premium's donor qualifier and gates.
     def qualify_esi_premium_donor(frame):
@@ -765,13 +850,25 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     gated_frame, gated_period = captured["staging_esi_premium_gates"]
     assert gated_frame is ssi_filled
     assert gated_period == 2024
+    # microcosm#1720: each donor the builder loaded reaches the multispine
+    # build as its own keyword; without a flag each loader reads its cache.
+    for keyword, donor in obbba_donors.items():
+        assert build_options.pop(keyword) is donor
+    assert captured["tips_donor_load"] == (None,)
+    assert captured["overtime_donor_load"] == (None,)
+    assert captured["auto_loans_donor_load"] == (None, None)
     assert build_options == {
         "chunksize": 2000,
         "acs_share": 0.4,
         "target_families": transfer_plan,
         "hours_under15_policy": None,
         "work_disability_inputs": True,
+        "status_inputs": True,
         "income_transfer": True,
+        "se_health_premiums": True,
+        "weeks_deferrals": True,
+        "group_quarters_housing": True,
+        "coverage_anchors": True,
         "native_receipt_anchors": True,
         "wic_take_up": True,
         "semp_covers_partnership_income": True,
@@ -796,6 +893,10 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     assert order == [
         "esi_premium_donor",
         "sipp_load",
+        "filing_load",
+        "tips_donor_load",
+        "overtime_donor_load",
+        "auto_loans_donor_load",
         "acs_fetch",
         "receipt_anchor_gate",
         "immigration",
@@ -803,6 +904,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "income_gate",
         "ssi_disability",
         "ssi_disability_gate",
+        "voluntary_filing",
         "null_audit",
         "esi_premium_gates",
         "write",
@@ -865,6 +967,10 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     assert captured["sipp_load"] == (sipp_path, 2024)
     assert captured["ssi_seed"] == 11
     assert summary["acs_local_ssi_disability"] == ssi_receipt
+    # microcosm#1720: one SIPP path for both models; the build seed draws.
+    assert captured["filing_load"] == Path(str(sipp_path))
+    assert captured["filing_seed"] == 11
+    assert summary["acs_local_voluntary_filing"] == filing_receipt
     assert summary["acs_local_ssi_disability_gate"] == {
         "name": "acs_local_ssi_disability_signal",
         "passed": True,
@@ -872,6 +978,13 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "details": {"per_spine": {}},
     }
     assert summary["acs_local_receipt_anchors"] == anchor_receipt
+    assert summary["acs_local_status_inputs"] == status_receipt
+    assert summary["acs_local_se_health_premiums"] == se_health_receipt
+    assert summary["acs_local_weeks_deferrals"] == weeks_deferrals_receipt
+    assert summary["acs_local_group_quarters_housing"] == group_quarters_receipt
+    assert summary["acs_local_coverage_anchors"] == coverage_receipt
+    for key, receipt in obbba_receipts.items():
+        assert summary[key] == receipt
     assert summary["acs_local_receipt_anchors_gate"] == {
         "name": "acs_local_receipt_anchor_signal",
         "passed": True,
@@ -1385,6 +1498,73 @@ def test_sipp_donor_uses_the_given_path_or_refuses_clearly(
     monkeypatch.setattr(builder, "load_acs_local_ssi_disability_donor", corrupt)
     with pytest.raises(SystemExit, match="sha-256 verification"):
         builder._load_ssi_disability_donor(local, period=2024)
+
+
+def test_obbba_input_donors_use_the_given_paths_or_refuse_clearly(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """microcosm#1720: each OBBBA input donor reads its flag's path (its
+    cache without one) and an unavailable donor stops staging naming it."""
+
+    builder = _load_builder_module()
+    calls: dict[str, tuple] = {}
+
+    def loader(keyword):
+        def load(*paths):
+            calls[keyword] = paths
+            return builder.AcsLocalDonor(pd.DataFrame(), {"keyword": keyword})
+
+        return load
+
+    for name, keyword in (
+        ("load_acs_local_tips_donor", "tips_donor"),
+        ("load_acs_local_overtime_donor", "overtime_donor"),
+        ("load_acs_local_auto_loans_donor", "auto_loans_donor"),
+    ):
+        monkeypatch.setattr(builder, name, loader(keyword))
+    args = builder._parse_args(
+        [
+            "--base-h5",
+            "d.h5",
+            "--out-h5",
+            "c.h5",
+            "--sipp-tip-donor",
+            str(tmp_path / "tips.csv.gz"),
+            "--scf-full-extract",
+            str(tmp_path / "p22i6.dta"),
+        ]
+    )
+    donors = builder._load_obbba_input_donors(args)
+
+    assert {keyword: donor.identity for keyword, donor in donors.items()} == {
+        "tips_donor": {"keyword": "tips_donor"},
+        "overtime_donor": {"keyword": "overtime_donor"},
+        "auto_loans_donor": {"keyword": "auto_loans_donor"},
+    }
+    assert calls == {
+        "tips_donor": (tmp_path / "tips.csv.gz",),
+        "overtime_donor": (None,),
+        "auto_loans_donor": (None, tmp_path / "p22i6.dta"),
+    }
+
+    def offline(path):
+        raise OSError("network is unreachable")
+
+    monkeypatch.setattr(builder, "load_acs_local_overtime_donor", offline)
+    with pytest.raises(
+        SystemExit,
+        match=r"2024 CPS ORG wage donor \(--org-wages-donor\) for the ACS local "
+        r"OBBBA inputs \(microcosm#1720\) is unavailable: network is unreachable",
+    ):
+        builder._load_obbba_input_donors(args)
+
+    def corrupt(summary, full):
+        raise ValueError("SCF 2022 full extract member sha256 mismatch")
+
+    monkeypatch.setattr(builder, "load_acs_local_overtime_donor", loader("overtime"))
+    monkeypatch.setattr(builder, "load_acs_local_auto_loans_donor", corrupt)
+    with pytest.raises(SystemExit, match=r"--scf-full-extract\).*sha256 mismatch"):
+        builder._load_obbba_input_donors(args)
 
 
 def test_weights_audit_failure_aborts_before_export() -> None:

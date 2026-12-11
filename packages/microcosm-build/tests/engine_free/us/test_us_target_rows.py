@@ -18,7 +18,10 @@ from microcosm.build.us_runtime.target_rows import (
     TargetRowAssembler,
     TargetRows,
     constraint_matrix_for_targets,
+    household_values,
+    read_target_rows,
     target_rows_from_household_columns,
+    write_target_rows,
 )
 from microcosm.calibrate import TargetSpec
 
@@ -567,3 +570,135 @@ def test_the_constraint_matrix_refuses_a_household_table_of_other_households() -
         constraint_matrix_for_targets(
             rows, (_spec("household_input"),), household=household
         )
+
+
+def _written_and_read(tmp_path, rows: TargetRows) -> TargetRows:
+    h5py = pytest.importorskip("h5py")
+    path = tmp_path / "target_rows.h5"
+    with h5py.File(path, "w") as h5:
+        write_target_rows(h5.create_group("rows"), rows)
+    with h5py.File(path, "r") as h5:
+        return read_target_rows(h5["rows"])
+
+
+def test_rows_written_to_hdf5_read_back_equal(tmp_path) -> None:
+    """NaN and infinite values, signed values and an all-zero row survive an
+    HDF5 file unchanged, with float64 values and int32 indices and offsets."""
+
+    rows = _assembler().finish()
+
+    loaded = _written_and_read(tmp_path, rows)
+
+    assert isinstance(loaded, TargetRows)
+    assert _rows_equal(loaded, rows)
+    assert loaded.household_ids.dtype == rows.household_ids.dtype
+    assert loaded.matrix.data.dtype == np.float64
+    assert loaded.matrix.indices.dtype == np.int32
+    assert loaded.matrix.indptr.dtype == np.int32
+    _assert_rows_are_columns_without_zeros(loaded, COLUMNS)
+
+
+def test_no_rows_written_to_hdf5_read_back_as_no_rows(tmp_path) -> None:
+    rows = TargetRowAssembler(HOUSEHOLD_IDS).finish()
+
+    loaded = _written_and_read(tmp_path, rows)
+
+    assert isinstance(loaded, TargetRows)
+    assert loaded.names == ()
+    assert loaded.matrix.shape == (0, len(HOUSEHOLD_IDS))
+    np.testing.assert_array_equal(loaded.household_ids, HOUSEHOLD_IDS)
+
+
+def test_rows_whose_household_ids_hdf5_cannot_store_are_refused(tmp_path) -> None:
+    h5py = pytest.importorskip("h5py")
+    rows = target_rows_from_household_columns(
+        pd.DataFrame(
+            {
+                "household_id": np.asarray(["a", "b"], dtype=object),
+                "agi_amount": [1.0, 0.0],
+            }
+        ),
+        ("agi_amount",),
+    )
+
+    with h5py.File(tmp_path / "target_rows.h5", "w") as h5:
+        with pytest.raises(TypeError, match="household IDs"):
+            write_target_rows(h5.create_group("rows"), rows)
+
+
+@pytest.mark.parametrize(
+    ("dataset", "replacement", "error", "message"),
+    [
+        ("indices", lambda array: array.astype(np.int64), TypeError, "int32"),
+        ("data", lambda array: array.astype(np.float32), TypeError, "float64"),
+        ("indptr", lambda array: array[::-1].copy(), ValueError, "offsets"),
+    ],
+    ids=["int64 indices", "float32 values", "reversed offsets"],
+)
+def test_rows_read_from_hdf5_in_another_layout_are_refused(
+    tmp_path, dataset, replacement, error, message
+) -> None:
+    h5py = pytest.importorskip("h5py")
+    path = tmp_path / "target_rows.h5"
+    with h5py.File(path, "w") as h5:
+        write_target_rows(h5.create_group("rows"), _assembler().finish())
+    with h5py.File(path, "r+") as h5:
+        original = np.asarray(h5["rows"][dataset][()])
+        del h5["rows"][dataset]
+        h5["rows"].create_dataset(dataset, data=replacement(original))
+
+    with h5py.File(path, "r") as h5, pytest.raises(error, match=message):
+        read_target_rows(h5["rows"])
+
+
+# ---------------------------------------------------------------------------
+# One measure laid out over every household
+# ---------------------------------------------------------------------------
+
+
+def _laid_out(column: np.ndarray) -> np.ndarray:
+    """``column`` as its row gives it back: each zero of either sign as +0.0."""
+
+    return np.where(column == 0.0, 0.0, column)
+
+
+def test_household_values_lay_each_row_out_over_every_household() -> None:
+    rows = _assembler(batch_bounds=BATCH_BOUNDS["uneven batches"]).finish()
+
+    for name, column in COLUMNS.items():
+        values = household_values(rows, name)
+        assert values.dtype == np.float64
+        assert values.shape == (len(HOUSEHOLD_IDS),)
+        np.testing.assert_array_equal(_bits(values), _bits(_laid_out(column)), name)
+
+
+def test_household_values_read_a_household_column_no_row_holds() -> None:
+    rows = _assembler().finish()
+    household = pd.DataFrame(
+        {
+            "household_id": HOUSEHOLD_IDS,
+            "household_input": np.arange(7, dtype=np.int64),
+            "agi_amount": np.full(7, 9.0),
+        }
+    )
+
+    from_input = household_values(rows, "household_input", household=household)
+    assert from_input.dtype == np.float64
+    np.testing.assert_array_equal(from_input, np.arange(7, dtype=np.float64))
+    # A stored row is read before a household column of its name.
+    np.testing.assert_array_equal(
+        _bits(household_values(rows, "agi_amount", household=household)),
+        _bits(_laid_out(COLUMNS["agi_amount"])),
+    )
+    with pytest.raises(KeyError, match="no_such_measure"):
+        household_values(rows, "no_such_measure", household=household)
+    with pytest.raises(KeyError, match="household_input"):
+        household_values(rows, "household_input")
+
+
+def test_household_values_refuse_a_household_table_in_another_order() -> None:
+    rows = _assembler().finish()
+    household = pd.DataFrame({"household_id": HOUSEHOLD_IDS[::-1].copy()})
+
+    with pytest.raises(ValueError, match="households differ"):
+        household_values(rows, "agi_amount", household=household)

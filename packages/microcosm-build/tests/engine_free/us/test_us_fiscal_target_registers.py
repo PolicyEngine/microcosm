@@ -11,12 +11,17 @@ order, so an equal digest is the same register.
 Four registers moved with the feed re-pin to Chronicle 13294b93
 (microcosm#1760), and their digests with them: the two SOI measure maps take
 Historic Table 2's QBI ids, the restamp register is empty (no fact of that
-feed is restamped), and ``deferred_district_measures`` is new.
+feed is restamped), and ``deferred_district_measures`` is new. The support
+exclusions moved again when the SOI state, US and district rows moved to tax
+year 2023 (microcosm#1760): their 19 Historic Table 2 entries name the tax
+year 2023 cells.
 
 The pinned-feed tests compile the pinned feed under four flag sets and pin
 the full registry JSON, and pin the exclusion receipt; they were measured
 again on the feed at 13294b93. They run only when
 ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed.
+The feed's scope has since taken the Census Vintage 2025 state age rows
+(microcosm#1528); none of the four compiles reads them, and the pins hold.
 """
 
 from __future__ import annotations
@@ -54,10 +59,10 @@ PINNED_REGISTERS = {
         "c991f34caf1e9bde876777a2785f42f736b0331013ce0a72c4e25c627863e9e5"
     ),
     ("fiscal_targets", "INDICATOR_LEDGER_TARGETS"): (
-        "dbe04076e64d03cd561a0ce2087db3d36e87e93d7f7b1405633d23267e098d49"
+        "43aa772712fa282c6604f4aa755eb89e06adb733b990f61b42a437ccb56f5dd1"
     ),
     ("fiscal_targets", "US_FISCAL_TARGET_SUPPORT_EXCLUSIONS"): (
-        "0557e4028686d83baffb643546ce607f3ccdad925fdd3069d20461fac4ef45ac"
+        "91ea81c11459b013713ba441f3bc884483eeeca450f92f6ce355c51cc249da35"
     ),
     ("fiscal_targets", "US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS"): (
         "8bf5ae5682a618737d7d2868e72a2f0433b3febc6d63741cbaa4a59074019444"
@@ -70,6 +75,10 @@ PINNED_REGISTERS = {
     ),
     ("fiscal_targets", "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES"): (
         "f2e1133cbe06fc576fb22068403331d6be310732c7a3f5cbd545f06831cbe9be"
+    ),
+    # No literal before it: the register of fix 3 (microcosm#1760).
+    ("fiscal_targets", "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS"): (
+        "7332f11c4ef3d6acc4884e6d4ed78929244cbf53beabd07a6d6e21b00e8d6685"
     ),
     ("fiscal_targets", "_M_CHIP_STATE_FIPS"): (
         "c952168ebc0e0c1d346306e248ff51a570e163a8bc5b26cdbecdaf8ec99346e8"
@@ -90,29 +99,64 @@ PINNED_REGISTERS = {
 #: Measured again for the shared rule of one target for each calibration cell
 #: (review of microcosm#1791): Table 1.2's TY2023 national return count and
 #: adjusted gross income equal Table 1.1's, so each cell keeps one target.
+#: Measured again for the re-pin to Chronicle e24e290e (microcosm#1760): the
+#: Historic Table 2 US rows of SALT and real estate taxes stop binding beside
+#: Table 2.1 (four rows), and those of the charitable deduction, new in the
+#: feed, stop binding at once; 306 state values and 872 district values move.
+#: Measured again for the one call of microcosm#1760 over the SOI country,
+#: state and district rows: every district row nests in its state row, and
+#: 921 district rows leave (441 in the states at-large on the source plan, the
+#: 436 rows of the filer count, and 44 rows outside the bridge's band).
+#: Measured again when the compile kept the filer count's Historic Table 2
+#: state rows and its US row (ruled 7 December 2026; 27,173 and 27,303
+#: before): 479 rows more, the 52 rows and the 427 district rows that nest in
+#: the state rows. Every other target keeps its value.
+#: Measured again for the move of the SOI state, US and district rows to tax
+#: year 2023 (microcosm#1760; 27,652 and 27,782 before): 102 state rows more
+#: (the split taxable-interest band) and 319 district rows fewer (no EITC
+#: amount in the district file, Montana's two districts nest, 34 rows outside
+#: the band, not 44), and the SOI values move.
+#: Measured again when rows 1 to 3 of microcosm#1760 joined the one call (the
+#: capital-gains and taxable-interest pairs, the state AGI band partition):
+#: the counts hold, the taxable-interest slices move in the last bits (5.6e-16
+#: at most), and the metadata of those rows and of the bands moves.
 #: Measured again after the merge of microcosm#1905: 53 CMS ACA rows come in,
 #: and the 104 stale SOI premium tax credit rows that the newer CMS ACA rows
 #: replace go out (51 targets fewer under each flag set).
+#: Measured again when the earned income credit took the level of Table 2.5
+#: (fix 3 of microcosm#1760; 27,384 and 27,514 before): the 34 filing-season
+#: rows and the 2 Historic Table 2 US rows of the credit leave, the 102 state
+#: rows and 429 district counts of the credit take its Table 2.5 pairs'
+#: factors, and the Table 2.5 cells take the Table 2.5 total.
+#: Measured again when one national row holds each column (fixes 1, 3 and 4
+#: of microcosm#1760; 27,348 and 27,478 before): the 7 Table 4.3 rows of the
+#: returns excluding dependents, the US row of the credit for three or more
+#: children and the Table 2.1 itemized total leave, and no value moves.
+#: Measured again for the re-pin to Chronicle 00151520 (microcosm#1760): the
+#: Table 1.4 rows of chronicle#463 control taxable interest (in place of the
+#: two Table 4.3 rows) and five more pairs (in place of five Historic Table 2
+#: US rows). No count moves; the state, band and district rows of the seven
+#: quantities take the level of their Table 1.4 rows.
 PINNED_COMPILES = {
     "unaged": (
-        28_047,
-        "9530b7af1eb5",
-        "12fcfc1e0a5fe78873284e89f62537faeea3c3415706ff9f4ca2a9dacb7330ef",
+        27_339,
+        "e506d08d8920",
+        "2450f6b921dae798f45da339735c216d5ae3492cba9779680616bd5b4573a8bc",
     ),
     "aged": (
-        28_047,
-        "46bf65804c67",
-        "f721a7326196b41c2894d5b262792c01130d1e70e395ff7471ed625ab606da9b",
+        27_339,
+        "19d72d790039",
+        "a2e55d73df2e410ecdfe65e4a56581a0f6f64088d56835f883873828e7c7bacf",
     ),
     "unaged_student_loans": (
-        28_177,
-        "7c0a25c93b7d",
-        "b35a83f39f69ae038913c2b868814a84766457f4a45000a36fde9372f09b40d1",
+        27_469,
+        "8704655fdfd8",
+        "3c83965df6fd076c3991b786c9dc4b437c9285c45060e7b464260ea4fe4a273f",
     ),
     "aged_student_loans": (
-        28_177,
-        "04b8ed07a011",
-        "93ed8a4a19091f5396f9fdab0c0981973eb348db93804057a0f9456f7e383a69",
+        27_469,
+        "e706910ae1fc",
+        "8f5f8170aba4ad3d6279883e380f450a79af70cca9561cf9e15db3a271e52110",
     ),
 }
 COMPILE_FLAGS = {
@@ -124,8 +168,12 @@ COMPILE_FLAGS = {
     },
     "aged_student_loans": {"age_targets": True, "student_loan_targets": True},
 }
+#: Measured again for the move to tax year 2023 (``b5db31d9…`` before): the
+#: receipt names the excluded cells and the deferred district rows of tax year
+#: 2023. Measured again for fix 3 of microcosm#1760 (``72920b18…`` before):
+#: the receipt names the filing-season rows that the partial-year rule drops.
 PINNED_EXCLUSION_RECEIPT_SHA256 = (
-    "b5db31d9a2c2c71788d2d17dc9b957ec577c52609f463b25cd1911a67af9d442"
+    "2f524a3e27deb49fd1f2b7ffcc872f7657a4a9a2dfa3ca8e32ca0a928b238e68"
 )
 
 #: The register sections of the file, and the names the code gives them.
@@ -135,6 +183,7 @@ SECTIONS = {
     "exclusion_vintage_bypasses": "US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES",
     "source_column_exclusions": "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS",
     "deferred_district_measures": "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES",
+    "partial_year_record_sets": "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS",
     "soi_amount_measure_variables": "SOI_AMOUNT_MEASURE_VARIABLES",
     "soi_return_measure_variables": "SOI_RETURN_MEASURE_VARIABLES",
     "soi_variables": "SOI_VARIABLE_MAP",
@@ -211,7 +260,7 @@ def test_the_file_declares_exactly_the_registers_the_code_reads() -> None:
 def _pinned_feed() -> str:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned 13294b9 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned feed")
     return feed
 
 

@@ -12,6 +12,30 @@ the PEP 420 namespace `microcosm.<x>`: `frame`, `fit`, `calibrate`, `build`,
 `data`. There is no top-level `microcosm` package directory — never add an
 `__init__.py` to the namespace root.
 
+## Check for related work first
+
+Before you start a model change, a source or calibration fix, or an analysis that uses a build,
+search PolicyEngine's open and recent issues and PRs for the same program, source or code:
+
+```bash
+gh search issues --owner PolicyEngine "<program, source or stage>" --limit 30
+gh search prs --owner PolicyEngine "<program, source or stage>" --limit 30
+```
+
+Search the program's name, the source (for example SIPP, SCF or ASEC), and the stages and
+variables you plan to change. Search the whole organization, not only this repository: an
+estimate of the same policy can live in policyengine-us or policyengine-app-v2. Check team
+Slack threads and meeting notes where you can reach them.
+
+When a colleague's work estimates the same policy or changes the same stage:
+
+- Tell the person you work for before you start.
+- Agree with the colleague, on their PR or in Slack, who owns which piece.
+- Use the same Microcosm build and policyengine-us version before either estimate goes out.
+
+Avoiding a merge conflict is not enough. Two PolicyEngine numbers for one policy confuse
+readers, even when the code merges cleanly.
+
 ## Commands
 
 UK builds write and stage their graph's Orrery inputs (the compiler schema,
@@ -434,7 +458,7 @@ overrides, and the build manifest records it); a build that declared
 (one made before builds recorded their checks, or a US certification whose
 final checks refused it after scoring, which keeps its manifests).
 `tools/run_uk_cut.py`
-([uk-cut-anyone.md](uk-cut-anyone.md)) runs a UK national cut's steps in
+([national-build-runbook.md](national-build-runbook.md)) runs a UK national cut's steps in
 order from one checkout, each skipped once its outputs exist and verify.
 After the comparison with the reference it scores HMRC's ready-reckoner
 changes on the candidate (`tools/validate_uk_reforms.py`, reforms in
@@ -473,7 +497,8 @@ offline, and leaves publication to Max.
 `route_a.sh --sample` builds no base: it draws a household sample of the base
 H5 `SAMPLE_BASE_H5` names (`SAMPLE_BASE_SHA` pins it) and builds the release
 on it with `--sample-receipt`, without staging and with every stage stopped
-above 28 GiB of memory, then stops at the build record with
+at the memory budget (24 GiB on a 32 GiB machine by default), then stops at
+the build record with
 `ROUTE_A_SAMPLED.json`. The build's ID begins `populace-us-2024-sample-`, as
 the release requires of a sample build. Certification refuses such a build.
 To check that a change leaves the 5% national run's outputs byte-identical,
@@ -518,6 +543,29 @@ includes PolicyEngine/policyengine-us#10106, which falls back to the earliest
 input year, so the holdout now reports payers. A Part with no weighted payer
 never reports a Trustees comparison. It is held out the same way: no
 calibration row, no release refusal.
+It also writes `us_snap_caseload_composition_holdout.json`: the SPM units
+receiving SNAP, split by whether they pass the federal gross and net income
+tests and the federal resource test, and take-up among eligible units,
+nationally and by state at the release's weights (microcosm#647). A unit is
+eligible on its December `is_snap_eligible` and receives when its annual
+`snap` is also positive: policyengine-core reports a monthly true-or-false
+variable for a year as its December value. A unit failing an income test and
+the resource test counts under income, as in USDA's shares. Persons are the
+unit's `snap_unit_size`, which leaves out the members SNAP excludes. Each
+unit's state and weight are the engine's own for the unit
+(`spm_unit_state_fips` and the weights on the result), never a household
+value mapped to its units, which shares the value out by head count. Units
+with `receives_snap`, the survey report the take-up stage anchors on, are
+split into those receiving, those eligible with no benefit and those the
+engine finds not eligible. The report lists
+the states where the share of eligible units carrying
+`takes_up_snap_if_eligible`, or receiving, reaches 0.999; the take-up stage's
+own diagnostic measures saturation at pre-calibration weights. The national
+shares sit beside USDA's estimates in its 2026 proposed rule on categorical
+eligibility (91 FR 72454, at 72457 and 72459): 5.4% of participating
+households above an income limit and 11.5% above the resource limit alone. It
+is held out the same way: no calibration row, no take-up input, no release
+refusal.
 It also writes `us_population_structure_holdout.json` from the written H5
 alone (no engine): marital status of people 65+ by sex (ACS 2024 B12002),
 people 65+ living alone (ACS 2024 B09021), people receiving Social Security in
@@ -627,16 +675,10 @@ worked-last-year inputs on every final person row and binds that verdict to
 the H5 hash. ACS staging checks its preserved ASEC donor before acquisition;
 historical donors and staging files missing these inputs must be rebuilt
 through the exact ASEC restoration/fiscal carry and native ACS mapping.
-The one reviewed exception is the County Files proof of concept
-(microcosm#922): `tools/patch_us_acs_donor_columns.py` writes a patched copy of
-766b7c7's donor, with the three work columns restored from the pinned ASEC
-person files by source year and `PERIDNUM`, and a receipt (and, when asked, a
-build-folder release manifest for the copy, for `--donor-release-manifest`),
-and the staging builder's
-`--allow-default-donor-column COLUMN=REASON` accepts named all-default donor
-columns and records each one in the staging summary. Neither changes a
-default. Both are temporary for the County Files proof of concept
-(microcosm#1647; removal tracked in microcosm#1661): do not use them for the
+The staging builder's `--allow-default-donor-column COLUMN=REASON` accepts
+named all-default donor columns and records each one in the staging summary;
+it changes no default. It is temporary, from the County Files proof of concept
+(microcosm#1647; removal tracked in microcosm#1661): do not use it for the
 final County Files build, whose donor is a new national build.
 US household ladders carry both `county_fips` (2020 counties for the locked
 policyengine-us rules) and `county_fips_2023` (3,144 county-equivalents for

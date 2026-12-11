@@ -2,7 +2,7 @@
 
 ``tests/fixtures/us_soi_eitc_table_2_5_feed_rows.jsonl`` holds, verbatim and in
 source-record-id order, the 274 rows of the pinned Chronicle feed
-(``consumer_facts_us_13294b9.jsonl``, sha256 2e880fd3...) that the EITC
+(``consumer_facts_us_13294b9.jsonl``, sha256 9a5b1f96...) that the EITC
 decomposition uprating reads. They were refreshed at the re-pin from
 ``41b2fb2`` (microcosm#1760): no value changed; the rows are on the v5 row
 contract, 32 carry a new Chronicle record-set spec hash and two a package
@@ -40,10 +40,19 @@ returns", which implies that the table includes them. Its TY2023 EITC
 attribute the gap. The reconciliation allows 10%: enough for that observed gap,
 and far too little for a halving. The tests compare child shares within 1.5
 percentage points because IRS rounds them to whole percents.
+
+The filing-season rows count the returns of a part of a year, so the packaged
+register of partial-year record sets drops them, and Table 2.5's all-returns
+total is the active total (fix 3 of microcosm#1760). The real-data compile
+reads that register. The two properties over any filing season read the
+filing-season rows as a newer full-year total would be read, with the register
+empty (:func:`_filing_season_as_a_full_year`), so they keep covering the
+uprating by AGI group on the real layout.
 """
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -53,6 +62,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
+from microcosm.build.us_runtime import fiscal_targets
 from test_support.microcosm_build.us_fiscal_targets import (
     _load_repo_tool,
     compile_us_fiscal_target_registry,
@@ -174,6 +184,16 @@ def _compile(facts) -> dict[str, object]:
         allow_unaged_dollar_targets=True,
     )
     return {spec.name: spec for spec in registry.specs}
+
+
+@contextlib.contextmanager
+def _filing_season_as_a_full_year():
+    """The compile with the register of partial-year record sets empty: the
+    filing-season rows give a newer total of each AGI group."""
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(fiscal_targets, "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS", {})
+        yield
 
 
 @functools.cache
@@ -315,21 +335,24 @@ def test_ty2023_child_split_shares_match_irs_published() -> None:
 
 
 @pytest.mark.parametrize("kind", sorted(_KINDS))
-def test_compiled_total_rows_sum_to_the_filing_season_and_irs_published(
+def test_compiled_total_rows_sum_to_the_table_2_5_total_and_irs_published(
     kind: str,
 ) -> None:
-    """The regression for microcosm#1227 on real data. Each total row takes
-    one factor, the filing-season EITC over the source total rows (23,837,149
-    / 24,439,936 and $69,041,650,000 / $66,269,999,000), so the four total rows
-    add to the filing season's AGI bins, as their 112 compiled bins do, and to
-    within 10% of IRS's published TY2024 EITC (about 24 million returns and
-    $69.6 billion; the compiled values are 0.7% and 0.8% below)."""
+    """The regression for microcosm#1227 on real data. The filing-season rows
+    bind no target, and every child row takes one factor, Table 2.5's
+    all-returns total over the source total rows (24,439,936 returns and
+    $66,270,000,000, within the rounding of the rows). So the four total rows
+    add to that total, their 112 compiled bins add to it within the rounding
+    of the rows, and both are within 10% of IRS's published TY2023 EITC."""
 
     by_name = _compiled_real()
+    assert not [name for name in by_name if name.startswith(_FILING_SEASON)]
     compiled = _compiled_split_rows(by_name, kind)
     source = _split_rows(kind)
-    active = sum(fact["value"] for fact in _filing_season_bins(kind).values())
+    all_returns = _single(_ALL_RETURNS_RECORD_SET, _KINDS[kind][1])
+    active = all_returns["value"]
     source_total = sum(rows["total"]["value"] for rows in source.values())
+    factor = active / source_total
 
     totals = {split: rows["total"] for split, rows in compiled.items()}
     bins = [
@@ -342,19 +365,23 @@ def test_compiled_total_rows_sum_to_the_filing_season_and_irs_published(
     assert sum(spec.value for spec in totals.values()) == pytest.approx(
         active, rel=1e-12
     )
-    assert sum(spec.value for spec in bins) == pytest.approx(active, rel=1e-12)
-    for split, spec in totals.items():
-        assert float(spec.metadata["uprating_factor"]) == pytest.approx(
-            active / source_total, rel=1e-12
-        )
-        assert spec.metadata["uprating_agi_lower_bound"] == "-inf"
-        assert spec.metadata["uprating_agi_upper_bound"] == "inf"
-        assert spec.value == pytest.approx(
-            source[split]["total"]["value"] * active / source_total, rel=1e-12
+    assert abs(sum(spec.value for spec in bins) - active) <= (
+        len(_SPLITS) * _ROUNDING[kind] * factor
+    )
+    for split, rows in compiled.items():
+        for spec in rows.values():
+            assert spec.metadata["uprating_index_source_record_id"] == (
+                _record_id(all_returns)
+            )
+            assert float(spec.metadata["uprating_factor"]) == pytest.approx(
+                factor, rel=1e-12
+            )
+        assert rows["total"].value == pytest.approx(
+            source[split]["total"]["value"] * factor, rel=1e-12
         )
     compiled_total = sum(spec.value for spec in totals.values())
     assert compiled_total == pytest.approx(
-        _IRS_PUBLISHED[2024][kind], rel=_PUBLISHED_TOLERANCE
+        _IRS_PUBLISHED[2023][kind], rel=_PUBLISHED_TOLERANCE
     )
 
 
@@ -414,7 +441,8 @@ def test_compiled_agi_bins_and_total_rows_both_sum_to_any_filing_season(values) 
     The real layout covers both grouping paths: Table 2.5 bins inside one
     filing-season bin, and the $50,000-and-over bin, which spans seven."""
 
-    by_name = _compile(_with_filing_season(values))
+    with _filing_season_as_a_full_year():
+        by_name = _compile(_with_filing_season(values))
     for kind in _KINDS:
         compiled = _compiled_split_rows(by_name, kind)
         source = _split_rows(kind)
@@ -502,7 +530,8 @@ def test_uniform_growth_keeps_each_split_s_bins_summing_to_its_total_row(
             )
             values[(kind, first)] = group_source * factor
 
-    by_name = _compile(_with_filing_season(values))
+    with _filing_season_as_a_full_year():
+        by_name = _compile(_with_filing_season(values))
     for kind in _KINDS:
         for split, rows in _compiled_split_rows(by_name, kind).items():
             bins = sum(spec.value for row_id, spec in rows.items() if row_id != "total")

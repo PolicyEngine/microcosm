@@ -381,12 +381,37 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
             # microcosm#1728's three declared US resources (target sets, local
             # target construction and compile registers) move it again.
+            # microcosm#1720's staged inputs move it again through the seed
+            # protocol (weeks_unemployed and retirement_contributions).
             # microcosm#1883's two exact-k target-set inputs move it again.
             # microcosm#1943's per-batch premium function in
             # other_health_insurance moves it again through the seed protocol.
             # Calibration from stored target rows (target_rows on the
             # calibrate kernel's entries) moves it again.
-            "spec_sha256": '338976ffae168fdda8754802451bfe218909239ac6c2e68d94a56fda427b7411',
+            # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again
+            # through the seed protocol: each QRF seed site's rng_version names
+            # the installed scikit-learn.
+            # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again
+            # the same way, and through microcosm.fit.qrf's attested bytes.
+            # microcosm#1760 moves it again: the US cross-grain declarations,
+            # the feed re-pin to Chronicle 13294b93 with its registers, the
+            # district record set and seat 98 in congressional_district_geography
+            # (through the seed protocol), and the set order of exclude and
+            # left_out_levels in the target sets. The national_state exclusion
+            # that loses its known-gap hold-out moves it again (microcosm#1760).
+            # The local modes' two district rules leave the target sets when
+            # the compile nests every district row in one call (microcosm#1760).
+            # The move of the SOI rows to tax year 2023 moves it again: the feed
+            # and county pins with their scopes, the registers, the
+            # declarations, and the district record set and source plan
+            # (microcosm#1760). The county rows' move into the compile moves it
+            # again: in the target sets, two compiled clauses of the county mode
+            # replace its two built county entries (microcosm#1760). The
+            # population rows' move into the compile moves it again: three
+            # compiled clauses of each local mode replace its built population
+            # entry, and the ladder population's source text changes
+            # (microcosm#1760, decision 4).
+            "spec_sha256": '633c2d2712f75b8bc592cc9ccc7eb6e6e4a2d39386a50efbe6c1fe6ec7b9fecd',
         },
     }
 

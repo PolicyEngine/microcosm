@@ -7,8 +7,13 @@ county families. See docs/us-acs-local-county-rung.md for the input contract.
 
 County facts come from their own pinned file (``--county-facts``, pinned by
 ``us/chronicle_county_facts.json``, microcosm#922), never from ``--feed``:
-:func:`prepare_run` loads it once into ``surface.county_facts``; county steps
-read ``surface.county_facts.rows`` and never reopen the file or ``--feed``.
+:func:`load_run_county_facts` loads it once, before the compile. The compile
+makes the county rows from it in its one call (microcosm#1760), and they
+reach this module as compiled targets of the ``state_county`` mode
+(``surface.registry``). The county steps here read ``surface.county_facts``
+and never reopen the file or ``--feed``: :func:`prepare_run` checks that the
+ladder's counties are the compiled county rows' counties, and
+:func:`attach_surface` gives the county rows their matrix rows.
 """
 
 from __future__ import annotations
@@ -27,6 +32,8 @@ import us_acs_local_cd_surface as cd_surface
 from scipy import sparse
 
 from microcosm.build import target_holdouts
+from microcosm.build.cross_grain_controls import sum_of_lower_rows
+from microcosm.build.target_matrix import split_parent_rows
 from microcosm.build.us_runtime.local_target_construction import (
     COUNTY_HOLDOUT,
     us_holdout_pass,
@@ -45,12 +52,6 @@ RELIABILITY_FILENAME = "county_reliability.json"
 RELIABILITY_CSV_FILENAME = "county_reliability.csv"
 SUPPORT_FILENAME = "county_support.json"
 SURFACE_FILENAME = "county_surface.json"
-#: Where --county-drop-empty-soi-rows records each dropped SOI row: the
-#: county_surface.json receipt, the run identity, and the reliability report's
-#: top level, county cells and CSV column (microcosm#922).
-ZERO_MEASURE_SOI_ROWS_DROPPED = "zero_measure_soi_rows_dropped"
-#: The fields of a dropped row that the run identity keeps.
-_DROPPED_ROW_IDENTITY_FIELDS = ("target", "county_fips", "cell_members", "concept")
 #: Materialize-time validation inputs (microcosm#922): the public county
 #: design and the household measures it is scored on. Neither is a target:
 #: they never enter the registry, roles, matrix or loss.
@@ -184,16 +185,16 @@ def ladder_county_overlaps(ladder, county_column=COUNTY_COLUMN):
 def with_county_populations(
     ladder, populations, geographies, *, county_column=COUNTY_COLUMN
 ):
-    """Aggregate ladder overlaps, then reconcile counties to state levels."""
+    """Add the ladder's county populations: its overlaps summed by county.
+
+    The counties are those of ``county_column`` (:func:`ladder_county_overlaps`).
+    These are the ladder's own 2020 counts. The compile divides each state's
+    Census total by them, with the shared cross-grain operator (decision 4 of
+    microcosm#1760, ``target_nesting.LadderPopulations``).
+    """
     if "county" not in geographies:
         return populations
     result = {key: dict(value) for key, value in populations.items()}
-    if "state" not in result:
-        states = np.asarray(ladder.puma) // 100_000
-        result["state"] = {
-            int(state): float(np.asarray(ladder.puma_population)[states == state].sum())
-            for state in np.unique(states)
-        }
     if county_column == COUNTY_COLUMN_2023:
         _pumas, overlap_counties, overlap_values = ladder_county_overlaps(
             ladder, county_column
@@ -209,12 +210,10 @@ def with_county_populations(
         or (values < 0).any()
     ):
         raise ValueError("County overlap populations must be finite and nonnegative.")
-    # The shared cross-grain operator divides each state's total among its
-    # counties (microcosm#1760): each county takes its overlap population
-    # times the state total over the sum of its state's overlap populations.
-    result["county"] = _target_nesting().county_population_rows(
-        result["state"], counties, values
-    )
+    result["county"] = {
+        int(code): sum_of_lower_rows(values[counties == code])
+        for code in np.unique(counties)
+    }
     return result
 
 
@@ -304,55 +303,7 @@ def population_spec(name, value, *, period=2024):
 
 
 _broad_parent = _target_nesting().is_broad_state_parent
-
-
-@dataclasses.dataclass(frozen=True)
-class CountySurface:
-    specs: tuple
-    receipt: dict
-
-
 county_code_of = _target_nesting().county_code_of
-
-
-def state_county_soi_surface(
-    state_specs,
-    facts,
-    county_populations,
-    *,
-    combined_cells=DECLARED_SOI_COMBINED_CELLS,
-    factor_band: float = COUNTY_SOI_FACTOR_BAND,
-):
-    """Rebase complete county fact blocks onto existing broad state totals.
-
-    Every state must carry county return count and AGI with unsliced state
-    parents. Other measures require both county facts and a state parent.
-    A county absent from a block is refused unless ``combined_cells`` declares
-    it, with its host present: then one child row covers both counties, its
-    share is the host's published value over the state's published sum, and
-    ``cross_grain_members`` lists the member counties.
-
-    A state whose factor (its state row over the sum of its county facts) is
-    more than ``factor_band`` from its measure's median across states loses
-    its county rows of that measure; the receipt names it under
-    ``bridge.unbound``, and its state row stays.
-
-    The work is in
-    :func:`microcosm.build.us_runtime.target_nesting.county_soi_surface`: the
-    shared cross-grain operator divides each state row among its county cells
-    (microcosm#1760).
-    """
-    surface = _target_nesting().county_soi_surface(
-        state_specs,
-        facts,
-        county_populations,
-        combined_cells=combined_cells,
-        factor_band=factor_band,
-        soi_mode=SOI_MODE,
-    )
-    return CountySurface(surface.specs, surface.receipt)
-
-
 cell_members = _target_nesting().cell_members
 
 
@@ -364,7 +315,10 @@ def split_state_rows(
     A child row covers its member set (``cell_members``): one county, or a
     declared combined SOI cell. Member sets of one parent never overlap and
     cover every household of the parent's state, so each household falls in
-    exactly one child row of each parent.
+    exactly one child row of each parent. The split itself is the shared
+    ``target_matrix.split_parent_rows`` (microcosm#1760); the county rules
+    (a cell stays in its state, every household of the state is in a cell)
+    are checked here first.
     """
     codes = county_codes(households, county_column=county_column)
     matrix = sparse.csr_array(state_matrix)
@@ -373,42 +327,33 @@ def split_state_rows(
             "State target matrix is not aligned with specs and households."
         )
     by_name = {spec.name: index for index, spec in enumerate(state_specs)}
+    parents = [by_name[spec.metadata[PARENT_KEY]] for spec in county_specs]
+    members = [cell_members(spec.metadata) for spec in county_specs]
     blocks = defaultdict(list)
-    for index, spec in enumerate(county_specs):
-        blocks[spec.metadata[PARENT_KEY]].append(index)
-    rows, cols, data = [], [], []
-    for parent_name, indices in blocks.items():
-        parent_index = by_name[parent_name]
+    for index, parent_index in enumerate(parents):
+        blocks[parent_index].append(index)
+    for parent_index, indices in blocks.items():
         parent = state_specs[parent_index]
-        child_members = [
-            cell_members(county_specs[index].metadata) for index in indices
-        ]
-        flat = [code for members in child_members for code in members]
+        flat = [code for index in indices for code in members[index]]
         if len(set(flat)) != len(flat):
-            raise ValueError(f"County rows of {parent_name} overlap.")
+            raise ValueError(f"County rows of {parent.name} overlap.")
         state = int(parent.metadata["state_fips"])
         if any(code // 1000 != state for code in flat):
-            raise ValueError(f"County rows of {parent_name} leave its state.")
+            raise ValueError(f"County rows of {parent.name} leave its state.")
         present = codes // 1000 == state
         if not np.isin(codes[present], flat).all():
-            raise ValueError(f"Households of {parent_name} fall in no county row.")
+            raise ValueError(f"Households of {parent.name} fall in no county row.")
         start, end = matrix.indptr[parent_index : parent_index + 2]
-        positions, values = matrix.indices[start:end], matrix.data[start:end]
-        if np.any(codes[positions] // 1000 != state):
+        if np.any(codes[matrix.indices[start:end]] // 1000 != state):
             raise ValueError(
-                f"State row {parent_name} contains households outside its state."
+                f"State row {parent.name} contains households outside its state."
             )
-        for index, members in zip(indices, child_members, strict=True):
-            selected = np.isin(codes[positions], members)
-            rows.append(np.full(int(selected.sum()), index, np.int32))
-            cols.append(positions[selected].astype(np.int32))
-            data.append(values[selected])
-    return sparse.csr_array(
-        (
-            _concatenate(data, matrix.dtype),
-            (_concatenate(rows, np.int32), _concatenate(cols, np.int32)),
-        ),
-        shape=(len(county_specs), len(households)),
+    return split_parent_rows(
+        matrix,
+        parents,
+        members,
+        codes,
+        parent_names=[spec.name for spec in state_specs],
     )
 
 
@@ -416,10 +361,12 @@ def split_state_rows(
 # ACS county families (microcosm#922)
 # ---------------------------------------------------------------------------
 
-ACS_SOURCE_NAME = "census_acs"
-ACS_TABLES = "ACS 2020-2024 5-year"
-ACS_HOUSEHOLDS_FAMILY = "acs_households"
-ACS_HOUSEHOLDS_MEASURE = "B11001_001E"
+#: The ACS households rows are compiled targets now: the compile makes them
+#: from the county facts (``us_runtime.target_nesting``, microcosm#1760).
+ACS_SOURCE_NAME = _target_nesting().ACS_SOURCE_NAME
+ACS_TABLES = _target_nesting().ACS_TABLES
+ACS_HOUSEHOLDS_FAMILY = _target_nesting().ACS_HOUSEHOLDS_FAMILY
+ACS_HOUSEHOLDS_MEASURE = _target_nesting().ACS_HOUSEHOLDS_MEASURE
 #: Spine tags of the staging household table (``household_spine``).
 ACS_SPINE = "acs_2024_1yr"
 DONOR_SPINE = "asec_puf"
@@ -489,6 +436,16 @@ OTHER_INCOME_COLUMNS = (
 #: already counts partnership income, so on ACS records these donor leaves
 #: are zeroed in the income approximation (the pilot's rule).
 DONOR_ONLY_OTHER_INCOME_COLUMNS = ("partnership_income", "s_corp_income")
+#: Every person column :func:`household_validation_measures` reads besides
+#: the household membership. The materialize stage keeps these on the frame
+#: it holds after the engine pass (``frame_for_later_steps`` in
+#: ``build_us_acs_local_release.py``).
+VALIDATION_PERSON_COLUMNS = (
+    *EARNINGS_COLUMNS,
+    *DONOR_PARTNERSHIP_EARNINGS_COLUMNS,
+    *OTHER_INCOME_COLUMNS,
+    *DONOR_ONLY_OTHER_INCOME_COLUMNS,
+)
 #: ACS B19001 household income brackets: estimate id, its income_range
 #: dimension value in the county facts, and [lower, upper) dollar bounds.
 #: Income below zero falls in the first bracket, as in ACS.
@@ -568,107 +525,9 @@ VALIDATION_FAMILIES = (
 MEDIAN_INCOME_MEASURE = "B19013_001E"
 
 
-def _moe_id(measure_id):
-    return measure_id[:-1] + "M"
-
-
-def acs_county_values(facts, measure_ids, *, required=None):
-    """``{measure: {county: (estimate, moe or None, name)}}`` from ACS rows.
-
-    Reads every record set (B01003 splits its counties across two). Trains
-    and scores on estimates only: a row is an estimate exactly when its
-    ``statistic`` is ``estimate`` and its id ends in ``E``; its margin of
-    error (id ending ``M``) is carried when present and never required.
-    Duplicate, negative or nonfinite estimates are refused. With
-    ``required`` (county codes), every measure must cover exactly those
-    counties.
-    """
-    wanted = set(measure_ids)
-    moe_ids = {_moe_id(measure): measure for measure in wanted}
-    estimates = {measure: {} for measure in wanted}
-    margins = {measure: {} for measure in wanted}
-    for fact in facts:
-        observed = fact.get("observed_measure", {})
-        if observed.get("source_name") != ACS_SOURCE_NAME:
-            continue
-        measure = observed.get("source_measure_id")
-        if measure not in wanted and measure not in moe_ids:
-            continue
-        statistic = (fact.get("dimensions") or {}).get("statistic")
-        is_estimate = measure in wanted
-        if statistic != ("estimate" if is_estimate else "margin_of_error"):
-            raise ValueError(
-                f"ACS county fact {measure} carries statistic {statistic!r}; "
-                "an id ending E is an estimate and one ending M its margin of error."
-            )
-        code = county_code_of(fact, source="ACS")
-        value = float(fact["value"])
-        target = estimates[measure] if is_estimate else margins[moe_ids[measure]]
-        if code in target:
-            raise ValueError(f"Duplicate ACS county fact {measure} for {code:05d}.")
-        if not math.isfinite(value) or value < 0:
-            raise ValueError(
-                f"ACS county fact {measure} for {code:05d} must be finite and "
-                f"nonnegative, got {value!r}."
-            )
-        target[code] = (value, str((fact.get("geography") or {}).get("name", "")))
-    result = {}
-    for measure in sorted(wanted):
-        values = estimates[measure]
-        if required is not None:
-            expected = {int(code) for code in required}
-            missing = sorted(expected - values.keys())
-            extra = sorted(values.keys() - expected)
-            if missing or extra:
-                raise ValueError(
-                    f"Incomplete ACS county inventory for {measure}: "
-                    f"missing={[f'{code:05d}' for code in missing][:20]} "
-                    f"({len(missing)}), unexpected="
-                    f"{[f'{code:05d}' for code in extra][:20]} ({len(extra)}). "
-                    "County facts, ladder and county column must use matching "
-                    "boundaries."
-                )
-        result[measure] = {
-            code: (
-                value,
-                margins[measure][code][0] if code in margins[measure] else None,
-                name,
-            )
-            for code, (value, name) in sorted(values.items())
-        }
-    return result
-
-
+_moe_id = _target_nesting()._moe_id
+acs_county_values = _target_nesting().acs_county_values
 acs_households_parent_name = _target_nesting().acs_households_parent_name
-
-
-def acs_household_surface(facts, county_populations, *, period=2024):
-    """State households parents and their county children (trained, levels).
-
-    Each state parent is the sum of its counties' ACS B11001_001E values, a
-    new state target that moves state household counts to ACS 5-year levels;
-    its county children split it by county share, so they sum to it. The
-    measure counts households outside ACS group quarters
-    (:func:`household_universe`). ACS margins of error ride in metadata.
-
-    The work is in
-    :func:`microcosm.build.us_runtime.target_nesting.county_acs_household_surface`:
-    the shared cross-grain operator divides each state's sum among its
-    counties (microcosm#1760).
-    """
-    values = acs_county_values(
-        facts, [ACS_HOUSEHOLDS_MEASURE], required=county_populations
-    )[ACS_HOUSEHOLDS_MEASURE]
-    surface = _target_nesting().county_acs_household_surface(
-        values,
-        county_populations,
-        period=period,
-        source_name=ACS_SOURCE_NAME,
-        tables=ACS_TABLES,
-        family=ACS_HOUSEHOLDS_FAMILY,
-        measure=ACS_HOUSEHOLDS_MEASURE,
-    )
-    return CountySurface(surface.specs, surface.receipt)
 
 
 def _spines(households):
@@ -1196,15 +1055,46 @@ def target_record(spec):
         "geography_level"
     )
     # The parent, control, factor and value before are on the record already.
-    for key in ("county_fips", "county_population", "state_population", MEMBERS_KEY):
+    # The populations of the pro-rata baseline are the ladder's
+    # (attach_county_populations).
+    for key in ("county_fips", MEMBERS_KEY):
         if key in spec.metadata:
-            value = spec.metadata[key]
-            record[key] = (
-                float(value)
-                if key in {"county_population", "state_population"}
-                else value
-            )
+            record[key] = spec.metadata[key]
     return record
+
+
+def attach_county_populations(records, populations, args):
+    """Give each county row of a county run its county and state populations.
+
+    The county hold-out's pro-rata baseline reads them from the records
+    (``us/local_target_construction.json``). The compile makes the county
+    rows from the county facts alone, so they carry no population: here a
+    row's county population is the ladder population of its member counties
+    (two for a combined cell), and its state population that of every
+    county of its state. Another run's records are left as they are.
+    """
+
+    if args.soi_mode != SOI_MODE:
+        return
+    counties = populations["county"]
+    by_state = defaultdict(list)
+    for code, population in counties.items():
+        by_state[int(code) // 1000].append(population)
+    states = {state: sum_of_lower_rows(values) for state, values in by_state.items()}
+    for record in records:
+        if record.get("geography_level") != "county" or not record.get(PARENT_KEY):
+            continue
+        members = cell_members(record)
+        absent = [member for member in members if member not in counties]
+        if absent:
+            raise SystemExit(
+                f"County row {record['name']} covers counties {absent} that the "
+                "ladder does not hold; its pro-rata baseline has no population."
+            )
+        record["county_population"] = sum_of_lower_rows(
+            counties[member] for member in members
+        )
+        record["state_population"] = states[members[0] // 1000]
 
 
 def assign_target_roles(
@@ -1470,7 +1360,7 @@ def reliability_report(
 
 
 #: Columns of the flat per-county reliability CSV, in order.
-def reliability_csv_columns(*, zero_measure_soi_rows=False):
+def reliability_csv_columns():
     columns = [
         "county_fips",
         "state_fips",
@@ -1496,10 +1386,6 @@ def reliability_csv_columns(*, zero_measure_soi_rows=False):
         "median_household_income_public",
         "median_household_income_estimate",
     ]
-    # Only a --county-drop-empty-soi-rows run has this column, so every other
-    # run's CSV keeps its bytes.
-    if zero_measure_soi_rows:
-        columns.append(ZERO_MEASURE_SOI_ROWS_DROPPED)
     return columns
 
 
@@ -1509,12 +1395,9 @@ def reliability_csv(report):
     import io
 
     provisional = bool(report.get("grade_rule", {}).get("provisional", True))
-    dropped = ZERO_MEASURE_SOI_ROWS_DROPPED in report
     stream = io.StringIO()
     writer = csv.DictWriter(
-        stream,
-        fieldnames=reliability_csv_columns(zero_measure_soi_rows=dropped),
-        lineterminator="\n",
+        stream, fieldnames=reliability_csv_columns(), lineterminator="\n"
     )
     writer.writeheader()
 
@@ -1559,10 +1442,6 @@ def reliability_csv(report):
             entry = families.get(name) or {}
             row[f"{name}_abs_rel_error"] = entry.get("abs_rel_error")
             row[f"{name}_pro_rata_abs_rel_error"] = entry.get("pro_rata_abs_rel_error")
-        if dropped:
-            row[ZERO_MEASURE_SOI_ROWS_DROPPED] = ";".join(
-                cell.get(ZERO_MEASURE_SOI_ROWS_DROPPED) or []
-            )
         writer.writerow({key: cell_value(value) for key, value in row.items()})
     return stream.getvalue()
 
@@ -2221,45 +2100,6 @@ def apply_recorded_support(frame, identity, checkpoint_dir):
     return with_household_table(frame, households)
 
 
-def zero_measure_soi_rows(specs, households, empty, *, county_column=COUNTY_COLUMN):
-    """The empty county SOI rows whose county cell has households.
-
-    The state SOI rows store no zero, so a county whose households all have a
-    zero measure (every household's AGI exactly 0, say) gets an empty row
-    although it has households. Each record names the row, its county cell,
-    concept and target, and the cell's household count.
-    """
-    codes = county_codes(households, county_column=county_column)
-    counts = defaultdict(int)
-    for code in codes.tolist():
-        counts[int(code)] += 1
-    empty = set(empty)
-    rows = []
-    for spec in specs:
-        if spec.name not in empty:
-            continue
-        members = cell_members(spec.metadata)
-        in_cell = sum(counts.get(member, 0) for member in members)
-        if in_cell == 0:
-            continue
-        rows.append(
-            {
-                "target": spec.name,
-                "county_fips": str(spec.metadata["county_fips"]),
-                "cell_members": [f"{member:05d}" for member in members],
-                "concept": spec.metadata.get("source_measure_id"),
-                "parent": spec.metadata.get(PARENT_KEY),
-                "target_value": float(spec.value),
-                "households": int(in_cell),
-                "reason": (
-                    "every household in the county cell has a zero measure, "
-                    "and the state row stores no zero"
-                ),
-            }
-        )
-    return rows
-
-
 def require_support(dropped, *, capped_smoke=False):
     if dropped and not capped_smoke:
         raise SystemExit(
@@ -2294,25 +2134,6 @@ def add_arguments(parser):
             "ladder population is positive but which has no household "
             f"(default {DEFAULT_COUNTY_MIN_SUPPORT}; 0 disables the step). "
             "Every move is recorded in county_support.json."
-        ),
-    )
-    parser.add_argument(
-        "--county-drop-empty-soi-rows",
-        action="store_true",
-        help=(
-            "Drop, with a receipt in county_surface.json, the run identity and "
-            "the county reliability report (its cells and CSV), "
-            "a county IRS SOI row that is empty although the county has "
-            "households: every household's measure is 0 (for example AGI), "
-            "and the state row stores no zero. Without the flag such a row "
-            "refuses the run after the engine pass. A county with no household "
-            "is refused either way. Off by default; passing it is a reviewed "
-            "decision (microcosm#922). Temporary for the County Files proof "
-            "of concept (microcosm#1647); removal tracked in microcosm#1661. "
-            "Do not use for the final County Files build: there a county "
-            "whose row would be empty needs a "
-            "real fix (more household support or a declared cell with its "
-            "own ruling), not a dropped target."
         ),
     )
 
@@ -2354,6 +2175,30 @@ def _validate_county_facts(args, parser, geographies):
         parser.error("--county-facts must not be the --feed file.")
 
 
+def refuse_run(args, message, error=None):
+    """Write the refusal to ``county_surface.json`` and stop the run."""
+
+    args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    (args.checkpoint_dir / SURFACE_FILENAME).write_text(
+        json.dumps({"status": "refused", "error": message})
+    )
+    raise SystemExit(message) from error
+
+
+def load_run_county_facts(args):
+    """Read the pinned county facts of a county run, before the compile.
+
+    The compile makes the county rows from them, and the later county steps
+    read what this returns. A file that the loader refuses stops the run
+    with the refusal written to ``county_surface.json``.
+    """
+
+    try:
+        return _load_county_facts(args)
+    except (ValueError, OSError) as error:
+        refuse_run(args, str(error), error)
+
+
 def _load_county_facts(args):
     """Read the pinned county facts once and record their receipt on args."""
 
@@ -2389,6 +2234,39 @@ def validate_arguments(args, parser):
     _validate_county_facts(args, parser, geographies)
 
 
+def engine_and_county_specs(specs):
+    """The specs that the engine materializes, and the county rows.
+
+    The county rows are the compiled IRS SOI county rows and the ACS
+    households rows, state and county: their matrix rows are their parents'
+    rows split by county, or the households' own rows
+    (:func:`attach_surface`). The mode's clause order puts them after the
+    other rows, so the two lists keep the order of ``specs``.
+    """
+
+    engine, county = [], []
+    for spec in specs:
+        if spec.family == ACS_HOUSEHOLDS_FAMILY or (
+            spec.family == "irs_soi"
+            and spec.metadata.get("ledger_geography_level") == "county"
+        ):
+            county.append(spec)
+        elif county:
+            raise ValueError(
+                f"{spec.name} follows the county rows; the county rows come "
+                "last in a mode's selection."
+            )
+        else:
+            engine.append(spec)
+    return engine, county
+
+
+#: Refuse a ladder whose counties are not those of the county facts. The
+#: compile runs it in its population tier (microcosm#1760), before any
+#: household is read.
+require_county_boundaries = _target_nesting().require_county_boundaries
+
+
 def prepare_run(args, geographies, populations, *, surface=None):
     # Validation inputs describe one materialization; a new one replaces them.
     for name in (VALIDATION_DESIGN_FILENAME, VALIDATION_MEASURES_FILENAME):
@@ -2413,27 +2291,22 @@ def prepare_run(args, geographies, populations, *, surface=None):
     }:
         raise SystemExit("--soi-mode state_county requires soi in --families.")
     if args.soi_mode == SOI_MODE and surface is not None:
-        args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        facts = getattr(surface, "county_facts", None)
+        if facts is None:
+            refuse_run(
+                args,
+                "The compile read no county facts; a state_county run loads them "
+                "before the compile (load_run_county_facts).",
+            )
+        # The compile refused ladder counties that are not the county facts'
+        # (its population tier, microcosm#1760), so the compiled county
+        # populations are the facts' counties.
         try:
-            surface.county_facts = _load_county_facts(args)
-            surface.county_surface = state_county_soi_surface(
-                surface.registry.specs,
-                surface.county_facts.rows,
-                populations["county"],
-            )
-            # Refuse incomplete ACS inventories, duplicates, negatives and
-            # zero denominators here, before the engine pass.
-            surface.acs_households = acs_household_surface(
-                surface.county_facts.rows, populations["county"]
-            )
             surface.county_validation_design = county_validation_design(
-                surface.county_facts.rows, populations["county"]
+                facts.rows, populations["county"]
             )
         except (ValueError, OSError) as error:
-            (args.checkpoint_dir / "county_surface.json").write_text(
-                json.dumps({"status": "refused", "error": str(error)})
-            )
-            raise SystemExit(str(error)) from error
+            refuse_run(args, str(error), error)
 
 
 def check_support(frame, populations, args, *, household_agi=None):
@@ -2600,28 +2473,37 @@ def load_validation_inputs(checkpoint_dir, receipt):
 
 
 def attach_surface(surface, materialized, frame, populations, args):
+    """Give the compiled county rows of a county run their matrix rows.
+
+    The compile made the county rows (``surface.registry``, microcosm#1760):
+    an SOI county row's matrix row is its parent's stored row restricted to
+    the county's households, and an ACS households row counts the households
+    of its state or county. A row with a value and no household measure is
+    refused, unless ``--county-drop-empty-soi-rows`` drops it with a receipt.
+    """
+
     if args.soi_mode != SOI_MODE:
         return materialized.compiled_specs, materialized.matrix
     column = getattr(args, "county_column", COUNTY_COLUMN)
     facts = getattr(surface, "county_facts", None)
     if facts is None:
-        message = (
-            "prepare_run did not load the county facts; refusing to reopen "
-            "the county facts file during attach_surface. Re-run --stage materialize."
+        refuse_run(
+            args,
+            "The compile read no county facts; refusing to reopen the county "
+            "facts file during attach_surface. Re-run --stage materialize.",
         )
-        args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        (args.checkpoint_dir / SURFACE_FILENAME).write_text(
-            json.dumps({"status": "refused", "error": message})
+    _engine, county_rows = engine_and_county_specs(surface.registry.specs)
+    soi_specs = [spec for spec in county_rows if spec.family != ACS_HOUSEHOLDS_FAMILY]
+    acs_specs = [spec for spec in county_rows if spec.family == ACS_HOUSEHOLDS_FAMILY]
+    county_receipts = getattr(surface, "county_receipts", None) or {}
+    soi_receipt = county_receipts.get("soi")
+    acs_receipt = county_receipts.get("households")
+    if soi_receipt is None or acs_receipt is None:
+        refuse_run(
+            args,
+            "The compile recorded no county receipt; a state_county run "
+            "compiles its county rows with the county facts.",
         )
-        raise SystemExit(message)
-    county = getattr(surface, "county_surface", None)
-    if county is None:
-        county = state_county_soi_surface(
-            materialized.compiled_specs, facts.rows, populations["county"]
-        )
-    acs = getattr(surface, "acs_households", None)
-    if acs is None:
-        acs = acs_household_surface(facts.rows, populations["county"])
     design = getattr(surface, "county_validation_design", None)
     if design is None:
         design = county_validation_design(facts.rows, populations["county"])
@@ -2629,40 +2511,30 @@ def attach_surface(surface, materialized, frame, populations, args):
     matrix = split_state_rows(
         materialized.compiled_specs,
         materialized.matrix,
-        county.specs,
+        soi_specs,
         households,
         county_column=column,
     )
-    acs_matrix = acs_household_rows(households, acs.specs, county_column=column)
+    acs_matrix = acs_household_rows(households, acs_specs, county_column=column)
     # A positive target with only zero household measures is unsupported too.
     empty = [
         spec.name
-        for rows, specs in ((matrix, county.specs), (acs_matrix, acs.specs))
+        for rows, specs in ((matrix, soi_specs), (acs_matrix, acs_specs))
         for index, spec in enumerate(specs)
         if spec.value != 0 and rows.indptr[index] == rows.indptr[index + 1]
     ]
     receipt = {
-        **county.receipt,
-        "acs_households": acs.receipt,
+        "soi_mode": SOI_MODE,
+        **soi_receipt,
+        "acs_households": acs_receipt,
         "unsupported_targets": empty,
     }
-    refused = empty
-    if getattr(args, "county_drop_empty_soi_rows", False):
-        # Only SOI rows of counties that have households; an ACS households
-        # row or a county without households is still refused.
-        dropped = zero_measure_soi_rows(
-            county.specs, households, empty, county_column=column
-        )
-        receipt[ZERO_MEASURE_SOI_ROWS_DROPPED] = dropped
-        args.zero_measure_soi_rows_dropped = dropped
-        names = {row["target"] for row in dropped}
-        refused = [name for name in empty if name not in names]
     (args.checkpoint_dir / SURFACE_FILENAME).write_text(json.dumps(receipt, indent=2))
     require_support(
-        refused,
+        empty,
         capped_smoke=bool(args.allow_partial_geography and args.sample_fraction < 1),
     )
-    county_specs = [*county.specs, *acs.specs]
+    county_specs = [*soi_specs, *acs_specs]
     matrix = sparse.vstack([matrix, acs_matrix], format="csr")
     if empty:
         unsupported = set(empty)
@@ -2675,7 +2547,7 @@ def attach_surface(surface, materialized, frame, populations, args):
         county_specs = [county_specs[index] for index in keep]
     args.county_targets_dropped = empty
     args.county_acs_households_receipt = {
-        key: acs.receipt[key]
+        key: acs_receipt[key]
         for key in (
             "family",
             "source_measure_id",
@@ -2689,7 +2561,7 @@ def attach_surface(surface, materialized, frame, populations, args):
     args.county_validation_receipt = _write_validation_inputs(
         args.checkpoint_dir, design, arrays, measure_report
     )
-    surface.soi_receipt.update(county.receipt)
+    surface.soi_receipt.update(soi_receipt)
     return [*materialized.compiled_specs, *county_specs], sparse.vstack(
         [materialized.matrix, matrix], format="csr"
     )
@@ -2717,15 +2589,6 @@ def run_metadata(args, county_holdout):
         "county_holdout": county_holdout,
         "county_targets_dropped": getattr(args, "county_targets_dropped", []),
     }
-    # Recorded only when set, so every other run identity keeps its bytes.
-    if getattr(args, "county_drop_empty_soi_rows", False):
-        metadata["county_drop_empty_soi_rows"] = True
-        # Each dropped row's county cell, for the reliability report: the
-        # calibrate stage grades those counties without the row.
-        metadata[ZERO_MEASURE_SOI_ROWS_DROPPED] = [
-            {field: row[field] for field in _DROPPED_ROW_IDENTITY_FIELDS}
-            for row in getattr(args, "zero_measure_soi_rows_dropped", [])
-        ]
     # Only a run that read county facts (or ran the county support step)
     # records them, so a no-county run identity keeps its pre-county bytes.
     for key, attribute in (
@@ -2738,6 +2601,34 @@ def run_metadata(args, county_holdout):
         if receipt is not None:
             metadata[key] = receipt
     return metadata
+
+
+#: The run identity keys that --county-drop-empty-soi-rows wrote. The County
+#: Files proof of concept (microcosm#1647) dropped empty county SOI rows with
+#: it; the flag is removed (microcosm#1661).
+DROPPED_SOI_ROWS_IDENTITY_KEYS = (
+    "county_drop_empty_soi_rows",
+    "zero_measure_soi_rows_dropped",
+)
+
+
+def refuse_dropped_soi_rows(identity):
+    """Refuse a run identity that records --county-drop-empty-soi-rows.
+
+    This code neither drops empty county SOI rows nor marks dropped rows in
+    the county reliability report, so a stage that loads such an identity
+    refuses it instead of ignoring the field.
+    """
+    recorded = [key for key in DROPPED_SOI_ROWS_IDENTITY_KEYS if key in identity]
+    if recorded:
+        raise SystemExit(
+            f"The run identity records {', '.join(recorded)}: it was "
+            "materialized with --county-drop-empty-soi-rows, the County Files "
+            "proof of concept's drop of empty county SOI rows (microcosm#1647). "
+            "That flag is removed (microcosm#1661), and this code does not "
+            "mark dropped rows in the county reliability report. Re-run "
+            "--stage materialize."
+        )
 
 
 def struct_columns(
@@ -2902,40 +2793,7 @@ def _bound_report(summary, identity):
     report["unsupported_targets"] = identity.get("county_targets_dropped", [])
     if identity.get("county_support"):
         report["minimum_support"] = identity["county_support"]
-    if identity.get("county_drop_empty_soi_rows"):
-        _mark_dropped_soi_rows(report, identity)
     return report
-
-
-def _mark_dropped_soi_rows(report, identity):
-    """Name each SOI row --county-drop-empty-soi-rows dropped in its cells.
-
-    Calibration grades such a county without the row, so its cell and the CSV
-    say which rows it lacks; a combined cell's row marks every member county.
-    Every cell gets the list, empty when no row of its own was dropped.
-    """
-    rows = identity.get(ZERO_MEASURE_SOI_ROWS_DROPPED)
-    if rows is None:
-        if identity.get("county_targets_dropped"):
-            raise SystemExit(
-                "The run identity records --county-drop-empty-soi-rows and "
-                "dropped county targets, but not the dropped rows' county "
-                "cells (materialized by older code); re-run --stage "
-                "materialize with this code."
-            )
-        rows = []
-    cells = report["counties"]
-    for cell in cells.values():
-        cell[ZERO_MEASURE_SOI_ROWS_DROPPED] = []
-    for row in rows:
-        for member in row["cell_members"]:
-            if member not in cells:
-                raise SystemExit(
-                    f"Dropped SOI row {row['target']} covers county {member}, "
-                    "which the county reliability report does not grade."
-                )
-            cells[member][ZERO_MEASURE_SOI_ROWS_DROPPED].append(row["target"])
-    report[ZERO_MEASURE_SOI_ROWS_DROPPED] = json.loads(json.dumps(rows))
 
 
 def feed_path(feed):
@@ -3017,8 +2875,6 @@ def refresh_recipe(command, materialize_rss):
     # or the run predates it), so its replay must turn the step off too.
     support = materialize_rss.get("county_support") or {}
     command += f" --county-min-support {int(support.get('households_per_county', 0))}"
-    if materialize_rss.get("county_drop_empty_soi_rows"):
-        command += " --county-drop-empty-soi-rows"
     return command
 
 

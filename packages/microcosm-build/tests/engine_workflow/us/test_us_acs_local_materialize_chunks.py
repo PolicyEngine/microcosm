@@ -6,7 +6,7 @@ engine batches (``--batch``), and assembles the targets-by-households CSR
 float32 matrix of the targets it compiles. This test runs it with the real
 engine on six households. Nothing in it is replaced: the input projection, the
 reviewed-null fill, the population-aggregate refusal that several chunks turn
-on, and chunk 0's direct check of one district row per carrier all run. The
+on, and chunk 0's direct check of one district row of each concept all run. The
 test only wraps the release tool's ``_dataset_from_frame`` to record how many
 households each engine batch holds.
 
@@ -21,19 +21,31 @@ household.
 
 The targets are the local build's default families: SNAP amounts and
 household counts, Medicaid enrollment, and IRS SOI state rows with district
-rows split from geography-free carriers under state parents.
+rows split from their state parents, beside district rows that name no parent
+and are materialized directly.
 ``engine_free/us/test_us_acs_local_sparse_cd.py`` checks the same comparison
 over more layouts with a fake engine.
+
+A second test runs the chunks in the shared worker pool, as materialize does
+unless ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` is ``serial``: each spawned
+worker loads policyengine-us and the release tools itself and reads only its
+chunks' file. One and three workers must give the serial run's matrix and
+district split counts byte for byte.
 """
 
 from __future__ import annotations
 
 import json
+import os
 
 import numpy as np
 import pandas as pd
 
 from microcosm.build.cross_grain import PARENT_KEY
+from microcosm.build.us_runtime.local_materialize_pool import (
+    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
+    plan_local_materialize_workers,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import load_tool_module
 from test_support.microcosm_build.us_batched_target_materialization import (
@@ -42,6 +54,9 @@ from test_support.microcosm_build.us_batched_target_materialization import (
 )
 from test_support.microcosm_build.us_local_materialize_chunks import (
     assert_same_surface,
+)
+from test_support.microcosm_build.worker_pool_identity import (
+    assert_identical_across_worker_counts,
 )
 
 #: (household_id, state_fips, congressional_district_geoid). District 602
@@ -229,10 +244,11 @@ def _summary(tmp_path):
 
 
 def _directly_checked_districts(materialized) -> set[str]:
-    """Districts of the rows chunk 0 materialized directly, one per carrier."""
+    """Districts of the rows chunk 0 materialized directly, one per concept."""
 
     return {
-        entry["target"].split("_")[1] for entry in materialized.carrier_check["checked"]
+        entry["target"].split("_")[1]
+        for entry in materialized.district_split_check["checked"]
     }
 
 
@@ -263,11 +279,12 @@ def test_every_chunk_and_batch_size_gives_the_one_chunk_target_matrix(
         ), label
         assert batch_households == list(batches), label
         assert _directly_checked_districts(materialized) == {checked_district}, label
-        assert materialized.carrier_check["all_equal"] is True, label
-        # Three state AGI and three state return-count parents, every chunk.
-        assert materialized.carrier_check["parent_blocks_checked"] == 6 * len(
-            chunk_sizes
-        ), label
+        check = materialized.district_split_check
+        assert check["all_equal"] is True, label
+        # The AGI and return-count rows of every district, under three state
+        # AGI and three state return-count parents.
+        assert check["district_rows_split"] == 2 * len(_DISTRICTS), label
+        assert check["parents"] == 6, label
         return materialized
 
     reference = materialize(*_REFERENCE_LAYOUT, label="reference")
@@ -294,7 +311,9 @@ def test_every_chunk_and_batch_size_gives_the_one_chunk_target_matrix(
     # Some stored values are not whole numbers (the EITC of household 6, in
     # the credit's phase-out range), so float32 rounding is compared too.
     assert np.any(reference.matrix.data % 1 != 0)
-    assert reference.carrier_check["rows_without_parent_check"] == 3 * len(_DISTRICTS)
+    assert reference.district_split_check[
+        "district_rows_materialized_directly"
+    ] == 3 * len(_DISTRICTS)
 
     save = module.cd_surface.save_target_matrix
     reference_sha256 = save(tmp_path / "reference.npz", reference.matrix)
@@ -306,3 +325,59 @@ def test_every_chunk_and_batch_size_gives_the_one_chunk_target_matrix(
         assert save(tmp_path / f"{hh_chunk}-{batch}.npz", materialized.matrix) == (
             reference_sha256
         ), label
+
+
+def test_pooled_chunks_give_the_serial_target_matrix_with_the_real_engine(
+    tmp_path,
+) -> None:
+    module = load_tool_module()
+    summary = _summary(tmp_path)
+    hh_chunk, batch, chunk_sizes = 2, 2, (2, 2, 2)
+    serial = module.materialize_chunked(
+        _frame(), _specs(), hh_chunk=hh_chunk, batch=batch, summary_path=summary
+    )
+    assert [stat["households"] for stat in serial.chunk_stats] == list(chunk_sizes)
+
+    def run(workers: int) -> dict:
+        chunk_directory = tmp_path / f"chunks-{workers}"
+        materialized = module.materialize_chunked(
+            _frame(),
+            _specs(),
+            hh_chunk=hh_chunk,
+            batch=batch,
+            summary_path=summary,
+            workers=plan_local_materialize_workers(
+                {LOCAL_MATERIALIZE_WORKERS_VARIABLE: str(workers)},
+                total_memory_bytes=64 * 2**30,
+                usable_cores=8,
+                batch_size=batch,
+            ),
+            chunk_directory=chunk_directory,
+        )
+        label = f"{workers} pool worker(s)"
+        record = materialized.workers or {}
+        assert record.get("mode") == "pooled", label
+        assert record["pool"]["units_completed"] == len(chunk_sizes), label
+        assert not chunk_directory.exists(), label
+        assert [stat["households"] for stat in materialized.chunk_stats] == list(
+            chunk_sizes
+        ), label
+        assert os.getpid() not in {
+            stat["worker_pid"] for stat in materialized.chunk_stats
+        }, label
+        assert_same_surface(serial, materialized, label=label)
+        matrix = materialized.matrix
+        return {
+            "names": [spec.name for spec in materialized.compiled_specs],
+            "shape": tuple(int(size) for size in matrix.shape),
+            "data": matrix.data,
+            "indices": matrix.indices,
+            "indptr": matrix.indptr,
+            "district_split_check": materialized.district_split_check,
+        }
+
+    pooled = assert_identical_across_worker_counts(run, worker_counts=(1, 3))
+    # Keys in order, as the run records them.
+    assert list(pooled["district_split_check"].items()) == list(
+        serial.district_split_check.items()
+    )

@@ -162,6 +162,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # level check of the declared US level rule, which the US adapter of
         # the declared target sets gives it.
         "microcosm.build.us_runtime.target_sets",
+        # microcosm#297: us_runtime.fiscal_targets imports the educational
+        # attainment target helpers.
+        "microcosm.build.us_runtime.educational_attainment",
         # microcosm#1585: the US keyed draws call
         # stochastic_assignment.stable_identity_uniforms.
         "microcosm.build.stochastic_assignment",
@@ -230,6 +233,37 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # Review of microcosm#1791: us_runtime.fiscal_targets ends its compile
         # with the shared rule of one value for each calibration cell.
         "microcosm.build.ledger_cells",
+        # microcosm#1760, the follow-up of microcosm#1791: us_runtime.target_nesting
+        # reads what the SOI slice materializes (soi_materializer_semantics)
+        # and the concept a row measures from us_runtime.ledger_filter_rules,
+        # where they moved from tools/us_acs_local_cd_surface.py.
+        "microcosm.build.us_runtime.ledger_filter_rules",
+        # microcosm#1760, decision 4: the population tier of
+        # us_runtime.target_nesting makes its rows with the shared ladder
+        # population specs (ladder_population_targets) of the declared US
+        # ladder population (us_runtime.local_target_construction, which
+        # imports the shared hold-out declarations of target_holdouts).
+        "microcosm.build.ladder_population_targets",
+        "microcosm.build.target_holdouts",
+        "microcosm.build.us_runtime.local_target_construction",
+        # Review of microcosm#1791, step 3: us_runtime.fiscal_targets,
+        # target_nesting, target_aging and source_vintage hold each target's
+        # source value and rescales as typed data (target_adjustments).
+        "microcosm.build.target_adjustments",
+        # Review of microcosm#1791, step 5: us_runtime.fiscal_targets ends its
+        # compile with the shared invariant check.
+        "microcosm.build.target_invariants",
+        # Review of microcosm#1791, step 6: us_runtime.target_nesting refuses
+        # the district rows of one state row that are two concepts of the
+        # local loss, read with the loss's own concept identity
+        # (us_runtime.target_loss_weights, which imports the shared
+        # calibrate.target_loss_rules).
+        "microcosm.build.us_runtime.target_loss_weights",
+        "microcosm.calibrate.target_loss_rules",
+        # microcosm#1950: the microcosm.calibrate package's __init__ exports
+        # bounded raking for static aging, so a binding that imports the
+        # package reaches it.
+        "microcosm.calibrate.raking",
     ]
 )
 BATTERY = "toy.gates.terminal"

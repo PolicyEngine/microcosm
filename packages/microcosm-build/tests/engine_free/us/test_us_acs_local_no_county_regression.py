@@ -15,10 +15,16 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
+from microcosm.build.us_runtime.local_materialize_pool import (
+    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
+)
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
+)
+from test_support.microcosm_build.us_local_materialize_pool import (
+    materialize_stand_in,
 )
 
 _HT2 = "irs_soi.historic_table_2.state_broad_totals.v1"
@@ -125,6 +131,28 @@ def _input_specs():
         ),
         spec("national_snap", "usda_snap", 500.0, ledger_geography_level="country"),
     ]
+    # Each state's Census PEP age rows (one all-ages row of the Vintage 2024
+    # estimates), whose sum the compile takes as the state's population total
+    # (microcosm#1760, decision 4). Each total is the ladder's state total, so
+    # every district row keeps its ladder value.
+    for state, total in _POPULATIONS["state"].items():
+        rows.append(
+            spec(
+                f"pep_age_{state:02d}",
+                "census_population",
+                total,
+                state_fips=f"{state:02d}",
+                ledger_geography_level="state",
+                ledger_measure_concept="census_pep.resident_population",
+                ledger_layout_record_set_spec_id=(
+                    "census_pep.v2024.state_resident_population_age.v1"
+                ),
+                target_role="population_age",
+                age_lower_bound="0",
+                age_upper_bound="inf",
+                source_period="2024",
+            )
+        )
     for name, measure, value, district, record_set in _SOI_INPUTS:
         variable = "count" if measure == "return_count" else measure
         metadata = {
@@ -258,8 +286,8 @@ def test_no_county_materialization_matches_pre_county_surface(
     inputs = _input_specs()
     crosswalk = pd.DataFrame(
         {
-            "source_geography_id": ["5001700US0601", "5001700US0602"],
-            "target_geography_id": ["5001900US0601", "5001900US0602"],
+            "source_geography_id": ["5001700US0101", "5001700US0601", "5001700US0602"],
+            "target_geography_id": ["5001900US0101", "5001900US0601", "5001900US0602"],
         }
     )
     monkeypatch.setattr(
@@ -267,10 +295,25 @@ def test_no_county_materialization_matches_pre_county_surface(
         "load_ledger_consumer_artifact",
         lambda *_: SimpleNamespace(facts=[]),
     )
+
+    def compile_registry(
+        *_args,
+        congressional_district_vintage_crosswalk,
+        population_ladder=None,
+        **_kwargs,
+    ):
+        # The compile nests the SOI state and district rows and makes the
+        # population rows from the ladder in one call (microcosm#1760); the
+        # stub keeps that step real.
+        return fiscal_targets._nest_soi_levels(
+            TargetRegistry(inputs, country="us"),
+            (),
+            crosswalk=congressional_district_vintage_crosswalk,
+            population_ladder=population_ladder,
+        )
+
     monkeypatch.setattr(
-        fiscal_targets,
-        "compile_us_fiscal_target_registry",
-        lambda *_a, **_kw: TargetRegistry(inputs, country="us"),
+        fiscal_targets, "compile_us_fiscal_target_registry", compile_registry
     )
     monkeypatch.setattr(
         medicaid_take_up,
@@ -291,6 +334,7 @@ def test_no_county_materialization_matches_pre_county_surface(
             puma_population=np.asarray([30.0, 100.0]),
             cd_overlap_cd=np.asarray([101, 601, 602]),
             cd_overlap_population=np.asarray([30.0, 40.0, 60.0]),
+            layer_vintages={"county": "2020_census", "puma": "2020_puma"},
         ),
     )
     monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
@@ -318,14 +362,26 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
     # microcosm#1022: the ACS SSI/Medicaid take-up stage compiles SSA and CMS
     # counts from the ledger feed and runs an engine pre-pass this fixture
-    # cannot support; this test checks county hooks only.
-    monkeypatch.setattr(module, "acs_local_ssi_medicaid_take_up_targets", lambda *_: {})
+    # cannot support; this test checks county hooks only. The one compile
+    # materialize hands both take-up stages runs for real: the admin surface
+    # compiles the same feed through the same function (microcosm#1720).
+    monkeypatch.setattr(
+        module, "acs_local_ssi_medicaid_take_up_targets", lambda *_, **_k: {}
+    )
     monkeypatch.setattr(
         module,
         "_with_local_ssi_medicaid_take_up",
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_ssi_medicaid_take_up", lambda *_: "stub")
+    # microcosm#1720: likewise the ACA take-up stage.
+    monkeypatch.setattr(module, "acs_local_aca_take_up_targets", lambda *_, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_aca_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_aca_take_up", lambda *_: "stub")
     monkeypatch.setattr(module, "log", lambda *_: None)
 
     def materialize(_frame, specs, **_kwargs):
@@ -341,10 +397,13 @@ def test_no_county_materialization_matches_pre_county_surface(
             compiled_specs=specs,
             matrix=sparse.csr_array(np.asarray(values)),
             chunk_stats=[],
-            carrier_check={},
+            district_split_check={},
         )
 
-    monkeypatch.setattr(module, "materialize_chunked", materialize)
+    monkeypatch.setattr(
+        module, "prepare_materialize_chunks", materialize_stand_in(module, materialize)
+    )
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
     captured = {}
 
     def checkpoint(_struct, matrix, specs, roles, directory):
@@ -380,6 +439,10 @@ def test_no_county_materialization_matches_pre_county_surface(
             soi_mode,
             "--geographies",
             geographies,
+            # The oracle predates the Census state age family (microcosm#1528);
+            # test_us_acs_local_state_age.py covers the materialize stage with it.
+            "--families",
+            "snap,medicaid,soi",
         ]
     )
     module.do_materialize(args)

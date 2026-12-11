@@ -995,6 +995,13 @@ _NATIONAL_FRAME_SIGNALS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] 
         ("_BORROWER_HOUSEHOLD_SHARE_BAND",),
     ),
     (
+        "cps_educational_attainment_signal",
+        "cps_educational_attainment_signal",
+        "us_cps_educational_attainment_signal_gate",
+        "educational_attainment",
+        ("_LESS_THAN_HIGH_SCHOOL_SHARE_BAND", "_BACHELORS_OR_HIGHER_SHARE_BAND"),
+    ),
+    (
         "sipp_vehicles_signal",
         "sipp_vehicles_signal",
         "us_sipp_vehicles_signal_gate",
@@ -1380,6 +1387,21 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
                 # The receipt's Medicaid re-grade runs at the gate's default.
                 **_pins("medicaid_take_up", "US_MEDICAID_ENROLLMENT_TOLERANCE"),
             },
+        ),
+        # microcosm#1720: report-only, so the entry is diagnostic and the
+        # tool never stops on its verdict.
+        USGateSpec(
+            check="aca_take_up_signal",
+            legacy_name="acs_local_aca_take_up_signal",
+            gate="tool:acs_local_aca_take_up_signal_gate",
+            positional=(FRAME,),
+            arguments={"receipt": "aca_receipt"},
+            pinned=_pins(
+                "acs_local_aca_take_up",
+                "_RESIDUAL_RELATIVE_TOLERANCE",
+                "_SATURATED_RELATIVE_TOLERANCE",
+                "ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE",
+            ),
         ),
         # The calibrated artifact's gates at finalize, and package's re-checks.
         USGateSpec(
