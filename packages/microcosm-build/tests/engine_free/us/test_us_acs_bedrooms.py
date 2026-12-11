@@ -283,6 +283,7 @@ def test_donor_cross_checks_available_source_year_evidence(source_year):
 def test_donor_rejects_invalid_allocation_or_count_domains(column, value):
     frame = _acs()
     household = frame.table("household").copy()
+    household[column] = household[column].astype("float64")
     household.loc[2, column] = value
     with pytest.raises(ValueError, match=column):
         prepare_acs_bedroom_donor(_replace(frame, "household", household))
