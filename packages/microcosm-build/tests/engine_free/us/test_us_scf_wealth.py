@@ -75,13 +75,9 @@ def test_net_worth_is_the_signed_sum_of_the_declared_balance_sheet() -> None:
     assert declared == SCF_BALANCE_SHEET_COMPONENTS
     assert "microcosm#49" in spec.notes
     assert "utils/asset_imputation.py lines 15-19" in spec.notes
-    # The carried child count has two origins, and only the CPS one is
-    # rechecked against the pointers.
-    assert (
-        "on the ACS arm the count is modeled: the ACS transfer draws it from a QRF"
-        in spec.notes
-    )
-    assert "carries (written before the PUF support clone)" not in spec.notes
+    # The balance sheet reads the asset draw's child count, not a carried one.
+    assert "so both draws read one own-children count" in spec.notes
+    assert "the count the frame carries" not in spec.notes
 
 
 def test_balance_sheet_components_cover_every_summary_extract_networth_term() -> None:
@@ -3434,44 +3430,27 @@ def _balance_sheet_fit_input(monkeypatch, rows: pd.DataFrame) -> pd.DataFrame:
     return seen[0]
 
 
-def test_balance_sheet_counts_children_within_each_structural_household(
-    monkeypatch,
+@pytest.mark.parametrize("cps_evidence", [False, True])
+def test_balance_sheet_reads_the_asset_draws_child_count(
+    monkeypatch, cps_evidence: bool
 ) -> None:
     rows = _cloned_household_rows(40)
-    # The shared table the liquid draw keeps counts both copies' children.
+    # A carried column plays no part, on CPS rows (a PERIDNUM) or ACS-shaped
+    # rows (none): both draws count a head's children within its own
+    # household, so neither counts the paired copy's child.
+    rows["own_children_in_household"] = np.where(rows["A_LINENO"] == 1, 3.0, 0.0)
+    if cps_evidence:
+        cps = rows["person_household_id"].to_numpy() <= 20
+        rows["PERIDNUM"] = pd.Series(
+            [f"cps{i:05d}" if ok else None for i, ok in enumerate(cps)],
+            dtype=object,
+        )
     shared = _household_head_predictor_table(rows)["own_children_in_household"]
-    assert (shared[rows["A_LINENO"].to_numpy() == 1] == 2.0).all()
+    heads = rows["A_LINENO"].to_numpy() == 1
+    assert (shared[heads] == 1.0).all()
     features = _balance_sheet_fit_input(monkeypatch, rows)
     assert len(features) == 40
     assert (features["own_children_in_household"] == 1.0).all()
-
-
-def test_balance_sheet_reads_a_carried_child_count(monkeypatch) -> None:
-    rows = _cloned_household_rows(40)
-    rows["own_children_in_household"] = np.where(rows["A_LINENO"] == 1, 3.0, 0.0)
-    features = _balance_sheet_fit_input(monkeypatch, rows)
-    assert (features["own_children_in_household"] == 3.0).all()
-
-
-@pytest.mark.parametrize("bad", [np.nan, -1.0])
-def test_balance_sheet_refuses_a_malformed_carried_child_count(bad: float) -> None:
-    rows = _person_rows(10)
-    rows["own_children_in_household"] = 0.0
-    rows.loc[rows.index[3], "own_children_in_household"] = bad
-    frame = _us_frame(rows)
-    donor = _donor_table()
-    with pytest.raises(ValueError, match="own_children_in_household"):
-        impute_us_scf_balance_sheet(
-            frame.table("person"),
-            frame.table("household"),
-            frame.table("spm_unit"),
-            donor,
-            impute_us_scf_financial_assets(
-                frame.table("person"), donor, seed=0, n_estimators=5
-            ),
-            seed=0,
-            n_estimators=5,
-        )
 
 
 def test_stage_and_gate_keep_wide_object_household_ids_apart() -> None:
@@ -3729,46 +3708,6 @@ def test_gate_refuses_a_negative_liquid_leaf(audit: bool) -> None:
     gate = us_scf_wealth_signal_gate(damaged)
     assert not gate.passed
     assert "stock_assets: 1 negative value(s)." in gate.failures
-
-
-def test_balance_sheet_refuses_a_stale_carried_cps_child_count() -> None:
-    rows = _cloned_household_rows(40)
-    rows["PERIDNUM"] = [f"cps{i:05d}" for i in range(len(rows))]
-    rows["own_children_in_household"] = np.where(rows["A_LINENO"] == 1, 1.0, 0.0)
-    rows.loc[rows.index[rows["A_LINENO"] == 1][0], "own_children_in_household"] = 2.0
-    frame = _us_frame(rows)
-    donor = _donor_table()
-    with pytest.raises(ValueError, match="disagrees with the PEPAR1/PEPAR2 count"):
-        impute_us_scf_balance_sheet(
-            frame.table("person"),
-            frame.table("household"),
-            frame.table("spm_unit"),
-            donor,
-            impute_us_scf_financial_assets(
-                frame.table("person"), donor, seed=0, n_estimators=5
-            ),
-            seed=0,
-            n_estimators=5,
-        )
-
-
-def test_balance_sheet_checks_cps_counts_and_keeps_acs_counts(monkeypatch) -> None:
-    # Households 1-20 are CPS (a PERIDNUM) and carry their pointer count,
-    # which holds within each household though each PH_SEQ spans two of them.
-    # Households 21-40 are ACS: their count is modeled, so 3 is kept.
-    rows = _cloned_household_rows(40)
-    cps = rows["person_household_id"].to_numpy() <= 20
-    rows["PERIDNUM"] = pd.Series(
-        [f"cps{i:05d}" if ok else None for i, ok in enumerate(cps)], dtype=object
-    )
-    line_one = rows["A_LINENO"].to_numpy() == 1
-    rows["own_children_in_household"] = np.where(line_one, np.where(cps, 1.0, 3.0), 0.0)
-    features = _balance_sheet_fit_input(monkeypatch, rows)
-    head_households = rows.loc[line_one, "person_household_id"].to_numpy()
-    expected = np.where(head_households <= 20, 1.0, 3.0)
-    np.testing.assert_array_equal(
-        features["own_children_in_household"].to_numpy(), expected
-    )
 
 
 def test_gate_sums_liquid_leaves_as_the_draw_does_whatever_their_dtype() -> None:

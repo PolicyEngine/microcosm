@@ -1122,12 +1122,26 @@ entries:
     rows: "every ACS household"
     summary: >-
       Equity in real estate other than the home, from the national build's SCF balance
-      sheet (scf_wealth, microcosm#49); the ACS asks no wealth item. Read only by Montana
+      sheet (scf_wealth, microcosm#49); the ACS asks no wealth item. Read by Montana
       LIHEAP's non-business resource test (mt_liheap_eligible), which reaches no
-      means-tested program (see household_business_assets_equity). At 0, Montana LIHEAP
-      eligibility is overstated for owners of other real estate.
-    consumers: []
-    notes: []
+      means-tested program (see household_business_assets_equity), and by Massachusetts
+      EAEDC's countable assets (ma_eaedc_countable_assets), from which every program
+      below is reached. At 0, Montana LIHEAP eligibility is overstated for owners of
+      other real estate.
+    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
+      tanf, wic]
+    notes:
+      - programs: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+          housing_assistance, lifeline, medicaid, school_meals, snap, ssi,
+          state_benefits, tanf, wic]
+        verdict: harmless
+        note: >-
+          Reached only through Massachusetts EAEDC's countable assets, which add the
+          household's non-home real-estate equity only for a unit in living arrangement E
+          (ma_eaedc_countable_assets). ma_eaedc_living_arrangement is an input no stage
+          writes, so every unit takes its default, arrangement A, and the equity never
+          enters EAEDC or anything EAEDC reaches; inert.
   - entity: household
     column: household_vehicles_owned
     fill_value: "0"

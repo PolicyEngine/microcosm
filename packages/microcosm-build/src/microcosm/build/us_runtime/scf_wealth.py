@@ -136,8 +136,6 @@ import pandas as pd
 from microcosm.build.gates import GateResult
 from microcosm.build.source_manifest import SourceStageSpec, load_source_manifest
 from microcosm.build.us_runtime.eligibility_inputs import (
-    _CPS_EVIDENCE_COLUMN,
-    _cps_evidence_mask,
     _own_children_in_household,
 )
 from microcosm.build.us_runtime.housing_inputs import (
@@ -1779,105 +1777,6 @@ def _household_head_predictor_table(person: pd.DataFrame) -> pd.DataFrame:
     return features.loc[:, list(SCF_FINANCIAL_ASSET_PREDICTORS)]
 
 
-#: The pre-clone child count the eligibility-inputs stage carries.
-_CARRIED_CHILDREN_COLUMN = "own_children_in_household"
-
-
-def _balance_sheet_own_children(
-    person: pd.DataFrame, household_ids: np.ndarray
-) -> np.ndarray:
-    """Each person's own children in their household, for the balance sheet.
-
-    A frame that carries ``own_children_in_household`` gives the count as
-    carried. On the CPS arm the eligibility-inputs stage derives it from the
-    measured ``PEPAR1``/``PEPAR2`` pointers before the PUF support clone; its
-    gate bounds it only from below, so here every CPS row (a non-empty
-    ``PERIDNUM``) must equal its pointers counted within its structural
-    household. On the ACS arm the count is modeled (the ACS transfer draws it from a
-    QRF fit on CPS donors), and the synthesized ACS pointers name only the
-    reference person and spouse as parents, so an ACS count can exceed its
-    recount and is kept as carried.
-    Without the column, the parent pointers are counted within each
-    structural household, keyed ``(person_household_id, A_LINENO)``. The shared
-    predictor table keys them on ``(PH_SEQ, A_LINENO)``, which a support clone
-    keeps while it moves to its own household, so there each parent also
-    counts the children of every copy of the household (145,700 householders
-    in the 2026-11-15 release). The liquid-asset draw keeps that table as main
-    has it.
-
-    Raises:
-        ValueError: If a carried count is missing, negative or nonfinite, or
-            differs from the structural recount on a CPS row.
-    """
-
-    if _CARRIED_CHILDREN_COLUMN in person.columns:
-        carried = pd.to_numeric(
-            person[_CARRIED_CHILDREN_COLUMN], errors="coerce"
-        ).to_numpy(dtype=np.float64, na_value=np.nan)
-        if not (np.isfinite(carried) & (carried >= 0)).all():
-            raise ValueError(
-                f"US SCF balance sheet found {_CARRIED_CHILDREN_COLUMN} values "
-                "that are missing, negative or nonfinite."
-            )
-        if _CPS_EVIDENCE_COLUMN in person.columns:
-            cps = _cps_evidence_mask(person)
-            recount = _structural_child_counts(person, household_ids, cps)
-            stale = np.flatnonzero(cps & (carried != recount))
-            if stale.size:
-                examples = [
-                    (int(person_id), float(carried[i]), float(recount[i]))
-                    for i, person_id in zip(
-                        stale[:5],
-                        person[US_SCHEMA.person_id_column].to_numpy()[stale[:5]],
-                        strict=True,
-                    )
-                ]
-                raise ValueError(
-                    f"US SCF balance sheet found {_CARRIED_CHILDREN_COLUMN} on "
-                    f"{stale.size} CPS person(s) that disagrees with the "
-                    "PEPAR1/PEPAR2 count within (person_household_id, A_LINENO); "
-                    f"(person_id, carried, recount): {examples}."
-                )
-        return carried
-    return _structural_child_counts(
-        person, household_ids, np.ones(len(person), dtype=bool)
-    )
-
-
-def _structural_child_counts(
-    person: pd.DataFrame, household_ids: np.ndarray, pointer_rows: np.ndarray
-) -> np.ndarray:
-    """Each person's children among ``pointer_rows`` in their household.
-
-    A child is a ``pointer_rows`` member of the same ``person_household_id``
-    whose ``PEPAR1`` or ``PEPAR2`` names the person's ``A_LINENO``. A missing
-    or non-positive pointer names no one, and a missing line number matches
-    no pointer, as in the eligibility-inputs derivation.
-    """
-
-    line = pd.to_numeric(person["A_LINENO"], errors="coerce").to_numpy(
-        dtype=np.float64, na_value=np.nan
-    )
-    counts: dict[tuple[int, float], int] = {}
-    for column in ("PEPAR1", "PEPAR2"):
-        pointer = pd.to_numeric(person[column], errors="coerce").to_numpy(
-            dtype=np.float64, na_value=np.nan
-        )
-        for household, parent_line, counted in zip(
-            household_ids, pointer, pointer_rows, strict=True
-        ):
-            if counted and parent_line > 0:
-                key = (int(household), float(parent_line))
-                counts[key] = counts.get(key, 0) + 1
-    return np.array(
-        [
-            float(counts.get((int(household), float(own_line)), 0))
-            for household, own_line in zip(household_ids, line, strict=True)
-        ],
-        dtype=np.float64,
-    )
-
-
 def _draw_us_scf_targets(
     person: pd.DataFrame,
     donor: pd.DataFrame,
@@ -2350,12 +2249,11 @@ def impute_us_scf_balance_sheet(
     liquid = _household_liquid_leaves(person, financial_assets)
     head_mask, head_selector = _balance_sheet_head(person)
     head_household_ids = household_ids[head_mask]
-    predictors = _household_head_predictor_table(person)
-    predictors["own_children_in_household"] = _balance_sheet_own_children(
-        person, household_ids
-    )
     features = pd.concat(
-        [predictors, _recipient_tenure_flags(person, household, spm_unit)],
+        [
+            _household_head_predictor_table(person),
+            _recipient_tenure_flags(person, household, spm_unit),
+        ],
         axis=1,
     ).loc[head_mask]
     head_liquid = liquid.reindex(head_household_ids)

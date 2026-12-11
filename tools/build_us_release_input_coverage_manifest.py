@@ -157,7 +157,9 @@ POST_REFERENCE_COLUMN_NOTES = {
     ),
     "household_other_real_estate_equity": (
         "Net equity in non-homestead real estate (SCF oresre - resdbt + "
-        "nnresre); read by Montana LIHEAP's resource test. " + _BALANCE_SHEET_NOTE_TAIL
+        "nnresre); read by Montana LIHEAP's resource test and, for living "
+        "arrangement E only, Massachusetts EAEDC's countable assets. "
+        + _BALANCE_SHEET_NOTE_TAIL
     ),
     "employer_sponsored_insurance_premiums": (
         "Employer share of the premium for employed current ESI policyholders "
