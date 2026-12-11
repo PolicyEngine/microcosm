@@ -361,12 +361,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "7c8d3cd358e4e3a990c8051d34ecbfec0be67f9f66ddd07225ef68ad5f31467a",
     "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": "f25fdeb869659476c0b7f04d94968671df7a38f700c264c55d4d6ca1e18ca669",
+    "full_checkpoint": '45d6b4d40a02ab7409c4e2c3aa8f65bb8e2ea32369f22b7c3443c3a2039d85f5',
     "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
     "graph_nodes": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": "ea0d2c6bfcb7a38cee3832bb1513e138ed07b446777e64c4f6a39578fd97a470",
+    "late_resource_semantics": '9a093f55c4e6fe7fb447e3c2994e3f7eecbf489516616d18bd5b80ba899f0363',
     "late_schedule": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -455,9 +455,15 @@ EXPECTED_HASHES = {
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    "seed_map": "d591bf1b80b78f7deca650895031400cb9a43f15c65d34119a2d5953114d26b0",
-    "seed_protocol": "a6cbd26a581061a3f9a4316757604a4ff89670b5002e712e4e5358408fa983e7",
-    "source_manifest": "5faef4e012ac40fbf0c47a1567c215feffe2d7e6ffc4a86e015fe648dab377ae",
+    # microcosm#1760's feed re-pin moves both again: congressional_district_geography
+    # reads the district file's ty2022 record set and the District of Columbia's
+    # Census seat 98 as seat 00.
+    # microcosm#1760's crosswalk for each source plan moves both again:
+    # congressional_district_geography reads a district id of any plan's
+    # prefix, as the 118th plan's district file needs; no draw changes.
+    "seed_map": 'e03337493c9da38282afd2bc2d68c25c9c90725d5d1570929970b5fc587f1678',
+    "seed_protocol": 'f892de899231bb58d9ac62d4e501737bebbbdda1a012b93ea4683a9f85b75d1a',
+    "source_manifest": 'e0a521843e9b5b50dc2baea691fa54d8746d6d0834486b2ba94f68aa7352600d',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }

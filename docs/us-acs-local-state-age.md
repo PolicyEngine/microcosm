@@ -6,8 +6,9 @@ nearly every state. Against the Census Vintage 2025 estimates for July 1,
 2024, Build P's state slices count 10.2% more children than Census and 6.0%
 fewer adults, and in 49 of the 50 states and DC the under-18 count exceeds
 Census's by more than 5% (microcosm#1528 has the table). The `age` family, in
-`--families` by default, binds each state's population by age group and moves
-the state population targets to the same estimates.
+`--families` by default, binds each state's population by age group. The
+state population targets are the sums of the same groups, with or without
+the family (decision 4 of microcosm#1760).
 
 ## What the family binds
 
@@ -36,16 +37,15 @@ Census counts directly, and the 12-to-17 and 18-to-24 groups split at 18.
 one `census_population` target per age-group fact and none for the all-ages
 rows. Without the flag, the default, the compile drops every Vintage 2025
 age-group fact before it builds targets, so every other build keeps its
-targets. On the pinned feed (measured again on 9 December 2026):
+targets. On the pinned feed (measured again on 10 December 2026, at the
+re-pin to Chronicle `00151520`):
 
-- the national release's compile gives 28,048 targets (`129b1df58dee`) and
-  its `national_state` surface 6,146 (`5d9b9a958936`), which are main's pins
-  for the feed without the Vintage 2025 rows;
-- the ACS local release's compile gives the same 28,048 targets without the
-  flag (since microcosm#1720 it lets the CMS ACA rows supersede the stale SOI
-  premium tax credit rows, as the national compile does; 28,152 before) and
-  28,813 with it: the 765 age groups (51 x 15) join, and no other target and
-  no order changes.
+- the national release's compile gives 27,340 targets (`af4c8262dad1`) and
+  its `national_state` surface 6,353 (`2d3b382a0cdd`), the same counts as on
+  the feed without the Vintage 2025 rows;
+- the ACS local release's compile always sets the flag and gives 28,105
+  targets (`671c85b95284`): the national compile's 27,340, row for row and in
+  order, and the 765 age groups (51 x 15).
 
 `test_us_target_sets.py` holds both with the pinned feed. Only the ACS local
 release opens the fence. The target-parity manifest declares the
@@ -73,8 +73,10 @@ family as the compiled clause `age`, after `snap`, `medicaid` and `soi`
 `tools/build_us_acs_local_release.py` is the clause as a test on one target,
 and `state_age_surface` uses it to take the groups.
 
-Each mode also declares the built rows `state_population`: with the clause
-on, the feed's all-ages rows give the 51 state totals.
+No mode declares built rows. The compile makes the population rows, which
+the clauses `population_state`, `population_cd` and `population_county`
+select, and each state's total is the sum of its age groups with or without
+the `age` clause.
 
 Each age-group target counts, in each household of the target's state, the
 persons at least as old as the group's lower bound and younger than its upper
@@ -83,20 +85,21 @@ bound (`_population_age_household_values` in
 
 ## State totals and district shares
 
-With the family, `state_age_surface` reads each state's all-ages row as its
-total (`us_state_age_band_population_totals` in `us_runtime/fiscal_targets.py`),
-and `ladder_population` passes those totals to `with_state_population_totals`,
-which:
+The compile's population tier (decision 4 of microcosm#1760,
+[US target nesting](us-target-nesting.md)) takes each state's total from the
+newest Census PEP estimate that the compile holds (`pep_state_totals` in
+`us_runtime/target_nesting.py`). The ACS local release's compile always holds
+the Vintage 2025 groups, so there a state's total is the sum of its fifteen
+groups. The national compile holds none, so there it is the sum of the
+state's eighteen Vintage 2024 five-year groups. A state's congressional
+districts, and on the county rung its counties, are the 2020 PUMA ladder's
+shares of its total: the cross-grain operator gives each the same factor, so
+each keeps its 2020 share of its state and they sum to the state's total.
 
-- replaces the ladder's 51 state populations with the Vintage 2025 totals;
-- multiplies each state's 2020-ladder congressional-district populations by
-  the state's ratio of new to old total, so each district keeps its 2020 share
-  of its state and the state's districts sum to its new total (the largest
-  district takes the floating-point residual);
-- leaves its inputs unchanged and passes every other geography through.
-
-On the county rung, `with_county_populations` then reconciles each state's
-counties to the new state total, as it reconciles them to the ladder's.
+With the family, `state_age_surface` also reads each state's all-ages row
+(`us_state_age_band_population_totals` in `us_runtime/fiscal_targets.py`) and
+refuses groups that do not sum to it, so each state's total is the feed's
+all-ages row.
 
 Measured on the 2020 ladder (`us_puma_ladder_2020.npz`, CAS `39a2ab2a…`) and
 the feed's Vintage 2025 rows:
@@ -106,8 +109,11 @@ the feed's Vintage 2025 rows:
 | 50 states and DC | 331,449,281 | 340,003,797 (+2.58%) |
 | Indiana | 6,785,528 | 6,934,754 (+2.20%) |
 
-The state ratios run from 0.9853 (West Virginia) to 1.0880 (Idaho). After
-scaling, each state's districts (436 in all) sum exactly to its total.
+The state ratios run from 0.9853 (West Virginia) to 1.0880 (Idaho), median
+1.018, and each state's districts (436 in all) sum to its total. Against the
+national build's totals, the sums of the Vintage 2024 groups for the same
+day, a state's total moves by -1.56% (District of Columbia) to +0.68% (New
+York), and the US total by -0.03% (340,110,988 to 340,003,797).
 
 ## The surface
 
@@ -117,25 +123,29 @@ In `--soi-mode state`, the default, on the pinned feed:
 |---|---:|---:|
 | `usda_snap` | 102 | 102 |
 | `cms_medicaid` | 51 | 51 |
-| `irs_soi` | 4,329 | 4,329 |
+| `irs_soi` | 4,482 | 4,482 |
 | `census_population` age groups | 0 | 765 |
-| **Admin specs** | **4,482** | **5,247** |
+| **Admin specs** | **4,635** | **5,400** |
 | Population marginals (51 states, 436 districts) | 487 | 487 |
-| **Targets** | **4,969** | **5,734** |
+| **Targets** | **5,122** | **5,887** |
 
-The age family changes the population marginals' levels, not their number.
+The age family changes neither the number nor the levels of the population
+marginals: the compile makes them from the age groups in both cases.
 Nationally the 765 groups sum to 340,003,797, the 51 state totals, and the
 under-18 groups sum to 72,548,879.
 
 The other modes gain the same 765 targets. Their compiled surfaces go from
-25,361 to 26,126 (`full` and `state_cd`, which give the same rows);
-`state_county` has the compiled surface of `state`.
+25,622 to 26,387 (`full` and `state_cd`, which give the same rows) and from
+14,116 to 14,881 (`state_county`, the rows of `state` and then the county
+rows).
 `test_us_target_sets.py` pins the count and the registry version of each,
 and that each starts with the surface without the family, row for row.
 
 These counts follow microcosm#1720, which takes the 102 stale state SOI
 premium tax credit rows out of every local mode (`state` had 5,349 compiled
-targets with the family and 5,836 in all before it).
+targets with the family and 5,836 in all before it), and microcosm#1760, which
+keeps the filer count's 51 state rows and moves the SOI rows to tax year 2023
+(102 more state rows of taxable interest).
 
 ## Loss weights
 
@@ -155,7 +165,8 @@ Under `concept_budget`, the default, counts and amounts each carry half of the
 loss, and a count row's part of its half grows with the square root of its
 value. So the age groups take their weight from the other count rows, and
 from no amount row. On the default surface (`--soi-mode state`, pinned
-feed, 9 December 2026), by family, level and basis:
+feed, 9 December 2026, before microcosm#1760 added 153 SOI state rows), by
+family, level and basis:
 
 | Rows | Targets | Share of the loss without `age` | With `age` |
 |---|---:|---:|---:|
@@ -208,8 +219,10 @@ lists each problem when the feed:
 - gives age groups that do not tile ages 0 and over;
 - gives age groups that do not sum exactly to the state's total.
 
-`with_state_population_totals` refuses totals that do not name exactly the
-ladder's states, and any zero, negative or non-finite total.
+The compile's population tier refuses a state whose age rows leave a gap,
+overlap or are of two periods, an age row of a record set that no declared
+estimate names, and a ladder whose share factor for a state is more than 25%
+above one or 20% below one.
 
 These refusals read the feed, so they come at a build. A feed re-pin whose
 scope drops a state's record set fails earlier: while `age` is a default
@@ -223,16 +236,17 @@ family, `test_us_target_sets.py` holds, with no feed, that
 `source` and `district_source` name where the state and district levels come
 from, and with the family the age surface's record set spec, period, 51
 states, 15 groups per state, 765 targets and their population, 340,003,797.
-The population targets' `source` fields carry the same names:
+The population targets' `source` fields carry the same names, with or
+without the family:
 
-| Target | Without `age` | With `age` |
-|---|---|---|
-| State | `US Census Bureau 2020 PUMA population ladder` | `US Census Bureau Vintage 2025 state population estimates (July 1, 2024)` |
-| Congressional district | `US Census Bureau 2020 PUMA population ladder` | `US Census Bureau 2020 PUMA population ladder district shares, scaled to Vintage 2025 state population estimates (July 1, 2024)` |
+| Target | `source` |
+|---|---|
+| State | `US Census Bureau Vintage 2025 population estimates (PEP), state: the sum of its age rows` |
+| Congressional district | `US Census Bureau 2020 PUMA ladder district share of the state's Vintage 2025 population estimate` |
 
 The reviewed limitation `cd_population_marginal_vintage_2020` keeps its id
-and, with the family, says that each district keeps its 2020 Census share
-scaled to its state's Vintage 2025 estimate.
+and says that each district keeps its 2020 Census share of its state's
+Census estimate, which it names from the receipt.
 
 ## Group quarters
 

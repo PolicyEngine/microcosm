@@ -13,17 +13,17 @@ import enum
 import json
 import math
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
 from importlib.resources import files
-from typing import Any, Literal, assert_never
+from typing import Any, Literal
 
-from microcosm.build.cross_grain import cross_grain_metadata
+from microcosm.build.cross_grain import CONTROL_KEY, FACTOR_KEY
 from microcosm.build.gates import TargetCoverageRequirement
 from microcosm.build.ledger_cells import (
     LedgerRowConflictError,
-    one_row_per_cell,
     one_target_per_ledger_cell,
     restricting,
     values_agree,
@@ -38,18 +38,37 @@ from microcosm.build.ledger_targets import (
     constraint_bound_shadowing_dimensions,
     hierarchy_seed_from_catalog,
 )
+from microcosm.build.target_adjustments import (
+    PublishedTotal,
+    Rescale,
+    SumOfRows,
+    adjust,
+    as_adjusted,
+    saved,
+    with_period,
+)
+from microcosm.build.target_invariants import Block, require_target_invariants
 from microcosm.build.us_runtime.congressional_district_vintage import (
-    CongressionalDistrictPlans,
-    congressional_district_plans,
-    congressional_district_vintage_sources,
+    congressional_district_plan_prefix_of_id,
     prepare_congressional_district_vintage_crosswalk,
     translate_congressional_district_facts_to_current_vintage,
 )
 from microcosm.build.us_runtime.cross_grain_declarations import (
+    COUNTY_ACS_HOUSEHOLDS,
+    COUNTY_SOI,
+    DISTRICT_POPULATION,
+    DISTRICT_SOI,
+    STATE_AGI_BANDS,
     NationalSoiNesting,
     NationalSoiPair,
-    us_national_hold_outs,
+    load_us_cross_grain_declarations,
+    us_county_soi_nesting,
+    us_derived_closure_rtol,
+    us_district_soi_nesting,
     us_national_soi_nesting,
+    us_pass_grains,
+    us_population_nesting,
+    us_state_agi_band_partition,
 )
 from microcosm.build.us_runtime.educational_attainment import (
     S1501_BINDING_UNIVERSE,
@@ -95,7 +114,6 @@ from microcosm.calibrate import (
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
 
 __all__ = [
-    "AmbiguousSoiCapitalGainsControlError",
     "US_FISCAL_MACRO_REALISM_BANDS",
     "US_FISCAL_TARGET_REGISTRY",
     "US_FISCAL_TARGET_SPECS",
@@ -107,6 +125,7 @@ __all__ = [
     "US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES",
     "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS",
     "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES",
+    "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS",
     "US_FISCAL_LEDGER_PARITY_REGISTRY",
     "US_FISCAL_LEDGER_PARITY_REPORT",
     "US_JCT_TAX_EXPENDITURE_REFORMS",
@@ -125,7 +144,6 @@ __all__ = [
     "require_complete_us_s1501_attainment_cells",
     "us_fiscal_target_exclusion_receipt",
     "us_state_age_band_population_totals",
-    "us_target_is_held_out_known_gap",
 ]
 
 TaxExpenditureReformKind = Literal["neutralize_variable"]
@@ -206,17 +224,19 @@ _SOI_TOTAL_UPRATED_RETURN_MEASURES = frozenset({"taxable_interest_returns"})
 _SOI_TOTAL_UPRATED_DECOMPOSITION_MEASURES = (
     _SOI_TOTAL_UPRATED_AMOUNT_MEASURES | _SOI_TOTAL_UPRATED_RETURN_MEASURES
 )
+#: The partition of a state's all-returns row by its Historic Table 2 AGI
+#: bands (microcosm#940), as ``us/cross_grain_declarations.json`` declares it.
+_SOI_STATE_AGI_BANDS = us_state_agi_band_partition()
 #: Lowest AGI edge a state Historic Table 2 band may have to bind
 #: (microcosm#940). The SOI slice materializer counts every tax unit in the
 #: band, filer or not, so a return count is the same concept as a tax-unit
 #: count only where filing is near universal; the national size-of-AGI
 #: classes use the same floor for the same reason (microcosm#958).
-US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND = 100_000.0
-_SOI_STATE_AGI_BAND_MEASURES = frozenset({"return_count", "adjusted_gross_income"})
-#: Period-stripped record-set prefixes: a state's AGI bands, and the state
-#: all-returns totals the bands are rebased onto.
-_SOI_STATE_AGI_BAND_RECORD_SET_PREFIX = "irs_soi.historic_table_2.state_agi."
-_SOI_STATE_AGI_BAND_CONTROL_RECORD_SET_PREFIX = "irs_soi.historic_table_2.state_broad."
+US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND = _SOI_STATE_AGI_BANDS.binding_lower_bound
+_SOI_STATE_AGI_BAND_MEASURES = frozenset(_SOI_STATE_AGI_BANDS.measures)
+#: The period-stripped record set prefix of a state's AGI bands.
+_SOI_STATE_AGI_BAND_RECORD_SET_PREFIX = _SOI_STATE_AGI_BANDS.member_record_set_prefix
+#: The flag of a band that binds. A release requirement reads it.
 _SOI_STATE_AGI_BAND_REBASE_FLAG = "requires_state_agi_band_rebase"
 _SOI_FORM_W2_ITEM_LAYOUT_DIMENSION = "irs_soi.form_w2_item"
 _SOI_FORM_W2_SOCIAL_SECURITY_TIP_ITEMS = frozenset(
@@ -235,6 +255,18 @@ _SOI_ITEMIZED_ONLY_VARIABLES = frozenset(
         "salt_deduction",
     }
 )
+#: The mask that each SOI table universe implies on the ``irs_soi`` slice. A
+#: universe is read only through its mask: where the mask is set on a row
+#: (:func:`_soi_reference_from_fact`) and where a row is a total of its
+#: quantity (:func:`_soi_row_key`). A Table 2.1 row over
+#: itemized returns and a Historic Table 2 row over all returns of a
+#: Schedule A item both carry ``itemized_only``, so they bind one quantity.
+#: A universe that is not here (returns excluding dependents) implies a mask
+#: the slice cannot apply, so its rows total nothing (microcosm#1760).
+_SOI_UNIVERSE_MASKS: Mapping[str, Mapping[str, str]] = {
+    "all_returns": {},
+    "itemized_returns": {"itemized_only": "true"},
+}
 
 
 #: Declared in ``us/fiscal_target_registers.json`` (``direct_targets``), with the notes on its entries.
@@ -276,6 +308,11 @@ US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS: dict[tuple[str, str], str] = (
 #: Declared in ``us/fiscal_target_registers.json`` (``deferred_district_measures``): the measures of an IRS SOI congressional-district file whose district facts compile to no target yet, each with its reason (microcosm#1760, microcosm#1731).
 US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES: dict[str, str] = us_fiscal_target_register(
     "deferred_district_measures"
+)
+
+#: Declared in ``us/fiscal_target_registers.json`` (``partial_year_record_sets``): the prefixes of the IRS SOI record set families whose facts count a part of a year, each with its reason (microcosm#1760).
+US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS: dict[str, str] = us_fiscal_target_register(
+    "partial_year_record_sets"
 )
 
 
@@ -478,6 +515,8 @@ def compile_us_fiscal_target_registry(
     state_age_band_targets: bool = False,
     student_loan_targets: bool = False,
     attainment_targets: bool = False,
+    county_facts: Iterable[Mapping[str, Any]] | None = None,
+    population_ladder: object | None = None,
 ) -> TargetRegistry:
     """Resolve US fiscal targets from an external Ledger fact feed.
 
@@ -518,11 +557,26 @@ def compile_us_fiscal_target_registry(
             ``--cps-educational-attainment``; otherwise the facts are inert.
             The release tool then holds the compiled cells to the reviewed
             set (:func:`require_complete_us_s1501_attainment_cells`).
+        county_facts: The rows of the pinned county facts
+            (``us/chronicle_county_facts.json``), which a run passes only
+            when a mode selects county rows (microcosm#922). The one call
+            then adds the county tier: the county SOI rows as shares of
+            their state rows, and the ACS households rows
+            (:func:`target_nesting.nest_soi_levels`). A county row is a
+            child, so every target that the compile makes without them has
+            the same value with them (microcosm#1760, ruling 5).
+        population_ladder: The PUMA ladder's district and county populations
+            (:class:`target_nesting.LadderPopulations`), which a local run
+            passes. The one call then adds the population tier (decision 4
+            of microcosm#1760): each state's total, the sum of its Census PEP
+            age rows, and the ladder's district and county rows as shares of
+            it. These rows are children too, and a national build passes no
+            ladder.
     """
     materialized_facts = _without_source_column_concept_exclusions(tuple(facts))
-    # The districts of both plans, when the compile puts the district facts on
-    # the current plan: a sum of a district file's rows must hold each of them.
-    district_plans: CongressionalDistrictPlans | None = None
+    # The crosswalk puts the district facts on the current plan, and names the
+    # districts of each state, which the district rows of a state nest in.
+    crosswalk = None
     if congressional_district_vintage_crosswalk is not None:
         # One read: the crosswalk may be a one-shot iterable of rows.
         crosswalk = prepare_congressional_district_vintage_crosswalk(
@@ -532,7 +586,6 @@ def compile_us_fiscal_target_registry(
             materialized_facts,
             crosswalk,
         )
-        district_plans = congressional_district_plans(crosswalk)
     reference_facts = (
         materialized_facts
         if state_age_band_targets
@@ -579,6 +632,11 @@ def compile_us_fiscal_target_registry(
         registry = apply_fsa_student_loan_plan(
             registry, student_loan_plan, target_period=target_period
         )
+    # From here to the end of the compile each target holds its source value
+    # and its rescales (review of microcosm#1791, step 3): a pass changes a
+    # value only by a typed rescale, and a row takes one control. The FSA
+    # plan's values are the sources of its rows.
+    registry = _with_typed_adjustments(registry)
     registry = _uprate_cross_period_eitc_decompositions(registry)
     registry = _with_derived_chip_enrollment_targets(registry)
     registry = _without_m_chip_state_chip_enrollment_targets(registry)
@@ -587,23 +645,26 @@ def compile_us_fiscal_target_registry(
         materialized_facts,
         target_period=target_period,
     )
+    # The derived CHIP and APTC rows are new targets: their values are their
+    # sources.
+    registry = _with_typed_adjustments(registry)
     registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
-    registry = _rebase_stale_soi_taxable_interest_distributions(
+    # One call reconciles the SOI country, state and district rows, and the
+    # state AGI bands, which are shares of the state total as it binds: a band
+    # follows its state total onto the newer national level.
+    registry = _nest_soi_levels(
         registry,
         materialized_facts,
+        crosswalk=crosswalk,
+        county_facts=county_facts,
         target_period=target_period,
+        population_ladder=population_ladder,
     )
-    registry = _rebase_stale_soi_capital_gains_distributions(
-        registry,
-        materialized_facts,
-        target_period=target_period,
-        district_plans=district_plans,
-    )
-    # After rows 2 and 1, which own taxable interest and capital gains, and
-    # before the state AGI bands, which are shares of the state total that
-    # binds: a band follows its state total onto the newer national level.
-    registry = _nest_soi_state_rows_in_newer_national_controls(registry)
-    registry = _rebase_soi_state_agi_bands(registry, materialized_facts)
+    # Fixes 1 and 3 of the quantities bound twice (ruled 4 December 2026): of
+    # the national SOI rows that bind one column, a row over a universe that
+    # the slice cannot apply leaves beside a row over one that it applies, and
+    # a row of the earned income credit leaves beside the Table 2.5 row.
+    registry = _one_national_soi_row_per_quantity(registry)
     registry = apply_ledger_target_profile(
         registry,
         _load_us_fiscal_target_profile(),
@@ -641,30 +702,322 @@ def compile_us_fiscal_target_registry(
     # two values, at any level and from any pass, refuse the compile, and
     # targets of one cell with one value are one target (reviews of
     # microcosm#1791).
+    specs = one_target_per_ledger_cell(registry.specs, prefer=_dropped_by_solve_filters)
+    # The same rule over the column that each target binds (fix 4 of the
+    # quantities bound twice): two cells of one quantity, such as the
+    # itemized deductions of Tables 1.2 and 2.1, are one target where they
+    # give one value, and refuse where they give two. A row that another row
+    # names as its parent stays.
+    from microcosm.build.us_runtime.ledger_filter_rules import us_target_quantity
+
+    parents = {
+        spec.metadata["cross_grain_parent"]
+        for spec in specs
+        if spec.metadata.get("cross_grain_parent")
+    }
+    specs = one_target_per_ledger_cell(
+        specs,
+        prefer=lambda spec: (
+            spec.name not in parents,
+            *_dropped_by_solve_filters(spec),
+        ),
+        cell=us_target_quantity,
+    )
+    # The invariants of the registry, with one error for all (review of
+    # microcosm#1791, step 5): each value is its source value times its
+    # factors; each nested district, county (SOI and ACS households) or
+    # population block still adds up to its state row after every pass that
+    # ran after the nesting (the AGI
+    # bands, the restamps and aging); a column bound at two levels is tied
+    # across them; and each column has one target.
+    require_us_target_invariants(specs)
+    # The saved targets: the metadata that records each rescale is already in
+    # place, so the saved registry has the bytes it had before the types.
+    return TargetRegistry([saved(spec) for spec in specs], country=registry.country)
+
+
+#: The metadata key of a national SOI row that names the rows of its
+#: quantity that left beside it, each with its fix (fixes 1 and 3).
+SUPERSEDED_NATIONAL_ROWS_KEY = "superseded_national_soi_rows"
+
+
+def _one_national_soi_row_per_quantity(registry: TargetRegistry) -> TargetRegistry:
+    """Fixes 1 and 3 of the quantities bound twice (ruled by María on 4
+    December 2026, microcosm#1760).
+
+    Of the national SOI rows that bind one column
+    (:func:`~microcosm.build.us_runtime.ledger_filter_rules.us_target_quantity`)
+    and give different values:
+
+    - **fix 1:** a row over a universe that the slice cannot apply (Table 4.3,
+      the returns excluding dependents) leaves beside a row over a universe
+      that it applies (:data:`_SOI_UNIVERSE_MASKS`);
+    - **fix 3:** a row of the earned income credit leaves beside the row of
+      the table of the credit's decomposition (Table 2.5), which holds the
+      national level of the credit.
+
+    A row that a declared pair names as its control never leaves (the
+    taxable interest rows of Table 4.3).
+
+    Each row that stays names the rows that left
+    (:data:`SUPERSEDED_NATIONAL_ROWS_KEY`). Rows of one value are left to
+    the rule of one target for each cell (fix 4), and rows that still give
+    two values refuse there.
+    """
+
+    from microcosm.build.us_runtime.ledger_filter_rules import us_target_quantity
+
+    specs = registry.specs
+    pass_id = us_national_soi_nesting().pass_id
+    controls = {
+        spec.metadata.get("cross_grain_parent")
+        for spec in specs
+        if spec.metadata.get("cross_grain_control", "").startswith(f"{pass_id}:")
+    }
+    groups: dict[tuple, list[int]] = {}
+    for index, spec in enumerate(specs):
+        if (
+            spec.family == "irs_soi"
+            and spec.metadata.get("ledger_geography_level") == "country"
+        ):
+            quantity = us_target_quantity(spec)
+            if quantity is not None:
+                groups.setdefault(quantity, []).append(index)
+    leaving: dict[int, str] = {}
+    staying: dict[int, list[str]] = {}
+    for positions in groups.values():
+        if len(positions) < 2 or values_agree(specs[i].value for i in positions):
+            continue
+        # A row that a declared pair names as its control never leaves.
+        free = [i for i in positions if specs[i].name not in controls]
+        rules: dict[int, str] = {}
+        if any(_soi_universe_applied(specs[i]) for i in positions):
+            for i in free:
+                if not _soi_universe_applied(specs[i]):
+                    rules[i] = "fix_1_universe"
+        if any(_is_of_eitc_decomposition_table(specs[i]) for i in positions):
+            for i in free:
+                if specs[i].metadata.get(
+                    "variable"
+                ) == "eitc" and not _is_of_eitc_decomposition_table(specs[i]):
+                    rules[i] = "fix_3_eitc_level"
+        kept = [i for i in positions if i not in rules]
+        if not rules or not kept:
+            continue
+        leaving.update(rules)
+        for i in kept:
+            staying.setdefault(i, []).extend(
+                f"{rule}:{_fact_id(specs[j])}" for j, rule in sorted(rules.items())
+            )
+    if not leaving:
+        return registry
     return TargetRegistry(
-        one_target_per_ledger_cell(registry.specs, prefer=_dropped_by_solve_filters),
+        [
+            replace(
+                spec,
+                metadata={
+                    **spec.metadata,
+                    SUPERSEDED_NATIONAL_ROWS_KEY: ",".join(sorted(staying[index])),
+                },
+            )
+            if index in staying
+            else spec
+            for index, spec in enumerate(specs)
+            if index not in leaving
+        ],
         country=registry.country,
     )
 
 
-def _dropped_by_solve_filters(spec: TargetSpec) -> tuple[bool, bool]:
+def _soi_universe_applied(spec: TargetSpec) -> bool:
+    """Whether the slice applies the universe of an SOI row."""
+
+    return spec.metadata.get("soi_return_universe") in _SOI_UNIVERSE_MASKS
+
+
+def _fact_id(spec: TargetSpec) -> str:
+    return spec.metadata.get("ledger_source_record_id") or spec.name
+
+
+def _with_typed_adjustments(registry: TargetRegistry) -> TargetRegistry:
+    """Give each plain target a typed record, with its value as its source."""
+
+    return TargetRegistry(
+        [as_adjusted(spec) for spec in registry.specs], country=registry.country
+    )
+
+
+#: The rank of each US level in I2 of the invariant check: a district and a
+#: county are both below their state.
+_US_LEVEL_RANK = {"country": 0, "state": 1, "congressional_district": 2, "county": 2}
+#: The fields of a target's column that say where it is.
+_PLACE_FIELDS = frozenset({"state_fips", "congressional_district_geoid", "county_fips"})
+
+
+def require_us_target_invariants(specs: Sequence[TargetSpec]) -> None:
+    """The shared invariant check, with what only the US knows.
+
+    The US passes its column (``us_target_quantity`` of
+    :mod:`~microcosm.build.us_runtime.ledger_filter_rules`), the blocks of its
+    nesting passes, the level of each target and the relations that
+    ``us/cross_grain_declarations.json`` declares (:func:`us_level_relation`).
+    """
+
+    from microcosm.build.us_runtime.ledger_filter_rules import us_target_quantity
+
+    declared = load_us_cross_grain_declarations()
+
+    def column(spec: TargetSpec) -> tuple[tuple[str, str], ...] | None:
+        quantity = us_target_quantity(spec)
+        if quantity is None:
+            return None
+        return tuple(field for field in quantity if field[0] not in _PLACE_FIELDS)
+
+    require_target_invariants(
+        specs,
+        cell=us_target_quantity,
+        blocks=_us_target_blocks(specs),
+        column=column,
+        rank=lambda spec: _US_LEVEL_RANK.get(_us_level(spec)),
+        relation=lambda spec, higher: us_level_relation(spec, higher, declared),
+    )
+
+
+def _us_level(spec: TargetSpec) -> str | None:
+    """A target's level: its fact's, or the one its pass gave it."""
+
+    metadata = spec.metadata
+    return metadata.get("ledger_geography_level") or metadata.get("geography_level")
+
+
+def _us_target_blocks(specs: Sequence[TargetSpec]) -> list[Block]:
+    """The blocks of the nesting passes: the district and county SOI blocks,
+    the ACS households blocks and the population blocks, each with its
+    declared tolerance."""
+
+    from microcosm.build.us_runtime import target_nesting
+
+    blocks = []
+    for what, rtol, closure, sum_key in (
+        (
+            "SOI district",
+            us_district_soi_nesting().closure_rtol,
+            target_nesting.district_block_closure,
+            "district_sum",
+        ),
+        (
+            "SOI county",
+            us_county_soi_nesting().closure_rtol,
+            target_nesting.county_block_closure,
+            "county_sum",
+        ),
+        (
+            "ACS households",
+            us_derived_closure_rtol(COUNTY_ACS_HOUSEHOLDS),
+            target_nesting.households_block_closure,
+            "county_sum",
+        ),
+        (
+            "population",
+            us_population_nesting().closure_rtol,
+            target_nesting.population_block_closure,
+            "lower_sum",
+        ),
+    ):
+        for entry in closure(specs, rtol=rtol):
+            level = f" ({entry['level']})" if "level" in entry else ""
+            blocks.append(
+                Block(
+                    block_id=f"{what} block of {entry['parent']}{level}",
+                    parent_value=entry["parent_value"],
+                    member_sum=float(entry[sum_key]),
+                    rtol=rtol,
+                )
+            )
+    return blocks
+
+
+def us_level_relation(
+    spec: TargetSpec, higher: Sequence[TargetSpec], declared: Mapping[str, Any]
+) -> str | None:
+    """The declared relation that ties a row to the level above it, or ``None``.
+
+    I2 of the invariant check reads it for a row that took no control. In
+    ``us/cross_grain_declarations.json``:
+
+    - a ``relations`` entry that names the row's family and role at its level
+      and the family and role of a row above it (a subset, or two
+      independent measurements);
+    - a ``same_measurement`` entry: one file at two levels, where a row above
+      is of the row's own record set family;
+    - a ``known_gaps`` entry of the family, the two levels, the role and, if
+      it names them, the measures.
+
+    A local route says that no row above binds, so it ties no row that has
+    one.
+    """
+
+    metadata = spec.metadata
+    family = str(spec.family)
+    level = _us_level(spec)
+    higher_level = _us_level(higher[0])
+    role = metadata.get("target_role")
+    here = f"{family}.{role}@{level}"
+    above = {
+        f"{row.family}.{row.metadata.get('target_role')}@{higher_level}"
+        for row in higher
+    }
+    for relation in declared["relations"]:
+        targets = [str(target) for target in relation["targets"]]
+        if here in targets and not above.isdisjoint(targets):
+            return f"{relation['relation']}: {' / '.join(targets)}"
+    record_set_family = _soi_record_set_family(
+        metadata.get("ledger_layout_record_set_id", "")
+    )
+    for entry in declared["same_measurement"]:
+        if (
+            entry["family"] == family
+            and entry["lower_grain"] == level
+            and entry["higher_grain"] == higher_level
+            and entry.get("record_set_family") == record_set_family
+            and any(
+                _soi_record_set_family(
+                    row.metadata.get("ledger_layout_record_set_id", "")
+                )
+                == record_set_family
+                for row in higher
+            )
+        ):
+            return str(entry["id"])
+    for gap in declared["known_gaps"]:
+        if (
+            gap["family"] == family
+            and level in gap["levels"]
+            and gap["higher_level"] == higher_level
+            and (not gap.get("roles") or role in gap["roles"])
+            and (
+                not gap.get("measures")
+                or metadata.get("source_measure_id") in gap["measures"]
+            )
+        ):
+            return str(gap["id"])
+    return None
+
+
+def _dropped_by_solve_filters(spec: TargetSpec) -> tuple[bool]:
     """Which solve filters of the declared US target sets drop a target.
 
     ``national_state`` (``spec/target_sets.yaml``) drops a congressional-
     district target, a row of the district file whatever its level
-    (``is_congressional_district_target``), and a row that a known gap holds
-    out (:func:`us_target_is_held_out_known_gap`). Where targets of one cell
-    give one value, the compile keeps one that these filters keep, so a
-    surface that drops the other sources still has the cell (review of
+    (``is_congressional_district_target``). Where targets of one cell give
+    one value, the compile keeps one that this filter keeps, so a surface
+    that drops the other sources still has the cell (review of
     microcosm#1791).
     """
 
     from microcosm.data.us_critical_targets import is_congressional_district_target
 
-    return (
-        is_congressional_district_target(spec.name, spec.metadata),
-        us_target_is_held_out_known_gap(spec),
-    )
+    return (is_congressional_district_target(spec.name, spec.metadata),)
 
 
 def require_complete_us_s1501_attainment_cells(
@@ -780,6 +1133,7 @@ def us_fiscal_target_exclusion_receipt(
     all_vintage: set[str] = set()
     m_chip: set[str] = set()
     deferred: set[str] = set()
+    partial_year: set[str] = set()
     for fact in materialized_facts:
         source_record_id = _source_record_id(fact)
         if not source_record_id:
@@ -794,6 +1148,8 @@ def us_fiscal_target_exclusion_receipt(
             and _is_soi_congressional_district_record_set(fact)
         ):
             deferred.add(source_record_id)
+        elif _is_partial_year_soi_record_set(fact):
+            partial_year.add(source_record_id)
         elif _source_name(fact) == "cms_medicaid":
             reference = _reference_from_ledger_fact(fact, target_period=target_period)
             if reference is not None and _is_m_chip_state_chip_enrollment(
@@ -846,6 +1202,15 @@ def us_fiscal_target_exclusion_receipt(
                     sorted(US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES.items())
                 ),
                 "source_record_ids": sorted(deferred),
+            },
+            "partial_year_record_set": {
+                "action": "dropped",
+                "scope": "SOI facts of a listed record set family prefix, every "
+                "week and vintage",
+                "entries": dict(
+                    sorted(US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS.items())
+                ),
+                "source_record_ids": sorted(partial_year),
             },
             "m_chip_state_chip_enrollment": {
                 "action": "dropped",
@@ -2077,10 +2442,11 @@ def _uprate_cross_period_eitc_decompositions(
 
     target_totals = _eitc_active_totals(registry)
     target_agi_totals = _eitc_active_agi_totals(registry)
-    source_totals = _eitc_source_decomposition_totals(registry)
+    decomposition_totals = _eitc_source_decomposition_totals(registry)
+    fallback_totals = _eitc_source_total_fallbacks(registry)
     source_totals = {
-        **_eitc_source_total_fallbacks(registry),
-        **source_totals,
+        **{key: total.value for key, total in fallback_totals.items()},
+        **decomposition_totals,
     }
     specs: list[TargetSpec] = []
     for spec in registry.specs:
@@ -2103,8 +2469,7 @@ def _uprate_cross_period_eitc_decompositions(
             )
             if source_total not in (None, 0):
                 factor = agi_uprating_group.value / source_total
-                metadata = {
-                    **dict(spec.metadata),
+                record = {
                     "uprating_index": _eitc_agi_uprating_index(kind),
                     "uprating_from_period": source_period,
                     "uprating_to_period": str(spec.period),
@@ -2116,18 +2481,31 @@ def _uprate_cross_period_eitc_decompositions(
                     "uprating_factor": _format_float(factor),
                 }
                 if len(agi_uprating_group.source_record_ids) == 1:
-                    metadata["uprating_index_source_record_id"] = (
+                    record["uprating_index_source_record_id"] = (
                         agi_uprating_group.source_record_ids[0]
                     )
                 else:
-                    metadata["uprating_index_source_record_ids"] = ",".join(
+                    record["uprating_index_source_record_ids"] = ",".join(
                         agi_uprating_group.source_record_ids
                     )
                 specs.append(
-                    replace(
+                    adjust(
                         spec,
-                        value=spec.value * factor,
-                        metadata=metadata,
+                        Rescale(
+                            rule=record["uprating_index"],
+                            factor=factor,
+                            control=",".join(agi_uprating_group.source_record_ids),
+                            denominator=SumOfRows(
+                                source=(
+                                    f"{kind} decomposition {source_period} AGI "
+                                    f"[{_format_bound(agi_uprating_group.lower)}, "
+                                    f"{_format_bound(agi_uprating_group.upper)})"
+                                ),
+                                value=source_total,
+                            ),
+                            to_period=record["uprating_to_period"],
+                        ),
+                        record=record,
                     )
                 )
                 continue
@@ -2137,15 +2515,28 @@ def _uprate_cross_period_eitc_decompositions(
         if target_total is None or source_total in (None, 0):
             continue
         factor = target_total.value / source_total
+        fallback = fallback_totals.get((kind, source_period))
         specs.append(
-            replace(
+            adjust(
                 spec,
-                value=spec.value * factor,
-                metadata={
-                    **dict(spec.metadata),
+                Rescale(
+                    rule=_eitc_uprating_index(kind),
+                    factor=factor,
+                    control=target_total.source_record_id,
+                    denominator=(
+                        SumOfRows(
+                            source=f"{kind} decomposition {source_period}",
+                            value=source_total,
+                        )
+                        if (kind, source_period) in decomposition_totals
+                        else PublishedTotal(fallback.name, fallback.value)
+                    ),
+                    # Value lands at the CONTROL's period; aging owns the rest.
+                    to_period=target_total.source_period,
+                ),
+                record={
                     "uprating_index": _eitc_uprating_index(kind),
                     "uprating_from_period": source_period,
-                    # Value lands at the CONTROL's period; aging owns the rest.
                     "uprating_to_period": target_total.source_period,
                     "uprating_index_source_period": target_total.source_period,
                     "uprating_index_source_record_id": target_total.source_record_id,
@@ -2154,870 +2545,6 @@ def _uprate_cross_period_eitc_decompositions(
             )
         )
     return TargetRegistry(specs, country=registry.country)
-
-
-@dataclass(frozen=True)
-class _SoiTotalControl:
-    value: float
-    source_period: str
-    source_record_id: str
-    period_key: tuple[int, int, str]
-
-
-#: What an SOI record-set family's ``net_capital_gains_*`` columns count, read
-#: from the published IRS workbooks and documentation guides, TY2020-TY2023
-#: (microcosm#1035):
-#:
-#: - Table 1.4 cols 37/38, "Sales of capital assets reported on Form 1040,
-#:   Schedule D: Taxable net gain", cover Schedule D returns that net to a
-#:   gain. Returns reporting only capital gain distributions on Form 1040
-#:   (col 35) and Schedule D loss returns (col 39) are outside them: Table 1.3
-#:   row 18 "Sales of capital assets net gain" equals col 35 + col 37 exactly.
-#: - Historic Table 2 and the congressional-district file carry N01000/A01000,
-#:   which both documentation guides define as "Number of returns with net
-#:   capital gain (less loss)" / "Net capital gain (less loss) amount" at Form
-#:   1040 line 7: a Schedule D gain, a loss-limited Schedule D loss, or
-#:   distributions only. HT2 US N01000 equals Table 1.4 col 35 + col 37 +
-#:   col 39 within 0.25% in each of TY2020-TY2023, and is 2.36x col 37 in
-#:   TY2022. Its amount, net of losses, is 1.4% below col 38 in TY2022.
-#:
-#: A family absent from this register has no reviewed concept and is never a
-#: capital-gains control. A registered family whose concept is not the
-#: model's supplies shares only (``_soi_capital_gains_share_family``).
-_SOI_SCHEDULE_D_TAXABLE_NET_GAIN = "schedule_d_taxable_net_gain"
-_SOI_FORM_1040_LINE_7_NET_GAIN_OR_LOSS = "form_1040_line_7_net_gain_or_loss"
-_SOI_CAPITAL_GAINS_FAMILY_CONCEPTS: dict[str, str] = {
-    "table_1_4": _SOI_SCHEDULE_D_TAXABLE_NET_GAIN,
-    "historic_table_2": _SOI_FORM_1040_LINE_7_NET_GAIN_OR_LOSS,
-    "congressional_district": _SOI_FORM_1040_LINE_7_NET_GAIN_OR_LOSS,
-}
-#: The concept ``capital_gains_gross`` measures. It is the positive part of
-#: PE-US ``capital_gains`` (short-term plus long-term, i.e. Schedule D, before
-#: the loss limit); distributions reported without Schedule D are the separate
-#: ``non_sch_d_capital_gains``. Its indicator therefore counts Table 1.4 col 37
-#: returns and its sum is col 38; a line-7 count, which also counts losses and
-#: distributions-only returns, is a different population. (PE-US allows
-#: negative gains, but the Build P release data carries no tax unit with a
-#: net loss, so it could not reach a line-7 count at any level.)
-_SOI_CAPITAL_GAINS_MODEL_CONCEPT = _SOI_SCHEDULE_D_TAXABLE_NET_GAIN
-
-
-class AmbiguousSoiCapitalGainsControlError(ValueError):
-    """Two different concept-matched records tie for one capital-gains control."""
-
-
-def _rebase_stale_soi_capital_gains_distributions(
-    registry: TargetRegistry,
-    facts: tuple[object, ...],
-    *,
-    target_period: int | str,
-    district_plans: CongressionalDistrictPlans | None = None,
-) -> TargetRegistry:
-    """Use line-7 capital-gains rows as shares of a Table 1.4 level.
-
-    Historic Table 2 and congressional-district rows count Form 1040 line 7
-    (gain or loss), a population ``capital_gains_gross`` cannot measure, so
-    they never ship as levels. Each one ships as its share of its own national
-    total at its own period (an HT2 row of the HT2 US row, a
-    congressional-district state or district row of its own file's US row,
-    or, for a district file with no US row, of the sum of its own file's
-    district rows), scaled to the concept-matched control of
-    ``_soi_capital_gains_active_totals`` at or after that period, and declares
-    the bridge in ``soi_source_concept`` / ``soi_control_concept``. Without
-    such a control or a nonzero denominator of its own the row is dropped,
-    never shipped as a line-7 level. Each family's national all-AGI row
-    retires because the control's own row owns the national concept.
-    ``district_plans`` names the districts of both plans when the compile put
-    the district facts on the current plan: a sum of a district file's rows
-    must hold each of them (:func:`_soi_capital_gains_share_denominators`).
-
-    One factor per family, quantity and period scales a family's state and
-    district rows alike, so the district-to-state hierarchy reconciliation that
-    runs next sees the same proportions. The congressional-district file's
-    states sum exactly to its US row, so on the full surface its states and
-    its districts each sum to the control. Before this, they shipped as
-    line-7 levels, 2.41x the Table 1.4 return count (microcosm#1038).
-    """
-
-    controls = _soi_capital_gains_active_totals(
-        facts,
-        target_period=target_period,
-    )
-    denominators = _soi_capital_gains_share_denominators(
-        facts, district_plans=district_plans
-    )
-    specs: list[TargetSpec] = []
-    for spec in registry.specs:
-        kind = _soi_capital_gains_kind(spec)
-        family = _soi_capital_gains_share_family_from_spec(spec) if kind else None
-        if kind is None or family is None:
-            specs.append(spec)
-            continue
-
-        key = _soi_capital_gains_control_key_from_spec(spec)
-        control = controls.get(key)
-        source_total = denominators.total_for(spec)
-        if control is None or not _period_not_before(
-            control.period_key, _period_key_from_value(spec.metadata["source_period"])
-        ):
-            continue
-        if source_total is None or source_total.value == 0:
-            # Unanchored: a share needs a national total of its own scope.
-            # Never divided by another scope's total, never shipped as a level.
-            continue
-
-        if _is_national_all_agi_spec(spec):
-            continue
-
-        factor = control.value / source_total.value
-        specs.append(
-            replace(
-                spec,
-                value=spec.value * factor,
-                metadata={
-                    **dict(spec.metadata),
-                    "uprating_index": _soi_capital_gains_uprating_index(kind),
-                    "uprating_from_period": spec.metadata["source_period"],
-                    # The rebase lands the value at the CONTROL's period —
-                    # NOT the build period; target aging completes the
-                    # remaining links from there.
-                    "uprating_to_period": control.source_period,
-                    "uprating_index_source_period": control.source_period,
-                    "uprating_index_source_record_id": control.source_record_id,
-                    "uprating_factor": _format_float(factor),
-                    "stale_distribution_rebased_to_active_total": "true",
-                    "soi_source_concept": _SOI_CAPITAL_GAINS_FAMILY_CONCEPTS[family],
-                    "soi_control_concept": _SOI_CAPITAL_GAINS_MODEL_CONCEPT,
-                    # The share's denominator: the national row of the row's
-                    # own scope (the HT2 US row, or the US row of the row's
-                    # own district file), or the sum of its own district file.
-                    "soi_share_total_source_record_id": source_total.source_record_id,
-                },
-            )
-        )
-    return TargetRegistry(specs, country=registry.country)
-
-
-def _soi_capital_gains_active_totals(
-    facts: tuple[object, ...],
-    *,
-    target_period: int | str,
-) -> dict[tuple[str, str, str], _SoiTotalControl]:
-    """The capital-gains control per (measure, filing status, universe).
-
-    Only a national full-AGI fact whose family counts what
-    ``capital_gains_gross`` measures qualifies, so HT2 and
-    congressional-district rows never do, whatever their period stamp. The
-    latest qualifying period not after the build period wins, and the choice
-    depends on the fact set alone: two different candidates at the winning
-    period (different records, or one record with different values or period
-    labels) refuse the compile. Feed order used to break that tie, and the
-    September re-pin, which re-sorted the feed by content hash, handed the
-    returns control to the congressional-district US row (microcosm#1035).
-    """
-    controls: dict[tuple[str, str, str], _SoiTotalControl] = {}
-    tied: dict[tuple[str, str, str], set[tuple[str, float, str]]] = {}
-    target_period_key = _period_key_from_value(target_period)
-    for fact in facts:
-        key = _soi_capital_gains_control_key_from_fact(fact)
-        if key is None:
-            continue
-        if _soi_capital_gains_concept(fact) != _SOI_CAPITAL_GAINS_MODEL_CONCEPT:
-            continue
-        period_key = _period_key(fact)
-        if not _not_after_target_period(period_key, target_period_key):
-            continue
-        source_record_id = _source_record_id(fact)
-        if not source_record_id:
-            continue
-        candidate = _SoiTotalControl(
-            value=_numeric_value(fact),
-            source_period=str(_period_value(fact)),
-            source_record_id=source_record_id,
-            period_key=period_key,
-        )
-        identity = (source_record_id, candidate.value, candidate.source_period)
-        current = controls.get(key)
-        if current is not None and period_key[:2] == current.period_key[:2]:
-            tied[key].add(identity)
-            continue
-        if current is None or period_key[:2] > current.period_key[:2]:
-            controls[key] = candidate
-            tied[key] = {identity}
-    ambiguous = {
-        key: sorted(candidates)
-        for key, candidates in tied.items()
-        if len(candidates) > 1
-    }
-    if ambiguous:
-        raise AmbiguousSoiCapitalGainsControlError(
-            "SOI capital-gains control is ambiguous: different candidates tie at "
-            f"the latest period for {ambiguous}. Deduplicate them upstream; "
-            "feed order must not pick a rebase control (microcosm#1035)."
-        )
-    return controls
-
-
-def _soi_capital_gains_concept(fact: object) -> str | None:
-    """The reviewed IRS concept of a capital-gains fact's family, if any."""
-    return _SOI_CAPITAL_GAINS_FAMILY_CONCEPTS.get(
-        _soi_record_set_family(_str_at(fact, "layout", "record_set_id"))
-    )
-
-
-def _soi_capital_gains_share_family(record_set_id: str) -> str | None:
-    """The family of a capital-gains row that may ship only as a share.
-
-    A registered family whose columns count something other than what
-    ``capital_gains_gross`` measures (Historic Table 2 and the
-    congressional-district file, both Form 1040 line 7) supplies shares, never
-    levels. The model's own family and unregistered families return ``None``.
-    """
-    family = _soi_record_set_family(record_set_id)
-    concept = _SOI_CAPITAL_GAINS_FAMILY_CONCEPTS.get(family)
-    if concept is None or concept == _SOI_CAPITAL_GAINS_MODEL_CONCEPT:
-        return None
-    return family
-
-
-def _soi_capital_gains_share_family_from_spec(spec: TargetSpec) -> str | None:
-    if spec.family != "irs_soi":
-        return None
-    return _soi_capital_gains_share_family(
-        spec.metadata.get("ledger_layout_record_set_id", "")
-    )
-
-
-class AmbiguousSoiCapitalGainsShareTotalError(ValueError):
-    """One share scope carries two different national totals for one period."""
-
-
-class IncompleteSoiDistrictFileError(ValueError):
-    """A district file's rows of a quantity do not hold each district of the plan."""
-
-
-def _soi_capital_gains_share_scope(record_set_id: str) -> str | None:
-    """Where a capital-gains share row finds its denominator, or ``None``.
-
-    A Historic Table 2 row divides by the HT2 US row of its period. HT2 puts
-    each state and the US in a record set of its own, so the scope is the
-    family. A congressional-district row divides within its own file, the
-    record set id without the period: by the file's US row, or by the sum of
-    the file's district rows when the file has no US row. Two district files
-    are two scopes, so one file's total is never the denominator of another
-    file's rows. Where two files give one district two values, the compile
-    refuses them after the passes, by the shared rule of one target for each
-    cell (:mod:`microcosm.build.ledger_cells`).
-    """
-
-    family = _soi_capital_gains_share_family(record_set_id)
-    if family == "congressional_district":
-        return _normalized_record_set_id(record_set_id)
-    return family
-
-
-@dataclass(frozen=True)
-class _SoiShareTotal:
-    """A share denominator that the publisher gives as one national row."""
-
-    value: float
-    source_record_id: str
-
-
-@dataclass(frozen=True)
-class _SoiSumOfDistrictRows:
-    """A share denominator that is the sum of one district file's rows.
-
-    A district file with no US row of its own (PolicyEngine/chronicle#451
-    removed it, microcosm#1760) takes the sum of its district rows of the same
-    quantity and tax year. The sum belongs to one file, ``record_set`` (its
-    record set id without the period), and holds each district one time, so
-    two files of one tax year, such as two boundary vintages, never add into
-    one sum.
-    """
-
-    record_set: str
-    measure_id: str
-    members: tuple[str, ...]
-    value: float
-
-    @property
-    def source_record_id(self) -> str:
-        """The name that a share row gives its denominator.
-
-        No source row is the denominator, so the name says what it is: the
-        number of district rows and the file that they come from.
-        """
-
-        return (
-            f"sum_of_{len(self.members)}_district_rows:"
-            f"{self.record_set}.{self.measure_id}"
-        )
-
-
-@dataclass(frozen=True)
-class _SoiShareDenominators:
-    """The denominator of every share row of the capital-gains pass.
-
-    Both maps are keyed by ``(scope, measure, filing status, universe,
-    period)``, with the scope of :func:`_soi_capital_gains_share_scope`.
-    ``published`` holds the national rows. ``district_sums`` holds the sum of
-    a district file's rows, for each quantity where the file has no national
-    row of its own.
-    """
-
-    published: Mapping[tuple[str, str, str, str, str], _SoiShareTotal]
-    district_sums: Mapping[tuple[str, str, str, str, str], _SoiSumOfDistrictRows]
-
-    def total_for(
-        self, spec: TargetSpec
-    ) -> _SoiShareTotal | _SoiSumOfDistrictRows | None:
-        """The one denominator of a share row, or ``None``.
-
-        The national row of the row's own scope comes first. Without one, a
-        row of a district file divides by the sum of its own file's district
-        rows. A row never divides by the total of another scope.
-        """
-
-        key = (
-            _soi_capital_gains_share_scope(
-                spec.metadata.get("ledger_layout_record_set_id", "")
-            ),
-            *_soi_capital_gains_control_key_from_spec(spec),
-            spec.metadata["source_period"],
-        )
-        published = self.published.get(key)
-        if published is not None:
-            return published
-        return self.district_sums.get(key)
-
-
-@dataclass(frozen=True)
-class _SoiDistrictRow:
-    """One district row of a district file's capital-gains quantity.
-
-    ``sources`` holds the source districts that the crosswalk added into the
-    row, one entry for each source row
-    (:func:`congressional_district_vintage_sources`). It is empty when the
-    row did not come through the crosswalk. Copies of a row are one row
-    (:func:`_soi_capital_gains_district_rows`).
-    """
-
-    district: str
-    value: float
-    sources: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class _SoiDistrictRowRead:
-    """A district row as the feed gives it: the row and the id of its fact."""
-
-    record_id: str
-    row: _SoiDistrictRow
-
-
-def _soi_capital_gains_share_denominators(
-    facts: tuple[object, ...],
-    *,
-    district_plans: CongressionalDistrictPlans | None = None,
-) -> _SoiShareDenominators:
-    """The share denominators of the capital-gains pass: published, then summed.
-
-    A district file's sum is built only for a quantity where the file has no
-    national row of its own, and only from that file's rows. The rows hold
-    each district one time (:func:`_soi_capital_gains_district_rows`), and
-    the sum must hold each district of the plan, or the compile refuses: a
-    missing district would give every share of the file a wrong denominator
-    (:func:`_require_soi_district_file_roster`).
-    """
-
-    published = _soi_capital_gains_share_national_totals(facts)
-    district_sums: dict[tuple[str, str, str, str, str], _SoiSumOfDistrictRows] = {}
-    for key, rows in _soi_capital_gains_district_rows(facts).items():
-        if key in published:
-            continue
-        record_set, *quantity = key
-        _require_soi_district_file_roster(
-            record_set, tuple(quantity), rows, district_plans
-        )
-        district_sums[key] = _SoiSumOfDistrictRows(
-            record_set=record_set,
-            measure_id=quantity[0],
-            members=tuple(sorted(row.district for row in rows)),
-            value=math.fsum(row.value for row in rows),
-        )
-    return _SoiShareDenominators(published=published, district_sums=district_sums)
-
-
-def _require_soi_district_file_roster(
-    record_set: str,
-    quantity: tuple[str, ...],
-    rows: Sequence[_SoiDistrictRow],
-    district_plans: CongressionalDistrictPlans | None,
-) -> None:
-    """Refuse district rows that do not hold each district of the plan.
-
-    The rows hold each district one time, and each translated row names each
-    of its source districts one time: the crosswalk and
-    :func:`_soi_capital_gains_district_rows` read the copies of a row as one
-    row and refuse two values of one. So the check is of the districts that
-    are there. With ``district_plans`` (when the compile put the district
-    facts on the current plan), it runs on both plans. First the source
-    rows, as the lineage of the translated rows records them, the
-    state-total proxies included: each source district of the crosswalk. The
-    crosswalk adds every source row of one district into one translated row,
-    so a missing source row whose current districts take other source
-    districts too cannot be seen after it. Then the translated rows: each
-    district of the current plan. Without the plans there is no roster to
-    hold the rows to.
-    """
-
-    if district_plans is None:
-        return
-    translated = [row for row in rows if row.sources]
-    if translated:
-        _require_soi_district_plan(
-            record_set,
-            quantity,
-            {source for row in translated for source in row.sources},
-            district_plans.source,
-            plan_name="source districts of the crosswalk",
-        )
-    _require_soi_district_plan(
-        record_set,
-        quantity,
-        {row.district for row in rows},
-        district_plans.current,
-        plan_name="districts of the current plan",
-    )
-
-
-def _require_soi_district_plan(
-    record_set: str,
-    quantity: tuple[str, ...],
-    members: set[str],
-    plan: frozenset[str],
-    *,
-    plan_name: str,
-) -> None:
-    """Refuse a district file's rows that do not hold each district of a plan."""
-
-    if members == plan:
-        return
-    missing = sorted(plan - members)
-    extra = sorted(members - plan)
-    raise IncompleteSoiDistrictFileError(
-        f"District file {record_set} gives {len(members)} districts of "
-        f"{quantity}, and there are {len(plan)} {plan_name} (missing "
-        f"{missing[:5]}, not in the plan {extra[:5]}). A share of the file "
-        "divides by the sum of its district rows, so the sum must hold each "
-        "district of the plan."
-    )
-
-
-def _soi_capital_gains_share_national_totals(
-    facts: tuple[object, ...],
-) -> dict[tuple[str, str, str, str, str], _SoiShareTotal]:
-    """Each share scope's national all-AGI total, the denominator of its shares.
-
-    Keyed by (scope, measure, filing status, universe, period), with the
-    scope of :func:`_soi_capital_gains_share_scope`: an HT2 row divides by the
-    HT2 US row and a congressional-district row by its own file's US row,
-    never by the total of another family or another file. Two different
-    values under one key refuse the compile instead of letting feed order
-    pick the denominator. The one duplicate that is expected is one total
-    under two record ids of one scope: it keeps the smaller id, so the named
-    denominator does not depend on feed order either. Two district files of
-    one tax year (two boundary vintages, say) are two scopes, so their US rows
-    are not duplicates: each file divides by its own.
-    """
-    totals: dict[tuple[str, str, str, str, str], _SoiShareTotal] = {}
-    for fact in facts:
-        key = _soi_capital_gains_control_key_from_fact(fact)
-        if key is None:
-            continue
-        scope = _soi_capital_gains_share_scope(_str_at(fact, "layout", "record_set_id"))
-        if scope is None:
-            continue
-        source_record_id = _source_record_id(fact)
-        if not source_record_id:
-            continue
-        total_key = (scope, *key, str(_period_value(fact)))
-        candidate = _SoiShareTotal(_numeric_value(fact), source_record_id)
-        current = totals.get(total_key)
-        if current is not None and current.value != candidate.value:
-            raise AmbiguousSoiCapitalGainsShareTotalError(
-                "SOI capital-gains share scope has two national totals for "
-                f"{total_key}: {current.value!r} ({current.source_record_id}) "
-                f"and {candidate.value!r} ({candidate.source_record_id}). "
-                "Deduplicate them upstream."
-            )
-        if current is None or candidate.source_record_id < current.source_record_id:
-            totals[total_key] = candidate
-    return totals
-
-
-def _soi_capital_gains_district_rows(
-    facts: tuple[object, ...],
-) -> dict[tuple[str, str, str, str, str], list[_SoiDistrictRow]]:
-    """Each district file's capital-gains district rows, by file and quantity.
-
-    Keyed by ``(file, measure, filing status, universe, period)``, where the
-    file is the record set id without its period (the file's share scope).
-    Only full-AGI-range rows of the ``congressional_district`` share family
-    count.
-
-    Each district is there one time, as at the crosswalk
-    (:func:`microcosm.build.ledger_cells.one_row_per_cell`): the rows of one
-    district that give one value are copies and are one row, with the source
-    districts of each of them, and rows that give different values refuse
-    the compile. A sum of the rows then counts no district two times.
-
-    Raises:
-        LedgerRowConflictError: If the rows of a file's quantity at one
-            district give different values.
-    """
-
-    read: dict[tuple[str, str, str, str, str], list[_SoiDistrictRowRead]] = {}
-    for fact in facts:
-        if _source_name(fact) != "irs_soi" or _geography_level(fact) != (
-            "congressional_district"
-        ):
-            continue
-        record_set_id = _str_at(fact, "layout", "record_set_id")
-        family = _soi_capital_gains_share_family(record_set_id)
-        if family != "congressional_district":
-            continue
-        measure_id = _measure_id(fact)
-        if _soi_capital_gains_kind_from_measure(measure_id) is None:
-            continue
-        if not _is_all_agi_range_fact(fact):
-            continue
-        status = _filing_status_label(_dimensions(fact).get("filing_status"))
-        if status is None:
-            continue
-        key = (
-            _normalized_record_set_id(record_set_id),
-            measure_id,
-            status,
-            _soi_return_universe_from_fact(fact),
-            str(_period_value(fact)),
-        )
-        read.setdefault(key, []).append(
-            _SoiDistrictRowRead(
-                record_id=_source_record_id(fact),
-                row=_SoiDistrictRow(
-                    district=_str_at(fact, "geography", "id"),
-                    value=_numeric_value(fact),
-                    sources=congressional_district_vintage_sources(fact),
-                ),
-            )
-        )
-    rows: dict[tuple[str, str, str, str, str], list[_SoiDistrictRow]] = {}
-    for key, entries in read.items():
-        rows[key] = [
-            replace(
-                kept.row,
-                sources=tuple(
-                    sorted(
-                        {
-                            *kept.row.sources,
-                            *(s for copy in copies for s in copy.row.sources),
-                        }
-                    )
-                ),
-            )
-            if copies
-            else kept.row
-            for kept, copies in one_row_per_cell(
-                entries,
-                cell=lambda entry: entry.row.district,
-                row_id=lambda entry: entry.record_id,
-                value=lambda entry: entry.row.value,
-                step=f"the district rows of {key[0]} ({', '.join(key[1:])})",
-            )
-        ]
-    return rows
-
-
-def _soi_capital_gains_kind(spec: TargetSpec) -> str | None:
-    return _soi_capital_gains_kind_from_measure(
-        spec.metadata.get("source_measure_id", "")
-    )
-
-
-def _soi_capital_gains_kind_from_measure(measure_id: str) -> str | None:
-    if measure_id == "net_capital_gains_amount":
-        return "amount"
-    if measure_id == "net_capital_gains_returns":
-        return "returns"
-    return None
-
-
-def _soi_capital_gains_control_key_from_fact(
-    fact: object,
-) -> tuple[str, str, str] | None:
-    if _source_name(fact) != "irs_soi":
-        return None
-    measure_id = _measure_id(fact)
-    if _soi_capital_gains_kind_from_measure(measure_id) is None:
-        return None
-    if _geography_level(fact) != "country":
-        return None
-    if not _is_all_agi_range_fact(fact):
-        return None
-    status = _filing_status_label(_dimensions(fact).get("filing_status"))
-    if status is None:
-        return None
-    return (
-        measure_id,
-        status,
-        _soi_return_universe_from_fact(fact),
-    )
-
-
-def _soi_capital_gains_control_key_from_spec(
-    spec: TargetSpec,
-) -> tuple[str, str, str]:
-    return (
-        spec.metadata.get("source_measure_id", ""),
-        spec.metadata.get("filing_status", ""),
-        spec.metadata.get("soi_return_universe", "all_returns"),
-    )
-
-
-def _is_national_all_agi_spec(spec: TargetSpec) -> bool:
-    if spec.metadata.get("state_fips"):
-        return False
-    lower, upper = _bounds_from_metadata(spec)
-    return lower == -float("inf") and upper == float("inf")
-
-
-def _soi_capital_gains_uprating_index(kind: str) -> str:
-    if kind == "returns":
-        return "total_net_capital_gains_returns"
-    return "total_net_capital_gains_amount"
-
-
-#: Control universes admitted for the stale-interest rebase. A stale spec's
-#: own universe always outranks the bridge, and the ONE admitted bridge is
-#: all_returns -> returns_excluding_dependents: the Pub 1304 excluding-
-#: dependents total (Table 4.3 — the sole Pub 1304 interest total in the
-#: v9.2 feed) may stand in for the all-returns concept. The dependent
-#: sliver it omits is 0.22% of amount / 2.0% of returns at TY2023 (Table
-#: 1.4 23in14ar.xls $313.813B / 55.260M vs Table 4.3 23in43ts.xls
-#: $313.120B / 54.167M), so the bridged control conservatively understates
-#: the all-returns truth and retires automatically when a Table 1.4
-#: interest fact reaches the feed. The reverse bridge is never admitted,
-#: and the itemized-only universe (Table 2.1) is a genuinely different
-#: population — never a stand-in in either direction.
-_SOI_TAXABLE_INTEREST_CONTROL_UNIVERSES: tuple[str, ...] = (
-    "all_returns",
-    "returns_excluding_dependents",
-)
-_SOI_TAXABLE_INTEREST_UNIVERSE_BRIDGES: dict[str, tuple[str, ...]] = {
-    "all_returns": ("returns_excluding_dependents",),
-}
-
-
-def _soi_taxable_interest_control_universe_preference(
-    spec_universe: str,
-) -> tuple[str, ...]:
-    """Candidate control universes for a stale spec, most preferred first."""
-    return (
-        spec_universe,
-        *_SOI_TAXABLE_INTEREST_UNIVERSE_BRIDGES.get(spec_universe, ()),
-    )
-
-
-def _rebase_stale_soi_taxable_interest_distributions(
-    registry: TargetRegistry,
-    facts: tuple[object, ...],
-    *,
-    target_period: int | str,
-) -> TargetRegistry:
-    """Use stale HT2 taxable-interest rows as shares, not hard old-year totals.
-
-    The microcosm#489 adjudication, with every value from the official IRS
-    workbooks: HT2 is a correct photo of its own tax year (TY2022 US A00300
-    $133.122B vs Pub 1304 Table 1.4 TY2022 $133.597B, -0.36%; TY2021 the
-    identity holds at -0.13%), but taxable interest grew x2.349 from TY2022
-    to TY2023 ($133.597B -> $313.813B, 22in14ar.xls -> 23in14ar.xls) while
-    interest dollar targets age on the CBO AGI default (x1.1203 over
-    2022->2024) — the aging model has no interest series of its own. The
-    compiled surface therefore carried the same unfiltered model sum at two
-    live values 2.28x apart (HT2-all $149.1B vs Table 4.3 $340.4B) plus an
-    itemized-only sub-target ($180.0B) EXCEEDING the smaller national total
-    — a logical impossibility no solve can satisfy; certified Build N wrote
-    off ~470 HT2/CD-lineage rows past the loss cap (+128% on the national
-    all-row) while sitting exactly on the Table 4.3 truth.
-
-    Remedy (the net-capital-gains doctrine, x0.7719 precedent): every stale
-    HT2 interest row rebases by ONE national realized factor onto the
-    latest Pub 1304-class national actual, preserving TY2022 cross-sectional
-    shares; the stale national all-AGI rows retire because the active
-    control's own compiled row owns the national concept. Congressional-
-    district aggregates are never controls: the CD table is a processing-
-    window subset of the filing universe (US A00300 $123.791B = 92.7% of
-    the same-year Table 1.4 actual) and the feed's ty2023 stamp on
-    22incd.csv is a vintage error — IRS's latest congressional-district
-    publication is tax year 2022. The rebase lands values at the CONTROL's
-    period; target aging owns the remaining links (microcosm#488).
-    """
-
-    controls = _soi_taxable_interest_active_totals(
-        facts,
-        target_period=target_period,
-    )
-    stale_national_totals = _soi_taxable_interest_stale_national_totals(facts)
-    # The all-returns concept has exactly one live national owner: when an
-    # exact all-returns control exists for a (measure, status), any compiled
-    # excluding-dependents national surrogate of the same pair retires — the
-    # bridge target must not ALSO bind, or the surface re-creates a (0.22%-
-    # class) copy of the very dual-scale defect this pass removes.
-    retired_bridge_owners = {
-        (measure_id, status)
-        for (measure_id, status, universe) in controls
-        if universe == "all_returns"
-    }
-    specs: list[TargetSpec] = []
-    for spec in registry.specs:
-        kind = _soi_taxable_interest_kind(spec)
-        if kind is None:
-            specs.append(spec)
-            continue
-        if not _is_stale_soi_historic_taxable_interest_spec(spec):
-            if _is_retired_soi_interest_bridge_surrogate_spec(
-                spec, retired_bridge_owners
-            ):
-                continue
-            specs.append(spec)
-            continue
-
-        measure_id = spec.metadata.get("source_measure_id", "")
-        status = spec.metadata.get("filing_status", "")
-        spec_universe = spec.metadata.get("soi_return_universe", "all_returns")
-        source_period = spec.metadata.get("source_period", "")
-        source_total = (
-            stale_national_totals.get(
-                (measure_id, status, spec_universe, source_period)
-            )
-            if source_period
-            else None
-        )
-        if source_total in (None, 0):
-            # A stale AGI slice whose own family carries no national total
-            # is unverifiable — dropped, never shipped unanchored. The
-            # full-range rows ARE levels of their own and stay.
-            if _bounds_from_metadata(spec) != (-float("inf"), float("inf")):
-                continue
-            specs.append(spec)
-            continue
-        # Eligibility is part of SELECTION: an unusably old control in a
-        # preferred universe must not shadow an eligible one behind it.
-        source_period_key = _period_key_from_value(source_period)
-        control: _SoiTotalControl | None = None
-        control_universe = ""
-        for universe in _soi_taxable_interest_control_universe_preference(
-            spec_universe
-        ):
-            candidate = controls.get((measure_id, status, universe))
-            if candidate is None:
-                continue
-            if not _period_not_before(candidate.period_key, source_period_key):
-                continue
-            control = candidate
-            control_universe = universe
-            break
-        if control is None:
-            specs.append(spec)
-            continue
-
-        if _is_national_all_agi_spec(spec):
-            continue
-
-        factor = control.value / source_total
-        metadata = {
-            **dict(spec.metadata),
-            "uprating_index": _soi_total_uprating_index(measure_id),
-            "uprating_from_period": source_period,
-            # The rebase lands the value at the CONTROL's period — NOT the
-            # build period; target aging completes the remaining links from
-            # there (microcosm#488 chain-completion law).
-            "uprating_to_period": control.source_period,
-            "uprating_index_source_period": control.source_period,
-            "uprating_index_source_record_id": control.source_record_id,
-            "uprating_factor": _format_float(factor),
-            "stale_distribution_rebased_to_active_total": "true",
-        }
-        if control_universe != spec_universe:
-            # A bridged control is declared, never silent: the manifest must
-            # show which universe supplied the national level.
-            metadata["soi_return_universe_bridge"] = control_universe
-        specs.append(replace(spec, value=spec.value * factor, metadata=metadata))
-    return TargetRegistry(specs, country=registry.country)
-
-
-def _is_retired_soi_interest_bridge_surrogate_spec(
-    spec: TargetSpec,
-    retired_bridge_owners: set[tuple[str, str]],
-) -> bool:
-    """Whether this national excluding-dependents row lost concept ownership.
-
-    True only for a non-HT2, national, full-AGI-range interest spec in the
-    bridge universe whose (measure, status) has an exact all-returns control
-    compiled — the all-returns row owns the concept and the surrogate must
-    not also bind.
-    """
-    if spec.family != "irs_soi":
-        return False
-    if (
-        spec.metadata.get("soi_return_universe", "all_returns")
-        != "returns_excluding_dependents"
-    ):
-        return False
-    if not _is_national_all_agi_spec(spec):
-        return False
-    key = (
-        spec.metadata.get("source_measure_id", ""),
-        spec.metadata.get("filing_status", ""),
-    )
-    return key in retired_bridge_owners
-
-
-def _soi_taxable_interest_active_totals(
-    facts: tuple[object, ...],
-    *,
-    target_period: int | str,
-) -> dict[tuple[str, str, str], _SoiTotalControl]:
-    controls: dict[tuple[str, str, str], _SoiTotalControl] = {}
-    target_period_key = _period_key_from_value(target_period)
-    for fact in facts:
-        key = _soi_taxable_interest_control_key_from_fact(fact)
-        if key is None:
-            continue
-        if _is_stale_soi_historic_taxable_interest_fact(fact):
-            continue
-        period_key = _period_key(fact)
-        if not _not_after_target_period(period_key, target_period_key):
-            continue
-        source_record_id = _source_record_id(fact)
-        if not source_record_id:
-            continue
-        candidate = _SoiTotalControl(
-            value=_numeric_value(fact),
-            source_period=str(_period_value(fact)),
-            source_record_id=source_record_id,
-            period_key=period_key,
-        )
-        current = controls.get(key)
-        if current is None or _prefer_candidate(
-            candidate.period_key,
-            current.period_key,
-            target_period_key=target_period_key,
-        ):
-            controls[key] = candidate
-    return controls
 
 
 def _soi_taxable_interest_stale_national_totals(
@@ -3051,12 +2578,13 @@ def _is_unanchored_stale_interest_slice(
     fact: object,
     stale_national_totals: Mapping[tuple[str, str, str, str], float],
 ) -> bool:
-    """Whether the stale-interest rebase would drop this fact's target.
+    """Whether selection drops this fact: an interest slice with no own total.
 
-    The test that :func:`_rebase_stale_soi_taxable_interest_distributions`
-    makes on a compiled spec, made on the fact: a stale Historic Table 2
-    taxable-interest slice (not the full AGI range) whose family has no
-    nonzero national total at the fact's own period.
+    A Historic Table 2 taxable-interest slice (not the full AGI range) binds
+    as a share of the US total of its own file and period, under the
+    Publication 1304 control (the pair of ``us/cross_grain_declarations.json``,
+    in the one call over the SOI levels). A slice whose file has no nonzero
+    US total at the fact's own period has no share, so it never binds.
     """
 
     if not _is_stale_soi_historic_taxable_interest_fact(fact):
@@ -3075,26 +2603,12 @@ def _is_unanchored_stale_interest_slice(
     return total in (None, 0)
 
 
-def _soi_taxable_interest_kind(spec: TargetSpec) -> str | None:
-    return _soi_taxable_interest_kind_from_measure(
-        spec.metadata.get("source_measure_id", "")
-    )
-
-
 def _soi_taxable_interest_kind_from_measure(measure_id: str) -> str | None:
     if measure_id in _SOI_TOTAL_UPRATED_AMOUNT_MEASURES:
         return "amount"
     if measure_id in _SOI_TOTAL_UPRATED_RETURN_MEASURES:
         return "returns"
     return None
-
-
-def _is_stale_soi_historic_taxable_interest_spec(spec: TargetSpec) -> bool:
-    if spec.family != "irs_soi":
-        return False
-    if _soi_taxable_interest_kind(spec) is None:
-        return False
-    return ".historic_table_2." in spec.metadata.get("ledger_layout_record_set_id", "")
 
 
 def _is_stale_soi_historic_taxable_interest_fact(fact: object) -> bool:
@@ -3105,68 +2619,30 @@ def _is_stale_soi_historic_taxable_interest_fact(fact: object) -> bool:
     return ".historic_table_2." in _str_at(fact, "layout", "record_set_id")
 
 
-def _soi_taxable_interest_control_key_from_fact(
-    fact: object,
-) -> tuple[str, str, str] | None:
-    if _source_name(fact) != "irs_soi":
-        return None
-    measure_id = _measure_id(fact)
-    if _soi_taxable_interest_kind_from_measure(measure_id) is None:
-        return None
-    if _geography_level(fact) != "country":
-        return None
-    # Congressional-district aggregates are a processing-window subset of
-    # the filing universe (and the feed's CD vintage stamp is in error —
-    # microcosm#489); they never anchor the interest family.
-    if _is_soi_congressional_district_record_set(fact):
-        return None
-    # Full AGI range only — a filing-status total is a valid control for its
-    # own status family (the key carries the status), matching the
-    # capital-gains template.
-    if not _is_all_agi_range_fact(fact):
-        return None
-    status = _filing_status_label(_dimensions(fact).get("filing_status"))
-    if status is None:
-        return None
-    universe = _soi_return_universe_from_fact(fact)
-    if universe not in _SOI_TAXABLE_INTEREST_CONTROL_UNIVERSES:
-        return None
-    return (measure_id, status, universe)
+def _soi_row_key(spec: TargetSpec) -> tuple[str, str, str, str] | None:
+    """``(level, record set family, measure id, universe)`` of an SOI row.
 
-
-def _soi_total_uprating_index(measure_id: str) -> str:
-    if measure_id in _SOI_TOTAL_UPRATED_RETURN_MEASURES:
-        return "total_taxable_interest_returns"
-    return "total_taxable_interest_amount"
-
-
-def _soi_all_returns_total_key(spec: TargetSpec) -> tuple[str, str, str] | None:
-    """``(level, record set family, measure id)`` of an all-returns SOI total.
-
-    A total is a row over the whole AGI line, every filing status and every
-    return, with no other filter (a count of the returns with three or more
-    EITC children is not one). Any other row gives ``None``.
-
-    The key says nothing about the table's own universe: a table over a part
-    of the returns that does not say so in these fields also gets a key. So
-    a caller reads the keys of the record set families that it names, and no
-    other.
+    ``universe`` is empty for a return universe that implies a mask
+    (:data:`_SOI_UNIVERSE_MASKS`), on a row that carries that mask: a Table
+    2.1 row over itemized returns measures a Schedule A item, which only
+    itemizers claim, as an all-returns row does. A universe with no mask
+    keeps its name (returns excluding dependents): such a row measures the
+    quantity of an all-returns row only where a pair declares the bridge
+    (``control_universe``). A row that does not carry the mask its universe
+    implies, or whose geography fields disagree with its level, gives
+    ``None``. A caller reads the keys of the record set families that it
+    names, and no other.
     """
 
     if spec.family != "irs_soi":
         return None
     metadata = spec.metadata
-    if _bounds_from_metadata(spec) != (-float("inf"), float("inf")):
-        return None
-    if metadata.get("filing_status") != "All":
-        return None
-    if metadata.get("soi_return_universe", "all_returns") != "all_returns":
-        return None
-    if any(
-        key.startswith("ledger_filter_") and str(value) != "all"
-        for key, value in metadata.items()
-    ):
-        return None
+    universe = str(metadata.get("soi_return_universe", "all_returns"))
+    implied = _SOI_UNIVERSE_MASKS.get(universe)
+    if implied is not None:
+        if any(metadata.get(key) != value for key, value in implied.items()):
+            return None
+        universe = ""
     level = metadata.get("ledger_geography_level", "")
     district = bool(metadata.get("congressional_district_geoid"))
     if district != (level == "congressional_district"):
@@ -3179,31 +2655,45 @@ def _soi_all_returns_total_key(spec: TargetSpec) -> tuple[str, str, str] | None:
         str(level),
         _soi_record_set_family(metadata.get("ledger_layout_record_set_id", "")),
         str(metadata.get("source_measure_id", "")),
+        universe,
     )
 
 
-def us_target_is_held_out_known_gap(spec: TargetSpec) -> bool:
-    """Whether a declared known gap holds this row out of the national solve.
+def _is_soi_total(spec: TargetSpec) -> bool:
+    """Whether an SOI row is a total of its universe.
 
-    A known gap of ``us/cross_grain_declarations.json`` can name rows that
-    cannot be met together with another row and that no rule reconciles yet.
-    The production national mode leaves them out by this test
-    (``spec/target_sets.yaml``, mode ``national_state``). They stay in the
-    compiled registry: the gates of a release run on all of it, and a local
-    surface can need them (a state row is the parent of its district rows).
+    A total is a row over the whole AGI line and every filing status, with
+    no other filter (a count of the returns with three or more EITC
+    children is not one). Whether two totals measure one quantity is the
+    caller's check (:func:`_soi_pair_quantity`).
     """
 
-    key = _soi_all_returns_total_key(spec)
-    if key is None:
-        return False
-    level, record_set_family, measure = key
-    return any(
-        hold.family == spec.family
-        and hold.level == level
-        and hold.record_set_family == record_set_family
-        and measure in hold.measures
-        for hold in us_national_hold_outs()
+    metadata = spec.metadata
+    return (
+        _bounds_from_metadata(spec) == (-float("inf"), float("inf"))
+        and metadata.get("filing_status") == "All"
+        and not any(
+            key.startswith("ledger_filter_") and str(value) != "all"
+            for key, value in metadata.items()
+        )
     )
+
+
+def _soi_rows_and_totals(
+    specs: Sequence[TargetSpec],
+) -> tuple[dict[tuple[str, str, str, str], list[int]], dict[tuple, list[int]]]:
+    """The positions of the SOI rows, and of the totals, by :func:`_soi_row_key`."""
+
+    rows: dict[tuple[str, str, str, str], list[int]] = {}
+    totals: dict[tuple[str, str, str, str], list[int]] = {}
+    for index, spec in enumerate(specs):
+        key = _soi_row_key(spec)
+        if key is None:
+            continue
+        rows.setdefault(key, []).append(index)
+        if _is_soi_total(spec):
+            totals.setdefault(key, []).append(index)
+    return rows, totals
 
 
 def _soi_pair_quantity(spec: TargetSpec) -> tuple[object, object, object]:
@@ -3224,13 +2714,13 @@ class _NationalSoiShape(enum.Enum):
     ABSENT = "absent"
     #: Rows of the pair, and no newer national row: left as they are.
     NO_CONTROL = "no control row"
-    #: The newer national row, and no row of the state rows' own file or of
-    #: a follower file: nothing to scale.
+    #: The newer national row, and no row of the state rows' own file:
+    #: nothing to scale.
     CONTROL_ONLY = "no row of the state rows' own file"
     #: A control older than the state rows' own file: left as they are.
     OLDER_CONTROL = "older control"
     #: The control and the US total of the own file: the total stops binding,
-    #: and every row below the control takes the pair's factor.
+    #: and every other row of the own file takes the pair's factor.
     SCALE = "scale"
 
 
@@ -3239,9 +2729,11 @@ class _NationalSoiPlan:
     """The plan of one declared pair: its shape and the rows of each side.
 
     Indices are positions in the registry. A plan of the shape ``SCALE``
-    names every row below the control that takes the pair's factor: the
-    state rows of the own file and the rows of the follower files. The two
-    are applied in one step, so no outcome can scale one and skip the other.
+    names the rows of the own file that take the pair's factor: the state
+    rows outside the declared partitions, one leg for each concept, and the
+    country rows other than the total, one national part. A row below them
+    (a district row, or a member of a partition of a state row) takes the
+    factor through its parent, in the same call (:func:`_nest_soi_levels`).
     """
 
     pair: NationalSoiPair
@@ -3250,106 +2742,385 @@ class _NationalSoiPlan:
     control: int | None = None
     own_total: int | None = None
     states: tuple[int, ...] = ()
-    followers: tuple[int, ...] = ()
-    #: The national rows that stop binding: the own total and its declared
-    #: copies.
+    parts: tuple[int, ...] = ()
+    #: The national rows that stop binding: the own total, its declared
+    #: copies, and for a concept bridge every other national row of the
+    #: state rows' concept.
     retired: tuple[int, ...] = ()
 
 
-def _nest_soi_state_rows_in_newer_national_controls(
+def _nest_soi_levels(
     registry: TargetRegistry,
+    facts: tuple[object, ...],
+    *,
+    crosswalk: object | None,
+    county_facts: Iterable[Mapping[str, Any]] | None = None,
+    target_period: int | str | None = None,
+    population_ladder: object | None = None,
 ) -> TargetRegistry:
-    """Give state rows the level of the newer national control (microcosm#1243).
+    """Reconcile the IRS SOI country, state and district rows in one call.
 
-    For a declared pair of measures, Historic Table 2 gives the state rows of
-    a quantity and a US total of the same tax year, and a Publication 1304
-    table gives a national total of the same concept for a newer tax year.
-    Both national rows bound, and no weight vector meets both. The rule
-    (decision 2 of microcosm#1760): the newer row is the national control,
-    each state row keeps its share of the US total of its own file, and the
-    Historic Table 2 US row stops binding.
+    **Country to state** (microcosm#1243). For a declared pair of measures,
+    Historic Table 2 gives the state rows of a quantity and a US total of the
+    same tax year, and a Publication 1304 table gives a national total of the
+    same quantity for the same or a newer tax year. Both national rows bound,
+    and no weight vector meets both. The rule (decision 2 of microcosm#1760):
+    the Publication 1304 row is the national control, each row of the state
+    rows' own file keeps its share of the US total of that file, and the
+    Historic Table 2 US row stops binding. The control of the state rows of
+    a concept is derived, the national value times their share of their own
+    file's total, and the operator divides it among them. So each state row
+    takes one factor, and the state rows are not scaled to sum to the
+    national row. The own file's other US rows (the AGI bands of taxable
+    interest) take the same factor, as an exhaustive partition of the same
+    kind of derived parent. A row lands at the control's period, and aging
+    completes the remaining links from there (microcosm#488).
 
-    The arithmetic is the shared cross-grain operator's
-    (:func:`microcosm.build.us_runtime.target_nesting.national_share_surface`):
-    the control of the state rows is derived, the newer national value times
-    the state rows' share of their own file's total, and the operator divides
-    it among them. So each state row takes one factor, and the state rows are
-    not scaled to sum to the national row. A state row lands at the control's
-    period, and aging completes the remaining links from there
-    (microcosm#488), as for rows 1 and 2. A row of a follower file (the
-    district file) of a paired measure takes the same factor.
+    A pair can declare a bridge (``us/cross_grain_declarations.json``). A
+    concept bridge (row 1 of microcosm#1760, capital gains: Historic Table 2
+    counts Form 1040 line 7, gain or loss, and the model measures the Table
+    1.4 Schedule D taxable net gain) binds the state rows only as shares:
+    every other national row of their concept stops binding, and where no
+    control that is not older than them binds, no row of their concept binds
+    at any level ("no control, no target", ``without_control: drop``). A
+    universe bridge (row 2, taxable interest: Table 4.3 over returns
+    excluding dependents) names the control's universe, which the slice
+    cannot mask.
 
-    The pass plans each pair into one shape (:class:`_NationalSoiShape`),
-    then applies every plan. A pair is left as it is when the registry holds
-    no control for it, no row below the control, or a control older than the
-    state rows' own file. Where the control binds beside rows below it, the
-    pass needs the US total of the state rows' own file and tax year: it
-    refuses without one, because those rows would keep the level of their
-    own year under a control of another. With the control and the own total,
-    the own total stops binding and every row below the control (state rows
-    and follower rows, with or without each other) takes the pair's factor.
+    **State to AGI bands** (row 3, microcosm#940). The declared partition of
+    a state's all-returns row: :func:`_state_agi_band_partitions`.
 
-    The pass records what it did (the factor of each pair, the rows that
-    stop binding, the pairs it left) where a stage keeps the nesting
-    receipts (:func:`target_nesting.start_nesting_receipts`).
+    **State to congressional district** (microcosm#1760). The Historic Table
+    2 state row is the parent of the district file's rows of its concept on
+    every surface (ruled 27 Nov 2026), national ``full`` included: each
+    district row keeps its share of its state and takes the state row's
+    level, after the state row took its national control. A district row
+    takes its parent's period, so aging gives the two one factor
+    (:func:`target_nesting.children_take_parent_periods`). The rules of the
+    district surface are those of :func:`target_nesting.nest_soi_levels`. A
+    compile with district rows and no crosswalk refuses.
+
+    **State to county** (microcosm#922, #1760), only with ``county_facts``.
+    The county file's rows are shares of the broad Historic Table 2 state
+    rows, after those took their national control, and each state's ACS
+    households row is the sum of its counties. The county rows are new
+    targets at the end of the registry, the SOI rows and then the households
+    rows. A county SOI row takes its parent's period, as a district row does.
+
+    **State to district and county: population** (decision 4 of
+    microcosm#1760), only with ``population_ladder``. Each state's total is
+    the sum of its Census PEP age rows, a new target, and the ladder's
+    district and county populations are its shares. These rows come after
+    the county rows.
+
+    One call of the shared operator does every tier, top down
+    (:func:`target_nesting.nest_soi_levels`). First the pass plans each pair
+    into one shape (:class:`_NationalSoiShape`). A pair is left as it is when
+    the registry holds no control for it, no row of its own file, or a
+    control older than the state rows' own file; a pair that declares
+    ``without_control: drop`` then drops every row of its concept. Where the
+    control binds beside rows of the own file, the pass needs the US total of
+    that file and tax year: it refuses without one, because those rows would
+    keep the level of their own year under a control of another. With the
+    control and the own total, the own total stops binding and every other
+    row of the own file takes the pair's factor.
+
+    The pass records what it did where a stage keeps the nesting receipts
+    (:func:`target_nesting.start_nesting_receipts`): the factor of each leg
+    and part, the rows that stop binding or leave, the pairs it left, the
+    district surface and the band partitions.
     """
 
+    from microcosm.build.us_runtime import target_nesting
+    from microcosm.build.us_runtime.ledger_filter_rules import soi_concept_identity
+
     nesting = us_national_soi_nesting()
-    totals: dict[tuple[str, str, str], list[int]] = {}
-    for index, spec in enumerate(registry.specs):
-        key = _soi_all_returns_total_key(spec)
-        if key is not None:
-            totals.setdefault(key, []).append(index)
-    plans = [
-        _plan_national_soi_pair(pair, nesting, registry.specs, totals)
+    specs = registry.specs
+    plans = _plan_national_soi_pairs(nesting, specs)
+    # No control, no target: the rows of a concept that binds only as shares
+    # of a control leave where no control binds.
+    dropping = {
+        plan.pair.source_concept: plan
+        for plan in plans
+        if plan.shape is not _NationalSoiShape.SCALE and plan.pair.drops_without_control
+    }
+    dropped_without_control: list[dict[str, Any]] = []
+    if dropping:
+        clashes = sorted(
+            plan.pair.lower_measure
+            for plan in plans
+            if plan.shape is _NationalSoiShape.SCALE
+            and plan.pair.source_concept in dropping
+        )
+        if clashes:
+            raise ValueError(
+                f"SOI pairs {clashes} scale rows of a concept that another pair "
+                "drops for want of a control; one concept has one control."
+            )
+        gone = Counter(
+            str(spec.metadata.get("ledger_source_concept"))
+            for spec in specs
+            if spec.family == "irs_soi"
+            and spec.metadata.get("ledger_source_concept") in dropping
+        )
+        dropped_without_control = [
+            {
+                "measure": dropping[concept].pair.lower_measure,
+                "concept": concept,
+                "reason": dropping[concept].reason or dropping[concept].shape.value,
+                "rows": count,
+            }
+            for concept, count in sorted(gone.items())
+        ]
+        specs = tuple(
+            spec
+            for spec in specs
+            if not (
+                spec.family == "irs_soi"
+                and spec.metadata.get("ledger_source_concept") in dropping
+            )
+        )
+        plans = _plan_national_soi_pairs(nesting, specs)
+    left = [
+        {"measure": plan.pair.lower_measure, "reason": plan.reason}
+        for plan in plans
+        if plan.shape
+        in (
+            _NationalSoiShape.NO_CONTROL,
+            _NationalSoiShape.CONTROL_ONLY,
+            _NationalSoiShape.OLDER_CONTROL,
+        )
+    ]
+    scaled = [plan for plan in plans if plan.shape is _NationalSoiShape.SCALE]
+    partitions, band_gone, band_receipt = _state_agi_band_partitions(specs, facts)
+
+    def share_leg(plan: _NationalSoiPlan, concept: str, rows: Sequence[int]):
+        control, own = specs[plan.control], specs[plan.own_total]
+        return target_nesting.ShareLeg(
+            concept=concept,
+            control_name=control.name,
+            control_value=control.value,
+            total_name=own.name,
+            total_value=own.value,
+            rows=tuple(rows),
+        )
+
+    legs: list[target_nesting.ShareLeg] = []
+    parts: list[target_nesting.ShareLeg] = []
+    for plan in scaled:
+        # One leg for each concept of the state rows: the total, and each
+        # slice (an AGI band of taxable interest).
+        by_concept: dict[tuple[str, ...], list[int]] = {}
+        for index in plan.states:
+            by_concept.setdefault(soi_concept_identity(specs[index]), []).append(index)
+        for identity, rows in by_concept.items():
+            total = _is_soi_total(specs[rows[0]])
+            legs.append(
+                share_leg(
+                    plan, plan.pair.lower_measure if total else "|".join(identity), rows
+                )
+            )
+        if plan.parts:
+            parts.append(
+                share_leg(plan, f"{plan.pair.lower_measure}|country", plan.parts)
+            )
+    levels = target_nesting.nest_soi_levels(
+        specs,
+        legs,
+        crosswalk=crosswalk,
+        national_parts=parts,
+        state_partitions=partitions,
+        county_facts=county_facts,
+        target_period=target_period,
+        population_ladder=population_ladder,
+    )
+    nested = list(levels.specs)
+    for index in band_gone:
+        nested[index] = None
+    blocks: list[dict[str, Any]] = [*levels.national, *levels.parts]
+    retired: set[int] = set()
+    for plan in scaled:
+        control_spec, own_spec = specs[plan.control], specs[plan.own_total]
+        for index in (*plan.states, *plan.parts):
+            spec = nested[index]
+            keys = _national_rebase_keys(
+                plan,
+                spec,
+                float(spec.metadata[FACTOR_KEY]),
+                control_spec,
+                own_spec,
+            )
+            nested[index] = with_period(spec, keys["uprating_to_period"], record=keys)
+        if not plan.states and not plan.parts:
+            # With no other row of the own file, the pair's factor is the same
+            # ratio, the control over the own total.
+            blocks.append(
+                {
+                    "concept": plan.pair.lower_measure,
+                    "control": control_spec.name,
+                    "control_value": control_spec.value,
+                    "own_total": own_spec.name,
+                    "own_total_value": own_spec.value,
+                    "lower_rows": 0,
+                    "derived_control": None,
+                    "factor": control_spec.value / own_spec.value,
+                    "lower_sum_after": 0.0,
+                }
+            )
+        retired.update(plan.retired)
+    target_nesting.record_pass_receipt(
+        nesting.pass_id,
+        {
+            "pass": nesting.pass_id,
+            "derive": target_nesting.us_derivation(nesting.pass_id),
+            "pairs": len(scaled),
+            "legs": len(legs),
+            "parts": len(parts),
+            "lower_rows": sum(len(leg.rows) for leg in legs),
+            "part_rows": sum(len(part.rows) for part in parts),
+            "blocks": blocks,
+            "left_as_they_are": left,
+            "dropped_without_control": dropped_without_control,
+            "retired": sorted(specs[index].name for index in retired),
+        },
+    )
+    target_nesting.record_pass_receipt(DISTRICT_SOI, levels.district)
+    target_nesting.record_pass_receipt(
+        STATE_AGI_BANDS, {**band_receipt, "partitions": list(levels.partitions)}
+    )
+    if levels.county is not None:
+        target_nesting.record_pass_receipt(COUNTY_SOI, levels.county)
+        target_nesting.record_pass_receipt(COUNTY_ACS_HOUSEHOLDS, levels.households)
+    if levels.population is not None:
+        target_nesting.record_pass_receipt(DISTRICT_POPULATION, levels.population)
+    _state_level, district_level = us_pass_grains(DISTRICT_SOI)
+    _state_level, county_level = us_pass_grains(COUNTY_SOI)
+    kept = target_nesting.members_take_parent_periods(
+        [
+            *(
+                spec
+                for index, spec in enumerate(nested)
+                if spec is not None and index not in retired
+            ),
+            *levels.added,
+        ],
+        partition_ids=(STATE_AGI_BANDS,),
+    )
+    kept = target_nesting.children_take_parent_periods(kept, level=district_level)
+    kept = target_nesting.children_take_parent_periods(kept, level=county_level)
+    _require_bridged_concepts_bound(kept, scaled)
+    return TargetRegistry(kept, country=registry.country)
+
+
+def _require_bridged_concepts_bound(
+    specs: Sequence[TargetSpec], scaled: Sequence[_NationalSoiPlan]
+) -> None:
+    """Refuse a row of a bridged concept that binds as a level of its own.
+
+    A pair with a concept bridge binds its state rows' concept only as
+    shares of its control: every row of that concept that stays must have
+    taken a factor in the one call (``cross_grain_control``).
+    """
+
+    bridged = {
+        plan.pair.source_concept: plan.pair
+        for plan in scaled
+        if plan.pair.concept_bridged
+    }
+    unbound = [
+        spec.name
+        for spec in specs
+        if spec.family == "irs_soi"
+        and spec.metadata.get("ledger_source_concept") in bridged
+        and CONTROL_KEY not in spec.metadata
+    ]
+    if unbound:
+        raise ValueError(
+            f"{len(unbound)} IRS SOI row(s), e.g. {unbound[:3]}, measure a "
+            "concept that a declared pair binds only as shares of a control "
+            "of another concept, and took no factor in the one call over the "
+            "SOI levels: they would bind a concept that the model does not "
+            "measure."
+        )
+
+
+def _plan_national_soi_pairs(
+    nesting: NationalSoiNesting, specs: Sequence[TargetSpec]
+) -> list[_NationalSoiPlan]:
+    """The plan of each declared pair, in the order of the declaration."""
+
+    rows, totals = _soi_rows_and_totals(specs)
+    members = frozenset(
+        index for index, spec in enumerate(specs) if _is_state_agi_band_member(spec)
+    )
+    return [
+        _plan_national_soi_pair(pair, nesting, specs, rows, totals, members)
         for pair in nesting.pairs
     ]
-    return _apply_national_soi_plans(registry, nesting, plans)
 
 
 def _plan_national_soi_pair(
     pair: NationalSoiPair,
     nesting: NationalSoiNesting,
     specs: Sequence[TargetSpec],
-    totals: Mapping[tuple[str, str, str], list[int]],
+    rows: Mapping[tuple[str, str, str, str], list[int]],
+    totals: Mapping[tuple[str, str, str, str], list[int]],
+    members: frozenset[int],
 ) -> _NationalSoiPlan:
     """Classify one pair into its shape, and check the rows that it scales.
 
+    ``members`` are the members of the declared partitions of a state row:
+    they follow their parent, and take no leg of their own.
+
     Refuses a pair whose rows cannot be one quantity under one control: two
-    controls or two own totals, state rows of two periods, rows below the
-    control with no US total of their own file and tax year, a row that
+    controls or two own totals, rows of the own file of two periods, rows of
+    the own file with no US total of their own file and tax year, a row that
     another rule rebased, rows that bind another quantity or carry another
-    publisher concept, a factor that is zero or negative, and a follower row
-    of another tax year or quantity.
+    publisher concept than the declared one, a factor that is zero or
+    negative, and a universe bridge beside a national total of the quantity
+    in the own universe of the state rows.
     """
 
     measure = pair.lower_measure
     own_family = nesting.lower_record_set_family
-    states = tuple(totals.get(("state", own_family, measure), ()))
-    own = tuple(totals.get(("country", own_family, measure), ()))
+    in_states = tuple(rows.get(("state", own_family, measure, ""), ()))
+    own = tuple(totals.get(("country", own_family, measure, ""), ()))
+    parts = tuple(
+        index
+        for index in rows.get(("country", own_family, measure, ""), ())
+        if index not in own
+    )
+    states = tuple(index for index in in_states if index not in members)
     control = tuple(
         totals.get(
-            ("country", pair.control_record_set_family, pair.control_measure), ()
+            (
+                "country",
+                pair.control_record_set_family,
+                pair.control_measure,
+                pair.control_universe,
+            ),
+            (),
         )
     )
-    # The rows of a follower file below the national level. A follower is
-    # matched by its measure id (the two files name some IRS columns by two
-    # publisher concepts), so it is checked for its tax year and quantity.
-    followers = tuple(
-        index
-        for (level, family, row_measure), indexes in totals.items()
-        if level != "country"
-        and family in nesting.follower_record_set_families
-        and row_measure == measure
-        for index in indexes
-    )
+    # The members of a partition follow their parent (a state row of the
+    # pair, or not): they hold the pair's rows, and the checks below read
+    # the rows that take the pair's factor.
+    lower = (*states, *parts)
+    if pair.drops_without_control:
+        # The rows leave by their concept where no control binds: each row of
+        # the own file must carry it, or a row would stay at its own level.
+        _require_pair_concept(
+            measure,
+            pair.source_concept,
+            [specs[index] for index in (*in_states, *parts, *own)],
+        )
     if not control:
-        if states or own or followers:
+        if in_states or parts or own:
             return _NationalSoiPlan(
                 pair, _NationalSoiShape.NO_CONTROL, _NationalSoiShape.NO_CONTROL.value
             )
         return _NationalSoiPlan(pair, _NationalSoiShape.ABSENT)
-    if not (states or own or followers):
+    if not (in_states or parts or own):
         return _NationalSoiPlan(
             pair,
             _NationalSoiShape.CONTROL_ONLY,
@@ -3364,29 +3135,18 @@ def _plan_national_soi_pair(
         )
     control_spec = specs[control[0]]
     control_period = control_spec.metadata.get("source_period", "")
-    state_periods = {specs[index].metadata.get("source_period", "") for index in states}
-    if len(state_periods) > 1:
+    lower_periods = {specs[index].metadata.get("source_period", "") for index in lower}
+    if len(lower_periods) > 1:
         raise ValueError(
-            f"The state rows of SOI measure {measure!r} are of "
-            f"{len(state_periods)} periods ({sorted(state_periods)}); "
+            f"The rows of SOI measure {measure!r} below its own file's US "
+            f"total are of {len(lower_periods)} periods ({sorted(lower_periods)}); "
             "latest-vintage selection keeps one."
         )
-    follower_periods = {
-        specs[index].metadata.get("source_period", "") for index in followers
-    }
     own_period = specs[own[0]].metadata.get("source_period", "") if own else None
-    if state_periods:
-        (lower_period,) = state_periods
-    elif own_period is not None:
-        lower_period = own_period
-    elif len(follower_periods) == 1:
-        (lower_period,) = follower_periods
+    if lower_periods:
+        (lower_period,) = lower_periods
     else:
-        raise ValueError(
-            f"The follower rows of SOI measure {measure!r} are of "
-            f"{len(follower_periods)} periods ({sorted(follower_periods)}), and "
-            "the registry holds no state row or US total of their own file."
-        )
+        lower_period = own_period
     if not _period_not_before(
         _period_key_from_value(control_period),
         _period_key_from_value(lower_period),
@@ -3400,11 +3160,10 @@ def _plan_national_soi_pair(
             ),
             control=control[0],
         )
-    below = len(states) + len(followers)
-    if below and own_period != lower_period:
+    if lower and own_period != lower_period:
         raise ValueError(
             f"SOI measure {measure!r}: {control_spec.name} binds "
-            f"beside {below} row(s) below it of tax year {lower_period}, "
+            f"beside {len(lower)} row(s) of tax year {lower_period}, "
             "and the registry holds "
             + (
                 f"the US total of their file for {own_period}"
@@ -3412,23 +3171,12 @@ def _plan_national_soi_pair(
                 else "no US total of their file"
             )
             + ". The pass needs the US total of the state rows' own file and "
-            "tax year to give each row below the control its share; without it "
+            "tax year to give each row of that file its share; without it "
             "those rows keep the level of their own year under a control of "
             "another."
         )
     own_spec = specs[own[0]]
-    rebased = [
-        specs[index].name
-        for index in states
-        if "uprating_factor" in specs[index].metadata
-    ]
-    if rebased:
-        raise ValueError(
-            f"{len(rebased)} state row(s) of SOI measure {measure!r} "
-            f"are already rebased by another rule, e.g. {rebased[0]}; a row "
-            "takes one control."
-        )
-    sides = [specs[index] for index in (*states, own[0], control[0])]
+    sides = [specs[index] for index in (*lower, own[0], control[0])]
     quantities = {_soi_pair_quantity(side) for side in sides}
     if len(quantities) != 1:
         raise ValueError(
@@ -3438,15 +3186,9 @@ def _plan_national_soi_pair(
             "quantity."
         )
     # The publisher's concept id of each row: the concept match of a pair was
-    # checked for the declared one.
-    concepts = {str(side.metadata.get("ledger_source_concept") or "") for side in sides}
-    if concepts != {pair.source_concept}:
-        raise ValueError(
-            f"SOI measure {measure!r} is declared with the concept "
-            f"{pair.source_concept!r}, and its rows carry "
-            f"{sorted(concept or 'no concept' for concept in concepts)}; the "
-            "concept match of the pair must be checked again."
-        )
+    # checked for the declared ones.
+    _require_pair_concept(measure, pair.source_concept, sides[:-1])
+    _require_pair_concept(measure, pair.control_concept, sides[-1:])
     if not control_spec.value * own_spec.value > 0.0:
         raise ValueError(
             f"SOI measure {measure!r}: the control "
@@ -3455,179 +3197,67 @@ def _plan_national_soi_pair(
             "The factor of the state rows is one over the other, so the two "
             "must be of one sign and not zero."
         )
-    for index in followers:
-        spec = specs[index]
-        if "uprating_factor" in spec.metadata:
+    if pair.control_universe:
+        # The bridge stands in for a national total of the state rows' own
+        # universe. Where one binds outside the own file, it is the control.
+        exact = sorted(
+            specs[index].name
+            for (level, family, _measure, universe), held in totals.items()
+            if level == "country" and not universe and family != own_family
+            for index in held
+            if _soi_pair_quantity(specs[index]) == _soi_pair_quantity(own_spec)
+            and specs[index].metadata.get("ledger_source_concept")
+            == pair.source_concept
+        )
+        if exact:
             raise ValueError(
-                f"{spec.name} is already rebased by another rule; a row "
-                "takes one factor."
-            )
-        if spec.metadata.get("source_period", "") != own_period:
-            raise ValueError(
-                f"{spec.name} is of tax year "
-                f"{spec.metadata.get('source_period', '')!r}, and the state "
-                f"rows of SOI measure {measure!r} are of {own_period!r}. A row "
-                "of a follower file takes the factor of its state row only when "
-                "the two files are of one tax year."
-            )
-        if _soi_pair_quantity(spec) != _soi_pair_quantity(own_spec):
-            raise ValueError(
-                f"{spec.name} binds {_soi_pair_quantity(spec)}, and the "
-                f"state rows of SOI measure {measure!r} bind "
-                f"{_soi_pair_quantity(own_spec)}; a follower takes the "
-                "factor of its own quantity only."
+                f"SOI measure {measure!r} declares a universe bridge to "
+                f"{pair.control_universe!r}, and the registry holds {exact}, a "
+                "national total of the quantity in the state rows' own "
+                "universe; declare it as the control of the pair."
             )
     copies = tuple(
         index
         for family in pair.retire_also
-        for index in totals.get(("country", family, measure), ())
+        for index in totals.get(("country", family, measure, ""), ())
     )
+    if pair.concept_bridged:
+        # The control owns the national level of the quantity, so no other
+        # national row of the state rows' concept binds.
+        kept = {own[0], *parts}
+        copies += tuple(
+            index
+            for key, held in rows.items()
+            if key[0] == "country"
+            for index in held
+            if index not in kept
+            and specs[index].metadata.get("ledger_source_concept")
+            == pair.source_concept
+        )
     return _NationalSoiPlan(
         pair,
         _NationalSoiShape.SCALE,
         control=control[0],
         own_total=own[0],
         states=states,
-        followers=followers,
-        retired=(own[0], *copies),
+        parts=parts,
+        retired=tuple(dict.fromkeys((own[0], *copies))),
     )
 
 
-def _apply_national_soi_plans(
-    registry: TargetRegistry,
-    nesting: NationalSoiNesting,
-    plans: Sequence[_NationalSoiPlan],
-) -> TargetRegistry:
-    """Apply the plans of the national pass, and record what it did."""
+def _require_pair_concept(
+    measure: str, expected: str, held: Sequence[TargetSpec]
+) -> None:
+    """Refuse rows of a declared pair that carry another publisher concept."""
 
-    from microcosm.build.us_runtime import target_nesting
-
-    specs = list(registry.specs)
-    left: list[dict[str, str]] = []
-    scaled: list[_NationalSoiPlan] = []
-    for plan in plans:
-        match plan.shape:
-            case _NationalSoiShape.ABSENT:
-                continue
-            case (
-                _NationalSoiShape.NO_CONTROL
-                | _NationalSoiShape.CONTROL_ONLY
-                | _NationalSoiShape.OLDER_CONTROL
-            ):
-                left.append({"measure": plan.pair.lower_measure, "reason": plan.reason})
-            case _NationalSoiShape.SCALE:
-                scaled.append(plan)
-            case _:
-                assert_never(plan.shape)
-    # The state rows of the scaled pairs go through the shared operator, one
-    # pass for each pair.
-    with_states = [plan for plan in scaled if plan.states]
-    outcomes: list[list[Any]] = []
-    operator_blocks: list[dict[str, Any]] = []
-    if with_states:
-        outcomes, operator_receipt = target_nesting.national_share_surface(
-            nesting.pass_id,
-            [
-                target_nesting.ShareLeg(
-                    concept=plan.pair.lower_measure,
-                    control_name=specs[plan.control].name,
-                    control_value=specs[plan.control].value,
-                    total_name=specs[plan.own_total].name,
-                    total_value=specs[plan.own_total].value,
-                    lower=tuple(
-                        (str(specs[index].metadata["state_fips"]), specs[index].value)
-                        for index in plan.states
-                    ),
-                )
-                for plan in with_states
-            ],
+    concepts = {str(side.metadata.get("ledger_source_concept") or "") for side in held}
+    if concepts - {expected}:
+        raise ValueError(
+            f"SOI measure {measure!r} is declared with the concept "
+            f"{expected!r}, and its rows carry "
+            f"{sorted(concept or 'no concept' for concept in concepts)}; "
+            "the concept match of the pair must be checked again."
         )
-        operator_blocks = list(operator_receipt["blocks"])
-    state_outcomes = {
-        id(plan): (block, receipt_block)
-        for plan, block, receipt_block in zip(
-            with_states, outcomes, operator_blocks, strict=True
-        )
-    }
-    blocks: list[dict[str, Any]] = []
-    retired: set[int] = set()
-    for plan in scaled:
-        control_spec, own_spec = specs[plan.control], specs[plan.own_total]
-        block, receipt_block = state_outcomes.get(id(plan), ([], None))
-        # One factor for the pair: the operator's factor of its state rows,
-        # or, with no state row, the same ratio, the control over the own
-        # total.
-        factor = block[0].factor if block else control_spec.value / own_spec.value
-        for index, outcome in zip(plan.states, block, strict=True):
-            spec = specs[index]
-            specs[index] = replace(
-                spec,
-                value=outcome.value,
-                metadata={
-                    **dict(spec.metadata),
-                    **cross_grain_metadata(
-                        value_before=spec.value,
-                        factor=outcome.factor,
-                        control=outcome.control,
-                        parent=control_spec.name,
-                    ),
-                    **_national_rebase_keys(
-                        plan, spec, outcome.factor, control_spec, own_spec
-                    ),
-                },
-            )
-        # A row of a follower file takes the pair's factor at its own level.
-        # It names no parent here: its parent is its state row, which the
-        # state-to-district bridge gives it.
-        for index in plan.followers:
-            spec = specs[index]
-            specs[index] = replace(
-                spec,
-                value=spec.value * factor,
-                metadata={
-                    **dict(spec.metadata),
-                    **_national_rebase_keys(plan, spec, factor, control_spec, own_spec),
-                },
-            )
-        blocks.append(
-            {
-                **(
-                    receipt_block
-                    if receipt_block is not None
-                    else {
-                        "concept": plan.pair.lower_measure,
-                        "control": control_spec.name,
-                        "control_value": control_spec.value,
-                        "own_total": own_spec.name,
-                        "own_total_value": own_spec.value,
-                        "lower_rows": 0,
-                        "derived_control": None,
-                        "factor": factor,
-                        "lower_sum_after": 0.0,
-                    }
-                ),
-                "follower_rows": len(plan.followers),
-            }
-        )
-        retired.update(plan.retired)
-    target_nesting.record_pass_receipt(
-        nesting.pass_id,
-        {
-            "pass": nesting.pass_id,
-            "derive": target_nesting.us_derivation(nesting.pass_id),
-            "legs": len(scaled),
-            "lower_rows": sum(len(plan.states) for plan in scaled),
-            "blocks": blocks,
-            "left_as_they_are": left,
-            "retired": sorted(registry.specs[index].name for index in retired),
-        },
-    )
-    if not retired:
-        return registry
-    return TargetRegistry(
-        [spec for index, spec in enumerate(specs) if index not in retired],
-        country=registry.country,
-    )
 
 
 def _national_rebase_keys(
@@ -3658,11 +3288,20 @@ def _national_rebase_keys(
     }
 
 
-def _rebase_soi_state_agi_bands(
-    registry: TargetRegistry,
+def _is_state_agi_band_member(spec: TargetSpec) -> bool:
+    """Whether a spec is a band of the declared partition that binds (#940)."""
+
+    return (
+        spec.family == _SOI_STATE_AGI_BANDS.family
+        and spec.metadata.get(_SOI_STATE_AGI_BAND_REBASE_FLAG) == "true"
+    )
+
+
+def _state_agi_band_partitions(
+    specs: Sequence[TargetSpec],
     facts: tuple[object, ...],
-) -> TargetRegistry:
-    """Bind state HT2 AGI bands as shares of the state total that binds (#940).
+) -> tuple[list[Any], set[int], dict[str, Any]]:
+    """The declared partition of each state's all-returns row by AGI band (#940).
 
     A state's income above $1M is what progressive state rate schedules tax,
     and state totals alone leave it unconstrained. #940 measured Build P's
@@ -3672,92 +3311,158 @@ def _rebase_soi_state_agi_bands(
     bind return counts and AGI from the $100k floor up, with $500k-$1M and
     $1M+ split.
 
-    Each flagged band row becomes ``control x band / partition``:
+    For each state and measure of the partition
+    (``us/cross_grain_declarations.json``):
 
-    * ``partition`` is the sum of the same state's published bands of the
-      same vintage, measure and record set over the whole AGI line (under $1
-      to $1M+). HT2 publishes amounts additively exactly and counts rounded
-      to tens, so the shares over one partition sum to one.
-    * ``control`` is the state's HT2 ``state_broad`` all-returns total as the
-      registry binds it: the selected, non-excluded row, so a band's share of
-      the total it calibrates beside is the share it records. A state whose
-      total does not bind has no control. Congressional-district
-      ``<st>_total`` rows are a processing-window subset stamped with the
-      wrong vintage and never anchor a state.
+    * the parent is the state's all-returns row of the partition's record set
+      family, as the one call leaves it: after it took its national control,
+      so a band's share is of the very total that calibrates beside it;
+    * the members are the state's published bands of one vintage over the
+      whole AGI line (under $1 to $1M+), from the facts. The bands that bind
+      are specs; the others enter the denominator only. HT2 publishes amounts
+      additively exactly and counts rounded to tens, so the shares over one
+      partition sum to one.
 
-    The value lands at the control's period and ages with the state total
-    (counts never age), so a state's bands keep summing to the same share of
-    its bound total at every stage. The control may be older than the band:
-    the latest published shares scale onto the level the state total binds
-    at, which keeps the two consistent instead of mixing levels.
+    A band then takes ``parent x band / sum of the bands`` and the parent's
+    period (:func:`target_nesting.members_take_parent_periods`), so a state's
+    bands keep summing to the same share of its bound total at every stage.
+    The parent may be older than the bands: the latest published shares
+    scale onto the level the state total binds at. The vintage is chosen in
+    latest-vintage selection (:func:`_with_one_state_agi_band_vintage`), so
+    the exclusion vintage guard and receipt see only the band ids that can
+    bind.
 
-    The vintage is chosen before this pass, in latest-vintage selection
-    (:func:`_with_one_state_agi_band_vintage`), so the exclusion vintage guard
-    and receipt see only the band ids that can bind. A state with no control
-    has its bands dropped, never shipped as unanchored nominal levels; the
-    per-state ``irs_state_agi_top_tail_*`` release requirements then fail.
+    A state with no parent, or whose bands do not tile the AGI line, has its
+    bands dropped, never shipped as unanchored nominal levels; the per-state
+    ``irs_state_agi_top_tail_*`` release requirements then fail.
+
+    Returns the partitions, the positions of the bands that leave, and the
+    receipt.
+
+    Raises:
+        ValueError: If a state's bands of one measure reach the partition in
+            two vintages, if two all-returns rows bind for one state and
+            measure, if a band that binds is not among the published bands of
+            its group, or if a group is malformed
+            (:func:`_state_agi_band_tiling`).
     """
 
-    flagged = [
-        spec
-        for spec in registry.specs
-        if spec.metadata.get(_SOI_STATE_AGI_BAND_REBASE_FLAG) == "true"
-    ]
-    if not flagged:
-        return registry
-    controls = _soi_state_agi_band_controls(registry)
-    band_rows = _soi_state_agi_band_rows(facts)
-    vintages: dict[tuple[str, str], set[tuple[str, str]]] = {}
-    for spec in flagged:
-        vintages.setdefault(_state_agi_band_key(spec.metadata), set()).add(
-            _state_agi_band_vintage(spec.metadata)
-        )
-    partitions: dict[tuple[str, str], float] = {}
-    for key, kept in vintages.items():
-        if len(kept) != 1:
-            raise ValueError(
-                f"State {key[0]} {key[1]} reached the AGI band rebase with more "
-                f"than one vintage: {sorted(kept)}; latest-vintage selection "
-                "keeps one (microcosm#940)."
-            )
-        group = (*key, *next(iter(kept)))
-        partition = _state_agi_band_partition_total(group, band_rows.get(group, ()))
-        if partition:
-            partitions[key] = partition
+    from types import SimpleNamespace
 
-    specs: list[TargetSpec] = []
-    for spec in registry.specs:
-        if spec.metadata.get(_SOI_STATE_AGI_BAND_REBASE_FLAG) != "true":
-            specs.append(spec)
+    from microcosm.build.us_runtime import target_nesting
+    from microcosm.build.us_runtime.ledger_filter_rules import soi_concept_identity
+
+    declared = _SOI_STATE_AGI_BANDS
+    groups: dict[tuple[str, str], list[int]] = {}
+    for index, spec in enumerate(specs):
+        if _is_state_agi_band_member(spec):
+            groups.setdefault(_state_agi_band_key(spec.metadata), []).append(index)
+    receipt: dict[str, Any] = {
+        "partition": declared.partition_id,
+        "kind": declared.kind,
+        "binding_lower_bound": declared.binding_lower_bound,
+        "groups": len(groups),
+    }
+    if not groups:
+        return [], set(), {**receipt, "partitioned": 0, "left_unbound": {}}
+    _rows, totals = _soi_rows_and_totals(specs)
+    parents: dict[tuple[str, str], list[int]] = {}
+    for measure in declared.measures:
+        for index in totals.get(("state", declared.record_set_family, measure, ""), ()):
+            parents.setdefault(
+                (specs[index].metadata.get("state_fips", ""), measure), []
+            ).append(index)
+    band_rows = _soi_state_agi_band_rows(facts)
+    partitions = []
+    gone: set[int] = set()
+    left: Counter = Counter()
+    left_examples: dict[str, str] = {}
+    for key, indices in sorted(groups.items()):
+        vintages = {_state_agi_band_vintage(specs[index].metadata) for index in indices}
+        if len(vintages) != 1:
+            raise ValueError(
+                f"State {key[0]} {key[1]} reached the AGI band partition with "
+                f"more than one vintage: {sorted(vintages)}; latest-vintage "
+                "selection keeps one (microcosm#940)."
+            )
+        group = (*key, *next(iter(vintages)))
+        tiling = _state_agi_band_tiling(group, band_rows.get(group, ()))
+        parent = parents.get(key, [])
+        if len(parent) > 1:
+            raise ValueError(
+                f"Two all-returns rows bind for state {key[0]} {key[1]}: "
+                f"{sorted(specs[index].name for index in parent)}; a state's AGI "
+                "bands need one parent (microcosm#940)."
+            )
+        reason = (
+            "no_parent" if not parent else "bands_do_not_tile" if not tiling else ""
+        )
+        if reason:
+            gone.update(indices)
+            left[reason] += len(indices)
+            left_examples.setdefault(reason, specs[indices[0]].name)
             continue
-        key = _state_agi_band_key(spec.metadata)
-        if key not in partitions or key not in controls:
-            continue
-        partition = partitions[key]
-        control = controls[key]
-        source_period = spec.metadata.get("source_period", "")
-        share = spec.value / partition
-        factor = control.value / partition
-        specs.append(
-            replace(
-                spec,
-                value=spec.value * factor,
-                metadata={
-                    **dict(spec.metadata),
-                    "uprating_index": f"state_total_{key[1]}",
-                    "uprating_from_period": source_period,
-                    # Lands at the CONTROL's period; target aging completes
-                    # the remaining links with the state total (#488).
-                    "uprating_to_period": control.source_period,
-                    "uprating_index_source_period": control.source_period,
-                    "uprating_index_source_record_id": control.source_record_id,
-                    "uprating_factor": _format_float(factor),
-                    "state_agi_band_share": _format_float(share),
-                    "stale_distribution_rebased_to_active_total": "true",
-                },
+        binding = {
+            specs[index].metadata.get("ledger_source_record_id", specs[index].name)
+            for index in indices
+        }
+        unknown = sorted(binding - set(tiling))
+        if unknown:
+            raise ValueError(
+                f"State {key[0]} {key[1]} band(s) {unknown[:3]} bind and are not "
+                f"among the state's published bands of {group[2:]} "
+                "(microcosm#940)."
+            )
+        others = tuple(
+            (
+                soi_concept_identity(
+                    SimpleNamespace(
+                        metadata={
+                            "source_measure_id": key[1],
+                            "agi_lower_bound": _bound_metadata_value(lower),
+                            "agi_upper_bound": _bound_metadata_value(upper),
+                            "filing_status": "All",
+                            "ledger_layout_record_set_id": group[3],
+                        }
+                    )
+                ),
+                value,
+            )
+            for source_record_id, (lower, upper, value) in sorted(tiling.items())
+            if source_record_id not in binding
+        )
+        partitions.append(
+            target_nesting.StatePartition(
+                partition_id=declared.partition_id,
+                parent=parent[0],
+                members=tuple(
+                    sorted(
+                        indices, key=lambda index: _bounds_from_metadata(specs[index])
+                    )
+                ),
+                others=others,
             )
         )
-    return TargetRegistry(specs, country=registry.country)
+    return (
+        partitions,
+        gone,
+        {
+            **receipt,
+            "partitioned": len(partitions),
+            "left_unbound": dict(sorted(left.items())),
+            "left_unbound_examples": dict(sorted(left_examples.items())),
+        },
+    )
+
+
+def _bound_metadata_value(bound: float) -> str:
+    """An AGI bound as the ``agi_*_bound`` metadata writes it."""
+
+    if bound == -float("inf"):
+        return "-inf"
+    if bound == float("inf"):
+        return "inf"
+    return repr(float(bound))
 
 
 def _state_agi_band_key(metadata: Mapping[str, str]) -> tuple[str, str]:
@@ -3870,13 +3575,26 @@ def _state_agi_band_partition_total(
     key: tuple[str, str, str, str],
     rows: Iterable[tuple[str, tuple[float, float, float | None]]],
 ) -> float | None:
-    """The sum of one group's bands if they tile the whole AGI line.
+    """The sum of one group's bands if they tile the whole AGI line, or ``None``."""
+
+    tiling = _state_agi_band_tiling(key, rows)
+    if tiling is None:
+        return None
+    return sum(value for _, _, value in tiling.values())
+
+
+def _state_agi_band_tiling(
+    key: tuple[str, str, str, str],
+    rows: Iterable[tuple[str, tuple[float, float, float | None]]],
+) -> dict[str, tuple[float, float, float]] | None:
+    """One group's bands by source record id, if they tile the whole AGI line.
 
     A gap leaves the partition incomplete (``None``). A NaN bound, a value
     that is infinite, NaN or does not parse, overlapping bands, or one source
     record id with two different rows is a packaging error and raises; an
-    identical re-emission of one id counts once. (A binding band's own fact is still subject to the compile's
-    one-fact-per-record-id rule, which refuses any duplicate.)
+    identical re-emission of one id counts once. (A binding band's own fact
+    is still subject to the compile's one-fact-per-record-id rule, which
+    refuses any duplicate.)
     """
 
     state_fips, measure_id, period, record_set = key
@@ -3916,7 +3634,7 @@ def _state_agi_band_partition_total(
         cursor = upper
     if not complete or cursor != float("inf"):
         return None
-    return sum(value for _, _, value in unique.values())
+    return unique
 
 
 def _latest_complete_state_agi_band_vintage(
@@ -3956,70 +3674,15 @@ def _latest_complete_state_agi_band_vintage(
     return None
 
 
-def _soi_state_agi_band_controls(
-    registry: TargetRegistry,
-) -> dict[tuple[str, str], _SoiTotalControl]:
-    """The bound HT2 ``state_broad`` all-returns total per (state, measure).
-
-    Read from the registry, not the facts: the control is the row latest-
-    vintage selection kept and the exclusions let through, so the bands are
-    shares of the very total that calibrates beside them. Two such rows for
-    one state and measure are ambiguous and raise.
-    """
-
-    controls: dict[tuple[str, str], _SoiTotalControl] = {}
-    for spec in registry.specs:
-        if spec.family != "irs_soi":
-            continue
-        metadata = spec.metadata
-        measure_id = metadata.get("source_measure_id", "")
-        if measure_id not in _SOI_STATE_AGI_BAND_MEASURES:
-            continue
-        if not _normalized_record_set_id(
-            metadata.get("ledger_layout_record_set_id", "")
-        ).startswith(_SOI_STATE_AGI_BAND_CONTROL_RECORD_SET_PREFIX):
-            continue
-        state_fips = metadata.get("state_fips", "")
-        if (
-            not state_fips
-            or metadata.get("congressional_district_geoid")
-            or metadata.get("ledger_geography_level") != "state"
-        ):
-            continue
-        if _bounds_from_metadata(spec) != (-float("inf"), float("inf")):
-            continue
-        if metadata.get("filing_status") != "All":
-            continue
-        if metadata.get("soi_return_universe", "all_returns") != "all_returns":
-            continue
-        # The period that the value is at: a state total that took the
-        # level of a newer national control sits at that control's period.
-        source_period = (
-            metadata.get("uprating_to_period") if "uprating_factor" in metadata else ""
-        ) or metadata.get("source_period", "")
-        candidate = _SoiTotalControl(
-            value=spec.value,
-            source_period=source_period,
-            source_record_id=metadata.get("ledger_source_record_id", spec.name),
-            period_key=_period_key_from_value(source_period),
-        )
-        key = (state_fips, measure_id)
-        if key in controls:
-            raise ValueError(
-                f"Two state totals bind for state {state_fips} {measure_id}: "
-                f"{controls[key].source_record_id} and {candidate.source_record_id}; "
-                "a state's AGI bands need one control (microcosm#940)."
-            )
-        controls[key] = candidate
-    return controls
-
-
 @dataclass(frozen=True)
 class _EitcActiveTotal:
     value: float
     source_period: str
     source_record_id: str
     period_key: tuple[int, int, str]
+    #: The total of the table whose cells the decomposition is
+    #: (:func:`_is_of_eitc_decomposition_table`).
+    own_table: bool = False
 
 
 @dataclass(frozen=True)
@@ -4046,15 +3709,39 @@ def _eitc_active_totals(registry: TargetRegistry) -> dict[str, _EitcActiveTotal]
             source_period=source_period,
             source_record_id=spec.metadata.get("ledger_source_record_id", spec.name),
             period_key=_period_key_from_value(source_period),
+            own_table=_is_of_eitc_decomposition_table(spec),
         )
         current = totals.get(kind)
-        if current is None or _prefer_candidate(
-            candidate.period_key,
-            current.period_key,
-            target_period_key=_period_key_from_value(spec.period),
+        if (
+            current is None
+            or _prefer_candidate(
+                candidate.period_key,
+                current.period_key,
+                target_period_key=_period_key_from_value(spec.period),
+            )
+            or (
+                candidate.period_key == current.period_key
+                and candidate.own_table > current.own_table
+            )
         ):
             totals[kind] = candidate
     return totals
+
+
+def _is_of_eitc_decomposition_table(spec: TargetSpec) -> bool:
+    """Whether an EITC row is of the table whose cells are the decomposition.
+
+    Between EITC totals of one period, this one is the active total: the
+    cells by AGI and qualifying children add up to it, and it holds the
+    national level of the credit (fix 3 of the quantities bound twice,
+    microcosm#1760). Without it, which of two totals of one period the cells
+    took would follow the order of the registry.
+    """
+
+    return (
+        _soi_record_set_family(spec.metadata.get("ledger_layout_record_set_id", ""))
+        == _EITC_DECOMPOSITION_RECORD_SET_FAMILY
+    )
 
 
 def _eitc_active_agi_totals(
@@ -4116,16 +3803,27 @@ def _eitc_source_decomposition_totals(
 
 def _eitc_source_total_fallbacks(
     registry: TargetRegistry,
-) -> dict[tuple[str, str], float]:
-    totals: dict[tuple[str, str], float] = {}
+) -> dict[tuple[str, str], TargetSpec]:
+    """The published all-return EITC total of each kind and source period.
+
+    Between two totals of one kind and period, the decomposition's own
+    table's (:func:`_is_of_eitc_decomposition_table`), then the last.
+    """
+
+    totals: dict[tuple[str, str], TargetSpec] = {}
     for spec in registry.specs:
         kind = _eitc_total_kind(spec)
         if kind is None:
             continue
         if spec.metadata.get("target_role") not in _eitc_total_roles(kind):
             continue
-        source_period = spec.metadata.get("source_period", "")
-        totals[(kind, source_period)] = spec.value
+        key = (kind, spec.metadata.get("source_period", ""))
+        current = totals.get(key)
+        if current is None or (
+            _is_of_eitc_decomposition_table(spec)
+            >= _is_of_eitc_decomposition_table(current)
+        ):
+            totals[key] = spec
     return totals
 
 
@@ -4427,8 +4125,8 @@ def _latest_dynamic_target_references(
         )
     # Eligibility is part of selection. A stale Historic Table 2
     # taxable-interest slice binds only as a share of its own family's
-    # national total at its own period, and the rebase drops it without one
-    # (_rebase_stale_soi_taxable_interest_distributions). Such a slice must
+    # national total at its own period, and selection drops it without one
+    # (_is_unanchored_stale_interest_slice). Such a slice must
     # not displace an older vintage that binds: the TY2023 state AGI-band
     # package carries taxable interest, and no TY2023 national Historic
     # Table 2 row is in the scope (microcosm#1760).
@@ -4976,6 +4674,23 @@ def _is_soi_congressional_district_record_set(fact: object) -> bool:
     )
 
 
+def _is_partial_year_soi_record_set(fact: object) -> bool:
+    """Whether a fact comes from an SOI record set that counts a part of a year.
+
+    Matched by the prefix of its family
+    (:data:`US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS`), at any week and data
+    vintage.
+    """
+
+    if _source_name(fact) != "irs_soi":
+        return False
+    family = _soi_record_set_family(_str_at(fact, "layout", "record_set_id"))
+    return any(
+        family.startswith(prefix)
+        for prefix in US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS
+    )
+
+
 def _is_period_token(value: str) -> bool:
     normalized = value.lower().replace("-", "_")
     if normalized.startswith("month"):
@@ -5087,12 +4802,15 @@ def _soi_reference_from_fact(
         congressional_district_geoid = _congressional_district_geoid(fact)
         if congressional_district_geoid is None:
             return None
-    measure_id = _measure_id(fact)
-    if (
-        measure_id == "tax_filer_individual_count"
-        and geography_level != "congressional_district"
-    ):
+    # A running count through one week of a filing season is a part of a
+    # year, and binds no target (microcosm#1760).
+    if _is_partial_year_soi_record_set(fact):
         return None
+    measure_id = _measure_id(fact)
+    # The filer count (individuals on returns) compiles at every level like
+    # every other SOI measure, so its district rows nest in its Historic
+    # Table 2 state rows (ruled 7 December 2026, microcosm#1760). Until then
+    # it compiled at district geography only, the scope of #187.
     if (
         measure_id in US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
         and _is_soi_congressional_district_record_set(fact)
@@ -5128,8 +4846,8 @@ def _soi_reference_from_fact(
         and _is_soi_total_uprated_decomposition_fact(fact, measure_id)
     )
     # A state's Historic Table 2 AGI band binds only as a share of its own
-    # published partition, rebased onto the state total that binds
-    # (_rebase_soi_state_agi_bands), and only from the $100k floor up, for all
+    # published partition, nested in the state total that binds
+    # (_state_agi_band_partitions), and only from the $100k floor up, for all
     # filing statuses. Every other state band is refused at every vintage, so
     # no state band ever binds as a raw nominal level (microcosm#940).
     requires_state_agi_band_rebase = _is_soi_state_agi_band_fact(fact, measure_id)
@@ -5174,11 +4892,9 @@ def _soi_reference_from_fact(
         metadata["base_variable"] = base_variables[0]
     elif len(base_variables) > 1:
         metadata["base_variables"] = ",".join(base_variables)
-    if (
-        variable in _SOI_ITEMIZED_ONLY_VARIABLES
-        or soi_return_universe == "itemized_returns"
-    ):
+    if variable in _SOI_ITEMIZED_ONLY_VARIABLES:
         metadata["itemized_only"] = "true"
+    metadata.update(_SOI_UNIVERSE_MASKS.get(soi_return_universe, {}))
     state_fips = _state_fips(fact)
     if congressional_district_geoid is not None:
         state_fips = congressional_district_geoid[:2]
@@ -5263,6 +4979,11 @@ def _soi_layout_filter_metadata(fact: object) -> dict[str, str]:
     ):
         return {"ledger_filter_eitc_child_count": groupby_value}
     return {}
+
+
+#: The record set family of the EITC decomposition by AGI and qualifying
+#: children (``irs_soi.ty2023.table_2_5.eitc_by_agi_children``).
+_EITC_DECOMPOSITION_RECORD_SET_FAMILY = "table_2_5"
 
 
 def _is_soi_eitc_decomposition_fact(fact: object, measure_id: str) -> bool:
@@ -6218,16 +5939,12 @@ def _state_fips(fact: object) -> str | None:
 
 def _congressional_district_geoid(fact: object) -> str | None:
     geoid = _geography_id(fact)
-    for prefix in ("5001700US", "5001900US"):
-        if geoid.startswith(prefix):
-            congressional_district_geoid = geoid.removeprefix(prefix)
-            break
-    else:
+    # A district of any plan: the source plan of a district file, or the
+    # current plan of a translated fact.
+    prefix = congressional_district_plan_prefix_of_id(geoid)
+    if prefix is None:
         return None
-    if len(congressional_district_geoid) != 4:
-        return None
-    if not congressional_district_geoid.isdigit():
-        return None
+    congressional_district_geoid = geoid.removeprefix(prefix)
     state_fips = congressional_district_geoid[:2]
     if state_fips not in US_STATE_FIPS_TO_POSTAL:
         return None

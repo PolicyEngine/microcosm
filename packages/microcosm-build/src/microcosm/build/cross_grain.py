@@ -62,6 +62,13 @@ class CrossGrainBridge:
     ``out_of_bound`` says what an out-of-bound leg does: ``"refuse"`` stops
     the pass; ``"unbind"`` leaves the leg's lower rows as they are and
     records them, so that the caller takes them off its surface.
+
+    A target may be the higher side of several bridges and the lower side of
+    one. That makes a chain of tiers (a state total under its nation's
+    control, and the control of its own districts) or two child sets under one
+    parent, and one call reconciles them top-down: a lower grain is rescaled
+    before it controls the grains below it. A target that two bridges name as
+    their lower side would take two controls, and is refused.
     """
 
     bridge_id: str
@@ -314,14 +321,15 @@ def detect_cross_grain_inconsistencies(
             raise ValueError(
                 f"cross-grain surface row {position} has a blank geography id."
             )
-        bridge = bridge_by_side.get(side)
+        bridges = bridge_by_side.get(side, ())
         contract_id = _contract_target_id(side)
-        if bridge is None and contract_id is not None:
-            bridge = bridge_by_side.get(contract_id)
-            if bridge is None:
-                bridge = bridge_by_side.get(f"contract:{contract_id}")
-        if bridge is not None and bridge.bridge_id in unbound_bridge_ids:
-            bridge = None
+        if not bridges and contract_id is not None:
+            bridges = bridge_by_side.get(contract_id, ())
+            if not bridges:
+                bridges = bridge_by_side.get(f"contract:{contract_id}", ())
+        bridges = tuple(
+            bridge for bridge in bridges if bridge.bridge_id not in unbound_bridge_ids
+        )
 
         is_bound_higher = contract_id in bound_set
         if grain in _control_grains(rule) and not is_bound_higher:
@@ -329,15 +337,16 @@ def detect_cross_grain_inconsistencies(
         if is_bound_higher:
             seen_bound.add(contract_id)
 
-        keys: list[tuple[str, str, tuple[tuple[str, Any], ...]]] = []
-        if bridge is not None:
-            keys.append(
-                (
-                    "bridge",
-                    bridge.bridge_id,
-                    (("concept", _freeze(bridge.concept)),),
-                )
+        # One group for each bridge that names the row: a row in the middle of
+        # a chain is a lower row of one bridge and a control of the others.
+        keys: list[tuple[str, str, tuple[tuple[str, Any], ...]]] = [
+            (
+                "bridge",
+                bridge.bridge_id,
+                (("concept", _freeze(bridge.concept)),),
             )
+            for bridge in bridges
+        ]
         # A declared bridge is additive to exact-signature detection.  This
         # matters when one lower side has both a bridged control and a second,
         # exact-signature partition (the UK UC case): both controls must be
@@ -1448,22 +1457,34 @@ def _validate_rule(rule: CrossGrainRule) -> None:
             )
 
 
-def _bridge_by_side(rule: CrossGrainRule) -> dict[str, CrossGrainBridge]:
-    result: dict[str, CrossGrainBridge] = {}
+def _bridge_by_side(rule: CrossGrainRule) -> dict[str, tuple[CrossGrainBridge, ...]]:
+    """Every bridge that names each side, in the order the rule declares them.
+
+    A side may be the higher side of several bridges and the lower side of
+    one: a chain of tiers (a state row under its nation's control is the
+    control of its own districts) or two child sets under one parent. A side
+    that two bridges name as their lower side would take two controls, and is
+    refused.
+    """
+
+    result: dict[str, list[CrossGrainBridge]] = {}
+    lower_of: dict[str, CrossGrainBridge] = {}
     for bridge in rule.bridges:
-        sides = (*bridge.higher_target_ids, bridge.lower_side)
-        for side in sides:
+        canonical_lower = bridge.lower_side.removeprefix("contract:")
+        existing = lower_of.get(canonical_lower)
+        if existing is not None and existing.bridge_id != bridge.bridge_id:
+            raise ValueError(
+                f"cross-grain target side {bridge.lower_side!r} is matched by two "
+                f"bridges: {existing.bridge_id!r} and {bridge.bridge_id!r}."
+            )
+        lower_of[canonical_lower] = bridge
+        for side in (*bridge.higher_target_ids, bridge.lower_side):
             canonical = side.removeprefix("contract:")
-            aliases = {canonical, f"contract:{canonical}"}
-            for alias in aliases:
-                existing = result.get(alias)
-                if existing is not None and existing.bridge_id != bridge.bridge_id:
-                    raise ValueError(
-                        f"cross-grain target side {side!r} is matched by two "
-                        f"bridges: {existing.bridge_id!r} and {bridge.bridge_id!r}."
-                    )
-                result[alias] = bridge
-    return result
+            for alias in (canonical, f"contract:{canonical}"):
+                named = result.setdefault(alias, [])
+                if all(other.bridge_id != bridge.bridge_id for other in named):
+                    named.append(bridge)
+    return {alias: tuple(bridges) for alias, bridges in result.items()}
 
 
 def _measurement_signature(

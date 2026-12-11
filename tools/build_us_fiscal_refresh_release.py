@@ -146,6 +146,7 @@ from microcosm.build.us_runtime import (
     CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR,
     CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
     ORG_2024_DONOR_CONTENT_SHA256,
+    PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES,
     SCF_2025_FULL_EXTRACT,
     SCF_2025_SUMMARY_EXTRACT,
     SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256,
@@ -193,6 +194,7 @@ from microcosm.build.us_runtime import (
     load_scf_2022_financial_asset_donor,
     load_scf_2025_education_debt_donor,
     load_sipp_2023_tip_donor,
+    packaged_congressional_district_vintage_crosswalk_path,
     read_sipp_december_person_rows,
     reported_subsidized_marketplace_coverage_at_interview,
     ssi_take_up_prior_basis_from_artifact,
@@ -1004,12 +1006,11 @@ DIRECT_ACTIVE_ALIASES = (
     "soi-table-2-5-eitc-agi-children-2023",
     "soi-filing-season-week47-2024-eitc-total",
     "soi-table-4-3",
-    "soi-state-2022",
-    "soi-historic-table-2",
-    "soi-historic-table-2-state-agi-2022",
+    "soi-state-2023",
+    "soi-historic-table-2-2023",
     "soi-historic-table-2-state-agi-2023",
-    "soi-historic-table-2-state-broad-2022",
-    "soi-historic-table-2-state-eitc-2022",
+    "soi-historic-table-2-state-broad-2023",
+    "soi-historic-table-2-state-eitc-2023",
     "soi-w2-statistics-2020",
     "ssa-annual-statistical-supplement-2025",
     "usda-snap-fy69-to-current",
@@ -1030,7 +1031,7 @@ REVIEWED_EXCLUDED_ALIASES = (
     "cms-nhe-historical-service-source",
     "hhs-acf-liheap-fy2023-national-profile",
     "hhs-acf-liheap-fy2024-national-profile",
-    "soi-congressional-district-2022",
+    "soi-congressional-district-2023",
     "ssa-ssi-table-7b1-2024",
 )
 
@@ -4768,9 +4769,19 @@ def _assert_cd_vintage_support_matches(
     )
     actual_target = support_provenance.get(CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR)
     failures: list[str] = []
-    if actual_sha256 != expected_sha256:
+    # The support's households and the compile's targets share the current
+    # plan. Their crosswalks may come from different plans: the location draw
+    # reads the packaged 117th crosswalk, and the compile reads the crosswalk
+    # of the district file's plan. So the support carries the release's
+    # crosswalk or a packaged one, onto the current plan.
+    packaged_sha256 = {
+        _sha256(packaged_congressional_district_vintage_crosswalk_path(plan))
+        for plan in PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES
+    }
+    if actual_sha256 not in {expected_sha256, *packaged_sha256}:
         failures.append(
-            f"crosswalk sha256 {actual_sha256!r} != expected {expected_sha256!r}"
+            f"crosswalk sha256 {actual_sha256!r} is neither the release's "
+            f"{expected_sha256!r} nor a packaged one {sorted(packaged_sha256)}"
         )
     if actual_target != CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE:
         failures.append(
@@ -6758,10 +6769,17 @@ def _snap_eligibility_batch(
     batch: int,
     batches: int,
     refuse_population_aggregates: bool,
+    benefit_month_share: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """One household batch of the SNAP eligibility run: the batch's SPM-unit
-    IDs and their ``is_snap_eligible``, from a fresh batch engine that
-    ``checked_batch_engine`` checks and releases."""
+    IDs and their ``is_snap_eligible`` (with ``benefit_month_share``, their
+    share of the year's months with a positive ``snap_if_takes_up``), from a
+    fresh batch engine that ``checked_batch_engine`` checks and releases."""
+    unit_values = (
+        _snap_benefit_month_share_values
+        if benefit_month_share
+        else _snap_december_eligibility_values
+    )
     batch_simulation = _input_batch_engine(batch_frame)
     with checked_batch_engine(
         batch_simulation,
@@ -6771,10 +6789,7 @@ def _snap_eligibility_batch(
         work=_SNAP_ELIGIBILITY_PASS,
         remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
     ):
-        eligible = (
-            _calculate_array(batch_simulation, "is_snap_eligible", map_to="spm_unit")
-            > 0
-        )
+        eligible = unit_values(batch_simulation)
     return batch_frame.table("spm_unit")["spm_unit_id"].to_numpy(), eligible
 
 
@@ -6784,18 +6799,33 @@ def _snap_spm_unit_eligibility(
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     refuse_population_aggregates: bool | None = None,
+    benefit_month_share: bool = False,
     input_run_workers: _InputRunPooling | None = None,
 ) -> np.ndarray:
     """Engine-computed SPM-unit ``is_snap_eligible``, batched like Medicaid.
 
+    With ``benefit_month_share`` it returns each unit's share of the year's
+    twelve months with a positive ``snap_if_takes_up`` instead, the basis the
+    SNAP take-up stage counts units on (microcosm#1713). policyengine-core
+    answers a year request for the monthly ``is_snap_eligible`` with its
+    December value, so the flag misses units eligible only earlier in the
+    year and counts a unit eligible from October as a whole household.
+
     ``input_run_workers`` runs the batches in the shared worker pool when the
     operator's setting and the machine allow (:func:`_run_input_batches`).
     """
+    unit_values = (
+        _snap_benefit_month_share_values
+        if benefit_month_share
+        else _snap_december_eligibility_values
+    )
     if simulation is not None:
-        return _calculate_array(simulation, "is_snap_eligible", map_to="spm_unit") > 0
+        return unit_values(simulation)
 
     spm_unit_ids = frame.table("spm_unit")["spm_unit_id"].to_numpy()
-    eligibility = np.zeros(len(spm_unit_ids), dtype=bool)
+    eligibility = np.zeros(
+        len(spm_unit_ids), dtype=np.float64 if benefit_month_share else bool
+    )
     unit_positions = pd.Series(
         np.arange(len(spm_unit_ids), dtype=np.int64), index=spm_unit_ids
     )
@@ -6833,8 +6863,33 @@ def _snap_spm_unit_eligibility(
         place,
         run=SNAP_ELIGIBILITY_RUN,
         input_run_workers=input_run_workers,
+        benefit_month_share=benefit_month_share,
     )
     return eligibility
+
+
+def _snap_december_eligibility_values(simulation) -> np.ndarray:
+    return _calculate_array(simulation, "is_snap_eligible", map_to="spm_unit") > 0
+
+
+def _snap_benefit_month_share_values(simulation) -> np.ndarray:
+    positive_months = None
+    for month in range(1, 13):
+        positive = (
+            np.asarray(
+                simulation.calculate(
+                    "snap_if_takes_up", f"{PERIOD}-{month:02d}", map_to="spm_unit"
+                ),
+                dtype=np.float64,
+            )
+            > 0
+        )
+        positive_months = (
+            positive.astype(np.float64)
+            if positive_months is None
+            else positive_months + positive
+        )
+    return positive_months / 12.0
 
 
 def _with_snap_state_take_up_outputs(
@@ -6857,18 +6912,23 @@ def _with_snap_state_take_up_outputs(
             "SNAP state take-up requires FNS state household caseload targets "
             "(snap_households); none were compiled from the ledger facts."
         )
-    eligibility = _snap_spm_unit_eligibility(
+    # Count units by the months they would receive (microcosm#1713): the
+    # stage's domain is a unit with any such month, and it weighs each unit by
+    # its share of the year, matching the FNS average month.
+    benefit_month_share = _snap_spm_unit_eligibility(
         frame,
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
+        benefit_month_share=True,
         input_run_workers=input_run_workers,
     )
     return with_us_snap_state_take_up(
         frame,
-        is_snap_eligible=eligibility,
+        is_snap_eligible=benefit_month_share > 0,
         state_fips=_spm_unit_state_fips(frame),
         state_targets=target_table,
         seed=seed,
+        benefit_month_share=benefit_month_share,
     )
 
 
@@ -6949,9 +7009,13 @@ def _dataset_from_frame(
 
 
 def _calculate_array(
-    simulation, variable: str, *, map_to: str | None = None
+    simulation,
+    variable: str,
+    *,
+    map_to: str | None = None,
+    period: int | str = PERIOD,
 ) -> np.ndarray:
-    kwargs: dict[str, Any] = {"period": PERIOD}
+    kwargs: dict[str, Any] = {"period": period}
     if map_to is not None:
         kwargs["map_to"] = map_to
     return np.asarray(simulation.calculate(variable, **kwargs))
@@ -9854,8 +9918,8 @@ def _print_pool_hold(work: str, hold: MemoryHold) -> None:
     """One line, naming ``work``, when a pool starts holding new units for
     lack of free memory, and one when it stops: post-export scoring's, target
     compilation's and each input run's pool, and the local-area release's
-    materialize pool (``tools/build_us_acs_local_release.py``), through
-    ``report_hold``."""
+    materialize pool and SSI and Medicaid take-up runs
+    (``tools/build_us_acs_local_release.py``), through ``report_hold``."""
 
     def gibibytes(count: int) -> str:
         return f"{count / 1024**3:.2f} GiB"
@@ -10154,6 +10218,7 @@ def _household_values(
     map_to: str | None = None,
     filter_variable: str | None = None,
     less_than: float | None = None,
+    period: int | str = PERIOD,
 ) -> np.ndarray:
     entity = _variable_entity(system, variable)
     if entity is None:
@@ -10161,10 +10226,12 @@ def _household_values(
     if map_to is not None:
         entity = map_to
     if entity == "household":
-        values = _calculate_array(simulation, variable, map_to=map_to)
+        values = _calculate_array(simulation, variable, map_to=map_to, period=period)
         filter_values = None
         if filter_variable is not None:
-            filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+            filter_values = _calculate_array(
+                simulation, filter_variable, map_to=map_to, period=period
+            )
         if less_than is not None:
             indicator = values < less_than
             if filter_values is not None:
@@ -10173,10 +10240,12 @@ def _household_values(
         if filter_values is not None:
             values = np.where(filter_values > 0, values, 0)
         return (values > 0).astype(np.float64) if positive_indicator else values
-    raw = _calculate_array(simulation, variable, map_to=map_to)
+    raw = _calculate_array(simulation, variable, map_to=map_to, period=period)
     filter_values = None
     if filter_variable is not None:
-        filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+        filter_values = _calculate_array(
+            simulation, filter_variable, map_to=map_to, period=period
+        )
     if less_than is not None:
         indicator = raw < less_than
         if filter_values is not None:
@@ -10229,6 +10298,30 @@ def _less_than_from_metadata(metadata: Mapping[str, str]) -> float | None:
     return float(threshold)
 
 
+def _indicator_month_mean_from_metadata(metadata: Mapping[str, str]) -> bool:
+    """Whether a count target averages its indicator over the year's months.
+
+    ``indicator_months: mean`` counts a unit by the share of the year's
+    months in which the indicator holds, the way FNS counts an average-month
+    caseload (microcosm#1713). Only count modes take it: the mean over
+    months of an amount is not the annual amount.
+    """
+    months = metadata.get("indicator_months")
+    if months is None:
+        return False
+    if months != "mean":
+        raise ValueError(f"indicator_months must be 'mean'; got {months!r}.")
+    if metadata.get("measure_mode", "sum") not in {
+        "indicator_sum",
+        "less_than_indicator_sum",
+    }:
+        raise ValueError(
+            "indicator_months applies only to indicator_sum and "
+            "less_than_indicator_sum targets."
+        )
+    return True
+
+
 def _combined_household_values(
     *,
     frame: Frame,
@@ -10240,6 +10333,7 @@ def _combined_household_values(
     map_to: str | None = None,
     filter_variable: str | None = None,
     less_than: float | None = None,
+    period: int | str = PERIOD,
 ) -> np.ndarray:
     if len(variables) == 1:
         return _household_values(
@@ -10252,6 +10346,7 @@ def _combined_household_values(
             map_to=map_to,
             filter_variable=filter_variable,
             less_than=less_than,
+            period=period,
         )
 
     entities = tuple(_variable_entity(system, variable) for variable in variables)
@@ -10270,7 +10365,8 @@ def _combined_household_values(
 
     raw_arrays = tuple(
         np.asarray(
-            _calculate_array(simulation, variable, map_to=map_to), dtype=np.float64
+            _calculate_array(simulation, variable, map_to=map_to, period=period),
+            dtype=np.float64,
         )
         for variable in variables
     )
@@ -10284,11 +10380,15 @@ def _combined_household_values(
     if less_than is not None:
         raw = raw < less_than
         if filter_variable is not None:
-            filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+            filter_values = _calculate_array(
+                simulation, filter_variable, map_to=map_to, period=period
+            )
             raw &= filter_values > 0
         raw = raw.astype(np.float64)
     elif filter_variable is not None:
-        filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+        filter_values = _calculate_array(
+            simulation, filter_variable, map_to=map_to, period=period
+        )
         raw = np.where(filter_values > 0, raw, 0)
 
     entity = map_to or entities[0]
@@ -10827,12 +10927,14 @@ def _base_simulation_household_columns(
         map_to = spec.metadata.get("indicator_map_to")
         filter_variable = spec.metadata.get("indicator_filter_variable")
         less_than = _less_than_from_metadata(spec.metadata)
+        month_mean = _indicator_month_mean_from_metadata(spec.metadata)
         cache_key = (
             base_variables,
             mode,
             map_to or "",
             filter_variable or "",
             "" if less_than is None else str(less_than),
+            month_mean,
         )
         if cache_key not in direct_value_cache:
             variables_to_check = (
@@ -10841,16 +10943,31 @@ def _base_simulation_household_columns(
             )
             if any(variable not in system.variables for variable in variables_to_check):
                 continue
-            direct_value_cache[cache_key] = _combined_household_values(
-                frame=frame,
-                simulation=simulation,
-                system=system,
-                variables=base_variables,
-                tax_unit_positions=tax_unit_positions,
-                positive_indicator=mode == "indicator_sum",
-                map_to=map_to,
-                filter_variable=filter_variable,
-                less_than=less_than,
+            periods: tuple[int | str, ...] = (
+                tuple(f"{PERIOD}-{month:02d}" for month in range(1, 13))
+                if month_mean
+                else (PERIOD,)
+            )
+            # A month-mean indicator is the average over the year's months of
+            # the indicator at each month (microcosm#1713); the household
+            # collapse is linear, so averaging collapsed months is exact.
+            direct_value_cache[cache_key] = np.mean(
+                [
+                    _combined_household_values(
+                        frame=frame,
+                        simulation=simulation,
+                        system=system,
+                        variables=base_variables,
+                        tax_unit_positions=tax_unit_positions,
+                        positive_indicator=mode == "indicator_sum",
+                        map_to=map_to,
+                        filter_variable=filter_variable,
+                        less_than=less_than,
+                        period=period,
+                    )
+                    for period in periods
+                ],
+                axis=0,
             )
         values = direct_value_cache[cache_key]
         state_fips = spec.metadata.get("state_fips")
@@ -14547,20 +14664,13 @@ def _select_target_surface(
     drops every spec ``is_congressional_district_target`` classifies as
     congressional-district (CD geography rows and rows sourced from the SOI
     CD file, whatever their geography), which leaves the country and state
-    rows of every family. It also drops the rows that a known gap of
-    ``us/cross_grain_declarations.json`` holds out of the national solve
-    (microcosm#1760); the receipt counts them apart, and only when there are
-    any. The target-parity and profile-coverage gates run on the full compiled
-    surface before this selection, so a dropped family is still proven
-    compiled.
+    rows of every family. The target-parity and profile-coverage gates run on
+    the full compiled surface before this selection, so a dropped family is
+    still proven compiled.
     """
 
-    from microcosm.build.us_runtime.fiscal_targets import (
-        us_target_is_held_out_known_gap,
-    )
     from microcosm.build.us_runtime.target_sets import (
         CONGRESSIONAL_DISTRICT_PREDICATE,
-        HELD_OUT_KNOWN_GAP_PREDICATE,
         NATIONAL_PRODUCT,
         us_target_set_declaration,
     )
@@ -14576,43 +14686,33 @@ def _select_target_surface(
         specs,
         predicates={
             CONGRESSIONAL_DISTRICT_PREDICATE: _target_is_congressional_district,
-            HELD_OUT_KNOWN_GAP_PREDICATE: us_target_is_held_out_known_gap,
         },
     ).specs
     if not kept:
         raise ValueError(f"Target surface {mode!r} keeps no targets.")
     kept_ids = {id(spec) for spec in kept}
     dropped = [spec for spec in specs if id(spec) not in kept_ids]
-    # Each dropped row is counted by the exclusion that names it, a district
-    # row first. A dropped row that neither names is refused, so the receipt
-    # stays exact if the mode gains a clause that drops other rows.
+    # Each dropped row is counted by the exclusion that names it. A dropped row
+    # that it does not name is refused, so the receipt stays exact if the mode
+    # gains a clause that drops other rows.
     districts = [spec for spec in dropped if _target_is_congressional_district(spec)]
-    held_out = [
-        spec
-        for spec in dropped
-        if not _target_is_congressional_district(spec)
-        and us_target_is_held_out_known_gap(spec)
-    ]
-    unnamed = len(dropped) - len(districts) - len(held_out)
+    unnamed = len(dropped) - len(districts)
     if unnamed:
         raise ValueError(
-            f"Target surface {mode!r} dropped {unnamed} target(s) that neither "
-            "of its exclusions names."
+            f"Target surface {mode!r} dropped {unnamed} target(s) that its "
+            "exclusion does not name."
         )
     return kept, {
         "mode": mode,
         "compiled_targets": len(specs),
         "calibrated_targets": len(kept),
         "dropped_congressional_district_targets": len(districts),
-        # Present only when a known gap holds rows out, so the receipt of a
-        # surface with none is unchanged.
-        **({"held_out_known_gap_targets": len(held_out)} if held_out else {}),
     }
 
 
 CONGRESSIONAL_DISTRICT_SOURCE_ALIASES = (
     "census-acs-s0101-congressional-district-age-2024",
-    "soi-congressional-district-2022",
+    "soi-congressional-district-2023",
 )
 
 

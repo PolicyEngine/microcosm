@@ -130,6 +130,28 @@ def _input_specs():
         ),
         spec("national_snap", "usda_snap", 500.0, ledger_geography_level="country"),
     ]
+    # Each state's Census PEP age rows (one all-ages row of the Vintage 2024
+    # estimates), whose sum the compile takes as the state's population total
+    # (microcosm#1760, decision 4). Each total is the ladder's state total, so
+    # every district row keeps its ladder value.
+    for state, total in _POPULATIONS["state"].items():
+        rows.append(
+            spec(
+                f"pep_age_{state:02d}",
+                "census_population",
+                total,
+                state_fips=f"{state:02d}",
+                ledger_geography_level="state",
+                ledger_measure_concept="census_pep.resident_population",
+                ledger_layout_record_set_spec_id=(
+                    "census_pep.v2024.state_resident_population_age.v1"
+                ),
+                target_role="population_age",
+                age_lower_bound="0",
+                age_upper_bound="inf",
+                source_period="2024",
+            )
+        )
     for name, measure, value, district, record_set in _SOI_INPUTS:
         variable = "count" if measure == "return_count" else measure
         metadata = {
@@ -263,8 +285,8 @@ def test_no_county_materialization_matches_pre_county_surface(
     inputs = _input_specs()
     crosswalk = pd.DataFrame(
         {
-            "source_geography_id": ["5001700US0601", "5001700US0602"],
-            "target_geography_id": ["5001900US0601", "5001900US0602"],
+            "source_geography_id": ["5001700US0101", "5001700US0601", "5001700US0602"],
+            "target_geography_id": ["5001900US0101", "5001900US0601", "5001900US0602"],
         }
     )
     monkeypatch.setattr(
@@ -272,10 +294,25 @@ def test_no_county_materialization_matches_pre_county_surface(
         "load_ledger_consumer_artifact",
         lambda *_: SimpleNamespace(facts=[]),
     )
+
+    def compile_registry(
+        *_args,
+        congressional_district_vintage_crosswalk,
+        population_ladder=None,
+        **_kwargs,
+    ):
+        # The compile nests the SOI state and district rows and makes the
+        # population rows from the ladder in one call (microcosm#1760); the
+        # stub keeps that step real.
+        return fiscal_targets._nest_soi_levels(
+            TargetRegistry(inputs, country="us"),
+            (),
+            crosswalk=congressional_district_vintage_crosswalk,
+            population_ladder=population_ladder,
+        )
+
     monkeypatch.setattr(
-        fiscal_targets,
-        "compile_us_fiscal_target_registry",
-        lambda *_a, **_kw: TargetRegistry(inputs, country="us"),
+        fiscal_targets, "compile_us_fiscal_target_registry", compile_registry
     )
     monkeypatch.setattr(
         medicaid_take_up,
@@ -296,6 +333,7 @@ def test_no_county_materialization_matches_pre_county_surface(
             puma_population=np.asarray([30.0, 100.0]),
             cd_overlap_cd=np.asarray([101, 601, 602]),
             cd_overlap_population=np.asarray([30.0, 40.0, 60.0]),
+            layer_vintages={"county": "2020_census", "puma": "2020_puma"},
         ),
     )
     monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
@@ -358,7 +396,7 @@ def test_no_county_materialization_matches_pre_county_surface(
             compiled_specs=specs,
             matrix=sparse.csr_array(np.asarray(values)),
             chunk_stats=[],
-            carrier_check={},
+            district_split_check={},
         )
 
     monkeypatch.setattr(
