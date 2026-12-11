@@ -3338,6 +3338,9 @@
         "retirement_income": {
          "type": "string"
         },
+        "snap_reported": {
+         "type": "string"
+        },
         "social_security": {
          "type": "string"
         }
@@ -3355,6 +3358,7 @@
         "non_ssi_income",
         "rental_income",
         "retirement_income",
+        "snap_reported",
         "social_security"
        ]
       },
