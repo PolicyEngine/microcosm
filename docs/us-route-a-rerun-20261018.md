@@ -150,10 +150,14 @@ that decision is outstanding.
   whole-base, national/state target surface and batch size 2000. The original
   d122 text described the first release; confirm this remains the intended
   configuration for the rerun.
-- `RELEASE_RAM_GIB=50`, `RELEASE_WALL_SECONDS=345600`,
-  `RESOURCE_WAIT_HOURS=12` and batch size 2000: inherited admission/budget
-  settings, unmeasured on the new commit and current load. The 110 GiB RSS
-  cap remains enforced.
+- `RELEASE_WALL_SECONDS=345600`, `RESOURCE_WAIT_HOURS=12` and batch size
+  2000: inherited settings, unmeasured on the new commit and current load.
+  The template no longer sets `RELEASE_RAM_GIB`, the free memory the release
+  waited for (50 GiB then), which the driver now refuses: since tracker task
+  2.6 · 4 the release waits for no free memory of its own, and the supervisor
+  stops every stage at the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of
+  memory by default), where it stopped the release at 110 GiB of resident
+  memory then.
 - Staging: `ROUTE_A_STAGING=1`; destination explicitly
   `policyengine/populace-us-staging`. Check runtime helper access and dashboard
   delivery on launch day. Do not fetch/store credentials during preparation.
@@ -330,7 +334,11 @@ stages, not the whole base: a 32 GiB RSS cap (the interrupted whole attempt
 peaked at 11.66 GiB), 24 GiB RAM and 30 GiB disk admission, a six-hour wall
 limit and the persistent 20 GiB disk floor. Admission refusal needs a later operator
 retry; it does not silently run on the overloaded machine. It never invokes
-`--stage all` locally.
+`--stage all` locally. Since tracker task 2.6 · 4 the supervisor refuses a
+config that sets `rss_bytes` (refusal `RSS_LIMIT_NOT_READ`), here and in
+step 6's release guard checks: to repeat these steps with it, remove
+`rss_bytes` from the configs and set `MICROCOSM_MEMORY_BUDGET` (`32GiB` for
+the cap above) in their `env`.
 
 ```bash
 W=$WT_ROOT/microcosm-route-a-${C:0:12}
