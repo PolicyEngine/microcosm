@@ -589,6 +589,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Reviewed held-out SSI/Social Security diagnostic; no population treatment.
         "ssi_social_security_holdout.py",
         "stacked_spine.py",  # Provenance owner (#578 revision); see owners list.
+        # Offline backcast scorecard over a written H5: projects copies of the
+        # frame to score projection methods and is never a build stage, so it
+        # treats no release population.
+        "static_aging_backcast.py",
         # Bake-off arm accounting, split mirror and ESS; evaluates support mixes,
         # never transforms a population.
         "support_mix.py",
