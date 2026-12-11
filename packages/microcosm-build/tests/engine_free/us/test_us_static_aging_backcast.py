@@ -971,9 +971,9 @@ ENGINE_POPULATION = {
     2024: 346_588_000.0,
     2025: 349_806_000.0,
 }
-#: The pinned engine's SOI Social Security total after tax year 2021: the TY2021
-#: SOI value grown by calibration/gov/cbo/social_security.yaml, which holds
-#: SSA Table 4.A3 calendar-year payments (millions) through 2023.
+#: policyengine-us 2.145.3's SOI Social Security total after tax year 2021: the
+#: TY2021 SOI value grown by calibration/gov/cbo/social_security.yaml, which
+#: holds SSA Table 4.A3 calendar-year payments (millions) through 2023.
 ENGINE_SOI_SOCIAL_SECURITY = {
     year: 791_161_174_000 * payments / 1_133_191
     for year, payments in {2022: 1_231_707, 2023: 1_379_268}.items()
@@ -1272,7 +1272,7 @@ def test_static_aging_settings_are_the_annual_builders():
 
 
 def test_engine_totals_holding_ssa_payments_are_named_by_them(monkeypatch, tmp_path):
-    """ENGINE_OUTTURNS says the pinned engine's SOI Social Security total grows
+    """ENGINE_OUTTURNS says the listed engine's SOI Social Security total grows
     as SSA Table 4.A3 calendar-year payments from 2021 to 2023: a method grown
     by it is fitted to those payments. From 2024 it holds CBO's projection and
     keeps the engine's name."""

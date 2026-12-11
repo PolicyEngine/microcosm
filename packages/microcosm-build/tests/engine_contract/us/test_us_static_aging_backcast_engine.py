@@ -180,8 +180,9 @@ def test_engine_outturns_registry_matches_the_installed_parameters(system) -> No
     # the entry renames. They are resolved as the engine series are
     # (uprating_series: the dataset's override first, as the engine extends
     # a dataset, then a per-capita path to the total it derives from), since
-    # per-capita uprating rewrites each variable's uprating path to
-    # ``<total>_per_capita`` when the system loads.
+    # per-capita uprating rewrites the uprating path of each input variable
+    # that follows a national total to ``<total>_per_capita`` when the system
+    # loads.
     from microcosm.frame.adapters.policyengine_us import uprating_series
 
     declared = [entry for entry in entries if entry.columns]
