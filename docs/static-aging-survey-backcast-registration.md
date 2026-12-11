@@ -18,9 +18,9 @@ years 2022, 2023 and 2025:
   other rows, and on 2022 → 2023, as an arithmetic check before registration,
   while this document was a draft. It compared the harness's floating-point
   scores with reference scores built from exact ratios and aggregates. Its
-  summary reported only the gaps between the two; the largest was 1.78e-15.
-  Its full output kept the scores, which are sealed until the pass rule is
-  approved, in a file with SHA-256
+  summary reported the gaps between the two, the largest 1.78e-15, and the
+  arithmetic check's results, but no score. Its full output kept the scores,
+  which are sealed until the pass rule is approved, in a file with SHA-256
   `aa8e5f63eb923cfa36dca62ffe8b701471545e8954f3e5084afc1a550633ae60`.
 
 AI agents in three runs saw scores before they were sealed. The run drafting
