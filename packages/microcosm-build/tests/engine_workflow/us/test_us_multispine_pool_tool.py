@@ -413,7 +413,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # (microcosm#1760, decision 4). microcosm#2040's
             # positive_probability in microcosm.fit.qrf moves it again through
             # the module's attested bytes; no draw changes.
-            "spec_sha256": '34d2ee59795e283f4692c3a2678c857fdfe9ea2f9ed35852dad5015b99692b76',
+            "spec_sha256": 'cd9b89b16a27dbb9af43ae8d410bfbe8833d268a7cdfe634e50ed8bd33d52902',
         },
     }
 
