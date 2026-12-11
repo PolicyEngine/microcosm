@@ -92,6 +92,15 @@ level of its Table 1.4 row, and the state rows of ordinary and qualified
 dividends and of the returns with taxable income take the level of theirs,
 with the district rows of the four dividend measures. No count moves,
 ``totals`` keeps its bytes, and the population matrix keeps its bytes.
+The registry, role and receipt digests and the counts of ``full`` and
+``state_cd`` were measured again for microcosm#1731, on the feed with the
+district AGI classes and the ACS district tables: each mode gains 6,864
+district rows (26,109 targets before), the 4,290 rows of the ten measures
+that left ``deferred_district_measures`` and the 2,574 rows of the AGI
+classes from $100,000 up. ``state_cd`` also writes the scored-only roles of
+the district measures with a recorded concept gap, and their receipt.
+``state`` and ``totals`` keep their bytes, and the population matrix keeps
+its bytes.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -134,15 +143,15 @@ GEOGRAPHIES = ("state", "cd")
 #: population rows' matrix on the supporting household table.
 PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
-        "targets": 26_109,
+        "targets": 32_973,
         "target_registry_sha256": (
-            "ec26ee1aec0ffa83fbe18350d91e818dcc7b9018c83fa9416d1c426402bfef3c"
+            "98c56e2d948eb02b446e396ea58e7ac3f9a632f08ff53cc575303f7a0e7c0e54"
         ),
         "target_roles_sha256": (
-            "101a1e96cf6de42eaab5706c63156bfa0c8b2b3c493aa77a83605b0e047812b5"
+            "541cae1d1052b030c68427a99ca3cdbfcff5e44e58446e4e0af5b7570a490075"
         ),
         "receipts_sha256": (
-            "b7be513e1ebf0f0b1f6061616063133fcd996919db03cf619a94f526c71b798d"
+            "71de9499720957d12604b6734c0c2cf4effc2acf8e3e83f7291e1c982b8a0d63"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
@@ -164,15 +173,15 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
         ),
     },
     "state_cd": {
-        "targets": 26_109,
+        "targets": 32_973,
         "target_registry_sha256": (
-            "ec26ee1aec0ffa83fbe18350d91e818dcc7b9018c83fa9416d1c426402bfef3c"
+            "98c56e2d948eb02b446e396ea58e7ac3f9a632f08ff53cc575303f7a0e7c0e54"
         ),
         "target_roles_sha256": (
-            "4f28775d19160bb9429b165e2c7b1cc6247a4d021e62cc6bac31c035c351793e"
+            "db2412522516b58f837edaee2f9b4c868eafc5c69d78a6f5ec10cf0d4cc3b67b"
         ),
         "receipts_sha256": (
-            "78b938c76e55fc9d2399deb93ff7b75cc501c75c8d562387bdb259b98cf39958"
+            "faab345b29e3d15154da1e21e7d84e176d74fe0298d5864475df7f650fa430e8"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
