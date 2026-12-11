@@ -418,15 +418,19 @@ A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
 scope owns the entries whose id starts with its name, checked
 closed-world.
 
-One tool has switched: Route A's base (`tools/build_us_puf_support_base.py`),
-whose `us_base` gates the battery **decides**
-(`us_runtime/gate_enforcement.py`). Each gate site evaluates its entry
-through the scope's `GateBatteryRun` where the gate ran before, and a gate
-stops the base only where the battery's rule blocks: a `release_blocking`
-failure in every posture, and an entry without an outcome on a release
-candidate. A full base is a release candidate; a sample base
-(`--asec-max-households`) is not. Moving an entry to `diagnostic` in
-`us/gates.json` is then the whole switch for it. The geography ladder
+Two tools have switched, and the battery **decides** their scopes' gates
+(`us_runtime/gate_enforcement.py`): Route A's base
+(`tools/build_us_puf_support_base.py`, `us_base`) and the national release
+(`tools/build_us_fiscal_refresh_release.py`, `us_national`). Each gate site
+evaluates its entry through the scope's `GateBatteryRun` where the gate ran
+before, and a gate stops its tool where the battery's rule blocks: a
+`release_blocking` failure in every posture, and an entry without an
+outcome on a release candidate. Moving an entry to `diagnostic` in
+`us/gates.json` is then the whole switch for it. The paragraphs on each
+tool below name any stop it keeps in its own code beside the battery's.
+
+A full base is a release candidate; a sample base
+(`--asec-max-households`) is not. The geography ladder
 applies when the run assigns one (`block_ladder_artifact`) and the
 block-location check on `--location-rule block_v1` runs
 (`location_rule_block_v1`). Both are declared `waivable`, and the base
@@ -455,9 +459,7 @@ does not declare: the capital-gains tail transfer stops the base when it
 does not clear its declared five-times positive-mass target
 (`_capital_gains_tail_transfer_stage`).
 
-The national release has switched too: the battery decides the
-`us_national` gates of `tools/build_us_fiscal_refresh_release.py`, by the
-same rule. A full build is a release candidate; a sample build
+A full national build is a release candidate; a sample build
 (`--sample-receipt`) is not, and that flag waives the entries of the checks
 a sample build records as information (`US_SAMPLE_INFORMATIONAL_CHECKS`),
 but for the release checks' entry, whose target-fit parts its evaluation
@@ -465,7 +467,8 @@ leaves out on a sample. A stage's gate stops the build at its site. The
 terminal batch evaluates its entries without stopping, and a failure joins
 the batched failures when the battery's rule blocks on it. The battery
 records every phase once the written file's own check has run, so a build it
-blocks there keeps its H5 and record and exits 3 with the battery's message.
+blocks there keeps its H5 and record and exits 3 with the battery's message,
+or 1 where the written file failed its own check.
 With earlier terminal failures on record, a terminal gate that raised is one
 more failure line, as before (microcosm#547). The frozen-support, exact-k,
 CPS educational-attainment and SCF education-debt entries apply when the
@@ -482,7 +485,29 @@ in `<report stem>.gate_battery/` beside its report. The dry run's checks at
 base weights, the post-export probe and the US scorers evaluate the same
 gates through the bindings, outside any run (`_national_gate_verdict`).
 
-For the other two scopes the battery still runs **in shadow**: each tool
+The national release keeps one stop of its own for a gate. The QRF tail
+gate's per-run register (`--qrf-tail-concentration-exclusions`) may name
+only columns the gate finds concentrated: an entry for a column it checked
+and found at or below the threshold, or did not check, joins the build's
+failures even where the battery passes the gate's own entry
+(`us_national_qrf_tail_concentration`) or `--allow-qrf-tail-concentration`
+waives it (`_qrf_tail_gate_lines`), and no evidence-tier certification may
+own it. A sample build records it as information. The release's other
+refusals stop it as before, such as an input whose digest does not match
+or a stage's own contract, and one of them checks a measured result that
+`us/gates.json` does not declare: with `--audit-export-targets`, the export
+audit materializes the calibrated targets again from the written H5 and
+fails the build where one differs from calibration's final estimate by
+more than its tolerance (`_assert_export_matches_calibration`). That
+failure is the written file's own, so the build exits 1 and no tier
+certifies it. Certifying a build (`certify_main`, which
+`tools/certify_build.py` runs) checks the written H5 outside the battery
+too: `us/gates.json` declares none of its checks, the reform-coverage
+smoke, source coverage and the count-calibrated take-up columns among
+them.
+
+For the other two scopes, the multispine pool's (`us_pool`) and ACS
+local's (`us_local`), the battery still runs **in shadow**: each tool
 still gates as it did, and beside each gate it evaluates the declared entry
 through its scope's `GateBatteryRun` on the same evidence, with the
 record-without-enforce posture, then compares the verdicts
