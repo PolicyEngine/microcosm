@@ -2970,6 +2970,26 @@ def test_the_record_requirement_can_be_lifted_for_a_published_parent(
     )
 
 
+def test_the_contract_refuses_a_compatibility_recertification(
+    release_dir: Path,
+) -> None:
+    """Microcosm no longer publishes US compatibility recertifications: the
+    contract refuses one, before any other check, and names policyengine.py's
+    compatibility check, which replaces them."""
+    national = _as_us_build_folder_release(release_dir)
+    write_us_release_certification(national)
+    _rewrite_release_manifest(
+        national,
+        lambda manifest: manifest.update(release_type="compatibility_recertification"),
+    )
+
+    with pytest.raises(ReleaseContractError) as excinfo:
+        validate_release_dir(national)
+
+    assert len(excinfo.value.failures) == 1
+    assert "scripts/bundle.py check-compatibility" in excinfo.value.failures[0]
+
+
 def test_a_us_build_folder_release_must_declare_its_source_coverage(
     release_dir: Path,
 ) -> None:
