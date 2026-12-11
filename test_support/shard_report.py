@@ -14,11 +14,17 @@ A report is a JSON object:
   deselection;
 - ``tests``: for each node ID that reported a phase, the outcome of each
   phase (``setup``, ``call`` and ``teardown``: ``passed``, ``failed`` or
-  ``skipped``) and the seconds the phases took together.
+  ``skipped``) and the seconds the phases took together;
+- ``skipped_at_collection``: the node ID of each module, or other collector,
+  that pytest skipped while collecting it, such as a test module that calls
+  ``pytest.skip(..., allow_module_level=True)`` or ``pytest.importorskip`` for
+  a package the environment lacks. Such a module's tests appear in neither
+  ``collected`` nor ``tests``.
 
 With pytest-xdist the main process writes the report. Its workers collect
 the tests, and each sends the node IDs it collected (every worker collects the
-same ones) and its tests' results to the main process.
+same ones), each collector it skipped, and its tests' results to the main
+process.
 """
 
 from __future__ import annotations
@@ -42,6 +48,13 @@ class ShardReport:
         self.path = path
         self.collected: list[str] | None = None
         self.tests: dict[str, dict[str, Any]] = {}
+        # A dict keeps the order the skips arrived in and names each collector
+        # once, however many xdist workers skipped it.
+        self.skipped_at_collection: dict[str, None] = {}
+
+    def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+        if report.skipped:
+            self.skipped_at_collection[report.nodeid] = None
 
     def pytest_collection_finish(self, session: pytest.Session) -> None:
         if session.items:
@@ -70,6 +83,7 @@ class ShardReport:
                     ),
                     "collected": self.collected or [],
                     "tests": self.tests,
+                    "skipped_at_collection": list(self.skipped_at_collection),
                 },
                 indent=1,
                 sort_keys=True,

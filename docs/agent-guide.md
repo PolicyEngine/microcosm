@@ -156,12 +156,15 @@ job's median recorded file, or as one second when the table records none of the
 job's files. `test_ci_test_plan.py` always goes to shard 1. Each leg's runner
 passes pytest `--shard-report` (`test_support.shard_report`, which the root
 `conftest.py` registers), which writes below `test-reports/` the tests that
-pytest process collected and how each test's setup, call and teardown ended.
+pytest process collected, how each test's setup, call and teardown ended, and
+the modules pytest skipped whole while collecting them (a module that calls
+`pytest.skip(..., allow_module_level=True)` or `pytest.importorskip`).
 The leg uploads that directory, even when a test failed. The job's shard check
 job runs after every leg passed: it downloads every leg's reports and runs
 `python3 tools/ci_test_plan.py check-shards <job> shard-reports`, which fails
 unless, for each Python version, every shard sent a report, each file the plan
-lists for the job ran in the shard the plan assigns it to and in no other, and
+lists for the job ran, or was skipped whole while pytest collected it, in the
+shard the plan assigns it to and in no other, and
 every test a shard collected finished there without failing. To refresh the
 table from a run's reports:
 

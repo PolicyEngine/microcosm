@@ -2808,6 +2808,7 @@ def _report(version: str, nodes: list[str]) -> dict[str, object]:
         "python_version": version,
         "collected": list(nodes),
         "tests": {node: _passed(node) for node in nodes},
+        "skipped_at_collection": [],
     }
 
 
@@ -2885,6 +2886,36 @@ def _run_a_file_of_another_job(reports: ci_test_plan.ShardReports) -> None:
     reports[("3.13", 1)][0][1]["tests"][node] = _passed(node)
 
 
+def _skip_a_file_at_collection(
+    reports: ci_test_plan.ShardReports, *, version: str = "3.13", shard: int = 1
+) -> None:
+    """Report the first file of shard 1 as pytest reports a module that skips
+    itself while it is collected: no test of it collected or run, and its node
+    ID among the skipped collectors of the leg that ran it."""
+
+    node = _first_node(reports, "3.13", 1)
+    first = reports[("3.13", 1)][0][1]
+    first["collected"].remove(node)
+    del first["tests"][node]
+    reports[(version, shard)][0][1]["skipped_at_collection"].append(node.split("::")[0])
+
+
+def _skip_a_file_at_collection_in_another_shard(
+    reports: ci_test_plan.ShardReports,
+) -> None:
+    _skip_a_file_at_collection(reports, shard=2)
+
+
+def _skip_a_file_at_collection_in_two_processes(
+    reports: ci_test_plan.ShardReports,
+) -> None:
+    _skip_a_file_at_collection(reports)
+    skipped = reports[("3.13", 1)][0][1]["skipped_at_collection"]
+    again = _report("3.13", [])
+    again["skipped_at_collection"] = list(skipped)
+    reports[("3.13", 1)].append((Path("3.13-1-again.json"), again))
+
+
 def _skip_and_xfail_tests(reports: ci_test_plan.ShardReports) -> None:
     skipped, expected_failure = reports[("3.13", 1)][0][1]["collected"][:2]
     tests = reports[("3.13", 1)][0][1]["tests"]
@@ -2897,6 +2928,17 @@ def _skip_and_xfail_tests(reports: ci_test_plan.ShardReports) -> None:
     [
         (lambda reports: None, ()),
         (_skip_and_xfail_tests, ()),
+        (_skip_a_file_at_collection, ()),
+        (
+            _skip_a_file_at_collection_in_another_shard,
+            (
+                "python 3.13: {node31} ran in shard 2, and the plan assigns it to shard 1",
+            ),
+        ),
+        (
+            _skip_a_file_at_collection_in_two_processes,
+            ("python 3.13 shard 1: pytest skipped {node31} at collection 2 times",),
+        ),
         (_drop_a_leg, ("python 3.14 shard 2: sent no test report",)),
         (
             _move_a_file,
@@ -3027,6 +3069,16 @@ def test_reports_read_back_as_written_and_other_artifacts_are_left_out(
             '{"schema_version": 1, "python_version": "3.13", "collected": [], '
             '"tests": {"a.py::t": {"phases": {}, "seconds": "1"}}}',
             "tests must map node IDs to their phases' outcomes and seconds",
+        ),
+        (
+            '{"schema_version": 1, "python_version": "3.13", "collected": [], '
+            '"tests": {}}',
+            "skipped_at_collection must list node IDs",
+        ),
+        (
+            '{"schema_version": 1, "python_version": "3.13", "collected": [], '
+            '"tests": {}, "skipped_at_collection": [1]}',
+            "skipped_at_collection must list node IDs",
         ),
     ],
 )

@@ -160,8 +160,8 @@ US_RUNNER_CATEGORIES = ("contract", "scenario", "workflow")
 SHARD_COUNTS = {"engine-free": 6, "engine-us": 8, "engine-uk": 3}
 # For each sharded job, the job that checks its legs' test reports. It runs
 # after every leg passed, and fails unless each file the plan lists for the job
-# ran in exactly one shard of each Python version and every test those legs
-# collected finished.
+# ran, or pytest skipped it whole while collecting it, in exactly one shard of
+# each Python version and every test those legs collected finished.
 SHARD_CHECK_JOBS = {f"{job}-shards": job for job in SHARD_COUNTS}
 # The shard that runs PLAN_TESTS. The main ruleset names that shard's legs of
 # PLAN_TESTS_JOB, for the reason the comment on AGGREGATE_JOB gives.
@@ -1033,6 +1033,11 @@ def _shard_report_problem(report: object) -> str | None:
         for node, entry in tests.items()
     ):
         return "tests must map node IDs to their phases' outcomes and seconds"
+    skipped = report.get("skipped_at_collection")
+    if not isinstance(skipped, list) or not all(
+        isinstance(node, str) for node in skipped
+    ):
+        return "skipped_at_collection must list node IDs"
     return None
 
 
@@ -1079,7 +1084,10 @@ def shard_check_errors(job: str, reports: ShardReports) -> tuple[str, ...]:
     shard, pytest collected each test once and every test it collected
     finished (its teardown ran) without failing, and no test has results that
     were not collected. Across the shards of a version, each file the plan
-    lists for ``job`` ran in exactly the shard the plan assigns it to.
+    lists for ``job`` ran in exactly the shard the plan assigns it to. A file
+    pytest skipped whole while collecting it, such as a module that calls
+    ``pytest.importorskip`` for a package the job does not install, counts as
+    run in the shard that skipped it, and one shard skipped it once.
     """
 
     count = SHARD_COUNTS[job]
@@ -1107,6 +1115,17 @@ def shard_check_errors(job: str, reports: ShardReports) -> tuple[str, ...]:
             collected = Counter(
                 node for _, report in legs_reports for node in report["collected"]
             )
+            skipped = Counter(
+                node
+                for _, report in legs_reports
+                for node in report["skipped_at_collection"]
+            )
+            for node, times in skipped.items():
+                ran_in[_test_file(node)].add(shard)
+                if times > 1:
+                    errors.append(
+                        f"{leg}: pytest skipped {node} at collection {times} times"
+                    )
             phases: dict[str, Mapping[str, str]] = {}
             for path, report in legs_reports:
                 if report["python_version"] != version:
@@ -1165,11 +1184,17 @@ def check_shards(job: str, directory: Path) -> None:
             for _, report in legs_reports
             for node, entry in report["tests"].items()
         }
-        files = {_test_file(node) for node in tests}
+        skipped = {
+            _test_file(node)
+            for _, report in legs_reports
+            for node in report["skipped_at_collection"]
+        }
+        files = {_test_file(node) for node in tests} | skipped
         seconds = sum(entry["seconds"] for entry in tests.values())
         print(
-            f"python {version} shard {shard}: {len(files)} files, {len(tests)} "
-            f"tests, {seconds / 60:.1f} minutes in tests",
+            f"python {version} shard {shard}: {len(files)} files "
+            f"({len(skipped)} skipped at collection), {len(tests)} tests, "
+            f"{seconds / 60:.1f} minutes in tests",
             flush=True,
         )
     errors.extend(shard_check_errors(job, reports))

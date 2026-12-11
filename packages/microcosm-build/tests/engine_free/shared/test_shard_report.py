@@ -97,10 +97,52 @@ def test_the_report_holds_each_collected_test_and_how_its_phases_ended(
     }
     assert tests["test_mixed.py::test_expected_failure"]["phases"]["call"] == "skipped"
     assert all(entry["seconds"] >= 0 for entry in tests.values())
+    assert report["skipped_at_collection"] == []
     assert report["python_version"] == (
         f"{sys.version_info.major}.{sys.version_info.minor}"
     )
     # The layout the shard check reads.
+    assert ci_test_plan._shard_report_problem(report) is None
+
+
+@pytest.mark.parametrize(
+    "arguments", [(), ("-n", "2")], ids=["one process", "two xdist workers"]
+)
+def test_the_report_names_each_module_pytest_skipped_while_collecting_it(
+    pytester, monkeypatch, arguments: tuple[str, ...]
+) -> None:
+    """A module that skips itself as it is imported, as a test file does with
+    ``pytest.importorskip`` for a package the job does not install, has no
+    test to collect or run. The report names it once, however many xdist
+    workers skipped it, so the shard check counts its file as run."""
+
+    monkeypatch.setenv("PYTHONPATH", str(_ROOT))
+    pytester.makepyfile(
+        test_kept="def test_kept():\n    pass\n",
+        test_needs_a_missing_package=(
+            "import pytest\n"
+            "\n"
+            "pytest.importorskip('a_package_no_environment_installs')\n"
+            "\n"
+            "def test_never_collected():\n"
+            "    pass\n"
+        ),
+    )
+
+    pytester.runpytest_subprocess(
+        "-p",
+        _PLUGIN,
+        "-p",
+        "no:cacheprovider",
+        OPTION,
+        "reports/skips.json",
+        *arguments,
+    )
+    report = json.loads((pytester.path / "reports" / "skips.json").read_text())
+
+    assert report["collected"] == ["test_kept.py::test_kept"]
+    assert sorted(report["tests"]) == ["test_kept.py::test_kept"]
+    assert report["skipped_at_collection"] == ["test_needs_a_missing_package.py"]
     assert ci_test_plan._shard_report_problem(report) is None
 
 
