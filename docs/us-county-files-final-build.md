@@ -166,7 +166,12 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   3 with 13, then 3 with 16 near the end of the fits.
 - R1 transfers the ESI premium onto ACS rows and draws their WIC take-up with
   the national generator before pooling (microcosm#1154); R2 draws the ACS
-  tax units' EITC take-up in its take-up stage. None of them needs a flag.
+  tax units' EITC take-up in its take-up stage. R1 also fits the shared
+  transfer's tax families on every donor row and reads the ACS retirement and
+  investment answers on the donor's scale, and it records the staging's start
+  by spine and by state (microcosm#2022). The summary carries both
+  (`acs_local_tax_scale_predictors`, `acs_local_start_receipts`). None of
+  them needs a flag.
 
 ### Step 2: the two checks (minutes)
 
