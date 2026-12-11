@@ -24922,7 +24922,7 @@ def test_a_sample_build_is_configured_for_its_sample_before_it_starts(
     assert "'-sample-'" in capsys.readouterr().err
 
 
-# The base build's sample receipt (tracker task 2.7 · 5). The base build
+# The base build's sample receipt (tracker task 2.7 · 4). The base build
 # (tools/build_us_puf_support_base.py --sample-fraction, tracker task 2.7 · 3)
 # writes it beside a base H5 it built on a seeded sample of its raw inputs. It
 # names those inputs' SHA-256 where the base sampler's receipt names a full
@@ -25009,7 +25009,7 @@ def _base_build_sample_fixture(tmp_path: Path) -> tuple[Path, Path]:
 def test_a_sample_build_reads_the_base_builds_sample_receipt_for_its_own_h5(
     tmp_path: Path,
 ) -> None:
-    """Anthony's answer to 2.7 · 5's question 1 ("1A"): a base built on a
+    """Anthony's answer to 2.7 · 4's question 1 ("1A"): a base built on a
     sample has no full base, so the build record's ``sample`` section sets
     ``full_base_sha256`` to null and names the raw inputs' SHA-256 in
     ``source_inputs``."""
