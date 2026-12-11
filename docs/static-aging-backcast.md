@@ -29,9 +29,10 @@ such as bounded raking or added margins, plug in the same way.
   projection runs (microcosm#1213), and a level comparison would mostly score
   that. Level ratios appear beside the growth, or "not comparable" when the
   published concept differs from the frame's.
-- **Counts and averages separately.** A method that reweights only to
-  demographics leaves recipient growth to the amount factor. The factor
-  spreads that growth over every recipient, so when the total is right the
+- **Counts and averages separately.** Under a method that reweights only to
+  demographics, the reweighting alone sets a program's recipient-count
+  growth: a positive amount factor keeps every recipient a recipient, so it
+  closes the total by changing the average. When the total is right the
   split between count and average is wrong: where recipients grow faster
   than the demographic cells imply, the count's predicted growth is too low
   and the average's too high (PWBM 2020 p.8; Immervoll et al. 2005), and
@@ -382,6 +383,87 @@ fits that cell to the projection's target-year count), and a frame whose
 cell columns static aging would match to the cells other than exactly. It
 refuses group ids and memberships that are not integers.
 
+## The arithmetic contract
+
+**A prediction is the method's float64 output, and every quantity is measured
+on the stored values.**
+
+**What the harness scores.** The harness scores each candidate method as the
+method computes it: the weights it fits, the factors it computes and the
+values it scales, each rounded as that method rounds it.
+- `static_aging_method` is scored as `microcosm.calibrate.static_aging`'s
+  `static_aging` and `frame_for` compute it, factors included.
+- `uniform_growth`, which `microcosm.calibrate.backcast` implements, computes
+  each factor it applies from the levels the harness holds, and rounds it
+  once:
+  - P_t/P_b for every weight;
+  - I_t/I_b for an index;
+  - for a total, T_t·P_b/(T_b·P_t) per capita (`uniform_per_capita`), or
+    T_t/T_b in aggregate (`uniform_aggregate`).
+- In both methods, applying a factor to a weight or a value is the method's
+  output. The harness composes no other factor.
+
+**Rounding inside a method is the method's answer.** The harness does not
+compare a method with an exact-arithmetic version of itself, so rounding
+inside a method's output is not a harness error. That includes:
+- a scaled value that rounding moves across a filter's cutoff;
+- a unit whose net a method's per-value rounding moves across zero;
+- a signed total that per-value rounding moves.
+
+**How the harness measures** (`measure_quantity`, `Filter.mask`,
+`_measured_log_growth`, `_LOG_ERROR`):
+- A filter compares each stored value exactly, or refuses its column by name.
+- A unit is a recipient when the exact sum of its stored values is positive.
+  The harness decides that sign exactly.
+- A count is the exact sum of the stored weights of the units the filters
+  keep. For a quantity with amount columns, it counts only the kept units that
+  are recipients.
+- An amount is the exact sum, over every unit the filters keep, recipient or
+  not, of its stored weight times each of its stored values.
+- Each count and amount is rounded once to float64. An amount below the
+  float's normal range that this rounding moves by more than
+  `MEASUREMENT_RTOL` (1e-12 of it) is refused on a base or survey frame where
+  the quantity scores its amount or average, and unscored (NaN), with the
+  average read from it, on a prediction.
+- A measured average is its amount over its count, rounded once, and NaN when
+  the count is 0. A growth is log|target| − log|base| in float64 when both
+  levels are finite, nonzero and of one sign, and NaN otherwise.
+- A measured average's growth, from the base frame to a prediction, is its
+  amount's growth less its count's. An actual's average, given or derived as
+  the exact quotient of its amount and count rounded once (`Actual`,
+  `actuals_from_frame`), grows as the log ratio of that level.
+- Each log is the platform's `math.log`, taken to be within four units of
+  2**−43, the last place of a log near its largest magnitude (`_LOG_ERROR`).
+  The tolerance tests allow for that (`_LOG_ERROR`, `_GROWTH_ERROR`).
+
+**What the harness refuses.** A method's arithmetic that leaves the float's
+range is refused by name, as before:
+- static aging's factor for a total whose arithmetic passes below the least
+  normal float (2**−1022), or that is not above it
+  (`_require_normal_factors`);
+- a series growth that is not a finite factor above 2**−1022
+  (`_require_full_growths`, and `ProjectionInputs.require_years` on a run),
+  and, in uniform growth, a population growth or a column's factor that is not
+  one;
+- in both methods, a value scaled past a float's range or rounded below its
+  normal range (`_scaling_loses`);
+- in uniform growth, a weight scaled past a float's range or below its normal
+  range, or a weight total past its range.
+
+An infinite base or observed level is refused, and an infinite prediction is
+unscored.
+
+**In scope for review:**
+- a measurement that differs from this description;
+- a factor, growth or scaled value outside the float's range that is neither
+  refused nor unscored;
+- a false refusal;
+- a math or documentation error;
+- a wrong answer from any other cause.
+
+**Out of scope:** rounding within a method's output, however a filter cutoff,
+a recipient test or a cancelling net amplifies it.
+
 ## US actuals
 
 Actuals come from unmodified captures of public US government publications,
@@ -425,7 +507,10 @@ Notes:
   2024-to-2025 backcast.
 - Social Security is scored like for like: totals against SSA's
   calendar-year payments, counts and averages by type against SSA's December
-  stocks, so each type's amount is its count × average × 12. The
+  current-pay stocks, so each type's amount is its count × average × 12. A
+  December stock counts those paid in December; it stands in for the
+  frame's count of those who received a payment in the year, which it is
+  not. The
   all-beneficiaries rows (`ssa_beneficiaries`, `cbo_beneficiaries`) score the
   count only; the amount is scored separately, against the calendar-year
   payments (`ssa_oasdi_benefit_payments`). CBO's outlays

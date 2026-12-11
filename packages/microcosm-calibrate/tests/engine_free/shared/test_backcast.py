@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import json
 import math
+import re
+import sys
 from dataclasses import replace
 from fractions import Fraction
 
@@ -8684,3 +8686,86 @@ def test_a_series_mapping_onto_ids_or_memberships_is_refused():
         for method in (uniform_growth(), static_aging_method(epochs=5)):
             with pytest.raises(BackcastInputError, match="ids or group memberships"):
                 method.project(frame, BASE, TARGET, inputs)
+
+
+def _per_capita_factor(population, totals, *, per_capita=True):
+    """The factor uniform growth applies to a one-person frame's benefit
+    column (benefit 1.0, weight 1.0) mapped to one total."""
+    _, inputs, _ = _small_case()
+    case = replace(
+        inputs,
+        population=population,
+        series=SeriesProjection(totals={"benefit_total": totals}),
+    )
+    output = uniform_growth(per_capita=per_capita).project(
+        _one_person(1.0, benefit=1.0), BASE, TARGET, case
+    )
+    return output.diagnostics["factors"]["benefit"]
+
+
+def test_uniform_growth_rounds_its_per_capita_factor_once():
+    """Round 22b (Sol r22): uniform growth per capita divided the total's
+    rounded growth by the population's rounded growth, so it rounded three
+    times: totals 3 to 11 and population 3 to 7 gave 1.5714285714285712, one
+    float below 11/7. It now composes T_t·P_b/(T_b·P_t) from the four levels
+    as fractions and rounds once. The aggregate factor is one ratio of two
+    levels, rounded once already."""
+    exact = Fraction(11 * 3, 3 * 7)
+    factor = _per_capita_factor({BASE: 3.0, TARGET: 7.0}, {BASE: 3.0, TARGET: 11.0})
+    assert factor == float(exact) == 1.5714285714285714
+    assert (11.0 / 3.0) / (7.0 / 3.0) == 1.5714285714285712
+    # The nearest float: each neighbour lies farther from the exact factor.
+    for neighbour in (np.nextafter(factor, 0.0), np.nextafter(factor, 2.0)):
+        assert abs(Fraction(float(neighbour)) - exact) > abs(Fraction(factor) - exact)
+    aggregate = _per_capita_factor(
+        {BASE: 3.0, TARGET: 7.0}, {BASE: 3.0, TARGET: 11.0}, per_capita=False
+    )
+    assert aggregate == 11.0 / 3.0
+
+
+def test_uniform_growth_per_capita_factor_at_a_floats_edges():
+    """Round 22b: the single-rounded per-capita factor at the float's edges.
+    At the least normal float it is refused by name, and one float above it
+    is applied. At the largest finite float it is applied; past it, where
+    the exact quotient overflows a float, it is refused by the same named
+    refusal, not by the conversion's own error."""
+    tiny = 2.0**-1022
+    with pytest.raises(
+        BackcastInputError,
+        match=re.escape(f"Uniform growth would scale column 'benefit' by {tiny!r}"),
+    ):
+        _per_capita_factor({BASE: 1.0, TARGET: 2.0}, {BASE: 1.0, TARGET: 2.0**-1021})
+    above = float(np.nextafter(2.0**-1021, 1.0))
+    assert _per_capita_factor(
+        {BASE: 1.0, TARGET: 2.0}, {BASE: 1.0, TARGET: above}
+    ) == float(np.nextafter(tiny, 1.0))
+    largest = sys.float_info.max
+    assert (
+        _per_capita_factor({BASE: 1.0, TARGET: 1.0}, {BASE: 1.0, TARGET: largest})
+        == largest
+    )
+    with pytest.raises(
+        BackcastInputError,
+        match="Uniform growth would scale column 'benefit' by inf .*, its growth "
+        "over the population's growth of 0.5, not a finite factor",
+    ):
+        _per_capita_factor({BASE: 2.0, TARGET: 1.0}, {BASE: 1.0, TARGET: largest})
+
+
+def test_a_filter_refuses_numpy_variable_width_strings_by_name():
+    """Round 22b (Sol r22): a NumPy StringDType array passes the filter's
+    shape check, then membership refused it by its dtype, and a missing
+    marker that is itself a string (``na_object="NA"``) reads as text. It is
+    refused by name for every condition, before the missing-value check,
+    with or without a marker; fixed-width text still matches."""
+    keep = Filter("group", values=("x",))
+    assert keep.mask(np.array(["x", "y"])).tolist() == [True, False]
+    refused = "Filter on 'group' cannot compare a NumPy StringDType"
+    for dtype in (np.dtypes.StringDType(), np.dtypes.StringDType(na_object=None)):
+        text = np.array(["x", "y"], dtype=dtype)
+        for condition in (keep, Filter("group", low=0)):
+            with pytest.raises(BackcastInputError, match=refused):
+                condition.mask(text)
+    holding_none = np.array(["x", None], dtype=np.dtypes.StringDType(na_object=None))
+    with pytest.raises(BackcastInputError, match=refused):
+        keep.mask(holding_none)
