@@ -942,7 +942,9 @@ def _run_waivers(
     """A run's waivers, checked against ``gates``, sorted by entry id.
 
     Each names an entry the manifest declares ``waivable``, with at least one
-    flag or reason, each a non-empty string.
+    flag or reason, each a non-empty string. The check does not depend on the
+    run's conditions: :class:`GateBatteryRun` checks every waiver, then drops
+    those whose entry does not apply on the run.
 
     Raises:
         TypeError: If ``waivers`` is not a mapping of entry ids to sequences
@@ -1588,8 +1590,11 @@ class GateBatteryRun:
             neither blocks (:func:`blocking_outcomes`) nor keeps the report
             from shipping, as an allow flag lets a build go on today. A
             failure the battery failed closed, and absent evidence, are not
-            waived. Carried in the report and its attestation when any is in
-            force.
+            waived. A waiver of an entry that does not apply on this run
+            (its ``applies_when`` condition is false) is checked like any
+            other and then dropped, since it would excuse nothing: the run
+            neither applies nor records it. Carried in the report and its
+            attestation when any is in force.
     """
 
     def __init__(
@@ -1612,7 +1617,15 @@ class GateBatteryRun:
         self._synthetic_smoke = bool(synthetic_smoke)
         validate_gate_parameters(gates, registry)
         self._conditions = run_conditions(gates, conditions)
-        self._waivers = _run_waivers(gates, waivers)
+        # Every waiver is checked, then only those whose entry applies on this
+        # run are kept: a waiver of an entry the run's conditions exempt
+        # excuses nothing, so it neither acts nor enters the report's record.
+        declared = {entry.id: entry for entry in gates.gates}
+        self._waivers = {
+            entry_id: flags
+            for entry_id, flags in _run_waivers(gates, waivers).items()
+            if _exemption(declared[entry_id], self._conditions) is None
+        }
         evidence = dict(release_evidence or {})
         for key, value in evidence.items():
             if not isinstance(key, str) or not key.strip():
@@ -1658,7 +1671,8 @@ class GateBatteryRun:
 
     @property
     def waivers(self) -> Mapping[str, tuple[str, ...]]:
-        """The waived entries, each with the flags or reasons that waive it."""
+        """The waived entries that apply on this run, each with the flags or
+        reasons that waive it."""
 
         return MappingProxyType(self._waivers)
 
@@ -2102,7 +2116,9 @@ class GateBatteryRun:
         """The run's conditions and waivers, as the report and its attestation
         carry them: each key only when its manifest uses conditions or a
         waiver is in force, so a report of a run with neither keeps the shape
-        it had before they existed."""
+        it had before they existed. A waiver of an entry that does not apply
+        on the run was dropped when the run was made, so it is not recorded,
+        and a run whose waivers were all dropped carries no ``waivers``."""
 
         uses_conditions = any(
             entry.applies_when is not None for entry in self._gates.gates

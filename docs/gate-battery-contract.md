@@ -314,17 +314,20 @@ A build may also continue past a named gate on purpose, as with an allow
 flag. The entry is declared `waivable`, and the run names the entries it
 waives with the flags or reasons that waive them:
 `GateBatteryRun(waivers={"xx_input_mass": ["--allow-input-mass-drift"]})`.
-The run refuses an entry that is not declared waivable. It passes its
-waivers to `blocking_outcomes` (`waived`), `enforce` and `record_phase`;
-its own `blocking_outcomes(outcomes)` applies them, with its posture, to the
+The run refuses an entry that is not declared waivable. A waiver of an
+entry that does not apply on the run, because its condition is false,
+would excuse nothing: the run checks it like any other, then drops it, so
+it neither acts nor appears in the report. The run passes its waivers to
+`blocking_outcomes` (`waived`), `enforce` and `record_phase`; its own
+`blocking_outcomes(outcomes)` applies them, with its posture, to the
 outcomes of a stage. A waived failure stays `failed` in the report, with
 the waiver beside it, and it does not keep the report from shipping, as an
 allow flag lets a build go on today. A failure the battery failed closed,
 and absent evidence, still block, and the report does not ship.
 
 The report and its attestation carry `conditions` when the manifest uses
-any, and `waivers` when one is in force. A report of a run with neither
-keeps its shape.
+any, and `waivers` when one the run kept is in force. A report of a run
+with neither keeps its shape.
 
 ## The worked example
 

@@ -844,3 +844,132 @@ class TestWaivers:
 
         with pytest.raises(ValueError, match="none of its outcomes blocks"):
             run.record_phase(stopped)
+
+
+# ---------------------------------------------------------------------------
+# Waivers of entries the run's conditions exempt
+# ---------------------------------------------------------------------------
+
+
+class TestWaiversOfExemptEntries:
+    """A waiver of an entry that does not apply on the run excuses nothing, so
+    the run checks it and then drops it: it neither acts nor is recorded."""
+
+    def _conditional_waivable(self) -> GatesManifest:
+        return _manifest(
+            [
+                _entry("t_exact_k", applies_when=_EXACT_K, waivable=True),
+                _entry("t_exact_k_strict", gate="support", applies_when=_EXACT_K),
+                _entry("t_waivable", gate="nonconstant_columns", waivable=True),
+            ]
+        )
+
+    def _registry(self, *, failing: tuple[str, ...] = ()) -> dict:
+        return {
+            gate: _binding(gate, passes=gate not in failing)
+            for gate in ("exported_nonzero", "support", "nonconstant_columns")
+        }
+
+    def test_a_waiver_of_an_entry_whose_condition_is_false_is_dropped(self, tmp_path):
+        run = _run(
+            tmp_path,
+            self._conditional_waivable(),
+            self._registry(),
+            conditions={"exact_k": False},
+            waivers={"t_exact_k": ("--allow-x",)},
+        )
+        assert dict(run.waivers) == {}
+
+        for phase in ("preflight", "terminal"):
+            run.run_phase(phase, EvidenceContext())
+            assert run.enforce(phase, mode=BlockingMode.BLOCKS_ARTIFACT) is False
+
+        report = _report(tmp_path)
+        assert report["gates"]["t_exact_k"]["status"] == "not_applicable"
+        assert report["shippable"] is True
+        assert report["conditions"] == {"exact_k": False}
+        # Every waiver was dropped, so neither record carries the key.
+        assert "waivers" not in report
+        assert "waivers" not in report["attestation"]
+
+    def test_the_same_waiver_is_kept_when_the_condition_is_true(self, tmp_path):
+        run = _run(
+            tmp_path,
+            self._conditional_waivable(),
+            self._registry(failing=("exported_nonzero",)),
+            conditions={"exact_k": True},
+            waivers={"t_exact_k": ("--allow-x",)},
+        )
+        assert dict(run.waivers) == {"t_exact_k": ("--allow-x",)}
+
+        for phase in ("preflight", "terminal"):
+            run.run_phase(phase, EvidenceContext())
+            assert run.enforce(phase, mode=BlockingMode.BLOCKS_ARTIFACT) is False
+
+        report = _report(tmp_path)
+        assert report["gates"]["t_exact_k"]["status"] == "failed"
+        assert report["shippable"] is True
+        assert report["waivers"] == {"t_exact_k": ["--allow-x"]}
+        assert report["attestation"]["waivers"] == report["waivers"]
+
+    def test_only_the_waivers_whose_entry_applies_are_recorded(self, tmp_path):
+        run = _run(
+            tmp_path,
+            self._conditional_waivable(),
+            self._registry(failing=("nonconstant_columns",)),
+            conditions={"exact_k": False},
+            waivers={"t_exact_k": ("--allow-x",), "t_waivable": ("--allow-y",)},
+        )
+        assert dict(run.waivers) == {"t_waivable": ("--allow-y",)}
+
+        run.run_phase("preflight", EvidenceContext())
+        run.run_phase("terminal", EvidenceContext())
+
+        assert run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT) is False
+        report = _report(tmp_path)
+        assert report["waivers"] == {"t_waivable": ["--allow-y"]}
+        assert report["attestation"]["waivers"] == report["waivers"]
+
+    def test_dropping_a_waiver_changes_no_verdict_and_no_report(self, tmp_path):
+        # t_waivable fails unwaived and blocks; the dropped waiver of the
+        # exempt entry changes neither that nor anything in the report.
+        def blocked_report(directory, **kwargs) -> dict:
+            run = _run(
+                directory,
+                self._conditional_waivable(),
+                self._registry(failing=("nonconstant_columns",)),
+                conditions={"exact_k": False},
+                **kwargs,
+            )
+            run.run_phase("preflight", EvidenceContext())
+            run.run_phase("terminal", EvidenceContext())
+            with pytest.raises(GateBatteryBlockedError) as blocked:
+                run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+            assert blocked.value.blocking_gate_ids == ("t_waivable",)
+            return _report(directory)
+
+        dropped = blocked_report(
+            tmp_path / "dropped", waivers={"t_exact_k": ("--allow-x",)}
+        )
+        unwaived = blocked_report(tmp_path / "unwaived")
+
+        assert dropped == unwaived
+        assert dropped["shippable"] is False
+
+    @pytest.mark.parametrize(
+        ("waivers", "message"),
+        [
+            ({"t_exact_k_strict": ("--allow-x",)}, "not declared waivable"),
+            ({"t_unknown": ("--allow-x",)}, "does not declare"),
+            ({"t_exact_k": ()}, "at least one non-empty"),
+        ],
+    )
+    def test_a_waiver_is_checked_before_it_is_dropped(self, tmp_path, waivers, message):
+        with pytest.raises(ValueError, match=message):
+            _run(
+                tmp_path,
+                self._conditional_waivable(),
+                self._registry(),
+                conditions={"exact_k": False},
+                waivers=waivers,
+            )
