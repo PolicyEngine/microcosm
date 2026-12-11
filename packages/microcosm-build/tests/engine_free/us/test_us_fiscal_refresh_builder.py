@@ -3309,6 +3309,7 @@ def test_sipp_person_file_read_covers_every_donor_table_column() -> None:
         builder.SIPP_HEAD_START_SOURCE_COLUMNS,
         builder.SIPP_VEHICLE_SOURCE_COLUMNS,
         builder.SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
+        builder.SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS,
     ):
         assert set(donor_columns) <= set(columns)
 
@@ -9555,6 +9556,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "read_sipp_december_person_rows",
         fake_read_sipp_december_person_rows,
     )
+
+    def fake_snap_fill_asset_propensity(person_rows):
+        captured["snap_fill_propensity_measured_from_shared_rows"] = (
+            person_rows is captured["sipp_person_rows_reference"]()
+        )
+        return None
+
+    monkeypatch.setattr(
+        builder, "_snap_fill_asset_propensity", fake_snap_fill_asset_propensity
+    )
     for builder_name, donor_name in (
         ("build_sipp_2023_financial_asset_donor", "financial_assets"),
         ("build_sipp_2023_ssi_disability_donor", "ssi_disability"),
@@ -10154,7 +10165,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
 
     def fake_with_snap_state_take_up_outputs(
-        frame, specs, *, seed, maximum_microsim_batch_size=None, input_run_workers=None
+        frame,
+        specs,
+        *,
+        seed,
+        maximum_microsim_batch_size=None,
+        input_run_workers=None,
+        fill_propensity=None,
     ):
         captured["snap_input_run_request"] = input_run_workers
         return frame, {}
@@ -11016,6 +11033,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ("voluntary_filing", True, {}),
     ]
     assert captured["sipp_person_rows_alive_at_tip_stage"] is False
+    # The SNAP fill propensity is measured from the one shared SIPP read
+    # (microcosm#1712 part 2).
+    assert captured["snap_fill_propensity_measured_from_shared_rows"] is True
     assert captured["sipp_scf_wealth_blend_called"] is True
     assert captured["sipp_scf_wealth_blend_gate_required"] is True
     assert captured["sipp_vehicle_stage_called"] is True
