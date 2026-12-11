@@ -39,6 +39,7 @@ __all__ = [
     "CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN",
     "CPS_REPORTED_TANF_AMOUNT_RAW_COLUMN",
     "CPS_REPORTED_TANF_TYPE_RAW_COLUMN",
+    "CPS_REPORTED_UNSUBSIDIZED_MARKETPLACE_RAW_COLUMN",
     "CPS_REPORTED_WIC_RAW_COLUMN",
     "US_REPORTED_COVERAGE_PERSON_INPUTS",
     "US_REPORTED_COVERAGE_VINTAGE_GATE_MIN_ROWS",
@@ -47,6 +48,7 @@ __all__ = [
     "reported_snap_receipt_by_spm_unit",
     "reported_subsidized_marketplace_coverage_at_interview",
     "reported_tanf_enrollment_by_spm_unit",
+    "reported_unsubsidized_marketplace_coverage_at_interview",
     "reported_wic_receipt_carrier",
 ]
 
@@ -56,6 +58,7 @@ TAXABLE_PENSION_FRACTION = 0.590
 LONG_TERM_CAPITAL_GAIN_FRACTION = 0.880
 CPS_REPORTED_SNAP_RAW_COLUMN = "SPM_SNAPSUB"
 CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN = "NOW_MRKS"
+CPS_REPORTED_UNSUBSIDIZED_MARKETPLACE_RAW_COLUMN = "NOW_MRKUN"
 CPS_REPORTED_TANF_AMOUNT_RAW_COLUMN = "PAW_VAL"
 CPS_REPORTED_TANF_TYPE_RAW_COLUMN = "PAW_TYP"
 CPS_REPORTED_WIC_RAW_COLUMN = "WICYN"
@@ -362,6 +365,39 @@ def reported_wic_receipt_carrier(person: pd.DataFrame) -> np.ndarray:
     return _integer_source(person, CPS_REPORTED_WIC_RAW_COLUMN) == 1
 
 
+def _parse_census_yes_no_numeric(person: pd.DataFrame, column: str) -> pd.Series:
+    raw = person[column]
+    if (
+        pd.api.types.is_bool_dtype(raw)
+        or pd.api.types.is_datetime64_any_dtype(raw)
+        or pd.api.types.is_timedelta64_dtype(raw)
+    ):
+        raise ValueError(
+            f"{column} must carry Census ASEC yes/no codes (1=yes, 2=no), "
+            "not boolean or datetime/timedelta values."
+        )
+    if raw.dtype == object or isinstance(raw.dtype, pd.CategoricalDtype):
+        if any(
+            isinstance(
+                value,
+                (
+                    bool,
+                    np.bool_,
+                    pd.Timestamp,
+                    pd.Timedelta,
+                    np.datetime64,
+                    np.timedelta64,
+                ),
+            )
+            for value in raw
+        ):
+            raise ValueError(
+                f"{column} must carry Census ASEC yes/no codes (1=yes, 2=no), "
+                "not boolean or datetime/timedelta values."
+            )
+    return pd.to_numeric(raw, errors="coerce")
+
+
 def reported_subsidized_marketplace_coverage_at_interview(
     person: pd.DataFrame,
 ) -> np.ndarray:
@@ -381,39 +417,69 @@ def reported_subsidized_marketplace_coverage_at_interview(
 
     if CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN not in person.columns:
         return np.zeros(len(person), dtype=bool)
-    raw = person[CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN]
-    if (
-        pd.api.types.is_bool_dtype(raw)
-        or pd.api.types.is_datetime64_any_dtype(raw)
-        or pd.api.types.is_timedelta64_dtype(raw)
-    ):
-        raise ValueError(
-            f"{CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN} must carry "
-            "Census ASEC yes/no codes (1=yes, 2=no), not boolean or "
-            "datetime/timedelta values."
-        )
-    if raw.dtype == object or isinstance(raw.dtype, pd.CategoricalDtype):
-        if any(
-            isinstance(
-                value,
-                (
-                    bool,
-                    np.bool_,
-                    pd.Timestamp,
-                    pd.Timedelta,
-                    np.datetime64,
-                    np.timedelta64,
-                ),
-            )
-            for value in raw
-        ):
-            raise ValueError(
-                f"{CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN} must carry "
-                "Census ASEC yes/no codes (1=yes, 2=no), not boolean or "
-                "datetime/timedelta values."
-            )
-    numeric = pd.to_numeric(raw, errors="coerce")
+    numeric = _parse_census_yes_no_numeric(
+        person, CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN
+    )
     return numeric.eq(1).fillna(False).to_numpy(dtype=bool)
+
+
+def reported_unsubsidized_marketplace_coverage_at_interview(
+    person: pd.DataFrame,
+) -> np.ndarray:
+    """Return reported unsubsidized Marketplace coverage at interview from ``NOW_MRKUN``.
+
+    Census CPS ASEC ``NOW_MRKUN == 1`` identifies unsubsidized Marketplace
+    coverage at interview. On pooled ASEC bases where older vintages (income
+    year 2022 / survey year 2023) leave ``NOW_MRKUN`` missing while carrying
+    ``NOW_MRK`` (or ``has_marketplace_health_coverage_at_interview``) and
+    ``NOW_MRKS``, missing rows fall back to the exact Census recode identity
+    ``(NOW_MRK == 1) & (NOW_MRKS == 2)`` (verified identical on every row of
+    ASEC 2024 and 2025). When both ``NOW_MRKUN`` and ``NOW_MRKS`` are absent,
+    returns ``False``.
+    """
+
+    has_mrkun = CPS_REPORTED_UNSUBSIDIZED_MARKETPLACE_RAW_COLUMN in person.columns
+    has_mrks = CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN in person.columns
+    if not has_mrkun and not has_mrks:
+        return np.zeros(len(person), dtype=bool)
+
+    if has_mrkun:
+        mrkun = _parse_census_yes_no_numeric(
+            person, CPS_REPORTED_UNSUBSIDIZED_MARKETPLACE_RAW_COLUMN
+        )
+        observed = mrkun.notna().to_numpy(dtype=bool)
+        result = mrkun.eq(1).fillna(False).to_numpy(dtype=bool)
+        if observed.all() or not has_mrks:
+            return result
+    else:
+        observed = np.zeros(len(person), dtype=bool)
+        result = np.zeros(len(person), dtype=bool)
+
+    mrks = _parse_census_yes_no_numeric(
+        person, CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN
+    )
+    canonical_mkt = (
+        person["has_marketplace_health_coverage_at_interview"]
+        .fillna(False)
+        .to_numpy(dtype=bool)
+        if "has_marketplace_health_coverage_at_interview" in person.columns
+        else None
+    )
+    if "NOW_MRK" in person.columns:
+        now_mrk = _parse_census_yes_no_numeric(person, "NOW_MRK")
+        now_mrk_observed = now_mrk.notna().to_numpy(dtype=bool)
+        now_mrk_yes = now_mrk.eq(1).fillna(False).to_numpy(dtype=bool)
+        if canonical_mkt is not None:
+            has_mrk = np.where(now_mrk_observed, now_mrk_yes, canonical_mkt)
+        else:
+            has_mrk = now_mrk_yes
+    elif canonical_mkt is not None:
+        has_mrk = canonical_mkt
+    else:
+        return result
+
+    fallback = has_mrk & mrks.eq(2).fillna(False).to_numpy(dtype=bool)
+    return np.where(observed, result, fallback)
 
 
 def _fill_missing(table: pd.DataFrame, column: str, values: np.ndarray) -> None:

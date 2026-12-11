@@ -165,6 +165,8 @@ from microcosm.build.us_runtime import (
     SIPP_VEHICLE_SOURCE_COLUMNS,
     SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
     SOI_VARIABLE_MAP,
+    US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
+    US_ACA_UNSUBSIDIZED_TARGET_TABLE,
     US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
     US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS,
     US_FISCAL_TARGET_SUPPORT_EXCLUSIONS,
@@ -195,6 +197,7 @@ from microcosm.build.us_runtime import (
     fetch_sipp_2023_tip_donor,
     hard_target_package_aliases,
     load_asec_2023_weeks_unemployed_source,
+    load_cms_aca_oep_2024_unsubsidized_state_targets,
     load_congressional_district_vintage_crosswalk,
     load_org_2024_donor,
     load_scf_2022_auto_loan_donor,
@@ -204,6 +207,7 @@ from microcosm.build.us_runtime import (
     packaged_congressional_district_vintage_crosswalk_path,
     read_sipp_december_person_rows,
     reported_subsidized_marketplace_coverage_at_interview,
+    reported_unsubsidized_marketplace_coverage_at_interview,
     ssi_take_up_prior_basis_from_artifact,
     ssi_take_up_prior_basis_from_diagnostics,
     us_aca_fpl_fill_propensity,
@@ -1181,9 +1185,16 @@ def _env_default(name: str, default: str) -> str:
 
 
 US_ACA_MARKETPLACE_STAGE = "aca_marketplace_inputs"
-US_ACA_SOURCE_OUTPUT_COLUMNS = US_HEALTH_INPUT_NONCONSTANT_COLUMNS
+US_ACA_SOURCE_OUTPUT_COLUMNS = (
+    *US_HEALTH_INPUT_NONCONSTANT_COLUMNS,
+    "takes_up_unsubsidized_aca_marketplace",
+    *US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
+)
 US_ACA_REPORTED_SUBSIDIZED_ANCHOR = (
     "reported_has_subsidized_marketplace_health_coverage_at_interview"
+)
+US_ACA_REPORTED_UNSUBSIDIZED_ANCHOR = (
+    "reported_has_unsubsidized_marketplace_health_coverage_at_interview"
 )
 US_ACA_REPORTED_MARKETPLACE_COVERAGE = "has_marketplace_health_coverage_at_interview"
 #: The SCF education-debt fit table (microcosm#1073), in the release
@@ -5215,20 +5226,49 @@ def _with_state_take_up_rates(
     source = target_tables.get(US_ACA_APTC_TARGET_TABLE)
     if source is None or source.empty:
         result["aca_take_up_rate"] = 0.0
-        return result
+    else:
+        eligible = result["is_aca_ptc_eligible"].fillna(False).astype(bool)
+        weighted_eligible = (
+            result.loc[eligible]
+            .groupby("state_fips")["tax_unit_weight"]
+            .sum()
+            .astype(float)
+        )
+        targets = source.groupby("state_fips")["target"].sum().astype(float)
+        rates = (
+            (targets / weighted_eligible).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        )
+        result["aca_take_up_rate"] = (
+            result["state_fips"].map(rates).fillna(0.0).clip(lower=0.0, upper=1.0)
+        )
 
-    eligible = result["is_aca_ptc_eligible"].fillna(False).astype(bool)
-    weighted_eligible = (
-        result.loc[eligible]
-        .groupby("state_fips")["tax_unit_weight"]
-        .sum()
-        .astype(float)
-    )
-    targets = source.groupby("state_fips")["target"].sum().astype(float)
-    rates = (targets / weighted_eligible).replace([np.inf, -np.inf], np.nan).fillna(0.0)
-    result["aca_take_up_rate"] = (
-        result["state_fips"].map(rates).fillna(0.0).clip(lower=0.0, upper=1.0)
-    )
+    unsub_source = target_tables.get(US_ACA_UNSUBSIDIZED_TARGET_TABLE)
+    if (
+        unsub_source is None
+        or unsub_source.empty
+        or "is_aca_unsubsidized_eligible" not in result.columns
+        or "aca_unsubsidized_person_weight" not in result.columns
+    ):
+        result["aca_unsubsidized_take_up_rate"] = 0.0
+    else:
+        unsub_eligible = (
+            result["is_aca_unsubsidized_eligible"].fillna(False).astype(bool)
+        )
+        weighted_unsub_eligible = (
+            result.loc[unsub_eligible]
+            .groupby("state_fips")["aca_unsubsidized_person_weight"]
+            .sum()
+            .astype(float)
+        )
+        unsub_targets = unsub_source.groupby("state_fips")["target"].sum().astype(float)
+        unsub_rates = (
+            (unsub_targets / weighted_unsub_eligible)
+            .replace([np.inf, -np.inf], np.nan)
+            .fillna(0.0)
+        )
+        result["aca_unsubsidized_take_up_rate"] = (
+            result["state_fips"].map(unsub_rates).fillna(0.0).clip(lower=0.0, upper=1.0)
+        )
     return result
 
 
@@ -5305,6 +5345,10 @@ def _aca_source_person_table(frame: Frame) -> pd.DataFrame:
         person[US_ACA_REPORTED_SUBSIDIZED_ANCHOR] = (
             reported_subsidized_marketplace_coverage_at_interview(person)
         )
+    if US_ACA_REPORTED_UNSUBSIDIZED_ANCHOR not in person:
+        person[US_ACA_REPORTED_UNSUBSIDIZED_ANCHOR] = (
+            reported_unsubsidized_marketplace_coverage_at_interview(person)
+        )
     return person
 
 
@@ -5361,9 +5405,34 @@ def _aca_source_tax_unit_table_from_simulation(
         tax_unit["is_aca_ptc_eligible"] = (
             tax_unit["tax_unit_weight"] > 0
         ) & has_potential_ptc
+        enrollee_people = (
+            _calculate_array(
+                simulation,
+                "is_aca_marketplace_enrollee",
+                map_to="person",
+            )
+            > 0
+        )
+        tax_unit["aca_unsubsidized_person_weight"] = _tax_unit_person_count_weights(
+            frame,
+            person_filter=enrollee_people,
+        )
+        tax_unit["is_aca_unsubsidized_eligible"] = (
+            tax_unit["aca_unsubsidized_person_weight"] > 0
+        ) & (~has_potential_ptc)
     else:
         tax_unit["tax_unit_weight"] = household_weights
         tax_unit["is_aca_ptc_eligible"] = is_aca_ptc_eligible & has_potential_ptc
+        enrollee_tu = (
+            _calculate_array(
+                simulation,
+                "is_aca_marketplace_enrollee",
+                map_to="tax_unit",
+            )
+            > 0
+        )
+        tax_unit["aca_unsubsidized_person_weight"] = household_weights
+        tax_unit["is_aca_unsubsidized_eligible"] = enrollee_tu & (~has_potential_ptc)
     tax_unit["household_weight"] = household_weights
     tax_unit["health_insurance_premiums_without_medicare_part_b"] = _calculate_array(
         simulation,
@@ -5373,6 +5442,13 @@ def _aca_source_tax_unit_table_from_simulation(
     tax_unit["assigned_aca_ptc"] = potential_aca_ptc
     tax_unit["weighted_assigned_aca_ptc"] = potential_aca_ptc * household_weights
     tax_unit["slcsp"] = _calculate_array(simulation, "slcsp", map_to="tax_unit")
+    tax_unit["aca_ptc_slcsp"] = _calculate_array(
+        simulation,
+        "aca_ptc_slcsp",
+        map_to="tax_unit",
+    )
+    tax_unit["aca_magi"] = _calculate_array(simulation, "aca_magi", map_to="tax_unit")
+    tax_unit["aca_fpg"] = _calculate_array(simulation, "aca_fpg", map_to="tax_unit")
     tax_unit["aca_magi_fraction"] = _calculate_array(
         simulation,
         "aca_magi_fraction",
@@ -5878,10 +5954,15 @@ _ACA_SOURCE_FILL_COLUMNS = (
     "tax_unit_weight",
     "household_weight",
     "is_aca_ptc_eligible",
+    "aca_unsubsidized_person_weight",
+    "is_aca_unsubsidized_eligible",
     "health_insurance_premiums_without_medicare_part_b",
     "assigned_aca_ptc",
     "weighted_assigned_aca_ptc",
     "slcsp",
+    "aca_ptc_slcsp",
+    "aca_magi",
+    "aca_fpg",
     "aca_magi_fraction",
 )
 
@@ -5974,10 +6055,15 @@ def _aca_source_tax_unit_table_batched(
     tax_unit["tax_unit_weight"] = 0.0
     tax_unit["household_weight"] = frame.weights_for("household").values[positions]
     tax_unit["is_aca_ptc_eligible"] = False
+    tax_unit["aca_unsubsidized_person_weight"] = 0.0
+    tax_unit["is_aca_unsubsidized_eligible"] = False
     tax_unit["health_insurance_premiums_without_medicare_part_b"] = 0.0
     tax_unit["assigned_aca_ptc"] = 0.0
     tax_unit["weighted_assigned_aca_ptc"] = 0.0
     tax_unit["slcsp"] = 0.0
+    tax_unit["aca_ptc_slcsp"] = 0.0
+    tax_unit["aca_magi"] = 0.0
+    tax_unit["aca_fpg"] = 0.0
     tax_unit["aca_magi_fraction"] = np.nan
 
     tax_unit_positions = pd.Series(
@@ -6068,6 +6154,13 @@ def _with_aca_marketplace_source_outputs(
             "The Marketplace enrollment target is observed person coverage and "
             "must not be used as a simulated PTC take-up fallback."
         )
+    if US_ACA_UNSUBSIDIZED_TARGET_TABLE not in target_tables:
+        target_tables = {
+            **target_tables,
+            US_ACA_UNSUBSIDIZED_TARGET_TABLE: (
+                load_cms_aca_oep_2024_unsubsidized_state_targets()
+            ),
+        }
     stage = US_SOURCE_MANIFEST.stage_map()[US_ACA_MARKETPLACE_STAGE]
     stop_after = (
         None
@@ -6144,8 +6237,12 @@ def _with_aca_marketplace_source_outputs(
             "ACA source runtime output does not cover every tax_unit_id in the "
             "release frame."
         )
+    price_response_columns = frozenset(US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS)
     for column in US_ACA_SOURCE_OUTPUT_COLUMNS:
-        tax_unit[column] = aligned[column].to_numpy()
+        values = aligned[column].to_numpy()
+        if column in price_response_columns:
+            values = values.astype(np.float32)
+        tax_unit[column] = values
 
     tables_out = {entity: frame.table(entity).copy() for entity in frame.entities}
     tables_out["tax_unit"] = tax_unit
@@ -7172,7 +7269,10 @@ PostExportKey = tuple[str, int, str | None]
 #: ``medicaid_slcsp_state_average_cost_index`` and
 #: ``medicaid_slcsp_state_denominator`` sum person weights by state
 #: (``sum_by_state``) and feed ``medicaid_cost_if_enrolled``, and through it
-#: ``medicaid_cost``, ``medicaid`` and ``household_health_benefits``; the two
+#: ``medicaid_cost``, ``medicaid`` and ``household_health_benefits``. From
+#: 2.180.7, ``medicaid_cost_if_enrolled`` reads
+#: ``medicaid_slcsp_relative_cost_index`` instead, which sums person weights
+#: by state and cost cell (``sum_by_state_and_group``). The two
 #: income deciles are weighted ranks over every household or SPM unit. Batched
 #: target materialization and the input-stage passes (through
 #: ``household_batches.refuse_batch_population_aggregates``) and multi-batch
@@ -7199,7 +7299,9 @@ TARGET_POPULATION_AGGREGATE_REMEDY = (
 
 #: policyengine-us formulas whose value reads the engine's ``baseline`` branch,
 #: which a batch reform engine does not have. ``medicaid_slcsp_state_denominator``
-#: holds a reform at the baseline's denominator; the others reach
+#: holds a reform at the baseline's denominator, and from policyengine-us
+#: 2.180.7 ``medicaid_slcsp_relative_cost_index`` returns the baseline's
+#: index on a reform branch; the others reach
 #: ``get_behavioral_response_measurements``, which measures a reform against
 #: ``get_branch("baseline")`` and would measure it against itself here. A reform
 #: pass refuses an engine that computed any of them, whatever its batch count;
@@ -7208,6 +7310,7 @@ TARGET_POPULATION_AGGREGATE_REMEDY = (
 #: Pinned in ``test_us_post_export_scoring.py``.
 POST_EXPORT_BASELINE_BRANCH_READERS = (
     "income_elasticity_lsr",
+    "medicaid_slcsp_relative_cost_index",
     "medicaid_slcsp_state_denominator",
     "relative_capital_gains_mtr_change",
     "relative_income_change",
@@ -7215,14 +7318,18 @@ POST_EXPORT_BASELINE_BRANCH_READERS = (
     "substitution_elasticity_lsr",
 )
 
-#: The other two formulas that read ``simulation.baseline``, and the parameter
-#: subtree each response is computed from. Without a baseline branch both
-#: return 0; with one they return 0 at zero elasticities. Every reform pass, and
-#: each JCT reform of target compilation
-#: (``_refuse_reform_moving_behavioral_responses``), requires these parameters
-#: to remain at their baseline values before it builds a batch engine.
+#: The other formulas that read ``simulation.baseline``, and the parameter
+#: subtree each response is computed from. Without a baseline branch each
+#: returns 0; with one it returns 0 at baseline parameter values (zero
+#: elasticities / zero employee share). Every reform pass, and each JCT reform
+#: of target compilation (``_refuse_reform_moving_behavioral_responses``),
+#: requires these parameters to remain at their baseline values before it
+#: builds a batch engine.
 POST_EXPORT_BEHAVIORAL_RESPONSE_PARAMETERS = {
     "capital_gains_behavioral_response": "gov.simulation.capital_gains_responses",
+    "employer_payroll_tax_fixed_employer_cost_change": (
+        "gov.simulation.employer_payroll_tax_incidence"
+    ),
     "labor_supply_behavioral_response": "gov.simulation.labor_supply_responses",
 }
 
@@ -11210,8 +11317,9 @@ def _refuse_batch_baseline_branch_readers(
 
     The engine has no ``baseline`` branch (see ``_reform_household_income_tax``),
     so these formulas compute from the reform where an engine given
-    ``reform=`` reads the baseline: the Medicaid state denominator from the
-    reform's own enrollment, and the behavioral-response measurements against
+    ``reform=`` reads the baseline: the Medicaid cost index (the state
+    denominator, and from policyengine-us 2.180.7 the relative cost index) from
+    the reform's own enrollment, and the behavioral-response measurements against
     the reform itself. ``record_engine_branches`` must be active, so that
     branches a formula created and then deleted are read too. The base frame
     holds no formula-owned column (``_assert_no_formula_owned_columns``), so

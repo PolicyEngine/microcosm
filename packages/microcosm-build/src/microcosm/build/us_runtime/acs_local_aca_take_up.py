@@ -49,7 +49,10 @@ cells; donor values and any stored ACS value are kept.
   a calibration to the CMS APTC recipient residual, which binds. The ratio
   is (premium + credit) / SLCSP for takers, clipped to 0.5-1.5, and 1.0
   otherwise; without a bronze table the stage stops after the clip, as the
-  fiscal lane does.
+  fiscal lane does. The donor stage's unsubsidized take-up and Option E1
+  price-response steps (policyengine-us 2.180.7, microcosm#1985) run on the
+  donor only: this stage skips them, and ACS tax units keep those columns
+  as registered fills.
 - **Anchor.** The anchor is the manifest stage's own column,
   ``reported_has_subsidized_marketplace_health_coverage_at_interview``,
   which staging writes on the ACS persons from the PUMS item that separates
@@ -92,7 +95,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -221,6 +224,69 @@ _KNOWN_OPERATIONS = frozenset(
         "support_clip",
     }
 )
+#: The donor stage's outputs that stay on the donor (microcosm#1985): from
+#: policyengine-us 2.180.7 the stage also draws unsubsidized Marketplace
+#: take-up and derives the four Option E1 price-response inputs. ACS tax
+#: units keep these columns as registered fills (the
+#: takes_up_unsubsidized_aca_marketplace, aca_take_up_draw and three
+#: aca_take_up_reference_* entries of acs_local_reviewed_fill_consumers.yaml),
+#: so this stage skips the steps that write them: the derivation, and the
+#: assignment and calibration of the unsubsidized flag. The skipped steps
+#: must be exactly :data:`_DONOR_ONLY_STEPS`; the kept steps are checked as
+#: :func:`_stage_plan` lists (it does not check which column their one anchor
+#: names).
+_DONOR_ONLY_OUTPUTS = (
+    "takes_up_unsubsidized_aca_marketplace",
+    "aca_take_up_draw",
+    "aca_take_up_reference_probability",
+    "aca_take_up_reference_net_premium_share",
+    "aca_take_up_reference_coshare",
+)
+_DONOR_ONLY_OPERATIONS = frozenset({"derive_aca_price_response_inputs"})
+_UNSUBSIDIZED = "takes_up_unsubsidized_aca_marketplace"
+_UNSUBSIDIZED_ANCHOR = (
+    "reported_has_unsubsidized_marketplace_health_coverage_at_interview"
+)
+#: Stand-ins in :data:`_DONOR_ONLY_STEPS` for what the kept steps name: the
+#: base draw, the fill draw and the one reported anchor.
+_BASE_DRAW, _FILL_DRAW, _KEPT_ANCHOR = "<base draw>", "<fill draw>", "<kept anchor>"
+#: The kept step that every skipped step follows directly: the take-up flag's
+#: calibration.
+_DONOR_ONLY_AFTER = ("calibrate_binary_assignment", _TAKE_UP)
+#: The skipped steps, in manifest order, as (kind, column written, the string
+#: parameters that name a draw, an anchor or a take-up flag): the unsubsidized
+#: flag's assignment and calibration on its reported anchor and the base draw,
+#: then the Option E1 derivation, which reads both flags, both anchors and both
+#: draws. A missing, extra, moved or reordered donor-only step, or one that
+#: names another draw, anchor or flag, is refused (microcosm#1985).
+_DONOR_ONLY_STEPS = (
+    (
+        "assign_binary_from_rate",
+        _UNSUBSIDIZED,
+        (("draw", _BASE_DRAW), ("reported_true_anchor", _UNSUBSIDIZED_ANCHOR)),
+    ),
+    (
+        "calibrate_binary_assignment",
+        _UNSUBSIDIZED,
+        (("draw", _BASE_DRAW), ("preserve_true_anchor", _UNSUBSIDIZED_ANCHOR)),
+    ),
+    (
+        "derive_aca_price_response_inputs",
+        "",
+        (
+            ("takes_up_subsidized", _TAKE_UP),
+            ("takes_up_unsubsidized", _UNSUBSIDIZED),
+            ("subsidized_anchor", _KEPT_ANCHOR),
+            ("unsubsidized_anchor", _UNSUBSIDIZED_ANCHOR),
+            ("base_draw", _BASE_DRAW),
+            ("fill_draw", _FILL_DRAW),
+        ),
+    ),
+)
+#: Parameter-name parts that mark a skipped step's draw, anchor or flag.
+_STEP_READ_MARKS = ("draw", "anchor", "takes_up")
+#: The anchor parameters of an assignment or calibration step.
+_ANCHOR_PARAMETERS = ("reported_true_anchor", "preserve_true_anchor")
 #: A receipt's residual must be its count minus the donor contribution; the
 #: two are written from the same floats, so only a changed formula differs.
 _RESIDUAL_RELATIVE_TOLERANCE = 1e-9
@@ -255,7 +321,9 @@ class _StagePlan:
 
     ``base_draw`` is the column this stage fills with the keyed draws;
     ``fill_draw`` is the column the stage's own preparation step derives from
-    it (the base draw over the FPL-band propensity).
+    it (the base draw over the FPL-band propensity). ``stage`` is the
+    manifest stage without its donor-only steps; ``donor_only`` lists those
+    steps as ``(index, kind, output)`` in the manifest stage.
     """
 
     stage: Any
@@ -266,6 +334,7 @@ class _StagePlan:
     aggregates: tuple[str, ...]
     anchor: str
     late_tables: frozenset[str]
+    donor_only: tuple[tuple[int, str, str], ...] = ()
 
 
 def _json_ready(value: Any) -> Any:
@@ -288,12 +357,22 @@ def _finite(value: object) -> float:
 def _stage_plan() -> _StagePlan:
     """The manifest stage and what its operations read.
 
+    The donor-only steps (:data:`_DONOR_ONLY_OUTPUTS`, microcosm#1985) are
+    left out of the returned stage, and so are their anchors from the person
+    aggregation, so the ACS person table never reads the unsubsidized anchor.
+
     Raises:
         ValueError: If the stage is not the shape this stage runs on ACS
-            rows: only :data:`_KNOWN_OPERATIONS`; one preparation of a fill
-            draw from a base draw on ``aca_magi_fraction``, reading only
-            tables a calibration counts; every draw one of those two; one
-            reported anchor; and its person aggregates.
+            rows: its outputs are :data:`ACS_LOCAL_ACA_TAKE_UP_COLUMNS` and
+            the donor-only outputs; only :data:`_KNOWN_OPERATIONS` once the
+            donor-only steps are skipped; one preparation of a fill draw
+            from a base draw on ``aca_magi_fraction``, reading only tables a
+            calibration counts; every draw one of those two; one reported
+            anchor; the take-up flag's draw stream; and its person
+            aggregates. Or if the skipped steps are not exactly
+            :data:`_DONOR_ONLY_STEPS`, each directly after
+            :data:`_DONOR_ONLY_AFTER`. The anchor check counts anchors; it
+            does not check which column the one anchor names.
     """
 
     from microcosm.build.us_runtime import (  # local: package init owns the manifest
@@ -301,19 +380,62 @@ def _stage_plan() -> _StagePlan:
     )
 
     stage = US_SOURCE_MANIFEST.stage_map()[ACS_LOCAL_ACA_STAGE]
-    if tuple(stage.outputs) != ACS_LOCAL_ACA_TAKE_UP_COLUMNS:
+    acs_outputs = tuple(
+        name for name in stage.outputs if name not in _DONOR_ONLY_OUTPUTS
+    )
+    donor_outputs = [name for name in stage.outputs if name in _DONOR_ONLY_OUTPUTS]
+    donor_outputs_changed = sorted(donor_outputs) != sorted(_DONOR_ONLY_OUTPUTS)
+    if acs_outputs != ACS_LOCAL_ACA_TAKE_UP_COLUMNS or donor_outputs_changed:
         raise ValueError(
             f"The {ACS_LOCAL_ACA_STAGE} stage declares outputs "
-            f"{list(stage.outputs)}, not {list(ACS_LOCAL_ACA_TAKE_UP_COLUMNS)}."
+            f"{list(stage.outputs)}, not {list(ACS_LOCAL_ACA_TAKE_UP_COLUMNS)} "
+            f"and the donor-only {list(_DONOR_ONLY_OUTPUTS)}; review this stage."
         )
+
+    def is_donor_only(operation: Any) -> bool:
+        params = operation.parameters
+        if operation.kind in _DONOR_ONLY_OPERATIONS:
+            return True
+        if operation.kind == "assign_binary_from_rate":
+            return params.get("output") in _DONOR_ONLY_OUTPUTS
+        if operation.kind == "calibrate_binary_assignment":
+            return params.get("variable") in _DONOR_ONLY_OUTPUTS
+        return False
+
+    def written(operation: Any) -> str:
+        params = operation.parameters
+        return str(params.get("output") or params.get("variable") or "")
+
+    skipped = [
+        (index, operation)
+        for index, operation in enumerate(stage.operations)
+        if is_donor_only(operation)
+    ]
+    kept_operations = [
+        operation for operation in stage.operations if not is_donor_only(operation)
+    ]
     unknown = sorted(
-        {operation.kind for operation in stage.operations} - _KNOWN_OPERATIONS
+        {operation.kind for operation in kept_operations} - _KNOWN_OPERATIONS
     )
     if unknown:
         raise ValueError(
             f"The {ACS_LOCAL_ACA_STAGE} stage has operation(s) {unknown} that "
             "this stage does not run on ACS rows; review this stage."
         )
+
+    def named_anchors(operations: list[Any]) -> set[str]:
+        return {
+            str(operation.parameters[key])
+            for operation in operations
+            for key in (*_ANCHOR_PARAMETERS, "anchor_column")
+            if operation.parameters.get(key) is not None
+        }
+
+    # The skipped steps' anchors (the unsubsidized one) leave the person
+    # aggregation too: no ACS writer stages them, and the person table below
+    # would otherwise fill one from the deprecated coverage alias.
+    skipped_anchors = named_anchors([operation for _, operation in skipped])
+    dropped = skipped_anchors - named_anchors(kept_operations)
     roles: dict[str, _TableRole] = {}
     draws: set[str] = set()
     prepared: list[Mapping[str, Any]] = []
@@ -322,12 +444,19 @@ def _stage_plan() -> _StagePlan:
     stream = ""
     late: set[str] = set()
     clipped = False
-    for operation in stage.operations:
+    kept: list[Any] = []
+    for operation in kept_operations:
         params = operation.parameters
         if "draw" in params:
             draws.add(str(params["draw"]))
         if operation.kind == "aggregate_person_to_tax_unit":
-            aggregates = tuple(str(name) for name in params["aggregates"])
+            aggregates = tuple(
+                str(name) for name in params["aggregates"] if str(name) not in dropped
+            )
+            if dropped:
+                operation = replace(
+                    operation, parameters={**params, "aggregates": list(aggregates)}
+                )
         elif operation.kind == _PREPARE_FILL_DRAWS:
             prepared.append(params)
             if params.get("anchor_column") is not None:
@@ -353,6 +482,7 @@ def _stage_plan() -> _StagePlan:
                 )
                 if clipped:
                     late.add(str(name))
+        kept.append(operation)
     preparation = prepared[0] if len(prepared) == 1 else {}
     fill = str(preparation.get("output") or "")
     base = str(preparation.get("base_draw") or "")
@@ -366,24 +496,75 @@ def _stage_plan() -> _StagePlan:
         or uncounted
         or not draws <= {fill, base}
         or len(anchors) != 1
-        or not stream
+        # The last kept assignment's stream must be the take-up flag's: on
+        # the donor's full stage the last one is the unsubsidized flag's.
+        or stream != f"aca:{_TAKE_UP}"
         or not aggregates
     ):
         raise ValueError(
             f"The {ACS_LOCAL_ACA_STAGE} stage no longer prepares one fill draw "
             f"from one base draw on {_MAGI_FRACTION}, reads only those draws, "
-            "and keeps one reported anchor and its person aggregates; review "
-            "this stage."
+            "and keeps one reported anchor, the take-up flag's draw stream and "
+            "its person aggregates; review this stage."
+        )
+
+    anchor = next(iter(anchors))
+    stand_ins = {_BASE_DRAW: base, _FILL_DRAW: fill, _KEPT_ANCHOR: anchor}
+
+    def step(index: int, operation: Any) -> tuple[Any, ...]:
+        before = [
+            kept_operation
+            for kept_operation in stage.operations[:index]
+            if not is_donor_only(kept_operation)
+        ]
+        follows = (str(before[-1].kind), written(before[-1])) if before else ()
+        reads = {
+            str(key): value
+            for key, value in operation.parameters.items()
+            if isinstance(value, str)
+            and any(mark in str(key) for mark in _STEP_READ_MARKS)
+        }
+        return str(operation.kind), written(operation), follows, reads
+
+    observed_steps = [step(index, operation) for index, operation in skipped]
+    expected_steps = [
+        (
+            kind,
+            column,
+            _DONOR_ONLY_AFTER,
+            {key: stand_ins.get(value, value) for key, value in reads},
+        )
+        for kind, column, reads in _DONOR_ONLY_STEPS
+    ]
+    if observed_steps != expected_steps:
+        raise ValueError(
+            f"The {ACS_LOCAL_ACA_STAGE} stage's donor-only steps are "
+            f"{observed_steps}, not {expected_steps} (kind, column written, "
+            "the kept step each follows, the draws, anchors and flags each "
+            "names); review this stage."
         )
     return _StagePlan(
-        stage=stage,
+        stage=replace(
+            stage,
+            operations=tuple(kept),
+            outputs=ACS_LOCAL_ACA_TAKE_UP_COLUMNS,
+            nonnegative_outputs=tuple(
+                name
+                for name in stage.nonnegative_outputs
+                if name in ACS_LOCAL_ACA_TAKE_UP_COLUMNS
+            ),
+        ),
         roles=roles,
         base_draw=base,
         fill_draw=fill,
         draw_stream=stream,
         aggregates=aggregates,
-        anchor=next(iter(anchors)),
+        anchor=anchor,
         late_tables=frozenset(late),
+        donor_only=tuple(
+            (index, str(operation.kind), written(operation))
+            for index, operation in skipped
+        ),
     )
 
 
@@ -1149,6 +1330,11 @@ def with_acs_local_aca_take_up(
         "base_draw": plan.base_draw,
         "fill_draw": plan.fill_draw,
         "operations": [operation.kind for operation in plan.stage.operations],
+        # The donor stage's steps this stage skips (microcosm#1985).
+        "donor_only_operations": [
+            {"index": index, "kind": kind, "output": output}
+            for index, kind, output in plan.donor_only
+        ],
         "columns": list(ACS_LOCAL_ACA_TAKE_UP_COLUMNS),
         "acs_tax_units": int(acs_units.sum()),
         "acs_households": int(len(acs_households)),

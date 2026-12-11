@@ -337,7 +337,10 @@ def us_qbi_post_reconciliation_person_columns(
                 f"QBI seed receipt program {variable!r} has entity {entity!r}; "
                 f"expected {contract_entities[variable]!r}."
             )
-        if entity == "person":
+        if (
+            entity == "person"
+            and declaration.get("provenance_kind") != "engine_formula_simulated"
+        ):
             outputs.append(variable)
     return tuple(outputs)
 
@@ -726,6 +729,8 @@ def validate_us_qbi_reconciliation_live_output(
         program.variable
         for program in load_take_up_contract().programs
         if program.entity == "person"
+        and program.engine_class != "model_simulated"
+        and program.populace_treatment != "model_simulated"
     }
     if (
         isinstance(allowed_post_reconciliation_person_columns, (str, bytes))
