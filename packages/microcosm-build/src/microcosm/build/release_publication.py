@@ -705,7 +705,7 @@ def _repository_files(repository: str) -> list[str]:
 
 def _hub_api() -> Any:
     """A Hub client with the credential :func:`_repository_files` uses (test
-    seam), for the recertification parent check and the annual base check."""
+    seam), for the annual base check and the hash check after an upload."""
     import huggingface_hub
 
     token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_TOKEN") or None
@@ -899,16 +899,10 @@ def _simulate_upload(prepared: BuildFolderRelease) -> SimulationReport:
         SimulationRefusedError: If the simulation refuses the build.
         ValueError: If its manifests lack what the simulation needs.
     """
-    from microcosm.data.compatibility_recertification import RECEIPT_FILE
-
     files = {item.name: item.path for item in prepared.files}
-    receipt_path = files.get(RECEIPT_FILE, prepared.release_dir / RECEIPT_FILE)
     plan = release_simulation.plan_simulation(
         _read_json(files["release_manifest.json"]),
         _read_json(files["build_manifest.json"]),
-        recertification_receipt=(
-            _read_json(receipt_path) if receipt_path.is_file() else None
-        ),
     )
     return release_simulation.require_passed(release_simulation.simulate(plan, files))
 
@@ -953,10 +947,9 @@ def _check_hub_copies(
 
     The Hub reports a file kept in LFS by its SHA-256, which is compared with
     the file's; for any other file it reports the git blob SHA-1, which is
-    compared with the handed-over file's own, as the recertification's
-    parent check does.
+    compared with the handed-over file's own.
     """
-    from microcosm.data.compatibility_recertification import git_blob_sha1
+    from microcosm.data.build_folder_manifests import git_blob_sha1
 
     folder = build_folder(prepared.release, prepared.build)
     handed_over = {f"{folder}/{item.name}": item for item in prepared.files}
@@ -1125,21 +1118,13 @@ def publication_request(
     )
 
 
-def _refuse_recertification_as_current(release_dir: Path | str) -> None:
-    """Refuse to make a compatibility recertification its release's current build.
-
-    A recertification republishes its parent's data under a wider
-    compatibility claim, so it is published without becoming current, and
-    consumers load it with ``build=``.
-    """
+def _refuse_recertification(release_dir: Path | str) -> None:
+    """Refuse a US compatibility recertification, which Microcosm no longer
+    publishes; policyengine.py's compatibility check replaces them."""
     from microcosm.data import compatibility_recertification
 
     if compatibility_recertification.is_recertification(release_dir):
-        raise ValueError(
-            f"{Path(release_dir)} holds a compatibility recertification, which "
-            "is published without becoming its release's current build; "
-            "publish it without --make-current, and load it with build=."
-        )
+        raise ValueError(compatibility_recertification.NO_LONGER_PUBLISHED)
 
 
 def publish_release_build(
@@ -1158,7 +1143,10 @@ def publish_release_build(
 ) -> ReleasePublication:
     """Check a build and hand it to the emitter to publish into its folder.
 
-    The build is checked first (:func:`prepare_build_folder_release`), so a
+    A US compatibility recertification is refused before anything else:
+    Microcosm no longer publishes them, and policyengine.py's
+    ``scripts/bundle.py check-compatibility`` replaces them. The build is
+    checked first (:func:`prepare_build_folder_release`), so a
     build that breaks its release contract is never handed over. Before
     that, a build whose certification record certifies it but whose build
     manifest records no checks (a US certification its final checks refused
@@ -1169,24 +1157,21 @@ def publish_release_build(
     the build was given. Without a
     ``client``, a short-lived emitter is started and closed afterwards; its
     queue is the one builds on this machine share, so a change still pending
-    when it closes is retried by the next emitter started here. It refuses
-    (``ValueError``) before anything else when ``HF_HUB_OFFLINE`` or
-    ``TRANSFORMERS_OFFLINE`` is set, then, before the build is checked or any
+    when it closes is retried by the next emitter started here. After the
+    recertification check it refuses (``ValueError``) when ``HF_HUB_OFFLINE``
+    or ``TRANSFORMERS_OFFLINE`` is set, then, before the build is checked or any
     emitter starts, when the repository still has ``latest*.json`` pointer
     files; it hands nothing over unless the emitter's write-access check
-    passes. A recertification is handed over only once the Hub shows its
-    parent published with the manifest it carries, and never with
-    ``make_current``. The build's simulation runs last before the hand-over
+    passes. The build's simulation runs last before the hand-over
     (:func:`~microcosm.build.release_simulation.simulate`) and raises
     ``SimulationRefusedError`` for a build it refuses. Once the publication has
     landed, it waits at most ``collector_wait_seconds`` for the collector to
     accept the build's submissions, and compares the hashes the Hub reports
     for the build's files with the files handed over.
     """
+    _refuse_recertification(release_dir)
     if client is None:
         _refuse_offline()
-    if make_current:
-        _refuse_recertification_as_current(release_dir)
     named_repository, _, _ = build_folder_identity(release_dir)
     _refuse_pointer_files(named_repository)
     complete_build_checks_at_upload(
@@ -1202,15 +1187,6 @@ def publish_release_build(
         parent_h5=parent_h5,
         compatibility_wheels=tuple(compatibility_wheels),
     )
-    from microcosm.data import compatibility_recertification
-
-    if compatibility_recertification.is_recertification(prepared.release_dir):
-        compatibility_recertification.require_parent_publication(
-            _hub_api(),
-            prepared.release_dir,
-            repo_id=prepared.repository,
-            artifact_root=artifact_root,
-        )
     from microcosm.data import annual_projections
 
     if annual_projections.is_annual_build(prepared.release_dir):
@@ -1533,10 +1509,7 @@ def _parser() -> argparse.ArgumentParser:
     action.add_argument(
         "--make-current",
         action="store_true",
-        help=(
-            "Make the build the release's current build when it is published "
-            "(refused for a compatibility recertification)."
-        ),
+        help="Make the build the release's current build when it is published.",
     )
     action.add_argument(
         "--promote",
@@ -1576,8 +1549,8 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         default=[],
         help=(
-            "An exact tested wheel a source enrichment's or recertification's "
-            "contract replays its loader under; repeat for each package."
+            "An exact tested wheel a source enrichment's contract replays its "
+            "loader under; repeat for each package."
         ),
     )
     parser.add_argument(
@@ -1657,16 +1630,14 @@ def _claim_records(release_dir: Path) -> dict[str, Any]:
     ``narrowed_claims`` is a compatibility range an earlier certification
     narrowed back to an exact pin; ``claim_measurement`` is the model
     versions a declared compatibility range was measured against (a source
-    enrichment's, or a recertification's with its baseline and drift
-    summary). Only records the build has are returned. Reading them refuses
-    nothing: the release contract has already accepted or refused them.
+    enrichment's). Only records the build has are returned. Reading them
+    refuses nothing: the release contract has already accepted or refused
+    them.
     """
-    from microcosm.data import compatibility_recertification, source_enrichment
+    from microcosm.data import source_enrichment
 
     narrowed = source_enrichment.recorded_narrowed_claims(release_dir)
-    measurement = source_enrichment.recorded_claim_measurement(
-        release_dir
-    ) or compatibility_recertification.recorded_claim_measurement(release_dir)
+    measurement = source_enrichment.recorded_claim_measurement(release_dir)
     records: dict[str, Any] = {}
     if narrowed:
         records["narrowed_claims"] = narrowed

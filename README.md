@@ -502,15 +502,13 @@ as a donor for the ACS local chain, as a build of
 `microcosm-us-2024-receipt-donor`, a release that is never the repository's
 default.
 
-A [compatibility recertification](docs/us-compatibility-recertification.md)
-republishes a published US calibration build byte for byte as a new build of
-the national release,
-with a measured `compatible_model_packages` claim for a newer policyengine-us:
-a loader replay under the tested country, Core and calculator wheels, the engine's reviewed column
-changes, and the drift of the critical rows and headline totals between the
-built-with and tested engines. It never recalibrates. Publication refuses a
-child until the Hub serves the carried manifest bytes for its parent: from the
-parent's build folder, or from its tag for a parent that keeps only its tag.
+Microcosm no longer makes or publishes
+[US compatibility recertifications](docs/us-compatibility-recertification.md),
+builds that republished a published US calibration build byte for byte with a
+measured claim for a newer policyengine-us. policyengine.py's
+`scripts/bundle.py check-compatibility` replaces them, and
+`microcosm-publish-release-build` refuses one. The one published
+recertification still loads by name with `microcosm.data.load("us", build=...)`.
 
 The non-default ACS local-area chain (`tools/build_us_acs_local_release.py`)
 calibrates to the SOI `state` surface by default, the 4,459-target contract of
@@ -625,8 +623,7 @@ annual build) on a sample of 2,000 households chosen with a seed fixed in
 `microcosm.build.release_simulation`, with their weights scaled to the
 file's total weight, for the year the file stores. It runs in a throwaway
 `uv` environment with the model package, policyengine-core and Python
-(major and minor) versions the build records (the versions a compatibility
-recertification's loader receipt tested; Python from the build manifest's
+(major and minor) versions the build records (Python from the build manifest's
 `runtime.python`, else `code.runtime.python`, else, for a build that records
 none, such as a UK dense build, the command's own), and refuses the build when
 the simulation fails or when `household_net_income`, `income_tax` or one of the
@@ -719,17 +716,17 @@ for the collector to accept it (`collector_submission`). A release left with
 no current build sends nothing (`NO_CURRENT_BUILD`), which the command
 reports as a warning. The publish and promote commands' JSON
 carries `"change"` too, and `"withdrawn": null`: they cannot tell. `microcosm.data.load` loads a withdrawn build only when `build=`
-pins it, with a warning. A compatibility recertification or an annual
-projection whose parent or base is a build-folder build is refused before
-anything is handed over when `releases.json` withdrew or no longer lists that
-build, and the UK cut reference refuses a withdrawn build.
+pins it, with a warning. An annual projection whose base is a build-folder
+build is refused before anything is handed over when `releases.json` withdrew
+or no longer lists that build, and the UK cut reference refuses a withdrawn
+build.
 
 **The US releases.** `policyengine/populace-us` has six releases
 (`microcosm.data.contract.US_RELEASES`):
 
 | Release | Role in `releases.json` | Builds | Dataset file a new build declares |
 | --- | --- | --- | --- |
-| `microcosm-us-2024-national` | `national`, the repository's default | calibrated national builds, SPM source enrichments, compatibility recertifications, exact-k builds | `microcosm_us_2024.h5` |
+| `microcosm-us-2024-national` | `national`, the repository's default | calibrated national builds, SPM source enrichments, exact-k builds, and the one compatibility recertification published before Microcosm stopped making them | `microcosm_us_2024.h5` |
 | `microcosm-us-2024-local` | `local_area` | ACS local-area builds | `microcosm_us_2024_acs_local.h5` |
 | `microcosm-us-2024-receipt-donor` | `national`, never the default | receipt-qualified donors | `microcosm_us_2024_receipt_qualified.h5` |
 | `microcosm-us-2024-evidence` | `national`, never the default | evidence-tier builds | `microcosm_us_2024.h5` |
@@ -742,8 +739,7 @@ alike. The seven builds the switch moved into
 folders keep their `populace_us_2024…` file names. `microcosm.data.load("us")`
 accepts either dataset name for a build listed in `releases.json`
 (`DatasetSpec.build_folder_filename`), while the release contract requires the
-new name of every new build. A recertification renames only its H5: the
-calibration file it carries keeps its parent's name. Promoting a national
+new name of every new build. Promoting a national
 build makes it the US default, the build `microcosm.data.load("us")` loads.
 
 Every US writer writes its build to `releases/<release>/` under its output
@@ -753,24 +749,22 @@ them into the build-folder layout with
 `microcosm.data.build_folder_manifests.rewrite_release_dir`. The national
 builder (which the exact-k launcher runs) and the ACS package stage print
 `publish_command` and `promote_command`, the two commands above for
-`policyengine/populace-us`. A source enrichment or a recertification is
-certified before it is published, so its builder prints no commands; its
-runbook gives them. For a US build, `microcosm-publish-release-build` also:
+`policyengine/populace-us`. A source enrichment is certified before it is
+published, so its builder prints no commands; its runbook gives them. For a
+US build, `microcosm-publish-release-build` also:
 
-- runs the release contract, which checks an ACS local-area build, a source
-  enrichment and a recertification by their own rules, or, for a build of
+- refuses a compatibility recertification before any other check;
+- runs the release contract, which checks an ACS local-area build and a source
+  enrichment by their own rules, or, for a build of
   `microcosm-us-2024-evidence`, the evidence contract;
 - refuses a build whose `dataset_role` gives a different role from its
   release's, so an ACS local-area build can't be published into the national
   release, or a national build into the local-area one;
-- takes `--parent-h5` and `--compatibility-wheel` for a source enrichment, and
-  `--compatibility-wheel` alone for a recertification, and refuses them for
-  any other build;
-- hands a recertification to the emitter only once the Hub shows its parent
-  published with the manifest the recertification carries.
+- takes `--parent-h5` and `--compatibility-wheel` for a source enrichment,
+  and refuses them for any other build.
 
-A build that names another build (an SPM enrichment or a recertification its
-parent, an ACS build its donor) names a build in a folder by `repo_id`,
+A build that names another build (an SPM enrichment its parent, an ACS build
+its donor) names a build in a folder by `repo_id`,
 `release` and `build`, with its digests and no `revision`. A tag reference
 (`revision` with `build_id` or `release_id`) stays valid for a build that keeps
 only its tag, so existing builds' references keep working.

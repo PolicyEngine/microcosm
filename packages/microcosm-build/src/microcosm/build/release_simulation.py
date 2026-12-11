@@ -5,9 +5,8 @@ the emitter, it runs a baseline simulation of each of the build's dataset
 files, so a build the country model cannot simulate never reaches the Hub or
 becomes current. Each file runs in a throwaway environment that ``uv`` makes
 with the build's own model package and policyengine-core versions (those its
-release manifest says it was built with, or, for a compatibility
-recertification, those its loader receipt tested) and Python (major and
-minor) version: its build manifest's ``runtime.python``, else
+release manifest says it was built with) and Python (major and minor)
+version: its build manifest's ``runtime.python``, else
 ``code.runtime.python``, else, for a build that records none (a UK dense
 build), the Python this command runs on. The
 environment runs :mod:`microcosm.build.release_simulation_script`, which
@@ -45,10 +44,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from microcosm.data.compatibility_recertification import (
-    RECEIPT_FILE,
-    RECERTIFICATION_RELEASE_TYPE,
-)
 from microcosm.data.contract import (
     US_ANNUAL_BASE_RELEASES,
     US_RELEASES,
@@ -263,9 +258,8 @@ def _python_minor(
     """The build's Python as ``major.minor``, and where it was read.
 
     National and local-area builds record it as ``runtime.python``; US
-    source enrichments and compatibility recertifications only as
-    ``code.runtime.python``; UK dense builds not at all, so they get the
-    Python this command runs on.
+    source enrichments only as ``code.runtime.python``; UK dense builds not
+    at all, so they get the Python this command runs on.
 
     Raises:
         ValueError: If a recorded version is not ``major.minor(.patch)``.
@@ -329,18 +323,13 @@ def _dataset_paths(release_manifest: Mapping[str, Any], release: str) -> list[st
 def plan_simulation(
     release_manifest: Mapping[str, Any],
     build_manifest: Mapping[str, Any],
-    *,
-    recertification_receipt: Mapping[str, Any] | None = None,
 ) -> SimulationPlan:
-    """Which files of a build to simulate, under which versions.
-
-    A recertification is simulated under the versions its loader receipt
-    (``compatibility_recertification_loader.json``) tested, which it claims;
-    any other build under those its release manifest says it was built with.
+    """Which files of a build to simulate, under which versions: those its
+    release manifest says it was built with.
 
     Raises:
-        ValueError: If a manifest lacks what the plan needs, a recertification
-            comes without its loader receipt, or the build has no dataset file.
+        ValueError: If a manifest lacks what the plan needs, or the build has
+            no dataset file.
     """
     release = str(release_manifest.get("release"))
     if is_be_release(release):
@@ -352,36 +341,14 @@ def plan_simulation(
         release_manifest.get("built_with_model_package"), "built_with_model_package"
     )
     model_name = _version(model.get("name"), "built_with_model_package.name")
-    if release_manifest.get("release_type") == RECERTIFICATION_RELEASE_TYPE:
-        if recertification_receipt is None:
-            raise ValueError(
-                f"a compatibility recertification is simulated under the versions "
-                f"its {RECEIPT_FILE} tested, and none was given"
-            )
-        packages = _mapping(
-            recertification_receipt.get("packages"), f"{RECEIPT_FILE} packages"
-        )
-        model_version = _version(
-            _mapping(packages.get(model_name), model_name).get("version"),
-            f"{RECEIPT_FILE} {model_name} version",
-        )
-        core_version = _version(
-            _mapping(packages.get("policyengine-core"), "policyengine-core").get(
-                "version"
-            ),
-            f"{RECEIPT_FILE} policyengine-core version",
-        )
-    else:
-        model_version = _version(
-            model.get("version"), "built_with_model_package.version"
-        )
-        core_version = _version(
-            _mapping(
-                release_manifest.get("built_with_core_package"),
-                "built_with_core_package",
-            ).get("version"),
-            "built_with_core_package.version",
-        )
+    model_version = _version(model.get("version"), "built_with_model_package.version")
+    core_version = _version(
+        _mapping(
+            release_manifest.get("built_with_core_package"),
+            "built_with_core_package",
+        ).get("version"),
+        "built_with_core_package.version",
+    )
     datasets = _dataset_paths(release_manifest, release)
     if not datasets:
         raise ValueError(

@@ -235,50 +235,6 @@ def test_the_preflight_lists_the_release_contract_warnings(
     assert verdict["contract_warnings"] == list(contract_warnings)
 
 
-def test_a_recertification_is_handed_over_only_once_its_parent_is_published(
-    tmp_path, monkeypatch
-) -> None:
-    from microcosm.data import compatibility_recertification
-
-    release_dir = tmp_path / "microcosm-us-2024-national"
-    release_dir.mkdir()
-    monkeypatch.setattr(
-        release_publication,
-        "build_folder_identity",
-        lambda path: ("policyengine/populace-us", path.name, "b"),
-    )
-    monkeypatch.setattr(
-        release_publication, "_refuse_pointer_files", lambda _repo: None
-    )
-    monkeypatch.setattr(
-        release_publication,
-        "prepare_build_folder_release",
-        lambda path, **_kwargs: _prepared(path),
-    )
-    monkeypatch.setattr(release_publication, "_hub_api", lambda: object())
-    monkeypatch.setattr(
-        compatibility_recertification, "is_recertification", lambda _path: True
-    )
-
-    def parent_not_published(_api, _path, **_kwargs):
-        raise ValueError("the parent's published manifest is not the one carried")
-
-    monkeypatch.setattr(
-        compatibility_recertification,
-        "require_parent_publication",
-        parent_not_published,
-    )
-
-    class NoEmitter:
-        def __getattr__(self, name):
-            raise AssertionError(f"the build was handed over ({name})")
-
-    with pytest.raises(ValueError, match="published manifest"):
-        release_publication.publish_release_build(
-            release_dir, artifact_root=tmp_path, client=NoEmitter()
-        )
-
-
 class _NoEmitter:
     """A client that fails the test when anything is handed over."""
 
@@ -288,7 +244,7 @@ class _NoEmitter:
 
 def _a_recertification_build(tmp_path, monkeypatch):
     """A national release directory whose build reads as a recertification,
-    with its checks and its parent's publication passing."""
+    with its checks passing."""
     from microcosm.data import compatibility_recertification
 
     release_dir = tmp_path / "microcosm-us-2024-national"
@@ -314,24 +270,7 @@ def _a_recertification_build(tmp_path, monkeypatch):
     monkeypatch.setattr(
         compatibility_recertification, "is_recertification", lambda _path: True
     )
-    monkeypatch.setattr(
-        compatibility_recertification,
-        "require_parent_publication",
-        lambda _api, _path, **_kwargs: None,
-    )
     return release_dir
-
-
-def test_a_recertification_is_never_published_as_current(tmp_path, monkeypatch) -> None:
-    """A recertification republishes its parent's data under a wider
-    compatibility claim; as with the tagged publisher, it never becomes the
-    current build, and consumers load it with build=."""
-    release_dir = _a_recertification_build(tmp_path, monkeypatch)
-
-    with pytest.raises(ValueError, match="compatibility recertification"):
-        release_publication.publish_release_build(
-            release_dir, artifact_root=tmp_path, make_current=True, client=_NoEmitter()
-        )
 
 
 def test_a_recertification_is_never_promoted(tmp_path, monkeypatch) -> None:
@@ -375,8 +314,8 @@ def test_the_preflight_reports_the_builds_claim_records(
     tmp_path, monkeypatch, capsys
 ) -> None:
     """As the tagged command did, the preflight's verdict carries an
-    enrichment's or recertification's recorded narrowing and claim
-    measurement, and stderr says both for whoever reads it (microcosm#1570)."""
+    enrichment's recorded narrowing and claim measurement, and stderr says
+    both for whoever reads it (microcosm#1570)."""
     release_dir = _with_claim_records(tmp_path, monkeypatch)
 
     exit_code = release_publication.main([str(release_dir), "--preflight-only"])

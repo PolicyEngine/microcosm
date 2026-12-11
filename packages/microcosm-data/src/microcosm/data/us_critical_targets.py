@@ -195,7 +195,7 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         # Decision d3800 / microcosm#168/#232: new 2024 builds target CMS 2024
         # OEP annualized APTC outlays ($127.04B) instead of stale TY2022 IRS
         # SOI PTC ($53.9B -> $60.4B AGI-aged); the legacy TY2022 SOI name stays
-        # listed so previously published releases still pass recertification.
+        # listed so previously published releases still pass their contract.
         names=(
             "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays@2024",
             "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount@2024",
@@ -209,7 +209,7 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         # Decision d3800 / microcosm#168/#232: new 2024 builds target CMS 2024
         # OEP APTC recipients (19.74M people) instead of stale TY2022 IRS SOI
         # PTC returns (7.84M); keep the legacy requirement_id, label, and TY2022
-        # SOI name so existing release contracts and recertification stay intact.
+        # SOI name so existing release contracts stay intact.
         names=(
             "cms_aca.oep2024.state_marketplace.us.aptc_recipients@2024",
             "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_returns@2024",

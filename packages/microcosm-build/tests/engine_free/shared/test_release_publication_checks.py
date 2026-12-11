@@ -28,9 +28,9 @@ import pytest
 from microcosm_emitter_interface import PromoteBuild, PublishRelease
 
 from microcosm.build import release_publication, release_simulation
+from microcosm.data.build_folder_manifests import git_blob_sha1
 from microcosm.data.compatibility_recertification import (
     RECERTIFICATION_RELEASE_TYPE,
-    git_blob_sha1,
 )
 from microcosm.data.release import BuildFolderFile, BuildFolderRelease
 from microcosm.data.releases_record import parse_releases_record

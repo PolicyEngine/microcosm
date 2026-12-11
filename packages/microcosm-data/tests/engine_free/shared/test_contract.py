@@ -9,7 +9,6 @@ fails with each violation named.
 
 import copy
 import hashlib
-import inspect
 import json
 import re
 import shutil
@@ -2938,36 +2937,6 @@ def test_the_release_manifest_must_list_the_us_record(release_dir: Path) -> None
         "sha256 digest; the certification is bound to the release by those "
         "digests."
     ]
-
-
-def test_the_record_requirement_can_be_lifted_for_a_published_parent(
-    release_dir: Path,
-) -> None:
-    """A compatibility recertification replays its parent's contract, and a
-    parent published before either format of certification carries neither.
-    A record that is present is still checked."""
-
-    assert "require_certification_record" in (
-        inspect.signature(validate_release_dir).parameters
-    )
-
-    def failures_without_the_requirement(directory: Path) -> list[str]:
-        try:
-            validate_release_dir(directory, require_certification_record=False)
-        except ReleaseContractError as refusal:
-            return list(refusal.failures)
-        return []
-
-    national = _as_us_build_folder_release(release_dir)
-    assert failures_without_the_requirement(national) == []
-
-    write_us_release_certification(
-        national, lambda record: record.update(build=OTHER_US_BUILD)
-    )
-    assert any(
-        "is not the build the manifests name" in failure
-        for failure in failures_without_the_requirement(national)
-    )
 
 
 def test_the_contract_refuses_a_compatibility_recertification(
