@@ -418,10 +418,6 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Reached by the stacked pool under --location-rule block_v1 and
         # scanned there like every other reached module.
         "block_location.py",
-        # The operator's worker setting that target compilation and the input
-        # runs share, parsed from the environment; reads no frame and treats
-        # no population.
-        "build_engine_workers.py",
         "cps_carried.py",
         # Parser for Census's CPS ASEC identified-county list (List 4); no
         # population treatment.
@@ -608,6 +604,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Reviewed held-out SSI/Social Security diagnostic; no population treatment.
         "ssi_social_security_holdout.py",
         "stacked_spine.py",  # Provenance owner (#578 revision); see owners list.
+        # Offline backcast scorecard over a written H5: projects copies of the
+        # frame to score projection methods and is never a build stage, so it
+        # treats no release population.
+        "static_aging_backcast.py",
         # Bake-off arm accounting, split mirror and ESS; evaluates support mixes,
         # never transforms a population.
         "support_mix.py",

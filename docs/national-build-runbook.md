@@ -143,7 +143,9 @@ command again. Nothing is overwritten:
 Other subcommands:
 
 - `status --label L`: where each step stands.
-- `fetch`: install and verify the inputs only.
+- `fetch`: install and verify the inputs only. Like `all`, it takes the national
+  recipe's FRS year alone (2024-25); `dense-spine` fetches its own three years,
+  and `--only` fetches any input it names (microcosm#1765).
 - `preflight --label L`: every check, with nothing built.
 - `inputs`: the resolved pins.
 
@@ -859,9 +861,11 @@ commits. An agent session adds its own credit with
 
 ### The dense spine
 
-The UK local-area release's spine carries 15 geographic copies of every
-household (microcosm#931), so it needs far more memory than the national
-build's one-copy spine. `dense-spine` builds only that spine, on a machine
+The UK local-area release's spine pools three FRS years, 2022-23, 2023-24
+and 2024-25, and carries 5 geographic copies of every household
+(microcosm#931, microcosm#1765; `local_doctrine.UK_LOCAL_FRS_YEARS` and
+`UK_LOCAL_CLONE_COUNT`), so it needs far more memory than the national
+build's one-year, one-copy spine. `dense-spine` builds only that spine, on a machine
 large enough for it; the local-area calibration then runs wherever the
 spine's files are copied to.
 
@@ -869,7 +873,7 @@ spine's files are copied to.
 cd <clean checkout of the commit to build>
 uv sync --all-packages --locked --extra uk
 export HF_TOKEN=…
-uv run --no-sync python tools/run_uk_cut.py dense-spine --label k15
+uv run --no-sync python tools/run_uk_cut.py dense-spine --label k5-pooled
 # a pushed commit not on main also takes --allow-off-main '<who agreed and why>'
 ```
 
@@ -878,10 +882,13 @@ anything (`--min-memory-gib` lowers that floor). The figure is the machine's
 physical memory, or a container's or control group's limit where that is
 lower, and the check says which. The spine build holds the same floor
 itself. It fetches every input but
-the Chronicle artifact, then checks the checkout, the environment, the
+the Chronicle artifact, the two older FRS years' UKDS zips among them, and
+passes each year's tab directory to the spine (`--frs-years`, one
+`--frs-raw-dir VINTAGE=PATH` per older year), then checks the checkout, the environment, the
 registers' expiry dates, the memory floor again and 400 GB of free disk
 (`--min-free-gb` changes it). It needs no emitter, comparison build or upload
-access, and its telemetry stays local. It writes:
+access, and its telemetry stays local. It builds the spine as a release
+candidate at the local recipe, three FRS years at 5 copies, and writes:
 
 | Path | Contents |
 | --- | --- |
@@ -911,7 +918,9 @@ declarations or a resource a stage reads without declaring it, so build the
 local-area release at the spine's commit
 ([uk-dense-release-assembly-runbook-762.md](uk-dense-release-assembly-runbook-762.md)).
 
-The first full-sample spine at 15 copies (24 November 2026) peaked at 68.4
+These figures are for the one-year spine at 15 copies; the first pooled
+spine at 5 copies measures its own, and the memory floor stays 72 GiB until
+it does. The first full-sample spine at 15 copies (24 November 2026) peaked at 68.4
 GiB of memory, its stage nodes took 2.7 hours in all, and its H5 is 6.9 GB:
 build it on a machine with more than 64 GiB of memory, and 96 GiB or more
 leaves room for the rest of the system. The profile records each build's own
@@ -925,7 +934,8 @@ build takes hours, so a national build can move to a newer policyengine-uk
 before a local-area build on that version exists. There are four routes:
 
 1. **Ship together.** Build a local-area build on the same version, from a
-   15-copy spine built as a release candidate ([The dense spine](#the-dense-spine)).
+   spine of the local recipe (three FRS years at 5 copies) built as a release
+   candidate ([The dense spine](#the-dense-spine)).
    This is correct but slow.
 2. **Keep the older local-area build, recorded as a mismatch.**
    policyengine.py accepts this only with audited evidence

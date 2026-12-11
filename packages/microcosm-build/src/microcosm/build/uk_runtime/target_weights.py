@@ -93,7 +93,7 @@ __all__ = [
     "uk_target_loss_weights_sha256",
     "UK_TARGET_LOSS_SCALE_RULE",
     "UK_LOCAL_LOSS_SCALE_FLOORS",
-    "assert_uk_family_loss_share_floors",
+    "uk_family_loss_share_floor_receipt",
     "uk_family_floored_loss_scales",
     "uk_target_rows",
     "uk_target_rows_from_problem",
@@ -555,19 +555,22 @@ def uk_rule_loss_weights(rows: UKTargetRows, *, rule: str) -> np.ndarray:
     return uk_target_loss_weights_for_rows(rows, rule=rule)
 
 
-def assert_uk_family_loss_share_floors(
+def uk_family_loss_share_floor_receipt(
     rows: UKTargetRows,
     weights: np.ndarray,
     *,
     floors: Mapping[str, float] = UK_LOCAL_FAMILY_LOSS_SHARE_FLOORS,
 ) -> dict[str, object]:
-    """Refuse a weight vector that leaves a floored family under its floor.
+    """Record each floored family's share of the loss weights and its floor.
 
     A family's share is the sum of its rows' weights over all rows', every
-    grain counted (microcosm#1207). Check-only: the weights are not changed.
-    A floored family the surface does not bind is recorded absent. A share
-    equal to its floor meets it (the rule's shares are ratios of small
-    integers, so the comparison allows for rounding).
+    grain counted (microcosm#1207). The record is report-only (María's
+    ruling of 2026-12-07, microcosm#1765): a family under its floor is
+    recorded ``below`` and nothing is refused, since the fit gate judges
+    the family's rows. Check-only: the weights are not changed. A floored
+    family the surface does not bind is recorded absent. A share equal to
+    its floor meets it (the rule's shares are ratios of small integers, so
+    the comparison allows for rounding).
     """
 
     weights = np.asarray(weights, dtype=np.float64)
@@ -580,7 +583,6 @@ def assert_uk_family_loss_share_floors(
         raise ValueError("family loss-share floors need positive loss weights.")
     families = np.asarray(rows.family, dtype=object)
     receipt: dict[str, dict[str, object]] = {}
-    below: list[str] = []
     for family, floor in sorted(floors.items()):
         mask = families == family
         if not mask.any():
@@ -594,14 +596,6 @@ def assert_uk_family_loss_share_floors(
             "n_targets": int(mask.sum()),
             "status": "met" if met else "below",
         }
-        if not met:
-            below.append(f"{family} ({share:.4%} < {floor:.4%})")
-    if below:
-        raise ValueError(
-            "UK family loss-share floors refused the target weights: "
-            f"{', '.join(below)}. A rule or surface that dilutes a floored "
-            "family below its declared share is refused (microcosm#1207)."
-        )
     return {"check_only": True, "families": receipt}
 
 

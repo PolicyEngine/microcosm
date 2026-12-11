@@ -3,7 +3,7 @@
 This runbook is for the operator who runs the final County Files build: the
 ACS staging (R1), the 2024 county release (R2), then the projection to 2026
 and 2027. It runs on the next US national build as its donor, on
-policyengine-us 2.145.3 (microcosm#1676). The proof of concept (#1660,
+policyengine-us 2.180.7 (microcosm#1985). The proof of concept (#1660,
 #1647) ran with a temporary setup. None of it is used here: no patched donor,
 no `--allow-default-donor-column`, and a published donor manifest.
 
@@ -37,7 +37,7 @@ Before that, the same commands run files-only as a rehearsal (section 5).
 - Checkout: a clean worktree at the commit María names, outside which `$RUN`
   and every log live. R2 records the commit, and package refuses a dirty tree
   (an untracked file counts). Run `uv sync --python 3.14 --all-packages
-  --locked --extra us` there (policyengine-us 2.145.3), then
+  --locked --extra us` there (policyengine-us 2.180.7), then
   `uv run --no-sync` for every command.
 
 ## 2. Inputs
@@ -81,7 +81,7 @@ calibrate starts. Calibrate fixes the commit that package accepts, so commit
 them before calibrate, never while it runs. Both are in for the published
 national `populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`:
 
-- the reviewed-fill register re-reviewed on 2.145.3 (microcosm#1675),
+- the reviewed-fill register re-reviewed on 2.180.7 (microcosm#1985),
   with `reviewed_against` at the installed engine. Finalize refuses without
   it.
 - the national donor's entry in `REVIEWED_DONOR_LINEAGES`
@@ -248,7 +248,7 @@ uv run --no-sync microcosm-publish-release-build "$RUN/release/releases/microcos
 ### Step 5: the projection to 2026 and 2027
 
 Follow [the projection guide](us-local-annual-projection.md#running-it-on-the-2024-county-build)
-with `$PKG=$RUN/release`, on policyengine-us 2.145.3 (the build's
+with `$PKG=$RUN/release`, on policyengine-us 2.180.7 (the build's
 `built_with_model_package`). Two of its steps are not automated (#1627):
 step 3, each projected year's household measures, and step 4, the acceptance
 report. The report needs six passing checks per year (schema, source

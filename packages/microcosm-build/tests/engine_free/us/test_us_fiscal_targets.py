@@ -1328,16 +1328,22 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     chronicle#463 bind in place of the 2 Table 4.3 rows of taxable interest
     and 5 Historic Table 2 US rows (ordinary and qualified dividends, the
     returns with taxable income), and the state, band and district rows of
-    the seven quantities take the level of their Table 1.4 rows."""
+    the seven quantities take the level of their Table 1.4 rows.
+
+    The FNS average monthly SNAP persons of microcosm#1850 took it to 27,392
+    (full 30585d8d26ed) and 6,405 (d6c696d8162c): its 51 state rows and its
+    US row bind, and the subset relation that
+    ``us/cross_grain_declarations.json`` declares ties the state rows to the
+    US row, as for the household rows."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 27_340
+    assert len(registry.specs) == 27_392
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "af4c8262dad1"
-    assert len(surface.specs) == 6_353
-    assert surface.version == "2d3b382a0cdd"
+    assert TargetRegistry(full, country="us").version == "30585d8d26ed"
+    assert len(surface.specs) == 6_405
+    assert surface.version == "d6c696d8162c"
     chip = [
         spec
         for spec in surface.specs
@@ -1988,16 +1994,16 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
     )
     # No knob reads the artifact's record count. student_loan_targets says
     # whether the build carries the SCF education-debt columns the FSA
-    # family binds (microcosm#1074), attainment_targets whether it carries
-    # the attainment class the S1501 cells bind (microcosm#297), and
-    # supersede_stale_soi_ptc_with_cms_aca whether CMS 2024 OEP ACA targets
-    # replace stale SOI PTC rows (every build keeps the default since
-    # microcosm#1720; microcosm#1994 decides whether the knob stays); all are
-    # independent of artifact scale. county_facts are the rows of the pinned
-    # county facts file, which only a county run passes (microcosm#1760); they
-    # are the same at every scale. population_ladder is the PUMA ladder's
-    # populations, which a local run passes (microcosm#1760, decision 4); the
-    # ladder is the same at every scale too.
+    # family binds (microcosm#1074), and attainment_targets whether it
+    # carries the attainment class the S1501 cells bind (microcosm#297); both
+    # are independent of artifact scale. The CMS 2024 OEP ACA rows always
+    # supersede the stale TY2022 SOI PTC rows: microcosm#1994 removed the
+    # argument that kept them, which no build passed after microcosm#1720.
+    # county_facts are the rows of the pinned county facts file, which only a
+    # county run passes (microcosm#1760); they are the same at every scale.
+    # population_ladder is the PUMA ladder's populations, which a local run
+    # passes (microcosm#1760, decision 4); the ladder is the same at every
+    # scale too.
     assert set(inspect.signature(compile_us_fiscal_target_registry).parameters) == {
         "facts",
         "target_period",
@@ -2008,7 +2014,6 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
         "state_age_band_targets",
         "student_loan_targets",
         "attainment_targets",
-        "supersede_stale_soi_ptc_with_cms_aca",
         "county_facts",
         "population_ladder",
     }
@@ -2171,7 +2176,7 @@ def test_locked_policyengine_us_pin_guards_the_obbba_window_premise() -> None:
     # (re-verified on policyengine-us 2.145.3 on 2026-11-17).
     lock_text = (_TEST_PATHS.repository / "uv.lock").read_text()
     versions = re.findall(r'name = "policyengine-us"\nversion = "([^"]+)"', lock_text)
-    assert versions == ["2.145.3"], versions
+    assert versions == ["2.180.7"], versions
 
 
 def test_us_fiscal_target_references_pass_issue_40_coverage_gate() -> None:
@@ -3574,32 +3579,6 @@ def test_soi_premium_tax_credit_targets_use_annual_assigned_ptc() -> None:
     assert "count" not in returns.metadata
 
 
-def _cms_aptc_recipients_fact(
-    *,
-    st: str,
-    fips: str,
-    value: float,
-    period_value: int | str = 2024,
-    period_type: str = "calendar_year",
-    record_set_id: str = "cms_aca.oep2024.state_marketplace",
-    unit: str = "count",
-) -> dict[str, object]:
-    fact = _dynamic_ledger_fact(
-        source_record_id=f"{record_set_id}.{st}.aptc_recipients",
-        source_name="cms_aca",
-        measure_id="aptc_recipients",
-        value=value,
-        period_value=period_value,
-        geography_level="state",
-        geography_id=f"0400000US{fips}",
-        groupby_value_id=st,
-        layout_record_set_id=record_set_id,
-    )
-    fact["period"] = {"type": period_type, "value": period_value}
-    fact["observed_measure"]["unit"] = unit
-    return fact
-
-
 def _cms_country_aptc_recipients_fact(
     *,
     value: object,
@@ -3631,45 +3610,14 @@ def _cms_country_aptc_recipients_fact(
     return fact
 
 
-def _cms_avg_monthly_fact(
-    *,
-    st: str,
-    fips: str,
-    value: object,
-    period_value: int | str = 2024,
-    period_type: str = "calendar_year",
-    record_set_id: str = "cms_aca.oep2024.state_marketplace",
-    unit: str = "usd",
-    aggregation_method: str = "mean",
-    assertion: str = "observation",
-) -> dict[str, object]:
-    fact = _dynamic_ledger_fact(
-        source_record_id=f"{record_set_id}.{st}.average_monthly_aptc",
-        source_name="cms_aca",
-        measure_id="average_monthly_aptc",
-        value=0.0,
-        period_value=period_value,
-        geography_level="state",
-        geography_id=f"0400000US{fips}",
-        groupby_value_id=st,
-        layout_record_set_id=record_set_id,
-    )
-    fact["value"] = value
-    fact["period"] = {"type": period_type, "value": period_value}
-    fact["assertion"] = assertion
-    fact["aggregation"] = {"method": aggregation_method}
-    fact["observed_measure"]["unit"] = unit
-    return fact
-
-
 def test_cms_aca_derives_state_outlays_national_rollups_and_drops_stale_soi_ptc() -> (
     None
 ):
     """Decision d3800: CMS OEP 2024 state APTC recipients * average monthly APTC * 12
     produces 51 state outlays plus national outlays & recipient rollups sharing
-    the state hierarchy category, and drops older TY2022 IRS SOI PTC rows (while
-    ``supersede_stale_soi_ptc_with_cms_aca=False`` preserves them; ACS local
-    passed it until microcosm#1720)."""
+    the state hierarchy category, and drops older TY2022 IRS SOI PTC rows, which
+    the same facts without the CMS rows keep. The drop has no switch since
+    microcosm#1994."""
     from microcosm.build.us_runtime.fiscal_targets import US_STATE_FIPS_TO_POSTAL
 
     facts = list(packaged_reference_facts())
@@ -3827,18 +3775,27 @@ def test_cms_aca_derives_state_outlays_national_rollups_and_drops_stale_soi_ptc(
     for stale_id in stale_ids:
         assert stale_id not in spelled_source_specs
 
-    # P1-3: with supersession disabled, the SOI PTC controls stay intact. ACS
-    # local passed False until microcosm#1720; no build does now (microcosm#1994).
-    local_registry = compile_us_fiscal_target_registry(
-        facts,
+    # P1-3: without the CMS rows the SOI PTC controls stay intact, so the
+    # stale ids above are real rows that the CMS rows supersede. ACS local
+    # turned the supersession off until microcosm#1720; microcosm#1994 removed
+    # the switch.
+    without_cms = [
+        fact
+        for fact in facts
+        if fact.get("source", {}).get("source_name") != "cms_aca"
+        and fact.get("observed_measure", {}).get("source_name") != "cms_aca"
+    ]
+    assert len(without_cms) == len(facts) - 2 * len(US_STATE_FIPS_TO_POSTAL)
+    soi_registry = compile_us_fiscal_target_registry(
+        without_cms,
         target_period=2024,
         age_targets=True,
         allow_unaged_dollar_targets=True,
-        supersede_stale_soi_ptc_with_cms_aca=False,
     )
-    local_specs = {spec.name: spec for spec in local_registry.specs}
+    soi_specs = {spec.name: spec for spec in soi_registry.specs}
     for stale_id in stale_ids:
-        assert stale_id in local_specs
+        assert stale_id in soi_specs
+    assert not [spec for spec in soi_registry.specs if spec.family == "cms_aca"]
 
 
 def test_cms_aca_partial_feed_keeps_national_and_uncovered_state_soi_controls() -> None:

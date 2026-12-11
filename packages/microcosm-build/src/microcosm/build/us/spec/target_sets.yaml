@@ -59,8 +59,8 @@ products:
   modes:
   - id: state
     description: State SNAP, state Medicaid enrollment, the IRS SOI state rows outside the congressional-district
-      file and the Census Vintage 2025 state age groups, with each state's Census population total and its
-      PUMA ladder shares.
+      file, the Census Vintage 2025 state age groups and the CMS 2024 Marketplace APTC recipients of each
+      state, with each state's Census population total and its PUMA ladder shares.
     compiled:
     - id: snap
       families:
@@ -100,8 +100,8 @@ products:
         rationale: A country row has no state. A local mode keeps the rows of one state each
           (state_fips), and the national build calibrates to the country rows.
       - level: congressional_district
-        rationale: The default mode keeps the SOI state rows only. The modes totals, full and state_cd
-          keep the district rows (docs/us-acs-local-soi-target-surface.md has the history).
+        rationale: The default mode keeps the SOI state rows only. The modes full and state_cd keep the
+          district rows (docs/us-acs-local-soi-target-surface.md has the history).
       metadata:
         state_fips:
           present: true
@@ -127,62 +127,9 @@ products:
       rationale: 'The Census Vintage 2025 state age groups for July 1, 2024: fifteen groups in each state
         and DC (--families age, microcosm#1528). The test on the record set keeps these rows alone: the
         Vintage 2024 five-year state groups that the compile also holds stay with the national build.'
-    - id: population_state
+    - id: aca
       families:
-      - census_population
-      levels:
-      - state
-      left_out_levels:
-      - level: country
-        rationale: The national Census PEP age rows. A local mode keeps the rows of one state each, and
-          the national build calibrates to the country rows.
-      metadata:
-        target_role:
-          equals: population_total
-      rationale: Each state's population total, which the compile makes from the ladder input (--ladder)
-        as the sum of the state's age rows of the newest Census estimate in the compile, the Census PEP
-        Vintage 2025 age groups for July 1, 2024 (decision 4 of microcosm#1760, microcosm#1528). On when
-        --geographies names state.
-    - id: population_cd
-      families:
-      - census_population
-      levels:
-      - congressional_district
-      metadata:
-        target_role:
-          equals: population_total
-      rationale: Each 119th-Congress district's population, the 2020 PUMA ladder's share of its state's
-        total (target_nesting.nest_soi_levels, microcosm#1760). On when --geographies names cd.
-    - id: population_county
-      families:
-      - census_population
-      levels:
-      - county
-      metadata:
-        target_role:
-          equals: population_total
-      rationale: Each county's population, the 2020 PUMA ladder's share of its state's total on the run's
-        county column (target_nesting.nest_soi_levels, microcosm#1760). On when --geographies names county.
-  - id: totals
-    description: As state, but the SOI rows are every state-bearing row whose target role is not soi_fiscal_distribution,
-      at state and district level.
-    compiled:
-    - id: snap
-      families:
-      - usda_snap
-      levels:
-      - state
-      left_out_levels:
-      - level: country
-        rationale: A country row has no state. A local mode keeps the rows of one state each
-          (state_fips), and the national build calibrates to the country rows.
-      metadata:
-        state_fips:
-          present: true
-      rationale: State SNAP rows (--families snap).
-    - id: medicaid
-      families:
-      - cms_medicaid
+      - cms_aca
       levels:
       - state
       left_out_levels:
@@ -193,43 +140,12 @@ products:
         state_fips:
           present: true
         target_role:
-          equals: medicaid_enrollment
-      rationale: State Medicaid enrollment after the reviewed Rhode Island substitution (--families medicaid).
-    - id: soi
-      families:
-      - irs_soi
-      levels:
-      - state
-      - congressional_district
-      left_out_levels:
-      - level: country
-        rationale: A country row has no state. A local mode keeps the rows of one state each
-          (state_fips), and the national build calibrates to the country rows.
-      metadata:
-        state_fips:
-          present: true
-        target_role:
-          not_equals: soi_fiscal_distribution
-      rationale: 'An explicit opt-in: the jetsam-safe Option B of the Build L runbook. Every SOI fact
-        without a named role has the role soi_fiscal_distribution, so this mode drops the AGI bands and
-        the all-income state and district rows.'
-    - id: age
-      families:
-      - census_population
-      levels:
-      - state
-      left_out_levels:
-      - level: country
-        rationale: A country row has no state. A local mode keeps the rows of one state each
-          (state_fips), and the national build calibrates to the country rows.
-      metadata:
-        state_fips:
-          present: true
-        ledger_layout_record_set_spec_id:
-          equals: census_pep.v2025.state_resident_population_age_bands.v1
-      rationale: 'The Census Vintage 2025 state age groups for July 1, 2024: fifteen groups in each state
-        and DC (--families age, microcosm#1528). The test on the record set keeps these rows alone: the
-        Vintage 2024 five-year state groups that the compile also holds stay with the national build.'
+          equals: aca_ptc_recipients
+      rationale: 'The CMS 2024 Marketplace open enrollment APTC recipients of each state and DC (--families
+        aca, microcosm#1994): the counts that the ACS ACA take-up stage meets before the solve (acs_local_aca_take_up,
+        its cms_aca_aptc_recipients_by_state table), so the solve holds that match. The state outlay rows
+        that the compile derives from them (aca_spending) and the Marketplace enrollment rows (aca_enrollment)
+        stay with the national build: the stage meets neither.'
     - id: population_state
       families:
       - census_population
@@ -333,6 +249,25 @@ products:
       rationale: 'The Census Vintage 2025 state age groups for July 1, 2024: fifteen groups in each state
         and DC (--families age, microcosm#1528). The test on the record set keeps these rows alone: the
         Vintage 2024 five-year state groups that the compile also holds stay with the national build.'
+    - id: aca
+      families:
+      - cms_aca
+      levels:
+      - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
+      metadata:
+        state_fips:
+          present: true
+        target_role:
+          equals: aca_ptc_recipients
+      rationale: 'The CMS 2024 Marketplace open enrollment APTC recipients of each state and DC (--families
+        aca, microcosm#1994): the counts that the ACS ACA take-up stage meets before the solve (acs_local_aca_take_up,
+        its cms_aca_aptc_recipients_by_state table), so the solve holds that match. The state outlay rows
+        that the compile derives from them (aca_spending) and the Marketplace enrollment rows (aca_enrollment)
+        stay with the national build: the stage meets neither.'
     - id: population_state
       families:
       - census_population
@@ -436,6 +371,25 @@ products:
       rationale: 'The Census Vintage 2025 state age groups for July 1, 2024: fifteen groups in each state
         and DC (--families age, microcosm#1528). The test on the record set keeps these rows alone: the
         Vintage 2024 five-year state groups that the compile also holds stay with the national build.'
+    - id: aca
+      families:
+      - cms_aca
+      levels:
+      - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
+      metadata:
+        state_fips:
+          present: true
+        target_role:
+          equals: aca_ptc_recipients
+      rationale: 'The CMS 2024 Marketplace open enrollment APTC recipients of each state and DC (--families
+        aca, microcosm#1994): the counts that the ACS ACA take-up stage meets before the solve (acs_local_aca_take_up,
+        its cms_aca_aptc_recipients_by_state table), so the solve holds that match. The state outlay rows
+        that the compile derives from them (aca_spending) and the Marketplace enrollment rows (aca_enrollment)
+        stay with the national build: the stage meets neither.'
     - id: population_state
       families:
       - census_population
@@ -541,6 +495,25 @@ products:
       rationale: 'The Census Vintage 2025 state age groups for July 1, 2024: fifteen groups in each state
         and DC (--families age, microcosm#1528). The test on the record set keeps these rows alone: the
         Vintage 2024 five-year state groups that the compile also holds stay with the national build.'
+    - id: aca
+      families:
+      - cms_aca
+      levels:
+      - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
+      metadata:
+        state_fips:
+          present: true
+        target_role:
+          equals: aca_ptc_recipients
+      rationale: 'The CMS 2024 Marketplace open enrollment APTC recipients of each state and DC (--families
+        aca, microcosm#1994): the counts that the ACS ACA take-up stage meets before the solve (acs_local_aca_take_up,
+        its cms_aca_aptc_recipients_by_state table), so the solve holds that match. The state outlay rows
+        that the compile derives from them (aca_spending) and the Marketplace enrollment rows (aca_enrollment)
+        stay with the national build: the stage meets neither.'
     - id: county_soi
       families:
       - irs_soi
