@@ -493,7 +493,13 @@ company tax credits, and the profit step inverts that total, but the rules count
 the credit as taxable income, so without the flag it is counted on top. Compare
 corporation tax with HMRC before the credit, with or without the flag. Both were
 designed after trial figures were seen. The matching does not fix firms with
-1,000 or more staff, because the frame's turnover stops at £50m.
+1,000 or more staff, because the frame's turnover stops at £50m. T10p fails
+on thinned builds: on seeds 43 and 44 its count line (L3) misses by 2.74 and 2.37
+row weights in health and social care, against a limit of 2, because the rule
+carries count misses from education, whose rows stand for many more firms. Every
+other line passes. The share of private firms with a paybill above their turnover
+falls from 29% to 12%, and is still 77% at 1,000 or more staff. Later steps start
+from T5-ph and use neither flag.
 
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
