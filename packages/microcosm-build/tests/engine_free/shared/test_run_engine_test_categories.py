@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -48,6 +49,77 @@ def test_active_seconds_unions_overlapping_task_intervals() -> None:
 def test_timing_record_accepts_pytest_progress_prefix() -> None:
     assert parse_timing_record('.MICROCOSM_TIMING {"kind":"test"}') == {"kind": "test"}
     assert parse_timing_record("ordinary pytest output") is None
+
+
+@pytest.mark.parametrize("line_bytes", [1024**2, 20 * 1024**2], ids=["1MiB", "20MiB"])
+@pytest.mark.parametrize("returncode", [0, 1], ids=["pass", "fail"])
+def test_run_task_streams_long_lines_and_keeps_timings(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    line_bytes: int,
+    returncode: int,
+) -> None:
+    spec = TaskSpec("scenario", 2, (Path("test_long_output.py"),))
+    timings = (
+        {"kind": "test", "nodeid": "before", "wall_seconds": 0.25},
+        {"kind": "test", "nodeid": "after", "wall_seconds": 0.5},
+    )
+    script = "\n".join(
+        (
+            "import sys",
+            f"print({runner.TIMING_PREFIX + json.dumps(timings[0])!r})",
+            f"print('x' * {line_bytes})",
+            "print('after long line')",
+            f"print({runner.TIMING_PREFIX + json.dumps(timings[1])!r})",
+            "sys.stdout.write('final line without newline')",
+            f"sys.exit({returncode})",
+        )
+    )
+    create_subprocess = asyncio.create_subprocess_exec
+    process = None
+
+    async def start_output_process(*_args, **kwargs):
+        nonlocal process
+        process = await create_subprocess(sys.executable, "-c", script, **kwargs)
+        return process
+
+    monkeypatch.setattr(runner.asyncio, "create_subprocess_exec", start_output_process)
+
+    async def run() -> TaskResult:
+        try:
+            return await asyncio.wait_for(
+                runner.run_task(spec, suite_started=time.monotonic()), timeout=30
+            )
+        finally:
+            # Reap the child even when the old read loop fails mid-write.
+            if process is not None:
+                if process.returncode is None:
+                    process.kill()
+                await process.communicate()
+
+    result = asyncio.run(run())
+
+    assert (result.category, result.index, result.paths, result.returncode) == (
+        spec.category,
+        spec.index,
+        spec.paths,
+        returncode,
+    )
+    assert result.timings == timings
+    output = capsys.readouterr()
+    assert output.err == ""
+    lines = output.out.split("\n")
+    label = f"[{spec.label}]"
+    assert lines[:4] == [
+        f"{label} START files=1 test_long_output.py",
+        f"{label} " + "x" * line_bytes,
+        f"{label} after long line",
+        f"{label} final line without newline",
+    ]
+    outcome = "PASS" if returncode == 0 else f"FAIL ({returncode})"
+    assert lines[4].startswith(f"{label} {outcome} in ")
+    assert lines[4].endswith("s")
+    assert lines[5:] == [""]
 
 
 def _result(category: str, index: int, start: float, finish: float) -> TaskResult:
