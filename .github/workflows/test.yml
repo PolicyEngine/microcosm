@@ -44,9 +44,9 @@ defaults:
 # runner's batches replayed from microcosm#1754's timings give 25 to 37
 # minutes, plus the sync. engine-uk shards: 21.5 minutes of tests each in
 # #1754, plus the UK engine's import and the sync. engine-free shards: the job
-# took about 70 minutes on #2027, and the table records no engine-free file
-# yet, so each shard holds an equal number of files, which can leave one shard
-# twice another's length.
+# took about 70 minutes on #2027. With every file counted equally, its first
+# sharded run's shards took 9 to 22 minutes; the table now records the files
+# of the shards that passed there.
 
 # Every job names its runner image. `ubuntu-latest` is whichever image GitHub
 # assigns: on 2026-11-10 it gave one engine-free job ubuntu-26.04 and another

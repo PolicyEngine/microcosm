@@ -2543,14 +2543,25 @@ def test_the_plan_tests_run_in_the_shard_the_ruleset_names() -> None:
 
 @pytest.mark.parametrize("job", ["engine-us", "engine-uk"])
 def test_shards_of_measured_files_differ_by_less_than_the_largest_file(
-    job: str,
+    monkeypatch: pytest.MonkeyPatch, job: str
 ) -> None:
     """Each file goes to the shard with the fewest seconds so far, so after
-    each placement no shard holds more than another plus the file placed."""
+    each placement no shard holds more than another plus the file placed.
+
+    The bound holds for the files the table records. A test file added since
+    the table was last recorded counts as the median file, so this test splits
+    only the recorded files."""
 
     recorded = ci_test_plan.file_seconds()
-    files = ci_test_plan.selected_files_for_job(job)
-    assert all(ci_test_plan.repository_path(path) in recorded for path in files)
+    files = tuple(
+        path
+        for path in ci_test_plan.selected_files_for_job(job)
+        if ci_test_plan.repository_path(path) in recorded
+    )
+    assert len(files) > ci_test_plan.SHARD_COUNTS[job]
+    monkeypatch.setattr(
+        ci_test_plan, "selected_files_for_job", lambda planned_job: files
+    )
     loads = [
         sum(recorded[ci_test_plan.repository_path(path)] for path in shard)
         for shard in ci_test_plan.shard_assignment(job)
