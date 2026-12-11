@@ -1,0 +1,470 @@
+{
+  "kind": "uk_firm_pay_by_size_fixture",
+  "schema_version": 1,
+  "variant": "T5-ph (post hoc, after S3)",
+  "window_unstable": [
+    "50_99"
+  ],
+  "E4": "a report, not a stop (T5-ph, post hoc, after S3)",
+  "accessed": "2026-12-09",
+  "extraction_date": "2026-12-09T12:28:44Z",
+  "method": "Read from the downloaded workbook by tools/extract_uk_firm_ashe_size_table.py --extract (standard library OLE2/BIFF8 reader, no xlrd) after the T5 pre-registration was timestamped; none from memory. Values are the cells as published (pounds a week; jobs share in percent).",
+  "source": {
+    "publisher": "Office for National Statistics",
+    "reference": "user-requested data 004960",
+    "title": "Annual Survey of Hours and Earnings (ASHE) 2003 to 2015 - Estimates of weekly gross earnings by employer size band, UK",
+    "released": "2015-11-27",
+    "url": "https://www.ons.gov.uk/file?uri=/employmentandlabourmarket/peopleinwork/earningsandworkinghours/adhocs/004960annualsurveyofhoursandearningsashe2003to2015estimatesofweeklygrossearningsbyemployersizebanduk/earningsbyemployersizeband20032015_tcm77-425890.xls",
+    "file": "earningsbyemployersizeband20032015_tcm77-425890.xls",
+    "bytes": 78336,
+    "sha256": "45f2b05e7623971bbd264f5336123248ee6bbdd13fc3bbd784702d7f54247541",
+    "sheets": [
+      "Notes",
+      "Table A - Full-time",
+      "Table B - All"
+    ],
+    "table": "Table B - All (all employees)",
+    "block": "Mean gross weekly earnings (£)",
+    "header_row": 2,
+    "label_column": 0,
+    "columns": {
+      "2003": 3,
+      "2004": 6,
+      "2004 exc.": 4,
+      "2005": 7,
+      "2006": 8,
+      "2006*": 10,
+      "2007": 11,
+      "2008": 12,
+      "2009": 13,
+      "2010": 14,
+      "2011 soc00": 15,
+      "2011 soc10": 17,
+      "2012": 18,
+      "2013": 19,
+      "2014": 20,
+      "2015p": 21
+    },
+    "share_column": 23,
+    "share_block": "mean",
+    "share_blocks_with_values": [
+      "median",
+      "mean"
+    ],
+    "window": [
+      "2011 soc10",
+      "2012",
+      "2013",
+      "2014",
+      "2015p"
+    ]
+  },
+  "assumptions": {
+    "status": "assumed (beyond the source)",
+    "band_mapping": {
+      "1, 2-4, 5-9, 10-19": "below_20",
+      "20-49": "20_49",
+      "50-99": "50_99",
+      "100-199, 200-249": "100_249",
+      "250-499": "250_499",
+      "500-999": "500_999",
+      "1000+": "1000_plus",
+      "0": "factor 1"
+    },
+    "normalisation": "within each pay-level group (SIC section), the non-public weighted paybill is held"
+  },
+  "checks": {
+    "E1": {
+      "implied_all_mean": 508.08709999999996,
+      "published_all_mean": 508.2,
+      "gap_over_all": 0.00022215663124758883,
+      "limit": 0.05,
+      "holds": true
+    },
+    "E2": {
+      "band_share_total": 100.0,
+      "all_share": null,
+      "holds": true
+    },
+    "E3": {
+      "rho": {
+        "below_20": 0.7398937742840522,
+        "20_49": 0.9208452447095328,
+        "50_99": 0.9954382721976964,
+        "100_249": 1.0523170541339406,
+        "250_499": 1.0862582589191272,
+        "500_999": 1.1235598340665007,
+        "1000_plus": 1.0419237936075303
+      },
+      "range": [
+        0.3,
+        3.0
+      ],
+      "holds": true
+    },
+    "E4": {
+      "window_range": {
+        "below_20": 0.022007458740363584,
+        "20_49": 0.01891799969549479,
+        "50_99": 0.04093924761138279,
+        "100_249": 0.03825723158930461,
+        "250_499": 0.023926455444831296,
+        "500_999": 0.020454208309328203,
+        "1000_plus": 0.026515151515151603
+      },
+      "worst": 0.04093924761138279,
+      "limit": 0.04,
+      "holds": false
+    }
+  },
+  "memos": {
+    "E5": {
+      "below_20": {
+        "path": {
+          "2003": 0.8500742206828303,
+          "2004": 0.8679883945841392,
+          "2004 exc.": 0.8705070221375862,
+          "2005": 0.847918637653737,
+          "2006": 0.844726120416478,
+          "2006*": 0.8429545454545454,
+          "2007": 0.8312375909993381,
+          "2008": 0.8184699915469147,
+          "2009": 0.7876897483884384,
+          "2010": 0.7645611156685808,
+          "2011 soc00": 0.7533577533577533,
+          "2011 soc10": 0.7508210180623974,
+          "2012": 0.7445552615509872,
+          "2013": 0.7444643925792938,
+          "2014": 0.7288135593220338,
+          "2015p": 0.730814639905549
+        },
+        "range": 0.1416934628155524,
+        "last_minus_first": -0.11925958077728138,
+        "vintage_sensitive": true
+      },
+      "20_49": {
+        "path": {
+          "2003": 1.0049480455220188,
+          "2004": 0.9954061895551256,
+          "2004 exc.": 1.0019043084979766,
+          "2005": 0.9806054872280038,
+          "2006": 0.9850611136260751,
+          "2006*": 0.9838636363636363,
+          "2007": 0.9739686741672181,
+          "2008": 0.977810650887574,
+          "2009": 0.9480141401538782,
+          "2010": 0.9505742411812961,
+          "2011 soc00": 0.9415954415954416,
+          "2011 soc10": 0.9291871921182266,
+          "2012": 0.9259108487685731,
+          "2013": 0.9142230201476162,
+          "2014": 0.9102691924227319,
+          "2015p": 0.9246359700905156
+        },
+        "range": 0.09467885309928692,
+        "last_minus_first": -0.0803120754315032,
+        "vintage_sensitive": true
+      },
+      "50_99": {
+        "path": {
+          "2003": 1.09475507174666,
+          "2004": 1.06068665377176,
+          "2004 exc.": 1.0706974529873838,
+          "2005": 1.020340586565752,
+          "2006": 1.055454956994115,
+          "2006*": 1.0536363636363637,
+          "2007": 1.0386057798367527,
+          "2008": 1.0395181741335586,
+          "2009": 1.043044291952589,
+          "2010": 1.024200164068909,
+          "2011 soc00": 1.0250305250305252,
+          "2011 soc10": 1.0158045977011494,
+          "2012": 0.9914512517809893,
+          "2013": 0.9748653500897666,
+          "2014": 0.9992023928215354,
+          "2015p": 0.9958677685950413
+        },
+        "range": 0.11988972165689349,
+        "last_minus_first": -0.09888730315161876,
+        "vintage_sensitive": true
+      },
+      "100_249": {
+        "path": {
+          "2003": 1.1105888174171201,
+          "2004": 1.0853481624758219,
+          "2004 exc.": 1.1042608902642226,
+          "2005": 1.0905865657521288,
+          "2006": 1.0914440923494793,
+          "2006*": 1.0913636363636363,
+          "2007": 1.0822854621663358,
+          "2008": 1.076923076923077,
+          "2009": 1.074651694739031,
+          "2010": 1.0734208367514355,
+          "2011 soc00": 1.07000407000407,
+          "2011 soc10": 1.0759441707717572,
+          "2012": 1.0508854060655404,
+          "2013": 1.0478755236385398,
+          "2014": 1.0376869391824526,
+          "2015p": 1.049193231011413
+        },
+        "range": 0.07290187823466754,
+        "last_minus_first": -0.06139558640570719,
+        "vintage_sensitive": false
+      },
+      "250_499": {
+        "path": {
+          "2003": 1.1333498268184068,
+          "2004": 1.1107350096711797,
+          "2004 exc.": 1.1197333968102832,
+          "2005": 1.0998107852412489,
+          "2006": 1.0930285196921683,
+          "2006*": 1.0931818181818183,
+          "2007": 1.0957423339951466,
+          "2008": 1.1314454775993237,
+          "2009": 1.0865044707839469,
+          "2010": 1.0818293683347004,
+          "2011 soc00": 1.0828245828245828,
+          "2011 soc10": 1.069991789819376,
+          "2012": 1.0909831060451862,
+          "2013": 1.0935567524436467,
+          "2014": 1.0939182452642073,
+          "2015p": 1.0828414010232192
+        },
+        "range": 0.06335803699903075,
+        "last_minus_first": -0.05050842579518755,
+        "vintage_sensitive": false
+      },
+      "500_999": {
+        "path": {
+          "2003": 1.1021771400296883,
+          "2004": 1.0851063829787233,
+          "2004 exc.": 1.0933111164008569,
+          "2005": 1.0908230842005675,
+          "2006": 1.1238116794929833,
+          "2006*": 1.1236363636363635,
+          "2007": 1.1350099272005294,
+          "2008": 1.14010989010989,
+          "2009": 1.1443127469328342,
+          "2010": 1.1324856439704676,
+          "2011 soc00": 1.1261701261701262,
+          "2011 soc10": 1.1266420361247946,
+          "2012": 1.1331162222674538,
+          "2013": 1.1306602832635146,
+          "2014": 1.1126620139581256,
+          "2015p": 1.1147186147186148
+        },
+        "range": 0.05920636395411094,
+        "last_minus_first": 0.012541474688926524,
+        "vintage_sensitive": false
+      },
+      "1000_plus": {
+        "path": {
+          "2003": 0.9903513112320634,
+          "2004": 0.9932301740812379,
+          "2004 exc.": 0.9876219947631515,
+          "2005": 1.0042573320719017,
+          "2006": 0.9972838388411046,
+          "2006*": 0.9979545454545455,
+          "2007": 1.0033090668431501,
+          "2008": 1.0019019442096366,
+          "2009": 1.0143480973175296,
+          "2010": 1.0246103363412633,
+          "2011 soc00": 1.0303215303215303,
+          "2011 soc10": 1.0297619047619047,
+          "2012": 1.0360268674944026,
+          "2013": 1.0394973070017954,
+          "2014": 1.0480558325024925,
+          "2015p": 1.0562770562770563
+        },
+        "range": 0.06865506151390477,
+        "last_minus_first": 0.06592574504499282,
+        "vintage_sensitive": false
+      }
+    },
+    "E6": {
+      "below_20": 0.7200563644903711,
+      "20_49": 0.9264913104744011,
+      "50_99": 1.0075152653828088,
+      "100_249": 1.0615312353217472,
+      "250_499": 1.0803193987787694,
+      "500_999": 1.1218882104274306,
+      "1000_plus": 1.0643494598403005
+    },
+    "E7": {
+      "below_20": {
+        "rho_2015p": 0.730814639905549,
+        "abs_rho_minus_2015p": 0.009079134378503273
+      },
+      "20_49": {
+        "rho_2015p": 0.9246359700905156,
+        "abs_rho_minus_2015p": 0.0037907253809827957
+      },
+      "50_99": {
+        "rho_2015p": 0.9958677685950413,
+        "abs_rho_minus_2015p": 0.0004294963973449084
+      },
+      "100_249": {
+        "rho_2015p": 1.049193231011413,
+        "abs_rho_minus_2015p": 0.0031238231225276802
+      },
+      "250_499": {
+        "rho_2015p": 1.0828414010232192,
+        "abs_rho_minus_2015p": 0.0034168578959079543
+      },
+      "500_999": {
+        "rho_2015p": 1.1147186147186148,
+        "abs_rho_minus_2015p": 0.008841219347885954
+      },
+      "1000_plus": {
+        "rho_2015p": 1.0562770562770563,
+        "abs_rho_minus_2015p": 0.014353262669525968
+      }
+    }
+  },
+  "notes_sheet": [
+    {
+      "row": 0,
+      "col": 0,
+      "text": "Guide to time series from the Annual Survey of Hours and Earnings (ASHE)"
+    },
+    {
+      "row": 0,
+      "col": 9,
+      "text": "Changes over time"
+    },
+    {
+      "row": 1,
+      "col": 9,
+      "text": "Data for the latest year are provisional and will be revised when the provisional data for the following year are released. There have been a number of changes to the ASHE methodology over the years, which has resulted in three breaks in series: in 2004, 2006 and 2011. For these years figures are provided on both the old and new basis (see brief description below) and separated by a dashed line on the tables. Figures either side of a break are not directly comparable so caution should be exercised when interpreting long-term trends over time."
+    },
+    {
+      "row": 2,
+      "col": 0,
+      "text": "Coverage and timeliness"
+    },
+    {
+      "row": 3,
+      "col": 0,
+      "text": "ASHE covers employee jobs in the United Kingdom. It does not cover the self-employed, nor does it cover employees not paid during the reference period. \nWeekly estimates are provided for the pay period that included a specified date in April. They relate to employees on adult rates of pay, whose earnings for the survey pay period were not affected by absence. \n\nASHE is based on a 1% sample of jobs taken from HM Revenue and Customs' Pay As You Earn (PAYE) records. Consequently, individuals with more than one job may appear in the sample more than once."
+    },
+    {
+      "row": 8,
+      "col": 9,
+      "text": "2011 soc10"
+    },
+    {
+      "row": 8,
+      "col": 11,
+      "text": "2011 revised results on a SOC 2010 basis"
+    },
+    {
+      "row": 9,
+      "col": 9,
+      "text": "2011 soc00"
+    },
+    {
+      "row": 9,
+      "col": 11,
+      "text": "2011 provisional results on a SOC 2000 basis"
+    },
+    {
+      "row": 10,
+      "col": 9,
+      "text": "2006*"
+    },
+    {
+      "row": 10,
+      "col": 11,
+      "text": "2006 using 2007 methodology"
+    },
+    {
+      "row": 11,
+      "col": 9,
+      "text": "2004 exc."
+    },
+    {
+      "row": 11,
+      "col": 11,
+      "text": "2004 results excluding supplementary information"
+    },
+    {
+      "row": 12,
+      "col": 11,
+      "text": "2004 results reworked to be compatible with 2005 & 2006 results"
+    },
+    {
+      "row": 13,
+      "col": 0,
+      "text": "Definitions"
+    },
+    {
+      "row": 14,
+      "col": 0,
+      "text": "Mean - the mean is a measure of the average which is derived by summing the values for a given sample, and then dividing the sum by the number of observations (i.e. jobs) in the sample. In earnings distributions, the mean can be disproportionately influenced by a relatively small number of high-paying jobs.\n\nMedian - the median is the value below which 50% of jobs fall. It is ONS's preferred measure of average earnings as it is less affected by a relatively small number of very high earners and the skewed distribution of earnings. It therefore gives a better indication of typical pay than the mean.\n"
+    },
+    {
+      "row": 14,
+      "col": 9,
+      "text": "Rounding"
+    },
+    {
+      "row": 15,
+      "col": 9,
+      "text": "All figures are rounded to one decimal place; percentages are calculated using unrounded figures."
+    },
+    {
+      "row": 18,
+      "col": 9,
+      "text": "Useful links"
+    },
+    {
+      "row": 19,
+      "col": 9,
+      "text": "ASHE results - all editions"
+    },
+    {
+      "row": 20,
+      "col": 9,
+      "text": "Guidance and methodology"
+    },
+    {
+      "row": 21,
+      "col": 9,
+      "text": "ASHE low pay estimates - all editions"
+    },
+    {
+      "row": 22,
+      "col": 9,
+      "text": "ASHE pension statistics - all editions"
+    },
+    {
+      "row": 24,
+      "col": 0,
+      "text": "Annual changes"
+    },
+    {
+      "row": 24,
+      "col": 9,
+      "text": "Contact details"
+    },
+    {
+      "row": 25,
+      "col": 0,
+      "text": "It is important to note that estimates of the change from the previous year are not adjusted to account for changes in the composition of the labour market during that period. Such factors can influence the apparent change in medians or means independently of changes in individuals' earnings. For example, when there are more low-paying jobs in the labour market in one year compared to the previous year, this acts to decrease the median. Consequently, care should be taken when drawing conclusions about changes in pay for individuals over time."
+    },
+    {
+      "row": 25,
+      "col": 9,
+      "text": "For further information please contact the ASHE team:\nearnings@ons.gsi.gov.uk\n+44 (0)1633 456120"
+    }
+  ],
+  "tool": "tools/extract_uk_firm_ashe_size_table.py",
+  "command": ".venv/bin/python -I tools/extract_uk_firm_ashe_size_table.py --extract --xls '<download>/earningsbyemployersizeband20032015_tcm77-425890.xls' --access-date 2026-12-09 --out packages/microcosm-build/tests/fixtures/uk/firm_pay_by_size_2015 --post-hoc-t5ph",
+  "files": {
+    "ashe_weekly_pay_by_employer_size.csv": {
+      "sha256": "6848b079a4daf9bdac0d181dd433ac46e099238dc27e0b8022d3af335d30712a",
+      "bytes": 5312,
+      "rows": 144
+    }
+  }
+}
