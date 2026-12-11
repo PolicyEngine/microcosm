@@ -434,9 +434,9 @@ def test_jct_reform_batch_refuses_a_baseline_branch_reader_on_policyengine_us(
     """A JCT batch engine that computed a formula reading the ``baseline``
     branch is refused, in one batch, where the population-aggregate refusal is
     off. ``income_tax`` reaches none of those formulas on the installed engine,
-    so the engine here also computes ``medicaid_cost``, which reaches the
-    Medicaid state denominator: given ``reform=``, that denominator would be
-    read from the ``baseline`` branch."""
+    so the engine here also computes ``medicaid_cost``, which reaches
+    ``medicaid_slcsp_relative_cost_index`` (policyengine-us 2.180.7): given
+    ``reform=``, that index would be read from the ``baseline`` branch."""
 
     from policyengine_us import CountryTaxBenefitSystem, Microsimulation
 
@@ -455,7 +455,7 @@ def test_jct_reform_batch_refuses_a_baseline_branch_reader_on_policyengine_us(
         ValueError,
         match=(
             rf"{re.escape(reform_spec.measure)}.*household batch 1/1 computed "
-            rf"medicaid_slcsp_state_denominator@{builder.PERIOD}\."
+            rf"medicaid_slcsp_relative_cost_index@{builder.PERIOD}\."
         ),
     ):
         builder._reform_household_income_tax(

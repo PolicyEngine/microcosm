@@ -26,10 +26,10 @@ def test_watched_formula_lists_match_the_installed_engine(builder) -> None:
             *builder.POST_EXPORT_BEHAVIORAL_RESPONSE_PARAMETERS,
         }
     ), readers
-    # The two responses left to the parameter check read their own subtree.
+    # The responses left to the parameter check read their own subtree.
     sources = {
-        node.name: ast.get_source_segment(source, node)
-        for source, tree in modules
+        node.name: ast.unparse(node)
+        for _source, tree in modules
         for node in ast.walk(tree)
         if _is_variable_class(node)
     }
@@ -191,11 +191,13 @@ def test_additivity_guards_fire_on_the_installed_engine(builder, tmp_path) -> No
     engine computed (its holders' known periods) and what a real reform
     system sets (its parameter leaves), covering API behavior that the fake
     engine does not establish.
-    ``medicaid_cost`` reaches the Medicaid SLCSP state sums: two batches
-    refuse it, one batch scores the whole-file total, and a reform engine
-    refuses it even in one batch, because the state denominator reads the
-    baseline branch. A reform that moves the behavioral-response elasticities
-    is refused by name before a batch engine for that reform is built."""
+    ``medicaid_cost`` reaches ``medicaid_slcsp_relative_cost_index`` (through
+    ``medicaid_cost_if_enrolled`` in policyengine-us 2.180.7), whose cell means
+    sum over the whole population: two batches refuse it, one batch scores the
+    whole-file total, and a reform engine refuses it even in one batch,
+    because the index reads the baseline branch. A reform that moves the
+    behavioral-response elasticities is refused by name before a batch engine
+    for that reform is built."""
     from policyengine_core.reforms import Reform
     from policyengine_us import Microsimulation
 
@@ -216,7 +218,7 @@ def test_additivity_guards_fire_on_the_installed_engine(builder, tmp_path) -> No
         RuntimeError,
         match=(
             r"not batch-invariant: a batch engine computed .*"
-            r"medicaid_slcsp_state_denominator@2024 \(aggregates over"
+            r"medicaid_slcsp_relative_cost_index@2024 \(aggregates over"
         ),
     ):
         batched.open_consumer("guard", (key,))
@@ -231,7 +233,7 @@ def test_additivity_guards_fire_on_the_installed_engine(builder, tmp_path) -> No
     assert scored == pytest.approx(expected, rel=1e-12)
 
     # A reform that leaves the behavioral parameters alone passes that check
-    # and reaches an engine, which refuses the denominator.
+    # and reaches an engine, which refuses the relative cost index.
     static = Reform.from_dict(
         {"gov.irs.deductions.standard.amount.SINGLE": {"2024-01-01": 0}},
         country_id="us",
@@ -239,7 +241,7 @@ def test_additivity_guards_fire_on_the_installed_engine(builder, tmp_path) -> No
     with pytest.raises(
         RuntimeError,
         match=(
-            r"computed medicaid_slcsp_state_denominator@2024 \(reads the "
+            r"computed medicaid_slcsp_relative_cost_index@2024 \(reads the "
             r"engine's baseline branch, which a batch reform engine does not "
             r"carry\)"
         ),
