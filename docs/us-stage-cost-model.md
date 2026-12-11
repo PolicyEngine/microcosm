@@ -16,12 +16,15 @@ measured peak it reads 25% above it.
 
 ## What an entry holds
 
-One entry per telemetry stage, keyed by:
+One entry per telemetry stage, and one per worker pool the pooled-stage
+planner plans (below), keyed by:
 
 - the pipeline (`us_fiscal_refresh`, `us_puf_support_base`,
   `us_acs_multispine_staging`, `us_acs_local_release`);
 - the run kind (`release`, `dry_run`, `certification`, `build`);
-- the stage ID;
+- the stage ID: the telemetry stage's, or the pool's planner stage name
+  (`post_export_scoring`, `pooled_target_compilation`, or an input run's
+  name);
 - the sample fraction the run built at (1.0 for a full-size run);
 - for a pooled stage, the batch band: up to 2,000 households (`up_to_2000`) or
   more (`over_2000`). A whole-file batch, or a batch size not known, counts as
@@ -84,6 +87,11 @@ first of these that the run sent:
    - CPU time is the difference between the two events' CPU totals. It is
      left out when negative.
 
+One more source is not one of these fallbacks: `pool_report`, a worker
+pool's own report of the largest footprint it read from any worker
+(`peak_worker_memory_bytes`). It is the only source of the worker peak of
+the release build's target compilation and input-run pools (below).
+
 The tree holds the build's own process, so when the two peaks have the same
 measure the tree's peak is at least the process's. This matters for a base
 step shorter than a heartbeat interval: the base sends its events before and
@@ -127,6 +135,46 @@ The batch band comes from the plan's `maximum_batch_size`. The pooled-stage
 planner (`microcosm.build.pool_planner`, tracker task 2.6 · 2) finds its
 figures with the same boundary (`find` with the run's batch size), so the
 planned worker peak and the measured one split batches the same way.
+
+### Target compilation's and the input runs' pools
+
+The release build (`us_fiscal_refresh` / `release`) runs target compilation
+and its population-wide input runs in worker pools that the pooled-stage
+planner plans when each starts (tracker task 2.6 · 5). Each pool has its own
+pooled entries, one per batch band: `pooled_target_compilation`, and one per
+input run under the run's name (`december_ssi_amounts`, `aca_source_inputs`,
+`medicaid_eligibility`, `snap_eligibility`,
+`other_health_insurance_premiums`). The release stage's own entries, such as
+`target_compilation` and `medicaid_take_up`, stay as they are and are read
+as before.
+
+Each pool reports its plan and, once it has closed, its plan, units and the
+pool's report, as progress within its telemetry stage: target compilation
+under the detail `target_compilation_workers` (stages `target_compilation`
+and, for the export audit's compilation, `post_export_audit`), and each
+input run under `input_run_workers`, by its record name (stages
+`ssi_take_up`, `source_inputs`, `medicaid_take_up`, `snap_state_take_up`,
+`other_health_insurance_inputs`, and the reruns after calibration in
+`take_up_final_diagnostics` and `medicaid_final_diagnostics`). A rerun after
+calibration counts as its run. For every pool whose report reached
+telemetry and whose telemetry stage completed, the reading takes:
+
+- the largest worker peak the pools' reports read (source `pool_report`);
+- the build process's and the tree's largest peaks from the figures those
+  telemetry stages sent when they ended (`stage_end_figures`). Those stages
+  hold other work besides the pool, so these peaks cover all of it;
+- no CPU or wall seconds, for the same reason.
+
+The batch band comes from the plan's `maximum_batch_size`, and the sample
+fraction from the build's resource plan, so a sample build's pools have
+entries of their own, which the planner reads before the full-size ones
+when it plans a sample build at the same fraction. Target compilation's two
+pools in one build, and an input run and its rerun, give
+one reading per band. A plan that ran in the build process, a pool that
+reported no worker peak, a stage that failed or did not end, and a
+certification run give none. A pool's report travels in one telemetry event,
+whose details the emitter drops above 8 KiB (`MAX_TELEMETRY_DETAILS_BYTES`),
+so a pool with many failed attempts listed may give none either.
 
 ### Sample runs and household limits
 
@@ -197,6 +245,15 @@ These entries are unmeasured, with their reasons:
 - the local-area release's five stages (`materialize`, `calibrate`, `qa`,
   `finalize`, `package`): its only run, on 4 December 2026, stopped reporting
   during `materialize`.
+- target compilation's and the five input runs' pools
+  (`pooled_target_compilation` and the runs' names), in both batch bands,
+  added with tracker task 2.6 · 5, after the model was last refreshed.
+  Target compilation sends its pool's report from that task on; the input
+  runs have sent theirs since tracker task 2.3 · 2, so the next refresh
+  reads any full-size release build since then that ran them in the pool.
+  Until a refresh reads one, the pooled-stage planner plans their workers
+  with post-export scoring's interim figure (tracker decision 1.4 · 6), and
+  the build process from its footprint when the stage starts.
 
 The model has no entries for:
 

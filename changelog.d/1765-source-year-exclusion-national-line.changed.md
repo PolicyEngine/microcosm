@@ -1,0 +1,1 @@
+The reviewed degenerate-column exclusion for `household.source_year` now covers the national line only. The pooled local line reads three FRS vintages, so the column carries each household's survey year there, as it does in the US pool (#1765).
