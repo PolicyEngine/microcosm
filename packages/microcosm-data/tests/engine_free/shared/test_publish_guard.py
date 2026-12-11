@@ -114,7 +114,9 @@ def test_a_build_whose_own_checks_ran_is_not_refused_for_its_reform_validation(
 def test_a_recertification_is_refused_before_any_check(tmp_path, overrides):
     """Microcosm no longer publishes US compatibility recertifications, so
     upload refuses one first, whatever its files and overrides, and names
-    policyengine.py's compatibility check, which replaces them."""
+    policyengine.py's compatibility check, which replaces them. The build is
+    also marked as smoke output, which the next check refuses, so the
+    refusal shows which check ran first."""
     from microcosm.data.compatibility_recertification import (
         RECERTIFICATION_RELEASE_TYPE,
     )
@@ -123,13 +125,24 @@ def test_a_recertification_is_refused_before_any_check(tmp_path, overrides):
     (tmp_path / "release_manifest.json").write_text(
         json.dumps({"release_type": RECERTIFICATION_RELEASE_TYPE, "build": "x"})
     )
-    _write_bm(tmp_path, _checked({"staging": {"enabled": False, "reason": "x"}}))
+    _write_bm(
+        tmp_path,
+        _checked(
+            {
+                "non_release": True,
+                "release_posture": "non_release_smoke",
+                "staging": {"enabled": False, "reason": "x"},
+            }
+        ),
+    )
+    assert _non_release_artifact(tmp_path) is True
 
     refusal = publication_refusal(tmp_path, **overrides)
 
     assert refusal is not None
     assert refusal.startswith("refusing to publish: ")
     assert "scripts/bundle.py check-compatibility" in refusal
+    assert "smoke" not in refusal
 
 
 @pytest.mark.parametrize("release_type", [None, "untyped", "calibration"])

@@ -57,17 +57,12 @@ def _engine(aggregates, known, **links):
             raise KeyError(name)
         return SimpleNamespace(get_known_periods=lambda: known.get(name, []))
 
-    return SimpleNamespace(
-        get_holder=get_holder,
-        tax_benefit_system=SimpleNamespace(variables=set(aggregates)),
-        **links,
-    )
+    return SimpleNamespace(get_holder=get_holder, **links)
 
 
 def test_engine_known_periods_walks_every_engine_it_reaches() -> None:
-    """With its defaults, as the release tool and the household batches call
-    it, the walk covers branches and raises on a variable an engine does not
-    define."""
+    """The walk covers branches, as the release tool and the household
+    batches need, and raises on a variable an engine does not define."""
     from microcosm.data.us_engine_variables import engine_known_periods
 
     aggregates = ("household_income_decile", "medicaid_slcsp_state_denominator")

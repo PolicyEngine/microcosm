@@ -2943,7 +2943,7 @@ def test_the_contract_refuses_a_compatibility_recertification(
     release_dir: Path,
 ) -> None:
     """Microcosm no longer publishes US compatibility recertifications: the
-    contract refuses one, before any other check, and names policyengine.py's
+    contract refuses one, with that one failure, and names policyengine.py's
     compatibility check, which replaces them."""
     national = _as_us_build_folder_release(release_dir)
     write_us_release_certification(national)

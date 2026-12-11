@@ -243,8 +243,8 @@ class _NoEmitter:
 
 
 def _a_recertification_build(tmp_path, monkeypatch):
-    """A national release directory whose build reads as a recertification,
-    with its checks passing."""
+    """A national release directory whose build reads as a
+    recertification."""
     from microcosm.data import compatibility_recertification
 
     release_dir = tmp_path / "microcosm-us-2024-national"
@@ -261,12 +261,6 @@ def _a_recertification_build(tmp_path, monkeypatch):
     monkeypatch.setattr(
         release_publication, "_refuse_pointer_files", lambda _repo: None
     )
-    monkeypatch.setattr(
-        release_publication,
-        "prepare_build_folder_release",
-        lambda path, **_kwargs: _prepared(path),
-    )
-    monkeypatch.setattr(release_publication, "_hub_api", lambda: object())
     monkeypatch.setattr(
         compatibility_recertification, "is_recertification", lambda _path: True
     )

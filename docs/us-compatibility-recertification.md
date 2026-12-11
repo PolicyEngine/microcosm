@@ -17,7 +17,8 @@ rebuild.
 
 The tool that built and scored recertifications and the code that certified
 them are gone. `microcosm.data.compatibility_recertification` keeps only the
-release type and `is_recertification`, so Microcosm can still recognise one:
+release type, `is_recertification` and the refusal text
+(`NO_LONGER_PUBLISHED`), so Microcosm can still recognise and refuse one:
 
 - `microcosm-publish-release-build` refuses a recertification before any
   other check, with or without `--preflight-only` or `--make-current`, and

@@ -559,6 +559,13 @@ def test_publication_refuses_compatibility_recertification(
             make_current="--make-current" in arguments,
             client=_NoEmitter(),
         )
+    # Without a client the offline refusal runs too; the recertification's
+    # refusal comes before it.
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    with pytest.raises(ValueError, match="scripts/bundle.py check-compatibility"):
+        release_publication.publish_release_build(
+            release_dir, make_current="--make-current" in arguments
+        )
     assert checks_run == []
     assert environment.calls == []
 

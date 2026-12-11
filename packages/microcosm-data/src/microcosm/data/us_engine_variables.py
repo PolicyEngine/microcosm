@@ -1,8 +1,10 @@
 """US engine rules the release tool and the household batches share.
 
-The US release tool (``tools/build_us_fiscal_refresh_release.py``) and
-:mod:`microcosm.build.us_runtime.household_batches` read these from here,
-since the data package cannot import the tool (microcosm#1585):
+The US release tool (``tools/build_us_fiscal_refresh_release.py``),
+:mod:`microcosm.build.us_runtime.household_batches` and the household
+measures tool (``tools/us_household_measures.py``, which reads
+:func:`engine_known_periods`) read these from here, since the data package
+cannot import the release tool (microcosm#1585):
 
 - :data:`POPULATION_AGGREGATE_VARIABLES`, the formulas that aggregate over a
   simulation's whole population, which a household-batch engine refuses to
@@ -16,6 +18,11 @@ since the data package cannot import the tool (microcosm#1585):
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import ArrayLike, NDArray
 
 __all__ = [
     "POPULATION_AGGREGATE_VARIABLES",
@@ -35,7 +42,9 @@ POPULATION_AGGREGATE_VARIABLES = (
 )
 
 
-def engine_known_periods(simulation, variables: Sequence[str]) -> set[tuple[str, str]]:
+def engine_known_periods(
+    simulation: Any, variables: Sequence[str]
+) -> set[tuple[str, str]]:
     """The ``(variable, period)`` values an engine, or any engine it reaches, holds.
 
     The walk covers live branches, the ``_target_materialization_branches``
@@ -83,7 +92,7 @@ _LOSS_SOURCES = frozenset(
 )
 
 
-def signed_component(values, source_variable: str):
+def signed_component(values: ArrayLike, source_variable: str) -> NDArray[np.float64]:
     """The part of a signed SOI value its row scores, as the release tool does."""
 
     import numpy as np
