@@ -1455,6 +1455,12 @@ runs as a full build. `--sample-receipt` reads only the base sampler's
 receipt for now, so a base built on a sample does not yet run through the
 release, and the refusal says so.
 
+The pool build (`tools/build_us_multispine_pool.py`) refuses an ASEC raw
+stage whose `source_receipt.sources` records a `sample`, before it reads any
+other input. A pool has no receipt beside it, and the release runs a pool's
+manifest as a full build, so a pool starts only from a full base build. A
+sampled base build's own resume still reads its raw stage.
+
 ## Running the release on a base sample
 
 `--sample-receipt` runs the national release on that sample. Pass the
