@@ -1291,6 +1291,81 @@ def test_pool_tool_structurally_accepts_only_the_raw_stage_loader(
     assert "pre_clone_enrichment" not in source
 
 
+def test_the_pool_refuses_a_raw_stage_built_on_a_sample(
+    pool_tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # microcosm#2029: a base build on a sample records each sampled year's
+    # draw under source_receipt.sources in its ASEC raw stage. A pool built
+    # from that raw stage would publish a manifest the release runs as a full
+    # build, so the pool refuses it before it reads any other input.
+    raw_stage_frame = object()
+    full_sources = [
+        {"year": 2023, "path": "/inputs/asec_2023.h5", "sha256": "a" * 64},
+        {"year": 2024, "path": "/inputs/asec_2024.h5", "sha256": "b" * 64},
+    ]
+    sampled_sources = copy.deepcopy(full_sources)
+    sampled_sources[1]["sample"] = {"fraction": 0.05, "seed": 7}
+    other_input_reads: list[str] = []
+
+    def raw_stage_recording(sources: list[dict[str, object]]):
+        def load_raw_stage(_path: Path):
+            receipt = {"kind": "pooled_asec", "sources": sources}
+            return raw_stage_frame, {"source_receipt": receipt}
+
+        return load_raw_stage
+
+    def recorded_read(input_name: str, result: object):
+        def read_input(*_args, **_kwargs):
+            other_input_reads.append(input_name)
+            return result
+
+        return read_input
+
+    acs_native = SimpleNamespace(frame=object(), native_inputs={})
+    for attribute, input_name, result in (
+        ("AcsPumsSource", "acs_source", object()),
+        ("build_acs_pums_unit_frame", "acs_pums", (object(), {})),
+        ("map_acs_native_inputs", "acs_native", acs_native),
+        ("load_acs_2022_rent_donor", "acs_rent_donor", pd.DataFrame()),
+        ("_load_puf_donor", "puf_donor", (pd.DataFrame(), {})),
+    ):
+        monkeypatch.setattr(pool_tool, attribute, recorded_read(input_name, result))
+    args = SimpleNamespace(
+        asec_raw_stage_h5=tmp_path / "asec_raw_stage.h5",
+        acs_household_zip=tmp_path / "household.zip",
+        acs_person_zip=tmp_path / "person.zip",
+        acs_rent_h5=tmp_path / "rent.h5",
+    )
+    acs_source_manifest = SimpleNamespace(vintage=2024)
+
+    monkeypatch.setattr(
+        pool_tool, "load_asec_raw_stage_checkpoint", raw_stage_recording(full_sources)
+    )
+    loaded = pool_tool._load_inputs(args, acs_source_manifest=acs_source_manifest)
+    assert loaded.asec is raw_stage_frame
+    assert other_input_reads == [
+        "acs_source",
+        "acs_pums",
+        "acs_native",
+        "acs_rent_donor",
+        "puf_donor",
+    ]
+
+    other_input_reads.clear()
+    monkeypatch.setattr(
+        pool_tool,
+        "load_asec_raw_stage_checkpoint",
+        raw_stage_recording(sampled_sources),
+    )
+    with pytest.raises(
+        ValueError, match=r"built on a sample \(income years \[2024\]\)"
+    ):
+        pool_tool._load_inputs(args, acs_source_manifest=acs_source_manifest)
+    assert other_input_reads == []
+
+
 def test_checkpoint_root_defaults_alongside_out_and_accepts_override(
     pool_tool: ModuleType,
     tmp_path: Path,
