@@ -1318,6 +1318,9 @@ def _lcfs_donors() -> tuple[pd.DataFrame, pd.DataFrame]:
     household["b1751"] = np.where(prepay, 5.0 + rows % 2, 0.0)
     household["b1701"] = np.where(prepay & (rows.astype(int) % 12 == 1), 3.0, 0.0)
     household["b017"] = np.where(rows.astype(int) % 10 == 7, 2.5, 0.0)
+    # The licence fee paid (b181) on four diaries in five, which the TV licence
+    # flag step reads (microcosm#2040).
+    household["b181"] = np.where(rows.astype(int) % 5 == 3, 0.0, 3.26)
     for position, source in enumerate(
         (
             "p601",
@@ -1391,6 +1394,9 @@ def _lcfs_donors() -> tuple[pd.DataFrame, pd.DataFrame]:
             "p047p": 1.0 + rows / 5.0,
             "p037p": rows / 10.0,
             "p049p": 4.0 + rows / 4.0,
+            # Each diary household's one member's age (a005p), 20 to 89, for
+            # the licence step's oldest-member age band (microcosm#2040).
+            "a005p": 20 + (rows.astype(int) * 7) % 70,
         }
     )
     return pd.DataFrame(household), person
