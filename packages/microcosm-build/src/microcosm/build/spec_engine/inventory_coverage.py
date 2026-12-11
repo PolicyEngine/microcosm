@@ -361,12 +361,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "7c8d3cd358e4e3a990c8051d34ecbfec0be67f9f66ddd07225ef68ad5f31467a",
     "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": '1d5478cc347078debb5e0aaefbeba55c9451c260141b2a93fb1e44e47ec4f88d',
+    "full_checkpoint": 'e8091a1673f9f033cf2b3093e027a51a89f54839318a7995d032df59720de515',
     "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
     "graph_nodes": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": 'fca16da60176bc7acde25141c3c5c27cf6b3f669a5860890ff9058fd8aee8ca2',
+    "late_resource_semantics": 'e8f66b3052c62c047254b6583f8bc0b449e70b737f08923c3ee64ef685836214',
     "late_schedule": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -461,9 +461,9 @@ EXPECTED_HASHES = {
     # microcosm#1760's crosswalk for each source plan moves both again:
     # congressional_district_geography reads a district id of any plan's
     # prefix, as the 118th plan's district file needs; no draw changes.
-    "seed_map": 'c16facbd73d309551fb3f8e1ab832846f7ecc2ec0865aecfdaf8a744ed1d08ab',
-    "seed_protocol": '93f63d18506dbe2709977510d0ff4a1acd01a49f84360c504b8a835a3f463ed6',
-    "source_manifest": '5d1ac3f08693de4aae839a5044f7db64debc988c3967e623a62cef821a05c95d',
+    "seed_map": '8e747d6d36157027c9ce1e2b23cca5af38cc83e09077eb7393931399a20ad6d7',
+    "seed_protocol": '70f404d4c53bfc035068c94244d2357f31c2adffbc29fa8cde920c1181b63b42',
+    "source_manifest": '866bd0c9f353ed8676559866e6f1338ec49beb8e96e6ac9d14c3d367d0c3e0ac',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
