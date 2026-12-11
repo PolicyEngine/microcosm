@@ -459,6 +459,7 @@ def test_next_steps_text_names_py_certify_build(tmp_path):
     assert _promote_line(text) == f"promote: {cut.promote_command(paths)}"
     assert "tools/certify_uk" not in text
 
+
 def _releases_json(tmp_path: Path, builds: Mapping[str, bool]) -> Path:
     """A ``releases.json`` listing ``builds`` (name: withdrawn) of the release."""
 
