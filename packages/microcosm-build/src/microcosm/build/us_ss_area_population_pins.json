@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "repository": "PolicyEngine/chronicle",
+  "commit": "00151520f356529d93725ccda1167d9fa2cb6454",
+  "registrations": {
+    "ssa": {
+      "source_id": "ssa",
+      "package_id": "ssa-trustees-population-tr2024",
+      "registration_kind": "raw_only",
+      "manifest_path": "db/data/ssa/trustees_population_tr2024_raw_only/manifest.yaml",
+      "file_key": "population",
+      "filename": "SSPopJul_TR2024.csv",
+      "path": "db/data/ssa/trustees_population_tr2024_raw_only/SSPopJul_TR2024.csv",
+      "sha256": "cb6ab96eba35554e92e279e839662106602078ba7ff0dfaa306a8a0ca5a919e5",
+      "size_bytes": 1294096,
+      "vintage": "ssa_tr2024"
+    },
+    "cbo": {
+      "source_id": "cbo",
+      "package_id": "cbo-ss-area-population-2026-01",
+      "registration_kind": "raw_only",
+      "manifest_path": "db/data/cbo/ss_area_population_2026_01_raw_only/manifest.yaml",
+      "file_key": "population",
+      "filename": "ss_area_population_2026-01.csv",
+      "path": "db/data/cbo/ss_area_population_2026_01_raw_only/ss_area_population_2026-01.csv",
+      "sha256": "9f0d8b9032e177f05d3b3dbf853e3fa34c3333098e31845276c45bc55b23dfe0",
+      "size_bytes": 1756575,
+      "vintage": "cbo_2026_01"
+    }
+  }
+}

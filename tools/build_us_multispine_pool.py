@@ -184,6 +184,7 @@ from microcosm.build.us_runtime.multispine_pool import (
     MultispinePoolCheckpoint,
     MultispinePoolResult,
     PoolStageOutput,
+    assert_no_model_simulated_take_up_columns,
     complete_multispine_source_inputs,
     derive_multispine_pool_inputs,
     materialize_multispine_agreement_outputs,
@@ -4190,10 +4191,7 @@ def _checkpoint_missing_person_outputs(
         str(column.get("name")) for column in person if isinstance(column, Mapping)
     }
     missing: list[str] = []
-    if (
-        "is_household_head" in present
-        and US_UNMARRIED_PARTNER_FLAG not in present
-    ):
+    if "is_household_head" in present and US_UNMARRIED_PARTNER_FLAG not in present:
         missing.append(US_UNMARRIED_PARTNER_FLAG)
     if stage in _POST_SOURCE_OPERATOR_CHECKPOINT_STAGES:
         legacy = [
@@ -5299,6 +5297,14 @@ def build_stacked_pool(
             simulation_frame,
             boundary="stacked pool simulated evaluation resume",
         )
+        assert_no_model_simulated_take_up_columns(
+            current,
+            boundary="stacked pool simulated persistent resume",
+        )
+        assert_no_model_simulated_take_up_columns(
+            simulation_frame,
+            boundary="stacked pool simulated evaluation resume",
+        )
         assert_stacked_tail_cells_preserved(simulation_frame, tail_manifest)
 
     terminal_evidence = EvidenceContext(
@@ -5790,6 +5796,10 @@ def _write_outputs(
         "publication_run_id": publication_run_id,
         "agreement_gate": _agreement_payload(result),
     }
+    assert_no_model_simulated_take_up_columns(
+        result.frame,
+        boundary="multispine pool publication",
+    )
     try:
         write_nullable_us_h5(
             result.frame,
@@ -5939,6 +5949,10 @@ def _write_stacked_outputs(
         "agreement_gate": gates,
         "worker_execution_authentication": worker_execution_authentication,
     }
+    assert_no_model_simulated_take_up_columns(
+        result.frame,
+        boundary="stacked pool publication",
+    )
     try:
         write_nullable_us_h5(
             result.frame,

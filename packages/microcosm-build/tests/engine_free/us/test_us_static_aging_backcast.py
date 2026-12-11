@@ -958,10 +958,12 @@ def test_series_files_are_read_strictly(tmp_path):
 
 
 SS_PATH = "calibration.gov.irs.soi.social_security"
-#: The policyengine-us version uv.lock pins, which ENGINE_OUTTURNS lists.
+#: A policyengine-us version that ENGINE_OUTTURNS lists: the one these tests'
+#: engine values were read from. uv.lock now pins 2.180.7, whose population
+#: file and three ENGINE_OUTTURNS files are the same as 2.145.3's.
 ENGINE_VERSION = "2.145.3"
 POPULATION_PATH = "calibration.gov.census.populations.total"
-#: The pinned policyengine-us 2.145.3 population parameter
+#: The policyengine-us 2.145.3 population parameter
 #: (calibration/gov/census/populations/total.yaml, CBO's Demographic Outlook).
 ENGINE_POPULATION = {
     2022: 339_654_000.0,
@@ -969,9 +971,9 @@ ENGINE_POPULATION = {
     2024: 346_588_000.0,
     2025: 349_806_000.0,
 }
-#: The pinned engine's SOI Social Security total after tax year 2021: the TY2021
-#: SOI value grown by calibration/gov/cbo/social_security.yaml, which holds
-#: SSA Table 4.A3 calendar-year payments (millions) through 2023.
+#: policyengine-us 2.145.3's SOI Social Security total after tax year 2021: the
+#: TY2021 SOI value grown by calibration/gov/cbo/social_security.yaml, which
+#: holds SSA Table 4.A3 calendar-year payments (millions) through 2023.
 ENGINE_SOI_SOCIAL_SECURITY = {
     year: 791_161_174_000 * payments / 1_133_191
     for year, payments in {2022: 1_231_707, 2023: 1_379_268}.items()
@@ -1270,7 +1272,7 @@ def test_static_aging_settings_are_the_annual_builders():
 
 
 def test_engine_totals_holding_ssa_payments_are_named_by_them(monkeypatch, tmp_path):
-    """ENGINE_OUTTURNS says the pinned engine's SOI Social Security total grows
+    """ENGINE_OUTTURNS says the listed engine's SOI Social Security total grows
     as SSA Table 4.A3 calendar-year payments from 2021 to 2023: a method grown
     by it is fitted to those payments. From 2024 it holds CBO's projection and
     keeps the engine's name."""

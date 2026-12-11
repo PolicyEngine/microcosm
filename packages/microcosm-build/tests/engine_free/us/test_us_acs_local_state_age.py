@@ -4,9 +4,11 @@ Against Census estimates, state slices of the ACS local-area release counted
 too many children and too few adults: the release calibrated to no age
 target, and its state populations came from the 2020 Census. The ``age``
 family binds fifteen Census Vintage 2025 age groups in every state and DC at
-July 1, 2024 (PolicyEngine/chronicle#417), moves each state's population
-target to the same estimates' total, and scales the state's congressional
-districts with it, so a state's age groups, total and districts agree.
+July 1, 2024 (PolicyEngine/chronicle#417). The local compile always holds the
+groups, and its population tier makes each state's population target the sum
+of them, the newest Census estimate that it holds, and each district's the
+ladder's share of that total (decision 4 of microcosm#1760), so a state's age
+groups, total and districts agree with or without the family.
 
 Properties these tests check for generated inputs:
 
@@ -17,10 +19,10 @@ Properties these tests check for generated inputs:
   surface check names every state that breaks either.
 - A household counts its members in a group's half-open age range, and only
   in its own state, so the fifteen groups count each person once.
-- Moving to new state totals sets each state's level and keeps each district's
-  share of its state. A state's districts sum exactly to a whole-number total,
-  the only kind Census publishes, and on the county rung its counties sum to
-  that total within rounding.
+- The materialize stage binds the groups, and the compile's population rows
+  are their sums and the ladder's district shares of them.
+  ``test_us_national_soi_nesting.py`` and ``test_us_target_nesting_county.py``
+  test the population tier itself.
 """
 
 from __future__ import annotations
@@ -502,179 +504,30 @@ def test_the_groups_count_each_person_once(people) -> None:
         assert counted[spec.name].tolist() == direct
 
 
-# --- State totals, districts and counties -----------------------------------
-
-
-@st.composite
-def _ladders(draw):
-    """Ladder state and district populations, and new state totals."""
-
-    states = sorted(
-        draw(st.sets(st.sampled_from([1, 2, 6, 11, 36, 48, 56]), min_size=1))
-    )
-    ladder_states, districts, totals = {}, {}, {}
-    for state in states:
-        count = draw(st.integers(1, 6))
-        people = draw(
-            st.lists(st.integers(1, 3_000_000), min_size=count, max_size=count)
-        )
-        for number, value in enumerate(people, start=1):
-            districts[state * 100 + number] = float(value)
-        ladder_states[state] = float(sum(people))
-        totals[state] = float(draw(st.integers(1, 60_000_000)))
-    return ladder_states, districts, totals
-
-
-@_SETTINGS
-@given(_ladders())
-def test_new_state_totals_keep_each_districts_share(case) -> None:
-    module = _tool()
-    ladder_states, districts, totals = case
-    populations = {
-        "state": dict(ladder_states),
-        "cd": dict(districts),
-        "other": {7: 3.0},
-    }
-    before = json.dumps(populations, sort_keys=True)
-
-    moved = module.with_state_population_totals(populations, ladder_states, totals)
-
-    assert json.dumps(populations, sort_keys=True) == before  # inputs untouched
-    assert moved["other"] == {7: 3.0}
-    assert moved["state"] == totals
-    assert set(moved["cd"]) == set(districts)
-    for state, total in totals.items():
-        block = [code for code in districts if code // 100 == state]
-        assert math.fsum(moved["cd"][code] for code in block) == total
-        for code in block:
-            assert moved["cd"][code] > 0
-            assert moved["cd"][code] / total == pytest.approx(
-                districts[code] / ladder_states[state], rel=1e-9
-            )
-
-
-def test_the_largest_district_takes_the_rounding_residual() -> None:
-    module = _tool()
-    districts = {601: 696906.0, 602: 493818.0, 603: 2667697.0}
-    ladder_states = {6: math.fsum(districts.values())}
-    total = 55186284.0
-    scaled = {
-        code: total * value / ladder_states[6] for code, value in districts.items()
-    }
-    # Plain scaling leaves these districts summing to 55186283.99999999.
-    assert math.fsum(scaled.values()) != total
-
-    moved = module.with_state_population_totals(
-        {"state": ladder_states, "cd": districts}, ladder_states, {6: total}
-    )
-
-    assert math.fsum(moved["cd"].values()) == total
-    assert moved["cd"][601] == scaled[601]
-    assert moved["cd"][602] == scaled[602]
-    assert moved["cd"][603] != scaled[603]
-
-
-@_SETTINGS
-@given(_ladders(), st.data())
-def test_counties_reconcile_to_the_new_state_totals(case, data) -> None:
-    module = _tool()
-    ladder_states, districts, totals = case
-    counties, overlaps = [], []
-    for state in ladder_states:
-        count = data.draw(st.integers(1, 5))
-        codes = [state * 1000 + 2 * number + 1 for number in range(count)]
-        counties += codes
-        overlaps += data.draw(
-            st.lists(st.integers(1, 2_000_000), min_size=count, max_size=count)
-        )
-    ladder = SimpleNamespace(
-        puma=np.asarray([state * 100_000 + 1 for state in ladder_states]),
-        puma_population=np.asarray(list(ladder_states.values())),
-        county_overlap_county=np.asarray(counties),
-        county_overlap_population=np.asarray(overlaps, dtype=float),
-    )
-    moved = module.with_state_population_totals(
-        {"state": dict(ladder_states), "cd": dict(districts)}, ladder_states, totals
-    )
-
-    result = module.county_surface.with_county_populations(
-        ladder, moved, ["state", "cd", "county"]
-    )
-
-    for state, total in totals.items():
-        assert math.fsum(
-            value for code, value in result["county"].items() if code // 1000 == state
-        ) == pytest.approx(total, rel=1e-12)
-
-
-@pytest.mark.parametrize(
-    ("totals", "message"),
-    [
-        ({1: 36.0}, "missing \\[6\\]"),
-        ({1: 36.0, 6: 110.0, 2: 5.0}, "extra \\[2\\]"),
-        ({1: 36.0, 6: 0.0}, "State 6 has no positive population"),
-        ({1: 36.0, 6: float("nan")}, "State 6 has no positive population"),
-    ],
-)
-def test_new_state_totals_must_cover_the_ladders_states(totals, message) -> None:
-    with pytest.raises(ValueError, match=message):
-        _tool().with_state_population_totals(
-            {"state": {1: 30.0, 6: 100.0}}, {1: 30.0, 6: 100.0}, totals
-        )
-
-
-_LADDER = SimpleNamespace(
-    puma=np.asarray([100001, 600001, 600002]),
-    puma_population=np.asarray([30.0, 60.0, 40.0]),
-    cd_overlap_cd=np.asarray([101, 601, 601, 602]),
-    cd_overlap_population=np.asarray([30.0, 25.0, 15.0, 60.0]),
-)
-
-
-def test_ladder_population_moves_states_and_scales_districts(monkeypatch) -> None:
-    from microcosm.build.us_runtime import puma_ladder
-
-    module = _tool()
-    monkeypatch.setattr(puma_ladder, "load_us_puma_ladder", lambda *_: _LADDER)
-    totals = {1: 36.0, 6: 110.0}
-
-    before = module.ladder_population("ladder.npz", ["cd", "state"])
-    after = module.ladder_population("ladder.npz", ["cd", "state"], state_totals=totals)
-    districts_only = module.ladder_population("ladder.npz", ["cd"], state_totals=totals)
-
-    assert before == {
-        "state": {1: 30.0, 6: 100.0},
-        "cd": {101: 30.0, 601: 40.0, 602: 60.0},
-    }
-    assert after["state"] == totals
-    assert after["cd"] == pytest.approx({101: 36.0, 601: 44.0, 602: 66.0})
-    assert set(districts_only) == {"cd"}
-    assert districts_only["cd"] == after["cd"]
-
-
-def test_population_targets_name_where_their_levels_come_from() -> None:
-    module = _tool()
-    names, values = ["pop_state_06", "pop_cd_0601"], [1.0, 1.0]
-
-    ladder = module.population_target_specs(names, values)
-    census = module.population_target_specs(names, values, census_state_totals=True)
-
-    assert {spec.name: spec.source for spec in ladder} == {
-        "pop_state_06": module.LADDER_POPULATION_SOURCE,
-        "pop_cd_0601": module.LADDER_POPULATION_SOURCE,
-    }
-    assert {spec.name: spec.source for spec in census} == {
-        "pop_state_06": module.CENSUS_STATE_POPULATION_SOURCE,
-        "pop_cd_0601": module.CENSUS_SCALED_DISTRICT_POPULATION_SOURCE,
-    }
-    # Only the source moves: labels and hierarchy stay the release's own.
-    assert [spec.hierarchy for spec in census] == [spec.hierarchy for spec in ladder]
+# --- Where the population levels come from ----------------------------------
 
 
 def test_the_district_marginal_limitation_says_where_levels_come_from() -> None:
+    from microcosm.build.us_runtime.target_nesting import (
+        PEP_STATE_AGE_ESTIMATES,
+        POPULATION_FAMILY,
+        POPULATION_TOTAL_ROLE,
+    )
+
     module = _tool()
+    estimate = PEP_STATE_AGE_ESTIMATES[0][1]
+    source = f"US Census Bureau {estimate} population estimates (PEP), state"
+    state_row = SimpleNamespace(
+        family=POPULATION_FAMILY,
+        source=source,
+        metadata={"target_role": POPULATION_TOTAL_ROLE, "geography_level": "state"},
+    )
     census_receipt = module.state_population_receipt(
-        SimpleNamespace(state_population_totals={1: 1.0}, age_receipt={"states": 51})
+        SimpleNamespace(
+            population_specs=[state_row],
+            compiled_registry=None,
+            age_receipt={"states": 51},
+        )
     )
 
     ladder = module._cd_population_marginal_limitation(None)
@@ -682,7 +535,8 @@ def test_the_district_marginal_limitation_says_where_levels_come_from() -> None:
         {"state_population": census_receipt}
     )
 
-    assert census_receipt["source"] == module.CENSUS_STATE_POPULATION_SOURCE
+    assert estimate == "Vintage 2025"
+    assert census_receipt["source"] == source
     assert census_receipt["states"] == 51
     assert ladder["id"] == census["id"] == "cd_population_marginal_vintage_2020"
     assert "Vintage 2025" in census["reason"]
@@ -709,7 +563,6 @@ def _age_loss_surface():
             0.6 * totals["06"],
             totals["18"],
         ],
-        census_state_totals=True,
     )
     return groups, population
 
@@ -800,7 +653,14 @@ def _materialize_parse_args(module, tmp_path, *extra):
 def test_the_default_families_bind_the_state_age_groups(tmp_path) -> None:
     module = _tool()
     args = _materialize_parse_args(module, tmp_path)
-    assert args.families.split(",") == ["snap", "medicaid", "soi", module.AGE_FAMILY]
+    # microcosm#1994 appended the aca family after age.
+    assert args.families.split(",") == [
+        "snap",
+        "medicaid",
+        "soi",
+        module.AGE_FAMILY,
+        module.ACA_FAMILY,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -869,6 +729,8 @@ def _age_specs():
                         "measure_mode": "indicator_sum",
                         "source_measure_id": "population",
                         "source_period": "2024",
+                        "target_role": "population_age",
+                        "ledger_measure_concept": "census_pep.resident_population",
                         "age_lower_bound": str(lower),
                         "age_upper_bound": "inf" if upper is None else str(upper),
                     },
@@ -878,10 +740,16 @@ def _age_specs():
 
 
 @pytest.mark.parametrize("geographies", ["state", "cd", "state,cd"])
-def test_materialize_binds_age_groups_and_census_state_totals(
+def test_materialize_binds_the_age_groups_and_their_state_totals(
     monkeypatch, tmp_path, geographies
 ) -> None:
-    """Run the materialize assembly with the age family on the regression fixture."""
+    """Run the materialize assembly with the age family on the regression fixture.
+
+    The stub compile keeps the population tier real (decision 4 of
+    microcosm#1760): the fixture's Vintage 2024 stand-in rows give each state
+    its ladder total, and the Vintage 2025 age groups are the newer estimate,
+    so each state's total is the sum of its groups.
+    """
 
     from microcosm.build import ledger_artifact
     from microcosm.build.us_runtime import fiscal_targets, medicaid_take_up, puma_ladder
@@ -900,10 +768,21 @@ def test_materialize_binds_age_groups_and_census_state_totals(
         lambda *_: SimpleNamespace(facts=facts),
     )
     asked = []
+    crosswalk = pd.DataFrame(
+        {
+            "source_geography_id": ["5001700US0101", "5001700US0601", "5001700US0602"],
+            "target_geography_id": ["5001900US0101", "5001900US0601", "5001900US0602"],
+        }
+    )
 
     def compile_registry(*_args, **kwargs):
         asked.append(kwargs)
-        return TargetRegistry([*fixtures._input_specs(), *age_specs], country="us")
+        return fiscal_targets._nest_soi_levels(
+            TargetRegistry([*fixtures._input_specs(), *age_specs], country="us"),
+            (),
+            crosswalk=kwargs["congressional_district_vintage_crosswalk"],
+            population_ladder=kwargs.get("population_ladder"),
+        )
 
     monkeypatch.setattr(
         fiscal_targets, "compile_us_fiscal_target_registry", compile_registry
@@ -916,9 +795,7 @@ def test_materialize_binds_age_groups_and_census_state_totals(
     import microcosm.build.us_runtime as runtime
 
     monkeypatch.setattr(
-        runtime,
-        "load_congressional_district_vintage_crosswalk",
-        lambda *_: pd.DataFrame({"source_geography_id": [], "target_geography_id": []}),
+        runtime, "load_congressional_district_vintage_crosswalk", lambda *_: crosswalk
     )
     monkeypatch.setattr(
         puma_ladder,
@@ -928,6 +805,7 @@ def test_materialize_binds_age_groups_and_census_state_totals(
             puma_population=np.asarray([30.0, 100.0]),
             cd_overlap_cd=np.asarray([101, 601, 602]),
             cd_overlap_population=np.asarray([30.0, 40.0, 60.0]),
+            layer_vintages={"county": "2020_census", "puma": "2020_puma"},
         ),
     )
     for name in (
@@ -980,7 +858,7 @@ def test_materialize_binds_age_groups_and_census_state_totals(
             compiled_specs=specs,
             matrix=sparse.csr_array(np.asarray(rows)),
             chunk_stats=[],
-            carrier_check={},
+            district_split_check={},
         )
 
     # Tracker task 2.5 · 1: the engine pass runs through
@@ -1012,9 +890,9 @@ def test_materialize_binds_age_groups_and_census_state_totals(
 
     module.do_materialize(args)
 
-    # The admin surface compiles the age groups. The one compile materialize
-    # hands both take-up stages leaves them out (microcosm#1720).
-    assert [kwargs["state_age_band_targets"] for kwargs in asked] == [True, False]
+    # One compile, with the age groups: the admin surface, the population rows
+    # and both take-up stages read it (microcosm#1720, microcosm#1760).
+    assert [kwargs["state_age_band_targets"] for kwargs in asked] == [True]
     specs = {spec.name: spec for spec in captured["specs"]}
     assert {spec.name for spec in age_specs} <= set(specs)
     expected = {}
@@ -1026,14 +904,15 @@ def test_materialize_binds_age_groups_and_census_state_totals(
     assert {name: spec.value for name, spec in population.items()} == pytest.approx(
         expected
     )
-    assert {spec.source for spec in population.values()} <= {
-        module.CENSUS_STATE_POPULATION_SOURCE,
-        module.CENSUS_SCALED_DISTRICT_POPULATION_SOURCE,
-    }
+    assert all("Vintage 2025" in spec.source for spec in population.values())
     for receipt in ("run_identity.json", "materialize_rss.json"):
         state_population = json.loads((args.checkpoint_dir / receipt).read_text())[
             "state_population"
         ]
-        assert state_population["source"] == module.CENSUS_STATE_POPULATION_SOURCE
+        assert "Vintage 2025" in state_population["source"]
+        assert "Vintage 2025" in state_population["district_source"]
+        assert state_population["record_set_spec_id"] == (
+            US_STATE_AGE_BAND_RECORD_SET_SPEC_ID
+        )
         assert state_population["population"] == 146.0
         assert state_population["targets"] == 30

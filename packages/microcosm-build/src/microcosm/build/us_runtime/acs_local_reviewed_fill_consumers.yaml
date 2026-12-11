@@ -38,7 +38,16 @@
 #   eligibility bars CHIP (is_chip_eligible_child), so a Medicaid bias moves them
 #   the opposite way; SSI and TANF are SNAP unearned income, and TANF receipt
 #   confers SNAP categorical eligibility; Medicaid, SNAP and TANF receipt confer
-#   Lifeline, WIC, school-meal and Head Start eligibility. Register validation
+#   Lifeline, WIC, school-meal and Head Start eligibility. From policyengine-us
+#   2.180.7 SNAP also counts the county general assistance and relief grants,
+#   the District of Columbia, Massachusetts, New York and Washington cash
+#   assistance programs outside TANF, California CAPI and Illinois AABD as
+#   unearned income (gov.usda.snap.income.sources), so a bias in them moves SNAP
+#   the opposite way; a parent's Medicaid adult-group eligibility reads whether
+#   the children have Medicaid, CHIP or Marketplace coverage
+#   (has_child_coverage_for_medicaid_adult_group, 42 CFR 435.119(c)); and, with
+#   a stored take-up draw, the PTC's take-up responds to the net premium
+#   (effective_takes_up_aca) in the PTC's own direction. Register validation
 #   (REVIEWED_FILL_COUPLINGS, and so the release gate) fails when an entry marks
 #   Medicaid, CHIP, SSI or TANF known_bias and leaves the PTC or SNAP harmless,
 #   or gives the PTC Medicaid's own direction; the engine-tier test checks that
@@ -55,7 +64,7 @@
 schema_version: 1
 issue: "microcosm#1022"
 reviewed_against:
-  policyengine_us: "2.145.3"
+  policyengine_us: "2.180.7"
 programs:
   aca_ptc:
     label: "ACA premium tax credit"
@@ -150,7 +159,12 @@ entries:
         note: >-
           Reached only through the filer flag, which a change in tax liability cannot
           flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
+          deductions and credits to change (see the Medicaid note), and through county
+          general assistance and relief, which SNAP counts as unearned income from
+          policyengine-us 2.180.7 (gov.usda.snap.income.sources.unearned_spm_unit) and
+          which barely moves, because its applicants owe almost no income tax (see the
+          Medicaid note). Head Start and school meals read SNAP receipt, which therefore
+          does not change.
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-
@@ -173,21 +187,11 @@ entries:
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
   - entity: person
-    column: cps_race
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: >-
-      CPS race code. Read only by race, a demographic label no means-tested program
-      reads (ACS RAC1P could fill it natively).
-    consumers: []
-    notes: []
-  - entity: person
     column: detailed_occupation_recode
     fill_value: "0"
     spines: [acs_2024_1yr]
     rows: "every ACS person"
-    summary: "No policyengine-us 2.145.3 variable reads it."
+    summary: "No policyengine-us 2.180.7 variable reads it."
     consumers: []
     notes: []
   - entity: person
@@ -214,10 +218,15 @@ entries:
         note: >-
           School meals no longer count educational assistance
           (gov.usda.school_meals.income.sources leaves it out, citing 20 U.S.C. 1087uu).
-          The only remaining static path runs from WIC receipt through California CARE's
+          Two static paths remain. One runs from WIC receipt through California CARE's
           electricity discount into Illinois AABD's utility allowance, which no
           household can take: CARE is defined for California and the AABD utility
-          allowance for Illinois.
+          allowance for Illinois. The other, from policyengine-us 2.180.7, runs through
+          Orange County and San Bernardino County general relief, which SNAP counts as
+          unearned income (gov.usda.snap.income.sources.unearned_spm_unit), into SNAP
+          receipt, which confers categorical eligibility; the slightly larger relief
+          grant lowers the allotment but does not take a relief recipient off SNAP, so
+          categorical eligibility does not change.
       - programs: [general_assistance]
         verdict: known_bias
         direction: overstates
@@ -228,12 +237,36 @@ entries:
         verdict: harmless
         note: >-
           Its only state-benefit routes are California's CVRP, whose income test counts
-          it (ca_cvrp_countable_income), and California CARE, through WIC receipt. Both
-          pay nothing on these files: CVRP's rebate needs a purchased-vehicle amount
-          (ca_cvrp_vehicle_rebate_amount) and CARE's discounts an electricity or gas
-          expense, which no stage writes.
-      - programs: [aca_ptc, chip, ctc, eitc, head_start, housing_assistance, lifeline,
-          medicaid, snap, ssi, tanf]
+          it (ca_cvrp_countable_income), and California CARE, through WIC receipt and,
+          from policyengine-us 2.180.7, SNAP receipt (Orange and San Bernardino relief
+          is SNAP income). Both pay nothing on these files: CVRP's rebate needs a
+          purchased-vehicle amount (ca_cvrp_vehicle_rebate_amount) and CARE's discounts
+          an electricity or gas expense, which no stage writes.
+      - programs: [snap]
+        verdict: known_bias
+        direction: understates
+        via: [general_assistance]
+        note: >-
+          From policyengine-us 2.180.7 SNAP counts county general relief as unearned
+          income (gov.usda.snap.income.sources.unearned_spm_unit). At 0, Orange County
+          and San Bernardino County general relief pay a student with aid slightly too
+          much (see the general assistance note), so the unit's SNAP countable income is
+          slightly too high and its allotment slightly too low. SNAP itself does not
+          count educational assistance.
+      - programs: [aca_ptc, chip, head_start, lifeline, medicaid]
+        verdict: harmless
+        note: >-
+          Reached through SNAP receipt, which confers Head Start and Lifeline
+          categorical eligibility and, from 2027, Medicaid's community-engagement
+          pass-through (gov.hhs.medicaid.eligibility.work_requirements.applies), which
+          the PTC and CHIP see through Medicaid eligibility; the relief-driven SNAP
+          change in the SNAP note lowers an allotment slightly without taking it away
+          from a relief recipient, so receipt does not change. Otherwise reached only
+          through the behavioral responses (labor_supply_behavioral_response and
+          capital_gains_behavioral_response, which read household_net_income, and the
+          labor-supply elasticities they gate), which return 0 before reading anything
+          in an engine pass without a reform, as every release pass is; inert.
+      - programs: [ctc, eitc, housing_assistance, ssi, tanf]
         verdict: harmless
         note: >-
           Reached only through the behavioral responses
@@ -269,10 +302,11 @@ entries:
     summary: >-
       Federal Parent PLUS loan balance, which the national build imputes from the SCF
       (scf_education_debt, microcosm#1073); the ACS asks no debt item. Read only by
-      the Parent PLUS and combined standard repayment payments
-      (parent_plus_standard_repayment_payment, parent_plus_standard_amortized_payment,
-      combined_standard_repayment_payment, tiered_standard_repayment_payment), which
-      reach no means-tested program. At 0, ACS parents carry no Parent PLUS debt.
+      the standard repayment payments (parent_plus_standard_repayment_payment,
+      parent_plus_standard_amortized_payment, combined_standard_repayment_payment,
+      tiered_standard_repayment_payment and, from policyengine-us 2.180.7,
+      standard_repayment_payment and direct_standard_amortized_payment), which reach
+      no means-tested program. At 0, ACS parents carry no Parent PLUS debt.
     consumers: []
     notes: []
   - entity: person
@@ -301,68 +335,6 @@ entries:
       the same rows.
     consumers: []
     notes: []
-  - entity: person
-    column: fsla_overtime_premium
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: >-
-      FLSA overtime premium, which the ACS does not separate from WAGP. Read by the
-      federal overtime deduction (tax years 2025-2028, P.L. 119-21) and Georgia's
-      overtime exclusion.
-    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
-    notes:
-      - programs: [ctc]
-        verdict: known_bias
-        direction: overstates
-        note: >-
-          No effect for 2024. From tax year 2025 the missing overtime deduction leaves
-          ACS taxable income and tax too high, which leaves more room for the
-          nonrefundable CTC, so the CTC is weakly overstated where tax liability limits
-          it.
-      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid,
-          state_benefits, wic]
-        verdict: harmless
-        note: >-
-          A below-the-line deduction leaves AGI and MAGI unchanged. Reached only through
-          the tax-liability chain: nonrefundable credits ahead of the CTC, then
-          refundable_ctc, eligible_for_refundable_credits and tax_unit_is_filer, which
-          Medicaid's non-filer rules and the PTC's filing condition read, and programs
-          that read Medicaid enrollment. A change in tax liability moves the refundable
-          CTC to or from zero only for a unit with positive income tax, which is already
-          required to file, so the filer flag and everything past it do not change.
-          County general assistance subtracts income tax or payroll withholding from
-          earnings (Santa Clara, Marin, Los Angeles), but its applicants owe almost
-          none.
-      - programs: [head_start, school_meals, snap]
-        verdict: harmless
-        note: >-
-          Reached only through the filer flag, which a change in tax liability cannot
-          flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
-      - programs: [eitc, housing_assistance, tanf]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and the behavioral responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-      - programs: [ssi]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and/or the contributed COLA means test
-          (social_security_cola_means_test_withheld), which is False unless
-          gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
-          responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
   - entity: person
     column: has_american_opportunity_credit_1098_t_or_exception
     fill_value: "False"
@@ -402,7 +374,12 @@ entries:
         note: >-
           Reached only through the filer flag, which a change in tax liability cannot
           flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
+          deductions and credits to change (see the Medicaid note), and through county
+          general assistance and relief, which SNAP counts as unearned income from
+          policyengine-us 2.180.7 (gov.usda.snap.income.sources.unearned_spm_unit) and
+          which barely moves, because its applicants owe almost no income tax (see the
+          Medicaid note). Head Start and school meals read SNAP receipt, which therefore
+          does not change.
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-
@@ -463,7 +440,12 @@ entries:
         note: >-
           Reached only through the filer flag, which a change in tax liability cannot
           flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
+          deductions and credits to change (see the Medicaid note), and through county
+          general assistance and relief, which SNAP counts as unearned income from
+          policyengine-us 2.180.7 (gov.usda.snap.income.sources.unearned_spm_unit) and
+          which barely moves, because its applicants owe almost no income tax (see the
+          Medicaid note). Head Start and school meals read SNAP receipt, which therefore
+          does not change.
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-
@@ -485,14 +467,6 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
-  - entity: person
-    column: hourly_wage
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: "No policyengine-us 2.145.3 variable reads it."
-    consumers: []
-    notes: []
   - entity: person
     column: is_enrolled_at_least_half_time_for_american_opportunity_credit
     fill_value: "False"
@@ -532,7 +506,12 @@ entries:
         note: >-
           Reached only through the filer flag, which a change in tax liability cannot
           flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
+          deductions and credits to change (see the Medicaid note), and through county
+          general assistance and relief, which SNAP counts as unearned income from
+          policyengine-us 2.180.7 (gov.usda.snap.income.sources.unearned_spm_unit) and
+          which barely moves, because its applicants owe almost no income tax (see the
+          Medicaid note). Head Start and school meals read SNAP receipt, which therefore
+          does not change.
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-
@@ -555,16 +534,6 @@ entries:
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
   - entity: person
-    column: is_hispanic
-    fill_value: "False"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: >-
-      Read only by race, a demographic label no means-tested program reads (ACS HISP
-      could fill it natively).
-    consumers: []
-    notes: []
-  - entity: person
     column: is_income_based_repayment_new_borrower
     fill_value: "False"
     spines: [acs_2024_1yr]
@@ -576,30 +545,6 @@ entries:
       the reviewed default 0 on the same rows.
     consumers: []
     notes: []
-  - entity: person
-    column: is_paid_hourly
-    fill_value: "False"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: >-
-      Read by is_eligible_for_fsla_overtime, which reaches no means-tested program, and
-      by Georgia's overtime exclusion (ga_qualified_overtime_exclusion), which reaches
-      means-tested programs only through household_net_income and the behavioral
-      responses.
-    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
-    notes:
-      - programs: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-          housing_assistance, lifeline, medicaid, school_meals, snap, ssi,
-          state_benefits, tanf, wic]
-        verdict: harmless
-        note: >-
-          Reached only through the behavioral responses
-          (labor_supply_behavioral_response and capital_gains_behavioral_response, which
-          read household_net_income, and the labor-supply elasticities they gate), which
-          return 0 before reading anything in an engine pass without a reform, as every
-          release pass is; inert.
   - entity: person
     column: is_pursuing_credential_for_american_opportunity_credit
     fill_value: "False"
@@ -639,7 +584,12 @@ entries:
         note: >-
           Reached only through the filer flag, which a change in tax liability cannot
           flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
+          deductions and credits to change (see the Medicaid note), and through county
+          general assistance and relief, which SNAP counts as unearned income from
+          policyengine-us 2.180.7 (gov.usda.snap.income.sources.unearned_spm_unit) and
+          which barely moves, because its applicants owe almost no income tax (see the
+          Medicaid note). Head Start and school meals read SNAP receipt, which therefore
+          does not change.
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-
@@ -661,14 +611,6 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
-  - entity: person
-    column: is_union_member_or_covered
-    fill_value: "False"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: "No policyengine-us 2.145.3 variable reads it."
-    consumers: []
-    notes: []
   - entity: person
     column: other_health_insurance_premiums
     fill_value: "0"
@@ -697,16 +639,25 @@ entries:
     notes:
       - programs: [snap]
         verdict: known_bias
-        direction: understates
+        direction: mixed
         note: >-
           Conditional on paid shelter: a resident of noninstitutional group quarters who
           pays for their shelter loses SNAP's excess shelter deduction at 0 (7 CFR
-          273.9(d)(6)), so SNAP is understated for them. Most institutional
+          273.9(d)(6)), so SNAP is understated for most of them. Most institutional
           group-quarters residents are ineligible for SNAP anyway (7 CFR 273.1(e)), and
           residents who pay nothing are right at 0. In Arizona, Florida, New York and
           Vermont the smaller TANF shelter allowance below also reaches SNAP (TANF cash
           is SNAP income, and TANF receipt confers categorical eligibility), which only
-          partly offsets.
+          partly offsets. The direction reverses for a recipient of an income SNAP
+          counts whose shelter allowance reads rent: Riverside County general relief
+          (counted from policyengine-us 2.180.7,
+          gov.usda.snap.income.sources.unearned_spm_unit), Illinois AABD (counted from
+          2.180.7) and the Connecticut SSP and Nebraska AABD payments. At 0 their
+          allowance is missing, which lowers SNAP net income by the allowance and half
+          of it again through the shelter deduction's half-of-income offset, more than
+          the missing rent raises it, so where the rent is within the allowance SNAP is
+          overstated. Los Angeles General Relief does not move (see the general
+          assistance note).
       - programs: [tanf]
         verdict: known_bias
         direction: understates
@@ -718,10 +669,13 @@ entries:
         verdict: known_bias
         direction: understates
         note: >-
-          Conditional on paid shelter: Los Angeles and Riverside general relief,
-          Nebraska AABD's standard of need and Connecticut SSP's shelter allowance read
-          housing costs or rent, so they are too low for a group-quarters resident who
-          pays for shelter.
+          Conditional on paid shelter: Riverside general relief's housing allowance
+          (ca_riv_general_relief_needs_standards, through housing_cost), Nebraska AABD's
+          standard of need and Connecticut SSP's shelter allowance read housing costs or
+          rent, so they are too low for a group-quarters resident who pays for shelter.
+          Los Angeles General Relief reads rent only for its housing subsidy, which
+          needs la_general_relief_housing_subsidy_program_eligible, an input no stage
+          writes, so its cash grant does not move.
       - programs: [head_start, lifeline, wic]
         verdict: known_bias
         direction: understates
@@ -800,7 +754,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS person"
     summary: >-
-      No policyengine-us 2.145.3 variable reads it; it is a provenance flag the
+      No policyengine-us 2.180.7 variable reads it; it is a provenance flag the
       prior-year income gate reads.
     consumers: []
     notes: []
@@ -888,9 +842,11 @@ entries:
         direction: mixed
         via: [tanf]
         note: >-
-          SNAP does not count S corporation income; only through South Carolina TANF
-          (sc_tanf): more TANF cash is SNAP unearned income, and TANF receipt confers
-          SNAP categorical eligibility.
+          SNAP does not count S corporation income; it moves SNAP through South Carolina
+          TANF (sc_tanf): more TANF cash is SNAP unearned income, and TANF receipt
+          confers SNAP categorical eligibility. From policyengine-us 2.180.7 SNAP also
+          counts county general assistance and relief as unearned income, whose static
+          paths from this column (see the general assistance note) are negligible.
       - programs: [head_start]
         verdict: known_bias
         direction: overstates
@@ -966,7 +922,7 @@ entries:
       ACS persons under 15 (outside the SSIP universe) and donor-spine persons without a
       reported amount
     summary: >-
-      Read only by applicable_ssi, which policyengine-us 2.145.3 documents as
+      Read only by applicable_ssi, which policyengine-us 2.180.7 documents as
       deprecated: no program reads it, and programs count ssi directly
       (policyengine-us#9111).
     consumers: []
@@ -1003,106 +959,13 @@ entries:
       - programs: [ssi]
         verdict: harmless
         note: >-
-          Reached only through the contributed COLA means test
-          (social_security_cola_means_test_withheld), which is False unless
-          gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
-          responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-  - entity: person
-    column: tip_income
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: >-
-      Tips, which ACS WAGP already includes and does not separate. Read by the federal
-      tip deduction (tax years 2025-2028, P.L. 119-21), Florida School Readiness income
-      (from October 2025), Georgia's cash tip exclusion, Hawaii's tip deduction and
-      Washington's long-term care wage base.
-    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
-    notes:
-      - programs: [ctc]
-        verdict: known_bias
-        direction: overstates
-        note: >-
-          No effect for 2024. From tax year 2025 the missing tip deduction leaves ACS
-          taxable income and tax too high, which leaves more room for the nonrefundable
-          CTC, so the CTC is weakly overstated where tax liability limits it.
-      - programs: [aca_ptc, chip, general_assistance, head_start, housing_assistance,
-          lifeline, medicaid, school_meals, snap, state_benefits, tanf, wic]
-        verdict: harmless
-        note: >-
-          Florida School Readiness counts employment_income and tip_income, and ACS WAGP
-          already includes tips, so 0 avoids counting them twice. The tip deduction is
-          below the line, so AGI and MAGI are unchanged. Reached only through the
-          tax-liability chain: nonrefundable credits ahead of the CTC, then
-          refundable_ctc, eligible_for_refundable_credits and tax_unit_is_filer, which
-          Medicaid's non-filer rules and the PTC's filing condition read, and programs
-          that read Medicaid enrollment. A change in tax liability moves the refundable
-          CTC to or from zero only for a unit with positive income tax, which is already
-          required to file, so the filer flag and everything past it do not change.
-          County general assistance subtracts income tax or payroll withholding from
-          earnings (Santa Clara, Marin, Los Angeles), but its applicants owe almost
-          none.
-      - programs: [eitc]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and the behavioral responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-      - programs: [ssi]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and/or the contributed COLA means test
-          (social_security_cola_means_test_withheld), which is False unless
-          gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
-          responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-  - entity: person
-    column: treasury_tipped_occupation_code
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: >-
-      Treasury tipped-occupation code for the tip deduction (tax years 2025-2028); ACS
-      OCCP is not mapped to it.
-    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
-    notes:
-      - programs: [aca_ptc, chip, ctc, general_assistance, head_start, lifeline,
-          medicaid, school_meals, snap, state_benefits, wic]
-        verdict: harmless
-        note: >-
-          Inert while tip_income is the reviewed default 0 on the same rows: without
-          tips the federal tip deduction, Georgia's cash tip exclusion and Hawaii's tip
-          deduction are zero whatever the occupation. Revisit if tip_income is filled.
-      - programs: [eitc, housing_assistance, tanf]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and the behavioral responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-      - programs: [ssi]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and/or the contributed COLA means test
-          (social_security_cola_means_test_withheld), which is False unless
+          From policyengine-us 2.180.7 SSI counts strike benefits as unearned income
+          (gov.ssa.ssi.income.sources.unearned). 0 is the value the donor gives every
+          person: no pinned ASEC respondent reports strike benefits, so a QRF transfer
+          from the donor would also draw 0 on these rows, and the fill differs from the
+          true value only for ACS respondents whose OIP includes strike pay, which no
+          pinned ASEC year observes. Otherwise reached only through the contributed COLA
+          means test (social_security_cola_means_test_withheld), which is False unless
           gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
           responses (labor_supply_behavioral_response and
           capital_gains_behavioral_response, which read household_net_income, and the
@@ -1116,7 +979,7 @@ entries:
     summary: >-
       Weeks worked in the past 12 months. Staging maps ACS WKWN natively on every ACS
       row (microcosm#1021) and leaves it blank, with WKHP, below age 16, where the ACS
-      does not ask it. policyengine-us 2.145.3 reads it as an input (its 2.2.1
+      does not ask it. policyengine-us 2.180.7 reads it as an input (its 2.2.1
       formula_2025 is gone, policyengine-us#9660): SNAP's work tests average usual hours
       over the year with it, Wisconsin Works averages the W-2 parent's hours, Hawaii TDI
       counts qualifying weeks and SPM work expenses count adults' weeks. 0 is the
@@ -1152,26 +1015,6 @@ entries:
           (social_security_cola_means_test_withheld), which is False unless
           gov.contrib.ssa.benefit_levers.cola.means_test.enabled; inert.
   - entity: household
-    column: auto_loan_balance
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS household"
-    summary: >-
-      No policyengine-us 2.145.3 variable reads it; the auto loan interest deduction
-      reads qualified_passenger_vehicle_loan_interest.
-    consumers: []
-    notes: []
-  - entity: household
-    column: auto_loan_interest
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS household"
-    summary: >-
-      No policyengine-us 2.145.3 variable reads it; the auto loan interest deduction
-      reads qualified_passenger_vehicle_loan_interest.
-    consumers: []
-    notes: []
-  - entity: household
     column: block_geoid
     fill_value: "''"
     spines: [acs_2024_1yr]
@@ -1193,11 +1036,14 @@ entries:
           county and place). Block and place are blank on ACS rows, so
           combined_sales_tax_rate is the county's population-weighted rate, and outside
           New York, Virginia and the Streamlined Sales Tax states with local taxes the
-          local rate is 0 whatever the place. The tax reaches these programs only
-          through the itemized SALT deduction and the tax-liability chain into
-          tax_unit_is_filer; a change in itemized deductions moves tax only for a unit
-          already required to file, so the filer flag and everything past it do not
-          change.
+          local rate is 0 whatever the place. The tax reaches these programs through the
+          itemized SALT deduction and the tax-liability chain into tax_unit_is_filer; a
+          change in itemized deductions moves tax only for a unit already required to
+          file, so the filer flag and everything past it do not change. From
+          policyengine-us 2.180.7 it also reaches SNAP through the county relief SNAP
+          counts as unearned income (Marin, Santa Clara and Los Angeles read income tax
+          or withholding), but policyengine-us has no official California locality rates
+          (see the general assistance note), so that path does not move.
       - programs: [ctc]
         verdict: harmless
         note: >-
@@ -1238,7 +1084,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.145.3 variable reads it. Donor-spine-only geography (reviewed
+      No policyengine-us 2.180.7 variable reads it. Donor-spine-only geography (reviewed
       limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
@@ -1272,17 +1118,33 @@ entries:
           exemption, both applied to the zero value. Contra Costa, Marin, San
           Bernardino, Santa Clara and San Mateo use the count only to average or exempt
           the zero value.
+      - programs: [snap]
+        verdict: known_bias
+        direction: understates
+        via: [general_assistance]
+        note: >-
+          Texas's broad-based categorical eligibility asset test
+          (meets_tanf_non_cash_asset_test) uses the count only to scale the per-vehicle
+          exclusions applied to vehicle value, so with household_vehicles_value 0 on the
+          same rows it does not move. From policyengine-us 2.180.7 SNAP counts San
+          Francisco CAAP and Los Angeles General Relief as unearned income
+          (gov.usda.snap.income.sources.unearned_spm_unit), so a household the general
+          assistance note wrongly passes gets relief cash that SNAP counts, and its
+          allotment is too low; the grants are small enough that the allotment stays
+          positive.
       - programs: [aca_ptc, chip, ctc, head_start, housing_assistance, lifeline,
-          medicaid, school_meals, snap, state_benefits, tanf, wic]
+          medicaid, school_meals, state_benefits, tanf, wic]
         verdict: harmless
         note: >-
-          Texas's broad-based categorical eligibility asset test for SNAP
-          (meets_tanf_non_cash_asset_test) uses the count only to scale the per-vehicle
-          exclusions applied to vehicle value, and Montana and Washington TANF
-          (Washington RCA through it) and Illinois AABD (its own asset test and its
-          Medicaid buy-in) use it only to average value across vehicles; with
-          household_vehicles_value 0 on the same rows none of them moves. The other
-          programs are reached only through those results.
+          Montana and Washington TANF (Washington RCA through it) and Illinois AABD (its
+          own asset test and its Medicaid buy-in) use the count only to average value
+          across vehicles, and Texas's SNAP asset test only to scale the per-vehicle
+          exclusions; with household_vehicles_value 0 on the same rows none of them
+          moves. The SNAP change in the SNAP note lowers an allotment without taking it
+          away, so SNAP receipt, which confers Head Start, school-meal, Lifeline and WIC
+          categorical eligibility and, from 2027, Medicaid's community-engagement
+          pass-through, does not change. The other programs are reached only through
+          those results.
       - programs: [eitc]
         verdict: harmless
         note: >-
@@ -1324,20 +1186,26 @@ entries:
           Overstates eligibility in Texas, whose broad-based categorical eligibility
           asset test (meets_tanf_non_cash_asset_test) counts vehicle value above $22,500
           for the first vehicle and $8,700 for each other against a $5,000 limit.
-          Elsewhere it acts only through TANF: more TANF cash (SNAP unearned income) and
-          CalWORKs child care (a smaller dependent-care deduction) slightly lower SNAP.
+          Elsewhere it acts only through cash or child care that SNAP counts, all of
+          which slightly lowers SNAP: more TANF cash and CalWORKs child care (a smaller
+          dependent-care deduction), and, from policyengine-us 2.180.7
+          (gov.usda.snap.income.sources), the California county general assistance and
+          relief programs other than Alameda's, Washington SFA (through the TANF
+          resource test), California CAPI and Illinois AABD, whose vehicle tests the
+          zero value passes.
       - programs: [general_assistance, medicaid, state_benefits, tanf]
         verdict: known_bias
         direction: overstates
         note: >-
           Zero vehicle equity passes the vehicle resource tests of TANF in Texas,
           Washington, Montana, Tennessee, California and Wisconsin, California CAPI,
-          Washington RCA (through the TANF resource test), the California county general
-          assistance and relief programs (Contra Costa, Marin, Orange, Riverside, San
-          Bernardino, Santa Clara, San Francisco CAAP, San Mateo, Los Angeles), and the
-          asset test of Illinois's Medicaid buy-in for workers with disabilities (HBWD:
-          il_aabd_countable_vehicle_value in il_hbwd_countable_assets, against a
-          $25,000 limit), so Medicaid eligibility is overstated there.
+          Washington RCA and Washington SFA (both through the TANF resource test), the
+          California county general assistance and relief programs (Contra Costa, Marin,
+          Orange, Riverside, San Bernardino, Santa Clara, San Francisco CAAP, San Mateo,
+          Los Angeles), and the asset test of Illinois's Medicaid buy-in for workers
+          with disabilities (HBWD: il_aabd_countable_vehicle_value in
+          il_hbwd_countable_assets, against a $25,000 limit), so Medicaid eligibility is
+          overstated there.
       - programs: [aca_ptc]
         verdict: known_bias
         direction: understates
@@ -1412,7 +1280,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.145.3 variable reads it; SNAP's asset test reads snap_assets
+      No policyengine-us 2.180.7 variable reads it; SNAP's asset test reads snap_assets
       (bank, stock and bond holdings).
     consumers: []
     notes: []
@@ -1440,11 +1308,14 @@ entries:
           county and place). Block and place are blank on ACS rows, so
           combined_sales_tax_rate is the county's population-weighted rate, and outside
           New York, Virginia and the Streamlined Sales Tax states with local taxes the
-          local rate is 0 whatever the place. The tax reaches these programs only
-          through the itemized SALT deduction and the tax-liability chain into
-          tax_unit_is_filer; a change in itemized deductions moves tax only for a unit
-          already required to file, so the filer flag and everything past it do not
-          change.
+          local rate is 0 whatever the place. The tax reaches these programs through the
+          itemized SALT deduction and the tax-liability chain into tax_unit_is_filer; a
+          change in itemized deductions moves tax only for a unit already required to
+          file, so the filer flag and everything past it do not change. From
+          policyengine-us 2.180.7 it also reaches SNAP through the county relief SNAP
+          counts as unearned income (Marin, Santa Clara and Los Angeles read income tax
+          or withholding), but policyengine-us has no official California locality rates
+          (see the general assistance note), so that path does not move.
       - programs: [ctc]
         verdict: harmless
         note: >-
@@ -1480,73 +1351,12 @@ entries:
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
   - entity: household
-    column: qualified_passenger_vehicle_loan_interest
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS household"
-    summary: >-
-      Interest on a qualified passenger vehicle loan for the auto loan interest
-      deduction (tax years 2025-2028, P.L. 119-21); the ACS has no item.
-    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
-    notes:
-      - programs: [ctc]
-        verdict: known_bias
-        direction: overstates
-        note: >-
-          No effect for 2024. From tax year 2025 the missing auto loan interest
-          deduction leaves ACS taxable income and tax too high, which leaves more room
-          for the nonrefundable CTC, so the CTC is weakly overstated where tax liability
-          limits it.
-      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid,
-          state_benefits, wic]
-        verdict: harmless
-        note: >-
-          A below-the-line deduction leaves AGI and MAGI unchanged. Reached only through
-          the tax-liability chain: nonrefundable credits ahead of the CTC, then
-          refundable_ctc, eligible_for_refundable_credits and tax_unit_is_filer, which
-          Medicaid's non-filer rules and the PTC's filing condition read, and programs
-          that read Medicaid enrollment. A change in tax liability moves the refundable
-          CTC to or from zero only for a unit with positive income tax, which is already
-          required to file, so the filer flag and everything past it do not change.
-          County general assistance subtracts income tax or payroll withholding from
-          earnings (Santa Clara, Marin, Los Angeles), but its applicants owe almost
-          none.
-      - programs: [head_start, school_meals, snap]
-        verdict: harmless
-        note: >-
-          Reached only through the filer flag, which a change in tax liability cannot
-          flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
-      - programs: [eitc, housing_assistance, tanf]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and the behavioral responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-      - programs: [ssi]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and/or the contributed COLA means test
-          (social_security_cola_means_test_withheld), which is False unless
-          gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
-          responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-  - entity: household
     column: sldl
     fill_value: "''"
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.145.3 variable reads it. Donor-spine-only geography (reviewed
+      No policyengine-us 2.180.7 variable reads it. Donor-spine-only geography (reviewed
       limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
@@ -1556,7 +1366,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.145.3 variable reads it. Donor-spine-only geography (reviewed
+      No policyengine-us 2.180.7 variable reads it. Donor-spine-only geography (reviewed
       limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
@@ -1568,7 +1378,9 @@ entries:
     summary: >-
       Native ACS TEN for housing units; group quarters have none. Read only by
       Colorado's in-kind support and maintenance exemption for clients who own their
-      home (_ism_exempt); other programs read spm_unit_tenure_type.
+      home (_ism_exempt) and, from policyengine-us 2.180.7, Hawaii LIHEAP's flat rate
+      (hi_liheap_flat_rate), which feeds only the LIHEAP total; other programs read
+      spm_unit_tenure_type.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
       housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
       tanf, wic]
@@ -1577,13 +1389,18 @@ entries:
           state_benefits, wic]
         verdict: harmless
         note: >-
-          Read only by Colorado's in-kind support and maintenance exemption for a client
-          who owns their home (_ism_exempt in co_ssa_in_kind_support_and_maintenance),
-          which Colorado OAP and AND-CS count; SNAP and school meals count those grants,
-          and the other programs follow SNAP and Medicaid. NONE gives the same answer as
-          RENTED, and group-quarters residents do not own their quarters, so NONE is the
-          true value here. Colorado counts this ISM only for a client who receives
-          shelter from others (ssi_receives_shelter_from_others_in_household,
+          Among the programs here it is read only by Colorado's in-kind support and
+          maintenance exemption for a client who owns their home (_ism_exempt in
+          co_ssa_in_kind_support_and_maintenance), which Colorado OAP and AND-CS count;
+          SNAP and school meals count those grants, and the other programs follow SNAP
+          and Medicaid. From policyengine-us 2.180.7 Hawaii LIHEAP's flat rate
+          (hi_liheap_flat_rate) also reads it, but hi_liheap feeds only the LIHEAP total
+          (liheap, through gov.hhs.liheap.regular_payments), which no program here reads
+          (the liheap program's root is the spm_unit_energy_subsidy input). NONE gives
+          the same answer as RENTED, and group-quarters residents do not own their
+          quarters, so NONE is the true value here. Colorado counts this ISM only for a
+          client who receives shelter from others
+          (ssi_receives_shelter_from_others_in_household,
           ssi_receives_outside_shelter_support), inputs no stage produces, and SSI
           recipients are charged SSA's ISM, which reads no tenure.
       - programs: [ctc, eitc, general_assistance, housing_assistance, ssi, tanf]
@@ -1600,7 +1417,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.145.3 variable reads it. Donor-spine-only geography (reviewed
+      No policyengine-us 2.180.7 variable reads it. Donor-spine-only geography (reviewed
       limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []

@@ -49,13 +49,14 @@ def _good_candidate(tmp_path: Path) -> Path:
         "parameters": {
             "release_candidate": True,
             "epochs": 2000,
-            "n_clones": 15,
+            "n_clones": 5,
             "skip_holdout": False,
             "doctrine": {
                 "max_weight_ratio": 10.0,
                 "target_weight_rule": "nation_grain_family_equal_sqrt_count",
                 "solve_epochs": 2000,
-                "clone_count": 15,
+                "clone_count": 5,
+                "frs_vintages": ["2022_23", "2023_24", "2024_25"],
             },
         },
         "releasable": True,
@@ -335,6 +336,16 @@ def test_preflight_refuses_a_national_role_manifest(tmp_path: Path, role) -> Non
             "blocks",
         ),
         (
+            lambda m, r: m["parameters"]["doctrine"].pop("frs_vintages"),
+            "doctrine.frs_vintages = None",
+        ),
+        (
+            lambda m, r: m["parameters"]["doctrine"].__setitem__(
+                "frs_vintages", ["2024_25"]
+            ),
+            "doctrine.frs_vintages = ['2024_25']",
+        ),
+        (
             lambda m, r: m["parameters"]["doctrine"].__setitem__(
                 "max_weight_ratio", 100.0
             ),
@@ -463,7 +474,7 @@ def test_the_holdout_record_must_match_the_request(
 
 def _per_clone(
     exact: bool = True,
-    blocks: int = 15,
+    blocks: int = 5,
     *,
     mode: str = "block_weights_scaled_to_pool",
     represented_blocks: int | None = None,
@@ -484,12 +495,12 @@ def _per_clone(
         (_per_clone(), True),
         (_per_clone(exact=False), False),
         # One block per clone, so the count must be the run's K.
-        (_per_clone(blocks=5), False),
+        (_per_clone(blocks=6), False),
         ({"blocks": 15}, False),
         # A representation of another kind, or of another block count, is not
         # this resolution's, however exact it says it is.
         (_per_clone(mode="single_block"), False),
-        (_per_clone(represented_blocks=5), False),
+        (_per_clone(represented_blocks=6), False),
     ],
 )
 def test_one_engine_block_per_clone_passes_only_when_recorded_exact(
@@ -671,7 +682,7 @@ def _assignment(manifest: dict) -> dict:
         ),
         (
             lambda m: _assignment(m).__setitem__("geographic_clone_count", 7),
-            "geography.assignment.geographic_clone_count is not K = 15.",
+            "geography.assignment.geographic_clone_count is not K = 5.",
         ),
         (
             lambda m: m.pop("geography"),
@@ -685,7 +696,7 @@ def test_preflight_requires_a_release_geography_binding(
     """A release candidate's areas are its spine's (microcosm#931): the
     manifest's geography binding must be the identity-keyed atomic law, under
     a definition its digest names, on the conditioned supports the register
-    lists, at the doctrine's 15 clones. The pre-flight refuses the legacy law,
+    lists, at the doctrine's 5 clones. The pre-flight refuses the legacy law,
     another identity or digest, a pin that is not the register's or a system
     it does not list, another K and a manifest with no binding, naming the
     field and never its value."""
@@ -702,18 +713,18 @@ def test_preflight_requires_a_release_geography_binding(
 def test_preflight_holds_the_binding_and_the_run_to_one_clone_count(
     tmp_path: Path,
 ) -> None:
-    """geography.assignment.geographic_clone_count == parameters.n_clones == 15
+    """geography.assignment.geographic_clone_count == parameters.n_clones == 5
     (microcosm#931): a run at another K fails on both, and a binding whose K
     is not the run's fails on the binding."""
     candidate = _good_candidate(tmp_path)
     path = candidate / "rowwise_candidate_manifest.json"
     manifest = json.loads(path.read_text())
-    assert _assignment(manifest)["geographic_clone_count"] == 15
+    assert _assignment(manifest)["geographic_clone_count"] == 5
     manifest["parameters"]["n_clones"] = 7
     _assignment(manifest)["geographic_clone_count"] = 7
     path.write_text(json.dumps(manifest))
     failures = _load().check_candidate_dir(candidate, today=date(2026, 9, 4))
-    assert "geography.assignment.geographic_clone_count is not K = 15." in failures
+    assert "geography.assignment.geographic_clone_count is not K = 5." in failures
     assert any("n_clones=7" in line for line in failures), failures
 
 

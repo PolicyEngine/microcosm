@@ -299,7 +299,8 @@ such as bounded raking or added margins, plug in the same way.
 
   `--series-from-engine` names engine totals from `ENGINE_OUTTURNS`, a
   registry by policyengine-us version of which parameter holds which outturn
-  over which years, read from that version's parameter files. In 2.145.3,
+  over which years, read from that version's parameter files. It lists
+  2.145.3 and 2.180.7, whose three registered files are the same. In both,
   `calibration.gov.cbo.social_security` holds SSA Table 4.A3 calendar-year
   payments through 2023, and the SOI Social Security total that uprates the
   four Social Security columns grows as those payments from 2021 to 2023, so

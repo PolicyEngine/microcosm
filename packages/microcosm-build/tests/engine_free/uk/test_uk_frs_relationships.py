@@ -36,6 +36,7 @@ GRID = [f"r{index:02d}" for index in range(1, 15)]
 SPOUSE, COHABITEE, CHILD, STEP_CHILD, FOSTER_CHILD = 1, 2, 3, 4, 5
 CHILD_IN_LAW, PARENT, STEP_PARENT, FOSTER_PARENT, PARENT_IN_LAW = 6, 7, 8, 9, 10
 SIBLING, GRANDCHILD, GRANDPARENT, NON_RELATIVE, CIVIL_PARTNER = 11, 15, 16, 18, 20
+OTHER_RELATIVE = 17
 
 
 def _person(
@@ -596,10 +597,12 @@ def test_non_contiguous_person_numbers_refuse() -> None:
 
 
 def test_reciprocity_mismatches_are_counted_and_fenced() -> None:
-    # The child records a parent link; the parent records a non-relative.
+    # The child records a step-parent link; the step-parent records a
+    # non-relative. The age rule leaves step links to the guard
+    # (microcosm#1765).
     household = [
         _person(1, age=45, hrp=True, rel={2: NON_RELATIVE}),
-        _person(2, age=10, table="child", rel={1: CHILD}),
+        _person(2, age=10, table="child", rel={1: STEP_CHILD}),
     ]
     with pytest.raises(FRSRelationshipsError, match="grid_reciprocity_mismatches=1"):
         _derive(household, reciprocity_mismatch_tolerance=0)
@@ -734,7 +737,7 @@ def test_raw_tab_pins_match_the_spine_artifacts() -> None:
     )
     stages = {stage.stage: stage for stage in manifest.stages}
     spine = {
-        artifact["table"]: (
+        (artifact["table"], artifact["vintage"]): (
             artifact["locator"],
             artifact["sha256"],
             artifact["size_bytes"],
@@ -742,7 +745,7 @@ def test_raw_tab_pins_match_the_spine_artifacts() -> None:
         for artifact in stages["frs_spine"].artifacts
     }
     for artifact in stages["frs_relationships"].artifacts:
-        assert spine[artifact["table"]] == (
+        assert spine[artifact["table"], artifact["vintage"]] == (
             artifact["locator"],
             artifact["sha256"],
             artifact["size_bytes"],
@@ -947,7 +950,11 @@ def test_transform_writes_the_four_columns_and_receipts(tmp_path: Path) -> None:
         person=person, benunit=benunit, household=household, time_period="2024"
     )
 
-    transform = UKFRSRelationshipsStageTransform(tmp_path, stage=stage)
+    # The committed stage pins every FRS vintage's tabs; the synthetic tabs
+    # stand for the anchor's (microcosm#1765).
+    transform = UKFRSRelationshipsStageTransform(
+        tmp_path, stage=stage, vintage="2024_25"
+    )
     assert transform.output_columns() == FRS_RELATIONSHIPS_OUTPUT_COLUMNS
     returned = transform(frame)
     assert returned.table("person")["relationship_to_head"].tolist() == [
@@ -976,3 +983,278 @@ def test_transform_writes_the_four_columns_and_receipts(tmp_path: Path) -> None:
         "couple_no_children_households": 5.0,
     }
     assert metadata["evidence"]["full_time_education_source"] == "educft"
+
+
+def test_a_blank_grid_cell_takes_the_reverse_of_its_pairs_code() -> None:
+    # One spouse's cell toward the other is blank (FRS 2023-24 leaves such
+    # cells): it reads as the reverse of the other's, so they are a couple
+    # (microcosm#1765).
+    result = _derive(
+        [
+            _person(1, age=40, hrp=True, rel={2: SPOUSE}),
+            _person(2, age=41, rel={}),
+        ]
+    )
+
+    assert result.evidence["grid_repair_households"]["blank_cells_filled"] == "<3"
+    assert result.evidence["grid_reciprocity_mismatches"] == 0
+    assert _types(result) == ["couple_no_children_households"]
+
+
+def test_a_natural_claim_facing_a_blank_cell_is_held_to_the_ages_first() -> None:
+    # The review of #1838: a 15-year-old records CHILD toward a 21-year-old
+    # whose cell toward them is blank. Filled first, the blank would have made
+    # them a lone parent and child; the parent-child rule runs first, six years
+    # cannot fit, and the pair is left blank, so the child is in non-parental
+    # care. Twelve years still fit.
+    young = _derive(
+        [
+            _person(1, age=21, hrp=True, rel={}),
+            _person(2, age=15, table="child", rel={1: CHILD}),
+        ]
+    )
+    repairs = young.evidence["grid_repair_households"]
+    assert (repairs["parent_links_dropped"], repairs["blank_cells_filled"]) == ("<3", 0)
+    assert _types(young) != ["lone_parent_dependent_children_households"]
+    assert _non_parental(young) == [False, True]
+    older = _derive(
+        [
+            _person(1, age=27, hrp=True, rel={}),
+            _person(2, age=15, table="child", rel={1: CHILD}),
+        ]
+    )
+    assert older.evidence["grid_repair_households"]["parent_links_settled"] == "<3"
+    assert _types(older) == ["lone_parent_dependent_children_households"]
+    assert _non_parental(older) == [False, False]
+
+
+def test_each_grid_repair_is_receipted_in_banded_households() -> None:
+    # The receipt reaches the build sidecar, so each repair reads as the
+    # distinct households it touched, rounded as every receipt count is: here
+    # five households fill one blank cell each (the review of #1838).
+    households = [
+        [
+            _person(1, age=40, hrp=True, rel={2: SPOUSE}),
+            _person(2, age=41, rel={}),
+        ]
+        for _ in range(5)
+    ]
+
+    result = _derive(*households)
+
+    assert result.evidence["grid_repair_households"] == {
+        "truncated_reverses_restored": 0,
+        "doubly_cut_pairs_blanked": 0,
+        "parent_links_settled": 0,
+        "parent_links_dropped": 0,
+        "blank_cells_filled": "3-9",
+    }
+    assert not any(key.startswith("grid_blank") for key in result.evidence)
+
+
+def _large_2022_23_household() -> list[dict]:
+    """A couple and five children, as FRS 2022-23's grid holds them: each
+    earlier child's cell toward children 6 and 7 keeps only SIBLING's first
+    digit (1, SPOUSE), and children 6 and 7 hold it toward each other too."""
+
+    children = range(3, 8)
+    persons = [
+        _person(
+            1, age=50, hrp=True, rel={2: SPOUSE, **dict.fromkeys(children, PARENT)}
+        ),
+        _person(2, age=48, rel={1: SPOUSE, **dict.fromkeys(children, PARENT)}),
+    ]
+    for child in children:
+        rel = {1: CHILD, 2: CHILD}
+        for other in children:
+            if other != child:
+                cut = max(child, other) >= 6 and (
+                    child < other or min(child, other) >= 6
+                )
+                rel[other] = SPOUSE if cut else SIBLING
+        persons.append(_person(child, age=20 - child, table="child", rel=rel))
+    return persons
+
+
+def test_fs_2022_23s_cut_codes_are_restored_and_doubly_cut_pairs_blanked() -> None:
+    result = _derive(_large_2022_23_household(), vintage="2022_23")
+
+    evidence = result.evidence
+    assert evidence["grid_repair_households"]["truncated_reverses_restored"] == "<3"
+    assert evidence["grid_repair_households"]["doubly_cut_pairs_blanked"] == "<3"
+    assert evidence["multi_partner_persons"] == 0
+    assert evidence["grid_reciprocity_mismatches"] == 0
+    assert _types(result) == ["couple_3_plus_children_households"]
+    # The rule is 2022-23's alone: another vintage's grid is read as it is.
+    with pytest.raises(FRSRelationshipsError, match="multi_partner_persons"):
+        _derive(_large_2022_23_household())
+
+
+def test_a_cell_the_cut_cannot_reach_is_left_for_the_guard() -> None:
+    # The cut is in a code toward a person numbered 6 or above. Person 6's
+    # code toward person 2 is not one, so person 6's SPOUSE against person 2's
+    # CHILD_IN_LAW is a genuine conflict, left as recorded, not read as a cut
+    # PARENT_IN_LAW (microcosm#1765).
+    def unrelated(number: int) -> dict[int, int]:
+        return {other: NON_RELATIVE for other in range(1, 7) if other != number}
+
+    persons = [
+        _person(
+            number,
+            age=30 + number,
+            hrp=number == 1,
+            rel=unrelated(number),
+            benunit=number,
+        )
+        for number in range(1, 7)
+    ]
+    persons[1]["rel"][6] = CHILD_IN_LAW
+    persons[5]["rel"][2] = SPOUSE
+
+    result = _derive(persons, vintage="2022_23")
+
+    assert result.evidence["grid_repair_households"]["truncated_reverses_restored"] == 0
+    assert result.evidence["grid_reciprocity_mismatches"] == 1
+
+
+def test_a_doubly_cut_pair_of_adults_in_one_benefit_unit_stays_a_couple() -> None:
+    def unrelated(number: int) -> dict[int, int]:
+        return {other: NON_RELATIVE for other in range(1, 6) if other != number}
+
+    persons = [
+        _person(
+            number,
+            age=30 + number,
+            hrp=number == 1,
+            rel=unrelated(number),
+            benunit=number,
+        )
+        for number in range(1, 6)
+    ]
+    persons += [
+        _person(6, age=36, rel={**unrelated(6), 7: SPOUSE}, benunit=6),
+        _person(7, age=37, rel={**unrelated(7), 6: SPOUSE}, benunit=6),
+    ]
+    for person in persons[:5]:
+        person["rel"].update({6: NON_RELATIVE, 7: NON_RELATIVE})
+
+    result = _derive(persons, vintage="2022_23")
+
+    assert result.evidence["grid_repair_households"]["doubly_cut_pairs_blanked"] == 0
+    assert result.evidence["grid_repair_households"]["truncated_reverses_restored"] == 0
+    assert result.evidence["multi_partner_persons"] == 0
+
+
+def test_a_one_sided_parent_link_that_the_ages_fit_stands_on_both_sides() -> None:
+    # The child records CHILD; the parent records a non-relative. A parent 35
+    # years older fits, so the link stands and both cells say so (María's
+    # ruling of 1 December 2026, microcosm#1765).
+    result = _derive(
+        [
+            _person(1, age=45, hrp=True, rel={2: NON_RELATIVE}),
+            _person(2, age=10, table="child", rel={1: CHILD}),
+        ]
+    )
+
+    assert result.evidence["grid_repair_households"]["parent_links_settled"] == "<3"
+    assert result.evidence["grid_repair_households"]["parent_links_dropped"] == 0
+    assert result.evidence["grid_reciprocity_mismatches"] == 0
+    assert _types(result) == ["lone_parent_dependent_children_households"]
+
+
+def test_a_parent_link_the_ages_do_not_fit_is_dropped() -> None:
+    # Two adults two years apart: one records the other as a parent, the other
+    # records a sibling. The link is a reporting error, so the sibling stands.
+    result = _derive(
+        [
+            _person(1, age=30, hrp=True, rel={2: SIBLING}),
+            _person(2, age=28, rel={1: CHILD}, benunit=2),
+        ]
+    )
+
+    assert result.evidence["grid_repair_households"]["parent_links_dropped"] == "<3"
+    assert result.evidence["grid_reciprocity_mismatches"] == 0
+    assert _types(result) == ["unrelated_adult_households"]
+
+
+def test_a_parent_link_against_another_relative_also_settles_by_age() -> None:
+    # The rule settles against a sibling, another relative or a non-relative
+    # (María's ruling of 1 December 2026, option b).
+    result = _derive(
+        [
+            _person(1, age=45, hrp=True, rel={2: OTHER_RELATIVE}),
+            _person(2, age=10, table="child", rel={1: CHILD}),
+        ]
+    )
+
+    assert result.evidence["grid_repair_households"]["parent_links_settled"] == "<3"
+    assert result.evidence["grid_reciprocity_mismatches"] == 0
+
+
+def test_two_conflicting_natural_claims_go_to_the_one_the_ages_fit() -> None:
+    # Each records the other as a parent: the one 30 years older is (María's
+    # rulings of 1 December 2026, option b widened).
+    settled = _derive(
+        [
+            _person(1, age=50, hrp=True, rel={2: PARENT}),
+            _person(2, age=20, rel={1: PARENT}, benunit=2),
+        ]
+    )
+    assert settled.evidence["grid_repair_households"]["parent_links_settled"] == "<3"
+    assert settled.evidence["grid_reciprocity_mismatches"] == 0
+    # Each records the other as a child, a year apart: neither fits, so the
+    # pair is blanked.
+    blanked = _derive(
+        [
+            _person(1, age=30, hrp=True, rel={2: CHILD}),
+            _person(2, age=29, rel={1: CHILD}, benunit=2),
+        ]
+    )
+    assert blanked.evidence["grid_repair_households"]["parent_links_dropped"] == "<3"
+    assert blanked.evidence["grid_reciprocity_mismatches"] == 0
+    assert _types(blanked) == ["unrelated_adult_households"]
+
+
+def test_a_parent_link_against_a_grandparent_code_settles_by_age() -> None:
+    # A parent 30 years older: the parent-child link stands on both sides.
+    stands = _derive(
+        [
+            _person(1, age=40, hrp=True, rel={2: GRANDPARENT}),
+            _person(2, age=10, table="child", rel={1: CHILD}),
+        ]
+    )
+    assert stands.evidence["grid_repair_households"]["parent_links_settled"] == "<3"
+    assert stands.evidence["grid_reciprocity_mismatches"] == 0
+    # Five years apart the CHILD claim cannot hold: it takes the reverse of
+    # the other side's GRANDPARENT, so both cells agree.
+    dropped = _derive(
+        [
+            _person(1, age=35, hrp=True, rel={2: GRANDPARENT}),
+            _person(2, age=30, rel={1: CHILD}, benunit=2),
+        ]
+    )
+    assert dropped.evidence["grid_repair_households"]["parent_links_dropped"] == "<3"
+    assert dropped.evidence["grid_reciprocity_mismatches"] == 0
+
+
+@pytest.mark.parametrize(
+    "other", [FOSTER_PARENT, STEP_PARENT, PARENT_IN_LAW, SPOUSE, CIVIL_PARTNER]
+)
+def test_a_parent_link_against_a_foster_step_in_law_or_partner_code_stands_as_recorded(
+    other: int,
+) -> None:
+    # The rule does not settle against a foster, step, in-law or partner
+    # code: the child's CHILD and the other side's code both stay, for the
+    # reciprocity guard, whatever the ages say.
+    result = _derive(
+        [
+            _person(1, age=40, hrp=True, rel={2: other}),
+            _person(2, age=10, table="child", rel={1: CHILD}),
+        ]
+    )
+
+    assert result.evidence["grid_repair_households"]["parent_links_settled"] == 0
+    assert result.evidence["grid_repair_households"]["parent_links_dropped"] == 0
+    if other == FOSTER_PARENT:
+        # The carer's foster code still marks the child.
+        assert _looked_after(result) == [False, True]
