@@ -135,8 +135,7 @@ targets, moves the solved ratios off their centres by a few points.
 Compensation of employees and gross operating surplus are report-only
 checks.
 
-In the checks below, cell A is step 1 on the paper's targets. Step T3 (legal
-status counts) comes in a later pull request.
+In the checks below, cell A is step 1 on the paper's targets.
 
 Tier 2 step 4 (opt-in, `--abs-check-dir`, `uk_runtime/firm_abs_check.py`,
 status "assumed", role "check") records the solved frame against the ONS
@@ -329,7 +328,7 @@ failed, reports the band as window-unstable and adds a stricter condition: the
 pass lines must also hold under each single year's ratios. T5-ph passes (post
 hoc): on thinned builds of seeds 42-44, every condition holds and the rule
 doubles match policyengine-uk. The levy rises about 11% (£0.25bn), to 0.61 of
-its cash total, the Employment Allowance falls 2.4% (£0.14bn), and employer NIC
+its cash total, the Employment Allowance falls 2.4-2.5% (£0.14bn), and employer NIC
 after the allowance rises by the same amount; total paybill and employer NIC
 before the allowance are unchanged to within 3.3e-9 relative (float32 storage),
 and every other tax total is unchanged. In the 50-249 employer band the
@@ -354,6 +353,12 @@ on this branch. Each closed pull request keeps its step's code and results.
 | 5, headcount coverage | PolicyEngine/microcosm#1958 | Firms with 250-499 employees: 1.24-1.27 of BPE, against a 10% limit |
 | T9, VAT mix level check | PolicyEngine/microcosm#1974 | Check P6 is recorded as failed, though it could not be evaluated: its exclusion rule left no band. The step ran under its fallback (F3) and did not meet its bar |
 | T9a, VAT registration by sector | PolicyEngine/microcosm#1980 | The ONS population score: 0.9963-0.9979, against 0.9985 |
+| T5b, pay spread in micro employers | PolicyEngine/microcosm#2000 | Employment Allowance cost and its claimant count, on every seed |
+| T6, private headcount of 250 or more | PolicyEngine/microcosm#2005 | The paybill guard: paybill is 1.2505, 1.263 and 1.227 times ASHE on seeds 42, 43 and 44, against a limit of 1.25 |
+| T10p, headcount matched to turnover | none; local branch `uk-firm-headcount-turnover-pairing`, not on GitHub | Firm counts by legal status, size band and industry group on seeds 43 and 44: 2.74 and 2.37 row weights, against 2 |
+
+T10p was pre-registered, but its design came after trial figures were seen, so
+it is also labelled post hoc.
 
 The VAT formula that the report tools score with was written in steps 2 and 3.
 Those lines are kept, word for word, in
