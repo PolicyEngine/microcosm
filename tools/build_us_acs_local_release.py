@@ -192,10 +192,12 @@ from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
+    ACS_LOCAL_ACA_TAKE_UP_COLUMN,
     ACS_LOCAL_ACA_TAKE_UP_COLUMNS,
     ACS_LOCAL_ACA_TAKE_UP_GATE_NAME,
     ACS_LOCAL_ACA_TAKE_UP_ISSUE,
     ACS_LOCAL_ACA_TAKE_UP_METHOD,
+    ACS_LOCAL_ACA_UNSUBSIDIZED_TAKE_UP_COLUMN,
     acs_local_aca_take_up_assignment,
     acs_local_aca_take_up_signal_gate,
     with_acs_local_aca_take_up,
@@ -1583,9 +1585,12 @@ _NEVER_DEFAULT_FILLED_REASONS: dict[tuple[str, str], str] = {
         )
     },
     # microcosm#1720: the ACA take-up default, True, is universal take-up of
-    # the premium tax credit, and the plan-ratio default, 1.0, puts every
-    # taker on the benchmark plan; materialize assigns both on ACS tax units
-    # after an engine pre-pass and the consumer export applies the recorded
+    # the premium tax credit; the unsubsidized take-up default, True, is
+    # universal full-price Marketplace take-up; the plan-ratio default, 1.0,
+    # puts every taker on the benchmark plan; and the price-response
+    # defaults of policyengine-us 2.180.7 (microcosm#1985) give no price
+    # response. Materialize assigns all seven on ACS tax units after an
+    # engine pre-pass and the consumer export applies the recorded
     # assignment.
     **{
         ("tax_unit", column): (
@@ -1596,7 +1601,12 @@ _NEVER_DEFAULT_FILLED_REASONS: dict[tuple[str, str], str] = {
             ACS_LOCAL_ACA_TAKE_UP_COLUMNS,
             (
                 "universal premium tax credit take-up",
+                "universal full-price Marketplace take-up where there is no credit",
                 "the benchmark plan for every taker",
+                "no price response (a draw of -1.0 leaves the take-up flag as it is)",
+                "a reference take-up probability of 1",
+                "a reference net premium share of 0",
+                "a reference co-share of 0",
             ),
             strict=True,
         )
@@ -4618,10 +4628,14 @@ def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
     """Read a pending column's null cells at the engine default, in place.
 
     Only a pre-pass view gets this: the cells read what the reviewed fill
-    gave them before their stage existed (for ACA take-up, ``True`` and a
-    ratio of ``1.0``), and the stage fills them before materialize's engine
-    pass, whose fill refuses a null there. Returns the cells read so, by
-    column.
+    gave them before their stage existed (for the ACA inputs, take-up
+    ``True``, a ratio of ``1.0`` and no price response), and the stage fills
+    them before materialize's engine pass, whose fill refuses a null there.
+    Returns the cells read so, by column. Both pre-passes read these ACS
+    cells at their defaults before the ACA stage assigns them; from
+    policyengine-us 2.180.7 Medicaid's adult-group child-coverage test reads
+    takes_up_aca_if_eligible, so the pre-passes' Medicaid read sees the
+    take-up default (microcosm#1985).
     """
 
     read: dict[str, int] = {}
@@ -4876,11 +4890,13 @@ def _with_recorded_ssi_medicaid_take_up(frame, receipt: dict, path: Path):
 def _with_local_aca_take_up(
     frame, *, seed: int, targets: dict, summary_path: Path, hh_chunk: int
 ):
-    """Assign ACS-row ACA take-up and the plan ratio, and grade them (#1720).
+    """Assign the ACS rows' ACA inputs and grade them (#1720, #1985).
 
-    Runs after the SSI and Medicaid assignment and before materialize's
-    engine pass, so the state CMS APTC recipient counts select takers among
-    eligible ACS units instead of shrinking their weights. Each ACS target
+    The inputs are subsidized and unsubsidized take-up, the plan ratio and
+    the price-response inputs of policyengine-us 2.180.7. Runs after the SSI
+    and Medicaid assignment and before materialize's engine pass, so the
+    state CMS counts select takers among eligible ACS units instead of
+    shrinking their weights. Each ACS target
     is what the donor rows leave of the fiscal lane's state counts on the
     pooled weights, measured with one more household-batched engine pass
     over the donor households, then one over the ACS households.
@@ -4934,20 +4950,37 @@ def _with_local_aca_take_up(
             "WARNING ACS local ACA take-up grade (report-only, "
             f"{ACS_LOCAL_ACA_TAKE_UP_ISSUE}): " + "; ".join(grade["failures"])
         )
-    for key in ("take_up", "plan_ratio"):
+    for key in ("take_up", "unsubsidized_take_up", "plan_ratio"):
         entry = receipt[key]
         log(f"ACS take-up {entry['column']}: filled {entry['filled_rows']:,} rows")
     log(
         "ACS ACA take-up: weighted share of eligible units "
-        f"{receipt['take_up']['weighted_take_up_share_of_eligible']}"
+        f"{receipt['take_up']['weighted_take_up_share_of_eligible']}; "
+        "unsubsidized buyers' weighted share of their pool "
+        f"{receipt['unsubsidized_take_up']['weighted_buyer_share_of_eligible']}"
     )
-    anchor = receipt.get("anchor") or {}
-    thinning = anchor.get("thinning") or {}
+    for key, label, share in (
+        ("anchor", "ACS ACA anchors", receipt["take_up"]["anchor_share_of_takers"]),
+        (
+            "unsubsidized_anchor",
+            "ACS unsubsidized ACA anchors",
+            receipt["unsubsidized_take_up"]["anchor_share_of_buyers"],
+        ),
+    ):
+        anchor = receipt.get(key) or {}
+        thinning = anchor.get("thinning") or {}
+        log(
+            f"{label}: {anchor.get('anchored_tax_units')} kept, "
+            f"{thinning.get('thinned_tax_units')} thinned in "
+            f"{len(thinning.get('thinned_states') or [])} state(s); anchor share "
+            f"{share}"
+        )
+    price = receipt["price_response"]
     log(
-        f"ACS ACA anchors: {anchor.get('anchored_tax_units')} kept, "
-        f"{thinning.get('thinned_tax_units')} thinned in "
-        f"{len(thinning.get('thinned_states') or [])} state(s); anchor share "
-        f"of takers {receipt['take_up'].get('anchor_share_of_takers')}"
+        f"ACS ACA price-response inputs: {price['derived_rows']:,} derived, "
+        f"{price['static_rows']:,} static; "
+        f"{price['draws_not_reproducing_take_up']} derived draw(s) do not "
+        "reproduce their flag"
     )
     return frame, receipt
 
@@ -4959,14 +4992,16 @@ def _write_aca_take_up(frame, path: Path) -> str:
     tax_unit_ids = assignment["tax_unit_id"].to_numpy()
     if tax_unit_ids.dtype == object:
         tax_unit_ids = tax_unit_ids.astype(str)
-    take_up, ratio = ACS_LOCAL_ACA_TAKE_UP_COLUMNS
+    flags = {ACS_LOCAL_ACA_TAKE_UP_COLUMN, ACS_LOCAL_ACA_UNSUBSIDIZED_TAKE_UP_COLUMN}
     with Path(path).open("wb") as handle:
         np.savez(
             handle,
             tax_unit_id=tax_unit_ids,
             **{
-                take_up: assignment[take_up].to_numpy(dtype=bool),
-                ratio: assignment[ratio].to_numpy(dtype=np.float64),
+                column: assignment[column].to_numpy(
+                    dtype=bool if column in flags else np.float64
+                )
+                for column in ACS_LOCAL_ACA_TAKE_UP_COLUMNS
             },
         )
     return _sha256(path)
@@ -5013,7 +5048,11 @@ def _recorded_aca_take_up(identity: dict, checkpoint_dir: Path):
 
 
 def _with_recorded_aca_take_up(frame, receipt: dict, path: Path):
-    """Apply the recorded ACS ACA take-up and plan ratio; refuse a mismatch."""
+    """Apply the recorded ACS ACA inputs; refuse a mismatch.
+
+    A file recorded before policyengine-us 2.180.7 holds only take-up and
+    the plan ratio, so it is refused: re-run materialize (microcosm#1985).
+    """
 
     columns = ("tax_unit_id", *ACS_LOCAL_ACA_TAKE_UP_COLUMNS)
     try:
@@ -8719,6 +8758,16 @@ def finalize_reviewed_limitations(
                 "state-level because the CMS counts carry no child/adult "
                 "split; policyengine-us 2.145.3 keeps CHIP take-up separate "
                 "and CHIP eligibility exclusive of Medicaid eligibility. "
+                "From policyengine-us 2.180.7 (microcosm#1985) the adult "
+                "group's child-coverage test (42 CFR 435.119(c)) counts a "
+                "child's medicaid_enrolled, so is_medicaid_eligible reads the "
+                "children's Medicaid take-up. The pre-pass reads a missing "
+                "ACS cell at True, so the stage can assign take-up to a "
+                "caretaker who is eligible there only through a child it "
+                "then assigns none; where that child has no other listed "
+                "coverage, the final pass finds the caretaker ineligible and "
+                "the state delivers less than the residual the receipt "
+                "records (unmeasured, microcosm#2035). "
                 "Draws are keyed on acs_2024_1yr:SERIALNO:SPORDER and the "
                 "build seed. The targets bind the pre-calibration frame; the "
                 "release solve does not carry the SSA band counts."
@@ -8747,15 +8796,22 @@ def finalize_reviewed_limitations(
             "affected_spines": ["acs_2024_1yr"],
             "columns": list(ACS_LOCAL_ACA_TAKE_UP_COLUMNS),
             "reason": (
-                "ACS tax units get takes_up_aca_if_eligible and "
-                "selected_marketplace_plan_benchmark_ratio from the fiscal "
-                "lane's own aca_marketplace_inputs manifest stage at "
+                "ACS tax units get the seven ACA inputs of the fiscal lane's "
+                "own aca_marketplace_inputs manifest stage "
+                "(takes_up_aca_if_eligible, "
+                "takes_up_unsubsidized_aca_marketplace, "
+                "selected_marketplace_plan_benchmark_ratio and the four "
+                "Option E1 price-response inputs of policyengine-us 2.180.7, "
+                "microcosm#1985) from that stage, run whole on them at "
                 f"materialize ({ACS_LOCAL_ACA_TAKE_UP_ISSUE}), after one more "
                 "household-batched engine pre-pass over the donor households "
                 "and then the ACS households, with the ACS rows' SSI take-up "
                 "assigned: Medicaid eligibility bars the credit and reads SSI "
                 "receipt. Each state target is the residual of the stage's "
-                "count (the CMS 2024 APTC recipients) after the donor rows' "
+                "counts (the CMS 2024 APTC recipients, and the CMS 2024 OEP "
+                "unsubsidized plan selections, QHP minus APTC, which the "
+                "registry lacks and the stage reads from the manifest step's "
+                "pinned asset, as its handler would) after the donor rows' "
                 "contribution on the pooled weights, floored at zero. As on "
                 "the donor since microcosm#1905 (decision d3800), each "
                 "unit's keyed draw is divided by the propensity of its state "
@@ -8768,19 +8824,34 @@ def finalize_reviewed_limitations(
                 "credit returns and amounts (TY2022), as in the national "
                 "build, and this lane's target families omit cms_aca "
                 "(microcosm#1994), so the weights can move the takers away "
-                "from the stage's CMS 2024 count. The anchor is "
-                "the manifest stage's own column, "
-                "reported_has_subsidized_marketplace_health_coverage_at_interview, "
-                "which staging writes on ACS persons from the PUMS subsidy "
-                "item HIMRKS; it reads False where absent, the fiscal lane's "
-                "rule. Where a state's anchors weigh more than its residual "
-                "recipient count, each stays anchored with probability residual "
-                "/ anchored weight on its own keyed draw "
-                "(acs_local_aca_subsidized_anchor_keep), the Medicaid stage's "
+                "from the stage's CMS 2024 count. Each take-up flag's anchor "
+                "is the manifest stage's own column, which staging writes on "
+                "ACS persons from the PUMS subsidy item HIMRKS: "
+                "reported_has_subsidized_marketplace_health_coverage_at_interview "
+                "for subsidized take-up and "
+                "reported_has_unsubsidized_marketplace_health_coverage_at_interview "
+                "for unsubsidized take-up (ruled 10 Dec 2026); each reads "
+                "False where absent, the fiscal lane's rule. Where a state's "
+                "anchors weigh more than their residual in the table their "
+                "calibration binds to, each stays anchored with probability "
+                "residual / anchored weight on its own keyed draw "
+                "(acs_local_aca_subsidized_anchor_keep and "
+                "acs_local_aca_unsubsidized_anchor_keep), the Medicaid stage's "
                 "HINS4 rule in the shared microcosm.build.anchor_thinning; a "
                 "unit not kept is an ordinary non-anchor. The draw meets the "
                 "residual in expectation only, and the kept anchors' excess "
-                "over each table is recorded. "
+                "over each table is recorded. Unsubsidized take-up binds to "
+                "its residual among the units with Marketplace enrollees and "
+                "no credit. The derivation then sets take-up True for every "
+                "unsubsidized buyer, so full-price enrollment reaches the "
+                "engine, and places each unit's draw below its reference "
+                "take-up probability exactly when it takes up: the staged ACS "
+                "units' weighted take-up rate in its state and CMS FPL band "
+                "(the derivation's rule over the rows it runs on), so the "
+                "baseline keeps the assigned flags and a reform's net premium "
+                "moves them, as on the donor. A unit with a stored take-up "
+                "flag keeps the static price-response inputs (a draw of -1.0), "
+                "so its flag stands. "
                 "The plan ratio is (premium + credit) / SLCSP for takers, "
                 "clipped to 0.5-1.5, and 1.0 otherwise; the feed carries no "
                 "bronze count, so the ratio is not calibrated, as on the "
@@ -8789,7 +8860,17 @@ def finalize_reviewed_limitations(
                 "reads the employer coverage staging writes from ACS HINS1 "
                 "and the direct-purchase flags it bounds with HINS2 (reviewed "
                 "limitation acs_local_staged_inputs), and the targets bind "
-                "the pre-calibration frame."
+                "the pre-calibration frame. The SSI and Medicaid pre-pass and "
+                "this stage's own pre-pass both read the ACS cells at their "
+                "engine defaults (take-up True, no price response) before the "
+                "stage assigns them, while the final pass reads the assigned "
+                "inputs; from policyengine-us 2.180.7 Medicaid's "
+                "adult-group child-coverage test reads takes_up_aca_if_eligible, "
+                "so a parent whose child has no listed coverage and counts "
+                "only through modeled Marketplace enrollment "
+                "(is_aca_marketplace_enrollee with the tax unit's take-up "
+                "flag) can count as adult-group eligible in the pre-pass but "
+                "not in the final pass (unmeasured)."
             ),
             "treatment": (
                 "Graded by acs_local_aca_take_up_signal at materialize, "
@@ -8798,10 +8879,13 @@ def finalize_reviewed_limitations(
                 "materialize never stops on them. The receipt records each "
                 "table's state residuals, ACS capacity and delivery, every "
                 "shortfall and donor excess, each state's anchored weight, "
-                "keep probability and thinned rows, the share of ACS takers "
-                "that are anchors, the people per taker unit of each set of "
-                "rows (microcosm#168) and the ACS takers' FPL-band mix against "
-                "the CMS 2024 OEP shares (microcosm#232). A thinned state is "
+                "keep probability and thinned rows for each set of anchors, "
+                "the share of ACS takers and of unsubsidized buyers that are "
+                "anchors, the derived and static price-response rows and "
+                "whether each derived draw reproduces its flag (graded), the "
+                "people per taker unit of each set of rows (microcosm#168) and "
+                "the ACS takers' FPL-band mix against the CMS 2024 OEP shares "
+                "(microcosm#232). A thinned state is "
                 "reported, not graded against the tolerance. The consumer "
                 "export applies the recorded "
                 "assignment and must reproduce its digest."
@@ -8957,12 +9041,16 @@ def finalize_reviewed_limitations(
                 "purchasers by age band, except that HIMRKS (Subsidized "
                 "Marketplace Coverage) code 1, direct purchase with a premium "
                 "subsidy, sets the Marketplace flag True (ruled 25 Nov 2026). "
-                "Staging also writes the ACA stage's anchor column, "
-                "reported_has_subsidized_marketplace_health_coverage_at_"
-                "interview, on ACS rows: True where HINS2 is 1 and HIMRKS is 1 "
-                "(ruled 25 Nov 2026), Census-allocated values included. The "
-                "donor reads no such item, so donor rows carry the column "
-                "missing; the ACA stage reads it on ACS rows only. "
+                "Staging also writes the ACA stage's anchor columns on ACS "
+                "rows: reported_has_subsidized_marketplace_health_coverage_at_"
+                "interview, True where HINS2 is 1 and HIMRKS is 1 (ruled 25 "
+                "Nov 2026), and reported_has_unsubsidized_marketplace_health_"
+                "coverage_at_interview, True where HINS2 is 1, HIMRKS is 2 "
+                "(direct purchase without a subsidy) and the Marketplace flag "
+                "above is True (ruled 10 Dec 2026), Census-allocated values "
+                "included. The donor reads no such item, so donor rows carry "
+                "both columns missing; the ACA stage reads them on ACS rows "
+                "only. "
                 "The inputs of the tip, overtime and car-loan interest "
                 f"deductions (tax years 2025 to 2028; {ACS_LOCAL_TIPS_ISSUE}) "
                 "come from the donor release's own functions, run unchanged "

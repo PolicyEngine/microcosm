@@ -38,6 +38,8 @@ import numpy as np
 import pytest
 
 import microcosm.build.us_runtime.other_health_insurance as other_health_insurance
+from microcosm.build import stage_cost_model, stage_cost_readings
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.us_runtime.input_run_pool import (
     ACA_SOURCE_INPUT_RUN,
     DECEMBER_SSI_RUN,
@@ -74,6 +76,17 @@ VARIABLE = "MICROCOSM_BUILD_ENGINE_WORKERS"
 BATCH_SIZE = 2
 GIB = 2**30
 PLENTY_OF_FREE_MEMORY = 1024 * GIB
+#: A stage cost model with no entries: the planner plans these pools with
+#: their interim figures, so these tests do not change when a refresh records
+#: a pooled build in the packaged model.
+UNMEASURED_MODEL = read_stage_cost_model_document(
+    {
+        "kind": stage_cost_model.MODEL_KIND,
+        "schema_version": stage_cost_model.SCHEMA_VERSION,
+        "runs_kept": stage_cost_model.RUNS_KEPT,
+        "entries": [],
+    }
+)
 RUN_NAMES = (
     DECEMBER_SSI_RUN,
     ACA_SOURCE_INPUT_RUN,
@@ -108,6 +121,7 @@ def _stand_ins(builder, monkeypatch):
 
 
 def _pooling(builder, out: Path, setting: str, **overrides):
+    overrides.setdefault("model", UNMEASURED_MODEL)
     return builder._InputRunPooling(
         out / builder.US_INPUT_RUN_BATCH_DIRECTORY,
         environment={VARIABLE: setting, **overrides.pop("environment", {})},
@@ -217,7 +231,7 @@ def test_each_run_gives_this_process_s_bytes_at_one_and_three_workers(
         assert plan["mode"] == "pooled"
         assert plan["chosen_by"] == f"{VARIABLE}={workers}"
         assert plan["workers"] == workers
-        assert plan["batches"] == 3
+        assert plan["units"] == 3
         assert plan["maximum_batch_size"] == BATCH_SIZE
         pool = kept[run]["pool"]
         assert pool["units_completed"] == 3
@@ -333,6 +347,19 @@ def test_serial_runs_in_this_process(builder, monkeypatch, tmp_path) -> None:
     assert _batch_directories(tmp_path, builder) == []
 
 
+def test_the_build_s_sample_fraction_reaches_each_run_s_plan(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """A sample build plans each run, and its rerun after calibration, from
+    its fraction's cost model entry (review round 2)."""
+    monkeypatch.setattr(builder, "WorkerPool", _no_pool)
+    request = _pooling(builder, tmp_path, "serial", sample_fraction=0.05)
+    _run(builder, ACA_SOURCE_INPUT_RUN, input_run_workers=request)
+    plan = request.records[ACA_SOURCE_INPUT_RUN]["plan"]
+    assert plan["figures"]["sample_fraction"] == 0.05
+    assert request.after_calibration().sample_fraction == 0.05
+
+
 def test_one_household_batch_runs_in_this_process_and_says_why(
     builder, monkeypatch, tmp_path, capsys
 ) -> None:
@@ -348,7 +375,7 @@ def test_one_household_batch_runs_in_this_process_and_says_why(
     assert canonical_result_bytes(result) == canonical_result_bytes(serial)
     plan = request.records[MEDICAID_ELIGIBILITY_RUN]["plan"]
     assert plan["mode"] == "serial"
-    assert plan["batches"] == 1
+    assert plan.get("units") == 1
     assert "one household batch" in plan["reason"]
     assert (
         f"The Medicaid eligibility run runs in this process: {plan['reason']}"
@@ -366,7 +393,7 @@ def test_no_room_for_a_worker_runs_in_this_process_and_says_why(
     _run(builder, DECEMBER_SSI_RUN, input_run_workers=request)
     plan = request.records[DECEMBER_SSI_RUN]["plan"]
     assert plan["mode"] == "serial"
-    assert plan["chosen_by"] == "formula"
+    assert plan["chosen_by"] == "planner"
     assert "no room for one pool worker" in plan["reason"]
     assert f"The December SSI run runs in this process: {plan['reason']}" in (
         capsys.readouterr().out
@@ -562,6 +589,10 @@ def test_the_build_s_request_reports_each_run_at_its_stage(
             ),
         )
     ]
+    # The stage cost model's reader reads each pool's report from these
+    # events, and names a rerun after calibration's pool as the run's.
+    assert stage_cost_readings.INPUT_RUN_DETAIL == "input_run_workers"
+    assert stage_cost_readings.AFTER_CALIBRATION_SUFFIX == builder._AFTER_CALIBRATION
     record = planned
 
     class BrokenTelemetry:
@@ -579,6 +610,22 @@ def test_a_value_that_is_not_a_setting_stops_the_build_at_its_request(
 ) -> None:
     with pytest.raises(SystemExit, match=VARIABLE):
         builder._InputRunPooling(tmp_path, environment={VARIABLE: "two"})
+
+
+def test_a_cost_model_that_cannot_be_read_stops_the_build_at_its_request(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """The pooled-stage planner plans the input runs's pools from the packaged stage
+    cost model; one that cannot be read stops the build as it makes its
+    requests, before its first stage."""
+    from microcosm.build.stage_cost_model import StageCostModelError
+
+    def unreadable_model():
+        raise StageCostModelError("the packaged stage cost model is not one")
+
+    monkeypatch.setattr(builder, "load_stage_cost_model", unreadable_model)
+    with pytest.raises(SystemExit, match="the packaged stage cost model is not one"):
+        builder._InputRunPooling(tmp_path, environment={VARIABLE: "auto"})
 
 
 def test_the_calibration_diagnostics_record_the_input_runs(
