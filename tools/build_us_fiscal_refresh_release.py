@@ -429,6 +429,7 @@ from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     US_FISCAL_TARGET_LOSS_WEIGHTING,
     US_FISCAL_TARGET_VALUE_WEIGHT_POWER,
     parse_target_family_loss_multipliers,
+    parse_target_loss_multipliers,
 )
 from microcosm.build.us_runtime.target_loss_weights import (
     fiscal_target_loss_weights as _fiscal_target_loss_weights,
@@ -1619,6 +1620,24 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--target-loss-multiplier",
+        action="append",
+        default=[],
+        metavar="NAME@PERIOD=MULTIPLIER",
+        help=(
+            "Multiply the compiled loss weight of one target, named by its "
+            "diagnostic row name (e.g. irs_soi.ty2022.historic_table_2.us.all."
+            "income_tax_liability_amount@2024=4), by MULTIPLIER before "
+            "calibration (repeatable). Applied after the family multipliers, "
+            "after which the weight vector is renormalized to mean 1. Both "
+            "stages of the L0+refit arm, and the dense arm, use the weights. "
+            "The build fails if NAME@PERIOD matches no compiled target; "
+            "refused with --exact-k, whose loss basis records family "
+            "multipliers only. Multipliers are recorded in the calibration "
+            "diagnostics."
+        ),
+    )
+    parser.add_argument(
         "--l0-refit-lambda-share",
         type=float,
         default=DEFAULT_L0_REFIT_LAMBDA_SHARE,
@@ -2356,8 +2375,16 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         args.target_family_loss_multipliers = parse_target_family_loss_multipliers(
             args.target_family_loss_multiplier
         )
+        args.target_loss_multipliers = parse_target_loss_multipliers(
+            args.target_loss_multiplier
+        )
     except ValueError as error:
         parser.error(str(error))
+    if args.target_loss_multipliers and args.exact_k is not None:
+        parser.error(
+            "--target-loss-multiplier cannot be combined with --exact-k: the "
+            "exact-k ladder's loss basis records family multipliers only."
+        )
     for attribute, flag in _REFERENCE_OPTIONS:
         path = getattr(args, attribute)
         failed = None if path is None else _failed_build_holding(path)
@@ -10985,6 +11012,25 @@ def _assert_release_gates(
         raise RuntimeError("Release gates failed: " + "; ".join(failures))
 
 
+def _target_loss_target_multipliers_record(
+    multipliers: Mapping[str, float] | None,
+) -> dict[str, object]:
+    """The diagnostics' record of ``--target-loss-multiplier``.
+
+    Empty without multipliers, so a build without the option records what it
+    recorded before; otherwise the multipliers by row name, sorted.
+    """
+
+    if not multipliers:
+        return {}
+    return {
+        "target_loss_target_multipliers": {
+            str(name): float(multiplier)
+            for name, multiplier in sorted(multipliers.items())
+        }
+    }
+
+
 def _write_release_calibration_diagnostics(
     *,
     result,
@@ -11023,8 +11069,14 @@ def _write_release_calibration_diagnostics(
     exact_k_ladder: Mapping[str, object] | None = None,
     calibration_runtime: Mapping[str, object] | None = None,
     post_export_scoring: Mapping[str, object] | None = None,
+    target_loss_target_multipliers: Mapping[str, float] | None = None,
 ) -> DiagnosticsWriteOutcome:
-    """Write calibration diagnostics even when hard release gates fail."""
+    """Write calibration diagnostics even when hard release gates fail.
+
+    ``target_loss_target_multipliers`` (``--target-loss-multiplier``) is
+    recorded only when set (:func:`_target_loss_target_multipliers_record`),
+    so a build without it writes what it wrote before.
+    """
     failures = list(gate_failures)
     incumbent_rows = incumbent_diagnostics or {}
     incumbent_payload = (
@@ -11054,6 +11106,7 @@ def _write_release_calibration_diagnostics(
                 if target_loss_family_multipliers
                 else None
             ),
+            **_target_loss_target_multipliers_record(target_loss_target_multipliers),
             "target_loss_cap": US_FISCAL_TARGET_LOSS_CAP,
             **(
                 {"target_loss_basis": dict(target_loss_basis)}
@@ -18316,7 +18369,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         else args.l0_refit_lambda_share / float(candidate_households)
     )
     target_loss_weights = _fiscal_target_loss_weights(
-        registry, args.target_family_loss_multipliers
+        registry,
+        args.target_family_loss_multipliers,
+        getattr(args, "target_loss_multipliers", None),
     )
     target_loss_basis = (
         _fiscal_target_loss_basis(
@@ -18354,6 +18409,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             max_weight_ratio=args.max_weight_ratio,
             target_family_loss_multipliers=(
                 dict(args.target_family_loss_multipliers) or None
+            ),
+            **(
+                {"target_loss_multipliers": dict(args.target_loss_multipliers)}
+                if getattr(args, "target_loss_multipliers", None)
+                else {}
             ),
             n_targets=len(registry),
             n_candidate_households=candidate_households,
@@ -19079,6 +19139,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         exact_k_ladder=exact_k_ladder_provenance,
         calibration_runtime=calibration_runtime,
         post_export_scoring=post_export_scoring_plan.record(),
+        target_loss_target_multipliers=getattr(args, "target_loss_multipliers", None),
     )
     # Terminal-gate batching: evaluate EVERY terminal gate
     # group and raise once with the full failure list, instead of aborting at

@@ -462,12 +462,14 @@ sets:
 - `COMMIT` to the checkout's `HEAD`, with `REQUIRE_ON_MAIN=0` and an empty
   `PREFLIGHT_COMMIT` (the build commit);
 - `RUN_ROOT` to `<the dense run's root>-sparse-cut`, followed by
-  `-<households>` and `-x<cap>` when the count or the cap is overridden, so
-  a cut with other settings never resumes or certifies an earlier cut's build;
+  `-<households>`, `-x<cap>` and `-tw<digest>` when the count, the cap or
+  per-target loss weights are set, so a cut with other settings never resumes
+  or certifies an earlier cut's build (the digest is the first 8 hex digits
+  of the sha256 of the sorted weight entries, so their order does not matter);
 - `BASE_FROM_RUN` to `<RUN_ROOT of the settings>/run-12693b9db03d`;
 - `RELEASE_EXTRA_ARGS` to the dense release's extra arguments without
   `--dense-default-dataset`, with the household count, the fence and any
-  weight cap set, and
+  weight cap and per-target loss weights set, and
   `EXPORT_MASS_REF_H5` to the reference they name;
 - `ROUTE_A_CERTIFY=1` at the `certified` tier, with the release-gate dry run on.
 
@@ -479,6 +481,18 @@ place of any the dense release set; unset, the release tool's default of 5
 holds. The L0+refit arm applies it to both stages, and the refit measures it
 from the selection's weights, so a final weight can reach the cap squared
 times its base weight.
+`SPARSE_CUT_TARGET_LOSS_MULTIPLIERS` takes space-separated
+`NAME@PERIOD=MULTIPLIER` entries, `NAME@PERIOD` a row name of the calibration
+diagnostics, and passes each to the release as `--target-loss-multiplier`, in
+place of any the dense release set. The release multiplies that target's loss
+weight after the standard weighting and any family multipliers, renormalizes
+the weights to mean 1, and records the multipliers in the calibration
+diagnostics; both stages of the L0+refit arm calibrate with those weights.
+Before anything runs, the script checks each name against the dense build's
+`calibration_diagnostics.json` when the dense run kept one. For example,
+`SPARSE_CUT_TARGET_LOSS_MULTIPLIERS=irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024=4`
+weights the critical federal income tax liability target four times as much
+as the standard formula does.
 `bash tools/route_a/sparse_cut.sh --resolve` checks the inputs and pins without
 running a stage. A rerun resumes from the accepted stages. At the end the
 script packs the run's logs and JSON (no H5, npz, checkpoint or artifact) into

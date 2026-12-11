@@ -6574,6 +6574,37 @@ def test_fiscal_target_loss_weights_apply_family_multipliers() -> None:
     with pytest.raises(ValueError, match="matches no compiled target"):
         builder._fiscal_target_loss_weights(registry, {"missing_family": 2.0})
 
+    # One row's own multiplier (--target-loss-multiplier), by its row name,
+    # on top of the family's.
+    name = builder._target_row_name(registry.specs[1])
+    both = builder._fiscal_target_loss_weights(
+        registry, {"usda_snap": 8.0}, {name: 4.0}
+    )
+    assert np.isclose(both.mean(), 1.0)
+    assert np.isclose(both[0] / both[1], 2.0 * base_weights[0] / base_weights[1])
+    np.testing.assert_array_equal(
+        builder._fiscal_target_loss_weights(registry, {"usda_snap": 8.0}, {}),
+        boosted_weights,
+    )
+
+
+def test_target_loss_multiplier_is_refused_with_exact_k(capsys) -> None:
+    builder = _load_builder_module()
+    argv = _exact_k_builder_argv("20000")
+    assert builder._parse_args(argv).target_loss_multipliers == {}
+    with pytest.raises(SystemExit):
+        builder._parse_args([*argv, "--target-loss-multiplier", "a@2024=4"])
+    assert "cannot be combined with --exact-k" in capsys.readouterr().err
+
+
+def test_target_loss_target_multipliers_are_recorded_only_when_set() -> None:
+    builder = _load_builder_module()
+    assert builder._target_loss_target_multipliers_record(None) == {}
+    assert builder._target_loss_target_multipliers_record({}) == {}
+    record = builder._target_loss_target_multipliers_record({"b@2024": 2, "a@2024": 4})
+    assert record == {"target_loss_target_multipliers": {"a@2024": 4.0, "b@2024": 2.0}}
+    assert list(record["target_loss_target_multipliers"]) == ["a@2024", "b@2024"]
+
 
 def test_fiscal_target_loss_weights_split_evenly_between_amount_and_count() -> None:
     builder = _load_builder_module()
@@ -6748,7 +6779,7 @@ def test_release_calibration_diagnostics_include_gate_failures(
         details={"population": 334_200_000.0},
     )
 
-    builder._write_release_calibration_diagnostics(
+    writer_kwargs = dict(
         result=result,
         target_surface={"sha256": "b" * 64, "n_targets": 1},
         release_dir=tmp_path,
@@ -6766,6 +6797,7 @@ def test_release_calibration_diagnostics_include_gate_failures(
             "calibration_seconds": 2.5,
         },
     )
+    builder._write_release_calibration_diagnostics(**writer_kwargs)
 
     assert captured["path"] == tmp_path / "calibration_diagnostics.json"
     assert captured["target_surface"] == {"sha256": "b" * 64, "n_targets": 1}
@@ -6773,6 +6805,8 @@ def test_release_calibration_diagnostics_include_gate_failures(
     assert build["base_dataset_sha256"] == "base-sha"
     assert build["target_loss_weighting"].endswith("_cap_100pct")
     assert build["target_loss_cap"] == 1.0
+    # Recorded only when --target-loss-multiplier is set.
+    assert "target_loss_target_multipliers" not in build
     assert build["release_gates"] == {
         "passed": False,
         "failures": ["ctc failed"],
@@ -6793,6 +6827,15 @@ def test_release_calibration_diagnostics_include_gate_failures(
     assert build["timing"] == {
         "target_compilation_seconds": 1.25,
         "calibration_seconds": 2.5,
+    }
+
+    builder._write_release_calibration_diagnostics(
+        **writer_kwargs,
+        target_loss_target_multipliers={"b@2024": 2.0, "a@2024": 4.0},
+    )
+    assert captured["build"]["target_loss_target_multipliers"] == {
+        "a@2024": 4.0,
+        "b@2024": 2.0,
     }
 
 

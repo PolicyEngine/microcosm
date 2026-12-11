@@ -26,6 +26,13 @@ The formula (:data:`US_FISCAL_TARGET_LOSS_WEIGHTING`):
    renormalized to mean 1. A multiplier that names no target's family is an
    error. :func:`parse_target_family_loss_multipliers` admits only positive
    finite multipliers.
+7. **Target multipliers** (optional, ``NAME@PERIOD=MULTIPLIER``). Each named
+   row, by its diagnostic row name (:func:`target_row_name`), is multiplied
+   after the family multipliers, in sorted row-name order, and the result is
+   renormalized to mean 1. A multiplier that names no row is an error.
+   :func:`parse_target_loss_multipliers` admits only positive finite
+   multipliers. Without target multipliers the weights are bit for bit those
+   of steps 1-6.
 
 Row mappings:
 
@@ -130,14 +137,18 @@ def target_loss_weights_from_rows(
     concept_budget_keys: Sequence[Hashable],
     families: Sequence[str | None],
     family_multipliers: Mapping[str, float] | None = None,
+    *,
+    row_names: Sequence[str] | None = None,
+    target_multipliers: Mapping[str, float] | None = None,
 ) -> np.ndarray:
-    """Steps 2-6 of the formula, over row-aligned per-target inputs.
+    """Steps 2-7 of the formula, over row-aligned per-target inputs.
 
     Returns float64 weights, row-aligned with the inputs. With at least one
     row they are positive and of mean 1, given positive finite multipliers
-    whose products stay within float64 range (the CLI parser admits only
+    whose products stay within float64 range (the CLI parsers admit only
     positive finite ones; this function, like the national helper it came
-    from, does not check them).
+    from, does not check them). ``target_multipliers`` (step 7) needs the
+    row-aligned ``row_names`` it is keyed by.
     """
 
     n_rows = len(values)
@@ -161,15 +172,42 @@ def target_loss_weights_from_rows(
         if current_total > 0:
             weights[mask] *= basis_total / current_total
     weights = weights / weights.mean()
-    if not family_multipliers:
-        return weights
-    family_array = np.asarray(list(families), dtype=object)
-    for family, multiplier in sorted(family_multipliers.items()):
-        mask = family_array == family
+    if family_multipliers:
+        family_array = np.asarray(list(families), dtype=object)
+        for family, multiplier in sorted(family_multipliers.items()):
+            mask = family_array == family
+            if not mask.any():
+                raise ValueError(
+                    f"--target-family-loss-multiplier family {family!r} matches "
+                    "no compiled target."
+                )
+            weights[mask] *= multiplier
+        weights = weights / weights.mean()
+    if target_multipliers:
+        weights = _apply_target_multipliers(weights, row_names, target_multipliers)
+    return weights
+
+
+def _apply_target_multipliers(
+    weights: np.ndarray,
+    row_names: Sequence[str] | None,
+    target_multipliers: Mapping[str, float],
+) -> np.ndarray:
+    """Step 7: multiply the named rows, then renormalize to mean 1."""
+
+    if row_names is None or len(row_names) != len(weights):
+        raise ValueError(
+            "--target-loss-multiplier needs the targets' row names, one per "
+            f"weight: got {None if row_names is None else len(row_names)} for "
+            f"{len(weights)} weights."
+        )
+    name_array = np.asarray([str(name) for name in row_names], dtype=object)
+    for name, multiplier in sorted(target_multipliers.items()):
+        mask = name_array == name
         if not mask.any():
             raise ValueError(
-                f"--target-family-loss-multiplier family {family!r} matches "
-                "no compiled target."
+                f"--target-loss-multiplier target {name!r} matches no compiled "
+                "target (name@period, as the diagnostics name its row)."
             )
         weights[mask] *= multiplier
     return weights / weights.mean()
@@ -608,6 +646,7 @@ def target_loss_weights(
     family_multipliers: Mapping[str, float] | None = None,
     *,
     row_mapping: TargetLossRowMapping = US_FISCAL_TARGET_LOSS_ROW_MAPPING,
+    target_multipliers: Mapping[str, float] | None = None,
 ) -> np.ndarray:
     """The formula's weights for ``specs``, row-aligned, under one mapping."""
 
@@ -622,16 +661,23 @@ def target_loss_weights(
         keys,
         [spec.family for spec in specs],
         family_multipliers,
+        row_names=(
+            [target_row_name(spec) for spec in specs] if target_multipliers else None
+        ),
+        target_multipliers=target_multipliers,
     )
 
 
 def fiscal_target_loss_weights(
     registry,
     family_multipliers: Mapping[str, float] | None = None,
+    target_multipliers: Mapping[str, float] | None = None,
 ) -> np.ndarray:
     """The national release's weights for a compiled ``TargetRegistry``."""
 
-    return target_loss_weights(registry.specs, family_multipliers)
+    return target_loss_weights(
+        registry.specs, family_multipliers, target_multipliers=target_multipliers
+    )
 
 
 def fiscal_target_value_basis_weights(registry) -> np.ndarray:
@@ -701,6 +747,40 @@ def parse_target_family_loss_multipliers(entries: Iterable[str]) -> dict[str, fl
                 f"--target-family-loss-multiplier repeats family {family!r}."
             )
         multipliers[family] = value
+    return multipliers
+
+
+def parse_target_loss_multipliers(entries: Iterable[str]) -> dict[str, float]:
+    """``NAME@PERIOD=MULTIPLIER`` command-line entries as a mapping.
+
+    ``NAME@PERIOD`` is a target's diagnostic row name (:func:`target_row_name`),
+    which carries no ``=``. Raises ``ValueError`` for a malformed entry, a
+    multiplier that is not positive and finite, or a repeated row.
+    """
+
+    multipliers: dict[str, float] = {}
+    for entry in entries:
+        name, separator, raw_value = entry.rpartition("=")
+        try:
+            value = float(raw_value)
+        except ValueError:
+            value = math.nan
+        if (
+            not separator
+            or not name
+            or "@" not in name
+            or "=" in name
+            or not math.isfinite(value)
+            or value <= 0.0
+        ):
+            raise ValueError(
+                "--target-loss-multiplier expects NAME@PERIOD=MULTIPLIER (a "
+                "diagnostic row name) with a positive finite multiplier, got "
+                f"{entry!r}."
+            )
+        if name in multipliers:
+            raise ValueError(f"--target-loss-multiplier repeats target {name!r}.")
+        multipliers[name] = value
     return multipliers
 
 

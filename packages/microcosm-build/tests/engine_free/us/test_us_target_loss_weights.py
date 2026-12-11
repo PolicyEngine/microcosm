@@ -578,6 +578,140 @@ def test_family_multiplier_entries_parse_or_fail_with_the_cli_messages() -> None
         parse(["a=2", "a=3"])
 
 
+# ---------------------------------------------------------------------------
+# Step 7: target multipliers (--target-loss-multiplier)
+# ---------------------------------------------------------------------------
+
+
+@_SETTINGS
+@given(_rows(), st.data())
+def test_without_target_multipliers_the_weights_are_unchanged_bit_for_bit(
+    rows, data
+) -> None:
+    values, bases, keys, families = rows
+    multipliers = data.draw(_present_family_multipliers(families))
+    names = [f"row{index}@2024" for index in range(len(values))]
+    expected = lw.target_loss_weights_from_rows(
+        values, bases, keys, families, multipliers
+    )
+    for empty in (None, {}):
+        observed = lw.target_loss_weights_from_rows(
+            values,
+            bases,
+            keys,
+            families,
+            multipliers,
+            row_names=names,
+            target_multipliers=empty,
+        )
+        np.testing.assert_array_equal(observed, expected)
+
+
+@_SETTINGS
+@given(_rows(), st.data())
+def test_a_target_multiplier_scales_only_its_row(rows, data) -> None:
+    values, bases, keys, families = rows
+    family_multipliers = data.draw(_present_family_multipliers(families))
+    names = [f"row{index}@2024" for index in range(len(values))]
+    targets = data.draw(
+        st.dictionaries(
+            st.sampled_from(names),
+            st.floats(0.05, 20.0, allow_nan=False, allow_infinity=False),
+            min_size=1,
+            max_size=3,
+        )
+    )
+    base = lw.target_loss_weights_from_rows(
+        values, bases, keys, families, family_multipliers
+    )
+    scaled = lw.target_loss_weights_from_rows(
+        values,
+        bases,
+        keys,
+        families,
+        family_multipliers,
+        row_names=names,
+        target_multipliers=targets,
+    )
+    factor = np.asarray([targets.get(name, 1.0) for name in names])
+    ratio = scaled / (base * factor)
+    np.testing.assert_allclose(ratio, ratio[0], rtol=1e-12)
+    assert np.isfinite(scaled).all() and (scaled > 0).all()
+    assert scaled.mean() == pytest.approx(1.0, rel=1e-12)
+
+
+def test_a_target_multiplier_reaches_the_registry_weights_by_row_name() -> None:
+    registry = TargetRegistry(
+        [
+            TargetSpec("tax", "household", 100.0, "tax", source="s", family="irs_soi"),
+            TargetSpec(
+                "snap", "household", 100.0, "snap", source="s", family="usda_snap"
+            ),
+        ],
+        country="us",
+    )
+    name = lw.target_row_name(registry.specs[0])
+    base = lw.fiscal_target_loss_weights(registry)
+    np.testing.assert_array_equal(
+        lw.fiscal_target_loss_weights(registry, None, {}), base
+    )
+    scaled = lw.fiscal_target_loss_weights(registry, None, {name: 4.0})
+    assert scaled[0] / scaled[1] == pytest.approx(4.0 * base[0] / base[1], rel=1e-12)
+    assert scaled.mean() == pytest.approx(1.0, rel=1e-12)
+    with pytest.raises(ValueError, match="'tax' matches no compiled target"):
+        lw.fiscal_target_loss_weights(registry, None, {"tax": 4.0})
+    with pytest.raises(ValueError, match="needs the targets' row names"):
+        lw.target_loss_weights_from_rows(
+            [1.0], ["count"], [0], ["a"], target_multipliers={"a@2024": 2.0}
+        )
+
+
+def test_target_multiplier_entries_parse_or_fail_with_the_cli_messages() -> None:
+    parse = lw.parse_target_loss_multipliers
+    name = "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024"
+    assert parse([]) == {}
+    assert parse([f"{name}=4", "b@2024=0.5"]) == {name: 4.0, "b@2024": 0.5}
+    for entry in (
+        name,
+        f"{name}=",
+        f"{name}=x",
+        "=4",
+        "a=4",
+        f"{name}=0",
+        "a=b@2024=2",
+    ):
+        with pytest.raises(ValueError, match="expects NAME@PERIOD=MULTIPLIER"):
+            parse([entry])
+    for entry in ("a@2024=nan", "a@2024=inf", "a@2024=-1"):
+        with pytest.raises(ValueError, match="positive finite multiplier"):
+            parse([entry])
+    with pytest.raises(ValueError, match="repeats target 'a@2024'"):
+        parse(["a@2024=2", "a@2024=3"])
+
+
+def test_the_national_cli_parses_target_multipliers() -> None:
+    release = _load_release_tool()
+    base = ["--ledger-facts", "facts.jsonl", "--out", "release"]
+    assert release._parse_args(base).target_loss_multipliers == {}
+    args = release._parse_args(
+        [
+            *base,
+            "--target-loss-multiplier",
+            "a@2024=4",
+            "--target-loss-multiplier",
+            "b@2024=2",
+        ]
+    )
+    assert args.target_loss_multipliers == {"a@2024": 4.0, "b@2024": 2.0}
+    for bad in (["a@2024"], ["a=4"], ["a@2024=2", "a@2024=3"]):
+        argv = list(base)
+        for entry in bad:
+            argv += ["--target-loss-multiplier", entry]
+        with pytest.raises(SystemExit) as raised:
+            release._parse_args(argv)
+        assert raised.value.code == 2
+
+
 def test_the_weights_digest_moves_with_any_name_bit_or_order_change() -> None:
     names = ["a@2024", "b@2024", "c@2024"]
     weights = np.asarray([0.5, 1.0, 1.5])

@@ -2696,14 +2696,19 @@ def test_the_sparse_cut_flags_are_declared_and_pass_the_release_args_check() -> 
     source = (
         _TEST_PATHS.repository / "tools" / "build_us_fiscal_refresh_release.py"
     ).read_text(encoding="utf-8")
-    flags = ["--l0-target-records", "--fence-ssi-adult-bands", "--max-weight-ratio"]
+    flags = [
+        "--l0-target-records",
+        "--fence-ssi-adult-bands",
+        "--max-weight-ratio",
+        "--target-loss-multiplier",
+    ]
     assert not checker.missing_flags(source, flags)
     result = _run_functions(
         ["refuse_bad_release_args"],
         {
             "RELEASE_EXTRA_ARGS": "--target-surface national_state "
             "--l0-target-records 57240 --fence-ssi-adult-bands "
-            "--max-weight-ratio 10",
+            "--max-weight-ratio 10 --target-loss-multiplier a@2024=4",
             "DENSE_RELEASE_D122": "0",
         },
         "refuse_bad_release_args\necho ACCEPTED_ARGS\n",
@@ -2775,9 +2780,11 @@ def _sparse_cut(
     args: tuple[str, ...] = (),
     env: dict[str, str] | None = None,
     dense_run: str = "run-12693b9db03d",
+    dense_files: dict[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, Path]]:
     """Run tools/route_a/sparse_cut.sh, from a git checkout of its own, beside
-    a stand-in driver, on a fixture dense run under ``dense-root``."""
+    a stand-in driver, on a fixture dense run under ``dense-root``, with
+    ``dense_files`` (relative path: text) written into that run."""
 
     checkout = tmp_path / "checkout"
     tools = checkout / "tools" / "route_a"
@@ -2794,6 +2801,9 @@ def _sparse_cut(
     dense_root = tmp_path / "dense-root"
     dense = _accepted_base_run(dense_root)
     dense = dense.rename(dense_root / dense_run)
+    for relative, text in (dense_files or {}).items():
+        (dense / relative).parent.mkdir(parents=True, exist_ok=True)
+        (dense / relative).write_text(text)
     (dense / "release-config.json").write_text(
         json.dumps(
             {
@@ -2994,6 +3004,80 @@ def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
     assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut"
 
 
+_INCOME_TAX_ROW = (
+    "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024"
+)
+_DENSE_DIAGNOSTICS = {
+    "release-out/rid/build/calibration_diagnostics.json": json.dumps(
+        {"targets": [{"name": _INCOME_TAX_ROW}, {"name": "b@2024"}]}
+    )
+}
+
+
+def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
+    tmp_path: Path,
+) -> None:
+    argv = [*_DENSE_RELEASE_ARGV, "--target-loss-multiplier", "old@2024=9"]
+    entries = f" {_INCOME_TAX_ROW}=4   b@2024=2 "
+    digest = hashlib.sha256(f"b@2024=2 {_INCOME_TAX_ROW}=4".encode()).hexdigest()[:8]
+    weighted, paths = _sparse_cut(
+        tmp_path / "a",
+        release_argv=argv,
+        dense_files=_DENSE_DIAGNOSTICS,
+        env={
+            "SPARSE_CUT_HOUSEHOLDS": "100000",
+            "SPARSE_CUT_MAX_WEIGHT_RATIO": "8",
+            "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS": entries,
+        },
+    )
+    assert weighted.returncode == 0, weighted.stdout + weighted.stderr
+    settings = _stub_settings(weighted.stdout)
+    extra = settings["RELEASE_EXTRA_ARGS"].split()
+    # The cut's weights replace the dense release's, sorted, after the cap.
+    assert "old@2024=9" not in extra
+    assert extra[-9:] == [
+        "--l0-target-records",
+        "100000",
+        "--fence-ssi-adult-bands",
+        "--max-weight-ratio",
+        "8",
+        "--target-loss-multiplier",
+        "b@2024=2",
+        "--target-loss-multiplier",
+        f"{_INCOME_TAX_ROW}=4",
+    ]
+    new_root = Path(f"{paths['dense_root']}-sparse-cut-100000-x8-tw{digest}")
+    assert settings["RUN_ROOT"] == str(new_root)
+    assert (new_root / "route_a.sparse_cut.env").is_file()
+    checked = paths["dense"] / "release-out/rid/build/calibration_diagnostics.json"
+    assert f"their names are rows of {checked}" in weighted.stdout
+
+    # The same weights in another order: the same digest, so a rerun resumes.
+    # Without the dense build's diagnostics the release checks the names.
+    reordered, paths = _sparse_cut(
+        tmp_path / "b",
+        release_argv=argv,
+        env={"SPARSE_CUT_TARGET_LOSS_MULTIPLIERS": f"b@2024=2 {_INCOME_TAX_ROW}=4"},
+    )
+    assert reordered.returncode == 0, reordered.stdout + reordered.stderr
+    settings = _stub_settings(reordered.stdout)
+    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-tw{digest}"
+    assert settings["RELEASE_EXTRA_ARGS"].split()[-4:] == [
+        "--target-loss-multiplier",
+        "b@2024=2",
+        "--target-loss-multiplier",
+        f"{_INCOME_TAX_ROW}=4",
+    ]
+    assert "left no calibration diagnostics" in reordered.stdout
+
+    # Unset, the dense release's own weights pass through untouched.
+    unweighted, paths = _sparse_cut(tmp_path / "c", release_argv=argv)
+    assert unweighted.returncode == 0, unweighted.stdout + unweighted.stderr
+    settings = _stub_settings(unweighted.stdout)
+    assert "old@2024=9" in settings["RELEASE_EXTRA_ARGS"].split()
+    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut"
+
+
 @pytest.mark.parametrize(
     ("case", "message"),
     [
@@ -3006,6 +3090,11 @@ def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
         ("cap-text", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
         ("relative", "must be an absolute path"),
         ("spaces", "cannot pass through RELEASE_EXTRA_ARGS"),
+        ("weights-format", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
+        ("weights-period", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
+        ("weights-zero", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
+        ("weights-twice", "'b@2024' is named twice"),
+        ("weights-unknown", "no target of the dense build is named zzz@2024"),
     ],
 )
 def test_the_sparse_cut_refuses_before_the_driver_runs(
@@ -3013,6 +3102,15 @@ def test_the_sparse_cut_refuses_before_the_driver_runs(
 ) -> None:
     argv = list(_DENSE_RELEASE_ARGV)
     env: dict[str, str] = {}
+    weights = {
+        "weights-format": "b@2024",
+        "weights-period": "b=4",
+        "weights-zero": "b@2024=0",
+        "weights-twice": "b@2024=2 b@2024=3",
+        "weights-unknown": "b@2024=2 zzz@2024=4",
+    }
+    if case in weights:
+        env["SPARSE_CUT_TARGET_LOSS_MULTIPLIERS"] = weights[case]
     if case == "not-dense":
         argv.remove("--dense-default-dataset")
     if case == "spaces":
@@ -3035,7 +3133,9 @@ def test_the_sparse_cut_refuses_before_the_driver_runs(
         if case == "no-config":
             (other / "base-sup" / "ACCEPTED").write_text("returncode=0\n")
         env["SPARSE_CUT_FROM_RUN"] = str(other)
-    result, _ = _sparse_cut(tmp_path, release_argv=argv, env=env)
+    result, _ = _sparse_cut(
+        tmp_path, release_argv=argv, env=env, dense_files=_DENSE_DIAGNOSTICS
+    )
     assert result.returncode == 64, result.stdout + result.stderr
     assert message in result.stderr
     assert "ARGS" not in result.stdout
