@@ -114,6 +114,7 @@ from microcosm.build.us_runtime.support_provenance import (
 )
 from microcosm.build.us_runtime.take_up import with_us_take_up_inputs
 from microcosm.build.us_runtime.take_up_contract import (
+    TakeUpContract,
     TakeUpProgram,
     load_take_up_contract,
 )
@@ -166,6 +167,7 @@ __all__ = [
     "PoolSsiDependencyContract",
     "PoolStageOutput",
     "SourceOperatorContract",
+    "assert_no_model_simulated_take_up_columns",
     "complete_multispine_source_inputs",
     "derive_multispine_pool_inputs",
     "finalize_multispine_source_inputs",
@@ -334,27 +336,27 @@ class PoolEngineInputProjectionContract:
 
 
 POOL_SSI_DEPENDENCY_CONTRACT = PoolSsiDependencyContract(
-    engine_version="2.145.3",
+    engine_version="2.180.7",
     root="ssi",
-    input_leaf_count=689,
-    formula_node_count=2372,
-    edge_count=9188,
-    sha256="343ffc773bd9f034bb8499cff814fcb5102361f682de45d023bca3e0e9a22043",
+    input_leaf_count=693,
+    formula_node_count=2385,
+    edge_count=9223,
+    sha256="c56b98c1ee83e878588e992a6316b353fadb9c35a86ee11e80faa91ab79d064f",
 )
 """Exact static graph consumed by the terminal SSI agreement simulation."""
 
 POOL_ENGINE_INPUT_PROJECTION_CONTRACT = PoolEngineInputProjectionContract(
-    engine_version="2.145.3",
-    input_count=1334,
-    default_count=1333,
-    sha256="7c12726f0b9a81bfe1ea90db11fd94169fd9af770736542e8720bc55795dc2af",
-    defaults_sha256="564f3125faad5152f95413d68bfe29c2c3bb01ad6d6cb79fc8a9780c386ec5f0",
+    engine_version="2.180.7",
+    input_count=1421,
+    default_count=1420,
+    sha256="3f04418d484ffbd6860c476c31ab0239af7436a0c2e29b7280974363a5beb7ae",
+    defaults_sha256="3a15b8823107c2a0007f3ef583fa423e351c457560ae39320e20ca6fcda4980c",
 )
 """Exact installed input registry scanned by the disposable projection."""
 
 POOL_SSI_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
     ("assembled_native_person_input", 1),
-    ("declared_absent_engine_input", 570),
+    ("declared_absent_engine_input", 574),
     ("declared_deferred_null_input", 3),
     ("materialized_pool_input_surface", 109),
     ("seed_stage_program_contract", 6),
@@ -369,14 +371,14 @@ is asserted.
 
 POOL_PROJECTION_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
     ("assembled_native_engine_input", 7),
-    ("declared_absent_engine_input", 1162),
+    ("declared_absent_engine_input", 1248),
     ("declared_deferred_null_input", 3),
     ("derived_schedule_d_input", 1),
     ("frame_structural_engine_input", 10),
     ("materialized_pool_input_surface", 123),
     ("pre_clone_source_and_acs_native_engine_input", 1),
     ("preserved_stacked_engine_input", 5),
-    ("seed_stage_program_contract", 21),
+    ("seed_stage_program_contract", 22),
     ("unprovisioned_source_input", 1),
 )
 """How every installed engine input is provisioned, by count.
@@ -386,9 +388,9 @@ tool re-derives every engine-pinned quantity this module carries.
 """
 
 POOL_REMAINING_STAGE_INPUT_MANIFEST_SHA256 = (
-    "21443f5bd86a996dd8dc6319cf9ddf8f9262458043d6f08356635039e9213c92"
+    "e346a097558b3b30973bdc4ccfb5bb16d23346edc613f6ebc4baa7a21f6c893f"
 )
-"""Pinned content digest of all 2,106 post-transfer consumer/input rows."""
+"""Pinned content digest of all 2,198 post-transfer consumer/input rows."""
 
 
 @dataclass(frozen=True)
@@ -923,7 +925,10 @@ def _resolve_take_up_program_bindings(
         return tuple(
             (program.variable, program.entity, program.populace_treatment)
             for program in load_take_up_contract().programs
+            if program.engine_class != "model_simulated"
+            and program.populace_treatment != "model_simulated"
         )
+    filtered: list[tuple[str, str, str]] = []
     for index, binding in enumerate(bindings):
         if len(binding) != 3 or not all(
             isinstance(value, str) and value for value in binding
@@ -932,7 +937,10 @@ def _resolve_take_up_program_bindings(
                 "Take-up manifest program binding must contain three non-empty "
                 f"strings at index {index}."
             )
-    return bindings
+        if binding[2] == "model_simulated":
+            continue
+        filtered.append(binding)
+    return tuple(filtered)
 
 
 def pool_input_surface(
@@ -3073,6 +3081,29 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
     )
 
 
+def assert_no_model_simulated_take_up_columns(
+    frame: Frame,
+    *,
+    boundary: str,
+    contract: TakeUpContract | None = None,
+) -> None:
+    resolved = contract if contract is not None else load_take_up_contract()
+    for program in resolved.programs:
+        if (
+            program.engine_class == "model_simulated"
+            or program.populace_treatment == "model_simulated"
+        ):
+            if program.variable in frame.table(program.entity).columns:
+                raise ValueError(
+                    f"{boundary}: formula-owned model_simulated take-up variable "
+                    f"{program.variable!r} must not be present on the "
+                    f"{program.entity!r} pool table."
+                )
+
+
+_assert_no_model_simulated_take_up_columns = assert_no_model_simulated_take_up_columns
+
+
 def seed_multispine_pool_inputs(
     frame: Frame,
     *,
@@ -3088,7 +3119,13 @@ def seed_multispine_pool_inputs(
     """
 
     contract = load_take_up_contract()
-    before = _take_up_snapshots(frame, contract.programs)
+    data_seeded_programs = tuple(
+        program
+        for program in contract.programs
+        if program.engine_class != "model_simulated"
+        and program.populace_treatment != "model_simulated"
+    )
+    before = _take_up_snapshots(frame, data_seeded_programs)
     seeded = with_us_take_up_inputs(
         frame,
         seed=POOL_RANDOM_SEED,
@@ -3101,7 +3138,7 @@ def seed_multispine_pool_inputs(
         from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
         rules_engine = PolicyEngineUSEngine()
-    names = [program.variable for program in contract.programs]
+    names = [program.variable for program in data_seeded_programs]
     defaults = dict(rules_engine.default_values(names))
     transfer_owned = {
         column
@@ -3114,6 +3151,31 @@ def seed_multispine_pool_inputs(
     programs: dict[str, dict[str, object]] = {}
     for program in contract.programs:
         table = tables[program.entity]
+        if (
+            program.engine_class == "model_simulated"
+            or program.populace_treatment == "model_simulated"
+        ):
+            if program.variable in table:
+                raise ValueError(
+                    "Formula-owned model_simulated take-up variable "
+                    f"{program.variable!r} must not be present on the "
+                    f"{program.entity!r} pool table."
+                )
+            rate = program.rate
+            programs[program.variable] = {
+                "entity": program.entity,
+                "populace_treatment": program.populace_treatment,
+                "provenance_kind": "engine_formula_simulated",
+                "preserved_nonnull_rows": 0,
+                "seeded_rows": 0,
+                "defaulted_rows": 0,
+                "engine_default": program.default,
+                "administrative_source": rate.get("source"),
+                "administrative_rate_status": rate.get("status"),
+                "scope_owner": program.raw.get("scope_owner"),
+                "followup": program.raw.get("followup"),
+            }
+            continue
         if program.variable in table:
             values = table[program.variable].copy()
             missing = values.isna()
@@ -3720,6 +3782,14 @@ def run_multispine_pool_path(
             raise AssertionError("Simulated resume checkpoint has no evaluation frame.")
         simulation_frame = canonicalize_frame_string_dtypes(
             resume.simulation_frame,
+            boundary="multispine pool simulated evaluation resume",
+        )
+        _assert_no_model_simulated_take_up_columns(
+            current,
+            boundary="multispine pool simulated persistent resume",
+        )
+        _assert_no_model_simulated_take_up_columns(
+            simulation_frame,
             boundary="multispine pool simulated evaluation resume",
         )
 

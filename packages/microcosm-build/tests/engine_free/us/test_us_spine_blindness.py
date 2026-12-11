@@ -334,6 +334,15 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # origin tags exist, and the take-up gate grades both spines. Outside
         # the registry.
         "acs_local_wic_take_up.py",
+        # Local-lane OBBBA inputs of ACS rows (#1720): the donor release's
+        # SIPP tip, CPS ORG wage and overtime, and SCF car-loan functions on
+        # the ACS-only frame after every other staging step and before
+        # pooling, with their shared CPS-named predictor helpers; tag-free.
+        # Outside the registry.
+        "acs_local_cps_predictors.py",
+        "acs_local_tips.py",
+        "acs_local_overtime.py",
+        "acs_local_auto_loans.py",
         # Reviewed-fill consumer register loader, dependency walk and release
         # gate (#1022); reads fill manifests and the packaged register, never a
         # frame. Outside the registry.
@@ -394,10 +403,6 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Reached by the stacked pool under --location-rule block_v1 and
         # scanned there like every other reached module.
         "block_location.py",
-        # The operator's worker setting that target compilation and the input
-        # runs share, parsed from the environment; reads no frame and treats
-        # no population.
-        "build_engine_workers.py",
         "cps_carried.py",
         # Parser for Census's CPS ASEC identified-county list (List 4); no
         # population treatment.
@@ -468,6 +473,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # and reads back prepared household chunks unchanged and treats no
         # population.
         "local_materialize_pool.py",
+        # The worker plan, batch jobs and worker entry points of the ACS local
+        # release's pooled SSI and Medicaid take-up engine runs (tracker task
+        # 2.5 · 2); hands prepared household batches to workers and their
+        # values back unchanged, and treats no population.
+        "local_take_up_pool.py",
         # Names and loads the ACS local release's declared target
         # construction (us/local_target_construction.json, microcosm#1728);
         # reads no frame and treats no population.
@@ -542,6 +552,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "sipp_financial_assets.py",
         "sipp_tips.py",
         "sipp_vehicles.py",
+        # Reviewed held-out SNAP caseload composition diagnostic; no population
+        # treatment.
+        "snap_caseload_composition_holdout.py",
         "snap_discretionary_exemption.py",
         "snap_state_take_up.py",
         "snap_take_up.py",

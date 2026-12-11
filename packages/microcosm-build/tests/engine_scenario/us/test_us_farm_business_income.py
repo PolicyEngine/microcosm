@@ -8,7 +8,7 @@ def test_policyengine_us_2_145_3_qbi_graph_reads_each_farm_leaf() -> None:
     from policyengine_core.reforms import Reform
     from policyengine_us import CountryTaxBenefitSystem, Simulation
 
-    assert version("policyengine-us") == "2.145.3"
+    assert version("policyengine-us") == "2.180.7"
     system = CountryTaxBenefitSystem()
     for output in US_FARM_BUSINESS_INCOME_OUTPUT_COLUMNS:
         variable = system.variables[output]
