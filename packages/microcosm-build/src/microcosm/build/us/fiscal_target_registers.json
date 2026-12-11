@@ -1443,17 +1443,18 @@
           "family": "usda_snap",
           "metadata": {
             "target_role": "snap_households",
-            "fact_aggregation": "time_mean"
+            "fact_aggregation": "time_mean",
+            "indicator_months": "mean"
           },
           "note": [
-            "FNS reports fiscal-year average monthly caseloads. We proxy the",
-            "household caseload as an indicator sum over SPM units with positive",
-            "annual snap. The take-up assignment seeds takers to reproduce the FNS",
-            "participation rate, so the taker set is the model counterpart of the",
-            "average monthly caseload rather than an annual-ever count. Validated",
-            "on populace-us-2024-buildi-sparse-rmloss100: 21.89M weighted taker",
-            "units vs the 22.20M FY2024 FNS national average (-1.4%) with no",
-            "calibration pressure on counts.",
+            "FNS reports fiscal-year average monthly caseloads. We count each",
+            "SPM unit by the share of the year's months with positive snap",
+            "(indicator_months: mean, microcosm#1713), so a unit receiving for",
+            "three months counts as a quarter of a household, as in the FNS",
+            "average month. The take-up stage weighs units the same way. An",
+            "annual indicator over-counted part-year recipients: in",
+            "populace-us-2024-spm-20260915, 23.58M units had a positive annual",
+            "benefit against 22.50M in the average month.",
             "",
             "average_monthly_persons is deliberately NOT mapped: the real SNAP",
             "assistance unit is often a subset of the SPM unit (FY2024 FNS persons",

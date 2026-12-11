@@ -6766,10 +6766,17 @@ def _snap_eligibility_batch(
     batch: int,
     batches: int,
     refuse_population_aggregates: bool,
+    benefit_month_share: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """One household batch of the SNAP eligibility run: the batch's SPM-unit
-    IDs and their ``is_snap_eligible``, from a fresh batch engine that
-    ``checked_batch_engine`` checks and releases."""
+    IDs and their ``is_snap_eligible`` (with ``benefit_month_share``, their
+    share of the year's months with a positive ``snap_if_takes_up``), from a
+    fresh batch engine that ``checked_batch_engine`` checks and releases."""
+    unit_values = (
+        _snap_benefit_month_share_values
+        if benefit_month_share
+        else _snap_december_eligibility_values
+    )
     batch_simulation = _input_batch_engine(batch_frame)
     with checked_batch_engine(
         batch_simulation,
@@ -6779,10 +6786,7 @@ def _snap_eligibility_batch(
         work=_SNAP_ELIGIBILITY_PASS,
         remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
     ):
-        eligible = (
-            _calculate_array(batch_simulation, "is_snap_eligible", map_to="spm_unit")
-            > 0
-        )
+        eligible = unit_values(batch_simulation)
     return batch_frame.table("spm_unit")["spm_unit_id"].to_numpy(), eligible
 
 
@@ -6792,18 +6796,33 @@ def _snap_spm_unit_eligibility(
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     refuse_population_aggregates: bool | None = None,
+    benefit_month_share: bool = False,
     input_run_workers: _InputRunPooling | None = None,
 ) -> np.ndarray:
     """Engine-computed SPM-unit ``is_snap_eligible``, batched like Medicaid.
 
+    With ``benefit_month_share`` it returns each unit's share of the year's
+    twelve months with a positive ``snap_if_takes_up`` instead, the basis the
+    SNAP take-up stage counts units on (microcosm#1713). policyengine-core
+    answers a year request for the monthly ``is_snap_eligible`` with its
+    December value, so the flag misses units eligible only earlier in the
+    year and counts a unit eligible from October as a whole household.
+
     ``input_run_workers`` runs the batches in the shared worker pool when the
     operator's setting and the machine allow (:func:`_run_input_batches`).
     """
+    unit_values = (
+        _snap_benefit_month_share_values
+        if benefit_month_share
+        else _snap_december_eligibility_values
+    )
     if simulation is not None:
-        return _calculate_array(simulation, "is_snap_eligible", map_to="spm_unit") > 0
+        return unit_values(simulation)
 
     spm_unit_ids = frame.table("spm_unit")["spm_unit_id"].to_numpy()
-    eligibility = np.zeros(len(spm_unit_ids), dtype=bool)
+    eligibility = np.zeros(
+        len(spm_unit_ids), dtype=np.float64 if benefit_month_share else bool
+    )
     unit_positions = pd.Series(
         np.arange(len(spm_unit_ids), dtype=np.int64), index=spm_unit_ids
     )
@@ -6841,8 +6860,33 @@ def _snap_spm_unit_eligibility(
         place,
         run=SNAP_ELIGIBILITY_RUN,
         input_run_workers=input_run_workers,
+        benefit_month_share=benefit_month_share,
     )
     return eligibility
+
+
+def _snap_december_eligibility_values(simulation) -> np.ndarray:
+    return _calculate_array(simulation, "is_snap_eligible", map_to="spm_unit") > 0
+
+
+def _snap_benefit_month_share_values(simulation) -> np.ndarray:
+    positive_months = None
+    for month in range(1, 13):
+        positive = (
+            np.asarray(
+                simulation.calculate(
+                    "snap_if_takes_up", f"{PERIOD}-{month:02d}", map_to="spm_unit"
+                ),
+                dtype=np.float64,
+            )
+            > 0
+        )
+        positive_months = (
+            positive.astype(np.float64)
+            if positive_months is None
+            else positive_months + positive
+        )
+    return positive_months / 12.0
 
 
 def _with_snap_state_take_up_outputs(
@@ -6869,18 +6913,23 @@ def _with_snap_state_take_up_outputs(
             "SNAP state take-up requires FNS state household caseload targets "
             "(snap_households); none were compiled from the ledger facts."
         )
-    eligibility = _snap_spm_unit_eligibility(
+    # Count units by the months they would receive (microcosm#1713): the
+    # stage's domain is a unit with any such month, and it weighs each unit by
+    # its share of the year, matching the FNS average month.
+    benefit_month_share = _snap_spm_unit_eligibility(
         frame,
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
+        benefit_month_share=True,
         input_run_workers=input_run_workers,
     )
     return with_us_snap_state_take_up(
         frame,
-        is_snap_eligible=eligibility,
+        is_snap_eligible=benefit_month_share > 0,
         state_fips=_spm_unit_state_fips(frame),
         state_targets=target_table,
         seed=seed,
+        benefit_month_share=benefit_month_share,
         fill_propensity=(
             None
             if fill_propensity is None
@@ -7001,9 +7050,13 @@ def _dataset_from_frame(
 
 
 def _calculate_array(
-    simulation, variable: str, *, map_to: str | None = None
+    simulation,
+    variable: str,
+    *,
+    map_to: str | None = None,
+    period: int | str = PERIOD,
 ) -> np.ndarray:
-    kwargs: dict[str, Any] = {"period": PERIOD}
+    kwargs: dict[str, Any] = {"period": period}
     if map_to is not None:
         kwargs["map_to"] = map_to
     return np.asarray(simulation.calculate(variable, **kwargs))
@@ -10206,6 +10259,7 @@ def _household_values(
     map_to: str | None = None,
     filter_variable: str | None = None,
     less_than: float | None = None,
+    period: int | str = PERIOD,
 ) -> np.ndarray:
     entity = _variable_entity(system, variable)
     if entity is None:
@@ -10213,10 +10267,12 @@ def _household_values(
     if map_to is not None:
         entity = map_to
     if entity == "household":
-        values = _calculate_array(simulation, variable, map_to=map_to)
+        values = _calculate_array(simulation, variable, map_to=map_to, period=period)
         filter_values = None
         if filter_variable is not None:
-            filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+            filter_values = _calculate_array(
+                simulation, filter_variable, map_to=map_to, period=period
+            )
         if less_than is not None:
             indicator = values < less_than
             if filter_values is not None:
@@ -10225,10 +10281,12 @@ def _household_values(
         if filter_values is not None:
             values = np.where(filter_values > 0, values, 0)
         return (values > 0).astype(np.float64) if positive_indicator else values
-    raw = _calculate_array(simulation, variable, map_to=map_to)
+    raw = _calculate_array(simulation, variable, map_to=map_to, period=period)
     filter_values = None
     if filter_variable is not None:
-        filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+        filter_values = _calculate_array(
+            simulation, filter_variable, map_to=map_to, period=period
+        )
     if less_than is not None:
         indicator = raw < less_than
         if filter_values is not None:
@@ -10281,6 +10339,30 @@ def _less_than_from_metadata(metadata: Mapping[str, str]) -> float | None:
     return float(threshold)
 
 
+def _indicator_month_mean_from_metadata(metadata: Mapping[str, str]) -> bool:
+    """Whether a count target averages its indicator over the year's months.
+
+    ``indicator_months: mean`` counts a unit by the share of the year's
+    months in which the indicator holds, the way FNS counts an average-month
+    caseload (microcosm#1713). Only count modes take it: the mean over
+    months of an amount is not the annual amount.
+    """
+    months = metadata.get("indicator_months")
+    if months is None:
+        return False
+    if months != "mean":
+        raise ValueError(f"indicator_months must be 'mean'; got {months!r}.")
+    if metadata.get("measure_mode", "sum") not in {
+        "indicator_sum",
+        "less_than_indicator_sum",
+    }:
+        raise ValueError(
+            "indicator_months applies only to indicator_sum and "
+            "less_than_indicator_sum targets."
+        )
+    return True
+
+
 def _combined_household_values(
     *,
     frame: Frame,
@@ -10292,6 +10374,7 @@ def _combined_household_values(
     map_to: str | None = None,
     filter_variable: str | None = None,
     less_than: float | None = None,
+    period: int | str = PERIOD,
 ) -> np.ndarray:
     if len(variables) == 1:
         return _household_values(
@@ -10304,6 +10387,7 @@ def _combined_household_values(
             map_to=map_to,
             filter_variable=filter_variable,
             less_than=less_than,
+            period=period,
         )
 
     entities = tuple(_variable_entity(system, variable) for variable in variables)
@@ -10322,7 +10406,8 @@ def _combined_household_values(
 
     raw_arrays = tuple(
         np.asarray(
-            _calculate_array(simulation, variable, map_to=map_to), dtype=np.float64
+            _calculate_array(simulation, variable, map_to=map_to, period=period),
+            dtype=np.float64,
         )
         for variable in variables
     )
@@ -10336,11 +10421,15 @@ def _combined_household_values(
     if less_than is not None:
         raw = raw < less_than
         if filter_variable is not None:
-            filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+            filter_values = _calculate_array(
+                simulation, filter_variable, map_to=map_to, period=period
+            )
             raw &= filter_values > 0
         raw = raw.astype(np.float64)
     elif filter_variable is not None:
-        filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+        filter_values = _calculate_array(
+            simulation, filter_variable, map_to=map_to, period=period
+        )
         raw = np.where(filter_values > 0, raw, 0)
 
     entity = map_to or entities[0]
@@ -10879,12 +10968,14 @@ def _base_simulation_household_columns(
         map_to = spec.metadata.get("indicator_map_to")
         filter_variable = spec.metadata.get("indicator_filter_variable")
         less_than = _less_than_from_metadata(spec.metadata)
+        month_mean = _indicator_month_mean_from_metadata(spec.metadata)
         cache_key = (
             base_variables,
             mode,
             map_to or "",
             filter_variable or "",
             "" if less_than is None else str(less_than),
+            month_mean,
         )
         if cache_key not in direct_value_cache:
             variables_to_check = (
@@ -10893,16 +10984,31 @@ def _base_simulation_household_columns(
             )
             if any(variable not in system.variables for variable in variables_to_check):
                 continue
-            direct_value_cache[cache_key] = _combined_household_values(
-                frame=frame,
-                simulation=simulation,
-                system=system,
-                variables=base_variables,
-                tax_unit_positions=tax_unit_positions,
-                positive_indicator=mode == "indicator_sum",
-                map_to=map_to,
-                filter_variable=filter_variable,
-                less_than=less_than,
+            periods: tuple[int | str, ...] = (
+                tuple(f"{PERIOD}-{month:02d}" for month in range(1, 13))
+                if month_mean
+                else (PERIOD,)
+            )
+            # A month-mean indicator is the average over the year's months of
+            # the indicator at each month (microcosm#1713); the household
+            # collapse is linear, so averaging collapsed months is exact.
+            direct_value_cache[cache_key] = np.mean(
+                [
+                    _combined_household_values(
+                        frame=frame,
+                        simulation=simulation,
+                        system=system,
+                        variables=base_variables,
+                        tax_unit_positions=tax_unit_positions,
+                        positive_indicator=mode == "indicator_sum",
+                        map_to=map_to,
+                        filter_variable=filter_variable,
+                        less_than=less_than,
+                        period=period,
+                    )
+                    for period in periods
+                ],
+                axis=0,
             )
         values = direct_value_cache[cache_key]
         state_fips = spec.metadata.get("state_fips")

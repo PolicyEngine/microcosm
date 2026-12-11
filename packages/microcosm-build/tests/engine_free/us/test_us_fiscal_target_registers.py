@@ -56,7 +56,7 @@ PINNED_REGISTERS = {
         "c991f34caf1e9bde876777a2785f42f736b0331013ce0a72c4e25c627863e9e5"
     ),
     ("fiscal_targets", "INDICATOR_LEDGER_TARGETS"): (
-        "dbe04076e64d03cd561a0ce2087db3d36e87e93d7f7b1405633d23267e098d49"
+        "43aa772712fa282c6604f4aa755eb89e06adb733b990f61b42a437ccb56f5dd1"
     ),
     ("fiscal_targets", "US_FISCAL_TARGET_SUPPORT_EXCLUSIONS"): (
         "0557e4028686d83baffb643546ce607f3ccdad925fdd3069d20461fac4ef45ac"

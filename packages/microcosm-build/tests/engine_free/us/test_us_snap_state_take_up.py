@@ -16,9 +16,11 @@ from microcosm.build.us_runtime import (
     with_us_snap_state_take_up,
 )
 from microcosm.build.us_runtime.snap_state_take_up import (
+    US_SNAP_BENEFIT_MONTH_SHARE_COLUMN,
     US_SNAP_ELIGIBILITY_COLUMN,
     US_SNAP_FILL_DRAW_COLUMN,
     US_SNAP_FILL_PROPENSITY_COLUMN,
+    US_SNAP_MONTH_WEIGHT_COLUMN,
     us_snap_source_spm_unit_table,
     with_us_snap_state_take_up_rate,
 )
@@ -111,6 +113,8 @@ class TestManifestDeclaration:
         assign = stage.operations[1]
         assert assign.parameters["draw"] == US_SNAP_FILL_DRAW_COLUMN
         assert calibrate.parameters["draw"] == US_SNAP_FILL_DRAW_COLUMN
+        # Units count by their share of the year's benefit months (#1713).
+        assert calibrate.parameters["weight"] == US_SNAP_MONTH_WEIGHT_COLUMN
 
 
 class TestSourceTable:
@@ -133,6 +137,9 @@ class TestSourceTable:
             table[US_SNAP_FILL_DRAW_COLUMN].tolist()
             == table["stable_spm_unit_draw"].tolist()
         )
+        # Without month shares, the eligibility flag is the share.
+        assert table[US_SNAP_BENEFIT_MONTH_SHARE_COLUMN].tolist() == [1.0, 1.0, 0.0]
+        assert table[US_SNAP_MONTH_WEIGHT_COLUMN].tolist() == [1.0, 1.0, 0.0]
 
     def test_fill_draw_is_the_stable_draw_over_the_propensity(self) -> None:
         frame = _us_frame([{}, {}, {}])
@@ -165,6 +172,38 @@ class TestSourceTable:
                 state_fips=np.asarray(["06", "06"]),
                 seed=0,
                 fill_propensity=np.asarray(propensity),
+            )
+
+    def test_month_weight_is_weight_times_benefit_month_share(self) -> None:
+        frame = _us_frame([{}, {}, {}], household_weights=[2.0, 4.0, 3.0])
+        table = us_snap_source_spm_unit_table(
+            frame,
+            is_snap_eligible=np.asarray([True, True, False]),
+            state_fips=np.asarray(["06", "06", "06"]),
+            seed=0,
+            benefit_month_share=np.asarray([0.25, 1.0, 0.0]),
+        )
+        assert table[US_SNAP_BENEFIT_MONTH_SHARE_COLUMN].tolist() == [0.25, 1.0, 0.0]
+        assert table[US_SNAP_MONTH_WEIGHT_COLUMN].tolist() == [0.5, 4.0, 0.0]
+
+    @pytest.mark.parametrize(
+        ("share", "message"),
+        [
+            ([0.5], "must align with the spm_unit table"),
+            ([0.5, 1.5], r"must lie in \[0, 1\]"),
+            ([0.5, np.nan], r"must lie in \[0, 1\]"),
+            ([0.5, 0.0], "positive exactly where is_snap_eligible is true"),
+        ],
+    )
+    def test_bad_benefit_month_shares_are_refused(self, share, message) -> None:
+        frame = _us_frame([{}, {}])
+        with pytest.raises(ValueError, match=message):
+            us_snap_source_spm_unit_table(
+                frame,
+                is_snap_eligible=np.asarray([True, True]),
+                state_fips=np.asarray(["06", "06"]),
+                seed=0,
+                benefit_month_share=np.asarray(share),
             )
 
     def test_misaligned_inputs_are_refused(self) -> None:
@@ -210,6 +249,19 @@ class TestRatePrior:
         rates = rated.set_index(rated.index)["snap_take_up_rate"]
         assert rates.iloc[0] == pytest.approx(0.5)  # 2 / (2 + 2)
         assert rates.iloc[3] == 1.0  # 5 / 1 clipped
+
+    def test_rate_counts_eligible_units_by_month_weight(self) -> None:
+        table = pd.DataFrame(
+            {
+                "state_fips": ["06", "06", "06"],
+                US_SNAP_ELIGIBILITY_COLUMN: [True, True, False],
+                "spm_unit_weight": [2.0, 2.0, 2.0],
+                US_SNAP_MONTH_WEIGHT_COLUMN: [2.0, 0.5, 0.0],
+            }
+        )
+        rated = with_us_snap_state_take_up_rate(table, _state_targets([("06", 1.25)]))
+        # 1.25 / (2.0 + 0.5): the average month's eligible units, not 4.
+        assert rated["snap_take_up_rate"].iloc[0] == pytest.approx(0.5)
 
 
 class TestAssignment:
@@ -265,6 +317,49 @@ class TestAssignment:
             seed=0,
         )
         assert diagnostics["fill_propensity"] is None
+
+    def test_part_year_units_count_by_their_benefit_months(self) -> None:
+        # State 06: six non-reporting units of weight 1, each with a benefit
+        # in half the year's months, against an FNS average month of 1.5.
+        # A whole-household count would stop at two fills; the average month
+        # needs three.
+        frame = _us_frame([{}] * 6)
+        result, diagnostics = with_us_snap_state_take_up(
+            frame,
+            is_snap_eligible=np.ones(6, dtype=bool),
+            state_fips=np.asarray(["06"] * 6),
+            state_targets=_state_targets([("06", 1.5)]),
+            seed=0,
+            benefit_month_share=np.full(6, 0.5),
+        )
+        takes_up = result.table("spm_unit")[US_SNAP_TAKE_UP_OUTPUT_COLUMN]
+        assert int(takes_up.sum()) == 3
+        state_row = diagnostics["states"][0]
+        assert state_row["eligible_weight"] == pytest.approx(3.0)
+        assert state_row["caseload_weight"] == pytest.approx(1.5)
+        assert state_row["max_unit_weight"] == pytest.approx(0.5)
+        assert diagnostics["benefit_month_basis"] == (
+            "months_with_positive_snap_if_takes_up"
+        )
+        assert diagnostics["schema_version"] == 2
+        assert us_snap_state_take_up_gate(diagnostics).passed
+
+    def test_unit_without_benefit_months_is_outside_the_domain(self) -> None:
+        # The December-eligible unit with a zero benefit all year (share 0)
+        # must not count toward the FNS caseload, so the stage fills with
+        # units that would receive.
+        frame = _us_frame([{}, {}, {}])
+        _, diagnostics = with_us_snap_state_take_up(
+            frame,
+            is_snap_eligible=np.asarray([False, True, True]),
+            state_fips=np.asarray(["06"] * 3),
+            state_targets=_state_targets([("06", 2.0)]),
+            seed=0,
+            benefit_month_share=np.asarray([0.0, 1.0, 1.0]),
+        )
+        state_row = diagnostics["states"][0]
+        assert state_row["eligible_weight"] == pytest.approx(2.0)
+        assert state_row["caseload_weight"] == pytest.approx(2.0)
 
     def test_saturated_state_enrolls_every_eligible_unit(self) -> None:
         rows = [{}] * 3
