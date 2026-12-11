@@ -4,7 +4,7 @@
     "version": 1
   },
   "country": "us",
-  "documentation_sha256": "ed6efe4f77a038c66b26d4a6639c71934aaf016cf4fe035f697f23af20fa26df",
+  "documentation_sha256": "375fd2d6483338fdb3d1dbbecb8a75afa7b95ac3e7bac38163dcc103534af0ae",
   "field_usage": {
     "authored_normative_field_count": 33320,
     "claim_count": 49,
@@ -692,7 +692,7 @@
         "mode": "front_end_validation",
         "pointer_class": "all",
         "pointer_count": 223,
-        "pointer_sha256": "bedefc3c5d267367b0d7b8ee4a65a5c5fd2ced77b11e76d8dc4f20677699914b",
+        "pointer_sha256": "ead06b908727faf5710be4672bd11ad9bb13d9d7faa3d4020e0b157eca98ae3c",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1target_sets.yaml",
@@ -785,7 +785,7 @@
       "legacy_behavior": 23610
     },
     "multiple_primary_use_field_count": 0,
-    "pointer_inventory_sha256": "6c555e37faedce24f6e841c93a6b3447de194ce0de2fbfb3ea9ea34d01e63736",
+    "pointer_inventory_sha256": "6d7ea5dd4fad838dec954cc7e5827ca17fe51ae6b9f108f997098effe0988933",
     "resolved_binding_field_count": 18939,
     "unused_field_count": 0
   },
@@ -2760,7 +2760,7 @@
       "country": "us",
       "schema_id": "country_spec",
       "schema_version": 1,
-      "spec_sha256": "eac3e286a72270cfb35e7c39688654827ad8638a58d5e12437c2ddd035132a82"
+      "spec_sha256": "1d93a46aea2d071693ec41a4bc7ab8803485b97cb6fd7393965409f372d04dcc"
     }
   },
   "report_schema_version": 3,
@@ -2770,7 +2770,7 @@
     "country": "us",
     "schema_id": "country_spec",
     "schema_version": 1,
-    "spec_sha256": "eac3e286a72270cfb35e7c39688654827ad8638a58d5e12437c2ddd035132a82"
+    "spec_sha256": "1d93a46aea2d071693ec41a4bc7ab8803485b97cb6fd7393965409f372d04dcc"
   },
   "status": "pass"
 }

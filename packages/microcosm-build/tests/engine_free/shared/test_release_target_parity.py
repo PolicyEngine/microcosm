@@ -335,7 +335,9 @@ class TestShippedManifest:
         # chronicle#473 join, and the two us-data families whose source the
         # feed now carries (wic.national_summary, hud.housing_assistance) leave.
         # 70, less the two FNS persons families now compiled (microcosm#1843).
-        assert len(manifest.reviewed_exclusions) == 68
+        # The district feed adds census_acs.acs1_2024, the ACS district age
+        # bands and households (microcosm#1731).
+        assert len(manifest.reviewed_exclusions) == 69
 
     def test_wired_nipa_and_liheap_families_are_compiled(self) -> None:
         manifest = load_target_parity_manifest()

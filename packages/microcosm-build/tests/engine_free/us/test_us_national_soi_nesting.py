@@ -1690,6 +1690,9 @@ PINNED_PAIRS = {
     "limited_state_local_taxes_returns": (1.013272, 0.9989),
     "real_estate_taxes_amount": (1.008324, 0.9989),
     "real_estate_taxes_claims": (1.015693, 0.9992),
+    # The returns with itemized deductions under the number of returns of
+    # Table 2.1 (microcosm#1731).
+    "itemized_deductions_returns": (1.011093, 0.9982),
     # Rows 1 and 2 of microcosm#1760: capital gains under Table 1.4 (a concept
     # bridge) and taxable interest under Table 1.4 since the re-pin to
     # Chronicle 00151520 (under Table 4.3, through a universe bridge, before).
@@ -1710,15 +1713,17 @@ PINNED_PAIRS = {
     "eitc_claims": (1.021604, 0.9995),
 }
 #: The district rows of each paired measure that the district file binds:
-#: eleven of the fourteen of microcosm#1243 (wages and taxable income are
-#: deferred there), the two charitable measures (SALT and real estate taxes
-#: are deferred), capital gains, taxable interest, the count of returns
-#: with the earned income credit (the file gives no amount), and the four
-#: dividend measures (since the re-pin to Chronicle 00151520). Each has 429
-#: rows: 436 districts less the seven of the states that are at-large on the
-#: source plan, the 118th Congress's since the move to tax year 2023. The capital
-#: gains amount has 421: its rows in Arkansas and Iowa (four districts each)
-#: are out of the band and do not bind.
+#: the fourteen of microcosm#1243, the six charitable, SALT and real estate
+#: taxes measures, capital gains, taxable interest, the count of returns
+#: with the earned income credit (the file gives no amount), the four
+#: dividend measures (since the re-pin to Chronicle 00151520), the returns
+#: with taxable income, and the returns with itemized deductions (since
+#: microcosm#1731). Until microcosm#1731 the compile deferred the district
+#: rows of wages, taxable income, SALT and real estate taxes. Each
+#: has 429 rows: 436 districts less the seven of the states that are at-large
+#: on the source plan, the 118th Congress's since the move to tax year 2023.
+#: The capital gains amount has 421: its rows in Arkansas and Iowa (four
+#: districts each) are out of the band and do not bind.
 PINNED_DISTRICT_ROWS = dict.fromkeys(
     (
         "adjusted_gross_income",
@@ -1732,6 +1737,14 @@ PINNED_DISTRICT_ROWS = dict.fromkeys(
         "unemployment_compensation_amount",
         "unemployment_compensation_returns",
         "itemized_deductions_amount",
+        "wages_salaries_amount",
+        "wages_salaries_returns",
+        "taxable_income_amount",
+        "taxable_income_returns",
+        "limited_state_local_taxes_amount",
+        "limited_state_local_taxes_returns",
+        "real_estate_taxes_amount",
+        "real_estate_taxes_claims",
         "charitable_returns",
         "charitable_amount",
         "net_capital_gains_returns",
@@ -1742,12 +1755,13 @@ PINNED_DISTRICT_ROWS = dict.fromkeys(
         "ordinary_dividends_returns",
         "qualified_dividends_amount",
         "qualified_dividends_returns",
+        "itemized_deductions_returns",
     ),
     429,
 ) | {"net_capital_gains_amount": 421}
 
 
-def test_the_pinned_feed_nests_the_thirty_one_pairs() -> None:
+def test_the_pinned_feed_nests_the_thirty_two_pairs() -> None:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
         pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned feed")
@@ -1777,6 +1791,7 @@ def test_the_pinned_feed_nests_the_thirty_one_pairs() -> None:
     nesting = us_national_soi_nesting()
     assert {pair.lower_measure for pair in nesting.pairs} == set(PINNED_PAIRS)
     district_rows: dict[str, int] = {}
+    class_rows: Counter = Counter()
     for pair in nesting.pairs:
         rows = [
             spec
@@ -1822,6 +1837,15 @@ def test_the_pinned_feed_nests_the_thirty_one_pairs() -> None:
                 and metadata.get("source_measure_id") == pair.lower_measure
             ):
                 continue
+            # A row of the district file's AGI classes nests in its state's
+            # bands of the class, not in the state's all-returns row
+            # (microcosm#1731, test_us_target_nesting_district_agi_classes.py).
+            if (
+                str(metadata.get("agi_lower_bound", "-inf")),
+                str(metadata.get("agi_upper_bound", "inf")),
+            ) != ("-inf", "inf"):
+                class_rows[pair.lower_measure] += 1
+                continue
             district_rows[pair.lower_measure] = (
                 district_rows.get(pair.lower_measure, 0) + 1
             )
@@ -1831,6 +1855,8 @@ def test_the_pinned_feed_nests_the_thirty_one_pairs() -> None:
             for key in ("uprating_index", "uprating_to_period", "aging_factor"):
                 assert metadata[key] == state.metadata[key], (spec.name, key)
     assert district_rows == PINNED_DISTRICT_ROWS
+    # The three classes from $100,000 up, in the 429 districts (microcosm#1731).
+    assert class_rows == {"adjusted_gross_income": 3 * 429, "return_count": 3 * 429}
     # No Historic Table 2 US total of a paired measure is left, nor the copy
     # that a pair retires with it.
     retired_families = {

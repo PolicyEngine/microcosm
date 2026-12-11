@@ -32,8 +32,9 @@ chain and every other draw are unchanged.
   by age band (under 65, 65 and over: at 65+ direct purchase is mostly
   Medigap). The draw is keyed on ``acs_2024_1yr:SERIALNO:SPORDER`` and the
   build seed. Code 2 cannot tell Marketplace coverage at full price from
-  other direct purchase, and code 0's universe is not documented, so no rule
-  reads either. This choice among direct purchasers is one function,
+  other direct purchase, and code 0's universe is not documented, so neither
+  sets a direct-purchase flag; code 2 feeds only the unsubsidized anchor
+  (below). This choice among direct purchasers is one function,
   :func:`choose_acs_direct_purchase_types`.
 - **Blanks.** The 2024 PUMS dictionary lists no blank code for HINS1, HINS2
   or HIMRKS; a blank that arrives anyway keeps the earlier rule and is
@@ -50,9 +51,11 @@ chain and every other draw are unchanged.
   True where ``HINS2 == 1``, HIMRKS is 2 and the Marketplace flag this step
   leaves is True, since code 2 alone cannot tell full-price Marketplace
   coverage from other direct purchase. Allocated values are included; both
-  columns are False on every other ACS row. Donor rows are not written: the
-  donor reads no subsidy item (``NOW_MRKS`` is unread), and the national
-  tool reads an absent column as False there. The release's ACA stage thins
+  columns are False on every other ACS row. Donor rows are not written, so
+  they carry both columns missing in the staged file, although the donor's
+  own ACA stage derives its anchors from ASEC ``NOW_MRKS`` and, since
+  microcosm#1985, ``NOW_MRKUN``; the national tool reads an absent column as
+  False there. The release's ACA stage thins
   each set of anchors above a state's residual. ``HIMRKS`` also stays on the
   staged ACS rows as a raw source item.
 

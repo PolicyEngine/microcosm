@@ -17,7 +17,7 @@ package; each is separately resumable):
                 irs_soi} and, with the default ``age`` family, the Census
                 Vintage 2025 state age groups for July 1, 2024
                 (microcosm#1528); ``--soi-mode state`` by default -- Build O's
-                state-geography SOI contract -- with ``totals``, ``full`` and
+                state-geography SOI contract -- with ``full`` and
                 ``state_cd`` (district SOI rows, one vintage per state
                 concept) as explicit opt-ins), refuse a staging run that
                 records no passing ACS local immigration stage
@@ -450,13 +450,15 @@ LEGACY_STAGING_REFRESH_RECIPE = (
 #: microcosm@77e2061); commit b7922b089 removed that switch, so no mode
 #: reproduced it until this one.
 #:
-#: ``totals`` keeps only the specs whose ``target_role`` is not
-#: ``soi_fiscal_distribution`` -- on the pinned feed, ACA premium tax credit
-#: rows and no state AGI, income-tax or EITC total. ``full`` keeps every
-#: state-bearing spec, including the congressional-district file; its district
-#: rows nest in the Historic Table 2 state row, as in ``state_cd`` (the parent
-#: of a district row is that row on every surface, microcosm#1760). Both are
-#: explicit opt-ins.
+#: ``full`` (explicit opt-in) keeps every state-bearing spec, including the
+#: congressional-district file; its district rows nest in the Historic Table 2
+#: state row, as in ``state_cd`` (the parent of a district row is that row on
+#: every surface, microcosm#1760).
+#:
+#: There is no ``totals`` mode (microcosm#1994). It kept the specs whose
+#: ``target_role`` is not ``soi_fiscal_distribution``, and on the pinned feed
+#: those were only the SOI premium tax credit rows, which the CMS 2024 ACA
+#: rows supersede (microcosm#1720), so it kept no SOI row.
 #:
 #: ``state_cd`` (explicit opt-in) binds the congressional-district file's
 #: district rows on top of ``state``, keeping one vintage per state concept:
@@ -467,13 +469,11 @@ LEGACY_STAGING_REFRESH_RECIPE = (
 #: and scored against a pro-rata baseline. The target matrix is sparse in
 #: every mode. docs/us-acs-local-soi-target-surface.md has the surfaces.
 SOI_MODE_STATE = "state"
-SOI_MODE_TOTALS = "totals"
 SOI_MODE_FULL = "full"
 SOI_MODE_STATE_CD = "state_cd"
 SOI_MODE_STATE_COUNTY = county_surface.SOI_MODE
 SOI_MODES = (
     SOI_MODE_STATE,
-    SOI_MODE_TOTALS,
     SOI_MODE_FULL,
     SOI_MODE_STATE_CD,
     SOI_MODE_STATE_COUNTY,
@@ -490,7 +490,13 @@ CONGRESSIONAL_DISTRICT_RECORD_SET_SPEC_PREFIX = "irs_soi.congressional_district_
 #: estimates' state total and the state's district targets scale with it, so
 #: a state's age groups, its total and its districts all agree.
 AGE_FAMILY = "age"
-DEFAULT_FAMILIES = f"snap,medicaid,soi,{AGE_FAMILY}"
+#: The ``--families`` member that binds the CMS 2024 Marketplace open
+#: enrollment APTC recipients of each state and DC (microcosm#1994): the
+#: counts the ACS ACA take-up stage aims at before the solve
+#: (:func:`acs_local_aca_take_up_targets`), so the solve targets them too,
+#: also where the stage misses one.
+ACA_FAMILY = "aca"
+DEFAULT_FAMILIES = f"snap,medicaid,soi,{AGE_FAMILY},{ACA_FAMILY}"
 #: The families every build used before microcosm#1528 added ``age``: the
 #: parser default from microcosm#528 until then. A record that names no
 #: families was built with these.
@@ -844,10 +850,6 @@ def soi_surface_predicate(soi_mode: str):
       congressional-district file, of any ``target_role`` (AGI-band rows
       included). A spec missing either key is not selected: the mode cannot
       tell which contract it belongs to.
-    - ``totals`` drops every ``soi_fiscal_distribution`` spec (the
-      jetsam-safe Option B of the Build L runbook). That role is not only
-      AGI-band slices: every SOI fact without a named role gets it, which at
-      state level includes the all-income-range state and district rows.
     - ``full`` keeps them all.
     - ``state_cd`` keeps them all too. The compile has nested each district
       row in its Historic Table 2 state row
@@ -899,7 +901,10 @@ def _compiled_fiscal_registry(
     Vintage 2025 state age groups (``state_age_band_targets``, microcosm#1528),
     whether or not the mode selects them: they are each state's newest
     estimate, and the population rows' state total is their sum
-    (microcosm#1760). ``facts`` are the feed's facts, which
+    (microcosm#1760). It also holds the ACS district age bands as shares of
+    them (``district_age_band_targets``, microcosm#1731), which the modes
+    ``full`` and ``state_cd`` select with the age clause. ``facts`` are the
+    feed's facts, which
     :func:`state_admin_surface` has already loaded; by default this function
     loads them from ``feed``.
     """
@@ -923,17 +928,18 @@ def _compiled_fiscal_registry(
         )
     # The CMS 2024 ACA rows supersede the TY2022 SOI premium tax credit rows
     # here too, as in the national build (decision d3800, microcosm#1905).
-    # ACS local's families (snap, medicaid, soi, age) have no cms_aca yet
-    # (microcosm#1994), so the solve fits no state ACA row: the ACA take-up
-    # stage alone meets the CMS 2024 APTC recipients. The SOI return counts
-    # are TY2022 and never aged, so fitting them would pull the takers'
-    # weights back toward 2022 enrollment (microcosm#1720, item 15).
+    # The SOI return counts are TY2022 and never aged, so fitting them would
+    # pull the takers' weights back toward 2022 enrollment (microcosm#1720,
+    # item 15). The ACA take-up stage aims at the CMS 2024 APTC recipients,
+    # and with the aca family (in the default --families since microcosm#1994)
+    # the solve fits the same state rows.
     registry = compile_us_fiscal_target_registry(
         facts,
         target_period=PERIOD,
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
         state_age_band_targets=True,
+        district_age_band_targets=True,
         county_facts=county_facts,
         population_ladder=population_ladder,
     )
@@ -1004,7 +1010,11 @@ class AdminSurface:
 #: A mode's other compiled clauses are always on: the county rows of
 #: ``state_county`` (microcosm#1760), and the population clauses of the
 #: run's geographies.
-FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY)
+FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY, ACA_FAMILY)
+#: The compiled clauses that ``--families`` turns on with another clause's
+#: id: the district age bands of ``full`` and ``state_cd`` go with ``age``
+#: (microcosm#1731).
+FAMILY_OF_CLAUSE = {"age_cd": AGE_FAMILY}
 #: The population clause of each ``--geographies`` level: a run with the
 #: ladder turns on the clauses of its geographies (microcosm#1760).
 POPULATION_CLAUSES = {
@@ -1026,19 +1036,20 @@ def state_admin_surface(
 
     feed -> ``compile_us_fiscal_target_registry(age_targets=True)`` ->
     ``apply_us_medicaid_enrollment_substitutions`` (RI FIPS-44) -> state-level
-    {usda_snap, cms_medicaid[enrollment], irs_soi} and, with ``age``, the
-    Census Vintage 2025 state age groups. The clauses ``snap``, ``medicaid``,
-    ``soi`` and ``age`` of the mode's declaration in
-    ``us/spec/target_sets.yaml`` (product ``local``, microcosm#1728) pick them, in
-    that order; ``families`` turns clauses on by id. The SOI slice follows
-    :func:`soi_surface_predicate`. The compile reconciled every level before
-    the mode selects (microcosm#1760): a district row that a mode keeps is
-    already nested in its Historic Table 2 state row, and the SOI receipt of
-    a mode that keeps district rows is the compile's receipt of the district
-    surface, with the counts of the mode's own rows. The surface also lists
-    the compiled targets of those families that the mode leaves out because
-    of their level (``levels_left_out``); the materialize stage writes the
-    list in ``materialize_rss.json``.
+    {usda_snap, cms_medicaid[enrollment], irs_soi}, with ``age`` the Census
+    Vintage 2025 state age groups, and with ``aca`` the CMS 2024 APTC
+    recipients (cms_aca[aca_ptc_recipients], microcosm#1994). The clauses
+    ``snap``, ``medicaid``, ``soi``, ``age`` and ``aca`` of the mode's
+    declaration in ``us/spec/target_sets.yaml`` (product ``local``,
+    microcosm#1728) pick them, in that order; ``families`` turns clauses on by
+    id. The SOI slice follows :func:`soi_surface_predicate`. The compile
+    reconciled every level before the mode selects (microcosm#1760): a
+    district row that a mode keeps is already nested in its Historic Table 2
+    state row, and the SOI receipt of a mode that keeps district rows is the
+    compile's receipt of the district surface, with the counts of the mode's
+    own rows. The surface also lists the compiled targets of those families
+    that the mode leaves out because of their level (``levels_left_out``); the
+    materialize stage writes the list in ``materialize_rss.json``.
 
     The compile always holds the Census Vintage 2025 state age groups; the
     ``age`` clause selects them, and :func:`state_age_surface` checks them
@@ -1090,7 +1101,10 @@ def state_admin_surface(
     clause_ids = [
         clause_id
         for clause_id in declaration.clause_ids
-        if (clause_id in families or clause_id not in FAMILY_CLAUSES)
+        if (
+            FAMILY_OF_CLAUSE.get(clause_id, clause_id) in families
+            or FAMILY_OF_CLAUSE.get(clause_id, clause_id) not in FAMILY_CLAUSES
+        )
         and (
             clause_id not in POPULATION_CLAUSES.values()
             or clause_id in population_clauses
@@ -5356,9 +5370,12 @@ def do_materialize(args) -> None:
     admin_roles = [county_surface.target_record(spec) for spec in compiled_specs]
     county_surface.attach_county_populations(admin_roles, populations, args)
 
+    scored_only = None
     if args.soi_mode == SOI_MODE_STATE_CD:
         _attach_pro_rata_populations(admin_roles, populations["cd"])
         _require_pro_rata_populations(admin_roles)
+        # microcosm#1731: before the draw, which then never sees these rows.
+        scored_only = cd_surface.assign_scored_only_roles(admin_roles)
     pop_roles, pop_matrix, pop_dropped = population_targets(
         frame,
         populations,
@@ -5388,6 +5405,11 @@ def do_materialize(args) -> None:
         f"CD holdout: {holdout['held_units']}/{holdout['eligible_units']} units, "
         f"{holdout['held_targets']} district targets held out of calibration"
     )
+    if scored_only is not None:
+        log(
+            f"CD scored-only: {scored_only['scored_only_targets']} district "
+            f"targets in {scored_only['scored_only_units']} units never train"
+        )
     matrix = sparse.vstack([admin_matrix, pop_matrix], format="csr")
     del admin_matrix, pop_matrix
     struct = extract_struct_tables(
@@ -5440,6 +5462,7 @@ def do_materialize(args) -> None:
                 "state_population": state_population,
                 "soi_mode": args.soi_mode,
                 "cd_holdout": holdout_identity,
+                "cd_scored_only": scored_only,
                 **county_surface.run_metadata(args, county_holdout),
                 "sampling": sampling,
                 "acs_local_take_up": take_up,
@@ -5466,6 +5489,7 @@ def do_materialize(args) -> None:
                 "target_levels_left_out": surface.levels_left_out,
                 "state_population": state_population,
                 "cd_holdout": holdout,
+                "cd_scored_only": scored_only,
                 **county_surface.run_metadata(args, county_holdout),
                 "sampling": sampling,
                 "materialize_peak_rss_gb": round(rss(), 3),
@@ -5492,6 +5516,18 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
         return {}
     # microcosm#1661: before hashing the staging file or any later work.
     county_surface.refuse_dropped_soi_rows(identity)
+    # microcosm#1731: older code gave no scored-only roles, so its district
+    # rows of those measures would train.
+    if (
+        identity.get("soi_mode") == SOI_MODE_STATE_CD
+        and "cd_scored_only" not in identity
+    ):
+        raise SystemExit(
+            "The run identity is a state_cd materialization without "
+            "cd_scored_only: it was materialized before the scored-only "
+            "district measures (microcosm#1731), so its district rows of those "
+            "measures would train. Re-run --stage materialize."
+        )
     staging_sha = _sha256(args.staging_h5)
     if staging_sha != identity.get("staging_sha256"):
         raise SystemExit(
@@ -6193,7 +6229,8 @@ def calibration_evidence(
 ) -> dict:
     """The sparse-surface evidence the calibration summary adds.
 
-    The CD holdout scored against the pro-rata baseline, and ESS over rows
+    The CD holdout and the scored-only district targets (microcosm#1731),
+    each scored against the pro-rata baseline, and ESS over rows
     and distinct households with household-weight share by spine, at the
     design and the calibrated weights. With the checkpoint directory and run
     identity, a county run also scores its held-out ACS validation families
@@ -6206,6 +6243,7 @@ def calibration_evidence(
     return {
         "n_targets_on_surface": len(roles),
         "n_holdout_targets": len(cd_surface.holdout_rows(roles)),
+        "n_scored_only_targets": len(cd_surface.scored_only_rows(roles)),
         "checkpoint_matrix": {
             "format": "csr_float32",
             "shape": [int(x) for x in matrix.shape],
@@ -6221,6 +6259,14 @@ def calibration_evidence(
             design_weights=design_weights,
             final_weights=weights,
             cap=target_loss_cap,
+        ),
+        "cd_scored_only": cd_surface.score_cd_scored_only(
+            roles,
+            matrix,
+            design_weights=design_weights,
+            final_weights=weights,
+            cap=target_loss_cap,
+            receipt=(identity or {}).get("cd_scored_only"),
         ),
         **county_surface.calibration_evidence(
             frame,
@@ -6288,7 +6334,8 @@ def do_calibrate(args) -> None:
     )
     log(
         f"calibrate: households={n_households}, targets={len(target_set)} "
-        f"trained + {len(roles) - len(target_set)} held out, "
+        f"trained + {len(cd_surface.holdout_rows(roles))} held out + "
+        f"{len(cd_surface.scored_only_rows(roles))} scored only, "
         f"nnz={matrix.nnz:,}, design_total={design_weights.sum():,.0f}"
     )
     log(
@@ -6519,6 +6566,7 @@ def do_calibrate(args) -> None:
     )
 
     holdout = summary["cd_holdout"]
+    scored_only = summary.get("cd_scored_only") or {}
     outcome = write_calibration_diagnostics(
         result,
         args.checkpoint_dir / "calibration_diagnostics.json",
@@ -6576,6 +6624,14 @@ def do_calibrate(args) -> None:
             f"{holdout['pro_rata_baseline']['mean_abs_rel_error']:.2%} mean "
             "abs rel error"
             if holdout.get("n_targets")
+            else ""
+        )
+        + (
+            f"; CD scored-only {scored_only['n_targets']} targets: calibrated "
+            f"{scored_only['calibrated']['mean_abs_rel_error']:.2%} vs pro-rata "
+            f"{scored_only['pro_rata_baseline']['mean_abs_rel_error']:.2%} mean "
+            "abs rel error"
+            if scored_only.get("n_targets")
             else ""
         )
     )
@@ -8819,12 +8875,18 @@ def finalize_reviewed_limitations(
                 "computed against the residual after the kept anchors, so "
                 "the takers follow the state's FPL-band mix, and the CMS "
                 "APTC recipient residual binds; the stage reads no IRS SOI "
-                "premium tax credit table. R2's solve fits no state ACA row: "
-                "the CMS 2024 rows supersede the state SOI premium tax "
-                "credit returns and amounts (TY2022), as in the national "
-                "build, and this lane's target families omit cms_aca "
-                "(microcosm#1994), so the weights can move the takers away "
-                "from the stage's CMS 2024 count. Each take-up flag's anchor "
+                "premium tax credit table. The CMS 2024 rows supersede the "
+                "state SOI premium tax credit returns and amounts (TY2022), "
+                "as in the national build. With the aca family, in the "
+                "default --families since microcosm#1994, R2's solve fits "
+                "the same CMS 2024 APTC recipient rows, so it targets each "
+                "state's count also where the stage's pooled total misses "
+                "it (a shortfall, an excess, or a thinned state's draw); a "
+                "run without it fits no state ACA row, and the weights can "
+                "move the takers away from those counts. The registry has "
+                "no unsubsidized row, so the solve fits none, and the "
+                "weights can move the unsubsidized takers away from the "
+                "stage's count. Each take-up flag's anchor "
                 "is the manifest stage's own column, which staging writes on "
                 "ACS persons from the PUMS subsidy item HIMRKS: "
                 "reported_has_subsidized_marketplace_health_coverage_at_interview "
@@ -9048,8 +9110,10 @@ def finalize_reviewed_limitations(
                 "coverage_at_interview, True where HINS2 is 1, HIMRKS is 2 "
                 "(direct purchase without a subsidy) and the Marketplace flag "
                 "above is True (ruled 10 Dec 2026), Census-allocated values "
-                "included. The donor reads no such item, so donor rows carry "
-                "both columns missing; the ACA stage reads them on ACS rows "
+                "included. Donor rows are not written, so they carry both "
+                "columns missing, although the donor release derives its own "
+                "anchors from ASEC NOW_MRKS and, since microcosm#1985, "
+                "NOW_MRKUN; this lane's ACA stage reads them on ACS rows "
                 "only. "
                 "The inputs of the tip, overtime and car-loan interest "
                 f"deductions (tax years 2025 to 2028; {ACS_LOCAL_TIPS_ISSUE}) "
@@ -9253,6 +9317,7 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
         surface, where="materialize_rss.json (soi_surface)"
     )
     holdout = materialize_rss.get("cd_holdout") or {}
+    scored_only = materialize_rss.get("cd_scored_only")
     excluded = surface.get("excluded_cd_states") or {}
     exclusion = (
         " District rows of state(s) "
@@ -9302,11 +9367,10 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
             "id": "cd_soi_deferred_district_measures",
             "status": "reviewed_exclusion",
             "reason": (
-                "District-file measures whose district rows would be new "
-                "targets, or that bind no variable under their id, compile to "
-                "no target: new in the district file at Chronicle 13294b93, "
-                "read from the right IRS column since then (microcosm#1038), "
-                "or renamed there. Each entry gives its reason."
+                "District-file measures whose district rows have no state "
+                "parent on the local surface, or that bind no variable under "
+                "their id, compile to no target. Each entry gives its reason "
+                "and where it is decided (microcosm#1731)."
             ),
             "measures": dict(
                 sorted(US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES.items())
@@ -9326,6 +9390,31 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
             ),
             "calibration_blocker": False,
         },
+        *(
+            [
+                {
+                    "id": "cd_soi_scored_only_measures",
+                    "status": "reviewed_construction",
+                    "reason": (
+                        f"{scored_only.get('scored_only_targets')} district SOI "
+                        "targets of the measures in the "
+                        "scored_only_district_measures register never reach the "
+                        "calibrator, whatever the draw: an open issue or pull "
+                        "request says that the district row and the household "
+                        "measure count different things (microcosm#1731). Their "
+                        "state rows train. They are scored against the pro-rata "
+                        "baseline, apart from the random holdout, in "
+                        "calibration_summary.json (cd_scored_only) and "
+                        "gate_summary.json (gates.cd_scored_only). Each entry "
+                        "gives its reason and references."
+                    ),
+                    "measures": scored_only.get("measures"),
+                    "calibration_blocker": False,
+                }
+            ]
+            if scored_only
+            else []
+        ),
         {
             "id": "cd_soi_sigma_absent",
             "status": "reviewed_data_gap",
@@ -10482,6 +10571,8 @@ def do_finalize(args) -> None:
         name = target["name"]
         if target.get("role") == cd_surface.ROLE_HOLDOUT:
             key = "cd_holdout"
+        elif target.get("role") == cd_surface.ROLE_SCORED_ONLY:
+            key = "cd_scored_only"
         elif name.startswith("irs_soi") and (
             target.get("geography_level") == cd_surface.GEOGRAPHY_CD
         ):
@@ -10498,6 +10589,9 @@ def do_finalize(args) -> None:
             key = "snap_benefits"
         elif name.startswith("cms_medicaid"):
             key = "medicaid_enrollment"
+        elif name.startswith("cms_aca"):
+            # microcosm#1994: the CMS 2024 ACA rows of the aca family.
+            key = "aca"
         elif name.startswith("irs_soi"):
             key = "soi"
         else:
@@ -10600,6 +10694,7 @@ def do_finalize(args) -> None:
                 "n_population": materialize_rss.get("n_population"),
                 "n_trained": diagnostics.get("n_targets"),
                 "n_holdout": diagnostics.get("n_holdout_targets"),
+                "n_scored_only": diagnostics.get("n_scored_only_targets"),
                 "breakdown": breakdown,
                 "target_matrix": materialize_rss.get("target_matrix"),
                 "rung": (identity.get("sampling") or {}).get("rung"),
@@ -10614,6 +10709,18 @@ def do_finalize(args) -> None:
             "detail": {
                 key: value
                 for key, value in (diagnostics.get("cd_holdout") or {}).items()
+                if key != "targets"
+            },
+        },
+        "cd_scored_only": {
+            # Report-only: the district rows of the scored-only measures never
+            # reach the solve, whatever the draw (microcosm#1731); like the
+            # holdout's, their comparison with pro-rata is evidence, not a bound.
+            "passed": True,
+            "report_only": True,
+            "detail": {
+                key: value
+                for key, value in (diagnostics.get("cd_scored_only") or {}).items()
                 if key != "targets"
             },
         },
@@ -11551,6 +11658,7 @@ def do_package(
             ),
             "target_matrix": identity.get("target_matrix"),
             "cd_holdout": identity.get("cd_holdout"),
+            "cd_scored_only": identity.get("cd_scored_only"),
             "sampling": identity.get("sampling"),
             "peak_rss_gb": materialize_rss.get("materialize_peak_rss_gb"),
             "hh_chunk": materialize_rss.get("hh_chunk"),
@@ -11812,9 +11920,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--families",
         default=DEFAULT_FAMILIES,
         help=(
-            "Comma-separated admin target families: snap, medicaid, soi, and "
+            "Comma-separated admin target families: snap, medicaid, soi, "
             f"{AGE_FAMILY} (Census Vintage 2025 state age groups, with state "
-            "population targets at the same estimates' totals; microcosm#1528)."
+            "population targets at the same estimates' totals; microcosm#1528) "
+            f"and {ACA_FAMILY} (the CMS 2024 Marketplace APTC recipients of "
+            "each state, the counts the ACA take-up stage aims at; "
+            "microcosm#1994)."
         ),
     )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")
@@ -11826,11 +11937,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "SOI target surface for --stage materialize. 'state' (default) "
             "is Build O's contract: every state-geography SOI spec outside "
-            "the congressional-district file. 'totals' drops every "
-            "soi_fiscal_distribution spec (no state AGI, income-tax or EITC "
-            "total); 'full' keeps every state-bearing spec, with the "
-            "district file's district rows nested in the Historic Table 2 "
-            "state row as in 'state_cd'. 'state_cd' adds the district "
+            "the congressional-district file. 'full' keeps every "
+            "state-bearing spec, with the district file's district rows "
+            "nested in the Historic Table 2 state row as in 'state_cd'. "
+            "'state_cd' adds the district "
             "file's district rows to 'state' with one vintage per state "
             "concept, and holds a hash-assigned block of them out. "
             "'state_county' adds county shares of the state SOI targets "

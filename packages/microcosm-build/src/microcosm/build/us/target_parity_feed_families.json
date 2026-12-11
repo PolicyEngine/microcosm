@@ -1,6 +1,6 @@
 {
- "feed": "consumer_facts_us_0015152.jsonl",
- "feed_sha256": "6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5",
+ "feed": "consumer_facts_us_0015152_districts.jsonl",
+ "feed_sha256": "0211cf41883fa865e0c63e5d45a607fde498cf842c9ccca2c6978ee753017fc0",
  "families": {
   "bea_nipa.business_current_transfer_receipts": 1,
   "bea_nipa.defined_contribution_actual_contributions": 1,
@@ -42,6 +42,7 @@
   "cbo.revenues": 1,
   "census.popproj2023": 86,
   "census_acs.acs1_2023": 468,
+  "census_acs.acs1_2024": 15732,
   "census_pep.national_resident_population_age": 19,
   "census_pep.v2024": 918,
   "census_pep.v2025": 816,
@@ -69,7 +70,7 @@
   "hhs_acf_tanf.average_monthly_recipients": 3,
   "hhs_acf_tanf.cash_assistance": 52,
   "hud.psh2024": 2652,
-  "irs_soi.congressional_district_2023": 46216,
+  "irs_soi.congressional_district_2023": 48832,
   "irs_soi.filing_season_week47": 34,
   "irs_soi.form_w2_401k_elective_deferrals": 1,
   "irs_soi.form_w2_designated_roth_401k_contributions": 1,

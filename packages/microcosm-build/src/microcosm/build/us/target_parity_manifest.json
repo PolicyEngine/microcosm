@@ -1,15 +1,15 @@
 {
  "schema_version": 1,
  "reference": {
-  "feed": "consumer_facts_us_0015152.jsonl",
-  "feed_sha256": "6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5",
+  "feed": "consumer_facts_us_0015152_districts.jsonl",
+  "feed_sha256": "0211cf41883fa865e0c63e5d45a607fde498cf842c9ccca2c6978ee753017fc0",
   "target_period": "2024",
   "registry_compile": "compile_us_fiscal_target_registry(age_targets=True, canonical CD vintage crosswalk) + apply_us_medicaid_enrollment_substitutions; one national + state + congressional-district surface for every artifact (microcosm#449)",
   "us_data_source": "retired us-data pipeline (archived): utils/loss.py (eCPS loss matrix), db/etl_national_targets.py, db/etl_*.py, utils/national_target_parity.py",
   "family_granularity": "namespace.concept of the ledger source_record_id (us_target_family_id)",
   "governing_rule": "us-data-targeted => compiled unless source-absent; every reviewed exclusion carries a Chesterton's-fence {origin, purpose, verdict_basis}",
   "compiled_families": "31",
-  "reviewed_exclusions": "68"
+  "reviewed_exclusions": "69"
  },
  "families": {
   "bea_nipa.business_current_transfer_receipts": {
@@ -437,6 +437,17 @@
     "origin": "ACS feeds regional/CD detail in us-data, but the pinned family contains state-grain sample-survey facts rather than the compiler's CD population-age facts.",
     "purpose": "survey-derived geographic detail, not an administrative control.",
     "verdict_basis": "survey_derived and mechanically inert: every acs1_2023 fact in the feed is state-grain (468/468 verified), so the CD-only ACS source gate compiles none of them."
+   }
+  },
+  "census_acs.acs1_2024": {
+   "status": "reviewed_exclusion",
+   "classification": "off_by_default",
+   "reason": "American Community Survey 2024 1-year tables. The S0101 age bands of each 119th-Congress district (microcosm#1731) bind only in the ACS local-area release, whose compile holds them as shares of the Census Vintage 2025 state age groups (district_age_band_targets=True, which needs state_age_band_targets=True). The B11001 district households compile to no target yet: the compile has no households reference for a district fact (microcosm#1731). The S1501 state attainment cells (chronicle#347, packages/census/acs_s1501_state_2024) bind only in a build that carries the auxiliary cps_educational_attainment person column (microcosm#297: attainment_targets=True, set by the release tool's --cps-educational-attainment). The default compile, which this manifest describes, turns none of them into a target. Any other state-grain acs1_2024 table stays inert, as acs1_2023's does: the compiler admits other ACS facts only at congressional-district geography.",
+   "evidence": "compile_us_fiscal_target_registry(age_targets=True) leaves out every S0101 district age band unless district_age_band_targets=True (fiscal_targets.is_us_district_age_band_fact) and every census_educational_attainment reference unless attainment_targets=True, and builds no reference from a B11001 fact; on the Chronicle 00151520 district feed, none of its 15,732 acs1_2024 facts (7,866 S0101 and 7,866 B11001) is a target. Sample facts census_acs.acs1_2024.s0101.congressional_district_age.4709.age_40_to_44.population, census_acs.acs1_2024.b11001.district.3202.B11001_006E and census_acs.acs1_2024.s1501.state_attainment_25_plus.06.bachelors_degree.population",
+   "fence": {
+    "origin": "microcosm#297 (chronicle#347's S1501 package): a source new to the feed, bound as an opt-in family. Written before the re-pin that adds it, as the jct.obbba_title_vii entry was. The district tables of microcosm#1731 (S0101 and B11001) entered the feed first, at the Chronicle 00151520 district re-pin.",
+    "purpose": "a default build has no attainment column, so it cannot materialize these targets; the opt-in keeps a default build and a --cps-educational-attainment build from failing each other on the one-surface contract. The district age bands are the ACS local release's: the national build binds no district row of the family.",
+    "verdict_basis": "off by default until a default build carries the attainment column. The family id also collects any other 2024 ACS table, so a --cps-educational-attainment compile checks the S1501 cells themselves: none, or exactly the reviewed 357 (require_complete_us_s1501_attainment_cells). The S0101 district bands bind only in the local release's compile, and the B11001 district households bind nowhere yet."
    }
   },
   "census_pep.national_resident_population_age": {

@@ -10,8 +10,8 @@ the run identity. These tests pin those bytes.
 For each non-county ``--soi-mode``, the test follows the target part of
 ``do_materialize``: the admin surface with the population rows that the
 compile makes from the ladder, the role records, the district pro-rata
-populations (``state_cd``), the population rows' matrix, and the district
-and county hold-outs. The household frame
+populations and scored-only roles (``state_cd``), the population rows'
+matrix, and the district and county hold-outs. The household frame
 and the engine pass are not needed for that: a release keeps every compiled
 target (a lost one stops the run) and every ladder cell (a cell with no
 household stops the run without ``--allow-partial-geography``). So the test
@@ -92,6 +92,27 @@ level of its Table 1.4 row, and the state rows of ordinary and qualified
 dividends and of the returns with taxable income take the level of theirs,
 with the district rows of the four dividend measures. No count moves,
 ``totals`` keeps its bytes, and the population matrix keeps its bytes.
+The registry, role and receipt digests and the counts of ``full`` and
+``state_cd`` were measured again for microcosm#1731, on the feed with the
+district AGI classes and the ACS district tables: each mode gains 6,864
+district rows (26,109 targets before), the 4,290 rows of the ten measures
+that left ``deferred_district_measures`` and the 2,574 rows of the AGI
+classes from $100,000 up. ``state_cd`` also writes the scored-only roles of
+the district measures with a recorded concept gap, and their receipt.
+``state`` and ``totals`` keep their bytes, and the population matrix keeps
+its bytes. The registry, role and receipt digests and the counts of
+``full``, ``state`` and ``state_cd`` were measured again for the returns with
+itemized deductions (microcosm#1731): ``state`` gains their 51 state rows
+(5,122 targets before), and ``full`` and ``state_cd`` the 51 state rows and
+429 district rows (32,973 before). ``totals`` keeps its bytes, and the
+population matrix keeps its bytes. The registry digests of every mode were
+measured again for the merge of main with the SNAP households counted by
+average month (microcosm#1713): the SNAP household rows carry
+``indicator_months``. No count, role, receipt or population digest moves.
+The count and the registry and role digests of every mode were measured
+again for the SNAP persons of microcosm#1850, merged in with microcosm#1994:
+each mode keeps the 51 state rows of the FNS average monthly SNAP persons,
+so it has 51 targets more. microcosm#1994 retired ``totals``.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -134,60 +155,45 @@ GEOGRAPHIES = ("state", "cd")
 #: population rows' matrix on the supporting household table.
 PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
-        "targets": 26_109,
+        "targets": 33_504,
         "target_registry_sha256": (
-            "ec26ee1aec0ffa83fbe18350d91e818dcc7b9018c83fa9416d1c426402bfef3c"
+            "1a2ed6f70f7f5009a78598e1af08b2c1a68245748f902a5903d51b7d3af5ca44"
         ),
         "target_roles_sha256": (
-            "101a1e96cf6de42eaab5706c63156bfa0c8b2b3c493aa77a83605b0e047812b5"
+            "d1522f043c0c40b0e2c78a3d6b38e68ced83a0567909b417b4fd1ad40a0737b3"
         ),
         "receipts_sha256": (
-            "b7be513e1ebf0f0b1f6061616063133fcd996919db03cf619a94f526c71b798d"
+            "443c964ade34e5e25904e0333f7f65d6004dc54e9a184bb92c271483d3dee781"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
     "state": {
-        "targets": 5_122,
+        "targets": 5_224,
         "target_registry_sha256": (
-            "5a7b3e179ff403861932a286b38141a9f353d602869235c6daad3c1700626969"
+            "f9b1d9fddb7766a2a2e5ee7813958a09817ef3a8ed9b66320e5b4329740074cd"
         ),
         "target_roles_sha256": (
-            "f6b76e3f5cdf1cf2fa34668d2f8142883abebd6e89c8fa984dbe9ad71f35b1ad"
+            "048c393c7844181f78fa7388895d20bd9fd6324a1bea90b2db70a260710d4930"
         ),
         "receipts_sha256": (
-            "9f62c6d28b2c2c5302f43d5a6430acbdc8fadaab41f0e14d5dfcf92c78f0d43e"
+            "a678d76f21ab2c1084ea41d997438528a6217b9e68c11570627efe433629dd24"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
     "state_cd": {
-        "targets": 26_109,
+        "targets": 33_504,
         "target_registry_sha256": (
-            "ec26ee1aec0ffa83fbe18350d91e818dcc7b9018c83fa9416d1c426402bfef3c"
+            "1a2ed6f70f7f5009a78598e1af08b2c1a68245748f902a5903d51b7d3af5ca44"
         ),
         "target_roles_sha256": (
-            "4f28775d19160bb9429b165e2c7b1cc6247a4d021e62cc6bac31c035c351793e"
+            "604e64cc99449eeda18d15621e8c843fce600119568619103952c6c53d540738"
         ),
         "receipts_sha256": (
-            "78b938c76e55fc9d2399deb93ff7b75cc501c75c8d562387bdb259b98cf39958"
-        ),
-        "population_matrix_sha256": (
-            "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
-        ),
-    },
-    "totals": {
-        "targets": 640,
-        "target_registry_sha256": (
-            "f9d92fea0dea296d049142d9f147a48660b5fb54902c8920a9eaaadb72756df2"
-        ),
-        "target_roles_sha256": (
-            "136cb9a5d3e7c804133fb07ab98dae8ad7e28ca934d4a4a9f54dc85373bc0f29"
-        ),
-        "receipts_sha256": (
-            "339c45b756289195a49b80c81d8202189cb003616fd7d6fed560a3a37c82cea8"
+            "b279161ddc9dad825ba5e6a1d1999d1294acbf2cd57f15af51e4f84fea2c08e5"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
@@ -271,9 +277,11 @@ def materialize_target_part(local_tool, feed: str, ladder: Path, soi_mode: str):
     local_tool.require_one_label_per_geography(registry, surface.population_specs)
     compiled_specs = list(registry.specs)
     admin_roles = [county_surface.target_record(spec) for spec in compiled_specs]
+    scored_only = None
     if soi_mode == local_tool.SOI_MODE_STATE_CD:
         local_tool._attach_pro_rata_populations(admin_roles, populations["cd"])
         local_tool._require_pro_rata_populations(admin_roles)
+        scored_only = cd_surface.assign_scored_only_roles(admin_roles)
     households, sizes = _supporting_households(populations)
     pop_roles, pop_matrix, pop_dropped = cd_surface.population_rows(
         households,
@@ -292,6 +300,7 @@ def materialize_target_part(local_tool, feed: str, ladder: Path, soi_mode: str):
     receipts = {
         "soi_surface": surface.soi_receipt,
         "cd_holdout": holdout,
+        **({"cd_scored_only": scored_only} if scored_only is not None else {}),
         "county_holdout": county_holdout,
     }
     return (*compiled_specs, *pop_specs), roles, receipts, pop_matrix

@@ -1313,9 +1313,14 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     Since 7 December 2026 the filer count binds at the state level too, so its
     district rows nest like the other measures'. Since the move of the SOI
     rows to tax year 2023 (microcosm#1760) the district file is on the 118th
-    Congress's plan and has 49 measures (no EITC amount).
+    Congress's plan and has 49 bound measures (no EITC amount). Since
+    microcosm#1731 it has 59: wages, taxable income, the child tax credit,
+    real estate taxes and limited state and local taxes, returns and amounts,
+    left the deferred register; and 60 since the returns with itemized
+    deductions compile (microcosm#1731).
     """
 
+    from microcosm.build.us_runtime import target_nesting
     from microcosm.build.us_runtime.fiscal_targets import (
         US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES,
     )
@@ -1329,20 +1334,29 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     receipt = surface.soi_receipt
     soi = [spec for spec in specs if spec.family == "irs_soi"]
     # Since microcosm#1720 the CMS 2024 ACA rows supersede the 102 state SOI
-    # premium tax credit rows here too (4,584 and 25,571 before).
+    # premium tax credit rows here too (4,584 and 25,571 before). Since
+    # microcosm#1731 the ten measures that left the deferred register add
+    # 429 district rows each (20,987 and 25,469 before), and the district
+    # file's AGI classes from $100,000 up 2,574 more: three classes, returns
+    # and AGI, in 429 districts (25,277 and 29,759 before). The returns with
+    # itemized deductions add 51 state rows and 429 district rows
+    # (microcosm#1731; 4,482, 27,851 and 32,333 before).
     assert receipt["counts"] == {
-        "historic_table_2_state": 4482,
+        "historic_table_2_state": 4533,
         "cd_file_state": 0,
-        "congressional_district": 20987,
-        "congressional_district_by_parent_basis": {"historic_table_2": 20987},
-        "total": 25469,
+        "congressional_district": 28280,
+        "congressional_district_by_parent_basis": {"historic_table_2": 28280},
+        "total": 32813,
     }
-    assert len(soi) == 25469
-    assert len(specs) == 25469 + 102 + 51
+    assert len(soi) == 32813
+    # SNAP: the 51 state rows each of benefits, households and, since
+    # microcosm#1850, persons; Medicaid: the 51 state enrollment rows.
+    assert len(specs) == 32813 + 153 + 51
     reconciliation = module.cd_surface.state_parent_reconciliation(soi)
-    # 44 states with district rows times 49 measures, less the three blocks
-    # that the bridge's bound unbinds.
-    assert len(reconciliation) == 44 * 49 - 3
+    # 44 states with district rows times 60 measures, less the three blocks
+    # that the bridge's bound unbinds, and the 44 states' six blocks of the
+    # AGI classes (three classes, returns and AGI; microcosm#1731).
+    assert len(reconciliation) == 44 * 60 - 3 + 44 * 6
     assert all(block["ok"] for block in reconciliation)
     state_rows = [
         spec for spec in soi if spec.metadata.get("ledger_geography_level") == "state"
@@ -1357,11 +1371,11 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
         for spec in soi
         if spec.metadata.get("ledger_geography_level") == "congressional_district"
     ]
-    # North Carolina's 14 districts are bound since #1043's crosswalk.
-    assert (
-        len([spec for spec in districts if spec.metadata["state_fips"] == "37"])
-        == 14 * 49
-    )
+    # North Carolina's 14 districts are bound since #1043's crosswalk, in
+    # the 60 measures and the six AGI-class rows.
+    assert len(
+        [spec for spec in districts if spec.metadata["state_fips"] == "37"]
+    ) == 14 * (60 + 6)
     assert not [
         spec.name
         for spec in districts
@@ -1369,7 +1383,9 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
         in US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
     ]
     by_name = {spec.name: spec for spec in soi}
-    parents = {spec.metadata["cross_grain_parent"] for spec in districts}
+    # A row of the top AGI class names the two state bands whose sum is its
+    # control (microcosm#1731); every other district row names one parent.
+    parents = {name for spec in districts for name in target_nesting.parents_of(spec)}
     assert all(
         "historic_table_2" in by_name[parent].metadata["ledger_layout_record_set_id"]
         for parent in parents
@@ -1400,7 +1416,7 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     rebase_n = {
         measure: entry["n"] for measure, entry in receipt["factor_by_measure"].items()
     }
-    assert len(rebase_n) == 49
+    assert len(rebase_n) == 60
     unbound_states = Counter(concept for _state, concept in banded)
     assert {measure: 44 - n for measure, n in rebase_n.items() if n != 44} == dict(
         unbound_states

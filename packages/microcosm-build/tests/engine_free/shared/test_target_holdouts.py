@@ -3,8 +3,9 @@
 The tests use a made-up country: regions hold districts, and a district target
 of the ``tax`` family is held out with the other targets of its concept family
 in its region. They check the reader, the record tests, the concept families,
-the role pass and its receipt, the training target set, and the scoring
-against the pro-rata baseline. No country code is read.
+the role pass and its receipt, the training target set, the scoring against
+the pro-rata baseline, and the scored-only role a country's own pass sets
+before the draw. No country code is read.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from scipy import sparse
 from microcosm.build.holdout import hash_holdout_unit
 from microcosm.build.target_holdouts import (
     ROLE_HOLDOUT,
+    ROLE_SCORED_ONLY,
     ROLE_TRAIN,
     ConceptFamilyRule,
     RecordTest,
@@ -30,7 +32,9 @@ from microcosm.build.target_holdouts import (
     load_target_holdouts,
     missing_population_shares,
     pro_rata_baseline,
+    role_split,
     score_holdout,
+    scored_only_rows,
     training_target_set,
 )
 
@@ -402,6 +406,90 @@ def test_scoring_against_the_pro_rata_baseline() -> None:
         records, matrix, scoring, design_weights=design, final_weights=final, cap=10.0
     )
     assert empty == {"report_only": True, "n_targets": 0}
+
+
+def test_a_scored_only_record_is_scored_and_never_drawn_or_trained() -> None:
+    """A country's own pass gives a record the scored-only role and its unit
+    before the draw. The draw leaves it as it is and does not count it, the
+    training target set leaves it out, and the scorer scores it in the form of
+    the held rows, apart from them."""
+
+    holdouts = load_target_holdouts(_section())
+    district = holdouts.holdout_pass("district")
+    records = _records()
+    # Region 1's income family is scored only, whatever the draw.
+    scored = {
+        record["name"]
+        for record in records
+        if record.get("measure") in ("income_amount", "income_count")
+        and record["region"] == "1"
+    }
+    for record in records:
+        if record["name"] in scored:
+            record["holdout_unit"] = "1|income"
+            record["role"] = ROLE_SCORED_ONLY
+    before = copy.deepcopy(records)
+    receipt = assign_holdout_roles(
+        records, district, holdouts.concept_families, fraction=0.5
+    )
+    reference = _records()
+    unscored = assign_holdout_roles(
+        reference, district, holdouts.concept_families, fraction=0.5
+    )
+
+    for record, kept, other in zip(records, before, reference, strict=True):
+        assert record == (kept if record["name"] in scored else other)
+    assert receipt["held_units"] == unscored["held_units"] - hash_holdout_unit(
+        "1|income", fraction=0.5, salt="test.district.v1"
+    )
+    assert [records[index]["name"] for index in scored_only_rows(records)] == [
+        record["name"] for record in records if record["name"] in scored
+    ]
+    split = role_split(records)
+    assert not {records[index]["name"] for index in split.train_rows} & scored
+    assert not {records[index]["name"] for index in split.held_rows} & scored
+
+    for record in records:
+        record.setdefault("period", 2024)
+        record.setdefault("source", "test")
+    n = 3
+    rng = np.random.default_rng(0)
+    matrix = sparse.csr_array(rng.uniform(0, 2, size=(len(records), n)))
+    target_set = training_target_set(records, matrix, n)
+    assert [target.name for target in target_set.targets] == [
+        record["name"] for record in records if record["role"] == ROLE_TRAIN
+    ]
+
+    attach_population_shares(
+        records,
+        {101: 10.0, 102: 30.0, 103: 20.0, 104: 40.0}
+        | {201: 5.0, 202: 15.0, 203: 25.0, 204: 35.0},
+        district.scoring,
+    )
+    weights = {
+        "design_weights": np.ones(n),
+        "final_weights": rng.uniform(0.5, 1.5, size=n),
+        "cap": 10.0,
+    }
+    result = score_holdout(
+        records,
+        matrix,
+        district.scoring,
+        receipt={"register": "test"},
+        role=ROLE_SCORED_ONLY,
+        **weights,
+    )
+    assert list(result)[:3] == ["report_only", "register", "n_targets"]
+    assert result["n_targets"] == len(scored)
+    assert {row["name"] for row in result["targets"]} == scored
+    assert set(result["by_family"]) == {"income"}
+    held = score_holdout(records, matrix, district.scoring, **weights)
+    assert not {row["name"] for row in held.get("targets", [])} & scored
+    with pytest.raises(TargetHoldoutError) as refusal:
+        score_holdout(records, matrix, district.scoring, role=ROLE_TRAIN, **weights)
+    assert str(refusal.value) == (
+        "Only held-out and scored-only rows are scored, not 'train'."
+    )
 
 
 def test_the_population_checks() -> None:

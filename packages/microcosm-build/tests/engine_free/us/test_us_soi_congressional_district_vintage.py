@@ -730,6 +730,20 @@ def test_shipped_manifest_has_one_compiled_district_family_with_its_note() -> No
 # --- the exact pins, tied to the pinned feed scope ---------------------------
 
 
+#: The record sets of the district file in the pinned feed scope: its
+#: all-returns record set and, since microcosm#1731, its three AGI classes
+#: from $100,000 up. One file, one package.
+SCOPE_DISTRICT_RECORD_SET_IDS = frozenset(
+    {
+        SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
+        *(
+            SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID.replace("all_returns", agi_class)
+            for agi_class in ("agi_100k_to_200k", "agi_200k_to_500k", "agi_500k_plus")
+        ),
+    }
+)
+
+
 def _scope_district_pairs() -> list[dict]:
     scope = json.loads(
         files("microcosm.build.us").joinpath("chronicle_feed_scope.json").read_text()
@@ -748,9 +762,7 @@ def test_exact_district_pins_name_the_pinned_feed_scope_district_file() -> None:
     that brings a new district package fails here, at the pins to update,
     instead of leaving them on the old file."""
     pairs = _scope_district_pairs()
-    assert {pair["record_set_id"] for pair in pairs} == {
-        SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID
-    }
+    assert {pair["record_set_id"] for pair in pairs} == SCOPE_DISTRICT_RECORD_SET_IDS
     package_ids = {pair["package_id"] for pair in pairs}
     assert len(package_ids) == 1
     assert package_ids <= set(hard_target_package_aliases())
@@ -840,4 +852,4 @@ def test_pinned_feed_district_match_is_unchanged_fact_by_fact() -> None:
         if fiscal_targets._source_name(fact) == "irs_soi" and spec_id:
             assert spec_id.startswith("irs_soi.congressional_district_") is is_cd
         matched[record_set_id if is_cd else ""] += 1
-    assert set(matched) - {""} == {SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID}
+    assert set(matched) - {""} == SCOPE_DISTRICT_RECORD_SET_IDS

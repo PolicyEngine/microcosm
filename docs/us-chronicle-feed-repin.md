@@ -139,6 +139,68 @@ ids (the 118th-Congress district, or the state row's value), not the derived
 row's. No code reads the field, so no label, value or refusal changes; v4's
 `geography.publisher_name` is copied the same way.
 
+## The 2026-12-10 district re-pin: the district targets' tables at `00151520` (microcosm#1731)
+
+The district targets of microcosm#1731 need three more kinds of rows: the
+district file's AGI classes from $100,000 up, and the ACS 2024 1-year
+district tables S0101 (age bands) and B11001 (households). Chronicle stays at
+`00151520`, which carries all three; the scope adds their record sets, and
+the US feed is built again from it. The county facts do not move.
+
+- **Scope.** 1,200 pairs (759 before) and 79 package runs (77 before). The
+  441 new pairs:
+  - the district file's three AGI-class record sets from $100,000 up
+    (`agi_100k_to_200k`, `agi_200k_to_500k` and `agi_500k_plus`, tax year
+    2023), in the district file's run of 2023;
+  - the 437 S0101 district age record sets, one for each district of the
+    119th Congress, DC's seat and Puerto Rico's included;
+  - the B11001 district households record set.
+
+  The two ACS packages run at build year 2024 (the two new runs).
+- **Build.** `tools/build_us_chronicle_feed.py --skip-artifact` from a clean
+  checkout at `00151520`, with no network: 82,695 rows, 363,355,411 bytes,
+  all on `chronicle.consumer_fact.v5`, `facts_sha256` `0211cf41…`. The tools
+  expect it at
+  `~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_0015152_districts.jsonl`
+  on the build host.
+- **The rows.** No row leaves, and every row of the earlier feed is in this
+  one byte for byte. 18,348 rows join: 2,616 of the district AGI classes
+  (872 in each: 436 districts, returns and AGI), 7,866 S0101 rows (437
+  districts, 18 bands each) and 7,866 B11001 rows (437 districts, 18 each).
+- **The compile change**, from `tools/compare_us_target_registries.py`: the
+  code before this change on the earlier feed (`6742db93…`) against the code
+  after it on this feed, at the build year 2024
+  (`experiments/us-feed-00151520-district-targets/registry_comparison.json`):
+
+  | Source | Level | Before | After | Same | New | Gone |
+  |---|---|---:|---:|---:|---:|---:|
+  | District file, AGI classes | district | 0 | 2,574 | 0 | 2,574 | 0 |
+  | 44 other groups | | 31,630 | 31,630 | 31,630 | 0 | 0 |
+  | **Total** | | **31,630** | **34,204** | **31,630** | **2,574** | **0** |
+
+  The 2,574 class rows are 429 districts for each class and measure; the
+  seven at-large states leave, as for the all-income rows ([US target
+  nesting](us-target-nesting.md), "One call over the SOI levels"). No other
+  target moves. The comparison reads the national compile. The ACS local
+  release's compile also holds the 7,848 S0101 bands (436 districts; Puerto
+  Rico's 18 rows leave, since it has no state row) as shares of the Census
+  Vintage 2025 state age groups ([US target nesting](us-target-nesting.md),
+  "The district age bands"). No compile builds a target from a B11001 row.
+  `full` keeps 34,204 targets and `national_state` 6,353, with its version.
+  (The returns with itemized deductions of microcosm#1731 later took them to
+  34,685 and 6,405, on the same feed; see [US target sets](us-target-sets.md).)
+- **Parity resources.** Regenerated on the new feed.
+  `census_acs.acs1_2024` (15,732 facts) is a new feed family, a reviewed
+  exclusion `off_by_default`: the S0101 bands bind only in the ACS local
+  release, and the B11001 rows nowhere yet. `irs_soi.congressional_district_2023`
+  goes from 46,216 to 48,832 facts and stays compiled. The manifest has 29
+  compiled families and 71 reviewed exclusions (70 before), over 99 feed
+  families (98 before).
+- **ESI anchor.** The three BEA B4923C rows are the same in both feeds.
+  `test_us_esi_premiums.py` follows
+  `experiments/us-feed-00151520-district-targets/anchor_rows.json` as its
+  sixth row-changing report.
+
 ## The 2026-12-10 re-pin: Chronicle 00151520 (microcosm#1760)
 
 Max asked on microcosm#1760 for a re-pin that brings the packages of

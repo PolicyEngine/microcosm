@@ -30,6 +30,13 @@ role pass adds ``holdout_unit`` and ``role``. The training target set
 (:func:`training_target_set`) holds the training rows only, so a held-out
 target never reaches the solve. Nothing here reads a frame or country code
 (microcosm#1728).
+
+A third role, ``scored_only``, marks a record that a country's own pass
+keeps out of every solve whatever the draw, such as a row whose concept is
+in question. That pass sets the role and the unit before the draw, and
+:func:`assign_holdout_roles` leaves such a record as it is. The training
+target set leaves it out, and :func:`score_holdout` scores it in the same
+form as the held rows (``role=ROLE_SCORED_ONLY``).
 """
 
 from __future__ import annotations
@@ -55,6 +62,7 @@ __all__ = [
     "RECEIPT_KEYS",
     "RECORD_TEST_KINDS",
     "ROLE_HOLDOUT",
+    "ROLE_SCORED_ONLY",
     "ROLE_TRAIN",
     "UNIT_SEPARATOR",
     "ConceptFamilyRule",
@@ -74,6 +82,7 @@ __all__ = [
     "pro_rata_baseline",
     "role_split",
     "score_holdout",
+    "scored_only_rows",
     "train_rows",
     "training_target_set",
 ]
@@ -81,6 +90,9 @@ __all__ = [
 #: The role a record trains under, and the role of a held-out record.
 ROLE_TRAIN = "train"
 ROLE_HOLDOUT = "holdout"
+#: The role of a record that is scored after every solve and never trained,
+#: whatever the draw (see the module docstring).
+ROLE_SCORED_ONLY = "scored_only"
 #: The separator of a unit key's fields.
 UNIT_SEPARATOR = "|"
 #: The unit field that stands for the record's concept family.
@@ -513,7 +525,9 @@ def assign_holdout_roles(
     An eligible record gets its unit key and the unit's role: a unit is held
     out by :func:`microcosm.build.holdout.hash_holdout_unit` on its key, once.
     A record in scope that is not eligible gets no unit and trains. A record
-    out of scope keeps what it had.
+    out of scope keeps what it had, and so does a record that already has the
+    scored-only role: the draw never sees it, and the receipt does not count
+    it.
 
     The salt and then the fraction are checked before any record is read.
     A salt that is not a non-empty string, and a fraction outside
@@ -537,7 +551,7 @@ def assign_holdout_roles(
     units: dict[str, bool] = {}
     eligible: list[dict] = []
     for record in records:
-        if not holdout_pass.in_scope(record):
+        if record.get("role") == ROLE_SCORED_ONLY or not holdout_pass.in_scope(record):
             continue
         unit = holdout_pass.unit_key(record, concept_families)
         record["holdout_unit"] = unit
@@ -572,6 +586,14 @@ def train_rows(records: Sequence[Mapping]) -> list[int]:
 def holdout_rows(records: Sequence[Mapping]) -> list[int]:
     return [
         index for index, record in enumerate(records) if record["role"] == ROLE_HOLDOUT
+    ]
+
+
+def scored_only_rows(records: Sequence[Mapping]) -> list[int]:
+    return [
+        index
+        for index, record in enumerate(records)
+        if record["role"] == ROLE_SCORED_ONLY
     ]
 
 
@@ -629,7 +651,8 @@ def training_target_set(
 ):
     """The TargetSet the calibrator sees: training targets only.
 
-    Held-out targets are never constructed, so they cannot reach the solve.
+    Held-out and scored-only targets are never constructed, so they cannot
+    reach the solve.
     With ``specs`` (the checkpoint's registry specs, row-aligned with
     ``records``) each target keeps its spec's value, period, source,
     metadata and calibration hierarchy, as ``TargetSpec.to_target`` would,
@@ -685,10 +708,12 @@ def training_target_set(
                 hierarchy=spec.hierarchy,
             )
         )
-    held = {records[index]["name"] for index in split.held_rows.tolist()}
+    held = {record["name"] for record in records if record["role"] != ROLE_TRAIN}
     leaked = held & {target.name for target in targets}
     if leaked:
-        raise AssertionError(f"held-out targets reached the calibrator: {leaked}")
+        raise AssertionError(
+            f"held-out or scored-only targets reached the calibrator: {leaked}"
+        )
     return TargetSet(targets)
 
 
@@ -823,13 +848,23 @@ def score_holdout(
     final_weights: np.ndarray,
     cap: float,
     receipt: Mapping | None = None,
+    role: str = ROLE_HOLDOUT,
 ) -> dict:
-    """Held-out rows at the scoring level: calibrated vs design vs pro-rata."""
+    """Rows of one role at the scoring level: calibrated vs design vs pro-rata.
 
+    The held-out rows, or with ``role=ROLE_SCORED_ONLY`` the rows that never
+    train whatever the draw. A row of either role carries its unit key in
+    ``holdout_unit``, which the scores by family read.
+    """
+
+    if role not in (ROLE_HOLDOUT, ROLE_SCORED_ONLY):
+        raise TargetHoldoutError(
+            f"Only held-out and scored-only rows are scored, not {role!r}."
+        )
     rows = [
         row
-        for row in role_split(records).held_rows.tolist()
-        if records[row].get("geography_level") == scoring.level
+        for row, record in enumerate(records)
+        if record["role"] == role and record.get("geography_level") == scoring.level
     ]
     base = {"report_only": True, **dict(receipt or {}), "n_targets": len(rows)}
     if not rows:
