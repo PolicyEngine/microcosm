@@ -287,10 +287,11 @@ def test__given_source__then_stages_run_in_order_and_provenance_is_json_ready(
     json.dumps(result.provenance, allow_nan=False)
 
 
-# microcosm#2022: the local lane's tax-scale predictors reach the shared call
-# alone, and their temporary columns leave its result before anything else
-# reads the frame. Off (the default), the call is exactly as above.
-def test__given_tax_scale_predictors__then_only_the_shared_call_reads_them(
+# microcosm#2022 (tax-only): the shared plan is fitted in two calls, the tax
+# families on every donor row with the aligned predictors, the rest as
+# without the switch; the multispine stage makes that one step in place of
+# the shared call. Off (the default), the call is exactly as above.
+def test__given_tax_scale_predictors__then_the_split_replaces_the_shared_call(
     monkeypatch,
     tmp_path,
 ) -> None:
@@ -298,13 +299,15 @@ def test__given_tax_scale_predictors__then_only_the_shared_call_reads_them(
     base = SimpleNamespace(table=lambda entity: pd.DataFrame())
     raw_acs = object()
     mapped_acs = object()
-    aligned_acs = object()
-    transferred_acs = object()
-    dropped_acs = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    transferred_acs = SimpleNamespace(table=lambda entity: pd.DataFrame())
     pooled = object()
     source = AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip")
-    target_families = {"person": {"tax_detail": ("taxable_interest_income",)}}
-    extensions = ("invented extension",)
+    target_families = {"person": {"puf_tax_itemization": ("taxable_interest_income",)}}
+    receipt = {
+        "issue": "microcosm#2022",
+        "promoted_rows": np.int64(3),
+        "split": {"tax": {"resolved_donor_channel": None}},
+    }
 
     def fake_load(actual_source, *, chunksize):
         events.append(("load", actual_source))
@@ -314,23 +317,15 @@ def test__given_tax_scale_predictors__then_only_the_shared_call_reads_them(
         events.append(("map", actual_raw))
         return SimpleNamespace(frame=mapped_acs, native_inputs={})
 
-    def fake_align(actual_recipient, actual_donor, **kwargs):
-        events.append(("align", actual_recipient, actual_donor, kwargs))
+    def fake_split(actual_recipient, actual_donor, **kwargs):
+        events.append(("split", actual_recipient, actual_donor, kwargs))
         return SimpleNamespace(
-            frame=aligned_acs,
-            extensions=extensions,
-            receipt={"issue": "microcosm#2022", "promoted_rows": np.int64(3)},
+            transfer=AcsTransferResult(
+                frame=cast(Frame, transferred_acs),
+                resolved_donor_channel="puf_support",
+            ),
+            receipt=receipt,
         )
-
-    def fake_transfer(actual_recipient, actual_donor, **kwargs):
-        events.append(("transfer", actual_recipient, actual_donor, kwargs))
-        return AcsTransferResult(
-            frame=cast(Frame, transferred_acs), resolved_donor_channel="puf_support"
-        )
-
-    def fake_without(frame):
-        events.append(("without", frame))
-        return dropped_acs
 
     def fake_pool(actual_base, actual_acs, *, acs_share):
         events.append(("pool", actual_base, actual_acs, acs_share))
@@ -338,11 +333,8 @@ def test__given_tax_scale_predictors__then_only_the_shared_call_reads_them(
 
     monkeypatch.setattr(acs_multispine, "build_acs_pums_unit_frame", fake_load)
     monkeypatch.setattr(acs_multispine, "map_acs_native_inputs", fake_map)
-    monkeypatch.setattr(acs_multispine, "align_acs_tax_scale_predictors", fake_align)
-    monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", fake_transfer)
-    monkeypatch.setattr(
-        acs_multispine, "without_acs_tax_scale_predictors", fake_without
-    )
+    monkeypatch.setattr(acs_multispine, "transfer_acs_inputs_on_tax_scale", fake_split)
+    monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", _must_not_run)
     monkeypatch.setattr(acs_multispine, "with_optional_acs_spine", fake_pool)
     monkeypatch.setattr(
         acs_multispine, "require_acs_receipt_anchor_sources", _must_not_run
@@ -365,37 +357,33 @@ def test__given_tax_scale_predictors__then_only_the_shared_call_reads_them(
         ("load", source),
         ("map", raw_acs),
         (
-            "align",
+            "split",
             mapped_acs,
             base,
             {
                 "seed": 19,
-                "donor_channel": "puf_support",
-                "target_families": target_families,
-            },
-        ),
-        (
-            "transfer",
-            aligned_acs,
-            base,
-            {
                 "target_families": target_families,
                 "donor_spine": "asec_puf",
                 "donor_channel": "puf_support",
-                "seed": 19,
                 "n_estimators": 37,
                 "max_targets_per_fit": 8,
-                "person_predictor_extensions": extensions,
+                "semp_covers_partnership_income": False,
             },
         ),
-        ("without", transferred_acs),
-        ("pool", base, dropped_acs, 0.4),
+        ("pool", base, transferred_acs, 0.4),
     ]
     assert result.frame is pooled
     assert result.provenance["acs_local_tax_scale_predictors"] == {
         "issue": "microcosm#2022",
         "promoted_rows": 3,
+        "split": {"tax": {"resolved_donor_channel": None}},
     }
+    # The other families' call keeps the requested channel's record; the tax
+    # call's rows are recorded beside it.
+    fit_configuration = result.provenance["fit_configuration"]
+    assert fit_configuration["requested_donor_channel"] == "puf_support"
+    assert fit_configuration["resolved_donor_channel"] == "puf_support"
+    assert fit_configuration["tax_families_donor_channel"] is None
     json.dumps(result.provenance, allow_nan=False)
 
 

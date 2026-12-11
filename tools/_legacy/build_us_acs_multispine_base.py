@@ -152,6 +152,7 @@ from microcosm.build.us_runtime.acs_local_tax_scale_predictors import (
     ACS_LOCAL_TAX_SCALE_PREDICTORS_ISSUE,
     ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY,
     acs_local_tax_scale_predictor_signal_gate,
+    acs_local_tax_scale_transfer_calls,
 )
 from microcosm.build.us_runtime.acs_local_tips import load_acs_local_tips_donor
 from microcosm.build.us_runtime.acs_local_voluntary_filing import (
@@ -760,14 +761,13 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     allowance_options: dict[str, object] = {}
     if default_donor_allowances:
         allowance_options["allowed_default_columns"] = default_donor_allowances
-    allowed_default_columns = (
-        _require_dense_donor_coverage(
-            base,
-            donor_channel=args.donor_channel,
-            target_families=transfer_plan,
-            **allowance_options,
-        )
-        or {}
+    # microcosm#2022: the shared plan's tax families fit on every donor row,
+    # the rest on --donor-channel; each call is graded on the rows it fits.
+    allowed_default_columns = _require_dense_donor_coverage_by_call(
+        base,
+        donor_channel=args.donor_channel,
+        target_families=transfer_plan,
+        **allowance_options,
     )
     # microcosm#454: qualify the ESI employer premium's donor before the SIPP
     # donor load and the ACS fetch, so a donor that cannot carry the premium
@@ -850,8 +850,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         wic_take_up=True,
         # microcosm#1387: ACS SEMP already includes own-partnership income.
         semp_covers_partnership_income=True,
-        # microcosm#2022: the shared transfer reads RETP and INTP on the fit
-        # donor's scale in every person family.
+        # microcosm#2022 (tax-only): the shared plan's tax families fit on
+        # every donor row and read RETP and INTP on that donor's scale; every
+        # other family fits as before, on --donor-channel.
         tax_scale_predictors=True,
         # microcosm#1720: the donor's tip, overtime and car-loan models on
         # the ACS rows, after every other ACS-only step and before pooling.
@@ -1818,6 +1819,95 @@ def _require_dense_donor_coverage(
         raise SystemExit(
             "Dense ASEC-by-PUF donor failed the hard ACS transfer-consumption "
             f"gate; selected channel={resolved_channel!r}:\n  " + "\n  ".join(failures)
+        )
+    return allowed
+
+
+def _require_dense_donor_coverage_by_call(
+    base: Frame,
+    engine: Any | None = None,
+    *,
+    donor_channel: str | None,
+    target_families: TargetFamilies,
+    allowed_default_columns: Mapping[str, str] | None = None,
+) -> dict[str, dict[str, object]]:
+    """:func:`_require_dense_donor_coverage` on each call of the shared plan.
+
+    Under the tax-scale predictors (microcosm#2022) the shared plan's tax
+    families fit on every donor row and the rest on ``donor_channel``
+    (:func:`acs_local_tax_scale_transfer_calls`), so each call's consumed
+    columns are graded on the rows that call fits. A plan with one call is
+    graded once, on that call's rows; an empty plan once, as before. With two
+    calls, an allowance goes to each call whose plan consumes the column, and
+    one that neither consumes goes to the last call, which refuses it. A
+    column that one call allows and whose donor rows for the other call carry
+    signal is refused there as stale: an allowance is reviewed for the
+    donor, not for one call. Returns the applied allowances of every call.
+    """
+
+    calls = (
+        acs_local_tax_scale_transfer_calls(target_families, donor_channel=donor_channel)
+        if target_families
+        else ()
+    )
+    allowances = dict(allowed_default_columns or {})
+    if len(calls) < 2:
+        channel = calls[0].donor_channel if calls else donor_channel
+        options: dict[str, Any] = {} if engine is None else {"engine": engine}
+        if allowances:
+            options["allowed_default_columns"] = allowances
+        return (
+            _require_dense_donor_coverage(
+                base,
+                donor_channel=channel,
+                target_families=target_families,
+                **options,
+            )
+            or {}
+        )
+    if engine is None:
+        from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
+
+        engine = PolicyEngineUSEngine()
+    shares: list[dict[str, str]] = [{} for _ in calls]
+    if allowances:
+        claimed: set[str] = set()
+        for call, share in zip(calls, shares, strict=True):
+            selected, _ = _coverage_donor_channel(base, call.donor_channel)
+            try:
+                requirements = acs_transfer_donor_requirements(
+                    selected, call.target_families
+                )
+            except ValueError:
+                # The gate below refuses this call with its own message.
+                requirements = {}
+            del selected
+            consumed = {
+                column for columns in requirements.values() for column in columns
+            }
+            share.update(
+                (column, reason)
+                for column, reason in allowances.items()
+                if column in consumed
+            )
+            claimed.update(share)
+        shares[-1].update(
+            (column, reason)
+            for column, reason in allowances.items()
+            if column not in claimed
+        )
+    allowed: dict[str, dict[str, object]] = {}
+    for call, share in zip(calls, shares, strict=True):
+        allowance_options = {"allowed_default_columns": share} if share else {}
+        allowed.update(
+            _require_dense_donor_coverage(
+                base,
+                engine=engine,
+                donor_channel=call.donor_channel,
+                target_families=call.target_families,
+                **allowance_options,
+            )
+            or {}
         )
     return allowed
 

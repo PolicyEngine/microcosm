@@ -25,6 +25,19 @@ execution contract are otherwise unchanged, and a call without the
 extensions keeps its predictors, seeds, draws and contract SHA-256 byte for
 byte.
 
+The stand-ins serve the tax inputs alone (decision 2, tax-only, 11
+December): the person family ``puf_tax_itemization`` reads them
+(:data:`ACS_LOCAL_TAX_SCALE_FAMILIES`). The shared call is made as two calls
+(:func:`transfer_acs_inputs_on_tax_scale`). The tax call fits the person and
+tax-unit ``puf_tax_itemization`` families
+(:data:`ACS_LOCAL_TAX_SCALE_TAX_FAMILIES`) on every donor row
+(:data:`ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL`), the rows the alignment reads.
+The other call fits every other family of the plan as the single call did:
+on the requested channel, with the shared predictors. Each family draws as
+it would in one call with its own set-up: its seed, donor rows and
+predictors do not depend on the other families of its call, and no target of
+either call is a predictor of the other.
+
 - **Rows.** ACS persons with a value in the source column; a blank (under
   15) stays blank, so the transfer's availability patterns keep their rows.
   Donor: the rows :func:`~microcosm.build.us_runtime.acs_transfer.resolve_acs_donor_channel`
@@ -58,16 +71,18 @@ byte.
   between the two sides of zero in proportion to the donor's excess on each.
 
 The ACS answers themselves are not changed and nothing new is exported: the
-temporary columns are dropped from the transfer's result
-(:func:`without_acs_tax_scale_predictors`). Group families (tax unit and SPM
-unit) keep the shared predictors, as the extension is for person families;
-the receipt records them.
+temporary columns are dropped from the tax call's result
+(:func:`without_acs_tax_scale_predictors`) before the other call. Group
+families (tax unit and SPM unit) keep the shared predictors, as the extension
+is for person families; the receipt records them, and its ``split`` entry
+records each call's families and donor rows.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, cast
 
 import numpy as np
@@ -77,14 +92,19 @@ from microcosm.build.gates import GateResult
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import (
+    ACS_DEFERRED_GEOGRAPHY_INPUTS,
     ACS_DONOR_CHANNEL_AUTO,
     ACS_TAX_UNIT_ROLES,
+    ASEC_PUF_DONOR_SPINE,
+    DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
     AcsPersonPredictorExtension,
+    AcsTransferResult,
     TargetFamilies,
     acs_transfer_execution_contract_identity,
     declared_acs_transfer_target_families,
     default_acs_transfer_target_families,
     resolve_acs_donor_channel,
+    transfer_acs_inputs,
 )
 from microcosm.build.us_runtime.esi_premiums import load_meps_ic_esi_premium_cells
 from microcosm.frame import US_SCHEMA, Frame
@@ -93,6 +113,7 @@ __all__ = [
     "ACS_LOCAL_TAX_SCALE_ALIGNED_SOURCES",
     "ACS_LOCAL_TAX_SCALE_ALIGN_SOCIAL_SECURITY",
     "ACS_LOCAL_TAX_SCALE_COLUMNS",
+    "ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL",
     "ACS_LOCAL_TAX_SCALE_FAMILIES",
     "ACS_LOCAL_TAX_SCALE_INVESTMENT_SOURCE",
     "ACS_LOCAL_TAX_SCALE_MIN_DONOR_ESS",
@@ -104,12 +125,18 @@ __all__ = [
     "ACS_LOCAL_TAX_SCALE_RETIREMENT_SOURCE",
     "ACS_LOCAL_TAX_SCALE_REVIEW_BAR",
     "ACS_LOCAL_TAX_SCALE_SOCIAL_SECURITY_SOURCE",
+    "ACS_LOCAL_TAX_SCALE_TAX_FAMILIES",
     "AcsLocalTaxScalePredictorsResult",
+    "AcsLocalTaxScaleTransferCall",
+    "AcsLocalTaxScaleTransferResult",
     "acs_local_tax_scale_column",
     "acs_local_tax_scale_predictor_extensions",
     "acs_local_tax_scale_predictor_families",
     "acs_local_tax_scale_predictor_signal_gate",
+    "acs_local_tax_scale_split_plan",
+    "acs_local_tax_scale_transfer_calls",
     "align_acs_tax_scale_predictors",
+    "transfer_acs_inputs_on_tax_scale",
     "without_acs_tax_scale_predictors",
 ]
 
@@ -149,11 +176,28 @@ ACS_LOCAL_TAX_SCALE_ALIGNED_SOURCES: tuple[str, ...] = (
         else ()
     ),
 )
-#: Decision 2 (María's default): every person family of the plan the shared
-#: call fits reads the aligned predictors (``None``), so assets, tax-exempt
-#: pensions and the tax inputs rest on one predictor. The alternative is
-#: ``("model_required_numeric", "puf_tax_itemization")``.
-ACS_LOCAL_TAX_SCALE_FAMILIES: tuple[str, ...] | None = None
+#: Decision 2 (María, 11 December: tax-only): the person family of the tax
+#: inputs alone reads the aligned predictors. Assets and tax-exempt pensions
+#: (``model_required_numeric``), coverage, care, housing and the benefit
+#: families keep the shared predictors; SNAP's inputs are microcosm#1712's.
+#: ``None`` would be every person family of the plan, the 10 December
+#: default.
+ACS_LOCAL_TAX_SCALE_FAMILIES: tuple[str, ...] | None = ("puf_tax_itemization",)
+#: The families of the tax call (decision 2): the person and tax-unit tax
+#: inputs. The person family reads the stand-ins; the tax-unit family keeps
+#: the shared group predictors. Every other family of the plan is fitted by
+#: the other call.
+ACS_LOCAL_TAX_SCALE_TAX_FAMILIES: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "person": ("puf_tax_itemization",),
+        "tax_unit": ("puf_tax_itemization",),
+    }
+)
+#: The tax call's donor rows (decision 2): every row of the donor
+#: (``donor_channel=None``), the native records and all their clones. The
+#: alignment reads the same rows, so the tax inputs are fitted on the rows
+#: whose scale the ACS answers were put on.
+ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL: str | None = None
 #: Decision 4 (María's default): the bar of the plan's section 5 check. Per
 #: person and by role, each aligned input's non-zero share and amount within
 #: this relative distance of the donor's. Recorded for the check; this stage
@@ -249,9 +293,9 @@ def acs_local_tax_scale_predictor_families(
 ) -> tuple[str, ...]:
     """The person families of ``target_families`` that read the aligned predictors.
 
-    Every person family with a target (decision 2), unless
-    :data:`ACS_LOCAL_TAX_SCALE_FAMILIES` names a subset, each of which the
-    plan must hold.
+    The families :data:`ACS_LOCAL_TAX_SCALE_FAMILIES` names (decision 2: the
+    tax inputs' family), each of which the plan must hold with a target;
+    every person family with a target if it is ``None``.
     """
 
     person = target_families.get("person") or {}
@@ -1184,7 +1228,7 @@ def align_acs_tax_scale_predictors(
     donor: Frame,
     *,
     seed: int,
-    donor_channel: str | None = ACS_DONOR_CHANNEL_AUTO,
+    donor_channel: str | None = ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL,
     target_families: TargetFamilies | None = None,
     sources: Sequence[str] = ACS_LOCAL_TAX_SCALE_ALIGNED_SOURCES,
 ) -> AcsLocalTaxScalePredictorsResult:
@@ -1194,11 +1238,14 @@ def align_acs_tax_scale_predictors(
         recipient: The ACS-only frame just before the shared transfer.
         donor: The donor the shared call fits on (the ASEC-by-PUF base).
         seed: The build seed; the promotion and side draws are keyed on it.
-        donor_channel: The shared call's channel, resolved as the transfer
-            resolves it, so the alignment reads the rows the fit reads.
-        target_families: The plan the shared call fits; ``None`` is the
-            transfer's own default for ``donor``. Its person families read
-            the stand-ins (:func:`acs_local_tax_scale_predictor_families`).
+        donor_channel: The channel of the call that reads the stand-ins,
+            resolved as the transfer resolves it, so the alignment reads the
+            rows that call fits on; the default is the tax call's
+            (:data:`ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL`, every donor row).
+        target_families: The plan of the call that reads the stand-ins;
+            ``None`` is the transfer's own default for ``donor``. Its person
+            families named by :data:`ACS_LOCAL_TAX_SCALE_FAMILIES` read them
+            (:func:`acs_local_tax_scale_predictor_families`).
         sources: The answers to align; the default is
             :data:`ACS_LOCAL_TAX_SCALE_ALIGNED_SOURCES`.
 
@@ -1365,21 +1412,287 @@ def without_acs_tax_scale_predictors(frame: Frame) -> Frame:
     return _with_person(frame, person.drop(columns=present))
 
 
+def _plan_family_names(plan: TargetFamilies) -> dict[str, list[str]]:
+    """Each entity's families with a target, sorted: the receipt's form."""
+
+    names = {
+        entity: sorted(family for family, targets in families.items() if targets)
+        for entity, families in plan.items()
+    }
+    return {entity: names[entity] for entity in sorted(names) if names[entity]}
+
+
+def acs_local_tax_scale_split_plan(
+    target_families: TargetFamilies,
+) -> tuple[TargetFamilies, TargetFamilies]:
+    """The shared plan as the tax call's families and the other call's.
+
+    The tax call takes each family of :data:`ACS_LOCAL_TAX_SCALE_TAX_FAMILIES`
+    that the plan holds with a target; the other call takes every other
+    family with a target. A family without a target is in neither, as the
+    transfer fits none.
+    """
+
+    tax: dict[str, dict[str, Sequence[str]]] = {}
+    other: dict[str, dict[str, Sequence[str]]] = {}
+    for entity, families in target_families.items():
+        for family, targets in families.items():
+            if not targets:
+                continue
+            side = (
+                tax
+                if family in ACS_LOCAL_TAX_SCALE_TAX_FAMILIES.get(entity, ())
+                else other
+            )
+            side.setdefault(entity, {})[family] = targets
+    return tax, other
+
+
+@dataclass(frozen=True)
+class AcsLocalTaxScaleTransferCall:
+    """One of the two calls that fit the shared plan."""
+
+    name: str
+    target_families: TargetFamilies
+    donor_channel: str | None
+
+
+def acs_local_tax_scale_transfer_calls(
+    target_families: TargetFamilies,
+    *,
+    donor_channel: str | None = ACS_DONOR_CHANNEL_AUTO,
+) -> tuple[AcsLocalTaxScaleTransferCall, ...]:
+    """The calls that fit ``target_families`` under the tax-scale predictors.
+
+    The tax call (``"tax"``) on :data:`ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL`,
+    then the other call (``"other"``) on ``donor_channel``, each only if the
+    plan gives it a family. R1 grades each call's donor coverage on the rows
+    that call fits.
+    """
+
+    tax, other = acs_local_tax_scale_split_plan(target_families)
+    calls = (
+        AcsLocalTaxScaleTransferCall("tax", tax, ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL),
+        AcsLocalTaxScaleTransferCall("other", other, donor_channel),
+    )
+    return tuple(call for call in calls if call.target_families)
+
+
+@dataclass(frozen=True)
+class AcsLocalTaxScaleTransferResult:
+    """The shared plan's two calls as one transfer, and the receipt."""
+
+    transfer: AcsTransferResult
+    receipt: Mapping[str, Any]
+
+
+def transfer_acs_inputs_on_tax_scale(
+    recipient: Frame,
+    donor: Frame,
+    *,
+    seed: int,
+    target_families: TargetFamilies | None = None,
+    donor_spine: str = ASEC_PUF_DONOR_SPINE,
+    donor_channel: str | None = ACS_DONOR_CHANNEL_AUTO,
+    n_estimators: int = 100,
+    max_targets_per_fit: int = DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
+    semp_covers_partnership_income: bool = False,
+) -> AcsLocalTaxScaleTransferResult:
+    """The shared transfer with the tax inputs on the donor's scale (tax-only).
+
+    The ACS answers are put on the scale of the tax call's donor rows
+    (:func:`align_acs_tax_scale_predictors`). The tax call then fits the
+    plan's tax families on those rows
+    (:data:`ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL`), its person family reading
+    the stand-ins; the temporary columns are dropped; and the other call
+    fits every other family on ``donor_channel``, with the shared
+    predictors, on the tax call's frame. ``semp_covers_partnership_income``
+    goes to both calls and acts in the one that draws
+    ``partnership_income``.
+
+    The arguments are those of
+    :func:`~microcosm.build.us_runtime.acs_transfer.transfer_acs_inputs`;
+    ``target_families`` must hold the person family the stand-ins serve.
+
+    Returns:
+        The two calls as one transfer and the alignment's receipt with a
+        ``split`` entry. The transfer carries the other call's frame, both
+        calls' imputed inputs and fit records (the tax call's first), the
+        geography inputs the single call defers on the default plan, and the
+        other call's resolved channel (the tax call's if the plan leaves the
+        other call no family).
+
+    Raises:
+        ValueError: If the plan lacks the person family the stand-ins serve
+            or they serve a family outside the tax call, and whatever the
+            alignment or either call refuses.
+    """
+
+    plan = (
+        target_families
+        if target_families is not None
+        else default_acs_transfer_target_families(donor)
+    )
+    # The single call defers the geography inputs on the default plan; each
+    # call below fits a part of it, so the result restores them.
+    default_plan = (
+        target_families is None
+        or target_families == declared_acs_transfer_target_families()
+    )
+    tax_plan, other_plan = acs_local_tax_scale_split_plan(plan)
+    tax_person = set(tax_plan.get("person", {}))
+    outside = [
+        family
+        for family in acs_local_tax_scale_predictor_families(plan)
+        if family not in tax_person
+    ]
+    if outside:
+        raise ValueError(
+            f"The tax-scale predictors serve person families {outside} that "
+            "the tax call does not fit."
+        )
+    aligned = align_acs_tax_scale_predictors(
+        recipient,
+        donor,
+        seed=seed,
+        donor_channel=ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL,
+        target_families=tax_plan,
+    )
+    receipt = dict(aligned.receipt)
+    aligned_frame, extensions = aligned.frame, aligned.extensions
+    del aligned
+    tax = transfer_acs_inputs(
+        aligned_frame,
+        donor,
+        target_families=tax_plan,
+        donor_spine=donor_spine,
+        donor_channel=ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL,
+        seed=seed,
+        n_estimators=n_estimators,
+        max_targets_per_fit=max_targets_per_fit,
+        person_predictor_extensions=extensions,
+        semp_covers_partnership_income=semp_covers_partnership_income,
+    )
+    del aligned_frame
+    # The temporary columns are the tax call's predictor sources only.
+    frame = without_acs_tax_scale_predictors(tax.frame)
+    imputed_inputs = tuple(tax.imputed_inputs)
+    fit_records = tuple(tax.fit_records)
+    resolved_channel = tax.resolved_donor_channel
+    tax_entry = {
+        "families": _plan_family_names(tax_plan),
+        "requested_donor_channel": ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL,
+        "resolved_donor_channel": tax.resolved_donor_channel,
+        "reads_tax_scale_predictors": list(receipt["families"]),
+        "fits": len(tax.fit_records),
+    }
+    del tax
+    other_entry: dict[str, Any] = {
+        "families": _plan_family_names(other_plan),
+        "requested_donor_channel": donor_channel,
+        "ran": False,
+    }
+    if other_plan:
+        other = transfer_acs_inputs(
+            frame,
+            donor,
+            target_families=other_plan,
+            donor_spine=donor_spine,
+            donor_channel=donor_channel,
+            seed=seed,
+            n_estimators=n_estimators,
+            max_targets_per_fit=max_targets_per_fit,
+            semp_covers_partnership_income=semp_covers_partnership_income,
+        )
+        frame = other.frame
+        imputed_inputs += tuple(other.imputed_inputs)
+        fit_records += tuple(other.fit_records)
+        resolved_channel = other.resolved_donor_channel
+        other_entry.update(
+            ran=True,
+            resolved_donor_channel=other.resolved_donor_channel,
+            fits=len(other.fit_records),
+        )
+        del other
+    receipt["split"] = {
+        "order": ["tax", "other"],
+        "tax": tax_entry,
+        "other": other_entry,
+        "semp_covers_partnership_income": bool(semp_covers_partnership_income),
+        "draws": (
+            "each family draws as in one call with its own set-up: its seed, "
+            "donor rows and predictors do not depend on the other families of "
+            "its call, and no target of either call is a predictor of the other"
+        ),
+    }
+    return AcsLocalTaxScaleTransferResult(
+        transfer=AcsTransferResult(
+            frame=frame,
+            imputed_inputs=imputed_inputs,
+            fit_records=fit_records,
+            deferred_inputs=(
+                tuple(sorted(ACS_DEFERRED_GEOGRAPHY_INPUTS)) if default_plan else ()
+            ),
+            resolved_donor_channel=resolved_channel,
+        ),
+        receipt=receipt,
+    )
+
+
+def _split_failures(receipt: Mapping[str, Any], plan: TargetFamilies) -> list[str]:
+    """The gate's failures on the receipt's ``split`` entry."""
+
+    split = receipt.get("split")
+    if not isinstance(split, Mapping):
+        return [
+            "The receipt records no split of the shared call: the tax families "
+            "were not fitted on their own donor rows."
+        ]
+    failures: list[str] = []
+    parts = zip(("tax", "other"), acs_local_tax_scale_split_plan(plan), strict=True)
+    for name, part in parts:
+        entry = split.get(name)
+        families = entry.get("families") if isinstance(entry, Mapping) else None
+        if families != _plan_family_names(part):
+            failures.append(
+                f"The {name} call fitted {families}, not the plan's "
+                f"{_plan_family_names(part)}."
+            )
+    tax = split.get("tax")
+    tax = tax if isinstance(tax, Mapping) else {}
+    channel = "requested_donor_channel"
+    if channel not in tax:
+        failures.append("The tax call records no requested donor channel.")
+    elif tax[channel] != ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL:
+        failures.append(
+            f"The tax call requested donor channel {tax[channel]!r}, not "
+            f"{ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL!r}."
+        )
+    read = ("requested_donor_channel", "resolved_donor_channel")
+    if any(key not in tax or key not in receipt for key in read) or any(
+        tax[key] != receipt[key] for key in read
+    ):
+        failures.append("The alignment and the tax call read different donor rows.")
+    return failures
+
+
 def acs_local_tax_scale_predictor_signal_gate(
     frame: Frame,
     *,
     receipt: Mapping[str, Any] | None,
     target_families: TargetFamilies | None = None,
 ) -> GateResult:
-    """Fail on a structural break of the alignment.
+    """Fail on a structural break of the alignment or the split.
 
     Fails unless ``receipt`` shows this method on the reviewed sources, with
     the stand-ins of this module for the person families of
     ``target_families`` (the declared shared plan by default), every source
     aligned on some ACS row with no reporter lost, no sign changed, no blank
-    filled and every aligned value a donor value; and unless ``frame``
-    carries no temporary column. Shares, means and distances are details,
-    never graded.
+    filled and every aligned value a donor value; unless its ``split`` shows
+    the tax call fitting the plan's tax families on
+    :data:`ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL`, the rows the alignment read,
+    and the other call every other family; and unless ``frame`` carries no
+    temporary column. Shares, means and distances are details, never graded.
     """
 
     failures: list[str] = []
@@ -1414,17 +1727,22 @@ def acs_local_tax_scale_predictor_signal_gate(
         if target_families is not None
         else declared_acs_transfer_target_families()
     )
-    expected = [
-        extension.identity()
-        for extension in acs_local_tax_scale_predictor_extensions(
-            acs_local_tax_scale_predictor_families(plan)
-        )
-    ]
-    if receipt.get("extensions") != expected:
-        failures.append(
-            "The receipt's predictor extensions are not this module's stand-ins "
-            "for the shared plan's person families."
-        )
+    try:
+        expected = [
+            extension.identity()
+            for extension in acs_local_tax_scale_predictor_extensions(
+                acs_local_tax_scale_predictor_families(plan)
+            )
+        ]
+    except ValueError as exc:
+        failures.append(str(exc))
+    else:
+        if receipt.get("extensions") != expected:
+            failures.append(
+                "The receipt's predictor extensions are not this module's "
+                "stand-ins for the shared plan's person families."
+            )
+    failures.extend(_split_failures(receipt, plan))
     predictors = receipt.get("predictors")
     if not isinstance(predictors, Mapping):
         predictors = {}

@@ -19,26 +19,37 @@ import microcosm.build.us_runtime.acs_local_tax_scale_predictors as tax_scale
 from microcosm.build.us_runtime.acs_local_tax_scale_predictors import (
     ACS_LOCAL_TAX_SCALE_ALIGNED_SOURCES,
     ACS_LOCAL_TAX_SCALE_COLUMNS,
+    ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL,
     ACS_LOCAL_TAX_SCALE_INVESTMENT_SOURCE,
     ACS_LOCAL_TAX_SCALE_PREDICTOR_EXTENSIONS,
     ACS_LOCAL_TAX_SCALE_PREDICTORS_GATE_NAME,
     ACS_LOCAL_TAX_SCALE_PREDICTORS_METHOD,
     ACS_LOCAL_TAX_SCALE_RETIREMENT_SOURCE,
     ACS_LOCAL_TAX_SCALE_SOCIAL_SECURITY_SOURCE,
+    ACS_LOCAL_TAX_SCALE_TAX_FAMILIES,
     acs_local_tax_scale_column,
     acs_local_tax_scale_predictor_extensions,
     acs_local_tax_scale_predictor_families,
     acs_local_tax_scale_predictor_signal_gate,
+    acs_local_tax_scale_split_plan,
+    acs_local_tax_scale_transfer_calls,
     align_acs_tax_scale_predictors,
+    transfer_acs_inputs_on_tax_scale,
     without_acs_tax_scale_predictors,
 )
 from microcosm.build.us_runtime.acs_multispine import _json_ready_mapping
 from microcosm.build.us_runtime.acs_transfer import (
+    ACS_DEFERRED_GEOGRAPHY_INPUTS,
     ACS_DONOR_CHANNEL_AUTO,
+    AcsTransferResult,
     acs_transfer_execution_contract_identity,
     declared_acs_transfer_target_families,
-    resolve_acs_donor_channel,
     transfer_acs_inputs,
+)
+from microcosm.build.us_runtime.support_provenance import (
+    PUF_TAX_DETAIL_SUPPORT_CHANNEL,
+    support_channel_column,
+    support_clone_index_column,
 )
 from microcosm.frame import US_SCHEMA, EntitySchema, Frame, WeightKind, Weights
 
@@ -59,7 +70,7 @@ _BAND_STARTS = (15, 25, 45, 65, 75)
 # Colorado and Arizona share the Mountain division; New York is Middle
 # Atlantic and California Pacific.
 _COLORADO, _ARIZONA, _NEW_YORK, _CALIFORNIA = 8, 4, 36, 6
-_PLAN = {"person": {"interest": ("taxable_interest_income",)}}
+_PLAN = {"person": {"puf_tax_itemization": ("taxable_interest_income",)}}
 _GROUP_ENTITIES = ("tax_unit", "spm_unit", "family", "marital_unit")
 
 
@@ -233,15 +244,73 @@ def _aligned() -> tax_scale.AcsLocalTaxScalePredictorsResult:
     )
 
 
+#: The tax call's two families and one family of the other call.
+_SPLIT_PLAN = {
+    "person": {
+        "puf_tax_itemization": ("taxable_interest_income",),
+        "model_required_numeric": ("bank_account_assets",),
+    },
+    "tax_unit": {"puf_tax_itemization": ("first_home_mortgage_balance",)},
+}
+
+
+def _tagged(donor: Frame) -> Frame:
+    """The first half of the households as native records and the rest as
+    PUF tax-detail clones (historical role metadata, no assembly IDs)."""
+
+    households = donor.table("household")["household_id"].to_numpy()
+    clones = households[len(households) // 2 :]
+    tables = {}
+    for entity in donor.entities:
+        table = donor.table(entity).copy()
+        key = "person_household_id" if entity == "person" else f"{entity}_id"
+        clone = table[key].isin(clones).to_numpy()
+        table[support_channel_column(entity)] = np.where(
+            clone, PUF_TAX_DETAIL_SUPPORT_CHANNEL, "asec"
+        )
+        table[support_clone_index_column(entity)] = clone.astype(np.int64)
+        tables[entity] = table
+    return _with_tables(donor, **tables)
+
+
+@cache
+def _split() -> tuple[Frame, Frame, tax_scale.AcsLocalTaxScaleTransferResult]:
+    acs = _population(
+        households=1_200, seed=13, acs=True, investment=0.12, retirement=0.06
+    )
+    donor = _population(
+        households=1_500, seed=14, acs=False, investment=0.35, retirement=0.30
+    )
+    person = donor.table("person")
+    rng = np.random.default_rng(15)
+    assets = np.where(
+        rng.random(len(person)) < 0.5, np.round(rng.lognormal(8.0, 1.5, len(person))), 0
+    )
+    donor = _tagged(
+        _with_tables(donor, person=person.assign(bank_account_assets=assets))
+    )
+    result = transfer_acs_inputs_on_tax_scale(
+        acs, donor, seed=17, target_families=_SPLIT_PLAN, n_estimators=10
+    )
+    return acs, donor, result
+
+
 def test_each_reviewed_choice_lives_in_one_constant() -> None:
-    # Decisions 1 to 4 of the plan, with María's defaults.
+    # Decisions 1 to 4 of the plan, with María's defaults; decision 2 as she
+    # ruled on 11 December (tax-only): the tax inputs alone read the aligned
+    # predictors and fit on every donor row.
     assert tax_scale.ACS_LOCAL_TAX_SCALE_DESIGN.startswith("a: ")
     assert ACS_LOCAL_TAX_SCALE_ALIGNED_SOURCES == (
         ACS_LOCAL_TAX_SCALE_RETIREMENT_SOURCE,
         ACS_LOCAL_TAX_SCALE_INVESTMENT_SOURCE,
     )
     assert tax_scale.ACS_LOCAL_TAX_SCALE_ALIGN_SOCIAL_SECURITY is False
-    assert tax_scale.ACS_LOCAL_TAX_SCALE_FAMILIES is None
+    assert tax_scale.ACS_LOCAL_TAX_SCALE_FAMILIES == ("puf_tax_itemization",)
+    assert dict(ACS_LOCAL_TAX_SCALE_TAX_FAMILIES) == {
+        "person": ("puf_tax_itemization",),
+        "tax_unit": ("puf_tax_itemization",),
+    }
+    assert ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL is None
     assert tax_scale.ACS_LOCAL_TAX_SCALE_REVIEW_BAR == 0.10
     assert ACS_LOCAL_TAX_SCALE_COLUMNS == (
         "acs_retirement_income_tax_scale",
@@ -252,9 +321,8 @@ def test_each_reviewed_choice_lives_in_one_constant() -> None:
 
 def test_each_stand_in_replaces_its_shared_predictor_with_its_components() -> None:
     declared = declared_acs_transfer_target_families()
-    families = tuple(
-        sorted(name for name, targets in declared["person"].items() if targets)
-    )
+    families = ("puf_tax_itemization",)
+    assert declared["person"]["puf_tax_itemization"]
     assert acs_local_tax_scale_predictor_families(declared) == families
     assert len(ACS_LOCAL_TAX_SCALE_PREDICTOR_EXTENSIONS) == 2
     for extension, source in zip(
@@ -299,6 +367,11 @@ def test_the_families_follow_their_constant(monkeypatch) -> None:
         "person": {"a": ("x",), "b": ("y",), "empty": ()},
         "tax_unit": {"c": ("z",)},
     }
+    # Tax-only: a plan without the tax inputs' person family is refused.
+    with pytest.raises(ValueError, match=r"person families \['puf_tax_itemization'\]"):
+        acs_local_tax_scale_predictor_families(plan)
+    # None (the 10 December default) is every person family with a target.
+    monkeypatch.setattr(tax_scale, "ACS_LOCAL_TAX_SCALE_FAMILIES", None)
     assert acs_local_tax_scale_predictor_families(plan) == ("a", "b")
     monkeypatch.setattr(tax_scale, "ACS_LOCAL_TAX_SCALE_FAMILIES", ("b",))
     assert acs_local_tax_scale_predictor_families(plan) == ("b",)
@@ -682,16 +755,12 @@ def test_the_receipt_is_strict_json_and_records_the_choices() -> None:
     assert receipt["method"] == ACS_LOCAL_TAX_SCALE_PREDICTORS_METHOD
     assert receipt["sources"] == list(ACS_LOCAL_TAX_SCALE_ALIGNED_SOURCES)
     assert receipt["social_security_aligned"] is False
-    assert receipt["families"] == ["interest"]
+    assert receipt["families"] == ["puf_tax_itemization"]
     assert receipt["group_families_keep_shared_predictors"] == {}
     assert receipt["review_bar"] == 0.10
-    # The shared call's channel, resolved as the transfer resolves it: a
-    # donor without channel metadata is read whole.
-    assert receipt["requested_donor_channel"] == ACS_DONOR_CHANNEL_AUTO
-    assert (
-        receipt["resolved_donor_channel"]
-        == resolve_acs_donor_channel(_donor(), ACS_DONOR_CHANNEL_AUTO)[1]
-    )
+    # By default the tax call's channel: every donor row.
+    assert receipt["requested_donor_channel"] is None
+    assert receipt["resolved_donor_channel"] is None
     assert set(receipt["predictors"]) == set(ACS_LOCAL_TAX_SCALE_ALIGNED_SOURCES)
     plan = {**_PLAN, "tax_unit": {"mortgage": ("first_home_mortgage_balance",)}}
     grouped = align_acs_tax_scale_predictors(
@@ -703,10 +772,10 @@ def test_the_receipt_is_strict_json_and_records_the_choices() -> None:
 
 
 def test_the_gate_grades_structure_only() -> None:
-    result = _aligned()
-    dropped = without_acs_tax_scale_predictors(result.frame)
+    _, _, result = _split()
+    dropped = result.transfer.frame
     gate = acs_local_tax_scale_predictor_signal_gate(
-        dropped, receipt=result.receipt, target_families=_PLAN
+        dropped, receipt=result.receipt, target_families=_SPLIT_PLAN
     )
     assert gate.name == ACS_LOCAL_TAX_SCALE_PREDICTORS_GATE_NAME
     assert gate.passed, gate.failures
@@ -716,27 +785,65 @@ def test_the_gate_grades_structure_only() -> None:
     stored = _json_ready_mapping(result.receipt)
     assert stored == json.loads(json.dumps(stored, allow_nan=False))
     stored_gate = acs_local_tax_scale_predictor_signal_gate(
-        dropped, receipt=stored, target_families=_PLAN
+        dropped, receipt=stored, target_families=_SPLIT_PLAN
     )
     assert stored_gate.passed, stored_gate.failures
 
-    def failures(frame=dropped, plan=_PLAN, **changes):
+    def failures(frame=dropped, plan=_SPLIT_PLAN, **changes):
         receipt = {**result.receipt, **changes}
         return acs_local_tax_scale_predictor_signal_gate(
             frame, receipt=receipt, target_families=plan
         ).failures
 
-    assert any("temporary" in failure for failure in failures(frame=result.frame))
+    left = _with_tables(
+        dropped,
+        person=dropped.table("person").assign(**{ACS_LOCAL_TAX_SCALE_COLUMNS[0]: 0.0}),
+    )
+    assert any("temporary" in failure for failure in failures(frame=left))
     assert acs_local_tax_scale_predictor_signal_gate(
-        dropped, receipt=None, target_families=_PLAN
+        dropped, receipt=None, target_families=_SPLIT_PLAN
     ).failures == ("No tax-scale predictor receipt was recorded.",)
     assert any("method" in failure for failure in failures(method="v0"))
     assert any(
         "not the reviewed" in failure
         for failure in failures(sources=[ACS_LOCAL_TAX_SCALE_RETIREMENT_SOURCE])
     )
+    assert any("extensions" in failure for failure in failures(extensions=[]))
+    # Tax-only: a plan without the tax inputs' person family fails the gate.
     other_plan = {"person": {"other": ("taxable_interest_income",)}}
-    assert any("extensions" in failure for failure in failures(plan=other_plan))
+    assert any(
+        "person families ['puf_tax_itemization']" in failure
+        for failure in failures(plan=other_plan)
+    )
+
+    # The split: the tax families on every donor row, the rows the alignment
+    # read, and every other family in the other call.
+    split = result.receipt["split"]
+    assert failures(split=None) == (
+        "The receipt records no split of the shared call: the tax families "
+        "were not fitted on their own donor rows.",
+    )
+    assert failures(split={**split, "other": {**split["other"], "families": {}}}) == (
+        "The other call fitted {}, not the plan's "
+        "{'person': ['model_required_numeric']}.",
+    )
+    moved = {**split["tax"], "requested_donor_channel": PUF_TAX_DETAIL_SUPPORT_CHANNEL}
+    assert failures(split={**split, "tax": moved}) == (
+        "The tax call requested donor channel 'puf_tax_detail', not None.",
+        "The alignment and the tax call read different donor rows.",
+    )
+    unrecorded = {
+        key: value
+        for key, value in split["tax"].items()
+        if key != "requested_donor_channel"
+    }
+    assert failures(split={**split, "tax": unrecorded}) == (
+        "The tax call records no requested donor channel.",
+        "The alignment and the tax call read different donor rows.",
+    )
+    assert failures(requested_donor_channel=ACS_DONOR_CHANNEL_AUTO) == (
+        "The alignment and the tax call read different donor rows.",
+    )
     predictors = result.receipt["predictors"]
     for name in _STRUCTURAL:
         broken = {
@@ -784,7 +891,7 @@ def test_mechanism_the_shared_transfer_reads_the_aligned_predictors() -> None:
     rows short; with the stand-ins it brings them within the review bar."""
 
     plan = {
-        "person": {"interest": ("taxable_interest_income",)},
+        "person": {"puf_tax_itemization": ("taxable_interest_income",)},
         "tax_unit": {"mortgage": ("first_home_mortgage_balance",)},
     }
     acs = _population(
@@ -825,3 +932,256 @@ def test_mechanism_the_shared_transfer_reads_the_aligned_predictors() -> None:
     assert not any(name.endswith("_tax_scale") for name in mortgage)
     assert "taxable_interest_income" not in acs.table("person")
     assert donor_mean > 0
+
+
+def test_the_split_gives_the_tax_call_the_tax_families() -> None:
+    declared = declared_acs_transfer_target_families()
+    tax, other = acs_local_tax_scale_split_plan(declared)
+    assert tax == {
+        entity: {"puf_tax_itemization": declared[entity]["puf_tax_itemization"]}
+        for entity in ("person", "tax_unit")
+    }
+    planned = {
+        (entity, family)
+        for entity, families in declared.items()
+        for family, targets in families.items()
+        if targets
+    }
+    assert {
+        (entity, family) for entity, families in other.items() for family in families
+    } == planned - {
+        ("person", "puf_tax_itemization"),
+        ("tax_unit", "puf_tax_itemization"),
+    }
+    calls = acs_local_tax_scale_transfer_calls(declared)
+    assert [(call.name, call.donor_channel) for call in calls] == [
+        ("tax", ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL),
+        ("other", ACS_DONOR_CHANNEL_AUTO),
+    ]
+    assert [call.target_families for call in calls] == [tax, other]
+
+    # A family without a target is in neither call; a call left no family
+    # is not made.
+    assert acs_local_tax_scale_split_plan(
+        {"person": {"puf_tax_itemization": (), "x": ("y",)}}
+    ) == ({}, {"person": {"x": ("y",)}})
+    alone = acs_local_tax_scale_transfer_calls(
+        {"person": {"x": ("y",)}}, donor_channel="asec"
+    )
+    assert [(call.name, call.donor_channel) for call in alone] == [("other", "asec")]
+    tax_alone = acs_local_tax_scale_transfer_calls(
+        {"tax_unit": {"puf_tax_itemization": ("z",)}}
+    )
+    assert [(call.name, call.donor_channel) for call in tax_alone] == [("tax", None)]
+
+
+def test_the_split_makes_the_tax_call_first_and_records_one_transfer(
+    monkeypatch,
+) -> None:
+    events: list[tuple[object, ...]] = []
+    recipient, donor = object(), object()
+    aligned, fitted, dropped, finished = object(), object(), object(), object()
+    alignment = {
+        "families": ["puf_tax_itemization"],
+        "requested_donor_channel": None,
+        "resolved_donor_channel": None,
+    }
+
+    def fake_align(actual_recipient, actual_donor, **kwargs):
+        events.append(("align", actual_recipient, actual_donor, kwargs))
+        return tax_scale.AcsLocalTaxScalePredictorsResult(
+            frame=aligned, extensions=("stand-in",), receipt=alignment
+        )
+
+    def fake_transfer(actual_recipient, actual_donor, **kwargs):
+        events.append(("transfer", actual_recipient, actual_donor, kwargs))
+        if kwargs["donor_channel"] is ACS_LOCAL_TAX_SCALE_DONOR_CHANNEL:
+            return AcsTransferResult(
+                frame=fitted, imputed_inputs=("tax",), fit_records=("tax fit",)
+            )
+        return AcsTransferResult(
+            frame=finished,
+            imputed_inputs=("other",),
+            fit_records=("other fit", "other fit 2"),
+            resolved_donor_channel=PUF_TAX_DETAIL_SUPPORT_CHANNEL,
+        )
+
+    def fake_without(frame):
+        events.append(("without", frame))
+        return dropped
+
+    monkeypatch.setattr(tax_scale, "align_acs_tax_scale_predictors", fake_align)
+    monkeypatch.setattr(tax_scale, "transfer_acs_inputs", fake_transfer)
+    monkeypatch.setattr(tax_scale, "without_acs_tax_scale_predictors", fake_without)
+    monkeypatch.setattr(
+        tax_scale, "declared_acs_transfer_target_families", lambda: _SPLIT_PLAN
+    )
+
+    result = transfer_acs_inputs_on_tax_scale(
+        recipient,
+        donor,
+        seed=19,
+        target_families=_SPLIT_PLAN,
+        donor_spine="asec_puf",
+        donor_channel="puf_support",
+        n_estimators=37,
+        max_targets_per_fit=5,
+        semp_covers_partnership_income=True,
+    )
+
+    tax_plan, other_plan = acs_local_tax_scale_split_plan(_SPLIT_PLAN)
+    common = {
+        "donor_spine": "asec_puf",
+        "seed": 19,
+        "n_estimators": 37,
+        "max_targets_per_fit": 5,
+        "semp_covers_partnership_income": True,
+    }
+    assert events == [
+        (
+            "align",
+            recipient,
+            donor,
+            {"seed": 19, "donor_channel": None, "target_families": tax_plan},
+        ),
+        (
+            "transfer",
+            aligned,
+            donor,
+            {
+                "target_families": tax_plan,
+                "donor_channel": None,
+                "person_predictor_extensions": ("stand-in",),
+                **common,
+            },
+        ),
+        ("without", fitted),
+        (
+            "transfer",
+            dropped,
+            donor,
+            {"target_families": other_plan, "donor_channel": "puf_support", **common},
+        ),
+    ]
+    transfer = result.transfer
+    assert transfer.frame is finished
+    assert transfer.imputed_inputs == ("tax", "other")
+    assert transfer.fit_records == ("tax fit", "other fit", "other fit 2")
+    assert transfer.resolved_donor_channel == PUF_TAX_DETAIL_SUPPORT_CHANNEL
+    # The single call defers the geography inputs on the declared plan.
+    assert transfer.deferred_inputs == tuple(sorted(ACS_DEFERRED_GEOGRAPHY_INPUTS))
+    assert result.receipt["split"] == {
+        "order": ["tax", "other"],
+        "tax": {
+            "families": {
+                "person": ["puf_tax_itemization"],
+                "tax_unit": ["puf_tax_itemization"],
+            },
+            "requested_donor_channel": None,
+            "resolved_donor_channel": None,
+            "reads_tax_scale_predictors": ["puf_tax_itemization"],
+            "fits": 1,
+        },
+        "other": {
+            "families": {"person": ["model_required_numeric"]},
+            "requested_donor_channel": "puf_support",
+            "ran": True,
+            "resolved_donor_channel": PUF_TAX_DETAIL_SUPPORT_CHANNEL,
+            "fits": 2,
+        },
+        "semp_covers_partnership_income": True,
+        "draws": result.receipt["split"]["draws"],
+    }
+    assert result.receipt["families"] == ["puf_tax_itemization"]
+
+    # A plan of tax families alone is one call, on the tax call's rows.
+    events.clear()
+    alone = transfer_acs_inputs_on_tax_scale(
+        recipient, donor, seed=19, target_families=tax_plan
+    )
+    assert [event[0] for event in events] == ["align", "transfer", "without"]
+    assert alone.transfer.frame is dropped
+    assert alone.transfer.resolved_donor_channel is None
+    assert alone.transfer.deferred_inputs == ()
+    assert alone.receipt["split"]["other"] == {
+        "families": {},
+        "requested_donor_channel": ACS_DONOR_CHANNEL_AUTO,
+        "ran": False,
+    }
+
+    # Refused before any fit: a plan without the tax inputs' person family,
+    # and stand-ins for a family the tax call does not fit.
+    events.clear()
+    with pytest.raises(ValueError, match=r"person families \['puf_tax_itemization'\]"):
+        transfer_acs_inputs_on_tax_scale(
+            recipient, donor, seed=19, target_families={"person": other_plan["person"]}
+        )
+    monkeypatch.setattr(
+        tax_scale,
+        "ACS_LOCAL_TAX_SCALE_FAMILIES",
+        ("model_required_numeric", "puf_tax_itemization"),
+    )
+    with pytest.raises(ValueError, match="that the tax call does not fit"):
+        transfer_acs_inputs_on_tax_scale(
+            recipient, donor, seed=19, target_families=_SPLIT_PLAN
+        )
+    assert events == []
+
+
+def test_mechanism_the_split_draws_each_family_as_one_call_with_its_set_up() -> None:
+    """Each family of the split draws as one call with its own set-up: the
+    tax families on every donor row with the stand-ins, the other family on
+    the PUF tax-detail clones with the shared predictors."""
+
+    acs, donor, result = _split()
+    tax_plan, other_plan = acs_local_tax_scale_split_plan(_SPLIT_PLAN)
+    options = {"seed": 17, "n_estimators": 10}
+    aligned = align_acs_tax_scale_predictors(
+        acs, donor, seed=17, target_families=tax_plan
+    )
+    tax = transfer_acs_inputs(
+        aligned.frame,
+        donor,
+        target_families=tax_plan,
+        donor_channel=None,
+        person_predictor_extensions=aligned.extensions,
+        **options,
+    )
+    other = transfer_acs_inputs(acs, donor, target_families=other_plan, **options)
+    frame = result.transfer.frame
+    for entity, column, reference in (
+        ("person", "taxable_interest_income", tax),
+        ("tax_unit", "first_home_mortgage_balance", tax),
+        ("person", "bank_account_assets", other),
+    ):
+        pd.testing.assert_series_equal(
+            frame.table(entity)[column], reference.frame.table(entity)[column]
+        )
+    # Each input records the rows its call fitted on.
+    assert {
+        item.column: item.donor_channel for item in result.transfer.imputed_inputs
+    } == {
+        "taxable_interest_income": None,
+        "first_home_mortgage_balance": None,
+        "bank_account_assets": PUF_TAX_DETAIL_SUPPORT_CHANNEL,
+    }
+    assert result.transfer.resolved_donor_channel == PUF_TAX_DETAIL_SUPPORT_CHANNEL
+    assert len(result.transfer.fit_records) == len(tax.fit_records) + len(
+        other.fit_records
+    )
+    assert result.transfer.deferred_inputs == ()
+    assert not set(ACS_LOCAL_TAX_SCALE_COLUMNS) & set(frame.table("person"))
+    split = result.receipt["split"]
+    assert split["tax"]["resolved_donor_channel"] is None
+    assert split["other"]["resolved_donor_channel"] == PUF_TAX_DETAIL_SUPPORT_CHANNEL
+    # The clones' fit is another fit: the tax call's rows matter.
+    clones = transfer_acs_inputs(
+        aligned.frame,
+        donor,
+        target_families=tax_plan,
+        person_predictor_extensions=aligned.extensions,
+        **options,
+    )
+    assert not frame.table("person")["taxable_interest_income"].equals(
+        clones.frame.table("person")["taxable_interest_income"]
+    )

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1456,6 +1457,112 @@ def test_tax_scale_predictor_gate_failures_abort_staging(monkeypatch) -> None:
     assert entries["acs_local_tax_scale_predictors"] is receipt
     assert entries["acs_local_tax_scale_predictors_gate"]["passed"] is True
     assert graded == [plan, plan]
+
+
+def test_dense_donor_coverage_grades_each_call_on_its_rows(monkeypatch) -> None:
+    """microcosm#2022 (tax-only): the shared plan's tax families fit on every
+    donor row and the rest on --donor-channel, so the coverage gate grades
+    each call on the rows it fits, with one engine; a plan with one call is
+    graded once, as before."""
+
+    builder = _load_builder_module()
+    base = object()
+    engine = object()
+    graded: list[tuple[object, ...]] = []
+
+    def fake_gate(frame, **kwargs):
+        graded.append((frame, kwargs))
+        return {
+            column: {"call": kwargs["donor_channel"]}
+            for column in kwargs.get("allowed_default_columns", {})
+        }
+
+    monkeypatch.setattr(builder, "_require_dense_donor_coverage", fake_gate)
+    monkeypatch.setitem(
+        sys.modules,
+        "microcosm.frame.adapters.policyengine_us",
+        SimpleNamespace(PolicyEngineUSEngine=lambda: engine),
+    )
+    tax = {
+        "person": {"puf_tax_itemization": ("taxable_interest_income",)},
+        "tax_unit": {"puf_tax_itemization": ("first_home_mortgage_balance",)},
+    }
+    other = {"person": {"benefit_participation": ("takes_up_snap_if_eligible",)}}
+    plan = {
+        "person": {**tax["person"], **other["person"]},
+        "tax_unit": tax["tax_unit"],
+    }
+    assert (
+        builder._require_dense_donor_coverage_by_call(
+            base, donor_channel="auto", target_families=plan
+        )
+        == {}
+    )
+    assert graded == [
+        (base, {"engine": engine, "donor_channel": None, "target_families": tax}),
+        (base, {"engine": engine, "donor_channel": "auto", "target_families": other}),
+    ]
+
+    # An allowance goes to each call that consumes its column; one that no
+    # call consumes goes to the last call, which refuses it.
+    def fake_requirements(selected, families):
+        rows, channel = selected
+        assert rows is base
+        consumed = "taxable_interest_income" if channel is None else "receives_snap"
+        return {"person": ["age", consumed]}
+
+    monkeypatch.setattr(
+        builder,
+        "_coverage_donor_channel",
+        lambda frame, channel: ((frame, channel), channel),
+    )
+    monkeypatch.setattr(builder, "acs_transfer_donor_requirements", fake_requirements)
+    graded.clear()
+    allowances = {
+        "age": "a",
+        "taxable_interest_income": "b",
+        "receives_snap": "c",
+        "unknown": "d",
+    }
+    allowed = builder._require_dense_donor_coverage_by_call(
+        base,
+        engine,
+        donor_channel="auto",
+        target_families=plan,
+        allowed_default_columns=allowances,
+    )
+    assert [kwargs["allowed_default_columns"] for _, kwargs in graded] == [
+        {"age": "a", "taxable_interest_income": "b"},
+        {"age": "a", "receives_snap": "c", "unknown": "d"},
+    ]
+    assert allowed == {
+        "age": {"call": "auto"},
+        "taxable_interest_income": {"call": None},
+        "receives_snap": {"call": "auto"},
+        "unknown": {"call": "auto"},
+    }
+
+    # One call: graded once on that call's rows, with the plan and the
+    # allowances as given and no engine of its own.
+    for families, channel in ((other, "auto"), (tax, None), ((), "auto")):
+        graded.clear()
+        builder._require_dense_donor_coverage_by_call(
+            base,
+            donor_channel="auto",
+            target_families=families,
+            allowed_default_columns={"age": "a"},
+        )
+        assert graded == [
+            (
+                base,
+                {
+                    "donor_channel": channel,
+                    "target_families": families,
+                    "allowed_default_columns": {"age": "a"},
+                },
+            )
+        ]
+        assert graded[0][1]["target_families"] is families
 
 
 def test_receipt_anchor_gate_failures_abort_staging(monkeypatch) -> None:
