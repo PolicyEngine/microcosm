@@ -211,19 +211,34 @@ def test_real_engine_refuses_a_batched_medicaid_cost_target() -> None:
     weights = frame.weights_for("household").values
     assert enrolled > 0
     assert aggregate_periods[0] == set()
+    # From policyengine-us 2.180.7, medicaid_cost_if_enrolled reads
+    # medicaid_slcsp_relative_cost_index, which sums person weights by state
+    # and cost cell; the state denominator is no longer on that path.
     assert (
-        "medicaid_slcsp_state_denominator",
+        "medicaid_slcsp_relative_cost_index",
         str(builder.PERIOD),
     ) in aggregate_periods[1]
     assert pool_cost[0] == 0
     assert np.all(pool_cost[1:] > 0)
-    assert np.any(unguarded_cost != pool_cost)
-    assert np.dot(unguarded_cost, weights) > np.dot(pool_cost, weights)
+    # A one-household engine sets each enrollee's relative index to 1.0 (its
+    # own cell mean), so it moves cost between households. The index keeps
+    # each cell's enrollment-weighted mean at 1.0, so the weighted total does
+    # not move: the guard protects each household's contribution to the
+    # target, not the total.
+    changed = ~np.isclose(unguarded_cost, pool_cost, rtol=1e-6, atol=0.0)
+    assert changed.sum() >= 2
+    np.testing.assert_allclose(
+        # The engine computes the costs in float32, so the totals agree to
+        # float32 precision, not exactly.
+        np.dot(unguarded_cost, weights),
+        np.dot(pool_cost, weights),
+        rtol=1e-6,
+    )
     print(
         f"Medicaid control: enrollees={enrolled}, "
         f"whole_pool_weighted={np.dot(pool_cost, weights):.9g}, "
         f"unguarded_batch_size_1_weighted={np.dot(unguarded_cost, weights):.9g}, "
-        f"changed_households={np.count_nonzero(unguarded_cost != pool_cost)}"
+        f"changed_households={int(changed.sum())}"
     )
 
     for batch_size in (1, 2):
@@ -233,7 +248,7 @@ def test_real_engine_refuses_a_batched_medicaid_cost_target() -> None:
             match=(
                 rf"household batch {first_aggregate_batch}/"
                 rf"{frame.n('household') // batch_size} computed .*"
-                rf"medicaid_slcsp_state_denominator@{builder.PERIOD}"
+                rf"medicaid_slcsp_relative_cost_index@{builder.PERIOD}"
             ),
         ):
             _base_simulation_rows(
@@ -266,21 +281,33 @@ def test_population_aggregate_list_matches_installed_engine_sources() -> None:
         triaged.update(
             {name: set(evidence) for name, evidence in reviewed_class.items()}
         )
-    # These search sorted parameter brackets or literal earnings thresholds.
+    # These search sorted parameter brackets.
     triaged.update(
         {
             name: {"np.searchsorted("}
             for name in (
                 "aca_required_contribution_percentage",
                 "ca_premium_subsidy_applicable_percentage",
+                "ct_temporary_premium_assistance_enhanced_contribution_percentage",
                 "md_premium_assistance_target_contribution_percentage",
                 "nm_premium_assistance_target_contribution_percentage",
-                "substitution_elasticity",
+                "ri_rimap_applicable_percentage",
             )
         }
     )
     triaged.update(
         {
+            # earnings_decile() searches each person's own earnings against the
+            # literal EARNINGS_DECILE_MARKERS (policyengine-us 2.180.7).
+            "substitution_elasticity": {"earnings_decile()"},
+            # validate_start_month checks each value against the fixed months
+            # 1-12, and stored_start_month_index's sum counts people with no
+            # start month for its error message only; each start month is the
+            # person's own (policyengine-us 2.180.7).
+            "is_receiving_unemployment_compensation": {
+                "stored_start_month_index()",
+                "validate_start_month()",
+            },
             # np.unique groups the loop by indexing year; each person still
             # reads their own earnings and the year's common wage index.
             "ss_aime": {"_compute_aime()"},
@@ -293,23 +320,19 @@ def test_population_aggregate_list_matches_installed_engine_sources() -> None:
             # These cross-person joins are permitted only after the frame
             # precondition proves positive claiming IDs stay in the household;
             # medicaid_non_filer_member_sum and the parent-link helpers resolve
-            # ids among co-residents only (policyengine-us 2.145.3).
+            # ids among co-residents only (policyengine-us 2.145.3). From
+            # 2.180.7, medicaid_household_sum runs the same claiming-unit joins
+            # for household size and pregnancies, and its spouse and non-filer
+            # helpers loop over the person's own tax unit, marital unit, family
+            # or household, which batching requires to nest in one household.
             "medicaid_has_known_claiming_tax_unit": {"np.isin("},
             "medicaid_household_income": {
                 "medicaid_claiming_tax_unit_value()",
                 "medicaid_external_claimed_sum()",
                 "medicaid_non_filer_member_sum()",
             },
-            "medicaid_household_size": {
-                "medicaid_claiming_tax_unit_value()",
-                "medicaid_external_claimed_sum()",
-                "medicaid_non_filer_member_sum()",
-            },
-            "ca_medicaid_household_pregnancies": {
-                "medicaid_claiming_tax_unit_value()",
-                "medicaid_external_claimed_sum()",
-                "medicaid_non_filer_member_sum()",
-            },
+            "medicaid_household_size": {"medicaid_household_sum()"},
+            "medicaid_household_pregnancies": {"medicaid_household_sum()"},
             "medicaid_claimed_by_parent_in_tax_unit": {
                 "medicaid_known_claim_by_named_parent()",
                 "unlinked_parent()",
@@ -329,7 +352,7 @@ def test_population_aggregate_list_matches_installed_engine_sources() -> None:
         "\n".join(f"{name}:{source_digests[name]}" for name in sorted(triaged)).encode()
     ).hexdigest()
     assert triaged_digest == (
-        "4fb97a39d856ef178b8379a150253abf27e42af0b9d3f49086ef8c0bffbbef34"
+        "4f632907d4a689e1cdc56c88447431c74b2a4cb795a981d2422081212387dee1"
     ), triaged_digest
 
 
@@ -351,24 +374,37 @@ def test_forward_reads_match_the_reviewed_engine_sources() -> None:
         "md_dependent_care_subtraction": {".offset(max_decoupled_year_offset"},
         # The offset dates a parameter lookup (the March table), not a data read.
         "ms_medicaid_parent_income_limit": {".offset(\n            int"},
+        # The offset dates the July 1 whose SNAP or SSI parameters apply, not a
+        # data read.
+        "mn_msa_housing_assistance": {".offset(6"},
         # The twelve months of the year asked.
         "tx_ceap_eligible": {".offset(month_offset"},
         "mt_liheap_categorical_eligibility": {".offset(month_offset"},
         "mt_liheap_receives_ssi": {".offset(month_offset"},
         "wi_wheap_categorically_eligible": {".offset(offset"},
+        # The ACA helpers price the selected plan over the months of the year
+        # asked and check its premium input at that year; the LTSS unearned
+        # income fallback reads January to December of the year holding the
+        # month asked.
+        "aca_ptc_before_filing_gate": {"coverage_family_selected_plan_premium()"},
+        "aca_ptc_coverage_family_premium": {"coverage_family_selected_plan_premium()"},
+        "enrolls_in_aca_marketplace": {
+            "has_federal_aca_ptc_subsidy()",
+            "has_input_for_period()",
+        },
+        "medicaid_ltss_gross_unearned_income": {"get_array(", "get_holder("},
         # Earlier periods only: the prior program year (a negative month
         # offset), the year before, the latest earlier stored year (uprated),
         # and IRMAA's year two years prior or, without one, the earliest
         # stored year, which for a dataset holding the read year is that year.
+        # Massachusetts EAEDC takes the latest report that starts before the
+        # period asked.
         "id_liheap_income_eligible": {
             ".offset(\n            p.program_year_start_month"
         },
         "hi_temporary_disability_insurance_qualified": {"previous_year_wages()"},
-        "foreign_earned_income_exclusion": {
-            "get_holder(",
-            "get_known_periods(",
-            "get_array(",
-        },
+        "foreign_earned_income_exclusion": {"get_holder(", "get_array("},
+        "ma_eaedc_countable_assets": {"latest_reported_non_home_equity()"},
         "medicare_irmaa_magi_two_years_prior": {
             ".offset(source_year",
             "earliest_input_year()",
@@ -377,12 +413,65 @@ def test_forward_reads_match_the_reviewed_engine_sources() -> None:
         },
         # The holder is read only at the period asked.
         "has_tin": {"get_holder(", "get_known_periods(", "get_array("},
+        "medicaid_slcsp_relative_cost_index": {"get_array("},
         # The holder gives the filing-status enum, not a stored value.
         "gross_medicare_part_b_premium": {"get_holder("},
         # Over a dataset, county returns its last stored year's array when the
         # year asked holds none. A dataset that holds county holds it at the
         # year the build reads, so that read never reaches the lookup.
         "county": {"latest_readable_county()"},
+        # These check whether an input is held in any period. In-build
+        # simulations hold PERIOD alone. In the projection a later year holds
+        # an input only when PERIOD does: extend_single_year_dataset copies
+        # PERIOD's tables and only drops or overwrites columns, and uprating
+        # walks the columns a year already holds. So each check answers as a
+        # check of PERIOD alone would.
+        "in_ala": {"get_holder(", "has_input_for_period()"},
+        "co_medicaid_ltss_income_trust_invalid": {"_explicit_colorado_county()"},
+        "is_receiving_unemployment_compensation": {"stored_start_month_index()"},
+        # LTSS (policyengine-us 2.180.7): these list a holder's periods and keep
+        # those that start no later than the month asked, cover it, or fall in
+        # the year holding it, or drop cached values; the CSRA and pathway
+        # checks of any period are presence checks, as above. The CSRA
+        # shortcut for a holder with no known period returns -1, the value its
+        # snapshot formula gives.
+        "is_medicaid_ltss_income_eligible": {
+            "_compute_individual_income_and_id_non_fsi_cp()",
+            "get_holder(",
+        },
+        "medicaid_ltss_individual_countable_income": {
+            "_compute_individual_income_and_id_non_fsi_cp()"
+        },
+        "medicaid_ltss_home_equity_eligible": {
+            "_probe_exact_formula_fractions()",
+            "_residual_period_match()",
+            "get_array(",
+            "get_holder(",
+        },
+        "medicaid_ltss_csra": {
+            "_compute_batch4_csra_exact64()",
+            "_read_optional_snapshot_cents()",
+            "_resolve_row_carried_pre_1989_flag()",
+            "get_array(",
+            "get_holder(",
+            "get_known_periods(",
+        },
+        "medicaid_ltss_csra_resource_eligible": {
+            "_apply_precision_residual64()",
+            "_compute_batch4_csra_exact64()",
+            "_compute_individual_income_and_id_non_fsi_cp()",
+            "_probe_exact_formula64()",
+            "_residual_period_match()",
+            "_resolve_row_carried_pre_1989_flag()",
+            "get_array(",
+            "get_holder(",
+        },
+        "medicaid_ltss_financial_pathway": {
+            "_compute_individual_income_and_id_non_fsi_cp()",
+            "get_holder(",
+            "get_known_periods(",
+            "ltss_monthly_age_explicit_mask()",
+        },
     }
     for reviewed_class in (
         _SAME_PERIOD_READ_FORMULAS,
@@ -398,7 +487,7 @@ def test_forward_reads_match_the_reviewed_engine_sources() -> None:
         ).encode()
     ).hexdigest()
     assert reviewed_digest == (
-        "83296963b6452f74dbba1fc16b604f64a184fe91ab07634d2f16f189d0a5ce7d"
+        "b5442f1935f259075643ef124874dae7f5bf1df757c5694e08cdaef8871209b4"
     ), reviewed_digest
 
 
@@ -410,14 +499,18 @@ def test_core_fills_a_missing_period_only_from_earlier_ones() -> None:
     projection agree at that year. A new digest means core changed the rule (in
     ``Simulation._calculate``): re-check the cut, then re-pin. Re-checked on
     core 3.36.1 (17 Nov 2026): only supplied inputs carry or uprate now, never
-    a value the simulation calculated, and the rule above still holds."""
+    a value the simulation calculated, and the rule above still holds.
+    Re-checked on core 3.43.0 (10 Dec 2026): its changes record parameter
+    reads when tracing (the uprating index included), read the abolitions
+    parameter untraced, and mark arrays read-only in a read-only simulation;
+    the fill rule is unchanged."""
     import inspect
 
     from policyengine_core.simulations import Simulation
 
     source = inspect.getsource(Simulation._calculate)
     assert hashlib.sha256(source.encode()).hexdigest() == (
-        "6889cbc3900abe9ab184d7b51acdc4f837554a32f1a1ace12ff87521bba4da4f"
+        "bfe91644ec831eeab7a2836faf8ae6280ed3c3815f42d34d0a2faaf6d3c9ec56"
     )
 
 
@@ -432,7 +525,11 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
     dataset), the ACA source inputs, Medicaid and SNAP eligibility, and
     December SSI amounts.
     """
-    from policyengine_us.data import USMultiYearDataset, USSingleYearDataset
+    from policyengine_us.data import (
+        USMultiYearDataset,
+        USSingleYearDataset,
+        extend_single_year_dataset,
+    )
 
     builder = _load_builder_module()
     # One real family stands for the others: each neutralizes one deduction
@@ -453,6 +550,19 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
     assert isinstance(cut, USMultiYearDataset)
     assert cut.years == [builder.PERIOD]
     assert isinstance(projected, USSingleYearDataset)
+    # The forward-read review relies on this: a later year of the projection
+    # holds a column only when PERIOD does.
+    base_columns = {
+        name: set(table.columns)
+        for name, table in zip(projected.table_names, projected.tables, strict=True)
+    }
+    extended = extend_single_year_dataset(projected)
+    first = extended.datasets[min(extended.datasets)]
+    assert int(first.time_period) == int(builder.PERIOD)
+    assert len(extended.datasets) > 1
+    for year, later in extended.datasets.items():
+        for name, table in zip(later.table_names, later.tables, strict=True):
+            assert set(table.columns) <= base_columns[name], (year, name)
 
     targets = (
         _soi("agi_amount", "adjusted_gross_income"),

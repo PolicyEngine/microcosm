@@ -403,10 +403,6 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Reached by the stacked pool under --location-rule block_v1 and
         # scanned there like every other reached module.
         "block_location.py",
-        # The operator's worker setting that target compilation and the input
-        # runs share, parsed from the environment; reads no frame and treats
-        # no population.
-        "build_engine_workers.py",
         "cps_carried.py",
         # Parser for Census's CPS ASEC identified-county list (List 4); no
         # population treatment.

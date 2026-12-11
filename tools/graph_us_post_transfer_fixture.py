@@ -221,7 +221,11 @@ def _post_transfer_prerequisites(frame: Frame) -> Frame:
     # Every other contract cell is a dense incumbent and therefore exercises
     # amendment-8 rewrite projection and byte preservation.
     for program in load_take_up_contract().programs:
-        if program.variable == "takes_up_eitc":
+        if (
+            program.variable == "takes_up_eitc"
+            or program.engine_class == "model_simulated"
+            or program.populace_treatment == "model_simulated"
+        ):
             continue
         table = tables[program.entity]
         table[program.variable] = np.resize(
@@ -530,6 +534,8 @@ def _run_oracle(frame: Frame, engine: object) -> tuple[Frame, dict[str, object]]
         ].copy(deep=True)
         for program in load_take_up_contract().programs
         if program.variable != "takes_up_eitc"
+        and program.engine_class != "model_simulated"
+        and program.populace_treatment != "model_simulated"
     }
     seeded = seed_multispine_pool_inputs(derived.frame, engine=engine)
     for coordinate, before in before_seed.items():

@@ -772,7 +772,10 @@ def _real_engine_frame() -> Frame:
 
 def _medicaid_frame() -> Frame:
     """Four California parents with children; the first parent's earnings
-    exceed the other three parents' earnings."""
+    exceed the other three parents' earnings. Ages differ within each Medicaid
+    cost cell, so the age-rated SLCSP index differs within a cell and
+    policyengine-us 2.180.7's relative cost index (each enrollee's index over
+    the cell's enrollment-weighted mean) depends on who else is in the engine."""
 
     n_households = 4
     household_ids = np.arange(1, n_households + 1, dtype="int64")
@@ -785,7 +788,7 @@ def _medicaid_frame() -> Frame:
             "person_family_id": np.repeat(household_ids * 1000, 2),
             "person_marital_unit_id": np.arange(1, 2 * n_households + 1, dtype="int64")
             * 10_000,
-            "age": np.tile([30.0, 5.0], n_households),
+            "age": np.asarray([30.0, 5.0, 25.0, 15.0, 45.0, 16.0, 60.0, 17.0]),
             "employment_income_before_lsr": np.asarray(
                 [400_000.0, 0.0, 12_000.0, 0.0, 15_000.0, 0.0, 5_000.0, 0.0]
             ),
@@ -993,7 +996,8 @@ def _engine_forward_read_sources(
     return found
 
 
-# These inspected formulas (read on policyengine-us 2.2.1 and again on 2.145.3)
+# These inspected formulas (read on policyengine-us 2.2.1 and again on 2.145.3;
+# on 2.180.7 the ones it added or changed were read again, microcosm#1985)
 # compare a record's status or geography with parameter lists, literal lists or
 # enum members, rather than another record.
 _CONSTANT_MEMBERSHIP_FORMULAS = {
@@ -1021,12 +1025,15 @@ _CONSTANT_MEMBERSHIP_FORMULAS = {
     "ca_tanf_immigration_status_eligible_person",
     "ca_tanf_region1",
     "co_ccap_fpg_eligible",
+    "co_medicaid_ltss_income_trust_invalid",
     "ct_c4k_region",
     "dc_ccsp_immigration_status_eligible_person",
     "dc_ccsp_is_full_time",
     "dc_tanf_immigration_status_eligible_person",
     "ga_caps_zone",
     "id_iccp_county_cluster",
+    "id_liheap",
+    "id_liheap_estimated_heating_cost",
     "id_liheap_heating_area",
     "il_aabd_area",
     "il_aabd_immigration_status_eligible_person",
@@ -1043,11 +1050,12 @@ _CONSTANT_MEMBERSHIP_FORMULAS = {
     "is_basic_health_program_immigration_status_eligible",
     "is_ca_medicaid_immigration_status_eligible",
     "is_ccdf_immigration_eligible_child",
-    "is_chip_immigration_status_eligible",
     "is_citizen_or_legal_immigrant",
+    "is_federal_chip_immigration_status_eligible",
     "is_federal_medicaid_immigration_status_eligible",
     "is_medicaid_lawfully_residing_option_eligible",
     "is_medicare_eligible",
+    "is_ny_medicaid_immigration_status_eligible",
     "is_snap_gross_test_full_income_count_alien",
     "is_snap_immigration_status_eligible",
     "is_snap_prorated_income_member",
@@ -1078,6 +1086,7 @@ _CONSTANT_MEMBERSHIP_FORMULAS = {
     "nh_fap_heating_cost",
     "nh_ssp_eligible",
     "nj_liheap_region",
+    "nm_puente_health_member_eligible",
     "nv_liheap_immigration_eligible",
     "ny_ccap_county_group",
     "ny_ssp",
@@ -1116,6 +1125,8 @@ _CONSTANT_MEMBERSHIP_FORMULAS = {
     "va_tanf_grant_standard",
     "va_tanf_need_standard",
     "va_tanf_up_grant_standard",
+    "wa_pte_income_eligible",
+    "wa_pte_tier",
     "wa_rca_immigration_status_eligible",
     "wa_tanf_immigration_status_eligible",
     "wa_wccc_center_region",
@@ -1126,12 +1137,16 @@ _CONSTANT_MEMBERSHIP_FORMULAS = {
 
 # policyengine-us 2.145.3 (US engine refresh, 17 Nov 2026). Each class below
 # was read in the installed sources; none reads another household's records.
+# On policyengine-us 2.180.7 (microcosm#1985) the formulas it added, and those
+# whose class or helper source changed, were read again; the rest carry over
+# with their source unchanged.
 
 #: The fpg() guideline helper checks each record's state group against the
 #: guideline table's areas (np.isin on parameter keys).
 _FPG_GUIDELINE_FORMULAS = frozenset(
     {
         "ak_hap_income_factor",
+        "al_chip_premium",
         "ar_liheap_income_limit",
         "az_liheap_income_limit",
         "ca_liheap_income_eligible",
@@ -1155,6 +1170,8 @@ _FPG_GUIDELINE_FORMULAS = frozenset(
         "id_liheap_income_limit",
         "il_fpp_income_level",
         "il_ihwap_income_eligible",
+        "il_liheap_income_bracket",
+        "il_liheap_income_eligible",
         "in_eap_eligible",
         "ks_liheap_income_limit",
         "ks_tanf_gross_income_eligible",
@@ -1181,7 +1198,7 @@ _FPG_GUIDELINE_FORMULAS = frozenset(
         "ne_liheap_payment_fpg_ratio",
         "nh_fap",
         "nh_fap_eligible",
-        "nj_liheap_eligible",
+        "nj_liheap_income_eligible",
         "nm_liheap",
         "nm_liheap_income_limit",
         "nv_liheap",
@@ -1197,7 +1214,7 @@ _FPG_GUIDELINE_FORMULAS = frozenset(
         "ri_liheap_eligible",
         "ri_liheap_income_band",
         "sc_ccap_copay",
-        "sc_liheap_eligible",
+        "sc_liheap_income_eligible",
         "sd_liheap_income_limit",
         "sd_liheap_income_threshold",
         "spm_unit_fpg",
@@ -1261,6 +1278,7 @@ _GUIDELINE_HELPER_FORMULAS: dict[str, frozenset[str]] = {
     "ri_medicaid_state_funded_postpartum_eligible": frozenset(
         {"medicaid_income_eligible()"}
     ),
+    "school_meal_fpg": frozenset({"fpg()", "np.isin("}),
     "snap_fpg": frozenset(
         {"_snap_fpg_context()", "fpg()", "np.isin(", "snap_monthly_fpg_amounts()"}
     ),
@@ -1481,6 +1499,7 @@ _PARENT_LINK_FORMULAS: dict[str, frozenset[str]] = {
     ),
     "is_parent": frozenset({"linked_child_count()"}),
     "is_ssi_ineligible_parent": frozenset({"is_parent_of_any()"}),
+    "medicaid_ltss_financial_pathway": frozenset({"linked_child_count()"}),
     "medicaid_optional_senior_or_disabled_unearned_income_deemed_from_ineligible_parent_monthly": frozenset(
         {"is_parent_of_any()", "ssi_parental_child_allocation_total()"}
     ),
@@ -1522,15 +1541,15 @@ _PACKAGE_DATA_FORMULAS: dict[str, frozenset[str]] = {
 #: Same-period reads: whether the period asked holds a supplied input
 #: (has_input_for_period; annual_input for the year holding the month asked),
 #: branch bookkeeping that drops calculated arrays and sets overrides at the
-#: period asked, and reads of supplied inputs at that period.
+#: period asked, and reads of supplied inputs at that period. The LTSS income
+#: helpers added on policyengine-us 2.180.7 (microcosm#1985) check inputs at
+#: the month asked or the year holding it, and read them there.
 _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
-    "aca_ptc_coverage_family_premium": frozenset(
-        {"benchmark_premium()", "has_input_for_period()"}
-    ),
     "aca_ptc_slcsp": frozenset({"benchmark_premium()"}),
     "aca_ptc_slcsp_family_tier_category": frozenset({"family_tier_category()"}),
     "aca_ptc_slcsp_family_tier_multiplier": frozenset({"family_tier_multiplier()"}),
     "al_federal_income_tax_deduction": frozenset({"get_branch_for_period()"}),
+    "ca_capi_countable_for_snap": frozenset({"has_input_for_period()"}),
     "ca_capi_countable_income": frozenset({"annual_input()"}),
     "ca_wdp_income_eligible": frozenset({"ca_wdp_annual_spousal_deeming_applies()"}),
     "ca_wdp_ssi_ssp_income_eligible": frozenset(
@@ -1538,6 +1557,9 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
     ),
     "capital_gains_behavioral_response": frozenset(
         {"get_behavioral_response_measurements()"}
+    ),
+    "charitable_deduction_for_non_itemizers": frozenset(
+        {"non_itemizer_charitable_deduction()"}
     ),
     "co_adult_financial_medicaid_enrolled": frozenset({"get_override_branch()"}),
     "combined_sales_tax_rate": frozenset({"sales_tax_location()"}),
@@ -1550,12 +1572,16 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
     ),
     "federal_marginal_tax_rate": frozenset({"compute_component_mtr()"}),
     "fica_marginal_tax_rate": frozenset({"compute_component_mtr()"}),
+    "hi_deductions": frozenset({"non_itemizer_charitable_deduction()"}),
     "hi_income_tax_if_claiming_claim_of_right_credit": frozenset(
         {"get_override_branch()"}
     ),
     "hi_income_tax_if_claiming_claim_of_right_deduction": frozenset(
         {"get_override_branch()"}
     ),
+    "hi_itemizes": frozenset({"non_itemizer_charitable_deduction()"}),
+    "ia_medicaid_ltss_mait_invalid": frozenset({"get_holder("}),
+    "id_deductions": frozenset({"id_non_itemizer_charitable_deduction()"}),
     "id_health_insurance_premiums_medical_deduction": frozenset(
         {"has_input_for_period()"}
     ),
@@ -1566,6 +1592,9 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
         {"get_override_branch()"}
     ),
     "id_itemized_deductions": frozenset({"has_input_for_period()"}),
+    "id_itemizes": frozenset({"id_non_itemizer_charitable_deduction()"}),
+    "il_aabd_countable_for_snap": frozenset({"has_input_for_period()"}),
+    "il_aabd_utility_allowance": frozenset({"has_input_for_period()"}),
     "income_elasticity_lsr": frozenset({"calculate_income_lsr_effect()"}),
     "income_tax_if_claiming_claim_of_right_credit": frozenset(
         {"get_override_branch()"}
@@ -1612,11 +1641,22 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
         {"marginal_earnings_change()"}
     ),
     "marginal_tax_rate_on_capital_gains": frozenset(
-        {"create_perturbed_branch()", "has_input()"}
+        {"has_input()", "perturbed_branch()"}
     ),
+    "medicaid_cost_group": frozenset({"_supplied_bool_input()"}),
     "medicaid_enrolled_for_ssi_state_supplement": frozenset(
-        {"get_array(", "get_override_branch()"}
+        {"get_array(", "get_holder(", "get_override_branch()"}
     ),
+    "medicaid_ltss_assistance_unit_size": frozenset(
+        {"_compute_ltss_assistance_unit_size()"}
+    ),
+    "medicaid_ltss_couple_countable_income": frozenset({"get_array(", "get_holder("}),
+    "medicaid_ltss_dividend_income": frozenset({"get_holder("}),
+    "medicaid_ltss_gross_earned_income": frozenset({"get_array(", "get_holder("}),
+    "medicaid_ltss_interest_income": frozenset({"get_holder("}),
+    "medicaid_ltss_qit_adjusted_earned_income": frozenset({"get_holder("}),
+    "medicaid_ltss_qit_adjusted_needs_based_income": frozenset({"get_holder("}),
+    "medicaid_ltss_qit_adjusted_unearned_income": frozenset({"get_holder("}),
     "medicaid_medically_needy_uses_couple_standard": frozenset(
         {"uses_couple_standard()"}
     ),
@@ -1632,9 +1672,13 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
     "medicaid_optional_senior_or_disabled_uses_couple_standard": frozenset(
         {"uses_couple_standard()"}
     ),
+    "meets_medicaid_adult_group_child_coverage_requirement": frozenset(
+        {"get_override_branch()"}
+    ),
     "mo_tanf_if_non_parent_caretaker_excluded": frozenset({"get_override_branch()"}),
     "mo_tanf_if_non_parent_caretaker_included": frozenset({"get_override_branch()"}),
     "mt_medical_expense_deduction_joint": frozenset({"has_input_for_period()"}),
+    "mt_us_govt_interest_subtraction": frozenset({"get_holder("}),
     "nd_renters_refund_income": frozenset({"has_input_for_period()"}),
     "nh_ssp_unearned_income_deemed_from_ineligible_parent": frozenset(
         {"annual_input()"}
@@ -1642,12 +1686,14 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
     "nj_medical_expense_deduction": frozenset({"has_input_for_period()"}),
     "nm_medical_expense_credit": frozenset({"has_input_for_period()"}),
     "nm_medical_expense_exemption": frozenset({"has_input_for_period()"}),
+    "nm_puente_health_benchmark_premium": frozenset({"benchmark_premium()"}),
     "ny_ctc_pre_2024": frozenset(
         {"get_branch_for_period()", "get_ny_recomputed_branch()"}
     ),
     "ny_ctc_pre_2024_eligible": frozenset({"get_branch_for_period()"}),
     "ny_eitc": frozenset({"get_branch_for_period()", "get_ny_recomputed_branch()"}),
     "nyc_eitc": frozenset({"get_ny_recomputed_branch()"}),
+    "ok_medicaid_ltss_income_trust_invalid": frozenset({"get_array(", "get_holder("}),
     "ok_ssp_unearned_income_deemed_from_ineligible_parent": frozenset(
         {"annual_input()"}
     ),
@@ -1670,6 +1716,7 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
     "slcsp_age_curve_amount_person_uncapped": frozenset({"has_input_for_period()"}),
     "slcsp_family_tier_category": frozenset({"family_tier_category()"}),
     "slcsp_family_tier_multiplier": frozenset({"family_tier_multiplier()"}),
+    "snap_reported_unit_cash_assistance": frozenset({"has_input_for_period()"}),
     "ssi_countable_income_monthly": frozenset({"annual_input()"}),
     "ssi_earned_income_deemed_from_ineligible_spouse_monthly": frozenset(
         {"annual_input()"}

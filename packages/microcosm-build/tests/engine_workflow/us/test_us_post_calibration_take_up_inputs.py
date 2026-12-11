@@ -287,19 +287,20 @@ def test_the_engine_reads_only_listed_columns_while_it_computes_the_pass(
         us_household_pass_inputs,
     )
 
-    reads: set[str] = set()
+    calc_reads: set[str] = set()
+    holder_reads: set[str] = set()
     recording = False
     calculate = Simulation.calculate
     get_holder = Simulation.get_holder
 
     def recording_calculate(self, variable_name, *args, **kwargs):
         if recording:
-            reads.add(variable_name)
+            calc_reads.add(variable_name)
         return calculate(self, variable_name, *args, **kwargs)
 
     def recording_get_holder(self, variable_name):
         if recording:
-            reads.add(variable_name)
+            holder_reads.add(variable_name)
         return get_holder(self, variable_name)
 
     monkeypatch.setattr(Simulation, "calculate", recording_calculate)
@@ -326,5 +327,15 @@ def test_the_engine_reads_only_listed_columns_while_it_computes_the_pass(
     structural = {schema.entity_id_column(entity) for entity in frame.entities} | {
         schema.membership_column(group) for group in schema.group_entities
     }
-    assert len(reads) > 100
-    assert reads - listed - structural == {"household_weight"}
+    assert len(calc_reads | holder_reads) > 100
+    # policyengine-us 2.180.7's internal ltss_inputs Simulation.clone /
+    # _drop_computed hooks look up this holder purely to remap/prune LTSS probe
+    # cache dicts whenever any branch (e.g. itemization) clones; it is never
+    # calculated or read by the pass formulas.
+    ltss_clone_bookkeeping = {
+        "medicaid_ltss_couple_countable_resources_at_first_institutionalization"
+    }
+    assert calc_reads - listed - structural == {"household_weight"}
+    assert holder_reads - listed - structural <= (
+        {"household_weight"} | ltss_clone_bookkeeping
+    )

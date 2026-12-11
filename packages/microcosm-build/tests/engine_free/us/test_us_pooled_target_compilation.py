@@ -41,6 +41,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from microcosm.build import stage_cost_model, stage_cost_readings
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.worker_pool import WorkerPoolReport, WorkerPoolSettings
 from test_support.microcosm_build.us_batched_target_materialization import (
     _AGGREGATE_PROBE_TARGETS,
@@ -67,6 +69,17 @@ VARIABLE = "MICROCOSM_BUILD_ENGINE_WORKERS"
 BATCH_SIZE = 1  # five batches of the five fixture households
 GIB = 2**30
 PLENTY_OF_FREE_MEMORY = 1024 * GIB
+#: A stage cost model with no entries: the planner plans these pools with
+#: their interim figures, so these tests do not change when a refresh records
+#: a pooled build in the packaged model.
+UNMEASURED_MODEL = read_stage_cost_model_document(
+    {
+        "kind": stage_cost_model.MODEL_KIND,
+        "schema_version": stage_cost_model.SCHEMA_VERSION,
+        "runs_kept": stage_cost_model.RUNS_KEPT,
+        "entries": [],
+    }
+)
 
 
 @pytest.fixture(scope="module")
@@ -90,6 +103,7 @@ def _clean_fake_environment(monkeypatch):
 
 
 def _pooling(builder, out: Path, setting: str, **overrides):
+    overrides.setdefault("model", UNMEASURED_MODEL)
     return builder._TargetCompilationPooling(
         out / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY,
         environment={VARIABLE: setting, **overrides.pop("environment", {})},
@@ -202,6 +216,7 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
         )
         monkeypatch.delenv(ENGINE_LOG)
         records[workers] = compiled[3]["target_compilation_workers"]
+        assert records[workers]["plan"]["mode"] == "pooled"
         # The batch files, the leftover's too, are gone. (The test made the
         # parent directory for the leftover, so it stays.)
         assert not leftover.exists()
@@ -246,8 +261,9 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
         assert pool["worker_starts"] == workers
         assert pool["max_live_workers"] == workers
         assert pool["workers_stopped_over_cap"] == 0
-        # The plan reached telemetry before any unit ran.
-        assert reports[workers] == [plan]
+        # The plan reached telemetry before any unit ran, then the plan, the
+        # units and the pool's report once the pool had closed.
+        assert reports[workers] == [{"plan": plan}, record]
 
 
 def test_pooled_compilation_builds_the_serial_loop_s_sparse_rows(
@@ -414,8 +430,59 @@ def test_serial_compiles_in_the_build_process(builder, monkeypatch, tmp_path) ->
     assert record["plan"]["mode"] == "serial"
     assert record["units"] is None
     assert record["pool"] is None
-    assert reports == [record["plan"]]
+    assert reports == [{"plan": record["plan"]}]
     assert _batch_directories(tmp_path, builder) == []
+
+
+def test_the_build_s_sample_fraction_reaches_compilation_s_plan(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """A sample build plans its compilation from its fraction's cost model
+    entry (review round 2); a receipt of the whole base is no sample, as the
+    build's resource plan records it."""
+    assert builder._planning_sample_fraction(None) == 1.0
+    assert builder._planning_sample_fraction({"fraction": 0.05}) == 0.05
+    assert builder._planning_sample_fraction({"fraction": 1.0}) == 1.0
+    compiled = _compile(
+        builder,
+        monkeypatch,
+        pooling=_pooling(builder, tmp_path, "serial", sample_fraction=0.05),
+    )
+    plan = compiled[3]["target_compilation_workers"]["plan"]
+    assert plan["figures"]["sample_fraction"] == 0.05
+
+
+def test_compilation_s_plan_sets_aside_one_income_tax_column_per_requested_reform(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """The build process keeps the base household ``income_tax`` and each
+    requested JCT reform's until compilation ends, and 1 GiB for the target
+    rows (Anthony, 10 December 2026): the plan sets those aside, counted
+    from the reforms the targets request."""
+    households = 5
+    for targets, requested_reforms in (
+        (POOLED_TARGETS, 2),
+        (
+            tuple(
+                spec for spec in POOLED_TARGETS if spec.measure != "jct_second_credit"
+            ),
+            1,
+        ),
+    ):
+        compiled = _compile(
+            builder,
+            monkeypatch,
+            pooling=_pooling(builder, tmp_path, "serial"),
+            targets=targets,
+        )
+        plan = compiled[3]["target_compilation_workers"]["plan"]
+        assert plan["parent_at_start"]["reserved_bytes"] == {
+            "the base and JCT reform income_tax columns": (1 + requested_reforms)
+            * households
+            * 8,
+            "the target rows": 2**30,
+            "results waiting": 2**30,
+        }, requested_reforms
 
 
 def test_no_room_for_a_worker_compiles_in_the_build_process_and_says_why(
@@ -439,7 +506,7 @@ def test_no_room_for_a_worker_compiles_in_the_build_process_and_says_why(
     )
     plan = compiled[3]["target_compilation_workers"]["plan"]
     assert plan["mode"] == "serial"
-    assert plan["chosen_by"] == "formula"
+    assert plan["chosen_by"] == "planner"
     assert "no room for one pool worker" in plan["reason"]
     assert f"Target compilation runs in this process: {plan['reason']}" in (
         capsys.readouterr().out
@@ -595,17 +662,34 @@ def test_the_plan_reaches_the_build_s_telemetry_stage(
     request = builder._target_compilation_pooling(
         tmp_path, telemetry=Telemetry(), stage="target_compilation"
     )
-    record = {"mode": "pooled", "workers": 3}
-    request.report(record)
+    planned = {"plan": {"mode": "pooled", "workers": 3}}
+    finished = {**planned, "units": {"base": 5}, "pool": {"units_completed": 5}}
+    request.report(planned)
+    request.report(finished)
+    # The plan before any unit runs, then the plan, the units and the pool's
+    # report once the pool has closed, at compilation's stage, which is still
+    # the current stage, so the second event is progress within it; the
+    # stage cost model's reader reads the pool's report from it.
     assert events == [
         (
             "target_compilation",
             {
                 "message": "Planned target compilation's pool workers.",
-                "target_compilation_workers": record,
+                "target_compilation_workers": planned,
             },
-        )
+        ),
+        (
+            "target_compilation",
+            {
+                "message": "Target compilation's pool finished.",
+                "target_compilation_workers": finished,
+            },
+        ),
     ]
+    assert stage_cost_readings.TARGET_COMPILATION_DETAIL == (
+        "target_compilation_workers"
+    )
+    record = planned
 
     class BrokenTelemetry:
         def stage(self, stage, **details):
@@ -631,6 +715,22 @@ def test_a_value_that_is_not_a_setting_stops_the_build_at_its_request(
 
     with pytest.raises(SystemExit, match=VARIABLE):
         builder._TargetCompilationPooling(tmp_path, environment={VARIABLE: "two"})
+
+
+def test_a_cost_model_that_cannot_be_read_stops_the_build_at_its_request(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """The pooled-stage planner plans target compilation's pools from the packaged stage
+    cost model; one that cannot be read stops the build as it makes its
+    requests, before its first stage."""
+    from microcosm.build.stage_cost_model import StageCostModelError
+
+    def unreadable_model():
+        raise StageCostModelError("the packaged stage cost model is not one")
+
+    monkeypatch.setattr(builder, "load_stage_cost_model", unreadable_model)
+    with pytest.raises(SystemExit, match="the packaged stage cost model is not one"):
+        builder._TargetCompilationPooling(tmp_path, environment={VARIABLE: "auto"})
 
 
 def test_targets_with_no_jct_reform_run_only_base_units(

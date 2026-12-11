@@ -20,7 +20,6 @@ import pytest
 
 from microcosm.build.atomic_geography import decode_atomic_support
 from microcosm.build.country_spec import load_country_spec
-from microcosm.build.spec_engine import load_bundle
 from microcosm.build.spec_engine.compiler_ir import compile_spec
 from microcosm.build.uk_runtime.atomic_area_support import (
     SOURCES,
@@ -28,6 +27,7 @@ from microcosm.build.uk_runtime.atomic_area_support import (
     uk_atomic_assignment_definition,
 )
 from microcosm.graph.codecs import RAW_BYTES_MAX_BYTES
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.paths import paths_for
 
 EW, SCOT, NI = SYSTEMS
@@ -115,7 +115,7 @@ def provenance() -> dict:
 
 @pytest.fixture(scope="module")
 def bundle():
-    return compile_spec(load_bundle("uk"))
+    return compile_spec(packaged_bundle("uk"))
 
 
 def _spec_sources(bundle) -> dict[str, dict]:

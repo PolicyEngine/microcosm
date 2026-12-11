@@ -271,6 +271,7 @@ def test_batched_base_simulation_refuses_each_population_aggregate(
     builder = _load_builder_module()
     assert builder.US_POPULATION_AGGREGATE_VARIABLES == (
         "household_income_decile",
+        "medicaid_slcsp_relative_cost_index",
         "medicaid_slcsp_state_average_cost_index",
         "medicaid_slcsp_state_denominator",
         "spm_unit_income_decile",
