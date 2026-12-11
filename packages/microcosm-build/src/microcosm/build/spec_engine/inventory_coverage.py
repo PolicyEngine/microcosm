@@ -480,10 +480,10 @@ EXPECTED_HASHES = {
     # microcosm#1760's crosswalk for each source plan moves both again:
     # congressional_district_geography reads a district id of any plan's
     # prefix, as the 118th plan's district file needs; no draw changes.
-    "seed_map": "bbfb0e23d3ed3437052230fd41c9aa3c447becc59a8d958e842612704187f9e8",
-    "seed_protocol": "70f9207fb4af2bcc9357fdf7dff89a2a4accda85d5cc2992295780467eb16853",
-    "source_manifest": "5faef4e012ac40fbf0c47a1567c215feffe2d7e6ffc4a86e015fe648dab377ae",
-    "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
+    "seed_map": "ef718b1d69c2f79743fc665325b5e2e41c1f4fb1edffdfde460234cc88e18aff",
+    "seed_protocol": "b3f3e00492b17214aafe21dcd79116d787ab5cb7df6583c33a2a94c233df6b04",
+    "source_manifest": "5258e08734214e427241d5bef9e5443f2f7b58fa6d73fe73d299d63b81701d35",
+    "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
 
