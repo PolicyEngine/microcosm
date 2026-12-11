@@ -128,13 +128,13 @@ _MIN_POSITIVE_PROPENSITY = 1e-6
 _MAX_POSITIVE_PROPENSITY = 1e12
 #: The draws' guard on each side of p_ref, as a share of the interval it
 #: borders: of p_ref below it (takers) and of 1 - p_ref above it (non-takers).
-#: The exit threshold p_ref * exp(-dq) moves by a share of p_ref and the entry
-#: threshold by a share of 1 - p_ref, so the guard moves a group's exit or
-#: entry share by at most about 1e-5, or by one float32 step where that is
-#: larger (about 6e-4 of the non-takers' interval at p_ref = 0.9999). An
-#: absolute 1e-5 guard moved them by up to 1e-5 / p_ref and 1e-5 / (1 - p_ref):
-#: at p_ref = 1e-4 no taker exited below dq of about 0.1, and at p_ref = 0.9999
-#: no non-taker entered above dq of about -0.1 (microcosm#1985).
+#: effective_takes_up_aca's exit and entry thresholds move by shares of p_ref
+#: and of 1 - p_ref, so the guard takes about the same small share of either
+#: interval at any p_ref, rounded to float32 and never less than one step
+#: (one step is about 6e-4 of the non-takers' interval at p_ref = 0.9999).
+#: An absolute 1e-5 guard took a tenth of the unanchored takers' interval at
+#: p_ref = 1e-4, and of the non-takers' interval at p_ref = 0.9999, so the
+#: smallest price changes moved no one there (microcosm#1985).
 _P_REF_RELATIVE_BOUNDARY_MARGIN = 1e-5
 _MIN_FEASIBLE_TAKER_P_REF = 1e-4
 _MAX_FEASIBLE_NONTAKER_P_REF = 1.0 - 1e-4
@@ -1015,8 +1015,9 @@ def _anchored_share(anchored: np.ndarray, weights: np.ndarray) -> float:
 def _safe_below_f32(bound: np.ndarray, floor: np.ndarray) -> np.ndarray:
     """Return the takers' upper draw bound below ``bound`` (p_ref), not below ``floor``.
 
-    The guard is _P_REF_RELATIVE_BOUNDARY_MARGIN of p_ref, at most a tenth of
-    the interval, and at least one float32 step.
+    The guard is _P_REF_RELATIVE_BOUNDARY_MARGIN of p_ref, capped at a tenth of
+    the span above ``floor`` before float32 rounding, and at least one float32
+    step.
     """
     bound_f32 = np.asarray(bound, dtype=np.float32)
     floor_f32 = np.asarray(floor, dtype=np.float32)
@@ -1036,9 +1037,9 @@ def _safe_below_f32(bound: np.ndarray, floor: np.ndarray) -> np.ndarray:
 def _safe_above_f32(bound: np.ndarray) -> np.ndarray:
     """Return the non-takers' lower draw bound above ``bound`` (p_ref).
 
-    The guard is _P_REF_RELATIVE_BOUNDARY_MARGIN of 1 - p_ref, at most a tenth
-    of the interval below the largest float32 under one, and at least one
-    float32 step.
+    The guard is _P_REF_RELATIVE_BOUNDARY_MARGIN of 1 - p_ref, capped at a tenth
+    of the span below the largest float32 under one before float32 rounding,
+    and at least one float32 step.
     """
     bound_f32 = np.asarray(bound, dtype=np.float32)
     span = np.maximum(
@@ -1323,15 +1324,15 @@ def derive_us_aca_price_response_inputs(
     # Each group's anchored takers get [0, a * p_ref) and its other takers
     # [a * p_ref, p_ref), where a is the anchored share of the group's taker
     # weight. A group is a (state, band) cell on the domain and all the
-    # unsubsidized buyers off it, as the ranks below are. Each group's taker
-    # draws are then uniform on [0, p_ref) by weight. effective_takes_up_aca
-    # drops a taker with aca_ptc_before_filing_gate > 0 when
+    # unsubsidized buyers off it, as the ranks below are. Within a group,
+    # draw / p_ref then spreads evenly over [0, 1) by taker weight, whatever a
+    # is. effective_takes_up_aca drops a taker with
+    # aca_ptc_before_filing_gate > 0 when dq >= 0 and
     # draw >= p_ref * exp(-dq). So when every taker in a group has a positive
-    # credit and the same dq, a share 1 - exp(-dq) of the group's taker weight
-    # exits whatever a is, to within the boundary guard
-    # (_P_REF_RELATIVE_BOUNDARY_MARGIN) and one taker's weight, as the constant
-    # semi-elasticity it documents requires. Anchored takers never exit before
-    # unanchored ones.
+    # credit and the same dq >= 0, close to a share 1 - exp(-dq) of the group's
+    # taker weight exits, as the constant semi-elasticity it documents
+    # requires. A fixed split at 0.5 * p_ref gave 2 * (1 - a) * (1 - exp(-dq))
+    # for dq up to ln 2.
     # The split stays below p_ref so that zero-weight unanchored takers still
     # draw below it.
     anchored_share = np.zeros(n, dtype=np.float64)
