@@ -144,13 +144,13 @@ def test_repository_plan_batches_light_files_and_isolates_workflows() -> None:
     assert all(len(task.paths) == 1 for task in workflows)
 
 
-def test_runner_uses_two_fresh_process_slots_for_workflows(
+def test_light_batches_and_workflow_files_share_two_process_slots(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    light = (TaskSpec("contract", 0, (Path("contract.py"),)),)
-    workflows = (
-        TaskSpec("workflow", 0, (Path("workflow_0.py"),)),
+    tasks = (
         TaskSpec("workflow", 1, (Path("workflow_1.py"),)),
+        TaskSpec("contract", 0, (Path("contract.py"),)),
+        TaskSpec("workflow", 0, (Path("workflow_0.py"),)),
     )
     calls: list[tuple[tuple[TaskSpec, ...], int]] = []
 
@@ -167,10 +167,84 @@ def test_runner_uses_two_fresh_process_slots_for_workflows(
 
     monkeypatch.setattr(runner, "run_bounded", fake_run_bounded)
 
-    results, _wall_seconds = asyncio.run(runner.run_suite(light, workflows))
+    results, _wall_seconds = asyncio.run(runner.run_suite(tasks))
 
     assert len(results) == 3
-    assert calls == [(light, 2), (workflows, 2)]
+    assert calls == [(tasks, 2)]
+
+
+def test_no_task_starts_after_a_task_fails() -> None:
+    """The first task fails while the second still runs; the third and fourth
+    never start, and the second finishes."""
+
+    tasks = tuple(
+        TaskSpec("workflow", index, (Path(f"workflow_{index}.py"),))
+        for index in range(4)
+    )
+    started: list[int] = []
+
+    async def run_one(spec: TaskSpec) -> TaskResult:
+        started.append(spec.index)
+        if spec.index == 1:
+            await asyncio.sleep(0.05)
+        result = _result(spec.category, spec.index, 0.0, 1.0)
+        return dataclasses.replace(result, returncode=int(spec.index == 0))
+
+    results = asyncio.run(runner.run_bounded(tasks, max_processes=2, run_one=run_one))
+
+    assert started == [0, 1]
+    assert [(result.index, result.returncode) for result in results] == [
+        (0, 1),
+        (1, 0),
+    ]
+
+
+def test_tasks_start_the_longest_first_and_equal_ones_keep_their_order() -> None:
+    """Light batches no longer all run before the first workflow file: the
+    longest task starts first, so a long workflow file runs beside the rest
+    instead of after them."""
+
+    contract = TaskSpec("contract", 0, (Path("a.py"), Path("b.py")))
+    scenario = TaskSpec("scenario", 0, (Path("c.py"),))
+    long_workflow = TaskSpec("workflow", 0, (Path("long.py"),))
+    short_workflow = TaskSpec("workflow", 1, (Path("short.py"),))
+    tied_workflow = TaskSpec("workflow", 2, (Path("tied.py"),))
+    expected_seconds = {
+        Path("a.py"): 100.0,
+        Path("b.py"): 200.0,
+        Path("c.py"): 50.0,
+        Path("long.py"): 1300.0,
+        Path("short.py"): 40.0,
+        Path("tied.py"): 50.0,
+    }
+
+    ordered = runner.scheduled_tasks(
+        (contract, scenario),
+        (long_workflow, short_workflow, tied_workflow),
+        expected_seconds,
+    )
+
+    assert ordered == (
+        long_workflow,
+        contract,
+        scenario,
+        tied_workflow,
+        short_workflow,
+    )
+
+
+def test_with_equal_expected_times_light_batches_start_first() -> None:
+    light = (
+        TaskSpec("contract", 0, (Path("a.py"),)),
+        TaskSpec("scenario", 0, (Path("b.py"),)),
+    )
+    workflows = (TaskSpec("workflow", 0, (Path("c.py"),)),)
+
+    ordered = runner.scheduled_tasks(
+        light, workflows, dict.fromkeys(map(Path, ("a.py", "b.py", "c.py")), 1.0)
+    )
+
+    assert ordered == (*light, *workflows)
 
 
 # ``derandomize`` seeds the property from its own source, so a rerun draws no
@@ -392,8 +466,9 @@ def test_task_file_errors_name_a_missing_a_repeated_and_an_unlisted_file() -> No
     )
 
 
-# What the runner imports from ``tools/``.
-_RUNNER_MODULES = (
+# What the runner imports or reads from ``tools/``.
+_RUNNER_FILES = (
+    "ci_test_file_seconds.json",
     "ci_test_plan.py",
     "pytest_timing.py",
     "run_engine_test_categories.py",
@@ -405,7 +480,7 @@ def _checkout(root: Path, failing: str | None) -> None:
     directory of each category the runner runs. The test of ``failing`` fails."""
 
     (root / "tools").mkdir()
-    for name in _RUNNER_MODULES:
+    for name in _RUNNER_FILES:
         shutil.copyfile(Path(runner.__file__).with_name(name), root / "tools" / name)
     for category, group in ci_test_plan.reporting_groups_for_job("engine-us").items():
         directory = root.joinpath(
@@ -419,16 +494,19 @@ def _checkout(root: Path, failing: str | None) -> None:
 
 
 @pytest.mark.parametrize(
-    ("failing", "ran", "exit_code"),
+    ("failing", "always_ran", "exit_code"),
     [
         (None, ("contract", "scenario", "workflow"), 0),
         ("workflow", ("contract", "scenario", "workflow"), 1),
-        # A failed light batch stops the run before any workflow file.
+        # The table records none of these files, so each task is expected to
+        # take the same time and the two light batches start first. The
+        # workflow file starts only if the passing scenario batch finishes
+        # before the failing contract batch.
         ("contract", ("contract", "scenario"), 1),
     ],
 )
 def test_the_runner_exits_with_its_tests_result_when_run_as_ci_runs_it(
-    tmp_path: Path, failing: str | None, ran: tuple[str, ...], exit_code: int
+    tmp_path: Path, failing: str | None, always_ran: tuple[str, ...], exit_code: int
 ) -> None:
     """``engine-us`` passes or fails on this module's exit status, which no
     call of ``main`` inside pytest can see. So this runs the module as
@@ -470,7 +548,9 @@ def test_the_runner_exits_with_its_tests_result_when_run_as_ci_runs_it(
         (tmp_path / "engine-us-timings.json").read_text(encoding="utf-8")
     )
     assert report["overall"]["exit_code"] == exit_code
-    assert sorted(task["category"] for task in report["tasks"]) == sorted(ran)
+    ran = sorted(task["category"] for task in report["tasks"])
+    assert set(always_ran) <= set(ran) <= {"contract", "scenario", "workflow"}
+    assert len(ran) == len(set(ran))
     assert {task["category"]: task["returncode"] for task in report["tasks"]} == {
         category: int(category == failing) for category in ran
     }
@@ -483,12 +563,14 @@ def test_the_runner_exits_with_its_tests_result_when_run_as_ci_runs_it(
     assert (tmp_path / "engine-us-timings.md").read_text(encoding="utf-8") in run.stdout
 
 
-@pytest.mark.parametrize("status", [0, 1, 3])
+@pytest.mark.parametrize(
+    ("status", "arguments"), [(0, ()), (1, ()), (3, ()), (0, ("3",)), (1, ("3",))]
+)
 def test_the_us_engine_script_exits_with_its_runner_status(
-    tmp_path: Path, status: int
+    tmp_path: Path, status: int, arguments: tuple[str, ...]
 ) -> None:
-    """``engine-us`` runs ``bash tools/run_engine_us_tests.sh``, so the job
-    passes or fails on that script's exit status. This runs a copy of the
+    """Each ``engine-us`` leg runs ``bash tools/run_engine_us_tests.sh`` with
+    its shard, so the leg passes or fails on that script's exit status. This runs a copy of the
     script with a stand-in ``uv`` first on ``PATH``, so no engine runs. The
     stand-in exits with ``status`` when the script asks it to run the runner
     and with 0 for any other call. The copy drops ``/usr/bin/time -v``, since
@@ -516,7 +598,7 @@ def test_the_us_engine_script_exits_with_its_runner_status(
     assert bash is not None
 
     run = subprocess.run(
-        [bash, str(copy)],
+        [bash, str(copy), *arguments],
         cwd=tmp_path,
         env={"PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', os.defpath)}"},
         capture_output=True,
@@ -528,8 +610,121 @@ def test_the_us_engine_script_exits_with_its_runner_status(
 
     assert run.returncode == status, run.stdout + run.stderr
     calls = (tmp_path / "uv.calls").read_text(encoding="utf-8").splitlines()
+    shard = "".join(f" --shard {argument}" for argument in arguments)
     assert [call for call in calls if runner in call] == [
-        f"run --no-sync python {runner} "
+        f"run --no-sync python {runner}{shard} "
+        f"--test-reports {ci_test_plan.TEST_REPORT_DIRECTORY} "
         "--json-report engine-us-timings.json "
         "--markdown-report engine-us-timings.md"
     ]
+
+
+@pytest.mark.parametrize("shard", range(1, ci_test_plan.SHARD_COUNTS["engine-us"] + 1))
+def test_a_shard_s_tasks_run_exactly_its_files(shard: int) -> None:
+    light, workflows = build_tasks(
+        contract_batch_size=10, scenario_batch_size=8, shard=shard
+    )
+    held = [path for task in (*light, *workflows) for path in task.paths]
+
+    assert sorted(held) == sorted(
+        ci_test_plan.selected_files_for_shard("engine-us", shard)
+    )
+    assert all(len(task.paths) == 1 for task in workflows)
+
+
+def test_the_runner_names_the_shard_whose_file_no_task_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A file the shard lists outside every category the runner runs."""
+
+    outside = ci_test_plan.ROOT / "packages/example/tests/elsewhere/test_other.py"
+    listed = (*ci_test_plan.selected_files_for_shard("engine-us", 2), outside)
+    monkeypatch.setattr(runner, "selected_files_for_shard", lambda job, shard: listed)
+
+    with pytest.raises(SystemExit) as refused:
+        build_tasks(contract_batch_size=10, scenario_batch_size=8, shard=2)
+
+    lines = str(refused.value).splitlines()
+    assert "the plan lists for shard 2 of engine-us exactly once" in lines[0]
+    assert lines[1:] == [
+        "  packages/example/tests/elsewhere/test_other.py: no task runs it"
+    ]
+
+
+class _FinishedProcess:
+    """A pytest process that printed nothing and exited with 0."""
+
+    def __init__(self) -> None:
+        self.stdout = self._lines()
+        self.returncode = 0
+
+    async def _lines(self):
+        for line in ():
+            yield line
+
+    async def wait(self) -> int:
+        return 0
+
+
+@pytest.mark.parametrize("report_directory", [None, Path("test-reports")])
+def test_each_task_writes_its_junit_report_when_asked(
+    monkeypatch: pytest.MonkeyPatch, report_directory: Path | None
+) -> None:
+    started: list[tuple[str, ...]] = []
+
+    async def start(*arguments: str, **_options: object) -> _FinishedProcess:
+        started.append(arguments)
+        return _FinishedProcess()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+    spec = TaskSpec("contract", 1, (Path("contract.py"),))
+
+    asyncio.run(
+        runner.run_task(spec, suite_started=0.0, report_directory=report_directory)
+    )
+
+    (arguments,) = started
+    expected = (
+        ()
+        if report_directory is None
+        else (f"--junitxml={report_directory / 'contract-2.xml'}",)
+    )
+    assert arguments[-len(runner.PYTEST_ARGUMENTS) - len(expected) :] == (
+        *runner.PYTEST_ARGUMENTS,
+        *expected,
+    )
+
+
+def test_main_runs_the_given_shard_s_tasks_longest_first_with_reports_where_asked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``main`` orders the tasks by the plan's expected seconds per file."""
+
+    expected = ci_test_plan.expected_file_seconds("engine-us")
+    shortest_contract_file = min(
+        runner._category_files("contract", tuple(expected)), key=expected.__getitem__
+    )
+    longest_workflow_file = max(
+        runner._category_files("workflow", tuple(expected)), key=expected.__getitem__
+    )
+    light = (TaskSpec("contract", 0, (shortest_contract_file,)),)
+    workflows = (TaskSpec("workflow", 0, (longest_workflow_file,)),)
+    built: dict[str, object] = {}
+    started: list[tuple[tuple[TaskSpec, ...], Path | None]] = []
+
+    def build(**options: object) -> tuple[tuple[TaskSpec, ...], tuple[TaskSpec, ...]]:
+        built.update(options)
+        return light, workflows
+
+    async def run_suite(tasks, report_directory=None):
+        started.append((tuple(tasks), report_directory))
+        return tuple(
+            _result(task.category, task.index, 0.0, 1.0) for task in tasks
+        ), 1.0
+
+    monkeypatch.setattr(runner, "build_tasks", build)
+    monkeypatch.setattr(runner, "run_suite", run_suite)
+
+    assert runner.main(["--shard", "3", "--test-reports", str(tmp_path)]) == 0
+    assert built["shard"] == 3
+    assert started == [((*workflows, *light), tmp_path)]
