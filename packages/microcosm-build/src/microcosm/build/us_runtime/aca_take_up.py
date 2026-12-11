@@ -126,12 +126,15 @@ US_ACA_UNSUBSIDIZED_TARGET_TABLE = "cms_aca_unsubsidized_consumers_by_state"
 
 _MIN_POSITIVE_PROPENSITY = 1e-6
 _MAX_POSITIVE_PROPENSITY = 1e12
-_P_REF_BOUNDARY_MARGIN = 1e-5
-#: Takers' guard below p_ref, as a share of p_ref. The exit threshold
-#: p_ref * exp(-dq) moves by a share of p_ref, so this guard biases every
-#: group's exit share by the same 1e-5. The absolute _P_REF_BOUNDARY_MARGIN
-#: biased it by 1e-5 / p_ref: a tenth of a group's takers at p_ref = 1e-4,
-#: where no taker exited below dq of about 0.1 (microcosm#1985).
+#: The draws' guard on each side of p_ref, as a share of the interval it
+#: borders: of p_ref below it (takers) and of 1 - p_ref above it (non-takers).
+#: The exit threshold p_ref * exp(-dq) moves by a share of p_ref and the entry
+#: threshold by a share of 1 - p_ref, so the guard moves a group's exit or
+#: entry share by at most about 1e-5, or by one float32 step where that is
+#: larger (about 6e-4 of the non-takers' interval at p_ref = 0.9999). An
+#: absolute 1e-5 guard moved them by up to 1e-5 / p_ref and 1e-5 / (1 - p_ref):
+#: at p_ref = 1e-4 no taker exited below dq of about 0.1, and at p_ref = 0.9999
+#: no non-taker entered above dq of about -0.1 (microcosm#1985).
 _P_REF_RELATIVE_BOUNDARY_MARGIN = 1e-5
 _MIN_FEASIBLE_TAKER_P_REF = 1e-4
 _MAX_FEASIBLE_NONTAKER_P_REF = 1.0 - 1e-4
@@ -1031,12 +1034,21 @@ def _safe_below_f32(bound: np.ndarray, floor: np.ndarray) -> np.ndarray:
 
 
 def _safe_above_f32(bound: np.ndarray) -> np.ndarray:
+    """Return the non-takers' lower draw bound above ``bound`` (p_ref).
+
+    The guard is _P_REF_RELATIVE_BOUNDARY_MARGIN of 1 - p_ref, at most a tenth
+    of the interval below the largest float32 under one, and at least one
+    float32 step.
+    """
     bound_f32 = np.asarray(bound, dtype=np.float32)
     span = np.maximum(
         np.float64(0.0),
         _FLOAT32_BELOW_ONE - bound_f32.astype(np.float64),
     )
-    margin = np.minimum(_P_REF_BOUNDARY_MARGIN, 0.1 * span)
+    margin = np.minimum(
+        _P_REF_RELATIVE_BOUNDARY_MARGIN * (1.0 - bound_f32.astype(np.float64)),
+        0.1 * span,
+    )
     candidate = (bound_f32.astype(np.float64) + margin).astype(np.float32)
     stepped = np.nextafter(bound_f32, np.float32(1.0))
     out = np.where(candidate > bound_f32, candidate, stepped)
@@ -1312,10 +1324,11 @@ def derive_us_aca_price_response_inputs(
     # [a * p_ref, p_ref), where a is the anchored share of the group's taker
     # weight. A group is a (state, band) cell on the domain and all the
     # unsubsidized buyers off it, as the ranks below are. Each group's taker
-    # draws are then uniform on [0, p_ref) by weight, so where
-    # effective_takes_up_aca applies its exit rule (aca_ptc_before_filing_gate
-    # > 0: exit when draw >= p_ref * exp(-dq)), a share 1 - exp(-dq) of the
-    # group's taker weight exits whatever a is, to within the boundary guard
+    # draws are then uniform on [0, p_ref) by weight. effective_takes_up_aca
+    # drops a taker with aca_ptc_before_filing_gate > 0 when
+    # draw >= p_ref * exp(-dq). So when every taker in a group has a positive
+    # credit and the same dq, a share 1 - exp(-dq) of the group's taker weight
+    # exits whatever a is, to within the boundary guard
     # (_P_REF_RELATIVE_BOUNDARY_MARGIN) and one taker's weight, as the constant
     # semi-elasticity it documents requires. Anchored takers never exit before
     # unanchored ones.
