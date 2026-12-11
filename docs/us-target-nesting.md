@@ -365,10 +365,11 @@ levels in one call of the operator (`target_nesting.nest_soi_levels`, which
 selects its targets. The operator runs the tiers top down, so a state row
 takes its national control before it controls its districts.
 
-- **Country to state.** Thirty-one pairs: the twenty-five of "National to
-  state" below, rows 1 and 2 (see "Rows 1 to 3 in the one call" below), and
-  the two of the earned income credit (see "The earned income credit under
-  Table 2.5 (fix 3)" below).
+- **Country to state.** Thirty-two pairs: the twenty-five of "National to
+  state" below, rows 1 and 2 (see "Rows 1 to 3 in the one call" below), the
+  two of the earned income credit (see "The earned income credit under
+  Table 2.5 (fix 3)" below), and the returns with itemized deductions (see
+  "Returns with itemized deductions under Table 2.1" below).
 - **State to AGI bands.** The AGI bands of a state divide its all-returns
   row, as the tiers leave it (row 3).
 - **State to district.** Each district row of the district file takes its
@@ -421,20 +422,24 @@ replaces the 104 SOI premium tax credit rows with 53 CMS Marketplace rows,
 27,385 and 6,398; since fix 3 (below), 27,349 and 6,362; since one
 national row holds each column (below), 27,340 and 6,353; and since ten
 district measures left the deferred register (microcosm#1731), 31,630 and
-6,353; and on the district feed, with the district file's AGI classes from
-$100,000 up (microcosm#1731), 34,204 and 6,353. The district file of tax
-year 2023 is on the 118th Congress's plan,
-and the compile binds 59 of its measures (no EITC amount; 49 before
-microcosm#1731). National `full` binds 25,277 district rows, so 447 of the
-file's 25,724 rows leave it: 413 in the seven states that are at large on
-that plan (one seat for each measure; Montana has two districts there, and
-they nest), and 34 rows of states whose factor is outside the band (the
-capital-gains amount of Arkansas and Iowa 8, New York's rental and royalty
-income 26). Before microcosm#1731 it bound 20,987, and 377 of 21,364 left
-(343 at large). The file's AGI classes from $100,000 up add 2,574 district
-rows of their 2,616: the 42 rows of the at-large states leave with the
-others, so the district receipt counts 455 at-large rows (27,851 district
-rows in all).
+6,353; on the district feed, with the district file's AGI classes from
+$100,000 up (microcosm#1731), 34,204 and 6,353; and with the returns with
+itemized deductions (microcosm#1731), 34,685 and 6,405. The district file
+of tax year 2023 is on the 118th Congress's plan,
+and the compile binds 60 of its measures (no EITC amount; 49 before
+microcosm#1731, and 59 before the returns with itemized deductions).
+National `full` binds 25,706 district rows, so 454 of the file's 26,160
+rows leave it: 420 in the seven states that are at large on that plan (one
+seat for each measure; Montana has two districts there, and they nest), and
+34 rows of states whose factor is outside the band (the capital-gains amount
+of Arkansas and Iowa 8, New York's rental and royalty income 26). Before
+the returns with itemized deductions it bound 25,277, and 447 of 25,724
+left (413 at large); before microcosm#1731 it bound 20,987, and 377 of
+21,364 left (343 at large). The file's AGI classes from $100,000 up add
+2,574 district rows of their 2,616: the 42 rows of the at-large states leave
+with the others, so the district receipt counts 462 at-large rows (28,280
+district rows in all; 455 and 27,851 before the returns with itemized
+deductions).
 
 **The matrix rows of the district rows.** The local tool does not
 materialize a district row that names one parent. After the engine pass,
@@ -777,6 +782,43 @@ the Table 2.1 level, as the other paired measures do. The district rows of
 SALT and real estate taxes compile since microcosm#1731; until then the
 compile deferred them (`deferred_district_measures`).
 
+## Returns with itemized deductions under Table 2.1 (microcosm#1731)
+
+Historic Table 2 and the district file give the returns with itemized
+deductions (column N04470), over all returns, and Publication 1304 Table 2.1
+gives its number of returns, all of them with itemized deductions. Until
+microcosm#1731 no register mapped either measure, so none of their rows
+compiled. The SOI return-measure map (`soi_return_measure_variables`) maps
+both to `itemized_taxable_income_deductions`, so a row counts the tax units
+that itemize with positive itemized deductions. The variable is
+itemizer-only, so a Historic Table 2 row carries the itemizer mask, and the
+Table 2.1 universe implies the same mask: the two rows measure one quantity
+and pair, as the Schedule A items above do.
+
+- **The national control.** The Table 2.1 row, 15,106,257 returns in tax year
+  2023. Chronicle gives both rows the concept
+  `irs_soi.returns_with_itemized_deductions`, and the Historic Table 2 US row
+  is 0.9890 of the Table 2.1 row in the same tax year. That US row stops
+  binding, as for every pair. The Table 4.3 row of the returns excluding
+  dependents binds nothing: its universe implies a mask the slice cannot
+  apply.
+- **The state rows.** The 51 Historic Table 2 state rows take the factor
+  1.0111 and sum to 0.9982 of the control on the pinned feed.
+- **The district rows.** The 429 district rows (436 less the seven at-large)
+  nest in their state rows, after those took the Table 2.1 level. In
+  `state_cd` they train: the scored-only register cites microcosm#1644 (no
+  filer condition in the mask of the SOI rows) for the counts of every tax
+  unit, the return count and the filer count, and not for the counts of
+  returns with an item, such as the district file's four Schedule A counts,
+  which carry the same itemizer mask and train.
+- **At materialize.** The rows are columns of the SOI slice materializer: the
+  tax units with positive `itemized_taxable_income_deductions` among those
+  with `tax_unit_itemizes`. The amount rows read both engine variables
+  already.
+- **What does not compile.** No AGI band of the measure: national `full`
+  gains 481 rows (the national control, 51 state rows and 429 district
+  rows), and no other target moves.
+
 ## Rows 1 to 3 in the one call
 
 Ruled on 4 December 2026 for the follow-up PR to microcosm#1791: rows 1 to
@@ -1093,12 +1135,12 @@ the column of the US SSI total; they now have their relation.
 
 **On the pinned feed** the national compile and the local compile with the
 county facts and the ladder pass, and no target or version moves. I1 reads
-every target (34,203 national on the district feed); I2 reads 2,857 district
+every target (34,684 national on the district feed); I2 reads 2,901 district
 blocks (and 102 SOI county, 51 ACS households and 102 population blocks with
 the optional inputs). The households blocks joined the check after the
 review of microcosm#2014: the state row is the sum of its counties, so a
 later pass that moved one side went unseen. Of the rows below the top level
-of their column, 2,595 state rows and 26,993 district rows took a control;
+of their column, 2,646 state rows and 27,422 district rows took a control;
 the rest are tied by a declared relation. A row of the top AGI class,
 $500,000 or more, is the top level of its column, since no state or US row
 covers the class; its block closes on the sum of its two state bands. The
@@ -1106,7 +1148,10 @@ national counts were measured again for microcosm#1731: its ten district
 measures add 4,290 district rows and 440 blocks (27,339 targets, 2,153
 blocks and 20,987 district rows before), and the district file's AGI classes
 2,574 district rows and 264 blocks (31,629 targets, 2,593 blocks and 25,277
-district rows before). This page gave 2,340 state rows before: the 255 state
+district rows before), and the returns with itemized deductions 481
+targets, 44 blocks, and 51 state rows and 429 district rows that take a
+control (34,203 targets, 2,857 blocks, 2,595 state rows and 26,993 district
+rows before). This page gave 2,340 state rows before: the 255 state
 rows of the five pairs that take their Table 1.4 control since the re-pin to
 `00151520` were not counted. The local compile with the county facts and the
 ladder was not measured again for microcosm#1731.
@@ -1533,7 +1578,7 @@ name the pinned files, and they skip in CI:
   (`test_us_target_nesting_county.py`);
 - the coverage of the pinned feed's compiled registry
   (`test_us_cross_grain_coverage.py`);
-- the thirty-one pairs of the national-to-state pass on the pinned feed, with
+- the thirty-two pairs of the national-to-state pass on the pinned feed, with
   their factors (`test_us_national_soi_nesting.py`);
 - the counts and the versions of the compiled registry and of each target set
   (`test_us_fiscal_targets.py`, `test_us_fiscal_target_registers.py`,

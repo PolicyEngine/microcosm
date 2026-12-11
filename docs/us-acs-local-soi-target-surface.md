@@ -141,6 +141,13 @@ measures](#scored-only-district-measures)). The premium tax credit and the
 district file's mortgage interest stay deferred ([What stays off the
 surface](#what-stays-off-the-surface)).
 
+**Since microcosm#1731** the returns with itemized deductions (IRS column
+N04470) compile too: their 51 Historic Table 2 state rows join every mode
+with state rows, under the Table 2.1 count of the returns with itemized
+deductions, and their 429 district rows nest in them in `full` and
+`state_cd`, where they train ([US target nesting](us-target-nesting.md),
+"Returns with itemized deductions under Table 2.1").
+
 **Since microcosm#1528** the `age` family is in `--families` by default, and
 the pinned feed's scope lists the Census Vintage 2025 state age rows (816
 rows, at the same Chronicle commit). With the family `state` calibrates to
@@ -247,8 +254,9 @@ nesting](us-target-nesting.md).
 
 Since the 2026-11-30 re-pin (Chronicle `13294b93`, PolicyEngine/chronicle#451)
 the district file carries district rows only: it has no `<st>_total` row.
-Historic Table 2 carries the state row of each of the 59 district measures
-that the surface binds (49 before microcosm#1731). `state_cd` keeps
+Historic Table 2 carries the state row of each of the 60 district measures
+that the surface binds (49 before microcosm#1731, and 59 before the returns
+with itemized deductions). `state_cd` keeps
 **Historic Table 2 as the single vintage of every state concept**, and uses
 the district file only for each district's **share** of its state:
 
@@ -396,16 +404,16 @@ the keys of every row that the shared cross-grain operator reconciles.
 | Rows | Rows on the pinned feed | Why |
 |---|---:|---|
 | District rows of the 4 measures in the `deferred_district_measures` register | 1,744 | The compiler drops them (`us/fiscal_target_registers.json`, one reason per measure). The premium tax credit's district rows have no state parent: the CMS 2024 ACA rows supersede its state rows, and the local families have no `cms_aca` yet (microcosm#1994). The district file's mortgage interest (`mortgage_interest_paid_*`, column A19300) is one part of the interest-paid deduction and binds no variable under that id; which variable it binds is a decision of its own (microcosm#1731). Until microcosm#1731 the register held 14 measures (6,104 rows); the other ten compile now |
-| District rows of states with one district on the 118th plan (AK, DE, DC, ND, SD, VT, WY) | 413 | The district row is the whole state, so it carries no district information. Through the crosswalk it is 7 districts on the 119th plan x 59 measures (343 with the 49 measures before microcosm#1731). Montana has two districts on the 118th plan, so its rows nest. On the 117th plan, the plan of the file of tax year 2022, Montana had one district, and these rows were 9 districts x 50 measures, 450 rows |
+| District rows of states with one district on the 118th plan (AK, DE, DC, ND, SD, VT, WY) | 462 | The district row is the whole state, so it carries no district information. Through the crosswalk it is 7 districts on the 119th plan x 60 measures and the six AGI-class rows (343 with the 49 measures before microcosm#1731). Montana has two districts on the 118th plan, so its rows nest. On the 117th plan, the plan of the file of tax year 2022, Montana had one district, and these rows were 9 districts x 50 measures, 450 rows |
 | District rows of the three out-of-band blocks | 34 | The factor band (above) |
 
 The district file of tax year 2023 has no EITC amount: Chronicle leaves out
 IRS column A59660, whose units are mixed (chronicle#449). So the 427 district
 rows of that measure on the file of tax year 2022 have no successor. The
-district surface binds 59 measures: the 49 it bound before microcosm#1731,
-and the ten that left the deferred register then (wages, taxable income, the
+district surface binds 60 measures: the 49 it bound before microcosm#1731,
+the ten that left the deferred register then (wages, taxable income, the
 child tax credit, real estate taxes and limited state and local taxes,
-returns and amounts).
+returns and amounts), and the returns with itemized deductions.
 
 North Carolina's district rows are bound. Before #1043 the packaged
 117th→119th crosswalk was built from NC's 2016 plan rather than the 2019 plan
@@ -424,20 +432,22 @@ plans below).
 |---|---:|
 | `usda_snap` | 102 |
 | `cms_medicaid` (enrollment) | 51 |
-| `irs_soi` state, Historic Table 2 | 4,482 |
-| `irs_soi` district (429 districts x 59 measures, less 34 banded) | 25,277 |
+| `irs_soi` state, Historic Table 2 | 4,533 |
+| `irs_soi` district (429 districts x 60 measures, less 34 banded) | 25,706 |
 | `irs_soi` district AGI classes (429 districts x 3 classes x 2 measures) | 2,574 |
-| **Admin specs** | **32,486** |
+| **Admin specs** | **32,966** |
 
 Every district row nests in a Historic Table 2 parent: its state row, or, for
-an AGI class, its state's bands of the class. The 2,857 (state, concept)
+an AGI class, its state's bands of the class. The 2,901 (state, concept)
 district blocks each sum to their parent within 1e-9. Adding the 487
-population marginals gives 32,973 targets, before the holdout. Since
+population marginals gives 33,453 targets, before the holdout. Since
 microcosm#1731 the ten measures that left the deferred register add 429
 district rows each and 44 blocks each (20,987 district rows, 25,622 admin
 specs, 2,153 blocks and 26,109 targets before), and the district file's AGI
 classes from $100,000 up add 2,574 district rows and 264 blocks (29,912 admin
-specs, 2,593 blocks and 30,399 targets before). The Historic
+specs, 2,593 blocks and 30,399 targets before), and the returns with
+itemized deductions 51 state rows, 429 district rows and 44 blocks (32,486
+admin specs, 2,857 blocks and 32,973 targets before). The Historic
 Table 2 state count includes the 408 state AGI-band rows of #940 and, since
 the 2026-11-30 re-pin, the 204 state rows of charitable contributions and the
 QBI deduction, since 7 December 2026 the 51 state rows of the filer count
@@ -446,6 +456,8 @@ December 2026 the 102 state rows of the top taxable-interest band, which the
 band package of tax year 2023 splits at $1 million. Since microcosm#1720 it
 leaves out the 102 state premium tax credit rows, which the CMS 2024 ACA rows
 supersede (4,584 state rows, 25,724 admin specs and 26,211 targets before).
+Since microcosm#1731 it includes the 51 state rows of the returns with
+itemized deductions (4,482 before).
 On the files of tax year 2022 the surface had 25,941 admin specs (4,482
 Historic Table 2 state rows and 21,306 district rows: 427 districts x 50
 measures, less 44 banded). On the previous pin (Chronicle `41b2fb2`) the
@@ -651,10 +663,11 @@ engine pass therefore materializes no column for a district row that names
 one parent. A row of the district file's top AGI class, $500,000 or more,
 names the two state bands whose sum is its control, so the engine pass
 materializes it directly (microcosm#1731). On the district feed, the
-`state_cd` and `full` modes split 26,993 district rows from
-2,769 state parents and materialize the 858 rows of the top class
-directly (25,277 rows split from 2,593 parents before the AGI classes, and
-20,987 from 2,153 before the ten measures of microcosm#1731).
+`state_cd` and `full` modes split 27,422 district rows from
+2,813 state parents and materialize the 858 rows of the top class
+directly (26,993 rows split from 2,769 parents before the returns with
+itemized deductions, 25,277 from 2,593 before the AGI classes, and 20,987
+from 2,153 before the ten measures of microcosm#1731).
 
 The split equals the direct materialization for two reasons:
 

@@ -559,17 +559,20 @@ def test_a_district_row_that_is_not_of_the_district_file_is_refused(tool) -> Non
 #: leave with the others' (20,987 and 25,469 before; 343 at-large rows).
 #: Since microcosm#1731 the district rows count the 2,574 rows of the district
 #: file's AGI classes from $100,000 up (25,277 and 29,759 before).
+#: Since microcosm#1731 the returns with itemized deductions compile too: 51
+#: state rows and 429 district rows (4,482, 27,851 and 32,333 before).
 PINNED_COUNTS = {
-    "historic_table_2_state": 4_482,
+    "historic_table_2_state": 4_533,
     "cd_file_state": 0,
-    "congressional_district": 27_851,
-    "congressional_district_by_parent_basis": {"historic_table_2": 27_851},
-    "total": 32_333,
+    "congressional_district": 28_280,
+    "congressional_district_by_parent_basis": {"historic_table_2": 28_280},
+    "total": 32_813,
 }
-#: The seven at-large districts leave in each of the 59 measures and, since
-#: microcosm#1731, in each of the six AGI-class rows (413 before).
+#: The seven at-large districts leave in each of the 60 measures and, since
+#: microcosm#1731, in each of the six AGI-class rows (413 before the AGI
+#: classes, and 455 before the returns with itemized deductions).
 PINNED_DROPPED = {
-    "at_large_on_source_plan": 455,
+    "at_large_on_source_plan": 462,
     "rebase_out_of_band:net_capital_gains_amount": 8,
     "rebase_out_of_band:rental_royalty_income_amount": 26,
 }
@@ -628,9 +631,11 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
         for spec in soi
         if spec.metadata["ledger_geography_level"] == "congressional_district"
     )
-    # A state row of the thirty-one quantities of the national-to-state tier
-    # (twenty-six until the re-pin to Chronicle 00151520) names a parent too: its national control, a country row. A state AGI
-    # band names its state's all-returns row, the parent of its partition.
+    # A state row of the thirty-two quantities of the national-to-state tier
+    # (twenty-six until the re-pin to Chronicle 00151520, and thirty-one until
+    # the returns with itemized deductions, microcosm#1731) names a parent
+    # too: its national control, a country row. A state AGI band names its
+    # state's all-returns row, the parent of its partition.
     parents: dict[bool, set[str]] = {True: set(), False: set()}
     for spec in soi:
         if (
@@ -642,7 +647,7 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
             )
             parents[band].add(spec.metadata[PARENT_KEY])
     national, band_parents = parents[False], parents[True]
-    assert len(national) == 31
+    assert len(national) == 32
     assert {by_name[name].metadata["ledger_geography_level"] for name in national} == {
         "country"
     }
@@ -656,4 +661,4 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
         ("qualified_business_income_deduction_amount", "qbi_amount"),
         ("qualified_business_income_deduction_returns", "qbi_claims"),
     }
-    assert sum(measures.values()) == 27_851
+    assert sum(measures.values()) == 28_280

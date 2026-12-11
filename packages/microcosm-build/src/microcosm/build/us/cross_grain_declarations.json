@@ -324,6 +324,13 @@
           "reason": "Chronicle gives both rows the concept irs_soi.returns_with_real_estate_taxes. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 5b, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 0.9986 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9845 in tax year 2023."
         },
         {
+          "lower_measure": "itemized_deductions_returns",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "itemized_return_count",
+          "source_concept": "irs_soi.returns_with_itemized_deductions",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_itemized_deductions (microcosm#1731). The Table 2.1 row counts the returns with itemized deductions, and the Historic Table 2 row (column N04470) counts the same returns among all returns, so both rows carry the itemizer mask and measure one quantity. In tax year 2023 the Historic Table 2 US row is 0.9890 of the Publication 1304 Table 2.1 row (23in21id.xls, sha256 df6cf04ed3b716dd670db055755528916ef02d59967e1af3ead59cc48bd4de80, as Chronicle pins it at 00151520)."
+        },
+        {
           "lower_measure": "net_capital_gains_amount",
           "issue_row": 1,
           "control_record_set_family": "table_1_4",

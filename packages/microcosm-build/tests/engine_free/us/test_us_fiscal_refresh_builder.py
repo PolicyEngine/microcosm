@@ -13694,6 +13694,46 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 "itemized_only": "true",
             },
         ),
+        # The returns with itemized deductions (microcosm#1731), a state row
+        # and a district row: the tax units that itemize with positive
+        # itemized deductions.
+        TargetSpec(
+            name="itemized_deductions_returns_06",
+            entity="household",
+            measure="itemized_deductions_returns_06",
+            value=1.0,
+            source="fixture",
+            family="irs_soi",
+            metadata={
+                "variable": "itemized_taxable_income_deductions",
+                "agi_lower_bound": "-inf",
+                "agi_upper_bound": "inf",
+                "filing_status": "All",
+                "source_measure_id": "itemized_deductions_returns",
+                "measure_mode": "indicator_sum",
+                "itemized_only": "true",
+                "state_fips": "06",
+            },
+        ),
+        TargetSpec(
+            name="cd_0601_itemized_deductions_returns",
+            entity="household",
+            measure="cd_0601_itemized_deductions_returns",
+            value=1.0,
+            source="fixture",
+            family="irs_soi",
+            metadata={
+                "variable": "itemized_taxable_income_deductions",
+                "agi_lower_bound": "-inf",
+                "agi_upper_bound": "inf",
+                "filing_status": "All",
+                "source_measure_id": "itemized_deductions_returns",
+                "measure_mode": "indicator_sum",
+                "itemized_only": "true",
+                "state_fips": "06",
+                "congressional_district_geoid": "0601",
+            },
+        ),
         TargetSpec(
             name="total_itemized_deductions_amount",
             entity="household",
@@ -13902,6 +13942,13 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
     assert np.array_equal(
         household["total_itemized_deductions_amount"], np.asarray([2_000.0, 0.0])
     )
+    # Only the second tax unit of the first household itemizes.
+    assert np.array_equal(
+        household["itemized_deductions_returns_06"], np.asarray([1.0, 0.0])
+    )
+    assert np.array_equal(
+        household["cd_0601_itemized_deductions_returns"], np.asarray([1.0, 0.0])
+    )
     assert np.array_equal(household["charitable_amount"], np.asarray([20.0, 0.0]))
     assert np.array_equal(
         household["interest_paid_deduction_amount"],
@@ -13920,7 +13967,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
         household["home_mortgage_interest_amount"],
         household["interest_paid_deduction_amount"],
     )
-    assert len(registry) == 21
+    assert len(registry) == 23
     assert compilation["dropped_target_names"] == []
 
 

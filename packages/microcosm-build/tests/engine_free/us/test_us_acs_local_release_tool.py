@@ -4856,8 +4856,9 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     state rows (7 December 2026) and, since the SOI rows moved to tax year
     2023, 102 state rows of the split top band of taxable interest (4,737
     specs), less the 102 state premium tax credit rows that the CMS 2024 rows
-    supersede since microcosm#1720 (4,635 specs), built only from the
-    Historic Table 2 state tables at state geography; no mode keeps a state
+    supersede since microcosm#1720 (4,635 specs), and the 51 state rows of
+    the returns with itemized deductions (microcosm#1731; 4,686 specs), built
+    only from the Historic Table 2 state tables at state geography; no mode keeps a state
     SOI premium tax credit row; ``totals`` holds no SOI spec; ``full`` adds
     the ``soi_fiscal_distribution`` specs to
     ``totals`` and contains ``state``.
@@ -4894,11 +4895,12 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # state rows more (8 December 2026). Since microcosm#1720 the CMS 2024
     # rows supersede the 102 state premium tax credit rows (returns and
     # amounts), as in the national build (d3800); the local families have no
-    # cms_aca yet (microcosm#1994).
+    # cms_aca yet (microcosm#1994). The returns with itemized deductions add
+    # their 51 state rows (microcosm#1731).
     families_count = {}
     for spec in state_specs:
         families_count[spec.family] = families_count.get(spec.family, 0) + 1
-    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4482}
+    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4533}
     soi = [spec for spec in state_specs if spec.family == "irs_soi"]
     ptc_measures = {"premium_tax_credit_returns", "premium_tax_credit_amount"}
     for registry in (state_registry, totals_registry, full_registry):
@@ -4913,7 +4915,7 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
         key = spec.metadata["ledger_layout_record_set_spec_id"]
         record_sets[key] = record_sets.get(key, 0) + 1
     assert record_sets == {
-        "irs_soi.historic_table_2.state_broad_totals.v1": 2550,
+        "irs_soi.historic_table_2.state_broad_totals.v1": 2601,
         "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1": 1422,
         "irs_soi.historic_table_2.state_eitc.v1": 510,
     }
@@ -4929,11 +4931,12 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # since ten district measures, SALT's among them, left the deferred
     # register (microcosm#1731; 25,469 before), and 32,333 since the district
     # file's AGI classes from $100,000 up nest in the state bands (2,574
-    # district rows, microcosm#1731). They add district rows only, so `totals`
-    # does not move.
+    # district rows, microcosm#1731), and 32,813 since the returns with
+    # itemized deductions bind (51 state rows and 429 district rows,
+    # microcosm#1731). `totals` keeps no state SOI row, so it does not move.
     totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
     assert totals_soi == []
-    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 32_333
+    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 32_813
 
     assert not [
         spec

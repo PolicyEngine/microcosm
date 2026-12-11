@@ -128,9 +128,13 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: ``4b31698a34db`` before): ``full`` gains the 2,574 district rows of the
 #: three AGI classes from $100,000 up (429 districts, returns and AGI), and
 #: ``national_state`` keeps its count, version and census.
+#: Measured again for the returns with itemized deductions (microcosm#1731;
+#: 34,204 ``00b5b3e501cc`` and 6,353 ``2d3b382a0cdd`` before): both surfaces
+#: gain the Table 2.1 national row and the 51 Historic Table 2 state rows,
+#: which take its level, and ``full`` the 429 district rows that nest in them.
 PINNED_NATIONAL = {
-    "full": (34_204, "00b5b3e501cc"),
-    "national_state": (6_353, "2d3b382a0cdd"),
+    "full": (34_685, "9da04c4e9ef7"),
+    "national_state": (6_405, "a4f42948d4ad"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -179,11 +183,17 @@ PINNED_NATIONAL = {
 #: ``4eade44ba0b0`` before): ``full`` and ``state_cd`` gain the 2,574
 #: district rows of the AGI classes. ``state`` and ``totals`` keep their
 #: versions; ``state_county`` binds no district row and was not measured again.
+#: Measured again for the returns with itemized deductions (microcosm#1731;
+#: 4,635 ``00ca78db03e7`` and 32,486 ``efd1c689af3d`` before): every mode with
+#: state rows gains their 51 state rows, and ``full`` and ``state_cd`` their
+#: 429 district rows. ``totals`` binds no state row and keeps its version.
+#: ``state_county`` gains the 51 state rows too; it needs the county facts and
+#: was not measured again, so its pin is owed.
 PINNED_LOCAL = {
-    "state": (4_635, "00ca78db03e7"),
+    "state": (4_686, "d1cbcea18b34"),
     "totals": (153, "b36bca3f10f8"),
-    "full": (32_486, "efd1c689af3d"),
-    "state_cd": (32_486, "efd1c689af3d"),
+    "full": (32_966, "80394b530c45"),
+    "state_cd": (32_966, "80394b530c45"),
     "state_county": (14_116, "e4a55cd33508"),
 }
 #: The Census Vintage 2025 state age groups: fifteen in each state and DC.
@@ -197,11 +207,13 @@ STATE_AGE_GROUPS = 765
 #: ``full`` and ``state_cd`` gain the 2,574 district rows of the AGI classes
 #: and, after the age groups, the 7,848 ACS district age bands of the clause
 #: ``age_cd``; the other modes leave the bands out and keep their versions.
+#: Measured again for the returns with itemized deductions, as above (5,400
+#: ``c08a7f6ff7b2`` and 41,099 ``52ac9271cb0d`` before; ``state_county`` owed).
 PINNED_LOCAL_WITH_AGE = {
-    "state": (5_400, "c08a7f6ff7b2"),
+    "state": (5_451, "6978fa6976ef"),
     "totals": (918, "dfdfec16f1cc"),
-    "full": (41_099, "52ac9271cb0d"),
-    "state_cd": (41_099, "52ac9271cb0d"),
+    "full": (41_579, "c02d9936085e"),
+    "state_cd": (41_579, "c02d9936085e"),
     "state_county": (14_881, "d82bfb76ea45"),
 }
 #: The compiled targets of the local families that each local mode leaves out
@@ -211,8 +223,8 @@ PINNED_LOCAL_WITH_AGE = {
 #: rows that the compile nests (21,800 before the one call of microcosm#1760:
 #: 50 bound measures x 436 districts; 20,879 before the filer count's rows;
 #: 21,306 before the move to tax year 2023; 20,987 before ten measures left
-#: the deferred register, and 25,277 before the AGI classes of the district
-#: file, microcosm#1731).
+#: the deferred register, 25,277 before the AGI classes of the district file,
+#: and 27,851 before the returns with itemized deductions, microcosm#1731).
 _COUNTRY_ROWS_LEFT_OUT = {
     ("cms_medicaid", "country"): 3,
     # 387 before the rule of one target for each cell (two equal national
@@ -223,13 +235,14 @@ _COUNTRY_ROWS_LEFT_OUT = {
     # Table 2 US rows of the earned income credit leave), and 346 before one
     # national row held each column (9 US rows leave), and 337 before the CMS
     # ACA rows superseded the two US SOI premium tax credit rows in the local
-    # compile too (microcosm#1720).
-    ("irs_soi", "country"): 335,
+    # compile too (microcosm#1720), and 335 before the Table 2.1 row of the
+    # returns with itemized deductions (microcosm#1731).
+    ("irs_soi", "country"): 336,
     ("usda_snap", "country"): 2,
 }
 _STATE_ROWS_LEFT_OUT = {
     **_COUNTRY_ROWS_LEFT_OUT,
-    ("irs_soi", "congressional_district"): 27_851,
+    ("irs_soi", "congressional_district"): 28_280,
 }
 PINNED_LOCAL_LEVELS_LEFT_OUT = {
     "state": _STATE_ROWS_LEFT_OUT,
@@ -276,8 +289,8 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_liheap", "country"): 1,
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
-    ("irs_soi", "country"): 335,
-    ("irs_soi", "state"): 4_482,
+    ("irs_soi", "country"): 336,
+    ("irs_soi", "state"): 4_533,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,
     ("ssa", "state"): 102,
@@ -305,11 +318,14 @@ PINNED_NATIONAL_STATE_CENSUS = {
 #: default, the 765 age groups join. Measured again for the re-pin to
 #: Chronicle 00151520 (``d115b3bb9006`` and ``2f7f840fdae4`` before): the
 #: state rows of the seven Table 1.4 pairs take their level. No count moves.
+#: Measured again for the returns with itemized deductions (microcosm#1731;
+#: 5,122 ``8cb56576e3ee`` and 5,887 ``9b05e4bf4816`` before): their 51 state
+#: rows join.
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_WITH_POPULATION = (5_122, "8cb56576e3ee")
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_887, "9b05e4bf4816")
+PINNED_LOCAL_WITH_POPULATION = (5_173, "8479d84025db")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_938, "391fa9400b34")
 
 
 def _load_tool(name: str):

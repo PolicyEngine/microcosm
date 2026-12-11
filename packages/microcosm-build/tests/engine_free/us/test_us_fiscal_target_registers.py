@@ -20,6 +20,10 @@ moves with it. With microcosm#1731 ten measures left
 ``deferred_district_measures`` (wages, taxable income, the child tax credit,
 real estate taxes and limited state and local taxes, returns and amounts):
 its digest moved, and so do the compiles that bind their district rows.
+The SOI return-measure map gained two entries with microcosm#1731, the
+returns with itemized deductions of Historic Table 2 and the district file
+(column N04470) and the number of returns of Table 2.1: its digest moved,
+and so do the compiles, which bind those rows.
 
 The pinned-feed tests compile the pinned feed under four flag sets and pin
 the full registry JSON, and pin the exclusion receipt; they were measured
@@ -51,8 +55,10 @@ PINNED_REGISTERS = {
     ("fiscal_targets", "SOI_AMOUNT_MEASURE_VARIABLES"): (
         "df27609fc66510eb3f6bee034d83d8e6d2412c789c5e20ac5a8f02dd0048e192"
     ),
+    # The returns with itemized deductions joined it with microcosm#1731
+    # (7f1b84c2... before).
     ("fiscal_targets", "SOI_RETURN_MEASURE_VARIABLES"): (
-        "7f1b84c262b57c8b652b613884f5c89657b43309216702161877040d85834134"
+        "86e59e0957c0431172751038c0524b49ef5cb0b83078f132e927a323bc47ad99"
     ),
     ("fiscal_targets", "SOI_VARIABLE_MAP"): (
         "fdadeab36c1c42177bc57d8987395e6628944c182c8cb30a63cf92e564ac121e"
@@ -158,26 +164,30 @@ PINNED_REGISTERS = {
 #: before): the 2,574 rows of the district file's AGI classes from $100,000 up
 #: (three classes in 429 districts, returns and AGI) nest in the state bands.
 #: No other target moves, and the exclusion receipt holds.
+#: Measured again for the returns with itemized deductions (microcosm#1731;
+#: 34,203 and 34,333 before): the Table 2.1 national row, the 51 Historic
+#: Table 2 state rows, which take its level, and the 429 district rows that
+#: nest in them. No other target moves, and the exclusion receipt holds.
 PINNED_COMPILES = {
     "unaged": (
-        34_203,
-        "2eccf0728fa0",
-        "acb68db56f627e04860f55fa9d00cf809716160c2c3a75c3a3f86ddb2cccefbf",
+        34_684,
+        "852dd4f9fd07",
+        "3d08e23493b69eaac187c33c7fc52bc8648dcece5039d2456f1d4c17a11d1a90",
     ),
     "aged": (
-        34_203,
-        "dee70536549b",
-        "c1b34d5e177fcc8003a54cdf0e6d0f32f3ddafa3b381d68ffdb9548977498007",
+        34_684,
+        "ff1e4fc099f7",
+        "988fa6e8435f7f7ac3dadfa86b4c1609544852587daa906081e8f9bd95f3ffb6",
     ),
     "unaged_student_loans": (
-        34_333,
-        "9262afa6c87f",
-        "c4c3b403eb08c026504f37a8db71f6d691711e0d5c852696f9509e4fa5f1b359",
+        34_814,
+        "908c9f493ae0",
+        "660d0a3b80555c5ff0fbb9889fa97063668cd19e096cfe994969ce1936613d09",
     ),
     "aged_student_loans": (
-        34_333,
-        "c214ef05a457",
-        "1ed16bfa8420eb1d8214c44af5b3db12e6d3d6cd3b51381ad8bfdbf9e0d33747",
+        34_814,
+        "06e6511e415f",
+        "f3c1d60ded4cb0f5a9f37b56d3971dae7ab5301aaa0e08e965e190d3d220a5c6",
     ),
 }
 COMPILE_FLAGS = {

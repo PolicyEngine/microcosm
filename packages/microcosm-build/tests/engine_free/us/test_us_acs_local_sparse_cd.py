@@ -1271,7 +1271,8 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     Congress's plan and has 49 bound measures (no EITC amount). Since
     microcosm#1731 it has 59: wages, taxable income, the child tax credit,
     real estate taxes and limited state and local taxes, returns and amounts,
-    left the deferred register.
+    left the deferred register; and 60 since the returns with itemized
+    deductions compile (microcosm#1731).
     """
 
     from microcosm.build.us_runtime import target_nesting
@@ -1292,21 +1293,23 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     # microcosm#1731 the ten measures that left the deferred register add
     # 429 district rows each (20,987 and 25,469 before), and the district
     # file's AGI classes from $100,000 up 2,574 more: three classes, returns
-    # and AGI, in 429 districts (25,277 and 29,759 before).
+    # and AGI, in 429 districts (25,277 and 29,759 before). The returns with
+    # itemized deductions add 51 state rows and 429 district rows
+    # (microcosm#1731; 4,482, 27,851 and 32,333 before).
     assert receipt["counts"] == {
-        "historic_table_2_state": 4482,
+        "historic_table_2_state": 4533,
         "cd_file_state": 0,
-        "congressional_district": 27851,
-        "congressional_district_by_parent_basis": {"historic_table_2": 27851},
-        "total": 32333,
+        "congressional_district": 28280,
+        "congressional_district_by_parent_basis": {"historic_table_2": 28280},
+        "total": 32813,
     }
-    assert len(soi) == 32333
-    assert len(specs) == 32333 + 102 + 51
+    assert len(soi) == 32813
+    assert len(specs) == 32813 + 102 + 51
     reconciliation = module.cd_surface.state_parent_reconciliation(soi)
-    # 44 states with district rows times 59 measures, less the three blocks
+    # 44 states with district rows times 60 measures, less the three blocks
     # that the bridge's bound unbinds, and the 44 states' six blocks of the
     # AGI classes (three classes, returns and AGI; microcosm#1731).
-    assert len(reconciliation) == 44 * 59 - 3 + 44 * 6
+    assert len(reconciliation) == 44 * 60 - 3 + 44 * 6
     assert all(block["ok"] for block in reconciliation)
     state_rows = [
         spec for spec in soi if spec.metadata.get("ledger_geography_level") == "state"
@@ -1322,10 +1325,10 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
         if spec.metadata.get("ledger_geography_level") == "congressional_district"
     ]
     # North Carolina's 14 districts are bound since #1043's crosswalk, in
-    # the 59 measures and the six AGI-class rows.
+    # the 60 measures and the six AGI-class rows.
     assert len(
         [spec for spec in districts if spec.metadata["state_fips"] == "37"]
-    ) == 14 * (59 + 6)
+    ) == 14 * (60 + 6)
     assert not [
         spec.name
         for spec in districts
@@ -1366,7 +1369,7 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     rebase_n = {
         measure: entry["n"] for measure, entry in receipt["factor_by_measure"].items()
     }
-    assert len(rebase_n) == 59
+    assert len(rebase_n) == 60
     unbound_states = Counter(concept for _state, concept in banded)
     assert {measure: 44 - n for measure, n in rebase_n.items() if n != 44} == dict(
         unbound_states

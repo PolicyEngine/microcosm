@@ -1342,16 +1342,22 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     The district feed (microcosm#1731) took it to 34,204 (full
     00b5b3e501cc): the 2,574 rows of the district file's AGI classes from
     $100,000 up (three classes in 429 districts, returns and AGI) nest in
-    the state bands. national_state keeps 6,353 (2d3b382a0cdd)."""
+    the state bands. national_state keeps 6,353 (2d3b382a0cdd).
+
+    The returns with itemized deductions (microcosm#1731) took it to 34,685
+    (full 9da04c4e9ef7) and 6,405 (a4f42948d4ad): the Table 2.1 row binds as
+    the national control of the 51 Historic Table 2 state rows of column
+    N04470, which take its level, and 429 district rows nest in them. The
+    Historic Table 2 US row of the column binds nothing beside it."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 34_204
+    assert len(registry.specs) == 34_685
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "00b5b3e501cc"
-    assert len(surface.specs) == 6_353
-    assert surface.version == "2d3b382a0cdd"
+    assert TargetRegistry(full, country="us").version == "9da04c4e9ef7"
+    assert len(surface.specs) == 6_405
+    assert surface.version == "a4f42948d4ad"
     chip = [
         spec
         for spec in surface.specs
@@ -1599,8 +1605,10 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
     gives the earned income credit the level of Table 2.5, and a filter of
     ``all`` no longer keys a family apart, so the two credit families compare
     with Table 2.5 and the two taxable-interest families with their Table
-    4.3 control: 72. Some quantities still carry two national rows a few
-    percent apart, so the bound is the larger of them."""
+    4.3 control: 72. Since microcosm#1731 the state family of the returns
+    with itemized deductions compares with its Table 2.1 control, at 0.9982:
+    73. Some quantities still carry two national rows a few percent apart,
+    so the bound is the larger of them."""
     _, surface, _ = pinned_feed_national_state_surface
     quantity = _soi_quantity
 
@@ -1614,7 +1622,7 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
         else:
             national.setdefault(quantity(spec), []).append(spec.value)
     compared = {key: total for key, total in states.items() if key in national}
-    assert len(compared) == 72
+    assert len(compared) == 73
     assert {
         key[:2]: total / max(national[key])
         for key, total in compared.items()
@@ -1771,7 +1779,9 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
     41 of the 49, and 51 of the 59 since microcosm#1731. The district file's
     AGI classes from $100,000 up (microcosm#1731) add six families, three
     classes of returns and of AGI, which no national row of their class
-    compares: 51 of 65."""
+    compares: 51 of 65. The returns with itemized deductions (microcosm#1731)
+    add one family, which compares with its Table 2.1 control at 0.984: 52
+    of 66."""
     registry, _, _ = pinned_feed_national_state_surface
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
@@ -1788,7 +1798,7 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
         elif level == "country":
             national.setdefault(_soi_quantity(spec), []).append(spec.value)
     compared = {key: sums for key, sums in district_file.items() if key in national}
-    assert (len(district_file), len(compared)) == (65, 51)
+    assert (len(district_file), len(compared)) == (66, 52)
     assert {level for sums in district_file.values() for level in sums} == {
         "congressional_district"
     }
@@ -8382,6 +8392,54 @@ def test_soi_itemized_deduction_targets_require_itemizing() -> None:
     assert salt_spec.metadata["variable"] == "salt_deduction"
     assert salt_spec.metadata["measure_mode"] == "indicator_sum"
     assert salt_spec.metadata["itemized_only"] == "true"
+
+
+def test_soi_itemized_return_counts_bind_itemizers_with_deductions() -> None:
+    """The returns with itemized deductions (microcosm#1731): Historic Table 2
+    and the district file give them as column N04470, over all returns, and
+    Publication 1304 Table 2.1 as its number of returns, over returns with
+    itemized deductions. Each row counts the tax units that itemize with
+    positive itemized deductions: the variable implies the itemizer mask, and
+    so does the Table 2.1 universe."""
+
+    rows = {
+        "irs_soi.ty2023.historic_table_2.us.all.itemized_deductions_returns": (
+            "itemized_deductions_returns",
+            "irs_soi.ty2023.historic_table_2.us",
+            14_940_520,
+            "all_returns",
+        ),
+        "irs_soi.ty2023.table_2_1.itemized_all_returns.all.itemized_return_count": (
+            "itemized_return_count",
+            "irs_soi.ty2023.table_2_1.itemized_all_returns",
+            15_106_257,
+            "itemized_returns",
+        ),
+    }
+    for source_record_id, (measure_id, record_set_id, value, universe) in rows.items():
+        registry = compile_us_fiscal_target_registry(
+            [
+                *packaged_reference_facts(),
+                _dynamic_ledger_fact(
+                    source_record_id=source_record_id,
+                    source_name="irs_soi",
+                    measure_id=measure_id,
+                    value=value,
+                    period_value=2023,
+                    dimensions={"income_range": "all", "filing_status": "all"},
+                    layout_record_set_id=record_set_id,
+                ),
+            ],
+            allow_unaged_dollar_targets=True,
+        )
+        spec = {spec.name: spec for spec in registry.specs}[source_record_id]
+        assert spec.family == "irs_soi"
+        assert spec.metadata["source_variable"] == (
+            "itemized_taxable_income_deductions"
+        )
+        assert spec.metadata["measure_mode"] == "indicator_sum"
+        assert spec.metadata["itemized_only"] == "true"
+        assert spec.metadata["soi_return_universe"] == universe
 
 
 def test_soi_table_2_1_mortgage_targets_bind_capped_deductible_concept() -> None:

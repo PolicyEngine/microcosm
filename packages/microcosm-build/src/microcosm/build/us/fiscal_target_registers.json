@@ -981,6 +981,27 @@
             "equality with the old gross indicator is a data property (independently",
             "imputed columns), verified on O-1 post-itemizer-mask."
           ]
+        },
+        {
+          "measure_id": "itemized_deductions_returns",
+          "variable": "itemized_taxable_income_deductions",
+          "note": [
+            "microcosm#1731: IRS column N04470, the returns with itemized deductions, in",
+            "Historic Table 2 (state and US rows) and in the congressional-district file.",
+            "The variable is itemizer-only, so the row counts the tax units that itemize",
+            "with positive itemized deductions. The state rows pair with the Table 2.1",
+            "count (itemized_return_count) in the national-to-state pass."
+          ]
+        },
+        {
+          "measure_id": "itemized_return_count",
+          "variable": "itemized_taxable_income_deductions",
+          "note": [
+            "microcosm#1731: the number of returns of Publication 1304 Table 2.1, all of",
+            "them with itemized deductions. The universe and the variable each imply the",
+            "itemizer mask, so the row measures the quantity of itemized_deductions_returns",
+            "and is the national control of its state rows."
+          ]
         }
       ]
     },

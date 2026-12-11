@@ -187,6 +187,8 @@ the US feed is built again from it. The county facts do not move.
   Vintage 2025 state age groups ([US target nesting](us-target-nesting.md),
   "The district age bands"). No compile builds a target from a B11001 row.
   `full` keeps 34,204 targets and `national_state` 6,353, with its version.
+  (The returns with itemized deductions of microcosm#1731 later took them to
+  34,685 and 6,405, on the same feed; see [US target sets](us-target-sets.md).)
 - **Parity resources.** Regenerated on the new feed.
   `census_acs.acs1_2024` (15,732 facts) is a new feed family, a reviewed
   exclusion `off_by_default`: the S0101 bands bind only in the ACS local

@@ -40,17 +40,20 @@ age-group fact before it builds targets, so every other build keeps its
 targets. On the pinned feed, the district feed of microcosm#1731 (measured
 again on 10 December 2026, at the re-pin to Chronicle `00151520`; again for
 microcosm#1731, whose ten district measures add 4,290 district rows to both
-compiles; and again on the district feed, whose AGI classes add 2,574):
+compiles; again on the district feed, whose AGI classes add 2,574; and
+again for the returns with itemized deductions, which add 481):
 
-- the national release's compile gives 34,204 targets (`00b5b3e501cc`;
-  31,630 `4b31698a34db` before the AGI classes, and 27,340 `af4c8262dad1`
-  before the ten measures) and its `national_state` surface 6,353
-  (`2d3b382a0cdd`), the same counts as on the feed without the Vintage 2025
-  rows;
+- the national release's compile gives 34,685 targets (`9da04c4e9ef7`;
+  34,204 `00b5b3e501cc` before the returns with itemized deductions, 31,630
+  `4b31698a34db` before the AGI classes, and 27,340 `af4c8262dad1` before
+  the ten measures) and its `national_state` surface 6,405 (`a4f42948d4ad`;
+  6,353 `2d3b382a0cdd` before the returns with itemized deductions), the
+  same counts as on the feed without the Vintage 2025 rows;
 - the ACS local release's compile always sets the flag, and the flag of the
-  district age bands, and gives 42,817 targets (`ef9bb8e98dc0`; 32,395
+  district age bands, and gives 43,298 targets (`366462980a7a`; 42,817
+  `ef9bb8e98dc0` before the returns with itemized deductions, 32,395
   `443173538317` before the district feed, and 28,105 `671c85b95284` before
-  the ten measures): the national compile's 34,204, row for row and in
+  the ten measures): the national compile's 34,685, row for row and in
   order, the 765 age groups (51 x 15) and the 7,848 district bands.
 
 `test_us_target_sets.py` holds both with the pinned feed. Only the ACS local
@@ -157,11 +160,11 @@ In `--soi-mode state`, the default, on the pinned feed:
 |---|---:|---:|
 | `usda_snap` | 102 | 102 |
 | `cms_medicaid` | 51 | 51 |
-| `irs_soi` | 4,482 | 4,482 |
+| `irs_soi` | 4,533 | 4,533 |
 | `census_population` age groups | 0 | 765 |
-| **Admin specs** | **4,635** | **5,400** |
+| **Admin specs** | **4,686** | **5,451** |
 | Population marginals (51 states, 436 districts) | 487 | 487 |
-| **Targets** | **5,122** | **5,887** |
+| **Targets** | **5,173** | **5,938** |
 
 The age family changes neither the number nor the levels of the population
 marginals: the compile makes them from the age groups in both cases.
@@ -169,12 +172,15 @@ Nationally the 765 groups sum to 340,003,797, the 51 state totals, and the
 under-18 groups sum to 72,548,879.
 
 The other modes gain the same 765 targets. Their compiled surfaces go from 153
-to 918 (`totals`) and from 14,116 to 14,881 (`state_county`, the rows of
-`state` and then the county rows). `full` and `state_cd`, which give the same
-rows, gain the 7,848 district bands of the clause `age_cd` too: from 32,486
-to 41,099 on the district feed (from 29,912 to 30,677 before the district
-AGI classes and bands, and from 25,622 to 26,387 before the ten district
-measures of microcosm#1731).
+to 918 (`totals`) and from 14,167 to 14,932 by the sum of their rows
+(`state_county`, the rows of `state` and then the county rows; it needs the
+county facts and was not measured again for the returns with itemized
+deductions, before which it went from 14,116 to 14,881). `full` and
+`state_cd`, which give the same rows, gain the 7,848 district bands of the
+clause `age_cd` too: from 32,966 to 41,579 on the district feed (from 32,486
+to 41,099 before the returns with itemized deductions, from 29,912 to 30,677
+before the district AGI classes and bands, and from 25,622 to 26,387 before
+the ten district measures of microcosm#1731).
 `test_us_target_sets.py` pins the count and the registry version of each,
 and that each starts with the surface without the family, row for row.
 

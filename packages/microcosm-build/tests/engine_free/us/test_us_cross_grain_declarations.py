@@ -435,9 +435,10 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
     """The fourteen quantities of microcosm#1243, the three Schedule A items
     under Table 2.1, rows 1 and 2 of microcosm#1760 (capital gains and
     taxable interest under Table 1.4), the earned income credit under Table
-    2.5 (fix 3), and the five Table 1.4 pairs of the re-pin to Chronicle
+    2.5 (fix 3), the five Table 1.4 pairs of the re-pin to Chronicle
     00151520 (ordinary and qualified dividends and the returns with taxable
-    income): each names the Historic Table 2 measure of its
+    income), and the returns with itemized deductions under Table 2.1
+    (microcosm#1731): each names the Historic Table 2 measure of its
     state rows, the table and the measure of its newer national control, and
     the publisher's concept of its state rows. A pair whose control is of
     another concept or universe declares that bridge, and a pair whose control
@@ -447,7 +448,7 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
     assert nesting.pass_id == declarations.NATIONAL_SOI
     assert nesting.lower_record_set_family == "historic_table_2"
     lowers = [pair.lower_measure for pair in nesting.pairs]
-    assert len(lowers) == len(set(lowers)) == 31
+    assert len(lowers) == len(set(lowers)) == 32
     assert {pair.control_record_set_family for pair in nesting.pairs} == {
         "table_1_1",
         "table_1_2",
@@ -456,13 +457,14 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
         "table_2_5",
     }
     assert all(pair.source_concept.startswith("irs_soi.") for pair in nesting.pairs)
-    # One measure has another id in its control table.
+    # These measures have another id in their control table.
     assert {
         pair.lower_measure: pair.control_measure
         for pair in nesting.pairs
         if pair.lower_measure != pair.control_measure
     } == {
         "itemized_deductions_amount": "total_itemized_deductions_amount",
+        "itemized_deductions_returns": "itemized_return_count",
         "eitc_amount": "total_earned_income_credit_amount",
         "eitc_claims": "total_earned_income_credit_returns",
     }
@@ -522,8 +524,12 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
             assert pair["control_concept"] in pair["reason"]
             assert "tax year 2023" in pair["reason"]
         else:
+            # The reason names the tax year of its comparison: 2022 for the
+            # pairs declared on the files of that year, 2023 for the returns
+            # with itemized deductions (microcosm#1731), whose Table 2.1 row
+            # the pinned feed gives for tax year 2023 only.
             assert pair["source_concept"] in pair["reason"]
-            assert "tax year 2022" in pair["reason"]
+            assert any(f"tax year {year}" in pair["reason"] for year in (2022, 2023))
 
 
 @pytest.mark.parametrize(

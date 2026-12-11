@@ -123,8 +123,9 @@ from. The pinned feed has the direct fact, so it has no such row.
 
 On the pinned `00151520` feed (10 December 2026, microcosm#1760), with the
 SOI rows of tax year 2023, the national-to-state pass of decision 2 of
-microcosm#1760 (twenty-five pairs, the four of rows 1 and 2, and the two of
-the earned income credit) and the one call over the SOI levels, which nests
+microcosm#1760 (twenty-five pairs, the four of rows 1 and 2, the two of
+the earned income credit, and since microcosm#1731 the one of the returns
+with itemized deductions) and the one call over the SOI levels, which nests
 every district row in the compile and runs the state AGI bands as a
 partition of their state row. The `TargetRegistry` version is an
 order-sensitive content hash. The counts are the same as on `e24e290e` with
@@ -134,7 +135,12 @@ also bind their 4,290 district rows (27,340 and 25,622 before; see below),
 and since the district file's AGI classes joined (microcosm#1731, on the
 district feed: the same Chronicle commit, with the district AGI classes and
 the ACS tables S0101 and B11001 in its scope), their 2,574 district rows
-(31,630 and 29,912 before). The last three columns give the counts on
+(31,630 and 29,912 before). Since the returns with itemized deductions bind
+(microcosm#1731), every mode with state rows binds their 51 state rows, the
+national modes their Table 2.1 row, and national `full` and local `full` and
+`state_cd` their 429 district rows (34,204, 6,353, 4,635 and 32,486 before;
+see below). `state_county` was not measured again (see below). The last
+three columns give the counts on
 `e24e290e` with the SOI rows of tax year 2022 (the re-pin of 7 December
 2026), and on the two pins before it: `13294b93` (30 November 2026), and
 `41b2fb2`, where the counts and versions were the same as on main
@@ -143,13 +149,13 @@ the ACS tables S0101 and B11001 in its scope), their 2,574 district rows
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 34,204 | `00b5b3e501cc` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,353 | `2d3b382a0cdd` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,635 compiled + 487 population = **5,122** | `00ca78db03e7` (without population), `8cb56576e3ee` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `national` | `full` | 34,685 | `9da04c4e9ef7` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,405 | `a4f42948d4ad` | 6,347 | 6,197 | 6,102 |
+| `local` | `state` | 4,686 compiled + 487 population = **5,173** | `d1cbcea18b34` (without population), `8479d84025db` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `totals` | 153 compiled | `b36bca3f10f8` | 255 | 255 | 255 |
-| `local` | `full` | 32,486 compiled | `efd1c689af3d` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 32,486 compiled | `efd1c689af3d` | 25,941 | 25,463 | 26,425 |
-| `local` | `state_county` | 4,635 + 9,481 county rows = 14,116 compiled | `e4a55cd33508` | 4,635 | 4,584 | 4,380 |
+| `local` | `full` | 32,966 compiled | `80394b530c45` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 32,966 compiled | `80394b530c45` | 25,941 | 25,463 | 26,425 |
+| `local` | `state_county` | 4,686 + 9,481 county rows = 14,167 by that sum, not measured | not measured (`e4a55cd33508` before the returns with itemized deductions) | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -346,6 +352,24 @@ National `full` goes from 31,630 (`4b31698a34db`) to 34,204
 `state` and `totals` keep their counts and versions. `state_county` binds
 no district row.
 
+Then the returns with itemized deductions joined (microcosm#1731; [US
+target nesting](us-target-nesting.md), "Returns with itemized deductions
+under Table 2.1"): IRS column N04470 in the Historic Table 2 state and US
+packages and the district file, and the number of returns of Table 2.1,
+all of them with itemized deductions. The Table 2.1 row is the national
+control of the 51 state rows, which take its level, and 429 district rows
+nest in them. The Historic Table 2 US row binds nothing beside the Table 2.1
+row. National `full` goes from 34,204 (`00b5b3e501cc`) to 34,685
+(`9da04c4e9ef7`) and `national_state` from 6,353 (`2d3b382a0cdd`) to 6,405
+(`a4f42948d4ad`). Local `state` goes from 4,635 (`00ca78db03e7`) to 4,686
+(`d1cbcea18b34`), and with its population rows from 5,122 (`8cb56576e3ee`)
+to 5,173 (`8479d84025db`); local `full` and `state_cd` go from 32,486
+(`efd1c689af3d`) to 32,966 (`80394b530c45`). `totals` keeps its count and
+version. `state_county`, the rows of `state` and then the county rows, gains
+the same 51 state rows, 14,167 by that sum; the county rows are the return
+count and adjusted gross income only. It needs the pinned county facts,
+which were not at hand, so its count and version were not measured again.
+
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
 local run, the Vintage 2025 age groups), and 436 district rows, the shares
@@ -372,15 +396,18 @@ district age bands after them (microcosm#1731):
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
-| `state` | 5,400 compiled + 487 population = **5,887** | `c08a7f6ff7b2` (without population), `9b05e4bf4816` (with population) |
+| `state` | 5,451 compiled + 487 population = **5,938** | `6978fa6976ef` (without population), `391fa9400b34` (with population) |
 | `totals` | 918 compiled | `dfdfec16f1cc` |
-| `full` | 32,486 + 765 + 7,848 district bands = 41,099 compiled | `52ac9271cb0d` |
-| `state_cd` | 32,486 + 765 + 7,848 district bands = 41,099 compiled | `52ac9271cb0d` |
-| `state_county` | 5,400 + 9,481 county rows = 14,881 compiled | `d82bfb76ea45` |
+| `full` | 32,966 + 765 + 7,848 district bands = 41,579 compiled | `c02d9936085e` |
+| `state_cd` | 32,966 + 765 + 7,848 district bands = 41,579 compiled | `c02d9936085e` |
+| `state_county` | 5,451 + 9,481 county rows = 14,932 by that sum, not measured | not measured (`d82bfb76ea45` before the returns with itemized deductions) |
 
 Measured on 10 December 2026, at the merge of main, and again at the
 re-pin to Chronicle `00151520` (`d2e5028aedc9`, `2f7f840fdae4`,
-`29fff010c508` and `80acb104fc40` before; `totals` keeps its version).
+`29fff010c508` and `80acb104fc40` before; `totals` keeps its version), and
+again for the returns with itemized deductions, except `state_county`
+(microcosm#1731; 5,400 `c08a7f6ff7b2`, 5,887 `9b05e4bf4816` and 41,099
+`52ac9271cb0d` before).
 `test_us_target_sets.py` pins the five surfaces, and that the first rows of
 each are the surface without the clause, in the same order. Each mode also
 leaves out the compile's 18 country rows of `census_population`. The 487
@@ -399,7 +426,8 @@ district level out on purpose, so those modes keep their counts and
 versions, and their record of rows left out by level counts the 7,848
 bands. `full` and `state_cd` went from 30,677 (`ce8c13cf9a5f`) to 41,099
 (`52ac9271cb0d`): the 7,848 bands and the 2,574 district rows of the AGI
-classes.
+classes; and then to 41,579 (`c02d9936085e`) with the 51 state rows and 429
+district rows of the returns with itemized deductions.
 
 ### The state rows of the two production surfaces
 
@@ -408,7 +436,7 @@ builds use `state`. Their state rows, by family:
 
 | Family | `national` `national_state` | `local` `state` |
 |---|---:|---:|
-| `irs_soi` | 4,482 | 4,482 |
+| `irs_soi` | 4,533 | 4,533 |
 | `usda_snap` | 102 | 102 |
 | `cms_medicaid` | 132 | 51 (enrollment only) |
 | `census_population` | 918 (51 states × 18 age bands, Vintage 2024) | 51 (the sums of the Vintage 2025 age groups) |
@@ -416,7 +444,7 @@ builds use `state`. Their state rows, by family:
 | `ssa` | 102 | — |
 | `state_income_tax` | 44 | — |
 | `hhs_acf_tanf` | 29 | — |
-| **State rows** | **5,962** | **4,686** |
+| **State rows** | **6,013** | **4,737** |
 
 The two modes have the same IRS SOI state rows, with the same values.
 Neither keeps the SOI premium tax credit rows: the national build fits the
@@ -424,14 +452,14 @@ CMS ACA rows in their place, and the local build fits no ACA row yet
 (microcosm#1994). The state populations differ: the national build fits the
 Census Vintage 2024 age rows, and the local build the sums of the Vintage
 2025 age groups, both for July 1, 2024 (-0.03% in the US).
-`national_state` also has 391 country rows (335 of them IRS SOI). `local`
+`national_state` also has 392 country rows (336 of them IRS SOI). `local`
 `state` has none, and it has 436 district population rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
 
 The table is the local surface without the `age` clause. With it, `local`
 `state` has 816 `census_population` state rows: the 765 Vintage 2025 age
 groups (51 states × 15) and the 51 state totals, which are their sums. The
-compile makes both. Its state rows are then 5,451. The two products bind
+compile makes both. Its state rows are then 5,502. The two products bind
 different age rows: `national_state` the Vintage 2024 groups in 18 five-year
 bands, and `local` the Vintage 2025 groups in 15 bands (single years to age
 5, then 6 to 11, 12 to 17, 18 to 24, ten-year groups to 74, and 75 and over).
@@ -561,17 +589,18 @@ On the pinned feed:
 |---|---|---:|---|
 | `usda_snap` | `country` | 2 | every local mode |
 | `cms_medicaid` | `country` | 3 | every local mode |
-| `irs_soi` | `country` | 335 | every local mode |
-| `irs_soi` | `congressional_district` | 27,851 | `state` and `state_county` |
+| `irs_soi` | `country` | 336 | every local mode |
+| `irs_soi` | `congressional_district` | 28,280 | `state` and `state_county` |
 | `census_population` | `country` | 18 | every local mode, with the `age` clause on |
 | `census_population` | `congressional_district` | 7,848 | `state`, `totals` and `state_county`, with the `age` clause on |
 
 The SOI district rows are the rows that the compile nests (microcosm#1760):
-59 measures x 436 districts of the 119th Congress, less the 413 rows of the
+60 measures x 436 districts of the 119th Congress, less the 420 rows of the
 seven states that are at large on the district file's plan (the 118th), and
 the 34 rows of the three blocks outside the bridge's band, then the 2,574
 rows of the three AGI classes from $100,000 up (429 districts, returns and
-AGI). They were 25,277 until the AGI classes joined, and 20,987 (49
+AGI). They were 27,851 until the returns with itemized deductions joined
+(microcosm#1731), 25,277 until the AGI classes joined, and 20,987 (49
 measures, less 343 at-large rows) until ten measures left the deferred
 register (microcosm#1731). The `census_population` district rows are the
 ACS district age bands (see "With the `age` clause" above). Before the one
@@ -586,7 +615,9 @@ re-pin to `e24e290e`, 381 before the filer count's US row, 382 before the
 earned income credit took the level of Table 2.5 and one national row came
 to hold each column (fixes 1, 3 and 4 of microcosm#1760), and 337 before
 the merge of main, where the CMS ACA rows supersede the two US SOI premium
-tax credit rows in the local compile too (microcosm#1720). On the
+tax credit rows in the local compile too (microcosm#1720), and 335 before
+the Table 2.1 row of the returns with itemized deductions (microcosm#1731).
+On the
 previous pin, `41b2fb2`, the two SOI counts were 441 and 22,996, and at the
 re-pin to `13294b93` the country count was 402.
 

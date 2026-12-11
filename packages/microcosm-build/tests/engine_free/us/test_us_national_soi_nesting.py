@@ -1690,6 +1690,9 @@ PINNED_PAIRS = {
     "limited_state_local_taxes_returns": (1.013272, 0.9989),
     "real_estate_taxes_amount": (1.008324, 0.9989),
     "real_estate_taxes_claims": (1.015693, 0.9992),
+    # The returns with itemized deductions under the number of returns of
+    # Table 2.1 (microcosm#1731).
+    "itemized_deductions_returns": (1.011093, 0.9982),
     # Rows 1 and 2 of microcosm#1760: capital gains under Table 1.4 (a concept
     # bridge) and taxable interest under Table 1.4 since the re-pin to
     # Chronicle 00151520 (under Table 4.3, through a universe bridge, before).
@@ -1713,9 +1716,10 @@ PINNED_PAIRS = {
 #: the fourteen of microcosm#1243, the six charitable, SALT and real estate
 #: taxes measures, capital gains, taxable interest, the count of returns
 #: with the earned income credit (the file gives no amount), the four
-#: dividend measures (since the re-pin to Chronicle 00151520), and the
-#: returns with taxable income. Until microcosm#1731 the compile deferred the
-#: district rows of wages, taxable income, SALT and real estate taxes. Each
+#: dividend measures (since the re-pin to Chronicle 00151520), the returns
+#: with taxable income, and the returns with itemized deductions (since
+#: microcosm#1731). Until microcosm#1731 the compile deferred the district
+#: rows of wages, taxable income, SALT and real estate taxes. Each
 #: has 429 rows: 436 districts less the seven of the states that are at-large
 #: on the source plan, the 118th Congress's since the move to tax year 2023.
 #: The capital gains amount has 421: its rows in Arkansas and Iowa (four
@@ -1751,12 +1755,13 @@ PINNED_DISTRICT_ROWS = dict.fromkeys(
         "ordinary_dividends_returns",
         "qualified_dividends_amount",
         "qualified_dividends_returns",
+        "itemized_deductions_returns",
     ),
     429,
 ) | {"net_capital_gains_amount": 421}
 
 
-def test_the_pinned_feed_nests_the_thirty_one_pairs() -> None:
+def test_the_pinned_feed_nests_the_thirty_two_pairs() -> None:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
         pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned feed")
