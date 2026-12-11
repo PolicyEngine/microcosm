@@ -1,0 +1,154 @@
+{
+  "apprenticeship_levy.allowance": {
+    "type": "builtins.int",
+    "value": 15000
+  },
+  "apprenticeship_levy.rate": {
+    "type": "builtins.float",
+    "value": 0.005
+  },
+  "bank_surcharge.allowance": {
+    "type": "builtins.int",
+    "value": 100000000
+  },
+  "bank_surcharge.rate": {
+    "type": "builtins.float",
+    "value": 0.03
+  },
+  "business_rates.multipliers.high_value": {
+    "type": "builtins.float",
+    "value": 0.546
+  },
+  "business_rates.multipliers.high_value_threshold": {
+    "type": "builtins.int",
+    "value": 500000
+  },
+  "business_rates.multipliers.small_business": {
+    "type": "builtins.float",
+    "value": 0.499
+  },
+  "business_rates.multipliers.small_business_applies_to_empty_and_charities": {
+    "type": "builtins.bool",
+    "value": true
+  },
+  "business_rates.multipliers.small_business_rhl": {
+    "type": "builtins.float",
+    "value": 0.499
+  },
+  "business_rates.multipliers.small_business_threshold": {
+    "type": "builtins.int",
+    "value": 51000
+  },
+  "business_rates.multipliers.standard": {
+    "type": "builtins.float",
+    "value": 0.546
+  },
+  "business_rates.multipliers.standard_rhl": {
+    "type": "builtins.float",
+    "value": 0.546
+  },
+  "business_rates.reliefs.charity.rate": {
+    "type": "builtins.float",
+    "value": 0.8
+  },
+  "business_rates.reliefs.retail_hospitality_leisure.cap": {
+    "type": "builtins.int",
+    "value": 110000
+  },
+  "business_rates.reliefs.retail_hospitality_leisure.rate": {
+    "type": "builtins.float",
+    "value": 0.75
+  },
+  "business_rates.reliefs.small_business.full_relief_threshold": {
+    "type": "builtins.int",
+    "value": 12000
+  },
+  "business_rates.reliefs.small_business.rhl_full_relief_threshold": {
+    "type": "builtins.int",
+    "value": 12000
+  },
+  "business_rates.reliefs.small_business.rhl_taper_end_threshold": {
+    "type": "builtins.int",
+    "value": 15000
+  },
+  "business_rates.reliefs.small_business.taper_end_threshold": {
+    "type": "builtins.int",
+    "value": 15000
+  },
+  "constants.MONTHS_IN_YEAR": {
+    "type": "builtins.int",
+    "value": 12
+  },
+  "constants.WEEKS_IN_YEAR": {
+    "type": "builtins.int",
+    "value": 52
+  },
+  "corporation_tax.main_rate": {
+    "type": "builtins.float",
+    "value": 0.25
+  },
+  "corporation_tax.marginal_relief.fraction": {
+    "type": "builtins.float",
+    "value": 0.015
+  },
+  "corporation_tax.marginal_relief.lower_limit": {
+    "type": "builtins.int",
+    "value": 50000
+  },
+  "corporation_tax.marginal_relief.upper_limit": {
+    "type": "builtins.int",
+    "value": 250000
+  },
+  "corporation_tax.rd_relief.expenditure_credit.rate": {
+    "type": "builtins.float",
+    "value": 0.2
+  },
+  "corporation_tax.rd_relief.merged_scheme_in_effect": {
+    "type": "builtins.bool",
+    "value": true
+  },
+  "corporation_tax.small_profits_rate": {
+    "type": "builtins.float",
+    "value": 0.19
+  },
+  "corporation_tax.small_profits_rate_applies": {
+    "type": "builtins.bool",
+    "value": true
+  },
+  "national_insurance.class_1.employer_scale.components[1].rate": {
+    "type": "builtins.float",
+    "value": 0.138
+  },
+  "national_insurance.class_1.employer_scale.components[1].threshold": {
+    "type": "builtins.int",
+    "value": 175
+  },
+  "national_insurance.employment_allowance.amount": {
+    "type": "builtins.int",
+    "value": 5000
+  },
+  "national_insurance.employment_allowance.excludes_single_director_companies": {
+    "type": "builtins.bool",
+    "value": true
+  },
+  "national_insurance.employment_allowance.prior_year_liabilities_limit": {
+    "type": "builtins.int",
+    "value": 100000
+  },
+  "vat.partial_exemption.rounding_threshold": {
+    "type": "builtins.int",
+    "value": 400000
+  },
+  "vat.reduced_rate": {
+    "type": "builtins.float",
+    "value": 0.05
+  },
+  "vat.registration.threshold": {
+    "type": "builtins.int",
+    "value": 90000
+  },
+  "vat.standard_rate": {
+    "type": "builtins.float",
+    "value": 0.2
+  }
+}

@@ -172,6 +172,10 @@ from microcosm.build.uk_runtime.firm_table import (
     uk_firm_sic_sections,
     validate_uk_firm_table,
 )
+from microcosm.build.uk_runtime.firm_tax_totals import (
+    check_uk_firm_tax_totals,
+    uk_firm_tax_totals_record,
+)
 from microcosm.build.uk_runtime.firm_vat_composition import (
     UK_FIRM_VAT_COMPOSITION_STATUS,
     add_uk_firm_vat_composition_columns,
@@ -313,6 +317,7 @@ def build_uk_firm_dataset(
     abs_check_dir: str | Path | None = None,
     paye_rti_check: bool = False,
     rti_section_dir: str | Path | None = None,
+    tax_totals_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -386,6 +391,13 @@ def build_uk_firm_dataset(
     (``tests/fixtures/uk/firm_rti_section_2024_25``) and adds the
     report-only ``by_section`` to ``uk_firm_paye_rti_check``. It runs after
     the solve and changes no weight or column.
+    ``tax_totals_dir`` (tier 2 step T2, ``firm_tax_totals.py``) holds the
+    official tax figures on stated bases
+    (``tests/fixtures/uk/firm_tax_totals_2024_25``) and adds the check-only
+    ``uk_firm_tax_totals``: the seven firm taxes under the rule doubles of
+    ``firm_tax_doubles.py`` on the written table, their components, taxes by
+    section, totals against the official figures and the weight baselines.
+    It runs after the table is written and changes no weight or column.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
@@ -414,6 +426,7 @@ def build_uk_firm_dataset(
         ("paybill_anchor_dir", paybill_anchor_dir),
         ("rd_tax_credits_dir", rd_tax_credits_dir),
         ("rti_section_dir", rti_section_dir),
+        ("tax_totals_dir", tax_totals_dir),
     ):
         if directory is not None and config.data_vintage != "2024-25":
             raise ValueError(
@@ -426,6 +439,13 @@ def build_uk_firm_dataset(
         check_uk_firm_paye_rti_check(
             paybill_anchor_dir=paybill_anchor_dir, attributes_dir=attributes_dir
         )
+    tax_totals_source = (
+        check_uk_firm_tax_totals(
+            tax_totals_dir=tax_totals_dir, data_vintage=config.data_vintage
+        )
+        if tax_totals_dir is not None
+        else None
+    )
     rti_section_source = (
         check_uk_firm_rti_section_check(
             rti_section_dir=rti_section_dir, paye_rti_check=paye_rti_check
@@ -984,6 +1004,13 @@ def build_uk_firm_dataset(
     if consumption_source is not None:
         uk_firm_division_coicop_shares(consumption_source).to_csv(
             output / UK_FIRM_DIVISION_COICOP_SHARES_FILE, float_format="%.12g"
+        )
+    if tax_totals_source is not None:
+        receipt["inputs"]["tax_totals"] = {
+            tax_totals_source.file: tax_totals_source.sha256
+        }
+        receipt["uk_firm_tax_totals"] = uk_firm_tax_totals_record(
+            written, tax_totals_source
         )
     receipt = _json_safe(receipt)
     receipt_path = output / UK_FIRM_RECEIPT_FILE

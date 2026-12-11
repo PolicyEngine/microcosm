@@ -179,6 +179,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--tax-totals-dir",
+        type=Path,
+        default=None,
+        help=(
+            "directory with tax_total_bases.csv: record the seven firm taxes "
+            "under the rule doubles against official figures (tier 2 step T2; "
+            "check only, runs after the table is written)"
+        ),
+    )
+    parser.add_argument(
         "--abs-check-dir",
         type=Path,
         help=(
@@ -291,6 +301,7 @@ def main(argv: list[str] | None = None) -> int:
         abs_check_dir=args.abs_check_dir,
         paye_rti_check=args.paye_rti_check,
         rti_section_dir=args.rti_section_dir,
+        tax_totals_dir=args.tax_totals_dir,
     )
     receipt = built["receipt"]
     print(
