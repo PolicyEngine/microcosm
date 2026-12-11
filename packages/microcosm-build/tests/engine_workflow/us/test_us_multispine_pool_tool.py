@@ -411,8 +411,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # compiled clauses of each local mode replace its built population
             # entry, and the ladder population's source text changes
             # (microcosm#1760, decision 4).
-            # microcosm#1911's zcta/school_district arrays (geography_ladder) move it again.
-            "spec_sha256": '9ca3fd5195a0354231e7a628ac8ec4e938163d827c189ca9ca536a40d8d7ce28',
+            # Counting own children within person_household_id in scf_wealth
+            # and scf_auto_loans moves it again through the seed protocol.
+            "spec_sha256": '98e82f756c34c9d21afefb0205588d70a9fb6f46643e16e962e6fa9d015af8dc',
         },
     }
 

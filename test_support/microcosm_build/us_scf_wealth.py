@@ -48,6 +48,7 @@ from microcosm.build.us_runtime import (
     with_us_scf_wealth_inputs,
 )
 from microcosm.build.us_runtime.scf_wealth import (
+    _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION,
     SCF_2022_INCOME_LAG_FACTOR,
     SCF_MASKED_BUSINESS_LOSS,
     _decode_scf_business_farm_rental_income,
