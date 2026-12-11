@@ -22,9 +22,9 @@ from microcosm.build.spec_engine.inventory_coverage import (
     build_inventory_coverage,
 )
 from microcosm.build.spec_engine.legacy_adapter import compile_to_legacy_payload
-from microcosm.build.spec_engine.loader import load_bundle
 from microcosm.build.spec_engine.model import ResolvedSpec, ResourceKind, freeze_json
 from microcosm.build.us_runtime import worker_identity as worker_identity_module
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
 EXPECTED_CHECKS = {
     "acs_group_predictors_exact",
@@ -145,7 +145,7 @@ EXPECTED_COUNTS = {
 
 @pytest.fixture(scope="module")
 def resolved_us() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")
