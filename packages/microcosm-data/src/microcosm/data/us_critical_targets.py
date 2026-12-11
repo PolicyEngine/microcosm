@@ -87,6 +87,13 @@ US_CRITICAL_CREDIT_MAX_ABS_RELATIVE_ERROR = 0.15
 US_CRITICAL_DEDUCTION_MAX_ABS_RELATIVE_ERROR = 0.15
 US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR = 0.25
 
+#: A Historic Table 2 row is named in both of its tax years: tax year 2022, the
+#: file of the releases before microcosm#1760, and tax year 2023, the file of
+#: the feed since. A release carries one of them. Where a newer national table
+#: now holds the level of a row that a requirement names (microcosm#1760: the
+#: national-to-state pairs of decision 2, and fix 3), that row binds no target,
+#: so the requirement also names the newer table's row. It keeps the old
+#: names, so the releases published before still pass.
 US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
     USCriticalTargetFitRequirement(
         requirement_id="federal_income_tax_amount",
@@ -94,6 +101,7 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         max_abs_relative_error=0.05,
         names=(
             "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024",
+            "irs_soi.ty2023.historic_table_2.us.all.income_tax_liability_amount@2024",
         ),
         families=("irs_soi",),
         target_roles=("federal_income_tax_total",),
@@ -104,6 +112,7 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         max_abs_relative_error=US_CRITICAL_CREDIT_MAX_ABS_RELATIVE_ERROR,
         names=(
             "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_returns@2024",
+            "irs_soi.ty2023.historic_table_2.us.all.income_tax_liability_returns@2024",
         ),
     ),
     USCriticalTargetFitRequirement(
@@ -121,7 +130,10 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         requirement_id="ctc_amount",
         label="Child Tax Credit amount",
         max_abs_relative_error=US_CRITICAL_CREDIT_MAX_ABS_RELATIVE_ERROR,
-        names=("irs_soi.ty2022.historic_table_2.us.all.ctc_amount@2024",),
+        names=(
+            "irs_soi.ty2022.historic_table_2.us.all.ctc_amount@2024",
+            "irs_soi.ty2023.historic_table_2.us.all.ctc_amount@2024",
+        ),
         families=("irs_soi",),
         target_roles=("ctc_total",),
     ),
@@ -129,19 +141,28 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         requirement_id="ctc_claims",
         label="Child Tax Credit claims",
         max_abs_relative_error=US_CRITICAL_CREDIT_MAX_ABS_RELATIVE_ERROR,
-        names=("irs_soi.ty2022.historic_table_2.us.all.ctc_claims@2024",),
+        names=(
+            "irs_soi.ty2022.historic_table_2.us.all.ctc_claims@2024",
+            "irs_soi.ty2023.historic_table_2.us.all.ctc_claims@2024",
+        ),
     ),
     USCriticalTargetFitRequirement(
         requirement_id="actc_amount",
         label="Additional Child Tax Credit amount",
         max_abs_relative_error=US_CRITICAL_CREDIT_MAX_ABS_RELATIVE_ERROR,
-        names=("irs_soi.ty2022.historic_table_2.us.all.actc_amount@2024",),
+        names=(
+            "irs_soi.ty2022.historic_table_2.us.all.actc_amount@2024",
+            "irs_soi.ty2023.historic_table_2.us.all.actc_amount@2024",
+        ),
     ),
     USCriticalTargetFitRequirement(
         requirement_id="actc_claims",
         label="Additional Child Tax Credit claims",
         max_abs_relative_error=US_CRITICAL_CREDIT_MAX_ABS_RELATIVE_ERROR,
-        names=("irs_soi.ty2022.historic_table_2.us.all.actc_claims@2024",),
+        names=(
+            "irs_soi.ty2022.historic_table_2.us.all.actc_claims@2024",
+            "irs_soi.ty2023.historic_table_2.us.all.actc_claims@2024",
+        ),
     ),
     USCriticalTargetFitRequirement(
         requirement_id="eitc_amount",
@@ -150,6 +171,10 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         names=(
             "irs_soi.ty2024.filing_season_week47.eitc_all_returns."
             "earned_income_credit.total_earned_income_credit_amount@2024",
+            # Fix 3 of microcosm#1760: Table 2.5 holds the national level, and
+            # the partial-year filing-season rows bind no target.
+            "irs_soi.ty2023.table_2_5.eitc_all_returns.total."
+            "total_earned_income_credit_amount@2024",
         ),
     ),
     USCriticalTargetFitRequirement(
@@ -159,6 +184,8 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         names=(
             "irs_soi.ty2024.filing_season_week47.eitc_all_returns."
             "earned_income_credit.total_earned_income_credit_returns@2024",
+            "irs_soi.ty2023.table_2_5.eitc_all_returns.total."
+            "total_earned_income_credit_returns@2024",
         ),
     ),
     USCriticalTargetFitRequirement(
@@ -172,6 +199,7 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         names=(
             "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays@2024",
             "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount@2024",
+            "irs_soi.ty2023.historic_table_2.us.all.premium_tax_credit_amount@2024",
         ),
     ),
     USCriticalTargetFitRequirement(
@@ -185,6 +213,7 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         names=(
             "cms_aca.oep2024.state_marketplace.us.aptc_recipients@2024",
             "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_returns@2024",
+            "irs_soi.ty2023.historic_table_2.us.all.premium_tax_credit_returns@2024",
         ),
     ),
     USCriticalTargetFitRequirement(
@@ -194,6 +223,12 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         names=(
             "irs_soi.ty2022.historic_table_2.us.all."
             "taxable_social_security_amount@2024",
+            "irs_soi.ty2023.historic_table_2.us.all."
+            "taxable_social_security_amount@2024",
+            # Decision 2 of microcosm#1760 (microcosm#1791): Table 1.4 holds
+            # the national level, and the Historic Table 2 US row binds no
+            # target.
+            "irs_soi.ty2023.table_1_4.all.taxable_social_security_amount@2024",
         ),
     ),
     USCriticalTargetFitRequirement(
@@ -203,6 +238,9 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         names=(
             "irs_soi.ty2022.historic_table_2.us.all."
             "taxable_social_security_returns@2024",
+            "irs_soi.ty2023.historic_table_2.us.all."
+            "taxable_social_security_returns@2024",
+            "irs_soi.ty2023.table_1_4.all.taxable_social_security_returns@2024",
         ),
     ),
     USCriticalTargetFitRequirement(
@@ -211,6 +249,7 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         max_abs_relative_error=US_CRITICAL_DEDUCTION_MAX_ABS_RELATIVE_ERROR,
         names=(
             "irs_soi.ty2022.historic_table_2.us.all.itemized_deductions_amount@2024",
+            "irs_soi.ty2023.historic_table_2.us.all.itemized_deductions_amount@2024",
             "irs_soi.ty2023.table_2_1.itemized_all_returns.all."
             "total_itemized_deductions_amount@2024",
         ),
@@ -224,6 +263,8 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         max_abs_relative_error=0.10,
         names=(
             "irs_soi.ty2022.historic_table_2.us.all."
+            "limited_state_local_taxes_amount@2024",
+            "irs_soi.ty2023.historic_table_2.us.all."
             "limited_state_local_taxes_amount@2024",
             "irs_soi.ty2023.table_2_1.itemized_all_returns.all."
             "limited_state_local_taxes_amount@2024",
@@ -252,6 +293,7 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         max_abs_relative_error=0.25,
         names=(
             "irs_soi.ty2022.historic_table_2.us.all.medical_dental_expense_amount@2024",
+            "irs_soi.ty2023.historic_table_2.us.all.medical_dental_expense_amount@2024",
         ),
         families=("irs_soi",),
         target_roles=("medical_expense_deduction_total",),

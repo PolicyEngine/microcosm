@@ -34,6 +34,12 @@ us_runtime/us_cd_plan_registry.provenance.json
     # Smoke run over a few states (no ladder check, not publishable):
     uv run python tools/build_us_cd_plan_registry_artifact.py \\
         --out /tmp/cd_plans_smoke.npz --states 10,29,37
+
+    # The plans of the Census block equivalency files only, for the
+    # 118th -> 119th crosswalk (not publishable; see --plans):
+    uv run python tools/build_us_cd_plan_registry_artifact.py \\
+        --out build/us/us_cd_plan_registry_2020_118_119.npz \\
+        --plans 118th_congress,119th_congress
 """
 
 from __future__ import annotations
@@ -265,6 +271,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--states",
         help="Comma-separated state FIPS subset (smoke runs; not publishable).",
+    )
+    parser.add_argument(
+        "--plans",
+        help=(
+            "Comma-separated subset of the registered plans, e.g. "
+            "118th_congress,119th_congress. Not the published artifact: "
+            "check_cd_plan_registry_plans_against_receipt accepts its plans "
+            "where their sources and summary equal the pinned receipt's."
+        ),
     )
     parser.add_argument(
         "--block-ladder",
@@ -628,7 +643,18 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(f"Unknown state FIPS in --states: {sorted(unknown)}")
     states = [s for s in US_STATES if selected_fips is None or s[0] in selected_fips]
     selected = {fips for fips, _, _ in states}
-    _log(f"Building the US CD plan registry for {len(states)} state(s)")
+    registered = ("117th_congress", *CENSUS_BEFS)
+    plans = (
+        set(registered)
+        if args.plans is None
+        else {value.strip() for value in args.plans.split(",")}
+    )
+    if unknown_plans := plans - set(registered):
+        raise SystemExit(f"Unknown plan in --plans: {sorted(unknown_plans)}")
+    _log(
+        f"Building the US CD plan registry for {len(states)} state(s), "
+        f"plans {sorted(plans)}"
+    )
 
     _check_apportionment(args.cache_dir)
 
@@ -638,10 +664,11 @@ def main(argv: list[str] | None = None) -> None:
 
     assignments: dict[str, CdBlockAssignment] = {}
     specs: dict[str, dict[str, Any]] = {}
-    assignments["117th_congress"], specs["117th_congress"] = _plan_117th(
-        states, args.cache_dir
-    )
-    if NC_FIPS in selected:
+    if "117th_congress" in plans:
+        assignments["117th_congress"], specs["117th_congress"] = _plan_117th(
+            states, args.cache_dir
+        )
+    if "117th_congress" in plans and NC_FIPS in selected:
         _log("  carrying North Carolina's 2019 plan onto 2020 blocks")
         nc_plan, nc_deviation, nc_sources = _nc_117th(
             assignments["117th_congress"], block_geoid, population, args.cache_dir
@@ -661,6 +688,8 @@ def main(argv: list[str] | None = None) -> None:
         )
     census_state_files: dict[str, set[str]] = {}
     for plan in CENSUS_BEFS:
+        if plan not in plans:
+            continue
         _log(f"  parsing {plan}")
         assignments[plan], specs[plan], census_state_files[plan] = (
             _plan_from_census_bef(plan, args.cache_dir, selected)
@@ -672,6 +701,8 @@ def main(argv: list[str] | None = None) -> None:
         ("118th_congress", "119th_congress"),
         ("119th_congress", "120th_congress"),
     ):
+        if previous not in assignments or plan not in assignments:
+            continue
         changed = _changed_states(assignments[previous], assignments[plan])
         expected = census_state_files[plan] & selected
         if changed != expected:
@@ -681,10 +712,17 @@ def main(argv: list[str] | None = None) -> None:
             )
 
     for plan, substitutions in STATE_SUBSTITUTIONS.items():
+        if plan not in assignments:
+            continue
         deviations = specs[plan].setdefault("known_deviations", {})
         for state, substitution in sorted(substitutions.items()):
             if state not in selected:
                 continue
+            if substitution["from_plan"] not in assignments:
+                raise SystemExit(
+                    f"{plan}: state {state} is taken from "
+                    f"{substitution['from_plan']}; --plans must include it."
+                )
             donor = assignments[substitution["from_plan"]].for_state(state)
             assignments[plan] = replace_state_assignments(
                 assignments[plan], donor, state_fips=state
@@ -725,6 +763,8 @@ def main(argv: list[str] | None = None) -> None:
 
     registry = load_us_cd_plan_registry(args.out)  # self-check: re-validates
     for plan in CENSUS_BEFS:
+        if plan not in assignments:
+            continue
         for geoid, split in CENSUS_BLOCK_SPLITS[plan].items():
             block = int(geoid)
             if f"{block // 10**13:02d}" not in selected:

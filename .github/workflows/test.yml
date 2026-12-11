@@ -31,12 +31,26 @@ defaults:
 # Every job sets timeout-minutes (GitHub's default is 360) so a hung test
 # frees its runner from the org's shared 60-runner pool. Each cap starts from
 # the job's slowest successful leg from 2026-11-19 to 2026-11-26 and rounds up
-# to a multiple of 5 minutes: 1.5 times that leg for engine-free (158 minutes)
-# and engine-us (106), twice it for engine-uk (67) and integration-uk (9), and
-# for each shorter job at least 5 minutes and at least twice its slowest run.
-# The engine-uk-after-merge cap is about 1.6x its expected leg: microcosm#931's
-# clone-first H2 test runs about 2.6 times as long as the H2 parity test (10
-# minutes in engine-uk), so about 27 minutes, plus the sync.
+# to a multiple of 5 minutes: twice that leg for integration-uk (9 minutes),
+# and for each shorter job at least 5 minutes and at least twice its slowest
+# run. The engine-uk-after-merge cap is about 1.6x its expected leg:
+# microcosm#931's clone-first H2 test runs about 2.6 times as long as the H2
+# parity test (10 minutes in engine-uk), so about 27 minutes, plus the sync.
+#
+# engine-free, engine-us and engine-uk split their test files into shards
+# (microcosm#2006), and each cap is about 1.5 times a shard's expected leg.
+# tools/ci_test_plan.py splits each job's files by the seconds
+# tools/ci_test_file_seconds.json records, and each leg's `list-job` refuses
+# to list its shard unless the shards run each of the job's files once. Each
+# leg uploads pytest's JUnit XML reports, from which record-file-seconds
+# rewrites the table. engine-us shards: in 5 shards, with
+# light batches before workflow files, they took 25 to 37 minutes on #2027.
+# In 8 shards, with the slowest workflow files split and the runner starting
+# the longest task first, replaying the recorded seconds gives 19 to 22
+# minutes. engine-uk shards took 16 to 20 minutes on #2027. engine-free: the
+# job took about 70 minutes on #2027. With every file counted equally, its
+# first sharded run's shards took 9 to 22 minutes; the table now records the
+# files of the shards that passed there.
 
 # Every job names its runner image. `ubuntu-latest` is whichever image GitHub
 # assigns: on 2026-11-10 it gave one engine-free job ubuntu-26.04 and another
@@ -81,11 +95,12 @@ jobs:
 
   engine-free:
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.13", "3.14"]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -94,17 +109,25 @@ jobs:
       - name: Sync workspace without country engines
         run: uv sync --all-packages --locked
       - name: Run engine-free tests
-        run: bash tools/run_engine_free_tests.sh
+        run: bash tools/run_engine_free_tests.sh ${{ matrix.shard }}
+      - name: Upload the shard's JUnit XML reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-free-shard-${{ matrix.shard }}-python-${{ matrix.python-version }}
+          path: test-reports/
+          if-no-files-found: warn
 
   engine-us:
     needs: select-countries
     if: needs['select-countries'].outputs.run_us == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 160
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.13", "3.14"]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -113,7 +136,7 @@ jobs:
       - name: Sync workspace with the US engine
         run: uv sync --all-packages --locked --extra us
       - name: Run US engine tests
-        run: bash tools/run_engine_us_tests.sh
+        run: bash tools/run_engine_us_tests.sh ${{ matrix.shard }}
       - name: Add US engine timings to the job summary
         if: always()
         run: bash tools/add_engine_us_timing_summary.sh
@@ -121,21 +144,29 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: engine-us-timings-${{ matrix.python-version }}
+          name: engine-us-timings-${{ matrix.python-version }}-${{ matrix.shard }}
           path: |
             engine-us-timings.json
             engine-us-timings.md
+          if-no-files-found: warn
+      - name: Upload the shard's JUnit XML reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-us-shard-${{ matrix.shard }}-python-${{ matrix.python-version }}
+          path: test-reports/
           if-no-files-found: warn
 
   engine-uk:
     needs: select-countries
     if: needs['select-countries'].outputs.run_uk == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 135
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.13", "3.14"]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -144,7 +175,14 @@ jobs:
       - name: Sync workspace with the UK engine
         run: uv sync --all-packages --locked --extra uk
       - name: Run UK engine tests
-        run: bash tools/run_engine_uk_tests.sh
+        run: bash tools/run_engine_uk_tests.sh engine-uk ${{ matrix.shard }}
+      - name: Upload the shard's JUnit XML reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-uk-shard-${{ matrix.shard }}-python-${{ matrix.python-version }}
+          path: test-reports/
+          if-no-files-found: warn
 
   engine-uk-after-merge:
     # UK engine tests too slow for every pull request run on pushes to main
@@ -226,7 +264,8 @@ jobs:
     # succeeded and reported `false` for its country, or skipped because it
     # runs after merge and the run is not a push. A skipped matrix job
     # reports under its unexpanded name, so a ruleset cannot require engine-us
-    # or engine-uk by name. GitHub reports a skipped required check as passing,
+    # or engine-uk by name, and it names only the engine-free shard that runs
+    # the plan's own tests. GitHub reports a skipped required check as passing,
     # so ci runs with `if: always()`. verify-workflow refuses any other shape
     # of this job, and the plan's tests, which engine-free runs, fail on one.
     if: always()

@@ -96,8 +96,10 @@ def test_uk_spine_graph_contains_every_manifest_stage() -> None:
     # authority, after private_rent and just before was_wealth; and
     # microcosm#1095 uc_new_claimant_draw last, after
     # trading_allowance_receipts; and B1 of microcosm#1710
-    # uc_housing_costs_claim after uc_limited_capability.
-    assert len(expected) == 65
+    # uc_housing_costs_claim after uc_limited_capability; and microcosm#1765
+    # frs_year_aging after frs_annual_income_spells, and
+    # scottish_council_tax_level after it.
+    assert len(expected) == 67
     assert "frs_brma" not in expected
     assert "regional_home_values" not in expected
     assert {"frs_hmrc_retained_leaves", "hmrc_spi_income"}.isdisjoint(expected)
@@ -396,8 +398,10 @@ def _imported_module_names(module) -> set[str]:
 #: module and their walks reach none, which the test below checks, so they need
 #: not bind them, and frs_employment stays the next test's control
 #: (microcosm#931; the rule's name-only exemption, as for the copy-id table).
+# frs_relationships left the list when it began to band its grid repairs'
+# receipt (the review of #1838): it counts now.
 _COUNTING_NAME_ONLY_STAGES = frozenset(
-    {"frs_education", "frs_employment", "frs_legacy_proxies", "frs_relationships"}
+    {"frs_education", "frs_employment", "frs_legacy_proxies"}
 )
 
 
@@ -493,13 +497,6 @@ _COPY_ID_TABLE_NAME_ONLY_STAGES = frozenset(
         "company_cars",
         "etb_services",
         "etb_vat",
-        "frs_annual_income_spells",
-        "frs_council_tax",
-        "frs_disability",
-        "frs_education",
-        "frs_employment",
-        "frs_legacy_proxies",
-        "frs_relationships",
         "isa_subscriptions",
         "lcfs_consumption",
         "nts_bus_travel",
@@ -522,6 +519,7 @@ _COPY_ID_TABLE_FREE_HELPER_FUNCTIONS = frozenset(
     {
         "fill_support_channel_from_source",
         "frs_interview_dates",
+        "frs_tab_artifacts",
         "latent_attribute_tolerance",
         "normalize_ids",
         "read_pinned_tab",
@@ -602,7 +600,11 @@ def test_copy_id_table_changes_invalidate_every_stage_that_reads_it(monkeypatch)
     ]
     controls = [
         graph.node(stage).kernel
-        for stage in ("frs_council_tax", "hmrc_cgt_gains_spine", "isa_subscriptions")
+        for stage in (
+            "uc_limited_capability",
+            "hmrc_cgt_gains_spine",
+            "isa_subscriptions",
+        )
     ]
     before = {ref: registry.implementation_hash(ref) for ref in affected + controls}
     helper_path = Path(copy_id_table.__file__).resolve()
@@ -615,14 +617,19 @@ def test_copy_id_table_changes_invalidate_every_stage_that_reads_it(monkeypatch)
         return content
 
     monkeypatch.setattr(Path, "read_bytes", changed_helper_bytes)
-    # Eleven: the geographic clones mint their ids in the table's
+    # Twenty-two: the geographic clones mint their ids in the table's
     # geographic_support field, and regional_home_values, which read clone 0
     # from it, retired. The area stages read the root's decile and band flag
     # from frs_area_draw_columns, which holds names alone, so they bind
-    # neither frs_spine nor the table (microcosm#931).
+    # neither frs_spine nor the table (microcosm#931). The six stages that
+    # join a pooled FRS year's raw tabs mint the tabs' ids in its vintage
+    # field, the geography keys (geographic_identity, spi_copy_areas) clear
+    # those digits from each source id, and the two stages with year rules
+    # (frs_disability, frs_education_grant_split) and the year ager
+    # (frs_year_aging) split a pooled frame by them (microcosm#1765).
     assert "geographic_expand" in stages
     assert "regional_home_values" not in stages
-    assert len(affected) == 11
+    assert len(affected) == 22
     for ref in affected:
         assert registry.implementation_hash(ref) != before[ref], ref
     for ref in controls:
@@ -3589,6 +3596,16 @@ _SPINE_BUILD_ADAPTERS: dict[tuple[str, str], str] = {
     ("microcosm.build.uk_runtime.spine_build", "_GraphSourceTransform"): (
         "builds the stage's own transform from the node's declared sources and calls it"
     ),
+    ("microcosm.build.uk_runtime.spine_build", "_FRSYearsTransform"): (
+        "builds the stage's own transform from the node's declared sources, once "
+        "per pooled FRS year through frs_pool, which the stage's node binds "
+        "(microcosm#1765)"
+    ),
+    ("microcosm.build.uk_runtime.spine_build", "_frs_year_rules"): (
+        "returns the stage's own transform for one FRS year, or builds it once "
+        "per pooled year at that year's survey year through frs_pool, which the "
+        "stage's node binds (microcosm#1765)"
+    ),
     ("microcosm.build.observation", "ObservedTransform"): (
         "times the wrapped transform's call and records its frames' sizes, and "
         "forwards every other attribute, the declared modules included (checked)"
@@ -3602,6 +3619,8 @@ _SPINE_BUILD_ADAPTERS: dict[tuple[str, str], str] = {
 _SPINE_BUILD_WRAPPERS = frozenset(
     {
         ("microcosm.build.uk_runtime.spine_build", "_GraphSourceTransform"),
+        ("microcosm.build.uk_runtime.spine_build", "_FRSYearsTransform"),
+        ("microcosm.build.uk_runtime.spine_build", "_frs_year_rules"),
         ("microcosm.build.uk_runtime.national_sampling", "UKSampledSpineRootTransform"),
     }
 )

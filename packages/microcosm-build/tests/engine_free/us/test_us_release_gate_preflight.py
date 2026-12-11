@@ -1472,11 +1472,11 @@ def test__load_ledger_target_specs__compiles_the_pinned_feed() -> None:
             default_congressional_district_vintage_crosswalk_path()
         ),
     )
-    # The district file lists West Virginia's three districts of the 117th
-    # plan, and the crosswalk gives the two of the current plan. Since
-    # Chronicle 13294b93 the district file has no state row of its own (the
-    # ``wv_total`` row of the feeds before), so the state row is Historic
-    # Table 2's.
+    # The district file lists West Virginia's districts of its own plan (the
+    # 118th since the feed moved to tax year 2023, microcosm#1760), and the
+    # crosswalk gives the two of the current plan. Since Chronicle 13294b93
+    # the district file has no state row of its own (the ``wv_total`` row of
+    # the feeds before), so the state row is Historic Table 2's.
     measure = "net_capital_gains_returns"
     districts = {
         spec.name.split(".current_cd.")[1].split(".")[0]

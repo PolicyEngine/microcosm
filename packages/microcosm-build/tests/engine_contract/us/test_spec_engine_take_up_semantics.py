@@ -127,11 +127,11 @@ def test_generated_take_up_has_closed_coherent_semantics() -> None:
 
     load_schema_registry().validate(take_up, "take_up.schema.json")
     validate_take_up_semantics(take_up, sources_document=sources)
-    assert len(take_up["programs"]) == 21
+    assert len(take_up["programs"]) == 24
 
     steps = list(_steps(take_up))
-    assert len(steps) == 32
-    assert sum("source_operation_ref" in step for _, step in steps) == 18
+    assert len(steps) == 37
+    assert sum("source_operation_ref" in step for _, step in steps) == 21
 
 
 def test_source_backed_steps_are_thin_resolved_references() -> None:

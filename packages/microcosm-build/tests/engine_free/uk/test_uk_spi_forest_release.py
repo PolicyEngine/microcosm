@@ -133,16 +133,19 @@ from test_support.microcosm_build.uk_spi_forest_release import (
 #: quantile-forest 1.5.0 the in-sample scenario's digests changed and the
 #: cross-fitted scenario's person digest did not. The receipts' digests also
 #: carry the gift anchor's basis text, which says that its factors are clone
-#: 0's (microcosm#1815). Linux x86_64 is not recorded.
+#: 0's (microcosm#1815), and the dominant-draw redraw's receipt
+#: (microcosm#1765), which is None without the rule: without it the earlier
+#: receipts' digests come back and the person table does not move. Linux
+#: x86_64 is not recorded.
 _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
     ("Darwin", "arm64"): {
         "in_sample": {
             "person": "c0b2e89071615ff012d0c63ca00a996eb0a718cb47a64d3b04f700aecf868260",
-            "receipts": "896941a9a422434557113308118a97245558a7adbba5b732dcf2121870d24fd9",
+            "receipts": "c9097602df0e858c3d8239671f6f65952d7133dce69c2aa87abe5399efbcd75d",
         },
         "cross_fitted_levels": {
             "person": "cf62d8a754218d47a76226eb1dda4bff1399054ce74bcd3dc3d034a0d21a7135",
-            "receipts": "2080867d12d3ca20223b43689cbce0d60c593f9abd2943bb4203b85cd0ccb863",
+            "receipts": "4b1082d7da6c0a980a82dcee072410882bb80efb63761d4d5f49de062175f8cb",
         },
     },
 }

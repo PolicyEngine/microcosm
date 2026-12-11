@@ -32,6 +32,7 @@ from microcosm.build.spec_engine.compiler_ir import compile_spec
 from microcosm.build.trace import canonical_json_bytes
 from microcosm.build.uk_runtime import terminal_gates, weighted_integrity
 from microcosm.data.contract import publishes_to_build_folder, required_release_files
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.microcosm_data.build_folders import BE_RELEASE_IDS
 from test_support.paths import paths_for
 
@@ -1129,6 +1130,10 @@ class TestUKCountryPackage:
             "efrs_parity_known_gaps.json",
             "efrs_parity_reference.json",
             "frs_release.json",
+            # microcosm#1765: the FRS year ager's declaration and its pinned
+            # engine levels.
+            "frs_record_aging.json",
+            "frs_record_aging_engine_pins.json",
             "chronicle_feed.json",
             "gates.json",
             "brma_private_rented_households.json",
@@ -1300,8 +1305,9 @@ class TestUKCountryPackage:
         # council_tax_localise after private_rent, just before was_wealth;
         # microcosm#1095 uc_new_claimant_draw last, after
         # trading_allowance_receipts; B1 of microcosm#1710 uc_housing_costs_claim
-        # after uc_limited_capability.
-        assert len(spec.sources.stages) == 65
+        # after uc_limited_capability; microcosm#1765 frs_year_aging after
+        # frs_annual_income_spells, and scottish_council_tax_level after it.
+        assert len(spec.sources.stages) == 67
         assert not {
             "frs_hmrc_retained_leaves",
             "hmrc_spi_income",
@@ -1341,6 +1347,10 @@ class TestExistingPackagesGeneralize:
             "efrs_parity_known_gaps.json",
             "efrs_parity_reference.json",
             "frs_release.json",
+            # microcosm#1765: the FRS year ager's declaration and its pinned
+            # engine levels.
+            "frs_record_aging.json",
+            "frs_record_aging_engine_pins.json",
             "chronicle_feed.json",
             "gates.json",
             "brma_private_rented_households.json",
@@ -2830,7 +2840,7 @@ def test_catalog_carries_a_country_currency_into_the_compiled_inventory(
             for row in compile_spec(spec).to_wire()["typed_inventory"]["columns"]
         }
 
-    shipped = units(load_bundle(country))
+    shipped = units(packaged_bundle(country))
     changed = units(load_bundle(_package_with_catalog_unit(tmp_path, country, unit)))
     # The helper edits the first authored count column; bind the compiled
     # change to that source key, so a wrong-row edit cannot pass.
