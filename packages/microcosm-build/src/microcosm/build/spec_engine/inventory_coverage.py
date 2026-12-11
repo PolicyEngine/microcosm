@@ -461,8 +461,11 @@ EXPECTED_HASHES = {
     # microcosm#1760's crosswalk for each source plan moves both again:
     # congressional_district_geography reads a district id of any plan's
     # prefix, as the 118th plan's district file needs; no draw changes.
-    "seed_map": 'be6eba38763f259f171244878435caee89d522f11aa18e7d72c53a0c652e5d8f',
-    "seed_protocol": '40b9a55ebab42b0e7538d863426068ceff27d88a6f5bbae87ab3a9439e1c0ecf',
+    # microcosm#2040's positive_probability on the fitted regime-gated QRF in
+    # microcosm.fit.qrf, the gate probability its sign draw uses, which the UK
+    # TV licence level reads, moves both again; no draw changes.
+    "seed_map": '784ffa296c895ccc73b798994b2f8804d8a1d84dd790ee8ef3d37e62681d7f1e',
+    "seed_protocol": '2b8e05a30dc9bdd3130d6e5a9024adfcea31ffced37b2e1404c63a16f799c53b',
     "source_manifest": '01ae36771ff984797aa34336b40a854dc28984c5b061e32538bf40dabfdfbb83',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
