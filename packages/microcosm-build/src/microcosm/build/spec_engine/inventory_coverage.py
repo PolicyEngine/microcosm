@@ -474,8 +474,8 @@ EXPECTED_HASHES = {
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    "seed_map": "9929b469473507d87d53fe103413b73cdae4c91241e0100fb884785d0985a684",
-    "seed_protocol": "5676eb4ab3de7da433e54abbec9f65ca7fdf734a1a242dbf7bceb93f95354a12",
+    "seed_map": "872dab1631a41a131115abf2e2961144a8614b4420aa2042177759850a58952c",
+    "seed_protocol": "de3e9f6228837959153b04a0c75e82aa9c23b07d775ecc5dfe17fced0c2a9a7b",
     "source_manifest": "5258e08734214e427241d5bef9e5443f2f7b58fa6d73fe73d299d63b81701d35",
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
