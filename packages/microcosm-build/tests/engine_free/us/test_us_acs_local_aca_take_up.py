@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 import microcosm.build.us_runtime as us_runtime
+from microcosm.build.source_runtime import run_source_stage
 from microcosm.build.us_runtime.aca_take_up import classify_aca_fpl_band
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
     ACS_LOCAL_ACA_STAGE,
@@ -35,6 +36,19 @@ BRONZE = "cms_aca_bronze_aptc_consumers_by_state"
 COVERAGE = "has_marketplace_health_coverage_at_interview"
 #: The manifest stage's anchor column; staging writes none today.
 ANCHOR = "reported_has_subsidized_marketplace_health_coverage_at_interview"
+#: The donor stage's outputs that stay on the donor (microcosm#1985):
+#: unsubsidized take-up, on its own anchor, and the Option E1 inputs.
+UNSUBSIDIZED = "takes_up_unsubsidized_aca_marketplace"
+UNSUBSIDIZED_ANCHOR = (
+    "reported_has_unsubsidized_marketplace_health_coverage_at_interview"
+)
+DONOR_ONLY_OUTPUTS = (
+    UNSUBSIDIZED,
+    "aca_take_up_draw",
+    "aca_take_up_reference_probability",
+    "aca_take_up_reference_net_premium_share",
+    "aca_take_up_reference_coshare",
+)
 STATES = (6, 36, 48)
 #: Stub engine values ride the tax-unit table, so the pre-pass view carries
 #: them: eligibility, the credit before the filing gate, the SLCSP, the
@@ -633,8 +647,9 @@ def test_a_bronze_table_calibrates_the_plan_ratio_after_the_clip(frame) -> None:
     assert receipt["stop_after"] is None
     assert receipt["binding_table"] == CMS
     assert receipt["tables"][BRONZE]["binds"] is False
+    # microcosm#1985's donor stage leads the domain with is_aca_ptc_eligible.
     assert receipt["tables"][BRONZE]["domain"] == (
-        "takes_up_aca_if_eligible and assigned_aca_ptc > 0"
+        "is_aca_ptc_eligible and takes_up_aca_if_eligible and assigned_aca_ptc > 0"
     )
     acs = _acs_units(frame)
     assert (
@@ -683,6 +698,158 @@ def test_a_changed_donor_stage_is_refused(frame, monkeypatch) -> None:
         )
         with pytest.raises(ValueError, match="review this stage"):
             _assign(frame)
+
+
+def test_the_donor_only_steps_are_skipped_on_acs_rows(frame, assigned) -> None:
+    """microcosm#1985: the donor stage's unsubsidized take-up and Option E1
+    steps run on the donor only. The stage skips exactly those three steps,
+    keeps the subsidized anchor and the take-up flag's draw stream, and
+    leaves the donor-only columns to the registered fills."""
+
+    result, receipt = assigned
+    rows = receipt["donor_only_operations"]
+    assert [(row["kind"], row["output"]) for row in rows] == [
+        ("assign_binary_from_rate", UNSUBSIDIZED),
+        ("calibrate_binary_assignment", UNSUBSIDIZED),
+        ("derive_aca_price_response_inputs", ""),
+    ]
+    stage = us_runtime.US_SOURCE_MANIFEST.stage_map()[ACS_LOCAL_ACA_STAGE]
+    kinds = [operation.kind for operation in stage.operations]
+    assert all(kinds[row["index"]] == row["kind"] for row in rows)
+    assert len(receipt["operations"]) == len(kinds) - len(rows) == 7
+    assert receipt["draw_stream"] == f"aca:{TAKE_UP}"
+    assert receipt["anchor"]["column"] == ANCHOR
+    units = frame.table("tax_unit")
+    out = result.table("tax_unit")
+    for column in DONOR_ONLY_OUTPUTS:
+        if column in units:
+            pd.testing.assert_series_equal(
+                out[column].reset_index(drop=True),
+                units[column].reset_index(drop=True),
+            )
+        else:
+            assert column not in out, column
+
+
+def test_a_changed_donor_only_output_is_refused(frame, monkeypatch) -> None:
+    """The donor-only set is closed: a new donor output, or a donor-only one
+    gone, stops here until this stage is reviewed (microcosm#1985)."""
+
+    stage = us_runtime.US_SOURCE_MANIFEST.stage_map()[ACS_LOCAL_ACA_STAGE]
+    for outputs in (
+        (*stage.outputs, "aca_take_up_other"),
+        tuple(name for name in stage.outputs if name != "aca_take_up_draw"),
+    ):
+        changed = dataclasses.replace(stage, outputs=outputs)
+        monkeypatch.setattr(
+            us_runtime,
+            "US_SOURCE_MANIFEST",
+            SimpleNamespace(stage_map=lambda changed=changed: {stage.stage: changed}),
+        )
+        with pytest.raises(ValueError, match="review this stage"):
+            _assign(frame)
+
+
+def test_a_changed_donor_only_step_is_refused(frame, monkeypatch) -> None:
+    """The skipped steps are closed too, with the outputs and the kept steps
+    unchanged: the E1 derivation gone or doubled, the unsubsidized steps
+    reordered, the three moved together to another place among the kept steps,
+    or a skipped step naming another draw, anchor or take-up flag stops at the
+    donor-only check until this stage is reviewed (microcosm#1985)."""
+
+    stage = us_runtime.US_SOURCE_MANIFEST.stage_map()[ACS_LOCAL_ACA_STAGE]
+    ops = stage.operations
+    unsubsidized = [
+        index
+        for index, operation in enumerate(ops)
+        if UNSUBSIDIZED
+        in (
+            operation.parameters.get("output"),
+            operation.parameters.get("variable"),
+        )
+    ]
+    assign, calibrate = unsubsidized
+    (derive,) = [
+        index
+        for index, operation in enumerate(ops)
+        if operation.kind == "derive_aca_price_response_inputs"
+    ]
+
+    def replaced(index: int, **parameters) -> tuple:
+        operation = dataclasses.replace(
+            ops[index], parameters={**ops[index].parameters, **parameters}
+        )
+        return (*ops[:index], operation, *ops[index + 1 :])
+
+    swapped = list(ops)
+    swapped[assign], swapped[calibrate] = ops[calibrate], ops[assign]
+    skipped = (ops[assign], ops[calibrate], ops[derive])
+    kept = [
+        ops[index]
+        for index in range(len(ops))
+        if index not in {assign, calibrate, derive}
+    ]
+    (prepare,) = [
+        position
+        for position, operation in enumerate(kept)
+        if operation.kind == "prepare_aca_fpl_fill_draws"
+    ]
+    for operations in (
+        (*ops[:derive], *ops[derive + 1 :]),
+        (*ops, ops[derive]),
+        tuple(swapped),
+        (*kept[: prepare + 1], *skipped, *kept[prepare + 1 :]),
+        (*kept, *skipped),
+        replaced(assign, draw="another_draw"),
+        replaced(calibrate, preserve_true_anchor="another_anchor"),
+        replaced(derive, base_draw="aca_fill_draw"),
+        replaced(derive, fill_draw="stable_tax_unit_draw"),
+        replaced(derive, subsidized_anchor="another_anchor"),
+        replaced(derive, unsubsidized_anchor="another_anchor"),
+        replaced(derive, takes_up_subsidized="another_flag"),
+    ):
+        changed = dataclasses.replace(stage, operations=tuple(operations))
+        assert changed.outputs == stage.outputs
+        monkeypatch.setattr(
+            us_runtime,
+            "US_SOURCE_MANIFEST",
+            SimpleNamespace(stage_map=lambda changed=changed: {stage.stage: changed}),
+        )
+        with pytest.raises(ValueError, match="donor-only steps are"):
+            _assign(frame)
+
+
+def test_the_acs_person_table_never_reads_the_unsubsidized_anchor(
+    frame, monkeypatch
+) -> None:
+    """The skipped steps' anchor leaves the stage's person aggregation too
+    (microcosm#1985), so the ACS person table never fills it from the
+    deprecated coverage alias; the manifest stage itself is unchanged."""
+
+    seen = []
+
+    def spy(stage, *, tables, **kwargs):
+        seen.append((stage, tables["cps_person"].columns.tolist()))
+        return run_source_stage(stage, tables=tables, **kwargs)
+
+    monkeypatch.setattr(
+        "microcosm.build.us_runtime.acs_local_aca_take_up.run_source_stage", spy
+    )
+    _assign(frame)
+    ((stage, person_columns),) = seen
+    assert UNSUBSIDIZED_ANCHOR not in person_columns
+    (aggregation,) = [
+        operation
+        for operation in stage.operations
+        if operation.kind == "aggregate_person_to_tax_unit"
+    ]
+    assert UNSUBSIDIZED_ANCHOR not in aggregation.parameters["aggregates"]
+    assert ANCHOR in aggregation.parameters["aggregates"]
+    kinds = [operation.kind for operation in stage.operations]
+    assert "derive_aca_price_response_inputs" not in kinds
+    assert stage.outputs == ACS_LOCAL_ACA_TAKE_UP_COLUMNS
+    manifest = us_runtime.US_SOURCE_MANIFEST.stage_map()[ACS_LOCAL_ACA_STAGE]
+    assert UNSUBSIDIZED_ANCHOR in manifest.operations[0].parameters["aggregates"]
 
 
 def test_malformed_inputs_are_refused(frame) -> None:

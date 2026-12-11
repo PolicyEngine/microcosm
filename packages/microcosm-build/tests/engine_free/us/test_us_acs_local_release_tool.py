@@ -1018,7 +1018,7 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         f"{len(register_entries)} entries",
         f"policyengine-us {_REVIEWED_ENGINE}",
         "spm_unit.spm_unit_energy_subsidy (liheap)",
-        "household.household_vehicles_owned (general_assistance)",
+        "household.household_vehicles_owned (general_assistance, snap)",
     ):
         assert fragment in register["reason"], fragment
     assert "acs_local_reviewed_fill_consumers" in register["treatment"]
@@ -7791,6 +7791,16 @@ _REVIEWED_FILLS_ADDED_SINCE_767312D60 = {
     ("person", "federal_student_loan_graduate_share"),
     ("person", "is_income_based_repayment_new_borrower"),
     ("person", "weeks_worked"),
+    # microcosm#1985: tax-unit inputs policyengine-us 2.180.7 adds and every
+    # national donor from #1985 on stores (the release's required tax-unit
+    # columns), which ACS rows lack: unsubsidized Marketplace take-up, the
+    # Option E1 draw (filled with the engine's -1.0 no-draw sentinel) and its
+    # three reference anchors.
+    ("tax_unit", "aca_take_up_draw"),
+    ("tax_unit", "aca_take_up_reference_coshare"),
+    ("tax_unit", "aca_take_up_reference_net_premium_share"),
+    ("tax_unit", "aca_take_up_reference_probability"),
+    ("tax_unit", "takes_up_unsubsidized_aca_marketplace"),
 }
 #: Reviewed fills of release 767312d60 whose column the reviewed engine no longer
 #: defines, so their entries left the register: policyengine-us 2.145.3 removed
@@ -7927,12 +7937,14 @@ def test_do_finalize_grades_the_registered_fills_of_both_engine_passes(
         "mixed"
     )
     # Group-quarters residents who pay for shelter lose SNAP's shelter
-    # deduction at 0 rent (microcosm#1071 review); weeks unemployed, the
-    # earlier example here, left the register when staging began to draw them
-    # (microcosm#1720).
+    # deduction at 0 rent (microcosm#1071 review), but from policyengine-us
+    # 2.180.7 SNAP counts county general relief and Illinois AABD, whose
+    # shelter allowance reads the rent, so SNAP is mixed (microcosm#1985);
+    # weeks unemployed, the earlier example here, left the register when
+    # staging began to draw them (microcosm#1720).
     known = detail["known_bias"]["person.pre_subsidy_rent"]
     assert (known["snap"], known["medicaid"], known["aca_ptc"]) == (
-        "understates",
+        "mixed",
         "understates",
         "mixed",
     )
@@ -8070,8 +8082,11 @@ def test_package_ships_the_register_and_records_its_digest(tmp_path, monkeypatch
     assert record["sha256"] == reviewed_fill_register_sha256(document)
     assert record["entries"] == len(document["entries"])
     assert record["reviewed_against"] == {"policyengine_us": _REVIEWED_ENGINE}
+    # From policyengine-us 2.180.7 SNAP counts county general relief, so the
+    # owned count reaches SNAP through general assistance too (microcosm#1985).
     assert record["known_bias"]["household.household_vehicles_owned"] == [
-        "general_assistance"
+        "general_assistance",
+        "snap",
     ]
     gate = json.loads((release_dir / "gate_summary.json").read_text())["gates"][
         "acs_local_reviewed_fill_consumers"
@@ -8081,7 +8096,10 @@ def test_package_ships_the_register_and_records_its_digest(tmp_path, monkeypatch
     assert gate["artifact_sha256"] == result["root_artifact"]["sha256"]
     assert gate["detail"]["register_sha256"] == record["sha256"]
     assert gate["detail"]["known_bias"] == {
-        "household.household_vehicles_owned": {"general_assistance": "overstates"}
+        "household.household_vehicles_owned": {
+            "general_assistance": "overstates",
+            "snap": "understates",
+        }
     }
 
 

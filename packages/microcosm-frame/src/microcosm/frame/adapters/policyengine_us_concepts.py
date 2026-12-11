@@ -34,7 +34,7 @@ __all__ = ["POLICYENGINE_US_CONCEPT_MAPPING"]
 # ---------------------------------------------------------------------------
 #
 # Which PolicyEngine-US inputs each engine-neutral concept feeds
-# (microcosm.frame.concepts), reviewed against policyengine-us 2.145.3. Every
+# (microcosm.frame.concepts), reviewed against policyengine-us 2.180.7. Every
 # target is a pure input (in ``PolicyEngineUSVariableMetadataIndex.variables``),
 # never a formula-owned aggregate: totals such as ``interest_income`` or
 # ``employment_income`` are fed through their input leaves. Notes quote the
@@ -89,7 +89,7 @@ def _us_take_up(program: str, entity: str, engine_input: str) -> InputBinding:
 
 POLICYENGINE_US_CONCEPT_MAPPING = ConceptMapping(
     engine="policyengine-us",
-    engine_version="2.145.3",
+    engine_version="2.180.7",
     entity_correspondence={"person": "person", "household": "household"},
     input_declaration=InputDeclaration.ENGINE_TYPED,
     bindings=(
@@ -477,6 +477,9 @@ POLICYENGINE_US_CONCEPT_MAPPING = ConceptMapping(
         *(
             _us_take_up(program, "tax_unit", f"takes_up_{program}_if_eligible")
             for program in _US_TAX_UNIT_TAKE_UP
+        ),
+        _us_take_up(
+            "aca_unsubsidized", "tax_unit", "takes_up_unsubsidized_aca_marketplace"
         ),
         _us_take_up("dc_ptc", "tax_unit", "takes_up_dc_ptc"),
         _us_take_up("eitc", "tax_unit", "takes_up_eitc"),
