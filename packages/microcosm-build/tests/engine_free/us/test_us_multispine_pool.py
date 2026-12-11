@@ -661,7 +661,7 @@ def test_pool_input_surface_normalizes_all_four_source_registries() -> None:
     surface = pool_input_surface()
     by_name = {entry.variable: entry for entry in surface}
 
-    assert len(surface) == len(by_name) == 147
+    assert len(surface) == len(by_name) == 148
     assert [entry.variable for entry in surface] == sorted(by_name)
     assert Counter(
         provenance for entry in surface for provenance in entry.provenance
@@ -670,7 +670,7 @@ def test_pool_input_surface_normalizes_all_four_source_registries() -> None:
             "pool_transfer_target_families": 121,
             "POOL_DEFERRED_TRANSFER_INPUTS": 3,
             "PRIMARY_QRF_TARGET_ORDER": 65,
-            "load_take_up_contract": 21,
+            "load_take_up_contract": 22,
         }
     )
     assert by_name["bank_account_assets"] == PoolInputSurfaceEntry(
@@ -781,9 +781,9 @@ def test_ssi_static_dependency_closure_matches_pinned_engine_graph() -> None:
     # policyengine-us 2.145.3 computes SSI and Medicaid deeming month by month
     # (policyengine-us 2.144.2), so the closure grew from 54 input leaves, 63
     # formulas and 187 edges on 2.2.1.
-    assert len(closure.input_leaves) == 689
-    assert len(closure.formula_nodes) == 2372
-    assert len(closure.edges) == 9188
+    assert len(closure.input_leaves) == 693
+    assert len(closure.formula_nodes) == 2385
+    assert len(closure.edges) == 9223
     assert closure.sha256 == POOL_SSI_DEPENDENCY_CONTRACT.sha256
     # Every leaf of the 2.2.1 closure is still read.
     assert set(closure.input_leaves) >= {
@@ -915,16 +915,21 @@ def test_remaining_stage_manifest_covers_every_derive_read() -> None:
 def test_remaining_stage_manifest_covers_seed_programs_and_structure() -> None:
     manifest = pool_remaining_stage_input_manifest(_installed_variable_metadata_index())
     seed = [entry for entry in manifest if entry.stage == "seed"]
-    program_names = {program.variable for program in load_take_up_contract().programs}
+    program_names = {
+        program.variable
+        for program in load_take_up_contract().programs
+        if program.engine_class != "model_simulated"
+        and program.populace_treatment != "model_simulated"
+    }
     programs = [entry for entry in seed if entry.variable in program_names]
 
-    assert len(programs) == len(program_names) == 21
+    assert len(programs) == len(program_names) == 22
     assert {entry.variable for entry in programs} == program_names
     assert Counter(entry.provision for entry in programs) == Counter(
         {
             "administrative_seed_or_preserved_input": 2,
             "transferred_or_preserved_input": 3,
-            "preserved_input_or_disclosed_engine_default": 16,
+            "preserved_input_or_disclosed_engine_default": 17,
         }
     )
     structural = {
@@ -977,7 +982,7 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
         entry for entry in manifest if entry.consumer == "ssi_static_dependency_closure"
     ]
 
-    assert len(leaves) == 689
+    assert len(leaves) == 693
     assert tuple(sorted(entry.variable for entry in leaves)) == closure.input_leaves
     assert Counter(entry.provision for entry in leaves) == Counter(
         {
@@ -985,7 +990,7 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
             "materialized_pool_input_surface": 109,
             "seed_stage_program_contract": 6,
             "declared_deferred_null_input": 3,
-            "declared_absent_engine_input": 570,
+            "declared_absent_engine_input": 574,
         }
     )
     transferred_complete = sum(
@@ -1007,8 +1012,8 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
     # left the SSI closure. is_disabled remains an engine input elsewhere.
     # 108/114 since policyengine-us 2.145.3 computes SSI deeming month by
     # month: the closure reads 689 input leaves, most at their engine default.
-    assert (transferred_complete, deferred, transferred_absent) == (110, 3, 576)
-    assert (seeded_complete, deferred, seeded_absent) == (116, 3, 570)
+    assert (transferred_complete, deferred, transferred_absent) == (110, 3, 580)
+    assert (seeded_complete, deferred, seeded_absent) == (116, 3, 574)
     assert all(
         entry.fallback is not None
         for entry in leaves
@@ -1030,7 +1035,7 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
         entry for entry in manifest if entry.consumer == "_simulation_projection"
     ]
 
-    assert len(projection) == POOL_ENGINE_INPUT_PROJECTION_CONTRACT.input_count == 1334
+    assert len(projection) == POOL_ENGINE_INPUT_PROJECTION_CONTRACT.input_count == 1421
     assert {(entry.entity, entry.variable) for entry in projection} == {
         (index.variable_metadata(variable).entity, variable)
         for variable in index.variables()
@@ -1038,14 +1043,14 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
     assert Counter(entry.provision for entry in projection) == Counter(
         {
             "materialized_pool_input_surface": 123,
-            "seed_stage_program_contract": 21,
+            "seed_stage_program_contract": 22,
             "declared_deferred_null_input": 3,
             "assembled_native_engine_input": 7,
             "pre_clone_source_and_acs_native_engine_input": 1,
             "frame_structural_engine_input": 10,
             "preserved_stacked_engine_input": 5,
             "derived_schedule_d_input": 1,
-            "declared_absent_engine_input": 1162,
+            "declared_absent_engine_input": 1248,
             "unprovisioned_source_input": 1,
         }
     )
@@ -1087,9 +1092,9 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
 def test_remaining_stage_manifest_is_unique_complete_and_stable() -> None:
     manifest = pool_remaining_stage_input_manifest(_installed_variable_metadata_index())
 
-    assert len(manifest) == 2106
+    assert len(manifest) == 2198
     assert Counter(entry.stage for entry in manifest) == Counter(
-        {"derive": 34, "seed": 37, "simulate": 2035}
+        {"derive": 34, "seed": 38, "simulate": 2126}
     )
     assert len(
         {
@@ -1102,16 +1107,16 @@ def test_remaining_stage_manifest_is_unique_complete_and_stable() -> None:
     receipt = pool_remaining_stage_input_manifest_receipt(
         _installed_variable_metadata_index()
     )
-    assert receipt["entry_count"] == 2106
+    assert receipt["entry_count"] == 2198
     assert receipt["stage_counts"] == {
         "derive": 34,
-        "seed": 37,
-        "simulate": 2035,
+        "seed": 38,
+        "simulate": 2126,
     }
     assert receipt["engine_input_projection_contract"] == {
-        "engine_version": "2.145.3",
-        "input_count": 1334,
-        "default_count": 1333,
+        "engine_version": "2.180.7",
+        "input_count": 1421,
+        "default_count": 1420,
         "sha256": POOL_ENGINE_INPUT_PROJECTION_CONTRACT.sha256,
         "defaults_sha256": POOL_ENGINE_INPUT_PROJECTION_CONTRACT.defaults_sha256,
     }
@@ -1394,6 +1399,8 @@ def test_pool_agreement_registry_exactly_covers_expanded_pool_charter() -> None:
     take_up = {
         (program.entity, program.variable)
         for program in load_take_up_contract().programs
+        if program.engine_class != "model_simulated"
+        and program.populace_treatment != "model_simulated"
     }
     assert transferred | take_up | {("person", "ssi")} <= registered
     assert ("person", "has_marketplace_health_coverage") not in registered
@@ -2230,7 +2237,9 @@ def test_partner_flag_manifest_entry_uses_pre_clone_enriched_boundary() -> None:
         and entry.consumer == "_simulation_projection"
     ]
     assert len(partner_entries) == 1
-    assert partner_entries[0].provision == "pre_clone_source_and_acs_native_engine_input"
+    assert (
+        partner_entries[0].provision == "pre_clone_source_and_acs_native_engine_input"
+    )
     assert partner_entries[0].available_by == "pre_clone_enriched"
 
 
@@ -2513,6 +2522,13 @@ def test_pool_seed_stage_preserves_inputs_and_receipts_disclosed_defaults() -> N
 
     contract = load_take_up_contract()
     for program in contract.programs:
+        if program.engine_class == "model_simulated":
+            assert program.variable not in result.frame.table(program.entity).columns
+            assert (
+                result.receipt["programs"][program.variable]["provenance_kind"]
+                == "engine_formula_simulated"
+            )
+            continue
         assert not result.frame.table(program.entity)[program.variable].isna().any()
     tanf = result.receipt["programs"]["takes_up_tanf_if_eligible"]
     assert tanf["provenance_kind"] == "administrative_seed_or_preserved_input"

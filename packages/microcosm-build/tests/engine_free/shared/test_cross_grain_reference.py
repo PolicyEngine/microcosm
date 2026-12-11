@@ -59,6 +59,11 @@ CHANGED = {
     "CrossGrainBridge",
     "apply_cross_grain_reconciliation",
     "_validate_rule",
+    # A target can be the higher side of several bridges (a chain of tiers,
+    # or two child sets under one parent); a target named as the lower side
+    # of two bridges is still refused, with the same text (#1760).
+    "_bridge_by_side",
+    "detect_cross_grain_inconsistencies",
 }
 ADDED = {
     "CrossGrainBridgeSelector",

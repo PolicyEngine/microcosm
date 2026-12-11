@@ -113,9 +113,12 @@ EXPECTED_PROGRAM_IDS = (
     "csfp",
     "school_meals",
     "aca",
+    "aca_unsubsidized",
     "ca_premium_subsidy",
     "co_premium_assistance",
     "nm_premium_assistance",
+    "nm_puente_health",
+    "ri_rimap",
     "ak_permanent_fund_dividend",
 )
 
@@ -165,9 +168,15 @@ EXPECTED_TAKE_UP_MECHANISMS: Mapping[str, tuple[str, tuple[str, ...], str]] = {
             "count_calibration",
             "assignment",
             "assignment",
+            "assignment",
             "count_calibration",
         ),
         "out_of_scope",
+    ),
+    "aca_unsubsidized": (
+        "modeled",
+        ("assignment", "count_calibration"),
+        "count_calibrated",
     ),
     "ca_premium_subsidy": ("engine", ("engine_default",), "rate_unsourced"),
     "co_premium_assistance": (
@@ -179,6 +188,16 @@ EXPECTED_TAKE_UP_MECHANISMS: Mapping[str, tuple[str, tuple[str, ...], str]] = {
         "engine",
         ("engine_default",),
         "rate_unsourced",
+    ),
+    "nm_puente_health": (
+        "engine",
+        ("engine_default",),
+        "model_simulated",
+    ),
+    "ri_rimap": (
+        "engine",
+        ("engine_default",),
+        "model_simulated",
     ),
     "ak_permanent_fund_dividend": (
         "engine",
@@ -359,17 +378,17 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": '7c8d3cd358e4e3a990c8051d34ecbfec0be67f9f66ddd07225ef68ad5f31467a',
-    "early_families": 'acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed',
-    "full_checkpoint": 'c73dec3ea5b8442beeb52ef261fe825a97c121cfda66028b2aad25d9173820ff',
-    "gap_fill_schedule": '153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358',
-    "graph_nodes": 'c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a',
+    "authority": "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8",
+    "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
+    "full_checkpoint": '1c0772fe59498455d02dfc5c0218937a2a2a51e2a1c4728a8c4e06f88024c6e9',
+    "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
+    "graph_nodes": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": 'c62de4fab1dc59bf5990357961612a8dae4007f01032a8c47a95fef17de775a2',
-    "late_schedule": '35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708',
+    "late_resource_semantics": '4b684da15ef899a41457559948ba5267e1cede9aa8f0833a0146a18451632f42',
+    "late_schedule": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
-    "primary_tuples": '453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a',
+    "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
     # #1258: puf_support's source bytes carry the S-corp leaf from the
     # source-year rows (no zero alias); the primary chain order is unchanged.
     # #1239: puf_support's source bytes and the primary chain order gain the
@@ -442,17 +461,30 @@ EXPECTED_HASHES = {
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
+    # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
+    # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
+    # the sign classifier's inputs at new edges, so some imputed values change.
+    # The lock move to quantile-forest 1.5.0 moves both again: each QRF seed
+    # site's rng_version names it, and microcosm.fit.qrf drops its leaf-array
+    # subclass and passes interpolation="linear" to predict. Imputed values
+    # change by floating-point rounding, and wherever a leaf holds more rows
+    # than its cap, by which rows the leaf keeps (zillow/quantile-forest#181).
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    # microcosm#1911's zcta/school_district arrays in geography_ladder move both again.
-    "seed_map": '8a743fa5bfc12f942cfdee33d7068e4e57e36721d8fc481b4e2d3ce1801933ac',
-    "seed_protocol": '7389561969a9c638c784b862c38b4712040a31c67c3463741f50678d30606f8d',
-    "source_manifest": 'e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47',
-    "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
-    "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',
+    # microcosm#1760's feed re-pin moves both again: congressional_district_geography
+    # reads the district file's ty2022 record set and the District of Columbia's
+    # Census seat 98 as seat 00.
+    # microcosm#1760's crosswalk for each source plan moves both again:
+    # congressional_district_geography reads a district id of any plan's
+    # prefix, as the 118th plan's district file needs; no draw changes.
+    "seed_map": 'a54175150a469fedd78077da24c16cfe3e0fb70a235e794e25a600b8786d55a1',
+    "seed_protocol": '76a809559d2a1c891cd2a1af774e4ff35f80622fa2911913bd6b6d833dbdc0ba',
+    "source_manifest": '3a05b5a1e92de57e8cb53a419ccdc94e36ab05c4e2822c2908f1333d0e0ff801',
+    "take_up": 'a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab',
+    "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1
@@ -522,7 +554,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
-    "resolved_references": 345,
+    "resolved_references": 351,
     "seed_owner_bindings": 111,
     "seed_owner_rows": 54,
     "seed_sites": 52,
@@ -533,10 +565,10 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "stacked_checkpoint_pool_code_components": 19,
     "stacked_checkpoint_static_components": 10,
     "tail_control_fields": 939,
-    "take_up_pipeline_steps": 32,
-    "take_up_programs": 21,
+    "take_up_pipeline_steps": 37,
+    "take_up_programs": 24,
     "typed_artifacts": 84,
-    "typed_columns": 181,
+    "typed_columns": 182,
     "typed_entities": 8,
     "typed_scopes": 7,
 }
@@ -1345,7 +1377,7 @@ def build_inventory_coverage(
         "take_up_program_order_exact",
         clauses={
             "program order differs": program_ids == EXPECTED_PROGRAM_IDS,
-            "legacy program count differs": len(legacy_programs) == 21,
+            "legacy program count differs": len(legacy_programs) == 24,
             "legacy variable order differs": [
                 _mapping(value, "legacy program")["variable"]
                 for value in legacy_programs
@@ -1368,7 +1400,7 @@ def build_inventory_coverage(
             "pipeline step count differs": sum(
                 len(value) for value in step_map.values()
             )
-            == 32,
+            == 37,
             "legacy contract differs from typed projection": _json_equal(
                 actual_take_up, expected_take_up
             ),

@@ -248,7 +248,7 @@ def _pia_ratio_reads(component: str) -> tuple[str, ...]:
     return tuple(reads)
 
 
-#: Reviews of every helper policyengine-us 2.145.3's formulas call.
+#: Reviews of every helper policyengine-us 2.180.7's formulas call.
 POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
     {
         "policyengine_us.model_api.all_of_variables": HelperReview(
@@ -319,8 +319,16 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             digest="13a07c63cccd8505c958d1a455fc45c91320164b45b689f52451bcf6ca3685eb",
             rationale=_READ_FREE,
         ),
+        "policyengine_us.reforms.tax_exempt.tax_exempt_reform.payroll_tax_exempt_income": HelperReview(
+            digest="a017efc029591791be06922ff7f4dafb3d4f47ce324bd086ba8d318550ef95e7",
+            reads=("tip_income", "fsla_overtime_premium"),
+            rationale=(
+                "Sums person tip_income and fsla_overtime_premium when the "
+                "tax_exempt payroll-tax parameters exempt them."
+            ),
+        ),
         "policyengine_us.spm.clone_spm_system": HelperReview(
-            digest="6f533e496c631134d32d852effabf6beff8e8b7da150a042f2ebd884a5cd9607",
+            digest="8d6955b9cefde5889496fe300204f62bda5a6e5d3813ef8d9de654c890f521e1",
             rationale=_READ_FREE,
         ),
         "policyengine_us.spm.masked_policyengine_amount": HelperReview(
@@ -477,6 +485,31 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             digest="b5649421e505852bb894d1c4c0e1201e92f6341a716f044de3c046b5fe4ef8fb",
             rationale=_READ_FREE,
         ),
+        "policyengine_us.tools.ltss_inputs.delete_non_input_periods_preserving_inputs": HelperReview(
+            digest="fca08cb37d60916e8c32313082c3b95be7981ca91ded33ef9d9a7175f966fd34",
+            rationale=(
+                "Evicts derived cached periods from a passed holder while "
+                "preserving explicit input arrays; reads no variable."
+            ),
+        ),
+        "policyengine_us.tools.ltss_inputs.ltss_formula_returned_none": HelperReview(
+            digest="97355089edca20c73cb1eac6d17f37d87b5941eb77cb013a7bd923c79997a700",
+            rationale=(
+                "Checks whether the passed holder's formula returned None for "
+                "the period (falling back to probing that variable's own "
+                "defined_for gate and formula); the caller already holds and "
+                "reads that variable directly."
+            ),
+        ),
+        "policyengine_us.tools.ltss_inputs.ltss_monthly_age_explicit_mask": HelperReview(
+            digest="334a6306168882bcdaec560c83208f84c09eb9b585a1e841725b19b25e0d1a98",
+            reads=("medicaid_ltss_monthly_age_explicit_marker",),
+            rationale=(
+                "Returns the row-level explicit monthly_age input mask from "
+                "holder metadata or the persisted "
+                "medicaid_ltss_monthly_age_explicit_marker holder."
+            ),
+        ),
         "policyengine_us.tools.mt_separate_return.mt_allocate_dependent_exemptions": HelperReview(
             digest="af0cba2dc21ec08fc65c72e72625085f8a0e73c6e64f6a153ab69d3bc7b55b2b",
             reads=_MT_DEPENDENT_EXEMPTIONS,
@@ -596,15 +629,15 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             rationale="Tests whether the named variable was supplied for the period.",
         ),
         "policyengine_us.tools.pinned_tbs.get_2020_irc_tbs": HelperReview(
-            digest="79235eb5080ee25ed04085ebc63bd1c12cb240f0562f5c988ce7cb85b67cc6f4",
+            digest="a129ec48d9486efa296e17b738e53e19af8ac0943b87ff9f9161cf6592d96b52",
             rationale=_READ_FREE,
         ),
         "policyengine_us.tools.pinned_tbs.get_pre_arpa_eitc_tbs": HelperReview(
-            digest="05a6e52240c3acbb262fc88903a8d205564bb45ecb53eb61b44ccafd9befc04a",
+            digest="9839d1e29248608c133276bef65dbf1a7377f01f8618dae8c95f10fad8c00519",
             rationale=_READ_FREE,
         ),
         "policyengine_us.tools.pinned_tbs.get_pre_tcja_ctc_tbs": HelperReview(
-            digest="847d72a8c02a7bfb08fedf6fe8727bf9083cfcebd0a70d1597c5b34f2a1d7b58",
+            digest="644866170c3ed9dc01690b60d10a53f93a88f6c422a67c57c118f5e4a89eb1b8",
             rationale=_READ_FREE,
         ),
         "policyengine_us.tools.section_911.elects_section_911_exclusion": HelperReview(
@@ -818,6 +851,10 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
                 "Social Security is neutralized or replaced by the passed array, "
                 "which it writes, not reads."
             ),
+        ),
+        "policyengine_us.tools.unemployment_compensation_inputs.validate_start_month": HelperReview(
+            digest="2b266b9b6b5ffcba718062916eb64db42d96148fdc640ddb3bf488f3895ccc86",
+            rationale=_READ_FREE,
         ),
     }
 )

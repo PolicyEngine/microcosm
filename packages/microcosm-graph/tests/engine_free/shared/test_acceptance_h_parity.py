@@ -52,7 +52,8 @@ def test_h1_kernel_parity(tmp_path: Path) -> None:
         # weight artifact under the ``<entity>.weights`` column.
         # A platform-bitwise kernel's bytes are asserted on every platform
         # that carries a pin: the authoring platform and each CI platform
-        # (amendment 16). Elsewhere the property that holds is identity
+        # whose bytes were recorded (amendment 16; fit.qrf pins only the
+        # authoring platform). Elsewhere the property that holds is identity
         # partitioning: the node key carries the platform, so the local key
         # differs from every pinned platform's key and a shared store can
         # never serve another platform's artifact.

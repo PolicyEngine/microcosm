@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 33208
-EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18187
-EXPECTED_CONFIGURATION_FIELD_COUNT = 51395
+EXPECTED_AUTHORED_FIELD_COUNT = 33320
+EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18939
+EXPECTED_CONFIGURATION_FIELD_COUNT = 52259
 
 
 class FieldUsageError(AssertionError):
@@ -340,7 +340,10 @@ def _path_inventory(rows: Sequence[tuple[str, object]]) -> tuple[int, str]:
 # Filled with reviewed values below.  Keeping them separate makes an accidental
 # wildcard broadening a source diff rather than an automatically accepted field.
 _PINS: dict[str, tuple[int, str]] = {
-    "battery": (832, '333a8bf713a6c28941689917c6c5fc57ca80bb1b689731dd8c51118c603e9845'),
+    "battery": (
+        837,
+        "c0e70cb6f5e57af4fb4d4c7ae5730aafd53e7793475e731a7720c3df16269832",
+    ),
     "bundle_country": (
         1,
         "d40841674279a8854f8eadd926c5da31938781c11fd5c7a1c156954abcae8324",
@@ -357,12 +360,21 @@ _PINS: dict[str, tuple[int, str]] = {
         1,
         "36564747627fb0058bb99e8e8c4397e41d8ecc472a20c49d4b6d7df1003a80ec",
     ),
-    "calibration": (320, '506aa3def1c3e1defecaf82552a3c257fcdacebfcbf51c3eed21856127c490d6'),
-    "catalog_columns": (1629, 'a8cee566867bcec0855dac7713dd3c577dd273a60a968760134df10e0b4b83b1'),
-    "country_manifest": (125, 'ee8c13bc1387356a5708e14116aba8693a52ca61be0239e8d214fc3a771f63b6'),
+    "calibration": (
+        320,
+        "506aa3def1c3e1defecaf82552a3c257fcdacebfcbf51c3eed21856127c490d6",
+    ),
+    "catalog_columns": (
+        1638,
+        "757b8220e32b4477daa819dc61dff54ab901969aee11dc8dd3ae981259f4cd0d",
+    ),
+    "country_manifest": (
+        125,
+        "ee8c13bc1387356a5708e14116aba8693a52ca61be0239e8d214fc3a771f63b6",
+    ),
     "generated_authorities": (
-        17032,
-        "7dd9018bc1cf7623349ecb3808c48cde4dc04a5d5d2bc1d360d6aa3a93b80505",
+        17784,
+        "0bea839dfcdbdb66e8f4652fa8d7488bd5a9beeafd170c392f72825e99dbfffc",
     ),
     "geography_assignment": (
         28,
@@ -384,7 +396,10 @@ _PINS: dict[str, tuple[int, str]] = {
         52,
         "bdf40812604e7cd35d68093fe14b7cd1371cb8ab8658fd6002b254610b062781",
     ),
-    "imputation_family_execution": (1793, '7c2ec9f0181be8bafa3c124062166a18b9187745386c5f5fdd487e6182afd4ec'),
+    "imputation_family_execution": (
+        1793,
+        "7c2ec9f0181be8bafa3c124062166a18b9187745386c5f5fdd487e6182afd4ec",
+    ),
     "imputation_gap_fill_schedule": (
         5,
         "deb4acc6f962df9eb458e4206e1a75a3fe596a9a9cdb9c9163e75fd8d4f7b77a",
@@ -401,8 +416,14 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "e1dd7dc5123ab0f39d08ea4939d98dd09a6fdb8e7449a7ca3125fb1ddbd5b4e9",
     ),
-    "imputation_producer_graph": (24764, '94bc46ccf849d975e7b792b486729cb3be16faa62d61fea7cd0663c31edca421'),
-    "imputation_transfer_execution": (112, '862d3904944653363176ea1f06141b5987d57c0673c385064d2a47eebd220c8b'),
+    "imputation_producer_graph": (
+        24764,
+        "94bc46ccf849d975e7b792b486729cb3be16faa62d61fea7cd0663c31edca421",
+    ),
+    "imputation_transfer_execution": (
+        112,
+        "862d3904944653363176ea1f06141b5987d57c0673c385064d2a47eebd220c8b",
+    ),
     "imputation_waiver_records": (
         70,
         "8075fc95d112a7442fa1d9e0f5a6a6d27ad081039147569d635993219eeac92a",
@@ -459,7 +480,10 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
-    "source_stages": (1927, '4741de27405f0566f03a2c93b3e98988a5c02c18d0890d9f3f7d6d9d3d6ced74'),
+    "source_stages": (
+        1983,
+        "b644142b2a03c6804f84a0cd063e5004b7e54b73d9c1ac63744d6ffd35c29abf",
+    ),
     "spine_assembly_household_mass_shares": (
         2,
         "2ef5d8ca4955d8fa99c723192e4cd948adfc5cb6d05b0c1edef1e28d110cdb2f",
@@ -501,10 +525,13 @@ _PINS: dict[str, tuple[int, str]] = {
         "d0de9c71fb388104cbd2fad9889b1eb18dd0b844c7344fd8a75ffda9d3cb9814",
     ),
     "take_up": (
-        364,
-        "e1c532e71f9f8e823cd9b7f1c2281a91062eb7ec9807305705fbecb48c307ec1",
+        404,
+        "3706fdf207bed33d91da6120c0d22026b6084cad50ae26d48a9853d32a083736",
     ),
-    "target_sets": (221, 'a99c5a8cd45edbdadc7f60a82e0622da6fb124823e97d049dcc8366e3b76d56c'),
+    "target_sets": (
+        223,
+        "bedefc3c5d267367b0d7b8ee4a65a5c5fd2ced77b11e76d8dc4f20677699914b",
+    ),
     "vintage_records": (
         120,
         "825b4ab09602353fc4d6c24b6f7654f7582502c7acf963b7ff6c117b07208eb4",

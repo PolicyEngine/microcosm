@@ -80,6 +80,7 @@ from .compose import (
     transport_pending_outputs,
     transport_resource,
     validate_transport_activation,
+    with_shared_reference_profile_views,
 )
 from .entitlement import money_node_factor_entries
 from .population_kernels import (
@@ -304,6 +305,7 @@ def _rules_source(spec: Mapping[str, object]) -> str:
     return names[0]
 
 
+@with_shared_reference_profile_views
 def prepare_transport_build(
     spec: Mapping[str, object],
     *,

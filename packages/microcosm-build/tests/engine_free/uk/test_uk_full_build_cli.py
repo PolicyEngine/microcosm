@@ -177,7 +177,7 @@ def test_a_release_candidate_takes_its_clone_count_and_areas_from_the_spine(
 def test_a_seven_clone_spine_writes_its_clone_count(tmp_path, monkeypatch):
     """The run's K is its spine's (microcosm#931): on a stand-in spine of seven
     clones, with no --n-clones asserted, the manifest records seven, in its
-    parameters and beside its geography binding, not the doctrine's 15."""
+    parameters and beside its geography binding, not the doctrine's 4."""
     pytest.importorskip("tables")
     arguments(tmp_path)  # writes the stand-ins the prepared build pins
     status, out = run_dense_main(
@@ -257,7 +257,7 @@ def test_release_role_is_required_and_supplies_the_dense_posture(tmp_path):
         posture.epochs,
         posture.learning_rate,
     )
-    assert (posture.clone_count, args.epochs, args.learning_rate) == (15, 2000, 0.15)
+    assert (posture.clone_count, args.epochs, args.learning_rate) == (5, 2000, 0.15)
     # The dense line's K is its spine's, set at preparation (microcosm#931);
     # the doctrine's clone count stays in the recorded doctrine bounds.
     assert args.n_clones is None
@@ -1672,16 +1672,23 @@ def test_dense_run_projects_the_rowwise_candidate_manifest(tmp_path):
         == cli.UK_ROWWISE_DENSE_POSTURE.doctrine_bounds()
     )
     assert (manifest["parameters"]["n_clones"], manifest["parameters"]["epochs"]) == (
-        15,
+        5,
         2000,
     )
+    # The doctrine block names the local line's pooled FRS years
+    # (microcosm#1765).
+    assert manifest["parameters"]["doctrine"]["frs_vintages"] == [
+        "2022_23",
+        "2023_24",
+        "2024_25",
+    ]
     # The pool's clone count, sampling and areas are the spine's
     # (microcosm#931): the manifest reads them from the request's spine
     # binding, and its ladder gate from the export descriptor.
     spine = build.bindings["spine"]
     assert manifest["sampling"] == spine["sampling"]
     assert manifest["identity"]["sampling"] == spine["sampling"]
-    assert manifest["geography"]["assignment"] == synthetic_geography_binding(15)
+    assert manifest["geography"]["assignment"] == synthetic_geography_binding(5)
     assert manifest["geography"]["ladder_gate"]["phase"] == "post_calibration"
     assert manifest["geography"]["ladder_gate"]["passed"] is True
     assert manifest["gate"] == manifest["geography"]["ladder_gate"]
@@ -4452,10 +4459,11 @@ def test_sized_dense_builds_take_the_doctrine_size_defaults(tmp_path):
     assert cli.cli_size_l2(explicit, "refit") is None
 
 
-def test_the_doctrine_is_k15_2000_epochs_nation_grain():
+def test_the_doctrine_is_k5_on_three_frs_years_2000_epochs_nation_grain():
     from microcosm.build.uk_runtime import local_doctrine as doctrine
 
-    assert doctrine.UK_LOCAL_CLONE_COUNT == 15
+    assert doctrine.UK_LOCAL_CLONE_COUNT == 5
+    assert doctrine.UK_LOCAL_FRS_YEARS == ("2022_23", "2023_24", "2024_25")
     assert doctrine.UK_LOCAL_SOLVE_EPOCHS == 2000
     assert doctrine.UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule == (
         "nation_grain_family_equal_sqrt_count"

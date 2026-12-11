@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -142,6 +143,7 @@ def with_optional_acs_spine(
     location_seed: int = 0,
     location_clones: int = 1,
     donor_location_rule: str | None = None,
+    dropped_base_person_columns: Sequence[str] = (),
 ) -> Frame:
     """Append an ACS frame while conserving the base's household mass.
 
@@ -188,6 +190,14 @@ def with_optional_acs_spine(
     ``puma_ladder`` and ``geography_seed`` play no part in a ``block_v1``
     assignment, so a ``puma_ladder`` or a nonzero ``geography_seed`` is
     refused rather than ignored.
+
+    ``dropped_base_person_columns`` names base person columns the pool leaves
+    out, for a column only base rows carry that no ACS row could fill (the
+    CPS attainment stage's, microcosm#297). The projection happens where the
+    pool aligns and assembles its tables, so the base is never copied without
+    them and the memory preflight sees the inputs as received and budgets the
+    projected output. Each name must be a base person column the ACS frame
+    does not carry.
     """
 
     if acs is None:
@@ -211,6 +221,9 @@ def with_optional_acs_spine(
     limit = _validated_peak_limit(max_peak_bytes)
     _require_us_base_frame(base, label="base")
     _require_us_base_frame(acs, label="ACS")
+    dropped = _validated_dropped_base_person_columns(
+        base, acs, dropped_base_person_columns
+    )
 
     base_tables = _entity_table_refs(base)
     acs_tables = _entity_table_refs(acs)
@@ -233,6 +246,7 @@ def with_optional_acs_spine(
         base,
         acs,
         add_acs_support_metadata=base_support_metadata,
+        dropped_base_person_columns=dropped,
     )
     id_offsets = _id_remap_offsets(base_tables, acs_tables)
     _validate_concat_strata(base, id_offsets)
@@ -245,6 +259,7 @@ def with_optional_acs_spine(
         column_orders=column_orders,
         populate_acs_support_metadata=populate_acs_support_metadata,
         id_offsets=id_offsets,
+        dropped_base_person_columns=dropped,
     )
     if limit is not None and estimated_peak > limit:
         raise MemoryError(
@@ -270,6 +285,7 @@ def with_optional_acs_spine(
         column_orders=column_orders,
         id_offsets=id_offsets,
         populate_acs_support_metadata=populate_acs_support_metadata,
+        dropped_base_person_columns=dropped,
     )
     location_record: dict[str, Any] | None = None
     if location_rule == US_LOCATION_RULE_BLOCK_V1:
@@ -336,17 +352,29 @@ def with_optional_acs_spine(
     return result
 
 
-def estimate_optional_acs_pool_peak_bytes(base: Frame, acs: Frame) -> int:
+def estimate_optional_acs_pool_peak_bytes(
+    base: Frame,
+    acs: Frame,
+    *,
+    dropped_base_person_columns: Sequence[str] = (),
+) -> int:
     """Estimate frame-resident peak bytes for optional ACS pool assembly.
 
     This is a conservative data-dependent estimate rather than an RSS
     measurement. It counts both live input frames, two aligned output copies
     (the assembled pandas tables and the kernel's defensive copies), any group
     sort scratch known to be necessary, and a fixed pandas/Python allowance.
+    The output copies leave out ``dropped_base_person_columns``, as
+    :func:`with_optional_acs_spine` does. Dropping them shares the kept base
+    person columns only under copy-on-write; without it (pandas 2 with the
+    option off), the drop copies them, and the estimate counts that copy.
     """
 
     _require_us_base_frame(base, label="base")
     _require_us_base_frame(acs, label="ACS")
+    dropped = _validated_dropped_base_person_columns(
+        base, acs, dropped_base_person_columns
+    )
     base_tables = _entity_table_refs(base)
     acs_tables = _entity_table_refs(acs)
     _validate_spine_metadata(base_tables, spine=ASEC_PUF_SPINE)
@@ -367,6 +395,7 @@ def estimate_optional_acs_pool_peak_bytes(base: Frame, acs: Frame) -> int:
         base,
         acs,
         add_acs_support_metadata=base_support_metadata,
+        dropped_base_person_columns=dropped,
     )
     id_offsets = _id_remap_offsets(base_tables, acs_tables)
     _validate_concat_strata(base, id_offsets)
@@ -380,7 +409,18 @@ def estimate_optional_acs_pool_peak_bytes(base: Frame, acs: Frame) -> int:
             base_support_metadata and not acs_support_metadata
         ),
         id_offsets=id_offsets,
+        dropped_base_person_columns=dropped,
     )
+
+
+def _copy_on_write_active() -> bool:
+    """Whether pandas shares unmodified columns between a frame and a
+    ``drop`` of it: always from pandas 3, and in pandas 2 only with
+    ``mode.copy_on_write`` set to True."""
+
+    if int(pd.__version__.split(".", 1)[0]) >= 3:
+        return True
+    return pd.get_option("mode.copy_on_write") is True
 
 
 def _validated_acs_share(value: Any) -> float:
@@ -424,6 +464,42 @@ def _entity_table_refs(frame: Frame) -> dict[str, pd.DataFrame]:
     return {entity: frame.table(entity) for entity in frame.entities}
 
 
+def _validated_dropped_base_person_columns(
+    base: Frame, acs: Frame, columns: Sequence[str]
+) -> tuple[str, ...]:
+    if isinstance(columns, str):
+        raise TypeError("dropped_base_person_columns must be a sequence of names.")
+    dropped = tuple(str(column) for column in columns)
+    if len(set(dropped)) != len(dropped):
+        raise ValueError(f"dropped_base_person_columns repeats a name: {dropped}.")
+    base_person = base.table(US_SCHEMA.person_entity)
+    acs_person = acs.table(US_SCHEMA.person_entity)
+    protected = {
+        US_SCHEMA.person_id_column,
+        spine_column(US_SCHEMA.person_entity),
+        *(US_SCHEMA.membership_column(group) for group in US_SCHEMA.group_entities),
+        *_support_metadata_columns(US_SCHEMA.person_entity),
+    }
+    for column in dropped:
+        if column in protected:
+            raise ValueError(
+                f"dropped_base_person_columns names {column!r}, a column the "
+                "pool needs."
+            )
+        if column not in base_person.columns:
+            raise ValueError(
+                f"dropped_base_person_columns names {column!r}, which the base "
+                "person table does not carry."
+            )
+        if column in acs_person.columns:
+            raise ValueError(
+                f"dropped_base_person_columns names {column!r}, which the ACS "
+                "person table carries; dropping it from the base would leave it "
+                "missing on every base row."
+            )
+    return dropped
+
+
 def _combined_tables(
     base_tables: dict[str, pd.DataFrame],
     acs_tables: dict[str, pd.DataFrame],
@@ -431,6 +507,7 @@ def _combined_tables(
     column_orders: dict[str, list[str]],
     id_offsets: dict[str, int],
     populate_acs_support_metadata: bool,
+    dropped_base_person_columns: tuple[str, ...] = (),
 ) -> tuple[dict[str, pd.DataFrame], np.ndarray | None]:
     """Assemble aligned entity tables without constructing source Frames."""
 
@@ -443,6 +520,9 @@ def _combined_tables(
             spine=ASEC_PUF_SPINE,
             id_offsets={},
             populate_support_metadata=False,
+            dropped_columns=(
+                dropped_base_person_columns if entity == US_SCHEMA.person_entity else ()
+            ),
         )
         acs_view = _prepared_source_view(
             acs_tables[entity],
@@ -1241,11 +1321,22 @@ def _prepared_source_view(
     spine: str,
     id_offsets: dict[str, int],
     populate_support_metadata: bool,
+    dropped_columns: tuple[str, ...] = (),
 ) -> pd.DataFrame:
-    """Return a shallow source view with only new/replaced columns allocated."""
+    """Return a shallow source view with only new/replaced columns allocated.
+
+    ``dropped_columns`` leave the view; under copy-on-write the view still
+    shares every kept column with ``source``. Without it (pandas 2 with the
+    option off) the drop copies them, which the peak estimate budgets
+    (``_copy_on_write_active``).
+    """
 
     column = spine_column(entity)
-    table = source.copy(deep=False)
+    table = (
+        source.drop(columns=list(dropped_columns))
+        if dropped_columns
+        else source.copy(deep=False)
+    )
     # Always replace a compatible existing tag: nullable StringDtype columns
     # can pass validation with pd.NA because Series.all() skips missing values.
     # Every pooled record must receive a concrete spine value.
@@ -1292,10 +1383,17 @@ def _aligned_column_orders(
     acs: Frame,
     *,
     add_acs_support_metadata: bool,
+    dropped_base_person_columns: tuple[str, ...] = (),
 ) -> dict[str, list[str]]:
     orders: dict[str, list[str]] = {}
     for entity in US_SCHEMA.entities:
         base_columns = list(base.table(entity).columns)
+        if entity == US_SCHEMA.person_entity and dropped_base_person_columns:
+            base_columns = [
+                column
+                for column in base_columns
+                if column not in dropped_base_person_columns
+            ]
         acs_columns = list(acs.table(entity).columns)
         tag = spine_column(entity)
         if tag not in base_columns:
@@ -1503,8 +1601,20 @@ def _estimate_peak_bytes(
     column_orders: dict[str, list[str]],
     populate_acs_support_metadata: bool,
     id_offsets: dict[str, int],
+    dropped_base_person_columns: tuple[str, ...] = (),
 ) -> int:
     input_bytes = _frame_storage_bytes(base) + _frame_storage_bytes(acs)
+    # The base person view drops columns; without copy-on-write that copies
+    # every kept column (_prepared_source_view). Sum the kept columns' usage
+    # on the frame itself: sizing a drop of it would make that copy here,
+    # before the limit check.
+    drop_copy_bytes = 0
+    if dropped_base_person_columns and not _copy_on_write_active():
+        usage = base_tables[US_SCHEMA.person_entity].memory_usage(index=True, deep=True)
+        dropped = set(dropped_base_person_columns)
+        drop_copy_bytes = int(
+            usage[[label not in dropped for label in usage.index]].sum()
+        )
     output_table_bytes: dict[str, int] = {}
     for entity in US_SCHEMA.entities:
         output_table_bytes[entity] = _estimated_aligned_table_bytes(
@@ -1533,6 +1643,7 @@ def _estimate_peak_bytes(
     )
     return int(
         input_bytes
+        + drop_copy_bytes
         + 2 * output_bytes
         + sort_scratch
         + _PEAK_ESTIMATE_FIXED_OVERHEAD_BYTES

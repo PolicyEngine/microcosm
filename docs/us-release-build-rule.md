@@ -42,7 +42,7 @@ county SOI targets out of the local-area solve, then score those blocks against
 a pro-rata baseline; the scores are marked report-only and refuse nothing.
 `us_runtime/support_mix.py` uses them to split targets and to order ACS
 households for the support-mix bake-off. The national builder imports neither
-helper. Its three
+helper. Its four
 `*_holdout.json` reports compare one build with outside benchmarks and never
 refuse a release. So a US national release says it beats the incumbent on the
 frozen register, and says it beats it on held-out cells only once a national
@@ -589,8 +589,8 @@ cache does not hold, which computes household `income_tax` with the reform's
 variable set to zero (11 reforms, so 12 passes). The build, and its export
 audit (`--audit-export-targets`), run these passes in the shared worker pool
 (`microcosm.build.worker_pool`, tracker task 2.3 · 1) when the machine has
-room; every other caller of `_materialize_target_frame` runs them in its own
-process, as before.
+room; every other caller of `_materialize_target_frame_and_rows` runs them
+in its own process, as before.
 
 - The build process writes each household batch once to its own file, with
   the SHA-256 of its bytes (`microcosm.build.us_runtime.household_batch_files`,
@@ -607,14 +607,17 @@ process, as before.
   the last reform it built until it gets a unit of another reform. It checks
   a reform's behavioral-response parameters where it builds the reform's
   rules, as the serial pass does.
-- The build process places each unit's values at its households' positions,
-  in unit order, as the serial loop does, and writes a reform's values to
-  the reform cache when the reform's last unit is placed. Reform values the
+- The build process takes each unit's values in unit order, as the serial
+  loop does: it adds a base unit's household columns to the target rows,
+  keeping only the base `income_tax` for every household (tracker task
+  2.4 · 4), and places a reform unit's `income_tax` at its households'
+  positions. It writes a reform's values to the reform cache when the
+  reform's last unit is placed. Reform values the
   cache holds run no unit. A unit that fails on every attempt stops the pool
   at once, so a reform whose last units finished but were not yet placed is
   not written to the cache, where the serial loop would have written every
   reform before the failing one; the next attempt compiles it again. The
-  target frame, the registry and the
+  target frame, the target rows, the registry and the
   compilation record are byte-identical to the serial loop's, apart from the
   record's `target_compilation_workers` block.
 - An exception in a unit is returned to the build process with the unit's
@@ -630,15 +633,27 @@ process, as before.
   memory footprint goes over its cap.
 - `MICROCOSM_BUILD_ENGINE_WORKERS` sets the workers
   (`plan_target_compilation_workers`, Anthony's decisions of 5 December
-  2026, until task 2.6 · 5 moves them onto the pooled-stage planner). The
-  same variable sizes the input runs' pools (next section), each from its
-  own formula:
+  2026). Since task 2.6 · 5 (Anthony, 9 December 2026) the pooled-stage
+  planner (`microcosm.build.pool_planner`) plans the pool when compilation
+  starts, as stage `pooled_target_compilation`; with no measurement of that
+  stage in the cost model its plan is the formula's below. The same
+  variable sizes the input runs' pools (next section), each also planned by
+  the planner when it starts:
   - Unset, blank or `auto`: when compilation starts, room is the memory
-    budget less the build process's memory footprint, the base target
-    columns it fills (targets × households × 8 bytes) and 1 GiB for results
-    waiting. Workers are min(cores − 1, ⌊room ÷ W⌋, the units whose results
-    fit in that 1 GiB), at least one, with W post-export scoring's figure:
-    6 GiB for batches of up to 2,000 households and 8 GiB for larger ones.
+    budget less the build process's memory footprint and what it keeps
+    until compilation ends (Anthony, 10 December 2026): the base household
+    `income_tax` column and one per requested JCT reform (households × 8
+    bytes each, about 34 MB for a national build's 11 reforms), 1 GiB for
+    the target rows and 1 GiB for results waiting. The target rows keep only
+    nonzero values, so their size is known only when compilation ends; a
+    build whose rows outgrow the 1 GiB relies on the pool's wait for free
+    memory below. Workers are min(cores − 1, ⌊room ÷ W⌋, the units whose results
+    fit in that 1 GiB), at least one, with W the largest worker peak the
+    cost model holds for the stage at the run's batch size plus 25% (a
+    sample build reads its own fraction's entry first, then the full-size
+    one), or, until a pooled build has reported one, post-export scoring's
+    figure: 6 GiB for batches of up to 2,000 households and 8 GiB for larger
+    ones.
     A base unit's result is targets × the batch's households × 8 bytes,
     about 98 MB for 6,102 targets at 2,000 households, so at most 10 units
     run or wait with a result at once at that batch size (4 at 5,000), and
@@ -649,12 +664,12 @@ process, as before.
     and that result is held beyond the 1 GiB. With no room for one worker,
     or a footprint that cannot be read, compilation runs in the build
     process, as before, and the build prints why.
-  - A positive whole number: up to that many workers, whatever the formula
-    gives. The limit on units at once above still holds, so no more workers
-    start than it allows: a count of 12 runs at most 10 workers at
+  - A positive whole number: up to that many workers, whatever the planner
+    would plan. The limit on units at once above still holds, so no more
+    workers start than it allows: a count of 12 runs at most 10 workers at
     2,000-household batches. `serial`: every pass in the build process, as
-    before. Anything else stops the build as it starts, before it
-    compiles any target.
+    before. Anything else stops the build as it starts, before it compiles
+    any target.
   - Each worker is capped at max(W, room ÷ workers) of memory footprint.
     Cores and the budget are post-export scoring's: the usable cores, at
     most `--max-cores` (`MICROCOSM_MAX_CORES`), and `--memory-budget`
@@ -666,14 +681,17 @@ process, as before.
     a hold starts and one when it ends.
 - The build prints the plan and sends it to telemetry as the
   `target_compilation` stage's details (the export audit's as
-  `post_export_audit`'s). `calibration_diagnostics.json` records it under
+  `post_export_audit`'s), and, once the pool has closed, the plan, the units
+  and the pool's report again, from which the stage cost model's reader
+  reads the pool's worker peak (tracker task 2.6 · 5).
+  `calibration_diagnostics.json` records it under
   `build.target_compilation.target_compilation_workers`, with the units and
   what the pool did: worker starts, units completed, failed attempts, the
-  most live workers, the peak worker memory, the workers stopped over
-  their cap, and the holds for free memory, the seconds held, the lowest
+  most live workers, the peak worker memory, the workers stopped over their
+  cap, and the holds for free memory, the seconds held, the lowest
   free-memory reading and the units sent while held. The build record
-  (`manifest.dropped`) and the build manifest
-  (`gates.target_compilation`) hold copies of the same record;
+  (`manifest.dropped`) and the build manifest (`gates.target_compilation`)
+  hold copies of the same record;
   `tools/compare_us_sample_builds.py` ignores the block in all three as run
   metadata.
 
@@ -721,16 +739,22 @@ them) run the batches in their own process, as before.
   are replaced only when over their cap.
 - `MICROCOSM_BUILD_ENGINE_WORKERS` sets each run's workers
   (`plan_input_run_workers` in `microcosm.build.us_runtime.input_run_pool`,
-  Anthony's decisions of 5 and 7 December 2026, until task 2.6 · 2's
-  planner replaces them):
+  Anthony's decisions of 5 and 7 December 2026). Since task 2.6 · 5 the
+  pooled-stage planner plans each run's pool when the run starts, as a
+  stage named after the run (`december_ssi_amounts`, `aca_source_inputs`,
+  `medicaid_eligibility`, `snap_eligibility`,
+  `other_health_insurance_premiums`; a rerun after calibration as its run);
+  with no measurement of the run in the cost model its plan is the
+  formula's below:
   - Unset, blank or `auto`: when the run starts, room is the memory budget
     less the build process's memory footprint and 1 GiB for the run's
     results. Workers are min(cores − 1, ⌊room ÷ W⌋, the run's batches), at
-    least one, with W post-export scoring's figure: 6 GiB for batches of up
-    to 2,000 households and 8 GiB for larger ones, until a build measures
-    the runs' own. With one batch, no room for one worker, or a footprint
-    that cannot be read, the run stays in the build process and the build
-    prints why.
+    least one, with W the largest worker peak the cost model holds for the
+    run at its batch size plus 25%, or, until a pooled build has reported
+    one, post-export scoring's figure: 6 GiB for batches of up to 2,000
+    households and 8 GiB for larger ones. With one batch, no room for one
+    worker, or a footprint that cannot be read, the run stays in the build
+    process and the build prints why.
   - A positive whole number: up to that many workers, at most one per
     batch. `serial`: every run in the build process, as before. Anything
     else stops the build as it starts.
@@ -1144,8 +1168,8 @@ certification does, so its baseline is certification's shared pass.
 `post_export_scoring`. Poverty rows stay record-only. Before the export write
 the build frees the target frame and the calibration result's target tables.
 A result frame that `Frame.with_weights` builds from the target frame (the
-dense result, an L0 selection) shares every table's memory with it, target
-columns included, so the tables are freed only once both the target frame and
+dense result, an L0 selection) shares every table's memory with it, so the
+tables are freed only once both the target frame and
 those result frames are dropped. Dense and L0 results drop those frames; exact-k
 substitutes the clean export frame for its receipt's later household-count
 check. The fixture sweep does not measure

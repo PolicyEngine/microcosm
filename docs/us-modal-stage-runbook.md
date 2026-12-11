@@ -564,14 +564,16 @@ lists, which do not include these two.
   from 0 to 1 (`0.75` when unset, decision 1.1 · 2) or an amount such as
   `24GiB`. A bare number above 1, and a budget above total memory, are refused.
   The pooled-stage planner (`microcosm.build.pool_planner`, tracker task
-  2.6 · 2) sizes the post-export scoring pool within it. The target
-  compilation pool (`plan_target_compilation_workers`) and the input runs'
-  pools (`plan_input_run_workers`) are sized within it by their own formulas
-  until task 2.6 · 5 moves them onto the planner.
+  2.6 · 2) sizes the post-export scoring pool within it, and (tracker task
+  2.6 · 5) the target compilation pool and the input runs' pools, each when
+  it starts. The ACS local-area release's materialize pool and its SSI and
+  Medicaid take-up runs are sized within it by their own formulas
+  (`plan_local_materialize_workers`, `plan_local_take_up_workers`).
 - `--max-cores N`: the most threads any library may use, and the most cores the
-  pooled-stage planner and the target compilation and input-run pools'
-  formulas plan for (N − 1 workers at most, and at least one; a count set in
-  `MICROCOSM_POST_EXPORT_WORKERS`, `MICROCOSM_BUILD_ENGINE_WORKERS`,
+  pooled-stage planner, the local-area materialize pool's formula and the
+  local-area SSI and Medicaid take-up runs' formula plan for (N − 1 workers at
+  most, and at least one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`,
+  `MICROCOSM_BUILD_ENGINE_WORKERS`, `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`,
   `POPULACE_FIT_N_JOBS` or `POPULACE_FIT_PREDICT_WORKERS` is not lowered to
   N). The thread count becomes
   the smaller of N and `MICROCOSM_THREADS` or the release default; a variable
@@ -679,9 +681,13 @@ higher: about $3.63 an hour for the heavy class. The base and acs-staging
 classes set CPU limits equal to their requests; the others are request-only
 for CPU,
 and every class is request-only for memory, so a stage that used more cores
-or more memory than its request would be billed for them. The engine pass in
-materialize is single-threaded (CPU seconds roughly equal wall seconds), so
-extra cores would not speed it up. The table leaves out volume storage and
+or more memory than its request would be billed for them. In the measured
+runs the engine pass in materialize ran its household chunks one at a time in
+one process (CPU seconds roughly equal wall seconds). It now runs them in a
+pool of worker processes (`MICROCOSM_LOCAL_MATERIALIZE_WORKERS`; "Chunks in
+the worker pool" in `docs/us-acs-local-soi-target-surface.md`), 3 workers on
+the heavy class by default, so the materialize row's figures predate it. The
+table leaves out volume storage and
 image builds. The base class is sized in "Route A's base stage" below;
 the acs-staging class is sized in "ACS multispine staging".
 
