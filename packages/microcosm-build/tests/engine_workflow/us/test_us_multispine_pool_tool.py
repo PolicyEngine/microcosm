@@ -388,6 +388,11 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # other_health_insurance moves it again through the seed protocol.
             # Calibration from stored target rows (target_rows on the
             # calibrate kernel's entries) moves it again.
+            # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again
+            # through the seed protocol: each QRF seed site's rng_version names
+            # the installed scikit-learn.
+            # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again
+            # the same way, and through microcosm.fit.qrf's attested bytes.
             # microcosm#1760 moves it again: the US cross-grain declarations,
             # the feed re-pin to Chronicle 13294b93 with its registers, the
             # district record set and seat 98 in congressional_district_geography
@@ -406,7 +411,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # compiled clauses of each local mode replace its built population
             # entry, and the ladder population's source text changes
             # (microcosm#1760, decision 4).
-            "spec_sha256": '6d0f5eb9f7a8e52679b07e7912a3dbdeccb87842f35c8f380587ce6948f22672',
+            "spec_sha256": '633c2d2712f75b8bc592cc9ccc7eb6e6e4a2d39386a50efbe6c1fe6ec7b9fecd',
         },
     }
 

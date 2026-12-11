@@ -1033,6 +1033,19 @@ fixture that copies the feed's 274 Table 2.5 and filing-season EITC rows byte
 for byte. Its last test fails when a re-pin changes any of those rows, and that
 test's docstring says how to refresh the fixture.
 
+Then run the critical-target test on the new feed. CI does not set
+`MICROCOSM_US_CHRONICLE_FACTS`, so CI skips this test, and a re-pin is when a
+row that a critical requirement names can stop binding or get a new name:
+
+```bash
+MICROCOSM_US_CHRONICLE_FACTS=<new feed> uv run pytest "packages/microcosm-build/tests/engine_free/us/test_us_target_sets.py::test_pinned_feed_every_critical_requirement_matches_a_national_state_row"
+```
+
+The release gate and the publish contract refuse a release that has no row for
+a requirement of `microcosm.data.us_critical_targets`. The release gate reads
+the calibration diagnostics, so without this test the refusal comes only at the
+end of a build (review of microcosm#2014).
+
 Last, compare the compiled registry before and after the re-pin, target by
 target (microcosm#1760). `write` compiles a registry as the pinned target-set
 tests do; it uses only entry points that older checkouts also have, so the
