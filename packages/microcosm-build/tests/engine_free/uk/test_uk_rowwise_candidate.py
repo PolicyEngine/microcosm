@@ -337,7 +337,7 @@ def test_release_candidate_refuses_non_doctrine_solve_settings(tmp_path) -> None
     # The clone count is the spine's, read at preparation (microcosm#931);
     # the doctrine's stays in the recorded bounds.
     assert args.n_clones is None
-    assert builder.UK_ROWWISE_DENSE_POSTURE.clone_count == 15
+    assert builder.UK_ROWWISE_DENSE_POSTURE.clone_count == 5
     assert args.epochs == builder.UK_ROWWISE_DENSE_POSTURE.epochs == 2000
     assert args.target_weight_rule == "nation_grain_family_equal_sqrt_count"
 
