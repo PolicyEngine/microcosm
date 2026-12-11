@@ -1161,8 +1161,10 @@ def test_with_inputs_heals_nonfinite_net_worth_without_redrawing_assets() -> Non
 def test_with_inputs_redraws_a_stale_balance_sheet_without_redrawing_assets(
     damage: str,
 ) -> None:
+    # 200 households, as the gate's own tests use: the donor's 4% bond share
+    # can leave a 60-household draw with no bond holder, which the gate fails.
     once = with_us_scf_wealth_inputs(
-        _us_frame(_person_rows(60)),
+        _us_frame(_person_rows(200)),
         seed=42,
         time_period=TIME_PERIOD,
         scf_donor=_donor_table(),
@@ -1206,7 +1208,7 @@ def test_with_inputs_redraws_a_stale_balance_sheet_without_redrawing_assets(
 
 def test_with_inputs_redraws_when_a_leaf_is_dropped_and_the_audit_kept() -> None:
     once = with_us_scf_wealth_inputs(
-        _us_frame(_person_rows(60)),
+        _us_frame(_person_rows(200)),
         seed=42,
         time_period=TIME_PERIOD,
         scf_donor=_donor_table(),
