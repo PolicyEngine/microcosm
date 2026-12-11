@@ -62,8 +62,11 @@ _SOCIAL_SECURITY_REPAIR_SHA256 = (
 _CAPITAL_GAIN_DISTRIBUTION_REPAIR_SHA256 = (
     "0812581e9f65e68c424abcfa0664f762a39ef42a279094ee61c32efbc235763f"
 )
+# The ACA step's, recorded with the step as it was on main at 8796cfaa8 (merge
+# of #2027), which declares the unsubsidized take-up and price-response output
+# columns and still copies every table.
 _ACA_SOURCE_OUTPUTS_SHA256 = (
-    "ffe8466a8fcc00c659b24a28b0387f3439643cae8ee433313ea37ea6f98f0e3f"
+    "0f0b4486201e8d31a2672169d7233c80cd56d18ff929781e0a8db85cf5725df9"
 )
 # The target cache load's, recorded with main at 4df774256 (merge of #1942),
 # whose cache file holds target rows and builds the hit's frame from the
@@ -620,7 +623,9 @@ def _aca_source_outputs(builder, monkeypatch) -> tuple[Frame, Frame, pd.DataFram
     """Run the ACA step with its source tables and source runtime stood in for.
 
     The stand-in runtime returns the tax units in reverse order, so the step's
-    alignment on ``tax_unit_id`` is exercised.
+    alignment on ``tax_unit_id`` is exercised, and returns every output column
+    the step declares: the two the input frame has, and the unsubsidized
+    take-up and price-response columns it adds.
     """
 
     tax_unit_ids = _nested_frame().table("tax_unit")["tax_unit_id"].to_numpy()
@@ -638,7 +643,10 @@ def _aca_source_outputs(builder, monkeypatch) -> tuple[Frame, Frame, pd.DataFram
         lambda target_specs: {
             builder.US_ACA_APTC_TARGET_TABLE: pd.DataFrame(
                 {"state_fips": ["06"], "target": [3.0]}
-            )
+            ),
+            builder.US_ACA_UNSUBSIDIZED_TARGET_TABLE: pd.DataFrame(
+                {"state_fips": ["06"], "target": [1.0]}
+            ),
         },
     )
 
@@ -668,6 +676,13 @@ def _aca_source_outputs(builder, monkeypatch) -> tuple[Frame, Frame, pd.DataFram
                 "selected_marketplace_plan_benchmark_ratio": (
                     1.0 + (reversed_ids % 7) / 10.0
                 ),
+                "takes_up_unsubsidized_aca_marketplace": reversed_ids % 3 == 0,
+                "aca_take_up_draw": (reversed_ids % 11) / 11.0,
+                "aca_take_up_reference_probability": (0.05 + (reversed_ids % 5) / 10.0),
+                "aca_take_up_reference_net_premium_share": (
+                    0.2 + (reversed_ids % 4) / 10.0
+                ),
+                "aca_take_up_reference_coshare": 0.1 + (reversed_ids % 3) / 10.0,
             }
         )
 
