@@ -244,6 +244,21 @@ gives a p99 weight ratio of 3.17-3.22, against limits of 2.66-2.70, and the
 maximum ratio also fails on seeds 43 and 44. T9b is not run, and payers by
 section become a named residual at T11.
 
+Public sector coverage (check). Tier 2 step T4
+(`tools/report_uk_firm_public_sector_coverage.py`) reads the legal-status-counts
+builds and changes nothing in them; it is not a target. Every pre-registered
+condition holds on seeds 42-44, so T4 runs. With central and local government
+employment pinned to ONS, the public headcount sits 0.73-0.78 in education
+(section P), against 0.16-0.18 in public administration (section O) and 0.02 in
+health (section Q). In section P, public rows alone are 1.37-1.46 times RTI
+employees, and all frame rows 1.54-1.63 times. Section O's employer NIC fall at
+T3 (34-42%) is the rescale's: persistent public rows shrank by the ratio of the
+new to the old scale factor, to three decimals, and carry 0.94-0.97 of the fall.
+On a rule written before the run, T3 moved both O and P further from RTI pay.
+The check proposes a step on public headcount by industry (T4a), which would
+need ONS Public sector employment Table 2 (not held) or a rule on held sources
+only; adding it, and any download, are separate decisions.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
