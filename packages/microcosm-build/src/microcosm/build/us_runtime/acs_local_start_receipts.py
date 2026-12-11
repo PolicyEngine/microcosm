@@ -240,7 +240,7 @@ def acs_local_start_receipts(
     household: pd.DataFrame,
     household_weights: Sequence[float] | np.ndarray | pd.Series,
 ) -> dict[str, Any]:
-    """Compute the five start-receipt blocks on plain tables.
+    """Compute the six start-receipt blocks on plain tables.
 
     ``household_weights`` align with the rows of ``household``. The person
     table must carry ``person_household_id``, ``person_tax_unit_id``, ``age``
