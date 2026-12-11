@@ -264,6 +264,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # CMS 2024 OEP FPL-band propensity & subsidy-depth diagnostics
         # (#168/#232); outside the population-treatment registry.
         "aca_take_up.py",
+        # Pool pre-clone bedroom helper; outside the population-treatment
+        # registry, still covered by the all-runtime spine-blindness check.
+        "acs_bedrooms.py",
         # Exact source-universe validator/receipt owner; no population treatment.
         "acs_income_universe.py",
         "acs_inputs.py",
