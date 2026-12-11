@@ -376,7 +376,9 @@ recipient rows to each local mode, after the rows of the other four clauses
 
 They are the rows of the ACS ACA take-up stage's table
 (`cms_aca_aptc_recipients_by_state`), name for name and value for value: the
-stage meets each state's count before the solve, and the solve then holds it.
+stage aims at each state's count before the solve, and the solve then
+targets it too, also where the stage's receipt reports a shortfall or an
+excess.
 The clause tests `target_role` `aca_ptc_recipients`, so the compile's other
 state rows of `cms_aca`, the derived annualized outlays (`aca_spending`) and
 the Marketplace enrollment (`aca_enrollment`), stay with the national build

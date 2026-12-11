@@ -149,10 +149,10 @@ admin specs, and the 487 population marginals take Census Vintage 2025 levels
 **Since microcosm#1994** the `aca` family is in `--families` by default too.
 Its clause keeps the 51 state CMS 2024 Marketplace APTC recipient rows
 (`cms_aca.oep2024.state_marketplace.<state>.aptc_recipients`): the counts
-that the ACS ACA take-up stage (`acs_local_aca_take_up`) meets before the
-solve, so the solve holds that match instead of being free to move the
-takers' weights away from it. The rows come after those of every other
-clause, in every mode. With the default families `state` calibrates to 5,785
+that the ACS ACA take-up stage (`acs_local_aca_take_up`) aims at before the
+solve, so the solve targets them too instead of being free to move the
+takers' weights away from them. The rows come after the age groups:
+before the population rows, and in `state_county` before the county rows. With the default families `state` calibrates to 5,785
 targets (5,298 compiled and the 487 population marginals), and `full` and
 `state_cd` to 26,177 compiled. These counts follow from the 51 rows of each
 CMS measure in the compile; they were not measured on the pinned feed when

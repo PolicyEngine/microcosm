@@ -873,13 +873,13 @@ def _cms_aca_state_facts() -> list[dict[str, object]]:
     return facts
 
 
-def test_every_local_mode_fits_the_rows_that_the_aca_take_up_stage_meets(
+def test_every_local_mode_fits_the_rows_that_the_aca_take_up_stage_aims_at(
     local_tool, monkeypatch
 ) -> None:
     """microcosm#1994, through the tool's own compile: the ``aca`` clause of
     every local mode keeps the 51 state CMS 2024 APTC recipient rows and no
     other ``cms_aca`` row. They are, name for name, value for value and in
-    order, the table that the ACS ACA take-up stage meets
+    order, the table that the ACS ACA take-up stage aims at
     (``acs_local_aca_take_up_targets``), and the ACS local loss weights read
     them as count rows. The compile's derived state outlays and Marketplace
     enrollment rows are at a level the clause keeps, so its role test leaves
