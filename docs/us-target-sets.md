@@ -130,8 +130,11 @@ partition of their state row. The `TargetRegistry` version is an
 order-sensitive content hash. The counts are the same as on `e24e290e` with
 the SOI rows of tax year 2023. Since ten district measures left the deferred
 register (microcosm#1731), national `full` and local `full` and `state_cd`
-also bind their 4,290 district rows (27,340 and 25,622 before; see below).
-The last three columns give the counts on
+also bind their 4,290 district rows (27,340 and 25,622 before; see below),
+and since the district file's AGI classes joined (microcosm#1731, on the
+district feed: the same Chronicle commit, with the district AGI classes and
+the ACS tables S0101 and B11001 in its scope), their 2,574 district rows
+(31,630 and 29,912 before). The last three columns give the counts on
 `e24e290e` with the SOI rows of tax year 2022 (the re-pin of 7 December
 2026), and on the two pins before it: `13294b93` (30 November 2026), and
 `41b2fb2`, where the counts and versions were the same as on main
@@ -140,12 +143,12 @@ The last three columns give the counts on
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 31,630 | `4b31698a34db` | 27,653 | 28,099 | 31,748 |
+| `national` | `full` | 34,204 | `00b5b3e501cc` | 27,653 | 28,099 | 31,748 |
 | `national` | `national_state` | 6,353 | `2d3b382a0cdd` | 6,347 | 6,197 | 6,102 |
 | `local` | `state` | 4,635 compiled + 487 population = **5,122** | `00ca78db03e7` (without population), `8cb56576e3ee` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `totals` | 153 compiled | `b36bca3f10f8` | 255 | 255 | 255 |
-| `local` | `full` | 29,912 compiled | `4eade44ba0b0` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 29,912 compiled | `4eade44ba0b0` | 25,941 | 25,463 | 26,425 |
+| `local` | `full` | 32,486 compiled | `efd1c689af3d` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 32,486 compiled | `efd1c689af3d` | 25,941 | 25,463 | 26,425 |
 | `local` | `state_county` | 4,635 + 9,481 county rows = 14,116 compiled | `e4a55cd33508` | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
@@ -329,6 +332,20 @@ and the compile binds 4,290 district rows more. National `full` goes from
 `national_state`, local `state` and `totals` keep their counts and
 versions. `state_county` binds no district row.
 
+Then the district file's AGI classes from $100,000 up joined (microcosm#1731;
+[US target nesting](us-target-nesting.md), "One call over the SOI levels"):
+three classes, returns and AGI, each district row a share of its state's
+Historic Table 2 band, and the top class, $500,000 or more, a share of the
+sum of the two bands above $500,000. The feed's scope gained their record
+sets, with the ACS district tables S0101 and B11001, at the same Chronicle
+commit ([US Chronicle feed re-pin](us-chronicle-feed-repin.md)). The compile
+binds 2,574 district rows more (429 districts for each class and measure).
+National `full` goes from 31,630 (`4b31698a34db`) to 34,204
+(`00b5b3e501cc`), and local `full` and `state_cd` from 29,912
+(`4eade44ba0b0`) to 32,486 (`efd1c689af3d`). `national_state`, local
+`state` and `totals` keep their counts and versions. `state_county` binds
+no district row.
+
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
 local run, the Vintage 2025 age groups), and 436 district rows, the shares
@@ -349,14 +366,16 @@ their 765 age groups (51 × 15), and each state's population total is their
 sum. No clause above selects an age group, so every local surface of
 `--families snap,medicaid,soi` has the count and version of the table above.
 The `age` clause, on by default, adds the 765 age groups to each local mode,
-after the rows of the other three clauses:
+after the rows of the other three clauses, and in `full` and `state_cd` the
+clause `age_cd`, which `--families age` turns on with it, adds the 7,848 ACS
+district age bands after them (microcosm#1731):
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
 | `state` | 5,400 compiled + 487 population = **5,887** | `c08a7f6ff7b2` (without population), `9b05e4bf4816` (with population) |
 | `totals` | 918 compiled | `dfdfec16f1cc` |
-| `full` | 26,387 compiled | `d8a34bce28ac` |
-| `state_cd` | 26,387 compiled | `d8a34bce28ac` |
+| `full` | 32,486 + 765 + 7,848 district bands = 41,099 compiled | `52ac9271cb0d` |
+| `state_cd` | 32,486 + 765 + 7,848 district bands = 41,099 compiled | `52ac9271cb0d` |
 | `state_county` | 5,400 + 9,481 county rows = 14,881 compiled | `d82bfb76ea45` |
 
 Measured on 10 December 2026, at the merge of main, and again at the
@@ -367,6 +386,20 @@ each are the surface without the clause, in the same order. Each mode also
 leaves out the compile's 18 country rows of `census_population`. The 487
 population rows are the same with and without the clause: the compile makes
 each state's total from the age groups that it holds in both cases.
+
+The district age bands (microcosm#1731) are the ACS 2024 1-year S0101 bands
+of the 435 districts and DC's seat, eighteen each, which the local compile
+holds as shares of the state age groups ([US target
+nesting](us-target-nesting.md), "The district age bands"). The clause
+`age_cd` of `full` and `state_cd` keeps the `census_population` district
+rows of their record set and the role `population_age`; the tool turns it on
+with `age` (`FAMILY_OF_CLAUSE`), and the age receipt counts the state groups
+only. The `age` clause of `state`, `totals` and `state_county` leaves the
+district level out on purpose, so those modes keep their counts and
+versions, and their record of rows left out by level counts the 7,848
+bands. `full` and `state_cd` went from 30,677 (`ce8c13cf9a5f`) to 41,099
+(`52ac9271cb0d`): the 7,848 bands and the 2,574 district rows of the AGI
+classes.
 
 ### The state rows of the two production surfaces
 
@@ -529,15 +562,19 @@ On the pinned feed:
 | `usda_snap` | `country` | 2 | every local mode |
 | `cms_medicaid` | `country` | 3 | every local mode |
 | `irs_soi` | `country` | 335 | every local mode |
-| `irs_soi` | `congressional_district` | 25,277 | `state` and `state_county` |
+| `irs_soi` | `congressional_district` | 27,851 | `state` and `state_county` |
 | `census_population` | `country` | 18 | every local mode, with the `age` clause on |
+| `census_population` | `congressional_district` | 7,848 | `state`, `totals` and `state_county`, with the `age` clause on |
 
-The district rows are the rows that the compile nests (microcosm#1760): 59
-measures x 436 districts of the 119th Congress, less the 413 rows of the
+The SOI district rows are the rows that the compile nests (microcosm#1760):
+59 measures x 436 districts of the 119th Congress, less the 413 rows of the
 seven states that are at large on the district file's plan (the 118th), and
-the 34 rows of the three blocks outside the bridge's band. They were 20,987
-(49 measures, less 343 at-large rows) until ten measures left the deferred
-register (microcosm#1731). Before the one
+the 34 rows of the three blocks outside the bridge's band, then the 2,574
+rows of the three AGI classes from $100,000 up (429 districts, returns and
+AGI). They were 25,277 until the AGI classes joined, and 20,987 (49
+measures, less 343 at-large rows) until ten measures left the deferred
+register (microcosm#1731). The `census_population` district rows are the
+ACS district age bands (see "With the `age` clause" above). Before the one
 call over the SOI levels they were 21,800, the district file's 50 bound
 measures x 436 districts, as the file gives them. They were 20,879 while the
 compile dropped the filer count's state rows, so that its district rows had
@@ -556,8 +593,8 @@ re-pin to `13294b93` the country count was 402.
 `test_us_target_sets.py` pins these counts for each mode with the pinned
 feed. It also holds, with no feed, that the declared `left_out_levels` are
 these levels and no other. After a feed re-pin, a row of one of the four
-families at a new level (for example a county SNAP row, or a district age
-row) stops the local build at the selection, with its family and level in
+families at a new level (for example a county SNAP row) stops the local
+build at the selection, with its family and level in
 the error. A clause that `--families` turned off refuses nothing: a run of
 `--families snap,medicaid,soi` names no `census_population` row. The answer is
 a reviewed edit of the file: add the level to the clause's `levels`, or to

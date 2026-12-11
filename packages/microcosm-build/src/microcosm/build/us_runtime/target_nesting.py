@@ -69,6 +69,7 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     COUNTY_ACS_HOUSEHOLDS,
     COUNTY_POPULATION,
     COUNTY_SOI,
+    DISTRICT_AGE,
     DISTRICT_POPULATION,
     DISTRICT_SOI,
     NATIONAL_SOI,
@@ -507,6 +508,38 @@ def is_state_surface_spec(spec) -> bool:
 
 #: The label of the operator's receipt of the one call over the SOI levels.
 SOI_LEVELS = "irs_soi_levels"
+#: The label of the operator's receipt of the call over the district file's
+#: AGI classes, which runs after the one call (microcosm#1731).
+SOI_DISTRICT_AGI_CLASSES = "irs_soi_district_agi_classes"
+#: The metadata key of a district row whose control is the sum of several
+#: state rows: their names, lowest band first, joined by commas. Such a row
+#: names no single parent (``cross_grain_parent``), so the ACS local release
+#: materializes it directly (microcosm#1731).
+PARENTS_KEY = "cross_grain_parents"
+
+
+def parents_of(spec) -> tuple[str, ...]:
+    """The names of the state rows a district row is divided from.
+
+    One name (``cross_grain_parent``), the names of a row whose control is
+    the sum of several (``cross_grain_parents``), or none.
+    """
+
+    metadata = spec.metadata
+    if metadata.get(PARENT_KEY) is not None:
+        return (str(metadata[PARENT_KEY]),)
+    joined = metadata.get(PARENTS_KEY)
+    return tuple(str(joined).split(",")) if joined else ()
+
+
+def is_agi_class(identity: Sequence[str]) -> bool:
+    """Whether an SOI concept identity is of a bounded AGI class.
+
+    An all-income row runs from minus to plus infinity
+    (:func:`microcosm.build.us_runtime.ledger_filter_rules.soi_concept_identity`).
+    """
+
+    return identity[1] != repr(-math.inf) or identity[2] != repr(math.inf)
 
 
 @dataclass(frozen=True)
@@ -826,8 +859,11 @@ def nest_soi_levels(
             )
         cd_file_state_by_key[key] = index
 
-    # Which district rows enter the surface: the reviewed registers.
+    # Which district rows enter the surface: the reviewed registers. A row of
+    # an AGI class nests in its state's bands, after the partitions
+    # (:func:`_nest_district_agi_classes`).
     kept_cd_by_key: dict[tuple, list[int]] = defaultdict(list)
+    kept_class_by_key: dict[tuple, list[int]] = defaultdict(list)
     for index in cd_rows:
         metadata = specs[index].metadata
         measure = str(metadata.get("source_measure_id"))
@@ -839,7 +875,9 @@ def nest_soi_levels(
         elif state in excluded_states:
             drop(index, f"excluded_state:{state}")
         else:
-            kept_cd_by_key[(state, concept_identity(specs[index]))].append(index)
+            identity = concept_identity(specs[index])
+            kept = kept_class_by_key if is_agi_class(identity) else kept_cd_by_key
+            kept[(state, identity)].append(index)
 
     # The surface: one row for each spec in it, and one derived control row
     # for each national leg.
@@ -1456,6 +1494,25 @@ def nest_soi_levels(
                 signed=outcome.value < 0.0,
             )
 
+    class_receipt = None
+    if kept_class_by_key:
+        bands: dict[tuple, int] = {}
+        for _operator_id, cell, _positions in state_cells:
+            state = str(specs[cell.parent].metadata["state_fips"])
+            for index in cell.members:
+                bands[(state, concept_identity(specs[index]))] = index
+        class_receipt = _nest_district_agi_classes(
+            specs,
+            out,
+            drop,
+            kept_class_by_key,
+            bands,
+            selector=selector,
+            target_districts=target_districts,
+            concept_identity=concept_identity,
+            materializer_semantics=materializer_semantics,
+        )
+
     added: list = []
     county_receipt = households_receipt = population_receipt = None
     if county_tier is not None:
@@ -1526,6 +1583,8 @@ def nest_soi_levels(
         },
         "sigma": soi_surface_sigma(surface),
     }
+    if class_receipt is not None:
+        district_receipt["agi_classes"] = class_receipt
     return SoiLevels(
         specs=tuple(out),
         national=tuple(national_blocks),
@@ -1538,6 +1597,534 @@ def nest_soi_levels(
         households=households_receipt,
         population=population_receipt,
     )
+
+
+def _band_tiling(
+    state: str, identity: tuple[str, ...], bands: Mapping[tuple, int]
+) -> tuple[int, ...] | None:
+    """The state's bands whose AGI intervals make up the class of ``identity``.
+
+    The band of the class itself where the state has one; else the bands of
+    its measure, filing status and EITC filter that run without a gap from
+    the class's lower bound to its upper bound. ``None`` if no bands do.
+    """
+
+    own = bands.get((state, tuple(identity)))
+    if own is not None:
+        return (own,)
+    measure, lower, upper, status, eitc = identity
+    candidates = sorted(
+        (float(key[1][1]), float(key[1][2]), index)
+        for key, index in bands.items()
+        if key[0] == state
+        and (key[1][0], key[1][3], key[1][4]) == (measure, status, eitc)
+    )
+    tiling: list[int] = []
+    edge = float(lower)
+    for band_lower, band_upper, index in candidates:
+        if band_lower == edge and band_upper <= float(upper):
+            tiling.append(index)
+            edge = band_upper
+    if not tiling or edge != float(upper):
+        return None
+    return tuple(tiling)
+
+
+def _without_agi_bounds(semantics: tuple) -> tuple:
+    """A materializer semantics without its AGI bounds (fields 4 and 5)."""
+
+    return (*semantics[:4], *semantics[6:])
+
+
+def _nest_district_agi_classes(
+    specs: Sequence,
+    out: list,
+    drop: Callable[[int, str], None],
+    kept_class_by_key: Mapping[tuple, Sequence[int]],
+    bands: Mapping[tuple, int],
+    *,
+    selector: CrossGrainBridgeSelector,
+    target_districts: Mapping[str, Iterable[str]],
+    concept_identity: Callable[[Any], tuple[str, ...]],
+    materializer_semantics: Callable[[Any], tuple],
+) -> dict[str, Any]:
+    """Divide the district file's AGI classes from their states' bands.
+
+    A district row of an AGI class keeps its share of its state, as an
+    all-income district row does (microcosm#1731). Its parent is its state's
+    Historic Table 2 band of the same class, at the value that the partition
+    of the state's all-returns row leaves it (``bands``: the members of the
+    partitions, ``historic_table_2_state_agi_bands``). A partition runs after
+    the tiers of a call, so this is a second call of the operator, on the
+    bands' values after the first. The district file's top class ($500,000
+    or more) has no band of its own, since Historic Table 2 splits it at
+    $1,000,000: its control is the sum of the bands that make it up, one
+    bridge with two higher targets. Such a row names its parents in
+    ``cross_grain_parents`` and no single ``cross_grain_parent``. The bridge
+    and its bound are those of the district bridge (``selector``), so a
+    state whose factor is outside the bound around the median is unbound and
+    its rows of the class leave. A class that no band of its state makes up
+    leaves too. The receipt names both.
+
+    ``out`` holds the specs after the first call; this sets the entries of
+    the class rows. Returns the receipt.
+    """
+
+    state_level, district_level = us_pass_grains(DISTRICT_SOI)
+    rows: list[SurfaceRow] = []
+    row_of_spec: dict[int, int] = {}
+
+    def add_row(index: int, row: SurfaceRow) -> int:
+        if index not in row_of_spec:
+            rows.append(row)
+            row_of_spec[index] = len(rows) - 1
+        return row_of_spec[index]
+
+    targets: dict[str, dict[str, str]] = {}
+    higher_of_lower: dict[str, tuple[str, ...]] = {}
+    legs: dict[str, str] = {}
+    expected: dict[str, dict[str, frozenset[str]]] = {}
+    bound: list[str] = []
+    blocks: list[tuple] = []
+    for key in sorted(kept_class_by_key):
+        state, identity = key
+        children = sorted(
+            kept_class_by_key[key],
+            key=lambda index: specs[index].metadata["congressional_district_geoid"],
+        )
+        parents = _band_tiling(state, identity, bands)
+        if parents is None:
+            for child in children:
+                drop(child, f"no_state_band:{identity[0]}")
+            continue
+        semantics = {materializer_semantics(specs[index]) for index in children}
+        if len(semantics) != 1:
+            raise ValueError(
+                f"District rows of {identity} in state {state} materialize "
+                f"differently: {sorted(map(repr, semantics))}."
+            )
+        (child_semantics,) = semantics
+        _require_one_loss_concept(specs, children, identity=identity, state=state)
+        for parent in parents:
+            if _without_agi_bounds(
+                materializer_semantics(out[parent])
+            ) != _without_agi_bounds(child_semantics):
+                raise ValueError(
+                    f"State band {out[parent].name} materializes differently "
+                    f"from the district rows of {identity} in state {state}, "
+                    "beyond its AGI bounds."
+                )
+        if len(parents) == 1 and materializer_semantics(out[parents[0]]) != (
+            child_semantics
+        ):
+            raise ValueError(
+                f"State band {out[parents[0]].name} materializes differently "
+                f"from its district rows ({identity}, state {state})."
+            )
+        state_area = geography_id(state_level, state)
+        higher_ids = []
+        for parent in parents:
+            parent_identity = concept_identity(out[parent])
+            higher_id = f"{STATE_SURFACE}|{'|'.join(parent_identity)}"
+            targets[higher_id] = {
+                "source": STATE_SURFACE,
+                "grain": state_level,
+                **_identity_attributes(parent_identity),
+            }
+            bound.append(higher_id)
+            add_row(
+                parent,
+                SurfaceRow(
+                    state_level, state_area, higher_id, float(out[parent].value)
+                ),
+            )
+            higher_ids.append(higher_id)
+        lower_id = f"{LOWER_FILE}|{'|'.join(identity)}"
+        targets[lower_id] = {
+            "source": LOWER_FILE,
+            "grain": district_level,
+            **_identity_attributes(identity),
+        }
+        if higher_of_lower.setdefault(lower_id, tuple(higher_ids)) != tuple(higher_ids):
+            raise ValueError(
+                f"District class {identity} takes its control from the bands "
+                f"{higher_ids} in state {state} and from "
+                f"{list(higher_of_lower[lower_id])} in another; one class has "
+                "one control."
+            )
+        positions = []
+        for child in children:
+            area = geography_id(
+                district_level, specs[child].metadata["congressional_district_geoid"]
+            )
+            legs[area] = state_area
+            positions.append(
+                add_row(
+                    child,
+                    SurfaceRow(
+                        district_level, area, lower_id, float(specs[child].value)
+                    ),
+                )
+            )
+        expected.setdefault(lower_id, {})[state_area] = frozenset(
+            geography_id(district_level, district)
+            for district in target_districts.get(state, ())
+        )
+        blocks.append((key, parents, children, positions))
+
+    composite = {
+        lower_id: higher_ids
+        for lower_id, higher_ids in higher_of_lower.items()
+        if len(higher_ids) > 1
+    }
+    bridges, unpaired = expand_bridge_selectors([selector], targets)
+    bridges = (
+        *bridges,
+        *(
+            CrossGrainBridge(
+                bridge_id=f"{selector.bridge_id}:{lower_id}",
+                concept=selector.concept,
+                higher_target_ids=higher_ids,
+                lower_side=lower_id,
+                max_factor_shift=selector.max_factor_shift,
+                min_factor_shift=selector.min_factor_shift,
+                shift_around=selector.shift_around,
+                out_of_bound=selector.out_of_bound,
+            )
+            for lower_id, higher_ids in sorted(composite.items())
+        ),
+    )
+    refuse_unpaired(DISTRICT_SOI, unpaired, own_control=composite)
+    outcomes: list[controls.RowOutcome] = []
+    if rows:
+        outcomes, _receipt = run_pass(
+            SOI_DISTRICT_AGI_CLASSES,
+            rows,
+            bound_higher_targets=bound,
+            legs=legs,
+            bridges=bridges,
+            expected_members=expected,
+        )
+
+    factors: dict[tuple[str, ...], list[float]] = defaultdict(list)
+    unbound: list[dict[str, Any]] = []
+    nested = 0
+    for key, parents, children, positions in blocks:
+        state, identity = key
+        block = [outcomes[position] for position in positions]
+        statuses = {outcome.status for outcome in block}
+        parent_names = tuple(out[parent].name for parent in parents)
+        if statuses == {controls.UNBOUND}:
+            unbound.append(
+                {
+                    "state_fips": state,
+                    "concept": identity[0],
+                    "agi_lower_bound": identity[1],
+                    "agi_upper_bound": identity[2],
+                    "parents": list(parent_names),
+                    "factor": block[0].factor,
+                }
+            )
+            for child in children:
+                drop(child, f"agi_class_out_of_band:{identity[0]}")
+            continue
+        if statuses != {controls.RECONCILED}:
+            raise ValueError(
+                f"The operator did not reconcile the district rows of "
+                f"{identity} under {list(parent_names)}."
+            )
+        factors[identity].append(block[0].factor)
+        nested += len(children)
+        control = parent_names[0] if len(parent_names) == 1 else ",".join(parent_names)
+        for child, outcome in zip(children, block, strict=True):
+            spec = specs[child]
+            record = cross_grain_metadata(
+                value_before=spec.value,
+                factor=outcome.factor,
+                control=outcome.control,
+                parent=parent_names[0] if len(parent_names) == 1 else None,
+            )
+            if len(parent_names) > 1:
+                record[PARENTS_KEY] = ",".join(parent_names)
+            out[child] = adjust(
+                spec,
+                _operator_rescale(outcome, control),
+                record=record,
+                value=outcome.value,
+                signed=outcome.value < 0.0,
+            )
+    return {
+        "rule": (
+            "A district row of an AGI class keeps its share of its state. Its "
+            "parent is its state's Historic Table 2 band of the class, as the "
+            "partition of the state's all-returns row leaves it, in a second "
+            "call of the operator. The top class ($500,000 or more) is divided "
+            "from the sum of the state's bands that make it up ($500,000 under "
+            "$1,000,000 and $1,000,000 or more)."
+        ),
+        "operator_pass": SOI_DISTRICT_AGI_CLASSES,
+        "bridge": bridge_receipt(DISTRICT_SOI, selector, unbound),
+        "classes": [
+            {
+                "concept": identity[0],
+                "agi_lower_bound": identity[1],
+                "agi_upper_bound": identity[2],
+                "parents": [
+                    target.split("|", 1)[1]
+                    for target in higher_of_lower[f"{LOWER_FILE}|{'|'.join(identity)}"]
+                ],
+                "states": len(values),
+                "factor": _factor_summary(values),
+            }
+            for identity, values in sorted(factors.items())
+        ],
+        "district_rows": nested,
+    }
+
+
+def _age_interval(spec) -> tuple[float, float]:
+    metadata = spec.metadata
+    return float(metadata["age_lower_bound"]), float(metadata["age_upper_bound"])
+
+
+def _interval_of(
+    age: tuple[float, float], intervals: Sequence[tuple[float, float]]
+) -> tuple[float, float]:
+    """The interval of ``intervals`` that holds the age band ``age``."""
+
+    return next(
+        (lower, upper)
+        for lower, upper in intervals
+        if lower <= age[0] and age[1] <= upper
+    )
+
+
+def _require_age_tiling(state: str, what: str, intervals: Sequence) -> None:
+    """Refuse age bands that do not run without a gap from 0 to infinity."""
+
+    edge = 0.0
+    for lower, upper in sorted(intervals):
+        if lower != edge or upper <= lower:
+            raise ValueError(
+                f"The {what} of state {state} do not run without a gap or an "
+                f"overlap from age 0: {sorted(intervals)}."
+            )
+        edge = upper
+    if edge != math.inf:
+        raise ValueError(f"The {what} of state {state} stop at age {edge}.")
+
+
+def nest_district_age_bands(
+    specs: Sequence,
+    *,
+    crosswalk: pd.DataFrame | None,
+    state_record_set_spec_id: str,
+    district_record_set_spec_id: str,
+) -> tuple[list, dict[str, Any] | None]:
+    """Divide each state's Census age groups among its districts' ACS age bands.
+
+    The district age tier of the ACS local-area release (``DISTRICT_AGE``,
+    microcosm#1731). The higher rows are each state's age groups of the
+    record set ``state_record_set_spec_id`` (Census Vintage 2025), the lower
+    rows its districts' five-year age bands of ``district_record_set_spec_id``
+    (ACS S0101). The two sets of bands meet at the intervals whose edges both
+    have: on the pinned feed 0 to 4, 5 to 24, the ten-year groups 25 to 74,
+    and 75 and over. For each state and interval, the shared operator divides
+    the sum of the state's groups in the interval among its districts' sums
+    of their bands in it, and each band takes its district's factor, which is
+    the factor of its state and interval. So the district bands of an
+    interval sum to the state's groups in it, and each band keeps its share
+    of its state's bands of the interval. A band row names the groups of its
+    interval in ``cross_grain_parents``. A factor outside the declared bound,
+    a state's bands that do not run from 0 to infinity, a state with bands
+    and no groups, or a district of the crosswalk's current plan with no band
+    refuses the pass.
+
+    Returns the specs, in their order, and the receipt (``None`` when no
+    district band is among them).
+    """
+
+    state_level, district_level = us_pass_grains(DISTRICT_AGE)
+    selector = us_bridge_selector(DISTRICT_AGE)
+    groups: dict[str, list[int]] = defaultdict(list)
+    bands: dict[str, list[int]] = defaultdict(list)
+    for index, spec in enumerate(specs):
+        metadata = spec.metadata
+        if (
+            spec.family != POPULATION_FAMILY
+            or metadata.get("target_role") != POPULATION_AGE_ROLE
+        ):
+            continue
+        spec_id = metadata.get("ledger_layout_record_set_spec_id")
+        level = metadata.get("ledger_geography_level")
+        if spec_id == district_record_set_spec_id and level == district_level:
+            bands[str(metadata["state_fips"])].append(index)
+        elif spec_id == state_record_set_spec_id and level == state_level:
+            groups[str(metadata["state_fips"])].append(index)
+    if not bands:
+        return list(specs), None
+    orphans = sorted(set(bands) - set(groups))
+    if orphans:
+        raise ValueError(
+            f"District age bands of state(s) {orphans}, which have no age group "
+            f"of {state_record_set_spec_id}: a district band is a share of its "
+            "state's groups."
+        )
+    plan_districts = (
+        crosswalk_district_sets(crosswalk)[1] if crosswalk is not None else {}
+    )
+
+    rows: list[SurfaceRow] = []
+    targets_of_interval: dict[str, tuple[str, ...]] = {}
+    legs: dict[str, str] = {}
+    expected: dict[str, dict[str, frozenset[str]]] = {}
+    bound: list[str] = []
+    #: For each lower row: its state, interval and the band specs it sums.
+    lower_rows: list[tuple[int, str, tuple[float, float], list[int]]] = []
+    group_names: dict[tuple[str, tuple[float, float]], tuple[str, ...]] = {}
+    for state in sorted(bands):
+        group_intervals = [_age_interval(specs[index]) for index in groups[state]]
+        band_intervals = sorted({_age_interval(specs[index]) for index in bands[state]})
+        _require_age_tiling(state, "Census age groups", group_intervals)
+        _require_age_tiling(state, "district age bands", band_intervals)
+        edges = sorted(
+            ({lower for lower, _upper in group_intervals} | {math.inf})
+            & ({lower for lower, _upper in band_intervals} | {math.inf})
+        )
+        intervals = list(zip(edges[:-1], edges[1:], strict=True))
+        state_area = geography_id(state_level, state)
+        by_interval: dict[tuple[float, float], list[int]] = defaultdict(list)
+        for index in sorted(
+            groups[state], key=lambda index: _age_interval(specs[index])
+        ):
+            age = _age_interval(specs[index])
+            group_id = f"{state_record_set_spec_id}|{age[0]!r}:{age[1]!r}"
+            rows.append(
+                SurfaceRow(state_level, state_area, group_id, float(specs[index].value))
+            )
+            bound.append(group_id)
+            by_interval[_interval_of(age, intervals)].append(index)
+        by_district: dict[tuple[str, tuple[float, float]], list[int]] = defaultdict(
+            list
+        )
+        for index in bands[state]:
+            district = str(specs[index].metadata["congressional_district_geoid"])
+            interval = _interval_of(_age_interval(specs[index]), intervals)
+            by_district[(district, interval)].append(index)
+        districts = sorted({district for district, _interval in by_district})
+        members = frozenset(
+            geography_id(district_level, district)
+            for district in plan_districts.get(state, districts)
+        )
+        for interval in intervals:
+            lower_id = f"{district_record_set_spec_id}|{interval[0]!r}:{interval[1]!r}"
+            higher = tuple(
+                f"{state_record_set_spec_id}|{age[0]!r}:{age[1]!r}"
+                for age in (
+                    _age_interval(specs[index]) for index in by_interval[interval]
+                )
+            )
+            if targets_of_interval.setdefault(lower_id, higher) != higher:
+                raise ValueError(
+                    f"The age interval {interval} takes the groups {list(higher)} "
+                    f"in state {state} and {list(targets_of_interval[lower_id])} "
+                    "in another; one interval has one control."
+                )
+            group_names[(state, interval)] = tuple(
+                specs[index].name for index in by_interval[interval]
+            )
+            expected.setdefault(lower_id, {})[state_area] = members
+            for district in districts:
+                held = by_district.get((district, interval), [])
+                area = geography_id(district_level, district)
+                legs[area] = state_area
+                rows.append(
+                    SurfaceRow(
+                        district_level,
+                        area,
+                        lower_id,
+                        float(sum(specs[index].value for index in held)),
+                    )
+                )
+                lower_rows.append((len(rows) - 1, state, interval, held))
+
+    bridges = tuple(
+        CrossGrainBridge(
+            bridge_id=f"{selector.bridge_id}:{lower_id}",
+            concept=selector.concept,
+            higher_target_ids=higher,
+            lower_side=lower_id,
+            max_factor_shift=selector.max_factor_shift,
+            min_factor_shift=selector.min_factor_shift,
+            shift_around=selector.shift_around,
+            out_of_bound=selector.out_of_bound,
+        )
+        for lower_id, higher in sorted(targets_of_interval.items())
+    )
+    outcomes, _receipt = run_pass(
+        DISTRICT_AGE,
+        rows,
+        bound_higher_targets=bound,
+        legs=legs,
+        bridges=bridges,
+        expected_members=expected,
+    )
+
+    out = list(specs)
+    factors: dict[tuple[float, float], dict[str, float]] = defaultdict(dict)
+    nested = 0
+    for position, state, interval, held in lower_rows:
+        outcome = outcomes[position]
+        if outcome.status != controls.RECONCILED:
+            raise ValueError(
+                f"The operator did not reconcile the district age bands of "
+                f"state {state}, ages {interval}: {outcome.status}."
+            )
+        factor = factors[interval].setdefault(state, float(outcome.factor))
+        if factor != float(outcome.factor):
+            raise ValueError(
+                f"The district age bands of state {state}, ages {interval}, took "
+                "two factors; an interval of a state has one."
+            )
+        parents = group_names[(state, interval)]
+        for index in held:
+            spec = specs[index]
+            record = cross_grain_metadata(
+                value_before=spec.value,
+                factor=outcome.factor,
+                control=outcome.control,
+            )
+            record[PARENTS_KEY] = ",".join(parents)
+            out[index] = adjust(
+                spec,
+                _operator_rescale(outcome, ",".join(parents)),
+                record=record,
+                value=float(spec.value) * float(outcome.factor),
+            )
+            nested += 1
+    receipt = {
+        "rule": (
+            "Each district's ACS age bands are shares of its state's Census "
+            "age groups: for each state and age interval where the two sets of "
+            "bands meet, the district bands in the interval divide the sum of "
+            "the state's groups in it, and each takes the factor of its state "
+            "and interval."
+        ),
+        "state_groups": state_record_set_spec_id,
+        "district_bands": district_record_set_spec_id,
+        "bridge": bridge_receipt(DISTRICT_AGE, selector),
+        "states": len(bands),
+        "district_rows": nested,
+        "intervals": [
+            {
+                "ages": [repr(interval[0]), repr(interval[1])],
+                "states": len(by_state),
+                "factor": _factor_summary(list(by_state.values())),
+            }
+            for interval, by_state in sorted(factors.items())
+        ],
+    }
+    return out, receipt
 
 
 def soi_surface_counts(
@@ -1691,14 +2278,35 @@ def children_take_parent_periods(specs: Sequence, *, level: str) -> list:
     out = []
     for spec in specs:
         metadata = spec.metadata
-        parent_name = metadata.get(PARENT_KEY)
-        if parent_name is None or metadata.get("ledger_geography_level") != level:
+        names = parents_of(spec)
+        if not names or metadata.get("ledger_geography_level") != level:
             out.append(spec)
             continue
-        parent = by_name.get(parent_name)
-        if parent is None:
+        missing = [name for name in names if name not in by_name]
+        if missing:
             raise ValueError(
-                f"{spec.name} is nested in {parent_name}, which is not a target."
+                f"{spec.name} is nested in {missing[0]}, which is not a target."
+            )
+        # A row divided from the sum of several state rows (cross_grain_parents)
+        # holds a share of their one period: the bands of one partition take
+        # the period of their parent.
+        parent_name = names[0]
+        parent = by_name[parent_name]
+        periods = {
+            (
+                rebased(by_name[name]),
+                tuple(
+                    by_name[name].metadata.get(key)
+                    for key in (*_PARENT_PERIOD_KEYS, "uprating_from_period")
+                ),
+                by_name[name].metadata.get("source_period"),
+            )
+            for name in names
+        }
+        if len(periods) != 1:
+            raise ValueError(
+                f"{spec.name} is divided from {list(names)}, whose values sit at "
+                "different periods; a row holds a share of one period."
             )
         parent_metadata = parent.metadata
         parent_rebased = rebased(parent)
@@ -1835,11 +2443,13 @@ def members_take_parent_periods(
 
 
 def district_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:
-    """Every (state parent, district rows) block and whether it adds up.
+    """Every (state parent, district rows) block of IRS SOI rows and whether it adds up.
 
-    A block is the district specs that name one parent
-    (``cross_grain_parent``). Returns one entry per block with the parent
-    value, the district sum and ``ok`` (relative difference within ``rtol``).
+    A block is the district SOI specs that name one parent
+    (``cross_grain_parent``), or one set of parents whose sum is their
+    control (``cross_grain_parents``). Returns one entry per block with the
+    parent value, the district sum and ``ok`` (relative difference within
+    ``rtol``).
     """
 
     _state_level, district_level = us_pass_grains(DISTRICT_SOI)
@@ -1848,7 +2458,28 @@ def district_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:
         rtol=rtol,
         child="district",
         member=lambda spec: (
-            spec.metadata.get("ledger_geography_level") == district_level
+            spec.family == "irs_soi"
+            and spec.metadata.get("ledger_geography_level") == district_level
+        ),
+    )
+
+
+def district_age_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:
+    """Every (state age groups, district age bands) block and whether it adds up.
+
+    A block is the district bands of one state and age interval, which name
+    the state's Census groups of the interval (``cross_grain_parents``):
+    :func:`nest_district_age_bands`.
+    """
+
+    _state_level, district_level = us_pass_grains(DISTRICT_AGE)
+    return _block_closure(
+        specs,
+        rtol=rtol,
+        child="district",
+        member=lambda spec: (
+            spec.family == POPULATION_FAMILY
+            and spec.metadata.get("ledger_geography_level") == district_level
         ),
     )
 
@@ -1867,26 +2498,32 @@ def _block_closure(
 
     sum_key, count_key = _CLOSURE_KEYS[child]
     by_name = {spec.name: spec for spec in specs}
-    blocks: dict[str, list] = defaultdict(list)
+    blocks: dict[tuple[str, ...], list] = defaultdict(list)
     for spec in specs:
-        parent = spec.metadata.get(PARENT_KEY)
-        if parent is not None and member(spec):
-            blocks[parent].append(spec)
+        names = parents_of(spec)
+        if names and member(spec):
+            blocks[names].append(spec)
     report = []
-    for parent_name, children in sorted(blocks.items()):
-        parent = by_name.get(parent_name)
+    for names, children in sorted(blocks.items()):
+        # A row divided from the sum of several state rows (cross_grain_parents)
+        # adds up to their sum.
+        parents = [by_name.get(name) for name in names]
+        bound_parents = all(parent is not None for parent in parents)
         child_sum = controls.sum_of_lower_rows(spec.value for spec in children)
-        parent_value = None if parent is None else float(parent.value)
+        parent_value = (
+            controls.sum_of_lower_rows(float(parent.value) for parent in parents)
+            if bound_parents
+            else None
+        )
         scale = max(abs(parent_value or 0.0), 1.0)
         report.append(
             {
-                "parent": parent_name,
-                "parent_bound": parent is not None,
+                "parent": ",".join(names),
+                "parent_bound": bound_parents,
                 "parent_value": parent_value,
                 sum_key: child_sum,
                 count_key: len(children),
-                "ok": parent is not None
-                and abs(child_sum - parent_value) <= rtol * scale,
+                "ok": bound_parents and abs(child_sum - parent_value) <= rtol * scale,
             }
         )
     return report

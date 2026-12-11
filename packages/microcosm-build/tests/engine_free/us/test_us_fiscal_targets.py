@@ -1337,14 +1337,19 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     took it to 31,630 (full 4b31698a34db): the 4,290 district rows of wages,
     taxable income, the child tax credit, real estate taxes and limited state
     and local taxes (429 each) nest in their Historic Table 2 state rows.
-    national_state binds no district row and keeps 6,353 (2d3b382a0cdd)."""
+    national_state binds no district row and keeps 6,353 (2d3b382a0cdd).
+
+    The district feed (microcosm#1731) took it to 34,204 (full
+    00b5b3e501cc): the 2,574 rows of the district file's AGI classes from
+    $100,000 up (three classes in 429 districts, returns and AGI) nest in
+    the state bands. national_state keeps 6,353 (2d3b382a0cdd)."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 31_630
+    assert len(registry.specs) == 34_204
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "4b31698a34db"
+    assert TargetRegistry(full, country="us").version == "00b5b3e501cc"
     assert len(surface.specs) == 6_353
     assert surface.version == "2d3b382a0cdd"
     chip = [
@@ -1763,7 +1768,10 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
     took one family from each count. Since fix 3 of microcosm#1760 a filter
     of ``all`` keys no family apart, so the EITC claims compare with Table
     2.5 and the two taxable-interest families with their Table 4.3 control:
-    41 of the 49, and 51 of the 59 since microcosm#1731."""
+    41 of the 49, and 51 of the 59 since microcosm#1731. The district file's
+    AGI classes from $100,000 up (microcosm#1731) add six families, three
+    classes of returns and of AGI, which no national row of their class
+    compares: 51 of 65."""
     registry, _, _ = pinned_feed_national_state_surface
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
@@ -1780,7 +1788,7 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
         elif level == "country":
             national.setdefault(_soi_quantity(spec), []).append(spec.value)
     compared = {key: sums for key, sums in district_file.items() if key in national}
-    assert (len(district_file), len(compared)) == (59, 51)
+    assert (len(district_file), len(compared)) == (65, 51)
     assert {level for sums in district_file.values() for level in sums} == {
         "congressional_district"
     }
@@ -2039,6 +2047,8 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
         "allow_unaged_dollar_targets",
         # microcosm#1528: a fence on one record-set family, not a scale knob.
         "state_age_band_targets",
+        # microcosm#1731: likewise, the ACS S0101 district age bands.
+        "district_age_band_targets",
         "student_loan_targets",
         "attainment_targets",
         "supersede_stale_soi_ptc_with_cms_aca",

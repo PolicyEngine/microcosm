@@ -50,6 +50,9 @@ COUNTY_ACS_HOUSEHOLDS = "acs_households_state_is_the_county_sum"
 #: over the PUMA ladder's district and county shares.
 DISTRICT_POPULATION = "pep_state_total_vs_ladder_districts"
 COUNTY_POPULATION = "pep_state_total_vs_ladder_counties"
+#: The district age tier of the ACS local-area release (microcosm#1731): each
+#: state's Census Vintage 2025 age groups over its districts' ACS age bands.
+DISTRICT_AGE = "pep_state_age_groups_vs_acs_district_age_bands"
 #: The pass of the compile, which every build runs: the state rows of a
 #: quantity under the newer national control (microcosm#1243).
 NATIONAL_SOI = "newer_national_soi_control_vs_historic_table_2_states"
@@ -488,6 +491,12 @@ def us_derived_closure_rtol(pass_id: str) -> float:
         if entry["bridge_id"] == pass_id:
             return float(entry["closure_rtol"])
     raise ValueError(f"Unknown US cross-grain derived control {pass_id!r}.")
+
+
+def us_bridge_closure_rtol(bridge_id: str) -> float:
+    """How far the lower rows of a bridge selector's block may add up from it."""
+
+    return float(_selector_entry(bridge_id)["closure_rtol"])
 
 
 def us_derivation(pass_id: str) -> str:

@@ -37,18 +37,21 @@ Census counts directly, and the 12-to-17 and 18-to-24 groups split at 18.
 one `census_population` target per age-group fact and none for the all-ages
 rows. Without the flag, the default, the compile drops every Vintage 2025
 age-group fact before it builds targets, so every other build keeps its
-targets. On the pinned feed (measured again on 10 December 2026, at the
-re-pin to Chronicle `00151520`, and again for microcosm#1731, whose ten
-district measures add 4,290 district rows to both compiles):
+targets. On the pinned feed, the district feed of microcosm#1731 (measured
+again on 10 December 2026, at the re-pin to Chronicle `00151520`; again for
+microcosm#1731, whose ten district measures add 4,290 district rows to both
+compiles; and again on the district feed, whose AGI classes add 2,574):
 
-- the national release's compile gives 31,630 targets (`4b31698a34db`;
-  27,340 `af4c8262dad1` before microcosm#1731) and its `national_state`
-  surface 6,353 (`2d3b382a0cdd`), the same counts as on the feed without the
-  Vintage 2025 rows;
-- the ACS local release's compile always sets the flag and gives 32,395
-  targets (`443173538317`; 28,105 `671c85b95284` before): the national
-  compile's 31,630, row for row and in order, and the 765 age groups
-  (51 x 15).
+- the national release's compile gives 34,204 targets (`00b5b3e501cc`;
+  31,630 `4b31698a34db` before the AGI classes, and 27,340 `af4c8262dad1`
+  before the ten measures) and its `national_state` surface 6,353
+  (`2d3b382a0cdd`), the same counts as on the feed without the Vintage 2025
+  rows;
+- the ACS local release's compile always sets the flag, and the flag of the
+  district age bands, and gives 42,817 targets (`ef9bb8e98dc0`; 32,395
+  `443173538317` before the district feed, and 28,105 `671c85b95284` before
+  the ten measures): the national compile's 34,204, row for row and in
+  order, the 765 age groups (51 x 15) and the 7,848 district bands.
 
 `test_us_target_sets.py` holds both with the pinned feed. Only the ACS local
 release opens the fence. The target-parity manifest declares the
@@ -68,13 +71,41 @@ family as the compiled clause `age`, after `snap`, `medicaid` and `soi`
 - it leaves out the compile's 18 national age rows on purpose (level
   `country`), and `materialize_rss.json` counts them under
   `target_levels_left_out`;
-- it states no district or county level. A later feed with age rows at one of
-  those levels stops the build at the selection, before the staging frame is
-  read, until the clause keeps the level or leaves it out.
+- in `state`, `totals` and `state_county` it also leaves out the ACS
+  district age bands on purpose (level `congressional_district`), which the
+  local compile holds as shares of these groups (microcosm#1731). In `full`
+  and `state_cd` the clause `age_cd` keeps them (see "The district age bands"
+  below);
+- it states no county level. A later feed with county age rows stops the
+  build at the selection, before the staging frame is read, until the clause
+  keeps the level or leaves it out.
 
-`--families` turns the clause on by its id. `state_age_predicate` in
-`tools/build_us_acs_local_release.py` is the clause as a test on one target,
-and `state_age_surface` uses it to take the groups.
+`--families` turns the clause on by its id, and `age_cd` with it
+(`FAMILY_OF_CLAUSE`). `state_age_predicate` in
+`tools/build_us_acs_local_release.py` is the clause `age` as a test on one
+target, and `state_age_surface` uses it to take the groups, so the district
+bands are not in the age receipt.
+
+### The district age bands
+
+The local compile holds the ACS 2024 1-year age bands of each
+119th-Congress district (table S0101: eighteen five-year bands, from 0 to 4
+up to 85 and over) in each of the 435 districts and DC's seat, 7,848 rows
+(microcosm#1731). Puerto Rico's district has no state row, and the compile
+leaves it. Each band is a share of its state's Vintage 2025 groups: the two
+sets of bands meet at eight intervals (0 to 4, 5 to 24, the ten-year groups
+from 25 to 74, and 75 and over), and for each state and interval the bands
+divide the sum of the groups (`target_nesting.nest_district_age_bands`, the
+declared pass `pep_state_age_groups_vs_acs_district_age_bands`). Each band
+names its state's groups of its interval in `cross_grain_parents`. See [US
+target nesting](us-target-nesting.md), "The district age bands". The clause
+`age_cd` keeps them in `full` and `state_cd`:
+
+- the `census_population` targets at district level with a state, the role
+  `population_age` and the record set spec
+  `census_acs.s0101.congressional_district_age.v1`;
+- the rows are direct engine rows: each band counts, in each household of
+  its district, the persons of its ages, as a state group does in its state.
 
 No mode declares built rows. The compile makes the population rows, which
 the clauses `population_state`, `population_cd` and `population_county`
@@ -138,9 +169,12 @@ Nationally the 765 groups sum to 340,003,797, the 51 state totals, and the
 under-18 groups sum to 72,548,879.
 
 The other modes gain the same 765 targets. Their compiled surfaces go from 153
-to 918 (`totals`), from 29,912 to 30,677 (`full` and `state_cd`, which give
-the same rows; from 25,622 to 26,387 before microcosm#1731) and from 14,116
-to 14,881 (`state_county`, the rows of `state` and then the county rows).
+to 918 (`totals`) and from 14,116 to 14,881 (`state_county`, the rows of
+`state` and then the county rows). `full` and `state_cd`, which give the same
+rows, gain the 7,848 district bands of the clause `age_cd` too: from 32,486
+to 41,099 on the district feed (from 29,912 to 30,677 before the district
+AGI classes and bands, and from 25,622 to 26,387 before the ten district
+measures of microcosm#1731).
 `test_us_target_sets.py` pins the count and the registry version of each,
 and that each starts with the surface without the family, row for row.
 
@@ -288,8 +322,9 @@ experiment's recipes name none and its manifest records `totals`
 ## What the family leaves out
 
 The family adds no sex, race or Hispanic-origin dimension and no age targets
-for counties or districts, and the release still has no household-count
-target (microcosm#880).
+for counties, and the release still has no household-count target
+(microcosm#880). The ACS district households (B11001) are in the feed and
+compile to no target yet (microcosm#1731).
 
 As of 2026-11-06 no release has fit this surface. PolicyEngine/microcosm#1531
 reports the current slices' age fit and a projection of this family onto them,

@@ -426,14 +426,18 @@ plans below).
 | `cms_medicaid` (enrollment) | 51 |
 | `irs_soi` state, Historic Table 2 | 4,482 |
 | `irs_soi` district (429 districts x 59 measures, less 34 banded) | 25,277 |
-| **Admin specs** | **29,912** |
+| `irs_soi` district AGI classes (429 districts x 3 classes x 2 measures) | 2,574 |
+| **Admin specs** | **32,486** |
 
-Every district row nests in a Historic Table 2 parent. The 2,593 (state,
-concept) district blocks each sum to their parent within 1e-9. Adding the 487
-population marginals gives 30,399 targets, before the holdout. Since
+Every district row nests in a Historic Table 2 parent: its state row, or, for
+an AGI class, its state's bands of the class. The 2,857 (state, concept)
+district blocks each sum to their parent within 1e-9. Adding the 487
+population marginals gives 32,973 targets, before the holdout. Since
 microcosm#1731 the ten measures that left the deferred register add 429
 district rows each and 44 blocks each (20,987 district rows, 25,622 admin
-specs, 2,153 blocks and 26,109 targets before). The Historic
+specs, 2,153 blocks and 26,109 targets before), and the district file's AGI
+classes from $100,000 up add 2,574 district rows and 264 blocks (29,912 admin
+specs, 2,593 blocks and 30,399 targets before). The Historic
 Table 2 state count includes the 408 state AGI-band rows of #940 and, since
 the 2026-11-30 re-pin, the 204 state rows of charitable contributions and the
 QBI deduction, since 7 December 2026 the 51 state rows of the filer count
@@ -545,6 +549,23 @@ rows in the form of `cd_holdout`, against the same pro-rata baseline, with
 the register's measures, reasons and references at its head. It is
 report-only, and it stays apart from the random holdout's score.
 
+**The AGI classes of the return count** (microcosm#1731). The compile binds
+the district file's AGI classes from $100,000 up, returns and AGI: the floor
+from which it binds the state bands, because a return count matches a
+tax-unit count only where nearly every unit files (microcosm#1644). That is
+the gap that the register's entry for the return count names, so the
+district rows of these classes train. `assign_scored_only_roles` leaves a
+district row of an AGI class from the floor up as it is when microcosm#1644
+is its measure's only reference (`_trains_as_agi_class`); `target_record`
+writes a district row's class bounds for it. The rows of the return count
+over all returns stay scored only. A class row of a measure with another gap
+would stay scored only too, but the compile binds classes for the return
+count and AGI only, and AGI is not in the register. The rows of the top
+class, $500,000 or more, have two state parents (`cross_grain_parents`, the
+bands $500,000 to $1 million and $1 million or more) and no single one; the
+pro-rata baseline needs one, so a scored-only row of the top class would be
+refused, as a district row with no state parent is.
+
 ## Effective sample size and weight by origin
 
 `calibration_summary.json` → `weight_origin` records, at the design and at
@@ -626,9 +647,14 @@ compile nests every district row in a state parent (microcosm#1760), and each
 district row is its parent's stored row restricted to the district's
 households (`cd_surface.split_district_rows`, on the shared
 `target_matrix.split_parent_rows` that also splits the county rows). The
-engine pass therefore materializes no column for a district row. On the
-pinned feed, the `state_cd` and `full` modes split 25,277 district rows from
-2,593 state parents (20,987 from 2,153 before microcosm#1731).
+engine pass therefore materializes no column for a district row that names
+one parent. A row of the district file's top AGI class, $500,000 or more,
+names the two state bands whose sum is its control, so the engine pass
+materializes it directly (microcosm#1731). On the district feed, the
+`state_cd` and `full` modes split 26,993 district rows from
+2,769 state parents and materialize the 858 rows of the top class
+directly (25,277 rows split from 2,593 parents before the AGI classes, and
+20,987 from 2,153 before the ten measures of microcosm#1731).
 
 The split equals the direct materialization for two reasons:
 

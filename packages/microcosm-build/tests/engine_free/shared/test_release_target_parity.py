@@ -333,7 +333,9 @@ class TestShippedManifest:
         # irs_soi.table_4_3 and the four fenced families of chronicle#472 and
         # chronicle#473 join, and the two us-data families whose source the
         # feed now carries (wic.national_summary, hud.housing_assistance) leave.
-        assert len(manifest.reviewed_exclusions) == 70
+        # The district feed adds census_acs.acs1_2024, the ACS district age
+        # bands and households (microcosm#1731).
+        assert len(manifest.reviewed_exclusions) == 71
 
     def test_wired_nipa_and_liheap_families_are_compiled(self) -> None:
         manifest = load_target_parity_manifest()

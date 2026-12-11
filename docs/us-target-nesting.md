@@ -421,7 +421,9 @@ replaces the 104 SOI premium tax credit rows with 53 CMS Marketplace rows,
 27,385 and 6,398; since fix 3 (below), 27,349 and 6,362; since one
 national row holds each column (below), 27,340 and 6,353; and since ten
 district measures left the deferred register (microcosm#1731), 31,630 and
-6,353. The district file of tax year 2023 is on the 118th Congress's plan,
+6,353; and on the district feed, with the district file's AGI classes from
+$100,000 up (microcosm#1731), 34,204 and 6,353. The district file of tax
+year 2023 is on the 118th Congress's plan,
 and the compile binds 59 of its measures (no EITC amount; 49 before
 microcosm#1731). National `full` binds 25,277 district rows, so 447 of the
 file's 25,724 rows leave it: 413 in the seven states that are at large on
@@ -429,17 +431,23 @@ that plan (one seat for each measure; Montana has two districts there, and
 they nest), and 34 rows of states whose factor is outside the band (the
 capital-gains amount of Arkansas and Iowa 8, New York's rental and royalty
 income 26). Before microcosm#1731 it bound 20,987, and 377 of 21,364 left
-(343 at large).
+(343 at large). The file's AGI classes from $100,000 up add 2,574 district
+rows of their 2,616: the 42 rows of the at-large states leave with the
+others, so the district receipt counts 455 at-large rows (27,851 district
+rows in all).
 
 **The matrix rows of the district rows.** The local tool does not
-materialize a district row. After the engine pass, a district row's matrix
-row is its state parent's stored row, restricted to the district's
-households, as for a county SOI row (`cd_surface.split_district_rows`, on
-the shared `target_matrix.split_parent_rows`). The compile refuses a block
-whose parent materializes differently from its district rows, so the split
-equals the direct materialization; the first chunk of every run checks one
-district row of each concept against it. The geography-free carrier columns
-of the code before are gone. See
+materialize a district row that names one parent. After the engine pass,
+such a row's matrix row is its state parent's stored row, restricted to the
+district's households, as for a county SOI row
+(`cd_surface.split_district_rows`, on the shared
+`target_matrix.split_parent_rows`). The compile refuses a block whose parent
+materializes differently from its district rows, so the split equals the
+direct materialization; the first chunk of every run checks one district row
+of each concept against it. A row of the top AGI class names two parents,
+and no stored row is its own, so the engine pass materializes it directly:
+858 rows on the district feed (429 districts, returns and AGI). The
+geography-free carrier columns of the code before are gone. See
 [the local SOI surface page](us-acs-local-soi-target-surface.md), "Target
 matrix storage".
 
@@ -478,6 +486,55 @@ When this rule came, on the feed of tax year 2022, the compile gained 479
 rows, and every other target kept its value
 (`tools/compare_us_target_registries.py`). Like the return counts, this
 count depends on who the model treats as a filer (microcosm#1644).
+
+**The district file's AGI classes** (microcosm#1731). The district file
+gives its measures for nine AGI classes too. The compile binds three of
+them, for all filing statuses: $100,000 to $200,000, $200,000 to $500,000,
+and $500,000 or more, each with its returns and its AGI
+(`fiscal_targets._soi_district_agi_class_status`). That is the floor from
+which it binds the state bands of Historic Table 2: a return count matches a
+tax-unit count only where nearly every unit files (microcosm#1644), so the
+classes below the floor leave the compile, as the state bands below it do.
+
+- **The parent.** Each district row of a class keeps its share of its
+  state. Its parent is the state's Historic Table 2 band of the class, at
+  the value that the partition of the state's all-returns row leaves it. A
+  partition runs after the tiers of the call, so this is a second call of
+  the operator, on the bands' values after the first
+  (`target_nesting._nest_district_agi_classes`, the pass
+  `irs_soi_district_agi_classes`).
+- **The top class.** Historic Table 2 splits it at $1,000,000, and the
+  district file does not. So the control of a district row of $500,000 or
+  more is the sum of its state's two bands above $500,000: one bridge with
+  two higher targets. Such a row names both bands, lowest first, in
+  `cross_grain_parents`, and no single `cross_grain_parent`. It takes the
+  period keys of its parents, which must agree
+  (`children_take_parent_periods`).
+- **The bound.** The bridge and its bound are the district bridge's. A
+  state whose factor is outside the bound around the median is unbound,
+  and its rows of the class leave (`agi_class_out_of_band`). A class that
+  no band of its state makes up leaves too (`no_state_band`).
+- **The receipt.** The district receipt gives the pass under
+  `agi_classes`: the rule, the bridge with the legs that its bound
+  unbound, each class and measure with its parents, its states and a
+  summary of its factors, and the rows nested. Its `dropped` counts the
+  rows that left. The invariant check at the end of the compile closes
+  each class block on its band, or on the sum of its two bands.
+
+On the district feed (Chronicle `00151520` with the district AGI classes in
+its scope; [the re-pin page](us-chronicle-feed-repin.md)) the compile binds
+2,574 class rows: 429 districts for each class and measure, the 436
+districts less the seven at-large states, as for the all-income rows. No
+state is unbound, and no class lacks its band. Every other target keeps its
+value (`tools/compare_us_target_registries.py`). The factors are:
+
+- returns: 1.0039 to 1.0118 in each class, with medians of 1.0041;
+- AGI: 1.0034 to 1.0095 in the two classes under $500,000 (medians
+  1.0035), and 1.0034 to 1.2043 in the top class (median 1.0054).
+
+The two largest are the top-class AGI factors of Arkansas (1.2043) and Iowa
+(1.1215), the two states whose capital-gains amount blocks are outside the
+band.
 
 ## National to state: twenty-five SOI quantities (microcosm#1243)
 
@@ -1036,19 +1093,23 @@ the column of the US SSI total; they now have their relation.
 
 **On the pinned feed** the national compile and the local compile with the
 county facts and the ladder pass, and no target or version moves. I1 reads
-every target (31,629 national); I2 reads 2,593 district blocks (and 102
-SOI county, 51 ACS households and 102 population blocks with the optional
-inputs). The households blocks joined the check after the review of
-microcosm#2014: the state row is the sum of its counties, so a later pass
-that moved one side went unseen. Of the rows
-below the top level of their column, 2,595 state rows and 25,277 district
-rows took a control; the rest are tied by a declared relation. The national
-counts were measured again for microcosm#1731, whose ten district measures
-add 4,290 district rows and 440 blocks (27,339 targets, 2,153 blocks and
-20,987 district rows before). This page gave 2,340 state rows before: the
-255 state rows of the five pairs that take their Table 1.4 control since
-the re-pin to `00151520` were not counted. The local compile with the
-county facts and the ladder was not measured again for microcosm#1731.
+every target (34,203 national on the district feed); I2 reads 2,857 district
+blocks (and 102 SOI county, 51 ACS households and 102 population blocks with
+the optional inputs). The households blocks joined the check after the
+review of microcosm#2014: the state row is the sum of its counties, so a
+later pass that moved one side went unseen. Of the rows below the top level
+of their column, 2,595 state rows and 26,993 district rows took a control;
+the rest are tied by a declared relation. A row of the top AGI class,
+$500,000 or more, is the top level of its column, since no state or US row
+covers the class; its block closes on the sum of its two state bands. The
+national counts were measured again for microcosm#1731: its ten district
+measures add 4,290 district rows and 440 blocks (27,339 targets, 2,153
+blocks and 20,987 district rows before), and the district file's AGI classes
+2,574 district rows and 264 blocks (31,629 targets, 2,593 blocks and 25,277
+district rows before). This page gave 2,340 state rows before: the 255 state
+rows of the five pairs that take their Table 1.4 control since the re-pin to
+`00151520` were not counted. The local compile with the county facts and the
+ladder was not measured again for microcosm#1731.
 
 **A control ties a row only when it names a row of the level above** (review
 of microcosm#2014). Before, any control tied its row. On the pinned feed the
@@ -1252,6 +1313,56 @@ No count moves. The values of the population rows of a local run move, and
 so do the registry and role digests of every local mode. Which age bands a
 local build binds stays with microcosm#1531: that is selection.
 
+## The district age bands (microcosm#1731)
+
+The local compile holds the ACS 2024 1-year age bands of each
+119th-Congress district (table S0101) as shares of its state's Census
+Vintage 2025 age groups for July 1, 2024 (`district_age_band_targets`,
+which needs `state_age_band_targets`; the ACS local release sets both, and
+the national build neither). The two sets of bands do not share all their
+edges. S0101 has eighteen five-year bands, from 0 to 4 up to 85 and over;
+the Vintage 2025 groups are fifteen: single years to 4, then 5, 6 to 11,
+12 to 17, 18 to 24, ten-year groups from 25 to 64, 65 to 74, and 75 and
+over. They meet at eight intervals, the edges that both have: 0 to 4, 5 to
+24, 25 to 34, 35 to 44, 45 to 54, 55 to 64, 65 to 74, and 75 and over.
+
+For each state and interval, the district bands in it divide the sum of the
+state's groups in it (`target_nesting.nest_district_age_bands`, the declared
+pass `pep_state_age_groups_vs_acs_district_age_bands`): one bridge for each
+interval, with the state's groups of the interval as its higher targets. So
+each band takes the factor of its state and interval, and names its state's
+groups of the interval, youngest first, in `cross_grain_parents`. The pass
+refuses:
+
+- bands or groups of a state that do not run from 0 without a gap or an
+  overlap;
+- bands of a state with no groups;
+- a district of the plan with no band;
+- a factor outside the declared bound, a shift of +0.25 and -0.20 around
+  one: a factor that far from one means that the two sources no longer
+  count one population.
+
+At the end of the compile, each block of a state and interval adds up to its
+groups (`district_age_block_closure`, to 1e-9).
+
+On the district feed (Chronicle `00151520` with S0101 in its scope; [the
+re-pin page](us-chronicle-feed-repin.md)) the local compile holds 7,848
+bands: eighteen in each of the 435 districts and DC's seat, which the
+Census Bureau numbers 98 and the households carry at 00. Puerto Rico's 18
+rows leave, since it has no state row. The 408 blocks (51 states times 8
+intervals) close. The factors are 0.9349 to 1.1172. Their medians by
+interval are 1.0104 (0 to 4), 1.0008 (5 to 24 and 25 to 34), 0.9715 (35 to
+44), 0.9837 (45 to 54), 0.9936 (55 to 64), 1.0151 (65 to 74) and 1.0461 (75
+and over).
+
+The modes `full` and `state_cd` keep the bands in the clause `age_cd`, which
+`--families age` turns on with the state groups; the other local modes leave
+them out on purpose ([US target sets](us-target-sets.md)). A band is a
+direct engine row: it counts, in each household of its district, the
+persons of its ages. A known gap of the declarations records that no
+surface selects both the bands and the Vintage 2024 state rows
+(`district_acs_age_bands_and_state_vintage_2024_age_rows`, microcosm#1531).
+
 ## Metadata keys and receipts
 
 A row that the operator reconciles keeps the operator's keys. A UK row and a
@@ -1264,6 +1375,7 @@ US row have the same ones.
 | `cross_grain_factor` | The factor of the row's leg | `state_cd_rebase_factor`, `state_cd_level_bridge_factor` |
 | `cross_grain_control` | What reconciled the row: a bridge id, or `exact_signature` | `state_cd_parent_basis`, `state_cd_level_bridge_sibling` |
 | `cross_grain_members` | The counties that a combined cell stands for | `state_county_cell_members` |
+| `cross_grain_parents` | The names of the control rows of a row whose control is their sum, lowest band first; such a row has no `cross_grain_parent` (microcosm#1731) | none |
 
 These old keys have no new one, because another place holds the value: the
 parent's value and the sum of the rows (the parent row, and the operator's
@@ -1414,7 +1526,8 @@ name the pinned files, and they skip in CI:
 
 - the pinned bytes of the four surfaces (`test_us_acs_local_surface_bytes.py`);
 - the district rows of the pinned feed against the rule, with their counts
-  (`test_us_target_nesting_district.py`);
+  (`test_us_target_nesting_district.py`), and the ACS district age bands of
+  the local compile against theirs (`test_us_target_nesting_district_age.py`);
 - the county rows of the pinned inputs against the old code, to the last
   bits, the compiled county rows against them, and their pins
   (`test_us_target_nesting_county.py`);
@@ -1427,7 +1540,7 @@ name the pinned files, and they skip in CI:
   `test_us_target_sets.py`), and the state bands of the pinned feed
   (`test_us_soi_state_agi_bands.py`).
 
-A commit that breaks one of them keeps CI green. Run these nine files with
+A commit that breaks one of them keeps CI green. Run these ten files with
 the three variables set before a merge. CI does run the old code against the
 new code on seeded random county inputs, the district rule on seeded random
 district inputs, the bit-for-bit tests of the operator, and the
@@ -1563,7 +1676,9 @@ those two modules too, and the same test lists them. No UK value moves.
 - a source row that a district file gives twice: the crosswalk adds it into
   its district before any check sees it, for every district measure;
 - the district mortgage interest rows: which variable column A19300 binds;
-- the ACS district rows (decision 7), in their own PR (microcosm#1731);
+- the ACS district households (B11001): the feed has them since the
+  district re-pin, and they compile to no target yet (microcosm#1731). The
+  ACS district age bands are in (see "The district age bands");
 - the US totals of the Historic Table 2 state rows of the earned income
   credit by number of qualifying children (fix 3). The feed has the US count
   for three or more children (the Historic Table 2 US spreadsheet), which

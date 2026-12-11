@@ -1163,6 +1163,16 @@ _LATER_REPIN_REPORTS: tuple[tuple[str, str, tuple[str, str, str] | None], ...] =
     # 54 fenced record sets of four other sources, and moves the record-set
     # hash of the Table 1.4 rows.
     (_CHANGES_ROWS, "experiments/us-feed-00151520/anchor_rows.json", None),
+    # microcosm#1731: the district targets add, at the same Chronicle commit,
+    # the district file's AGI classes from $100,000 up (irs_soi) and the ACS
+    # district age and households tables (census_acs), 18,348 rows. Every row
+    # of the feed before stays byte for byte, but the added rows come from two
+    # sources, so the report lists the B4923C rows of both feeds.
+    (
+        _CHANGES_ROWS,
+        "experiments/us-feed-00151520-district-targets/anchor_rows.json",
+        None,
+    ),
 )
 #: The row fields a re-pin that keeps rows may change: labels, and the
 #: record-set hash that covers the labels.

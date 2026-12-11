@@ -134,6 +134,28 @@
         "lower_gives": "shares"
       },
       "reason": "The county rows of decision 4 of microcosm#1760, under the same state row as the district rows (pep_state_total_vs_ladder_districts). The lower rows are the ladder's county populations on the run's county boundaries, summed by county: the (PUMA, county) overlaps, or for county_fips_2023 the tract overlaps regrouped by 2023 county-equivalent. Only a run that passes county populations has them. With county facts, the counties must be those of the facts' ACS households table (members.county), and the compile refuses others. Each county takes its ladder population times its state's 2024 total over its state's 2020 ladder total, the factor of the state's districts, with the same bound."
+    },
+    {
+      "bridge_id": "pep_state_age_groups_vs_acs_district_age_bands",
+      "family": "census_population",
+      "concept": "census_population.population_age",
+      "higher": {
+        "source": "pep_state_age_groups",
+        "grain": "state"
+      },
+      "lower": {
+        "source": "acs_district_age_bands",
+        "grain": "congressional_district"
+      },
+      "pair_on": [
+        "age_interval"
+      ],
+      "max_factor_shift": 0.25,
+      "min_factor_shift": -0.2,
+      "shift_around": "one",
+      "out_of_bound": "refuse",
+      "closure_rtol": 1e-09,
+      "reason": "The district age bands of the ACS local-area release (microcosm#1731): the current Census estimate holds each state's level by age, and the ACS 2024 1-year table S0101 gives each 119th-Congress district's share of it. The higher rows are the state's Census Vintage 2025 age groups for July 1, 2024 (microcosm#1528, #1531), which the release always compiles; the lower rows are the district's eighteen five-year bands, of the same date. The two sets of bands meet at eight intervals (0 to 4, 5 to 24, the ten-year groups 25 to 74, and 75 and over), and each pair is one interval of one state: its control is the sum of the Census groups in it, and the district bands in it divide that control, so every band of a district and interval takes the factor of its state and interval. Puerto Rico's district has no state row and leaves. On the pinned feed the factors run from 0.935 to 1.117, inside the bound; a factor outside it refuses the compile."
     }
   ],
   "derived_controls": [
@@ -603,6 +625,22 @@
       "issues": [
         "microcosm#1528",
         "microcosm#1526",
+        "microcosm#1531"
+      ]
+    },
+    {
+      "id": "district_acs_age_bands_and_state_vintage_2024_age_rows",
+      "family": "census_population",
+      "levels": [
+        "congressional_district"
+      ],
+      "higher_level": "state",
+      "roles": [
+        "population_age"
+      ],
+      "reason": "The ACS local-area release compiles each district's ACS 2024 1-year age bands (S0101) as shares of its state's Census Vintage 2025 age groups (pep_state_age_groups_vs_acs_district_age_bands, microcosm#1731). The compile also holds the Census Vintage 2024 five-year state rows, which the national build fits. Their bands are the district rows' own, and no rule ties a district's band to them. No surface selects both: the local modes that keep the district bands (state_cd and full) take the Vintage 2025 groups and no Vintage 2024 row, and the national build compiles no district band.",
+      "issues": [
+        "microcosm#1731",
         "microcosm#1531"
       ]
     },

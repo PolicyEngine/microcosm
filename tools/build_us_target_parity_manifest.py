@@ -70,7 +70,7 @@ US_PACKAGE_DIR = (
 MANIFEST_PATH = US_PACKAGE_DIR / "target_parity_manifest.json"
 FEED_FAMILIES_PATH = US_PACKAGE_DIR / "target_parity_feed_families.json"
 
-DEFAULT_FEED_NAME = "consumer_facts_us_0015152.jsonl"
+DEFAULT_FEED_NAME = "consumer_facts_us_0015152_districts.jsonl"
 DEFAULT_FEED_PATH = (
     Path.home() / "PolicyEngine" / "_buildh-runtime" / "inputs" / DEFAULT_FEED_NAME
 )
@@ -631,42 +631,62 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
     # enters the feed at the re-pin that adds its record sets. Its cells bind
     # only in a --cps-educational-attainment build, so the default compile
     # turns none into a target; this entry lets that re-pin regenerate the
-    # manifest without a hand edit.
+    # manifest without a hand edit. The district tables of microcosm#1731
+    # (S0101 and B11001) entered the feed first, at the re-pin to Chronicle
+    # 00151520 for the district targets.
     "census_acs.acs1_2024": (
         "off_by_default",
-        "American Community Survey 2024 1-year tables. The S1501 state "
-        "attainment cells (chronicle#347, packages/census/acs_s1501_state_2024) "
-        "bind only in a build that carries the auxiliary "
+        "American Community Survey 2024 1-year tables. The S0101 age bands of "
+        "each 119th-Congress district (microcosm#1731) bind only in the ACS "
+        "local-area release, whose compile holds them as shares of the Census "
+        "Vintage 2025 state age groups (district_age_band_targets=True, which "
+        "needs state_age_band_targets=True). The B11001 district households "
+        "compile to no target yet: the compile has no households reference "
+        "for a district fact (microcosm#1731). The S1501 state attainment "
+        "cells (chronicle#347, packages/census/acs_s1501_state_2024) bind "
+        "only in a build that carries the auxiliary "
         "cps_educational_attainment person column (microcosm#297: "
         "attainment_targets=True, set by the release tool's "
-        "--cps-educational-attainment); the default compile, which this "
+        "--cps-educational-attainment). The default compile, which this "
         "manifest describes, turns none of them into a target. Any other "
         "state-grain acs1_2024 table stays inert, as acs1_2023's does: the "
         "compiler admits other ACS facts only at congressional-district "
         "geography.",
         "compile_us_fiscal_target_registry(age_targets=True) leaves out every "
-        "census_educational_attainment reference unless attainment_targets=True; "
-        "sample fact "
+        "S0101 district age band unless district_age_band_targets=True "
+        "(fiscal_targets.is_us_district_age_band_fact) and every "
+        "census_educational_attainment reference unless attainment_targets=True, "
+        "and builds no reference from a B11001 fact; on the Chronicle 00151520 "
+        "district feed, none of its 15,732 acs1_2024 facts (7,866 S0101 and "
+        "7,866 B11001) is a target. Sample facts "
+        "census_acs.acs1_2024.s0101.congressional_district_age.4709.age_40_to_44."
+        "population, census_acs.acs1_2024.b11001.district.3202.B11001_006E and "
         "census_acs.acs1_2024.s1501.state_attainment_25_plus.06.bachelors_degree."
         "population",
         _fence(
             origin=(
                 "microcosm#297 (chronicle#347's S1501 package): a source new to "
                 "the feed, bound as an opt-in family. Written before the re-pin "
-                "that adds it, as the jct.obbba_title_vii entry was."
+                "that adds it, as the jct.obbba_title_vii entry was. The "
+                "district tables of microcosm#1731 (S0101 and B11001) entered "
+                "the feed first, at the Chronicle 00151520 district re-pin."
             ),
             purpose=(
                 "a default build has no attainment column, so it cannot "
                 "materialize these targets; the opt-in keeps a default build "
                 "and a --cps-educational-attainment build from failing each "
-                "other on the one-surface contract."
+                "other on the one-surface contract. The district age bands "
+                "are the ACS local release's: the national build binds no "
+                "district row of the family."
             ),
             verdict_basis=(
                 "off by default until a default build carries the attainment "
                 "column. The family id also collects any other 2024 ACS table, "
                 "so a --cps-educational-attainment compile checks the S1501 "
                 "cells themselves: none, or exactly the reviewed 357 "
-                "(require_complete_us_s1501_attainment_cells)."
+                "(require_complete_us_s1501_attainment_cells). The S0101 "
+                "district bands bind only in the local release's compile, and "
+                "the B11001 district households bind nowhere yet."
             ),
         ),
     ),

@@ -884,7 +884,10 @@ def _compiled_fiscal_registry(
     Vintage 2025 state age groups (``state_age_band_targets``, microcosm#1528),
     whether or not the mode selects them: they are each state's newest
     estimate, and the population rows' state total is their sum
-    (microcosm#1760). ``facts`` are the feed's facts, which
+    (microcosm#1760). It also holds the ACS district age bands as shares of
+    them (``district_age_band_targets``, microcosm#1731), which the modes
+    ``full`` and ``state_cd`` select with the age clause. ``facts`` are the
+    feed's facts, which
     :func:`state_admin_surface` has already loaded; by default this function
     loads them from ``feed``.
     """
@@ -919,6 +922,7 @@ def _compiled_fiscal_registry(
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
         state_age_band_targets=True,
+        district_age_band_targets=True,
         county_facts=county_facts,
         population_ladder=population_ladder,
     )
@@ -990,6 +994,10 @@ class AdminSurface:
 #: ``state_county`` (microcosm#1760), and the population clauses of the
 #: run's geographies.
 FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY)
+#: The compiled clauses that ``--families`` turns on with another clause's
+#: id: the district age bands of ``full`` and ``state_cd`` go with ``age``
+#: (microcosm#1731).
+FAMILY_OF_CLAUSE = {"age_cd": AGE_FAMILY}
 #: The population clause of each ``--geographies`` level: a run with the
 #: ladder turns on the clauses of its geographies (microcosm#1760).
 POPULATION_CLAUSES = {
@@ -1075,7 +1083,10 @@ def state_admin_surface(
     clause_ids = [
         clause_id
         for clause_id in declaration.clause_ids
-        if (clause_id in families or clause_id not in FAMILY_CLAUSES)
+        if (
+            FAMILY_OF_CLAUSE.get(clause_id, clause_id) in families
+            or FAMILY_OF_CLAUSE.get(clause_id, clause_id) not in FAMILY_CLAUSES
+        )
         and (
             clause_id not in POPULATION_CLAUSES.values()
             or clause_id in population_clauses

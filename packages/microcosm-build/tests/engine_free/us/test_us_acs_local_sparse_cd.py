@@ -1274,6 +1274,7 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     left the deferred register.
     """
 
+    from microcosm.build.us_runtime import target_nesting
     from microcosm.build.us_runtime.fiscal_targets import (
         US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES,
     )
@@ -1289,20 +1290,23 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     # Since microcosm#1720 the CMS 2024 ACA rows supersede the 102 state SOI
     # premium tax credit rows here too (4,584 and 25,571 before). Since
     # microcosm#1731 the ten measures that left the deferred register add
-    # 429 district rows each (20,987 and 25,469 before).
+    # 429 district rows each (20,987 and 25,469 before), and the district
+    # file's AGI classes from $100,000 up 2,574 more: three classes, returns
+    # and AGI, in 429 districts (25,277 and 29,759 before).
     assert receipt["counts"] == {
         "historic_table_2_state": 4482,
         "cd_file_state": 0,
-        "congressional_district": 25277,
-        "congressional_district_by_parent_basis": {"historic_table_2": 25277},
-        "total": 29759,
+        "congressional_district": 27851,
+        "congressional_district_by_parent_basis": {"historic_table_2": 27851},
+        "total": 32333,
     }
-    assert len(soi) == 29759
-    assert len(specs) == 29759 + 102 + 51
+    assert len(soi) == 32333
+    assert len(specs) == 32333 + 102 + 51
     reconciliation = module.cd_surface.state_parent_reconciliation(soi)
     # 44 states with district rows times 59 measures, less the three blocks
-    # that the bridge's bound unbinds.
-    assert len(reconciliation) == 44 * 59 - 3
+    # that the bridge's bound unbinds, and the 44 states' six blocks of the
+    # AGI classes (three classes, returns and AGI; microcosm#1731).
+    assert len(reconciliation) == 44 * 59 - 3 + 44 * 6
     assert all(block["ok"] for block in reconciliation)
     state_rows = [
         spec for spec in soi if spec.metadata.get("ledger_geography_level") == "state"
@@ -1317,11 +1321,11 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
         for spec in soi
         if spec.metadata.get("ledger_geography_level") == "congressional_district"
     ]
-    # North Carolina's 14 districts are bound since #1043's crosswalk.
-    assert (
-        len([spec for spec in districts if spec.metadata["state_fips"] == "37"])
-        == 14 * 59
-    )
+    # North Carolina's 14 districts are bound since #1043's crosswalk, in
+    # the 59 measures and the six AGI-class rows.
+    assert len(
+        [spec for spec in districts if spec.metadata["state_fips"] == "37"]
+    ) == 14 * (59 + 6)
     assert not [
         spec.name
         for spec in districts
@@ -1329,7 +1333,9 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
         in US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
     ]
     by_name = {spec.name: spec for spec in soi}
-    parents = {spec.metadata["cross_grain_parent"] for spec in districts}
+    # A row of the top AGI class names the two state bands whose sum is its
+    # control (microcosm#1731); every other district row names one parent.
+    parents = {name for spec in districts for name in target_nesting.parents_of(spec)}
     assert all(
         "historic_table_2" in by_name[parent].metadata["ledger_layout_record_set_id"]
         for parent in parents

@@ -119,6 +119,9 @@ products:
       - level: country
         rationale: A country row has no state. A local mode keeps the rows of one state each
           (state_fips), and the national build calibrates to the country rows.
+      - level: congressional_district
+        rationale: The ACS district age bands (S0101), which the compile holds as shares of these groups
+          (microcosm#1731). This mode keeps no district age row; the modes full and state_cd keep them.
       metadata:
         state_fips:
           present: true
@@ -222,6 +225,9 @@ products:
       - level: country
         rationale: A country row has no state. A local mode keeps the rows of one state each
           (state_fips), and the national build calibrates to the country rows.
+      - level: congressional_district
+        rationale: The ACS district age bands (S0101), which the compile holds as shares of these groups
+          (microcosm#1731). This mode keeps no district age row; the modes full and state_cd keep them.
       metadata:
         state_fips:
           present: true
@@ -333,6 +339,22 @@ products:
       rationale: 'The Census Vintage 2025 state age groups for July 1, 2024: fifteen groups in each state
         and DC (--families age, microcosm#1528). The test on the record set keeps these rows alone: the
         Vintage 2024 five-year state groups that the compile also holds stay with the national build.'
+    - id: age_cd
+      families:
+      - census_population
+      levels:
+      - congressional_district
+      metadata:
+        state_fips:
+          present: true
+        target_role:
+          equals: population_age
+        ledger_layout_record_set_spec_id:
+          equals: census_acs.s0101.congressional_district_age.v1
+      rationale: 'The ACS 2024 1-year age bands of each 119th-Congress district (S0101): eighteen five-year
+        bands in each of the 435 districts and DC''s seat, each a share of its state''s Census Vintage 2025
+        age groups (target_nesting.nest_district_age_bands, microcosm#1731). --families age turns it on with
+        the age clause. Puerto Rico''s district has no state row, and the compile leaves it.'
     - id: population_state
       families:
       - census_population
@@ -436,6 +458,22 @@ products:
       rationale: 'The Census Vintage 2025 state age groups for July 1, 2024: fifteen groups in each state
         and DC (--families age, microcosm#1528). The test on the record set keeps these rows alone: the
         Vintage 2024 five-year state groups that the compile also holds stay with the national build.'
+    - id: age_cd
+      families:
+      - census_population
+      levels:
+      - congressional_district
+      metadata:
+        state_fips:
+          present: true
+        target_role:
+          equals: population_age
+        ledger_layout_record_set_spec_id:
+          equals: census_acs.s0101.congressional_district_age.v1
+      rationale: 'The ACS 2024 1-year age bands of each 119th-Congress district (S0101): eighteen five-year
+        bands in each of the 435 districts and DC''s seat, each a share of its state''s Census Vintage 2025
+        age groups (target_nesting.nest_district_age_bands, microcosm#1731). --families age turns it on with
+        the age clause. Puerto Rico''s district has no state row, and the compile leaves it.'
     - id: population_state
       families:
       - census_population
@@ -533,6 +571,9 @@ products:
       - level: country
         rationale: A country row has no state. A local mode keeps the rows of one state each
           (state_fips), and the national build calibrates to the country rows.
+      - level: congressional_district
+        rationale: The ACS district age bands (S0101), which the compile holds as shares of these groups
+          (microcosm#1731). This mode keeps no district age row; the modes full and state_cd keep them.
       metadata:
         state_fips:
           present: true

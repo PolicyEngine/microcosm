@@ -276,6 +276,101 @@ def test_a_listed_district_row_without_a_state_parent_is_refused(module) -> None
         module.cd_surface.assign_scored_only_roles(records, REGISTER)
 
 
+def _class_record(district, value, population, measure, lower, upper, parent):
+    record = {
+        "name": f"cd_{district}_{measure}_{lower}",
+        "value": value,
+        "family": "irs_soi",
+        "geography_level": "congressional_district",
+        "state_fips": "06",
+        "congressional_district_geoid": district,
+        "source_measure_id": measure,
+        "agi_lower_bound": lower,
+        "agi_upper_bound": upper,
+        "cd_population": population,
+        "state_population": 100.0,
+    }
+    if parent is not None:
+        record["cross_grain_parent"] = parent
+    return record
+
+
+def test_the_agi_class_rows_of_the_filer_mask_entry_train(module) -> None:
+    """The entry for the filer mask (microcosm#1644) names a measure's district
+    rows over every return. The compile binds the district file's AGI classes
+    only from $100,000 up, where nearly every tax unit files, so the district
+    rows of those classes train (microcosm#1731). The top class, whose control
+    is the sum of two state bands, names no single parent, and is not refused.
+    A class row of an entry with another gap stays scored only."""
+
+    records = _records()
+    for district, value, population in DISTRICTS:
+        records += [
+            _class_record(
+                district, value, population, "return_count", "100000.0",
+                "200000.0", "state_06_return_count_100k",
+            ),
+            _class_record(
+                district, value, population, "return_count", "500000.0", "inf", None
+            ),
+            _class_record(
+                district, value, population, "schedule_c_income_amount",
+                "100000.0", "200000.0", "state_06_schedule_c_100k",
+            ),
+        ]  # fmt: skip
+    receipt = module.cd_surface.assign_scored_only_roles(records, REGISTER)
+
+    by_name = {record["name"]: record for record in records}
+    for district, _value, _population in DISTRICTS:
+        assert "role" not in by_name[f"cd_{district}_return_count_100000.0"]
+        assert "role" not in by_name[f"cd_{district}_return_count_500000.0"]
+        assert by_name[f"cd_{district}_return_count"]["role"] == ROLE_SCORED_ONLY
+        assert (
+            by_name[f"cd_{district}_schedule_c_income_amount_100000.0"]["role"]
+            == ROLE_SCORED_ONLY
+        )
+    assert receipt["measures"]["return_count"]["targets"] == 2
+    assert receipt["measures"]["schedule_c_income_amount"]["targets"] == 4
+
+
+def test_a_district_record_names_its_agi_class(module) -> None:
+    """``target_record`` writes a district row's AGI class, which the pass
+    reads; a state band and a district row over every return keep their keys."""
+
+    from microcosm.calibrate import TargetSpec
+
+    def spec(level, lower, upper):
+        return TargetSpec(
+            name=f"{level}_{lower}",
+            entity="household",
+            measure="m",
+            value=1.0,
+            source="test",
+            family="irs_soi",
+            metadata={
+                "ledger_geography_level": level,
+                "state_fips": "06",
+                "source_measure_id": "return_count",
+                "agi_lower_bound": lower,
+                "agi_upper_bound": upper,
+            },
+        )
+
+    record = module.cd_surface.target_record(
+        spec("congressional_district", "500000.0", "inf")
+    )
+    assert (record["agi_lower_bound"], record["agi_upper_bound"]) == (
+        "500000.0",
+        "inf",
+    )
+    for level, lower, upper in (
+        ("state", "100000.0", "200000.0"),
+        ("congressional_district", "-inf", "inf"),
+    ):
+        record = module.cd_surface.target_record(spec(level, lower, upper))
+        assert "agi_lower_bound" not in record and "agi_upper_bound" not in record
+
+
 def test_the_packaged_register_is_read_when_none_is_given(module) -> None:
     from microcosm.build.us_runtime.fiscal_targets import (
         US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES,

@@ -35,7 +35,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 
 _ROOT = _TEST_PATHS.repository
 _CHRONICLE_COMMIT = "00151520f356529d93725ccda1167d9fa2cb6454"
-_FACTS_SHA256 = "6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5"
+_FACTS_SHA256 = "0211cf41883fa865e0c63e5d45a607fde498cf842c9ccca2c6978ee753017fc0"
 _SCHEMA_SHA256 = "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970"
 
 
@@ -58,7 +58,7 @@ def test_pin_records_the_rebuilt_bare_feed() -> None:
     assert pin.source_repo == "PolicyEngine/chronicle"
     assert pin.source_commit == _CHRONICLE_COMMIT
     assert pin.scope == "us_fiscal_targets"
-    assert pin.fact_row_count == 64347
+    assert pin.fact_row_count == 82695
     assert pin.facts_sha256 == _FACTS_SHA256
     assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
     assert pin.consumer_fact_schema_sha256 == _SCHEMA_SHA256
@@ -220,7 +220,7 @@ def test_parity_resources_and_generator_restate_the_pin() -> None:
     # families of chronicle#472 and chronicle#473 join, while two us-data
     # families leave the source-absent list.
     assert manifest["reference"]["compiled_families"] == "29"
-    assert manifest["reference"]["reviewed_exclusions"] == "70"
+    assert manifest["reference"]["reviewed_exclusions"] == "71"
 
 
 #: The dimension values the pinned feed labels more than one way, as the
@@ -263,16 +263,20 @@ def test_scope_names_every_pinned_pair_once() -> None:
     # 654 pairs. The 51 Census Vintage 2025 state age-group pairs joined them at
     # the same commit (microcosm#1528). The re-pin to Chronicle 00151520 added
     # the 54 fenced record sets of the 2024 period of the packages of
-    # chronicle#472 and chronicle#473 (microcosm#1760).
-    assert len(scope["pairs"]) == 759 == raw["pair_count"]
+    # chronicle#472 and chronicle#473 (microcosm#1760). The district targets
+    # (microcosm#1731) added 441 at the same commit: the district file's three
+    # AGI classes from $100,000 up, the 437 ACS S0101 district age record sets
+    # and the ACS B11001 district households record set.
+    assert len(scope["pairs"]) == 1200 == raw["pair_count"]
     # 62 package runs, plus the B4923C package in its three years (#454),
     # plus the six packages/ed_fsa packages at build year 2026 (#1074). The
     # move to tax year 2023 took six TY2022 runs out and five TY2023 runs in,
     # and the Census Vintage 2025 state age-group package joined at 2024 (#1528).
     # The five packages of chronicle#472 and chronicle#473 joined at 00151520:
     # SSA Table 5.J1 and the two HUD packages at 2024, the two FNS packages at
-    # 2025 (microcosm#1760).
-    assert sum(len(p) for p in scope["runs"].values()) == 77
+    # 2025 (microcosm#1760). The two ACS district packages joined at 2024
+    # (microcosm#1731); the AGI classes are in the district file's 2023 run.
+    assert sum(len(p) for p in scope["runs"].values()) == 79
     assert set(scope["runs"]) == {
         2020,
         2021,

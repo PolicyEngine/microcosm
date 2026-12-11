@@ -557,15 +557,19 @@ def test_a_district_row_that_is_not_of_the_district_file_is_refused(tool) -> Non
 #: taxable income, the child tax credit, real estate taxes and limited state
 #: and local taxes, returns and amounts): 429 each, and their at-large rows
 #: leave with the others' (20,987 and 25,469 before; 343 at-large rows).
+#: Since microcosm#1731 the district rows count the 2,574 rows of the district
+#: file's AGI classes from $100,000 up (25,277 and 29,759 before).
 PINNED_COUNTS = {
     "historic_table_2_state": 4_482,
     "cd_file_state": 0,
-    "congressional_district": 25_277,
-    "congressional_district_by_parent_basis": {"historic_table_2": 25_277},
-    "total": 29_759,
+    "congressional_district": 27_851,
+    "congressional_district_by_parent_basis": {"historic_table_2": 27_851},
+    "total": 32_333,
 }
+#: The seven at-large districts leave in each of the 59 measures and, since
+#: microcosm#1731, in each of the six AGI-class rows (413 before).
 PINNED_DROPPED = {
-    "at_large_on_source_plan": 413,
+    "at_large_on_source_plan": 455,
     "rebase_out_of_band:net_capital_gains_amount": 8,
     "rebase_out_of_band:rental_royalty_income_amount": 26,
 }
@@ -600,21 +604,26 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
         spec.name for spec in soi if target_nesting.is_state_surface_spec(spec)
     ] == [spec.name for spec in soi if state_mode(spec)]
     by_name = {spec.name: spec for spec in registry.specs}
-    blocks: dict[str, list] = {}
+    # A district row names one state row, or, in the top AGI class, the two
+    # state bands whose sum is its control (microcosm#1731).
+    blocks: dict[tuple[str, ...], list] = {}
     for spec in soi:
         if spec.metadata["ledger_geography_level"] != "congressional_district":
             continue
-        parent = by_name[spec.metadata[PARENT_KEY]]
-        assert target_nesting.is_state_surface_spec(parent), spec.name
-        blocks.setdefault(parent.name, []).append(spec)
-    for parent_name, children in blocks.items():
+        names = target_nesting.parents_of(spec)
+        assert names, spec.name
+        for name in names:
+            assert target_nesting.is_state_surface_spec(by_name[name]), spec.name
+        blocks.setdefault(names, []).append(spec)
+    for names, children in blocks.items():
         after = math.fsum(spec.value for spec in children)
-        assert math.isclose(after, by_name[parent_name].value, rel_tol=1e-9)
+        control = math.fsum(by_name[name].value for name in names)
+        assert math.isclose(after, control, rel_tol=1e-9)
         assert len({spec.metadata[FACTOR_KEY] for spec in children}) == 1
     measures = Counter(
         (
             spec.metadata["source_measure_id"],
-            by_name[spec.metadata[PARENT_KEY]].metadata["source_measure_id"],
+            by_name[target_nesting.parents_of(spec)[0]].metadata["source_measure_id"],
         )
         for spec in soi
         if spec.metadata["ledger_geography_level"] == "congressional_district"
@@ -647,4 +656,4 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
         ("qualified_business_income_deduction_amount", "qbi_amount"),
         ("qualified_business_income_deduction_returns", "qbi_claims"),
     }
-    assert sum(measures.values()) == 25_277
+    assert sum(measures.values()) == 27_851

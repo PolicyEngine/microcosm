@@ -719,7 +719,53 @@ def target_record(spec) -> dict:
     for key in NESTING_KEYS:
         if key in metadata:
             record[key] = metadata[key]
+    # A district row of an AGI class names its class, which the scored-only
+    # pass reads (microcosm#1731). Every other record keeps its keys.
+    bounds = _agi_class_bounds(metadata)
+    if level == GEOGRAPHY_CD and bounds is not None:
+        record["agi_lower_bound"], record["agi_upper_bound"] = bounds
     return record
+
+
+def _agi_class_bounds(metadata: Mapping) -> tuple[str, str] | None:
+    """A target's AGI class as its metadata writes it; ``None`` for every return."""
+
+    bounds = (
+        str(metadata.get("agi_lower_bound", "-inf")),
+        str(metadata.get("agi_upper_bound", "inf")),
+    )
+    return None if bounds == ("-inf", "inf") else bounds
+
+
+#: The register's reference for the filer mask (microcosm#1644): the SOI rows
+#: count every modeled tax unit, filer or not. A return count matches a
+#: tax-unit count only where nearly every unit files, so the compile binds the
+#: AGI classes of the state bands and of the district file only from
+#: ``US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND`` up. The register's entry for
+#: the gap names a measure's district rows over every return, and the
+#: district rows of its AGI classes train (microcosm#1731).
+FILER_MASK_REFERENCE = "microcosm#1644"
+
+
+def _trains_as_agi_class(record: Mapping, references: Sequence[str]) -> bool:
+    """Whether a district row of a listed measure trains as an AGI class.
+
+    It does when its entry's gap is the filer mask alone
+    (:data:`FILER_MASK_REFERENCE`) and the row is an AGI class from the
+    floor up, where nearly every tax unit files.
+    """
+
+    from microcosm.build.us_runtime.fiscal_targets import (
+        US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND,
+    )
+
+    if tuple(references) != (FILER_MASK_REFERENCE,):
+        return False
+    bounds = _agi_class_bounds(record)
+    return (
+        bounds is not None
+        and float(bounds[0]) >= US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND
+    )
 
 
 def cd_holdout_unit_key(record: Mapping) -> str | None:
@@ -764,8 +810,10 @@ def assign_scored_only_roles(
     (:func:`assign_target_roles`, run after this) never sees it and the
     training target set leaves it out; :func:`score_cd_scored_only` scores it
     after the solve. Every other record is left as it is: the state rows of a
-    listed measure train. A district row of a listed measure with no state
-    parent is refused, because the pro-rata baseline could not score it.
+    listed measure train, and so do the district rows of its AGI classes when
+    its gap is the filer mask (:data:`FILER_MASK_REFERENCE`). A district row
+    of a listed measure with no state parent is refused, because the pro-rata
+    baseline could not score it.
 
     The receipt gives, for each listed measure, its rows, its (state, concept
     family) units, its reason and its references, and lists the measures that
@@ -786,6 +834,7 @@ def assign_scored_only_roles(
             measure not in measures
             or record.get("family") != "irs_soi"
             or record.get("geography_level") != GEOGRAPHY_CD
+            or _trains_as_agi_class(record, measures[measure][1])
         ):
             continue
         unit = cd_holdout_unit_key(record)

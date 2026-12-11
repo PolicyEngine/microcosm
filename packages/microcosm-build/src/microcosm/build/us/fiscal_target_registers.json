@@ -444,7 +444,7 @@
         },
         {
           "measure_id": "return_count",
-          "reason": "SOI counts the returns filed. The row counts every modeled tax unit in the district, filer or not: the mask of the SOI rows has no filer condition (microcosm#1644).",
+          "reason": "SOI counts the returns filed. The row counts every modeled tax unit in the district, filer or not: the mask of the SOI rows has no filer condition (microcosm#1644). A return count matches a tax-unit count only where nearly every unit files, so the compile binds the district file's AGI classes only from $100,000 up, as it binds the state bands: those district rows train (fiscal_targets.py, _soi_district_agi_class_status).",
           "references": [
             "microcosm#1644"
           ]

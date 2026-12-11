@@ -4927,11 +4927,13 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # (microcosm#1994 decides what it keeps). `full` nests its district rows
     # in the Historic Table 2 state row, as `state_cd` does: 29,759 SOI specs
     # since ten district measures, SALT's among them, left the deferred
-    # register (microcosm#1731; 25,469 before). They add district rows only,
-    # so `totals` does not move.
+    # register (microcosm#1731; 25,469 before), and 32,333 since the district
+    # file's AGI classes from $100,000 up nest in the state bands (2,574
+    # district rows, microcosm#1731). They add district rows only, so `totals`
+    # does not move.
     totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
     assert totals_soi == []
-    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 29_759
+    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 32_333
 
     assert not [
         spec

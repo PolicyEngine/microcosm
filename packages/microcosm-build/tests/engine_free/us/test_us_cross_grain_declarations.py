@@ -54,6 +54,7 @@ PASSES = (
     declarations.COUNTY_ACS_HOUSEHOLDS,
     declarations.DISTRICT_POPULATION,
     declarations.COUNTY_POPULATION,
+    declarations.DISTRICT_AGE,
 )
 
 
@@ -173,13 +174,15 @@ def test_each_pass_is_declared_once_with_its_issue_row() -> None:
         for entry in declared[section]
     }
     # The national-to-state pass comes from the issue's list of rows that did
-    # not nest (microcosm#1243), so it has no row number.
+    # not nest (microcosm#1243), so it has no row number, nor does the
+    # district age tier, which came with the district targets (microcosm#1731).
     assert rows == {
         declarations.DISTRICT_SOI: 5,
         declarations.COUNTY_SOI: 6,
         declarations.COUNTY_ACS_HOUSEHOLDS: 7,
         declarations.DISTRICT_POPULATION: 8,
         declarations.COUNTY_POPULATION: 8,
+        declarations.DISTRICT_AGE: None,
         declarations.NATIONAL_SOI: None,
         "historic_table_2_states_under_their_us_row": None,
     }
@@ -197,6 +200,7 @@ def test_each_pass_is_declared_once_with_its_issue_row() -> None:
         declarations.COUNTY_ACS_HOUSEHOLDS: ("state", "county"),
         declarations.DISTRICT_POPULATION: ("state", "congressional_district"),
         declarations.COUNTY_POPULATION: ("state", "county"),
+        declarations.DISTRICT_AGE: ("state", "congressional_district"),
     }
     with pytest.raises(ValueError, match="Unknown US cross-grain pass"):
         declarations.us_pass_grains("state_tract_soi")
@@ -358,12 +362,15 @@ def test_each_soi_quantity_at_two_levels_is_a_pair_or_a_dated_gap() -> None:
     binds under Table 2.5 (fix 3 of the quantities bound twice). The state
     rows of the credit by qualifying children have no US row of their own
     on the feed, so they wait in a gap until their US totals are ruled. The
-    state age rows sit under the national age rows of the same band.
+    state age rows sit under the national age rows of the same band, and the
+    ACS district age bands never meet the state Vintage 2024 age rows on one
+    surface (microcosm#1731, #1531).
     """
 
     declared = declarations.load_us_cross_grain_declarations()
     assert [gap["id"] for gap in declared["known_gaps"]] == [
         "state_age_rows_and_national_age_rows",
+        "district_acs_age_bands_and_state_vintage_2024_age_rows",
         "state_eitc_rows_by_qualifying_children",
     ]
     paired = {
@@ -411,6 +418,17 @@ def _pair(payload: dict, measure: str) -> dict:
         if entry["lower_measure"] == measure
     ]
     return pair
+
+
+def _last_with_year_relation(payload: dict) -> dict:
+    """The last bridge selector that declares a ``year_relation``.
+
+    The district age tier (microcosm#1731) has none: its two sides are of one
+    year.
+    """
+
+    selectors = payload["bridge_selectors"]
+    return [entry for entry in selectors if "year_relation" in entry][-1]
 
 
 def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> None:
@@ -539,13 +557,13 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
             "pass ids repeat",
         ),
         (
-            lambda d: d["bridge_selectors"][-1]["year_relation"].update(
+            lambda d: _last_with_year_relation(d)["year_relation"].update(
                 lower_gives="levels"
             ),
             "malformed year_relation",
         ),
         (
-            lambda d: d["bridge_selectors"][-1]["year_relation"].update(
+            lambda d: _last_with_year_relation(d)["year_relation"].update(
                 lower_period="2024"
             ),
             "malformed year_relation",

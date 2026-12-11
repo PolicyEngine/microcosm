@@ -83,8 +83,10 @@ PINNED_REGISTERS = {
         "89b1f75fbca412ad48fd70d53130334c766282787b14855e29c017b4e4931ab4"
     ),
     # No literal before it: the district rows that never train (microcosm#1731).
+    # The return count's reason says since that its AGI-class rows train
+    # (e6657f2e... before).
     ("fiscal_targets", "US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES"): (
-        "e6657f2e11a047f15553d7ba2c37bd3af4035f1020fa3d10f8373d8e0bf604f6"
+        "c4568c3cf4c11402f1d150f0925ace2e35c2361fefb9bb9990be6db4be6b0a21"
     ),
     # No literal before it: the register of fix 3 (microcosm#1760).
     ("fiscal_targets", "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS"): (
@@ -152,26 +154,30 @@ PINNED_REGISTERS = {
 #: wages, taxable income, the child tax credit, real estate taxes and limited
 #: state and local taxes (429 each) nest in their Historic Table 2 state rows.
 #: No other target moves.
+#: Measured again on the district feed (microcosm#1731; 31,629 and 31,759
+#: before): the 2,574 rows of the district file's AGI classes from $100,000 up
+#: (three classes in 429 districts, returns and AGI) nest in the state bands.
+#: No other target moves, and the exclusion receipt holds.
 PINNED_COMPILES = {
     "unaged": (
-        31_629,
-        "7fbe8e4b648c",
-        "7bd8652348031c884e4fb6295d205fc818ee6ef505889cdf6cf1e52c2a129e45",
+        34_203,
+        "2eccf0728fa0",
+        "acb68db56f627e04860f55fa9d00cf809716160c2c3a75c3a3f86ddb2cccefbf",
     ),
     "aged": (
-        31_629,
-        "42ec99b859c1",
-        "6f3eb7ba4e47c0aae1d6232206bbadbba350e3805c2e9818ecda57370ec0ab30",
+        34_203,
+        "dee70536549b",
+        "c1b34d5e177fcc8003a54cdf0e6d0f32f3ddafa3b381d68ffdb9548977498007",
     ),
     "unaged_student_loans": (
-        31_759,
-        "a47204d31a4d",
-        "2de0dfd0b0bee8c6b09656e6605b4697c0934518aef51db555b9f919b59ba25b",
+        34_333,
+        "9262afa6c87f",
+        "c4c3b403eb08c026504f37a8db71f6d691711e0d5c852696f9509e4fa5f1b359",
     ),
     "aged_student_loans": (
-        31_759,
-        "dc628ce0ca3a",
-        "54a42c01d81e06a3c10e419ca304b51fc0502ba57a55b958c28f740f2b8493f3",
+        34_333,
+        "c214ef05a457",
+        "1ed16bfa8420eb1d8214c44af5b3db12e6d3d6cd3b51381ad8bfdbf9e0d33747",
     ),
 }
 COMPILE_FLAGS = {

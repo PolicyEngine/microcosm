@@ -1786,6 +1786,7 @@ def test_the_pinned_feed_nests_the_thirty_one_pairs() -> None:
     nesting = us_national_soi_nesting()
     assert {pair.lower_measure for pair in nesting.pairs} == set(PINNED_PAIRS)
     district_rows: dict[str, int] = {}
+    class_rows: Counter = Counter()
     for pair in nesting.pairs:
         rows = [
             spec
@@ -1831,6 +1832,15 @@ def test_the_pinned_feed_nests_the_thirty_one_pairs() -> None:
                 and metadata.get("source_measure_id") == pair.lower_measure
             ):
                 continue
+            # A row of the district file's AGI classes nests in its state's
+            # bands of the class, not in the state's all-returns row
+            # (microcosm#1731, test_us_target_nesting_district_agi_classes.py).
+            if (
+                str(metadata.get("agi_lower_bound", "-inf")),
+                str(metadata.get("agi_upper_bound", "inf")),
+            ) != ("-inf", "inf"):
+                class_rows[pair.lower_measure] += 1
+                continue
             district_rows[pair.lower_measure] = (
                 district_rows.get(pair.lower_measure, 0) + 1
             )
@@ -1840,6 +1850,8 @@ def test_the_pinned_feed_nests_the_thirty_one_pairs() -> None:
             for key in ("uprating_index", "uprating_to_period", "aging_factor"):
                 assert metadata[key] == state.metadata[key], (spec.name, key)
     assert district_rows == PINNED_DISTRICT_ROWS
+    # The three classes from $100,000 up, in the 429 districts (microcosm#1731).
+    assert class_rows == {"adjusted_gross_income": 3 * 429, "return_count": 3 * 429}
     # No Historic Table 2 US total of a paired measure is left, nor the copy
     # that a pair retires with it.
     retired_families = {
