@@ -355,14 +355,12 @@ from its folder at the commit that published it and records the
 certification in the bundle; `validate_release_manifest`
 (`src/policyengine/provenance/certification.py`) decides the compatibility
 basis (C2). The step belongs to policyengine.py, not Microcosm, and checks
-compatibility only. For the UK, Microcosm's
-`tools/certify_uk_cut_in_policyengine_py.py` prepares that pull request in a
-policyengine.py worktree: it reads the national (and local-area) build from
-its folder, runs `certify-data` at the national build's own policyengine-uk
-(the certificate follows the bundle's shared Core pin, `core_binding:
-bundle_pin`, unless `--core-version` binds it to one Core), regenerates the
-bundle, and opens a draft pull request only when
-asked. There is no US helper.
+compatibility only. For both countries, policyengine.py's
+`scripts/bundle.py certify-build` prepares the certification pull request
+from a policyengine.py checkout and runs `certify-data` itself
+([Certifying a build](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#certifying-a-build),
+[Regional routes](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#regional-routes),
+[Microcosm certification runbook](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/runbooks/microcosm-certification.md)).
 
 Read at policyengine.py `f49e8e9` (2026-12-04), bundle 6.22.2 pins both
 countries by build folder: the UK build
