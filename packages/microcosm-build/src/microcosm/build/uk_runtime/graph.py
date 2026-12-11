@@ -793,7 +793,10 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
     # wealth (microcosm#1014) and keys its placement receipts on the support
     # split's family count (microcosm#1045); all are context carriers,
     # declared here so the ownership record names them. Its rank-key receipt
-    # counts a band's persons in true source households (microcosm#931).
+    # counts a band's persons in true source households (microcosm#931). The
+    # income proxy takes the losses brought forward off the trading profit
+    # when the frame carries them (microcosm#1095), so loss relief is read
+    # with the proxy's components.
     "hmrc_cgt_gains_spine": _GEOGRAPHIC_CLONE_LINEAGE
     | frozenset(
         {
@@ -812,6 +815,7 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
                     "property_income",
                     "state_pension_reported",
                     "individual_savings_account_interest_income",
+                    "loss_relief",
                     "age",
                 )
             ),
