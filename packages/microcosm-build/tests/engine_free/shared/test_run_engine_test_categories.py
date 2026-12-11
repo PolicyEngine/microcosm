@@ -727,12 +727,9 @@ class _FinishedProcess:
     """A pytest process that printed nothing and exited with 0."""
 
     def __init__(self) -> None:
-        self.stdout = self._lines()
+        self.stdout = asyncio.StreamReader()
+        self.stdout.feed_eof()
         self.returncode = 0
-
-    async def _lines(self):
-        for line in ():
-            yield line
 
     async def wait(self) -> int:
         return 0
