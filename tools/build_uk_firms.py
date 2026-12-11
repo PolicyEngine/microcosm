@@ -159,6 +159,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--legal-status-counts",
+        action="store_true",
+        help=(
+            "post-stratify the drawn legal status to ONS Table 12 within "
+            "industry group x employment band at the final weights (tier 2 "
+            "step T3; opt-in; needs Table 12 in --attributes-dir)"
+        ),
+    )
+    parser.add_argument(
         "--paye-rti-check",
         action="store_true",
         help=(
@@ -298,6 +307,7 @@ def main(argv: list[str] | None = None) -> int:
         rd_tax_credits_dir=args.rd_tax_credits_dir,
         sut_industry_dir=args.sut_industry_dir,
         sut_input_ratio=args.sut_input_ratio,
+        legal_status_counts=args.legal_status_counts,
         abs_check_dir=args.abs_check_dir,
         paye_rti_check=args.paye_rti_check,
         rti_section_dir=args.rti_section_dir,
