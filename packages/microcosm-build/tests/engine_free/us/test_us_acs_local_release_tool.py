@@ -4862,7 +4862,9 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     SOI premium tax credit row; ``full`` contains ``state``, and every SOI
     spec it keeps has the role ``soi_fiscal_distribution``. With the ``aca``
     family (microcosm#1994) every mode also keeps the 51 state CMS 2024 APTC
-    recipient rows (4,686 specs in ``state``).
+    recipient rows, and the ``snap`` family keeps the 51 state rows of the
+    FNS average monthly SNAP persons since microcosm#1850 (4,737 specs in
+    ``state``).
 
     The pinned consumer-facts feed is a 164 MB public aggregate export that
     no CI lane carries, so this runs only when ``MICROCOSM_US_CHRONICLE_FACTS``
@@ -4894,12 +4896,14 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # state rows more (8 December 2026). Since microcosm#1720 the CMS 2024
     # rows supersede the 102 state premium tax credit rows (returns and
     # amounts), as in the national build (d3800); the aca family keeps the 51
-    # state CMS 2024 APTC recipient rows (microcosm#1994).
+    # state CMS 2024 APTC recipient rows (microcosm#1994). Since
+    # microcosm#1850 the snap family also keeps the 51 state rows of the FNS
+    # average monthly SNAP persons: 153 SNAP rows.
     families_count = {}
     for spec in state_specs:
         families_count[spec.family] = families_count.get(spec.family, 0) + 1
     assert families_count == {
-        "usda_snap": 102,
+        "usda_snap": 153,
         "cms_medicaid": 51,
         "irs_soi": 4482,
         "cms_aca": 51,
@@ -4942,7 +4946,7 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     assert {spec.metadata.get("target_role") for spec in full_soi} == {
         "soi_fiscal_distribution"
     }
-    assert len(full_registry.specs) - len(full_soi) == 102 + 51 + 51
+    assert len(full_registry.specs) - len(full_soi) == 153 + 51 + 51
 
 
 def _aca_spec(name, role, state, value, *, level="state", groupby="state"):

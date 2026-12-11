@@ -152,11 +152,11 @@ Its clause keeps the 51 state CMS 2024 Marketplace APTC recipient rows
 that the ACS ACA take-up stage (`acs_local_aca_take_up`) aims at before the
 solve, so the solve targets them too instead of being free to move the
 takers' weights away from them. The rows come after the age groups:
-before the population rows, and in `state_county` before the county rows. With the default families `state` calibrates to 5,785
-targets (5,298 compiled and the 487 population marginals), and `full` and
-`state_cd` to 26,177 compiled. These counts follow from the 51 rows of each
-CMS measure in the compile; they were not measured on the pinned feed when
-the family came in. The compile's derived state outlays and the Marketplace
+before the population rows, and in `state_county` before the county rows. On the pinned feed (Chronicle `00151520`), with the SNAP
+persons rows of microcosm#1850 (below), the default families give `state`
+5,989 targets (5,502 compiled and the 487 population marginals), and
+`full` and `state_cd` 26,489 compiled (measured 11 December 2026). The
+compile's derived state outlays and the Marketplace
 enrollment rows stay with the national build. With
 `--families snap,medicaid,soi,age` the counts of the paragraph above are
 unchanged. The same change removed `totals`: with no SOI row it fitted SNAP,
@@ -434,15 +434,18 @@ plans below).
 
 | Family | `state_cd` |
 |---|---:|
-| `usda_snap` | 102 |
+| `usda_snap` | 153 |
 | `cms_medicaid` (enrollment) | 51 |
 | `irs_soi` state, Historic Table 2 | 4,482 |
 | `irs_soi` district (429 districts x 49 measures, less 34 banded) | 20,987 |
-| **Admin specs** | **25,622** |
+| **Admin specs** | **25,673** |
 
 Every district row nests in a Historic Table 2 parent. The 2,153 (state,
 concept) district blocks each sum to their parent within 1e-9. Adding the 487
-population marginals gives 26,109 targets, before the holdout. The Historic
+population marginals gives 26,160 targets, before the holdout. Since
+microcosm#1850 the `snap` family keeps the 51 state rows of the FNS
+average monthly SNAP persons beside the household and benefit rows (25,622
+admin specs and 26,109 targets before). The Historic
 Table 2 state count includes the 408 state AGI-band rows of #940 and, since
 the 2026-11-30 re-pin, the 204 state rows of charitable contributions and the
 QBI deduction, since 7 December 2026 the 51 state rows of the filer count

@@ -17,9 +17,10 @@ The local ``aca`` clause (microcosm#1994) came after both. It adds the 51
 state CMS 2024 APTC recipient rows after the age groups, before the county
 mode's county rows and the population rows, so each default surface without
 them is the pinned surface with the age clause, row for row. Its counts
-(``PINNED_LOCAL_DEFAULT``) follow from the 51 rows of each CMS measure that the
-national pins hold; they and the default surfaces' versions were not measured
-on the pinned feed when the clause came in, so the versions are not pinned.
+(``PINNED_LOCAL_DEFAULT``) were measured on the pinned feed with the SNAP
+persons rows of microcosm#1850, except the county mode's, which needs the
+county facts. The default surfaces' versions are not pinned: each is the
+pinned surface with the age clause, then the 51 rows of the stage's table.
 """
 
 from __future__ import annotations
@@ -130,9 +131,14 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: 5 Historic Table 2 US rows (ordinary and qualified dividends, the returns
 #: with taxable income), so no count moves, and the state, band and district
 #: rows of the seven quantities take the level of their Table 1.4 rows.
+#: Measured again for the FNS average monthly SNAP persons of microcosm#1850
+#: (27,340 ``af4c8262dad1`` and 6,353 ``2d3b382a0cdd`` before): its 51 state
+#: rows and its US row bind both surfaces, tied by the subset relation that
+#: ``us/cross_grain_declarations.json`` declares for them, as for the
+#: household rows.
 PINNED_NATIONAL = {
-    "full": (27_340, "af4c8262dad1"),
-    "national_state": (6_353, "2d3b382a0cdd"),
+    "full": (27_392, "30585d8d26ed"),
+    "national_state": (6_405, "d6c696d8162c"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -176,10 +182,16 @@ PINNED_NATIONAL = {
 #: microcosm#1994 retired the ``totals`` mode (153 targets, ``b36bca3f10f8``,
 #: at its last measure) and binds the CMS rows with the ``aca`` clause, which
 #: these families leave off.
+#: Measured again for microcosm#1850 (4,635 ``00ca78db03e7`` and 25,622
+#: ``8c1c9532369d`` before): the ``snap`` clause keeps the 51 state rows of
+#: the FNS average monthly SNAP persons and leaves out their US row by
+#: level. ``state_county`` is not measured again: that needs the pinned
+#: county facts. Its pins are those from before microcosm#1850; its surface
+#: now has 51 rows more, and its version moves.
 PINNED_LOCAL = {
-    "state": (4_635, "00ca78db03e7"),
-    "full": (25_622, "8c1c9532369d"),
-    "state_cd": (25_622, "8c1c9532369d"),
+    "state": (4_686, "aa036d13e8f6"),
+    "full": (25_673, "a580291fa873"),
+    "state_cd": (25_673, "a580291fa873"),
     "state_county": (14_116, "e4a55cd33508"),
 }
 #: The Census Vintage 2025 state age groups: fifteen in each state and DC.
@@ -187,11 +199,13 @@ STATE_AGE_GROUPS = 765
 #: The local surfaces of ``--families snap,medicaid,soi,age``, the default
 #: from microcosm#1528 to microcosm#1994: each mode's surface above, then the
 #: age groups. Measured again for the re-pin to Chronicle 00151520, as above
-#: (``d2e5028aedc9``, ``29fff010c508`` and ``80acb104fc40`` before).
+#: (``d2e5028aedc9``, ``29fff010c508`` and ``80acb104fc40`` before), and for
+#: microcosm#1850, as above (5,400 ``c08a7f6ff7b2`` and 26,387
+#: ``d8a34bce28ac`` before; ``state_county`` not again).
 PINNED_LOCAL_WITH_AGE = {
-    "state": (5_400, "c08a7f6ff7b2"),
-    "full": (26_387, "d8a34bce28ac"),
-    "state_cd": (26_387, "d8a34bce28ac"),
+    "state": (5_451, "b324084cafb9"),
+    "full": (26_438, "0dc288d7b841"),
+    "state_cd": (26_438, "0dc288d7b841"),
     "state_county": (14_881, "d82bfb76ea45"),
 }
 #: The CMS 2024 Marketplace APTC recipients of each state and DC: the rows of
@@ -201,12 +215,13 @@ STATE_APTC_RECIPIENT_ROWS = 51
 #: The local surfaces of ``--families snap,medicaid,soi,age,aca``, the default
 #: since microcosm#1994: each mode's surface with the age clause, row for row,
 #: with the 51 state APTC recipient rows after the age groups (and before the
-#: county mode's county rows). Not measured on the pinned feed (see the module
-#: docstring).
+#: county mode's county rows). Measured on the pinned feed with the SNAP
+#: persons rows of microcosm#1850 (see the module docstring), except
+#: ``state_county``, whose count is the one from before them.
 PINNED_LOCAL_DEFAULT = {
-    "state": 5_451,
-    "full": 26_438,
-    "state_cd": 26_438,
+    "state": 5_502,
+    "full": 26_489,
+    "state_cd": 26_489,
     "state_county": 14_932,
 }
 #: The compiled targets of the local families that each local mode leaves out
@@ -228,7 +243,8 @@ _COUNTRY_ROWS_LEFT_OUT = {
     # ACA rows superseded the two US SOI premium tax credit rows in the local
     # compile too (microcosm#1720).
     ("irs_soi", "country"): 335,
-    ("usda_snap", "country"): 2,
+    # 2 before the US row of the SNAP persons (microcosm#1850).
+    ("usda_snap", "country"): 3,
 }
 _STATE_ROWS_LEFT_OUT = {
     **_COUNTRY_ROWS_LEFT_OUT,
@@ -281,8 +297,9 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("ssa", "country"): 9,
     ("ssa", "state"): 102,
     ("state_income_tax", "state"): 44,
-    ("usda_snap", "country"): 2,
-    ("usda_snap", "state"): 102,
+    # 2 and 102 before the SNAP persons rows (microcosm#1850).
+    ("usda_snap", "country"): 3,
+    ("usda_snap", "state"): 153,
 }
 #: The local default with the PUMA ladder's state and district totals
 #: (--geographies state,cd): microcosm#1728's 4,867, 5,071 since the feed
@@ -304,17 +321,18 @@ PINNED_NATIONAL_STATE_CENSUS = {
 #: default from microcosm#1528 to microcosm#1994, the 765 age groups join.
 #: Measured again for the re-pin to Chronicle 00151520 (``d115b3bb9006`` and
 #: ``2f7f840fdae4`` before): the state rows of the seven Table 1.4 pairs take
-#: their level. No count moves. The default's ``aca`` clause adds the 51
-#: state APTC recipient rows before the population rows (microcosm#1994):
-#: 5,938 targets. That registry's version has not been measured on the
-#: pinned ladder, so it is not pinned: without the 51 rows it is the
-#: registry with the age clause, row for row.
+#: their level. No count moves. Measured again for microcosm#1850 (5,122
+#: ``8cb56576e3ee`` and 5,887 ``9b05e4bf4816`` before): the 51 state rows of
+#: the SNAP persons join. The default's ``aca`` clause adds the 51 state
+#: APTC recipient rows before the population rows (microcosm#1994): 5,989
+#: targets. That registry's version is not pinned: without the 51 rows it
+#: is the registry with the age clause, row for row.
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_WITH_POPULATION = (5_122, "8cb56576e3ee")
-PINNED_LOCAL_WITH_AGE_AND_POPULATION = (5_887, "9b05e4bf4816")
-PINNED_LOCAL_DEFAULT_WITH_POPULATION_TARGETS = 5_938
+PINNED_LOCAL_WITH_POPULATION = (5_173, "1a03d4ea6c4a")
+PINNED_LOCAL_WITH_AGE_AND_POPULATION = (5_938, "23632378682b")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION_TARGETS = 5_989
 
 
 def _load_tool(name: str):

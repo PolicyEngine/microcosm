@@ -1328,16 +1328,22 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     chronicle#463 bind in place of the 2 Table 4.3 rows of taxable interest
     and 5 Historic Table 2 US rows (ordinary and qualified dividends, the
     returns with taxable income), and the state, band and district rows of
-    the seven quantities take the level of their Table 1.4 rows."""
+    the seven quantities take the level of their Table 1.4 rows.
+
+    The FNS average monthly SNAP persons of microcosm#1850 took it to 27,392
+    (full 30585d8d26ed) and 6,405 (d6c696d8162c): its 51 state rows and its
+    US row bind, and the subset relation that
+    ``us/cross_grain_declarations.json`` declares ties the state rows to the
+    US row, as for the household rows."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 27_340
+    assert len(registry.specs) == 27_392
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "af4c8262dad1"
-    assert len(surface.specs) == 6_353
-    assert surface.version == "2d3b382a0cdd"
+    assert TargetRegistry(full, country="us").version == "30585d8d26ed"
+    assert len(surface.specs) == 6_405
+    assert surface.version == "d6c696d8162c"
     chip = [
         spec
         for spec in surface.specs
