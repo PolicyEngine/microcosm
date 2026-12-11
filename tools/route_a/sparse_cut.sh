@@ -15,8 +15,10 @@
 # what the cut needs:
 #   COMMIT              this checkout's HEAD; REQUIRE_ON_MAIN=0 (PR-tree run)
 #   RUN_ROOT            a root of its own, <dense run's root>-sparse-cut,
-#                       then -<households> and -x<cap> when those are
-#                       overridden (SPARSE_CUT_RUN_ROOT overrides)
+#                       then -<households>, -x<cap> and -tw<digest> when those
+#                       are set (SPARSE_CUT_RUN_ROOT overrides); the digest is
+#                       the first 8 hex digits of the sha256 of the sorted
+#                       per-target loss weights
 #   BASE_FROM_RUN       the dense run, <RUN_ROOT of the settings>/run-12693b9db03d
 #                       (SPARSE_CUT_FROM_RUN overrides): no base is built, and
 #                       the release starts from that run's compiled targets
@@ -24,7 +26,12 @@
 #                       with --l0-target-records 57240 (SPARSE_CUT_HOUSEHOLDS
 #                       overrides) and --fence-ssi-adult-bands; with
 #                       SPARSE_CUT_MAX_WEIGHT_RATIO, --max-weight-ratio as
-#                       well (otherwise the release tool's default, 5)
+#                       well (otherwise the release tool's default, 5); with
+#                       SPARSE_CUT_TARGET_LOSS_MULTIPLIERS, space-separated
+#                       NAME@PERIOD=MULTIPLIER entries (NAME@PERIOD a row
+#                       name of the calibration diagnostics), one
+#                       --target-loss-multiplier each, their names checked
+#                       first against the dense build's diagnostics
 #   certification       --certify at the certified tier; the release-gate dry
 #                       run stays on
 # The settings it runs with are written to <RUN_ROOT>/route_a.sparse_cut.env.
@@ -86,12 +93,64 @@ if [ -n "$RATIO" ]; then
   [[ "$RATIO" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v r="$RATIO" 'BEGIN { exit !(r + 0 > 1) }' \
     || die "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1, not $RATIO"
 fi
+# Per-target loss weights (--target-loss-multiplier). Checks the entries and
+# their names, then prints the first 8 hex digits of the sha256 of the sorted
+# entries and the diagnostics the names were checked against (empty when the
+# dense run left none: the release then checks them as it weights the targets).
+check_target_weights() {  # $1 = the dense run's directory, then the entries
+  "$PYTHON_BIN" -I - "$@" <<'EOF'
+import glob
+import hashlib
+import json
+import os
+import re
+import sys
+
+dense_run, entries = sys.argv[1], sys.argv[2:]
+names = []
+for entry in entries:
+    name, _, value = entry.rpartition("=")
+    if not re.fullmatch(r"[^=\s]+@[^=@\s]+", name) or not re.fullmatch(
+        r"[0-9]+([.][0-9]+)?", value
+    ) or float(value) <= 0:
+        sys.exit(f"{entry!r} is not NAME@PERIOD=MULTIPLIER with a positive multiplier")
+    if name in names:
+        sys.exit(f"{name!r} is named twice")
+    names.append(name)
+checked = ""
+found = glob.glob(os.path.join(dense_run, "release-out", "*", "build", "calibration_diagnostics.json"))
+found += glob.glob(os.path.join(dense_run, "release-out", "*", "calibration_diagnostics.json"))
+if found:
+    path = max(found, key=os.path.getmtime)
+    with open(path) as handle:
+        payload = json.load(handle)
+    rows = payload.get("targets") if isinstance(payload, dict) else None
+    if isinstance(rows, list) and rows:
+        checked = path
+        known = {row.get("name") for row in rows if isinstance(row, dict)}
+        missing = [name for name in names if name not in known]
+        if missing:
+            sys.exit(f"no target of the dense build is named {', '.join(missing)} (its row names are in {path})")
+print(hashlib.sha256(" ".join(sorted(entries)).encode()).hexdigest()[:8])
+print(checked)
+EOF
+}
+TARGET_WEIGHTS=()
+read -r -a TARGET_WEIGHTS <<< "${SPARSE_CUT_TARGET_LOSS_MULTIPLIERS:-}"
+TW_LIST= TW_DIGEST= TW_CHECKED=
+if [ ${#TARGET_WEIGHTS[@]} -gt 0 ]; then
+  TW_LIST="${TARGET_WEIGHTS[*]}"
+  TW_CHECK=$(check_target_weights "$FROM_RUN" "${TARGET_WEIGHTS[@]}") \
+    || die "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be space-separated NAME@PERIOD=MULTIPLIER entries, each a row name of the dense build's calibration diagnostics with a positive multiplier, not '$TW_LIST'"
+  { IFS= read -r TW_DIGEST; IFS= read -r TW_CHECKED; } <<< "$TW_CHECK"
+fi
 FROM_ROOT=$(dirname -- "$FROM_RUN")
-# A cut with another household count or cap gets a root of its own, so
-# it never resumes or certifies an earlier cut's build.
+# A cut with another household count, cap or per-target weights gets a root
+# of its own, so it never resumes or certifies an earlier cut's build.
 SUFFIX=-sparse-cut
 [ "$HOUSEHOLDS" = 57240 ] || SUFFIX+="-$HOUSEHOLDS"
 [ -z "$RATIO" ] || SUFFIX+="-x$RATIO"
+[ -z "$TW_DIGEST" ] || SUFFIX+="-tw$TW_DIGEST"
 NEW_ROOT=${SPARSE_CUT_RUN_ROOT:-$FROM_ROOT$SUFFIX}
 case "$NEW_ROOT" in /*) ;; *) die "SPARSE_CUT_RUN_ROOT must be an absolute path, not $NEW_ROOT" ;; esac
 NEW_ROOT=${NEW_ROOT%/}
@@ -104,15 +163,16 @@ COMMIT=$(git -C "$SCRIPT_DIR" rev-parse --verify --quiet 'HEAD^{commit}') \
 # driver appends RELEASE_EXTRA_ARGS after its own flags, the last of which is
 # --seed <seed> (then --no-staging when staging was off). The cut keeps them,
 # drops --dense-default-dataset and adds the household count and the fence,
-# and the weight cap when one is set (in place of any the dense release set).
-# Prints the cut's extra arguments, the export-mass reference they name and
-# the dense build's commit, one per line.
-derive_release_args() {  # $1 = the dense run's release-config.json, $2 = households, $3 = the cap or empty
-  "$PYTHON_BIN" -I - "$1" "$2" "$3" <<'EOF'
+# and the weight cap and per-target loss weights when they are set (each in
+# place of any the dense release set). Prints the cut's extra arguments, the
+# export-mass reference they name and the dense build's commit, one per line.
+derive_release_args() {  # $1 = the dense run's release-config.json, $2 = households, $3 = the cap or empty, $4 = the per-target weights or empty
+  "$PYTHON_BIN" -I - "$1" "$2" "$3" "$4" <<'EOF'
 import json
 import sys
 
-path, households, ratio = sys.argv[1:]
+path, households, ratio, weights = sys.argv[1:]
+weights = sorted(weights.split())
 with open(path) as handle:
     config = json.load(handle)
 argv = config.get("argv") if isinstance(config, dict) else None
@@ -138,7 +198,11 @@ for index, token in enumerate(extras):
     name = token.split("=", 1)[0]
     if name in ("--dense-default-dataset", "--fence-ssi-adult-bands"):
         continue
-    if name == "--l0-target-records" or (ratio and name == "--max-weight-ratio"):
+    if (
+        name == "--l0-target-records"
+        or (ratio and name == "--max-weight-ratio")
+        or (weights and name == "--target-loss-multiplier")
+    ):
         skip = "=" not in token
         continue
     if name == "--export-input-mass-reference-h5":
@@ -150,13 +214,15 @@ for index, token in enumerate(extras):
 kept += ["--l0-target-records", households, "--fence-ssi-adult-bands"]
 if ratio:
     kept += ["--max-weight-ratio", ratio]
+for entry in weights:
+    kept += ["--target-loss-multiplier", entry]
 build_commit = str((config.get("source_identity") or {}).get("build_commit") or "")
 print(" ".join(kept))
 print(mass_reference)
 print(build_commit)
 EOF
 }
-DERIVED=$(derive_release_args "$FROM_RUN/release-config.json" "$HOUSEHOLDS" "$RATIO") \
+DERIVED=$(derive_release_args "$FROM_RUN/release-config.json" "$HOUSEHOLDS" "$RATIO" "$TW_LIST") \
   || die "could not read the dense release's arguments from $FROM_RUN/release-config.json"
 { IFS= read -r EXTRA; IFS= read -r MASS_REF; IFS= read -r DENSE_COMMIT; } <<< "$DERIVED"
 
@@ -185,6 +251,13 @@ OVERLAY=$NEW_ROOT/route_a.sparse_cut.env
 say "build commit ${COMMIT:0:12}; the dense run $FROM_RUN (build commit ${DENSE_COMMIT:-unrecorded})"
 say "RUN_ROOT $NEW_ROOT; settings $OVERLAY"
 say "release extra arguments: $EXTRA"
+if [ -n "$TW_LIST" ]; then
+  if [ -n "$TW_CHECKED" ]; then
+    say "per-target loss weights: their names are rows of $TW_CHECKED"
+  else
+    say "per-target loss weights: the dense run left no calibration diagnostics to check their names against, so the release checks them as it weights the targets"
+  fi
+fi
 if [ -f "$FROM_RUN/release-checkpoints/target_frame_checkpoint.h5" ]; then
   say "the release starts from the dense run's compiled targets when their identity matches"
 else
