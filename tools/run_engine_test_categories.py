@@ -9,7 +9,14 @@ import json
 import sys
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -17,6 +24,7 @@ from typing import Any
 from tools.ci_test_plan import (
     ROOT,
     US_RUNNER_JOB,
+    expected_file_seconds,
     reporting_groups_for_job,
     selected_files,
     selected_files_for_job,
@@ -526,12 +534,40 @@ async def run_bounded(
     return tuple(results)
 
 
-async def run_suite(
+def scheduled_tasks(
     light: Sequence[TaskSpec],
     workflows: Sequence[TaskSpec],
+    expected_seconds: Mapping[Path, float],
+) -> tuple[TaskSpec, ...]:
+    """Return every task in the order the runner starts them.
+
+    A task's expected seconds are the sum of its files' ``expected_seconds``,
+    and the longest goes first, so the two process slots finish close
+    together instead of one waiting while the other runs a long workflow file
+    alone. Tasks expected to take equal time keep the order ``build_tasks``
+    gives, light tasks before workflow files.
+    """
+
+    tasks = (*light, *workflows)
+    ranked = sorted(
+        enumerate(tasks),
+        key=lambda item: (
+            -sum(expected_seconds[path] for path in item[1].paths),
+            item[0],
+        ),
+    )
+    return tuple(task for _position, task in ranked)
+
+
+async def run_suite(
+    tasks: Sequence[TaskSpec],
     report_directory: Path | None = None,
 ) -> tuple[tuple[TaskResult, ...], float]:
-    """Run light work and fresh-process workflows two at a time."""
+    """Run the tasks in the order given, two processes at a time.
+
+    Light batches and fresh-process workflow files share the two slots. After
+    a task fails no further task starts.
+    """
 
     suite_started = time.monotonic()
 
@@ -540,10 +576,8 @@ async def run_suite(
             spec, suite_started=suite_started, report_directory=report_directory
         )
 
-    results = list(await run_bounded(light, max_processes=2, run_one=run_one))
-    if all(result.returncode == 0 for result in results):
-        results.extend(await run_bounded(workflows, max_processes=2, run_one=run_one))
-    return tuple(results), time.monotonic() - suite_started
+    results = await run_bounded(tasks, max_processes=2, run_one=run_one)
+    return results, time.monotonic() - suite_started
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -568,13 +602,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         scenario_batch_size=args.scenario_batch_size,
         shard=args.shard,
     )
+    tasks = scheduled_tasks(light, workflows, expected_file_seconds(US_RUNNER_JOB))
     try:
-        results, wall_seconds = asyncio.run(
-            run_suite(light, workflows, args.test_reports)
-        )
+        results, wall_seconds = asyncio.run(run_suite(tasks, args.test_reports))
     except KeyboardInterrupt:
         return 130
-    planned_count = len(light) + len(workflows)
+    planned_count = len(tasks)
     exit_code = (
         1
         if (

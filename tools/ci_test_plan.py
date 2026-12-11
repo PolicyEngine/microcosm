@@ -157,7 +157,7 @@ US_RUNNER_CATEGORIES = ("contract", "scenario", "workflow")
 # called shards, and into how many. The leg with matrix value ``shard: <i>``
 # runs the files that ``list-job <job> --shard <i>`` prints, and
 # ``shard_assignment`` decides which files those are.
-SHARD_COUNTS = {"engine-free": 6, "engine-us": 5, "engine-uk": 3}
+SHARD_COUNTS = {"engine-free": 6, "engine-us": 8, "engine-uk": 3}
 # For each sharded job, the job that checks its legs' test reports. It runs
 # after every leg passed, and fails unless each file the plan lists for the job
 # ran in exactly one shard of each Python version and every test those legs
@@ -893,6 +893,25 @@ def file_seconds() -> dict[str, float]:
     return {path: float(seconds) for path, seconds in recorded.items()}
 
 
+def expected_file_seconds(job: str) -> dict[Path, float]:
+    """Return the seconds each of ``job``'s files is expected to take.
+
+    That is the seconds the table records for it, or, for a file the table
+    does not record, the median of the job's recorded files, or one second
+    when the table records none of them.
+    """
+
+    files = selected_files_for_job(job)
+    recorded = file_seconds()
+    measured = [
+        recorded[repository_path(path)]
+        for path in files
+        if repository_path(path) in recorded
+    ]
+    unmeasured = statistics.median(measured) if measured else 1.0
+    return {path: recorded.get(repository_path(path), unmeasured) for path in files}
+
+
 def shard_assignment(job: str) -> tuple[tuple[Path, ...], ...]:
     """Split one sharded job's files into ``SHARD_COUNTS[job]`` shards.
 
@@ -909,15 +928,7 @@ def shard_assignment(job: str) -> tuple[tuple[Path, ...], ...]:
     count = SHARD_COUNTS.get(job)
     if count is None:
         raise SystemExit(f"{job}: the plan doesn't split this job into shards")
-    files = selected_files_for_job(job)
-    recorded = file_seconds()
-    measured = [
-        recorded[repository_path(path)]
-        for path in files
-        if repository_path(path) in recorded
-    ]
-    unmeasured = statistics.median(measured) if measured else 1.0
-    seconds = {path: recorded.get(repository_path(path), unmeasured) for path in files}
+    seconds = expected_file_seconds(job)
     shards: list[list[Path]] = [[] for _ in range(count)]
     loads = [0.0] * count
     pinned = ROOT / PLAN_TESTS if job == PLAN_TESTS_JOB else None

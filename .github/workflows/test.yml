@@ -38,15 +38,16 @@ defaults:
 # parity test (10 minutes in engine-uk), so about 27 minutes, plus the sync.
 #
 # engine-free, engine-us and engine-uk split their test files into shards
-# (microcosm#2006), so no shard has run yet, and each cap is about 1.5 times a
-# shard's expected leg. tools/ci_test_plan.py splits each job's files by the
-# seconds tools/ci_test_file_seconds.json records. engine-us shards: the
-# runner's batches replayed from microcosm#1754's timings give 25 to 37
-# minutes, plus the sync. engine-uk shards: 21.5 minutes of tests each in
-# #1754, plus the UK engine's import and the sync. engine-free shards: the job
-# took about 70 minutes on #2027. With every file counted equally, its first
-# sharded run's shards took 9 to 22 minutes; the table now records the files
-# of the shards that passed there.
+# (microcosm#2006), and each cap is about 1.5 times a shard's expected leg.
+# tools/ci_test_plan.py splits each job's files by the seconds
+# tools/ci_test_file_seconds.json records. engine-us shards: in 5 shards, with
+# light batches before workflow files, they took 25 to 37 minutes on #2027.
+# In 8 shards, with the slowest workflow files split and the runner starting
+# the longest task first, replaying the recorded seconds gives 19 to 22
+# minutes. engine-uk shards took 16 to 20 minutes on #2027. engine-free: the
+# job took about 70 minutes on #2027. With every file counted equally, its
+# first sharded run's shards took 9 to 22 minutes; the table now records the
+# files of the shards that passed there.
 
 # Every job names its runner image. `ubuntu-latest` is whichever image GitHub
 # assigns: on 2026-11-10 it gave one engine-free job ubuntu-26.04 and another
@@ -138,12 +139,12 @@ jobs:
     needs: select-countries
     if: needs['select-countries'].outputs.run_us == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.13", "3.14"]
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

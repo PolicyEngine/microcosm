@@ -268,7 +268,7 @@ def test_each_shard_uploads_the_reports_its_check_job_reads() -> None:
     other_artifacts = {
         f"engine-us-timings-{version}-{shard}"
         for version in ("3.13", "3.14")
-        for shard in range(1, 6)
+        for shard in range(1, ci_test_plan.SHARD_COUNTS["engine-us"] + 1)
     }
 
     for check_job, job in ci_test_plan.SHARD_CHECK_JOBS.items():

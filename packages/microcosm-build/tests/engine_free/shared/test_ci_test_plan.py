@@ -528,7 +528,7 @@ jobs:
       - run: pytest
     strategy:
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
   # Each shard check job quotes its `if`, which YAML reads as the same string,
   # so the edits below find its job's `if` once.
   engine-us-shards:
@@ -1253,7 +1253,7 @@ _COUNTRY = {
 }
 #: The jobs split into shards, with their shard counts, and the jobs that
 #: check their shards' reports.
-_SHARDS = {"engine-free": 6, "engine-us": 5, "engine-uk": 3}
+_SHARDS = {"engine-free": 6, "engine-us": 8, "engine-uk": 3}
 _SHARD_CHECKS = {f"{job}-shards": job for job in _SHARDS}
 #: The jobs that run on a push to main only, and the ``if`` that says so.
 _AFTER_MERGE = {"engine-uk-after-merge": "github.event_name == 'push'"}
@@ -2712,7 +2712,7 @@ def test_a_malformed_file_seconds_table_is_refused(
 
 
 _MATRIX_SIX = "        shard: [1, 2, 3, 4, 5, 6]\n"
-_US_STRATEGY = "    strategy:\n      matrix:\n        shard: [1, 2, 3, 4, 5]\n"
+_US_STRATEGY = "    strategy:\n      matrix:\n        shard: [1, 2, 3, 4, 5, 6, 7, 8]\n"
 _FREE_CHECK = (
     "      - run: python3 tools/ci_test_plan.py check-shards engine-free "
     "shard-reports\n"
@@ -2742,7 +2742,7 @@ _FREE_MATRIX_ERROR = (
             _US_STRATEGY,
             "",
             (
-                "engine-us: strategy.matrix.shard must list 1 to 5, the shards the "
+                "engine-us: strategy.matrix.shard must list 1 to 8, the shards the "
                 "plan splits its files into",
             ),
         ),

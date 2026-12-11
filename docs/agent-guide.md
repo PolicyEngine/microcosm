@@ -146,7 +146,7 @@ must query that module; they must not maintain another directory, job, category,
 or country mapping.
 
 `engine-free`, `engine-us` and `engine-uk` split their test files across
-shards: 6, 5 and 3 legs for each Python version (`SHARD_COUNTS` in
+shards: 6, 8 and 3 legs for each Python version (`SHARD_COUNTS` in
 `tools/ci_test_plan.py`). The leg with matrix value `shard: <i>` runs the files
 `tools/ci_test_plan.py list-job <job> --shard <i>` prints. Each file goes whole
 to one shard: files go in order of their recorded seconds, the most first, each
@@ -196,9 +196,16 @@ The UK integration job follows the same UK selection as the ordinary UK engine
 job.
 
 The US engine job runs contract and scenario categories in small pytest
-processes with at most two processes active at once, then runs each complete
-workflow module in its own fresh pytest process with at most two processes
-active at once. Process exit releases country-engine state after every workflow
+processes and each complete workflow module in its own fresh pytest process,
+with at most two processes active at once. Its runner
+(`tools/run_engine_test_categories.py`) starts them in order of their expected
+seconds (`expected_file_seconds` in `tools/ci_test_plan.py`), the longest
+first, so a long workflow file runs beside the rest rather than after them;
+after a process fails it starts no other. A workflow module of many slow tests
+sets a floor under its shard's time, so split one that takes much longer than
+the others into files a shard can run side by side, as
+`test_us_post_export_scoring*.py`, `test_us_acs_local_materialize*_chunks.py`
+and `test_us_jct_reform_batches_part_*.py` are. Process exit releases country-engine state after every workflow
 file rather than retaining it across the suite. The UK engine job and UK
 integration job remain serial. Shell orchestration lives in versioned scripts
 under `tools/`; the workflow invokes those scripts directly. Country jobs
