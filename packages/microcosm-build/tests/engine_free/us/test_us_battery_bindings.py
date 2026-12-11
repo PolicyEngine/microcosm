@@ -74,25 +74,27 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # by the relationship gate's unmarried-partner share band (#38), and
         # by the two location entries' run conditions, waivability and notes
         # (#1585 item 11, PR 3b).
+        # Moved by the policy text's rewrite (review of #2023).
         "gates_manifest_sha256": (
-            "417ac9f07ba11534b8222b77c729e7fb60d1b70985ca8f522b01311305e0cd93"
+            "84e5b8f5f770e941c376aec211453106746c20804e1c75f49d78b949547e019a"
         ),
         "policy_sha256": (
             "c9163157cfdc2d466ef8b324b8431311191f7c71a2405936372e03e915b10351"
         ),
         "spec_fingerprint": (
-            "d2c5816b857b847d88f3d2b95167ccce352c5c20f0581307699cf582be8cc956"
+            "8a3bd358f18fe0943843e693def335206ff316e3a8d81c7465c0faf815c8c2d0"
         ),
     },
     "us_pool": {
+        # Moved by the policy text's rewrite (review of #2023).
         "gates_manifest_sha256": (
-            "f5e76c30e9f958690777777f2f40dd48bfc4cb804fac62f1c81518006fc3006e"
+            "3e2f3a6fa5ec5e03a228ef4fa25dfd66a69c626b6dd2c52e20ea75672e18ccbb"
         ),
         "policy_sha256": (
             "98ff80d5bbe6f7a11f3ee3f63cae5f953fc6607559de22e2f552fe3e1f06d872"
         ),
         "spec_fingerprint": (
-            "395968f4f14021d59ca902ecb2a3561da78c617231d12dd4966ae83ef1226215"
+            "716d939ae74405570918b28d53d3f3d46ca63cdb750c6a9cb7e752e44aece903"
         ),
     },
     "us_national": {
@@ -102,14 +104,15 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # by the child-support channel floor (0.002 to 0.001, #1676), and by
         # the relationship gate's unmarried-partner share band (#38), and by
         # the CPS educational-attainment signal gate's entry (#1356).
+        # Moved by the policy text's rewrite (review of #2023).
         "gates_manifest_sha256": (
-            "aca39d25956f6215a3ade18fd56b0e53f371f0cab0497241d9460fff22241ab7"
+            "ccce1a45adccd3a434fca45f084859e583056272a3211a93e357c0a46028a4d9"
         ),
         "policy_sha256": (
             "d4fcc85226bf7d21fe17ef908f1af9d7510a312a0a687ed616c3a69f86052b06"
         ),
         "spec_fingerprint": (
-            "b7bd0bc687211f9c206f907bb45461a659646524bfc44ddda1025c68e429a071"
+            "ba6620ee534f93019d0c4214c2d6b64da383ce6d0195227918dd1e719417a1a7"
         ),
     },
     "us_local": {
@@ -117,14 +120,15 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # (review of #1635, rounds 1 and 2), then by the lane's two ESI
         # premium entries (microcosm#454, d2283 PR 0), then by the ACA
         # take-up stage's diagnostic entry (microcosm#1720).
+        # Moved by the policy text's rewrite (review of #2023).
         "gates_manifest_sha256": (
-            "910d0c0d7c3ac2ba03fbb1e6fedd2a1b40e0bea7f06f8738b0a37fad33c0c126"
+            "127e036dd1dcd0451c19f8c27d77f67f8a2d15cce9e92dd9a5697744c7d20026"
         ),
         "policy_sha256": (
             "cb21d4dfa9a779fd680a7dabe97210886fd3b0fe9feb706f8f95f1329b2b8759"
         ),
         "spec_fingerprint": (
-            "5fe6a6082d8c58456d8964438593a60cde2a912636a0b7d49851ef317be63bc3"
+            "5e6f22c5d4522fa9307bb293573187468413c0015c361f73e597572bdea6b010"
         ),
     },
 }

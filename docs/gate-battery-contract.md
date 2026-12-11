@@ -401,10 +401,11 @@ A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
 scope owns the entries whose id starts with its name, checked
 closed-world.
 
-Route A's base has switched: the battery **decides** the `us_base` gates
+One tool has switched: Route A's base (`tools/build_us_puf_support_base.py`),
+whose `us_base` gates the battery **decides**
 (`us_runtime/gate_enforcement.py`). Each gate site evaluates its entry
-through the scope's `GateBatteryRun` where the gate ran before, and the
-base stops only where the battery's rule blocks: a `release_blocking`
+through the scope's `GateBatteryRun` where the gate ran before, and a gate
+stops the base only where the battery's rule blocks: a `release_blocking`
 failure in every posture, and an entry without an outcome on a release
 candidate. A full base is a release candidate; a sample base
 (`--asec-max-households`) is not. Moving an entry to `diagnostic` in
@@ -428,6 +429,14 @@ shows it with the status its step saved. A completed step
 whose outcomes are missing or unreadable leaves its entries
 `evidence_absent`, which stops a release candidate. The base reads no
 shadow switch.
+
+The base keeps no stop of its own for a gate: every gate it runs stops it
+only through the battery, at its site. Its other refusals stop it as
+before, such as an input whose digest does not match or a stage's own
+contract, and one of them checks a measured result that `us/gates.json`
+does not declare: the capital-gains tail transfer stops the base when it
+does not clear its declared five-times positive-mass target
+(`_capital_gains_tail_transfer_stage`).
 
 For the other three scopes the battery still runs **in shadow**: each tool
 still gates as it did, and beside each gate it evaluates the declared entry
