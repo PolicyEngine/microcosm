@@ -455,11 +455,17 @@ EXPECTED_HASHES = {
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
+    # microcosm#1760's feed re-pin moves both again: congressional_district_geography
+    # reads the district file's ty2022 record set and the District of Columbia's
+    # Census seat 98 as seat 00.
+    # microcosm#1760's crosswalk for each source plan moves both again:
+    # congressional_district_geography reads a district id of any plan's
+    # prefix, as the 118th plan's district file needs; no draw changes.
     # Counting a head's own children within person_household_id, not PH_SEQ,
     # moves both again: scf_wealth's and scf_auto_loans' attested bytes change,
     # and so do their draws for households whose PH_SEQ repeats.
-    "seed_map": "6667a3dfc8b3b84e8289c0f3bf492dc65d35092e784961032c903b5cec63287c",
-    "seed_protocol": "6f679d7df94c01a2ffa55ddb9e782410db64af10ac3c92c69d8e7e02299c9fdc",
+    "seed_map": '32cb0f9c47e5f7d69f99419818c2a5117c35546fbf03af248512ae7136955b3e',
+    "seed_protocol": 'ab510da5c30022f58dad1b6cd27cee75cca8b3e56f0e6439e0aebfa76f6cfe03',
     "source_manifest": "5faef4e012ac40fbf0c47a1567c215feffe2d7e6ffc4a86e015fe648dab377ae",
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

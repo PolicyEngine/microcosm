@@ -380,13 +380,9 @@ class LocalMaterializeChunkResult:
         matrix_parts: The chunk's nonzero matrix entries as the target
             assembler holds them: its row, column and value arrays, in the
             order they were added (``SparseTargetAssembler.parts``).
-        rows_without_parent_check: District rows with no state parent to be
-            compared with; ``None`` for a surface with no district rows.
-        parent_check_counts: The counts of the comparison of the chunk's
-            district rows with their state parents, in the order the serial
-            run records them.
         direct_check: Chunk 0's comparison of one directly computed district
-            row per carrier with the stored row; ``None`` for other chunks.
+            row of each concept with the row split from its state parent;
+            ``None`` for other chunks.
         wall_seconds: Wall time of the chunk, reading its file included.
         worker_pid: The process that ran the chunk.
         footprint_bytes: That process's memory footprint when the chunk ended
@@ -398,8 +394,6 @@ class LocalMaterializeChunkResult:
     households: int
     compiled_names: frozenset[str]
     matrix_parts: tuple[tuple[Any, ...], tuple[Any, ...], tuple[Any, ...]]
-    rows_without_parent_check: int | None
-    parent_check_counts: dict[str, int]
     direct_check: dict[str, object] | None
     wall_seconds: float
     worker_pid: int

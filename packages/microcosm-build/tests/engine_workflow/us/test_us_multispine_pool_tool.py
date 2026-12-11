@@ -393,9 +393,27 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # the installed scikit-learn.
             # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again
             # the same way, and through microcosm.fit.qrf's attested bytes.
+            # microcosm#1760 moves it again: the US cross-grain declarations,
+            # the feed re-pin to Chronicle 13294b93 with its registers, the
+            # district record set and seat 98 in congressional_district_geography
+            # (through the seed protocol), and the set order of exclude and
+            # left_out_levels in the target sets. The national_state exclusion
+            # that loses its known-gap hold-out moves it again (microcosm#1760).
+            # The local modes' two district rules leave the target sets when
+            # the compile nests every district row in one call (microcosm#1760).
+            # The move of the SOI rows to tax year 2023 moves it again: the feed
+            # and county pins with their scopes, the registers, the
+            # declarations, and the district record set and source plan
+            # (microcosm#1760). The county rows' move into the compile moves it
+            # again: in the target sets, two compiled clauses of the county mode
+            # replace its two built county entries (microcosm#1760). The
+            # population rows' move into the compile moves it again: three
+            # compiled clauses of each local mode replace its built population
+            # entry, and the ladder population's source text changes
+            # (microcosm#1760, decision 4).
             # Counting own children within person_household_id in scf_wealth
             # and scf_auto_loans moves it again through the seed protocol.
-            "spec_sha256": "0ef99f7df6d018413d09d1adc2ee6b22c4a2b239926bb09386da4edbeeaf838a",
+            "spec_sha256": '60ee54b6d7a1e9bb920e317cfda85ac2af62f7732d32f7ffafd648d9491881ef',
         },
     }
 

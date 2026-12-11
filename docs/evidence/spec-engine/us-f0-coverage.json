@@ -4,9 +4,9 @@
     "version": 1
   },
   "country": "us",
-  "documentation_sha256": "dd7769bb4e9a0de6e8eda7b7d213f9ac2ff41587d31b5e17f179a2b7dd9baca6",
+  "documentation_sha256": "1cde8a02da73580bbaf82fb65ad63b30ab6f0ef268c08b7a87b8402667bc6f67",
   "field_usage": {
-    "authored_normative_field_count": 33220,
+    "authored_normative_field_count": 33222,
     "claim_count": 49,
     "claims": [
       {
@@ -691,8 +691,8 @@
         "legacy_sinks": [],
         "mode": "front_end_validation",
         "pointer_class": "all",
-        "pointer_count": 221,
-        "pointer_sha256": "a99c5a8cd45edbdadc7f60a82e0622da6fb124823e97d049dcc8366e3b76d56c",
+        "pointer_count": 223,
+        "pointer_sha256": "bedefc3c5d267367b0d7b8ee4a65a5c5fd2ced77b11e76d8dc4f20677699914b",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1target_sets.yaml",
@@ -772,20 +772,20 @@
         "verifier": "vintages"
       }
     ],
-    "configuration_field_count": 51407,
-    "consumed_field_count": 51407,
+    "configuration_field_count": 51409,
+    "consumed_field_count": 51409,
     "generation0_effect_counts": {
       "legacy_behavior": 47533,
-      "no_generation0_effect": 3874
+      "no_generation0_effect": 3876
     },
     "mode_counts": {
       "compiler_semantic": 27943,
-      "front_end_validation": 591,
+      "front_end_validation": 593,
       "identity_only": 104,
       "legacy_behavior": 22769
     },
     "multiple_primary_use_field_count": 0,
-    "pointer_inventory_sha256": "1d9fbe6b506573994d891703360b4bdeea1e6414d449f4bfe34609cea5385e55",
+    "pointer_inventory_sha256": "1808c45519034e717804addba7418cf3d30099e5cd613ae4c2a76b5030002bf5",
     "resolved_binding_field_count": 18187,
     "unused_field_count": 0
   },
@@ -1655,13 +1655,13 @@
           "compiler_ir.node_slices"
         ],
         "expected": {
-          "map_sha256": "6667a3dfc8b3b84e8289c0f3bf492dc65d35092e784961032c903b5cec63287c",
-          "protocol_sha256": "6f679d7df94c01a2ffa55ddb9e782410db64af10ac3c92c69d8e7e02299c9fdc"
+          "map_sha256": "32cb0f9c47e5f7d69f99419818c2a5117c35546fbf03af248512ae7136955b3e",
+          "protocol_sha256": "ab510da5c30022f58dad1b6cd27cee75cca8b3e56f0e6439e0aebfa76f6cfe03"
         },
         "failures": [],
         "observed": {
-          "map_sha256": "6667a3dfc8b3b84e8289c0f3bf492dc65d35092e784961032c903b5cec63287c",
-          "protocol_sha256": "6f679d7df94c01a2ffa55ddb9e782410db64af10ac3c92c69d8e7e02299c9fdc"
+          "map_sha256": "32cb0f9c47e5f7d69f99419818c2a5117c35546fbf03af248512ae7136955b3e",
+          "protocol_sha256": "ab510da5c30022f58dad1b6cd27cee75cca8b3e56f0e6439e0aebfa76f6cfe03"
         },
         "status": "covered"
       },
@@ -1676,7 +1676,7 @@
           "compiler_ir.seed_stream_map"
         ],
         "expected": {
-          "implementation_sha256": "6f679d7df94c01a2ffa55ddb9e782410db64af10ac3c92c69d8e7e02299c9fdc",
+          "implementation_sha256": "ab510da5c30022f58dad1b6cd27cee75cca8b3e56f0e6439e0aebfa76f6cfe03",
           "protocol": "legacy-v1.1",
           "streams": [
             "build_model",
@@ -1697,7 +1697,7 @@
         },
         "failures": [],
         "observed": {
-          "implementation_sha256": "6f679d7df94c01a2ffa55ddb9e782410db64af10ac3c92c69d8e7e02299c9fdc",
+          "implementation_sha256": "ab510da5c30022f58dad1b6cd27cee75cca8b3e56f0e6439e0aebfa76f6cfe03",
           "protocol": "legacy-v1.1",
           "streams": [
             "build_model",
@@ -2686,7 +2686,7 @@
       "country": "us",
       "schema_id": "country_spec",
       "schema_version": 1,
-      "spec_sha256": "0ef99f7df6d018413d09d1adc2ee6b22c4a2b239926bb09386da4edbeeaf838a"
+      "spec_sha256": "60ee54b6d7a1e9bb920e317cfda85ac2af62f7732d32f7ffafd648d9491881ef"
     }
   },
   "report_schema_version": 3,
@@ -2696,7 +2696,7 @@
     "country": "us",
     "schema_id": "country_spec",
     "schema_version": 1,
-    "spec_sha256": "0ef99f7df6d018413d09d1adc2ee6b22c4a2b239926bb09386da4edbeeaf838a"
+    "spec_sha256": "60ee54b6d7a1e9bb920e317cfda85ac2af62f7732d32f7ffafd648d9491881ef"
   },
   "status": "pass"
 }
