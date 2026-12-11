@@ -146,6 +146,7 @@ from microcosm.build.us_runtime import (
     CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR,
     CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
     ORG_2024_DONOR_CONTENT_SHA256,
+    PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES,
     SCF_2025_FULL_EXTRACT,
     SCF_2025_SUMMARY_EXTRACT,
     SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256,
@@ -196,6 +197,7 @@ from microcosm.build.us_runtime import (
     load_scf_2022_financial_asset_donor,
     load_scf_2025_education_debt_donor,
     load_sipp_2023_tip_donor,
+    packaged_congressional_district_vintage_crosswalk_path,
     read_sipp_december_person_rows,
     reported_subsidized_marketplace_coverage_at_interview,
     reported_unsubsidized_marketplace_coverage_at_interview,
@@ -1008,12 +1010,11 @@ DIRECT_ACTIVE_ALIASES = (
     "soi-table-2-5-eitc-agi-children-2023",
     "soi-filing-season-week47-2024-eitc-total",
     "soi-table-4-3",
-    "soi-state-2022",
-    "soi-historic-table-2",
-    "soi-historic-table-2-state-agi-2022",
+    "soi-state-2023",
+    "soi-historic-table-2-2023",
     "soi-historic-table-2-state-agi-2023",
-    "soi-historic-table-2-state-broad-2022",
-    "soi-historic-table-2-state-eitc-2022",
+    "soi-historic-table-2-state-broad-2023",
+    "soi-historic-table-2-state-eitc-2023",
     "soi-w2-statistics-2020",
     "ssa-annual-statistical-supplement-2025",
     "usda-snap-fy69-to-current",
@@ -1034,7 +1035,7 @@ REVIEWED_EXCLUDED_ALIASES = (
     "cms-nhe-historical-service-source",
     "hhs-acf-liheap-fy2023-national-profile",
     "hhs-acf-liheap-fy2024-national-profile",
-    "soi-congressional-district-2022",
+    "soi-congressional-district-2023",
     "ssa-ssi-table-7b1-2024",
 )
 
@@ -4779,9 +4780,19 @@ def _assert_cd_vintage_support_matches(
     )
     actual_target = support_provenance.get(CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR)
     failures: list[str] = []
-    if actual_sha256 != expected_sha256:
+    # The support's households and the compile's targets share the current
+    # plan. Their crosswalks may come from different plans: the location draw
+    # reads the packaged 117th crosswalk, and the compile reads the crosswalk
+    # of the district file's plan. So the support carries the release's
+    # crosswalk or a packaged one, onto the current plan.
+    packaged_sha256 = {
+        _sha256(packaged_congressional_district_vintage_crosswalk_path(plan))
+        for plan in PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES
+    }
+    if actual_sha256 not in {expected_sha256, *packaged_sha256}:
         failures.append(
-            f"crosswalk sha256 {actual_sha256!r} != expected {expected_sha256!r}"
+            f"crosswalk sha256 {actual_sha256!r} is neither the release's "
+            f"{expected_sha256!r} nor a packaged one {sorted(packaged_sha256)}"
         )
     if actual_target != CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE:
         failures.append(
@@ -9961,8 +9972,8 @@ def _print_pool_hold(work: str, hold: MemoryHold) -> None:
     """One line, naming ``work``, when a pool starts holding new units for
     lack of free memory, and one when it stops: post-export scoring's, target
     compilation's and each input run's pool, and the local-area release's
-    materialize pool (``tools/build_us_acs_local_release.py``), through
-    ``report_hold``."""
+    materialize pool and SSI and Medicaid take-up runs
+    (``tools/build_us_acs_local_release.py``), through ``report_hold``."""
 
     def gibibytes(count: int) -> str:
         return f"{count / 1024**3:.2f} GiB"
@@ -14655,20 +14666,13 @@ def _select_target_surface(
     drops every spec ``is_congressional_district_target`` classifies as
     congressional-district (CD geography rows and rows sourced from the SOI
     CD file, whatever their geography), which leaves the country and state
-    rows of every family. It also drops the rows that a known gap of
-    ``us/cross_grain_declarations.json`` holds out of the national solve
-    (microcosm#1760); the receipt counts them apart, and only when there are
-    any. The target-parity and profile-coverage gates run on the full compiled
-    surface before this selection, so a dropped family is still proven
-    compiled.
+    rows of every family. The target-parity and profile-coverage gates run on
+    the full compiled surface before this selection, so a dropped family is
+    still proven compiled.
     """
 
-    from microcosm.build.us_runtime.fiscal_targets import (
-        us_target_is_held_out_known_gap,
-    )
     from microcosm.build.us_runtime.target_sets import (
         CONGRESSIONAL_DISTRICT_PREDICATE,
-        HELD_OUT_KNOWN_GAP_PREDICATE,
         NATIONAL_PRODUCT,
         us_target_set_declaration,
     )
@@ -14684,43 +14688,33 @@ def _select_target_surface(
         specs,
         predicates={
             CONGRESSIONAL_DISTRICT_PREDICATE: _target_is_congressional_district,
-            HELD_OUT_KNOWN_GAP_PREDICATE: us_target_is_held_out_known_gap,
         },
     ).specs
     if not kept:
         raise ValueError(f"Target surface {mode!r} keeps no targets.")
     kept_ids = {id(spec) for spec in kept}
     dropped = [spec for spec in specs if id(spec) not in kept_ids]
-    # Each dropped row is counted by the exclusion that names it, a district
-    # row first. A dropped row that neither names is refused, so the receipt
-    # stays exact if the mode gains a clause that drops other rows.
+    # Each dropped row is counted by the exclusion that names it. A dropped row
+    # that it does not name is refused, so the receipt stays exact if the mode
+    # gains a clause that drops other rows.
     districts = [spec for spec in dropped if _target_is_congressional_district(spec)]
-    held_out = [
-        spec
-        for spec in dropped
-        if not _target_is_congressional_district(spec)
-        and us_target_is_held_out_known_gap(spec)
-    ]
-    unnamed = len(dropped) - len(districts) - len(held_out)
+    unnamed = len(dropped) - len(districts)
     if unnamed:
         raise ValueError(
-            f"Target surface {mode!r} dropped {unnamed} target(s) that neither "
-            "of its exclusions names."
+            f"Target surface {mode!r} dropped {unnamed} target(s) that its "
+            "exclusion does not name."
         )
     return kept, {
         "mode": mode,
         "compiled_targets": len(specs),
         "calibrated_targets": len(kept),
         "dropped_congressional_district_targets": len(districts),
-        # Present only when a known gap holds rows out, so the receipt of a
-        # surface with none is unchanged.
-        **({"held_out_known_gap_targets": len(held_out)} if held_out else {}),
     }
 
 
 CONGRESSIONAL_DISTRICT_SOURCE_ALIASES = (
     "census-acs-s0101-congressional-district-age-2024",
-    "soi-congressional-district-2022",
+    "soi-congressional-district-2023",
 )
 
 

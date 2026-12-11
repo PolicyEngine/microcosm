@@ -2014,8 +2014,8 @@ def test_runtime_versions_use_local_workspace_package_version(
 
 def test_reviewed_exclusions_do_not_report_active_cd_sources() -> None:
     builder = _load_builder_module()
-    acs_cd_alias = "census-acs-s0101-congressional-district-age-2024"
-    soi_cd_alias = "soi-congressional-district-2022"
+    acs_cd_alias, soi_cd_alias = builder.CONGRESSIONAL_DISTRICT_SOURCE_ALIASES
+    assert acs_cd_alias == "census-acs-s0101-congressional-district-age-2024"
 
     reviewed = builder._reviewed_exclusions(
         builder.DIRECT_ACTIVE_ALIASES + (acs_cd_alias, soi_cd_alias)
@@ -3561,7 +3561,9 @@ def test_cd_targets_default_to_the_packaged_vintage_crosswalk(monkeypatch) -> No
     args = builder._parse_args()
     default_path = args.congressional_district_vintage_crosswalk
     assert default_path is not None
-    assert default_path.name == "congressional_district_vintage_crosswalk.csv"
+    assert (
+        default_path == builder.default_congressional_district_vintage_crosswalk_path()
+    )
     assert default_path.exists()
 
     # An explicit path still overrides the default.
@@ -5893,10 +5895,11 @@ def test_release_gate_failures_reject_missing_critical_targets() -> None:
         {"dropped_target_names": []},
     )
 
+    # The requirement names the Historic Table 2 US row of tax year 2022 and
+    # of tax year 2023 (a release carries one, microcosm#1760), so the gate
+    # names the requirement.
     assert failures == [
-        "Critical fiscal target "
-        "'irs_soi.ty2022.historic_table_2.us.all."
-        f"income_tax_liability_amount@{builder.PERIOD}' "
+        "Critical fiscal target requirement 'federal_income_tax_amount' "
         "(federal income tax liability amount) is missing from calibration "
         "diagnostics."
     ]
@@ -22240,79 +22243,13 @@ def test_national_state_surface_drops_every_cd_classified_target() -> None:
     }
 
 
-def test_national_state_surface_holds_out_the_rows_of_a_known_gap() -> None:
-    """A row that a known gap of us/cross_grain_declarations.json holds out of
-    the national solve leaves ``national_state``, and the receipt counts it
-    apart from the district rows. ``full`` keeps it."""
-
-    builder = _load_builder_module()
-
-    def soi_total(name: str, record_set: str, measure: str, **metadata):
-        spec = _surface_spec(
-            name,
-            ledger_layout_record_set_id=record_set,
-            source_measure_id=measure,
-            filing_status="All",
-            agi_lower_bound="-inf",
-            agi_upper_bound="inf",
-            **metadata,
-        )
-        return replace(spec, family="irs_soi")
-
-    state_broad = "irs_soi.ty2022.historic_table_2.state_broad.ca"
-    held = soi_total(
-        "ca_charitable",
-        state_broad,
-        "charitable_amount",
-        ledger_geography_level="state",
-        state_fips="06",
-    )
-    specs = (
-        _surface_spec("us_income_tax", ledger_geography_level="us"),
-        held,
-        # Another measure of the same file, and the national row of the same
-        # measure in another table: both bind.
-        soi_total(
-            "ca_agi",
-            state_broad,
-            "adjusted_gross_income",
-            ledger_geography_level="state",
-            state_fips="06",
-        ),
-        soi_total(
-            "us_charitable",
-            "irs_soi.ty2023.table_2_1.itemized_all_returns",
-            "charitable_amount",
-            ledger_geography_level="country",
-        ),
-        _surface_spec(
-            "cd_0601_agi",
-            ledger_geography_level="congressional_district",
-            congressional_district_geoid="0601",
-        ),
-    )
-
-    kept, receipt = builder._select_target_surface(specs, "national_state")
-
-    assert [spec.name for spec in kept] == ["us_income_tax", "ca_agi", "us_charitable"]
-    assert receipt == {
-        "mode": "national_state",
-        "compiled_targets": 5,
-        "calibrated_targets": 3,
-        "dropped_congressional_district_targets": 1,
-        "held_out_known_gap_targets": 1,
-    }
-    full, full_receipt = builder._select_target_surface(specs, "full")
-    assert full == specs and "held_out_known_gap_targets" not in full_receipt
-
-
 def test_national_state_surface_refuses_a_drop_that_no_exclusion_names(
     monkeypatch,
 ) -> None:
     """The receipt counts each dropped row under the exclusion that names it.
-    A selection that drops a row that neither exclusion names, as a clause
+    A selection that drops a row that the exclusion does not name, as a clause
     added to the mode later could, is refused instead of being counted as a
-    held-out row."""
+    district row."""
 
     from types import SimpleNamespace
 
@@ -22337,7 +22274,7 @@ def test_national_state_surface_refuses_a_drop_that_no_exclusion_names(
         )
 
     monkeypatch.setattr(target_sets, "select_target_set", drops_the_state_row_too)
-    with pytest.raises(ValueError, match="dropped 1 target.s. that neither"):
+    with pytest.raises(ValueError, match="dropped 1 target.s. that its exclusion"):
         builder._select_target_surface(specs, "national_state")
 
 
@@ -22450,8 +22387,9 @@ def test_main_derives_source_coverage_aliases_from_the_target_surface() -> None:
     assert "_source_coverage_aliases(\n        target_surface_selection\n    )" in (
         certify_source
     )
-    assert '"soi-congressional-district-2022",' not in main_source
-    assert '"soi-congressional-district-2022",' not in certify_source
+    for alias in builder.CONGRESSIONAL_DISTRICT_SOURCE_ALIASES:
+        assert f'"{alias}",' not in main_source
+        assert f'"{alias}",' not in certify_source
 
 
 @pytest.mark.parametrize(

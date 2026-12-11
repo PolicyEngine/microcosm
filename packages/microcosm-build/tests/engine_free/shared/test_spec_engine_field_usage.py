@@ -95,22 +95,22 @@ def _mutated_bundle(
 
 
 def test_exact_complete_ledger_has_one_primary_mode_per_pointer(field_ledger) -> None:
-    assert len(field_ledger.fields) == EXPECTED_CONFIGURATION_FIELD_COUNT == 52257
+    assert len(field_ledger.fields) == EXPECTED_CONFIGURATION_FIELD_COUNT == 52259
     assert field_ledger.source_counts == {
-        "authored": 33318,
+        "authored": 33320,
         "resolved_bindings": 18939,
     }
     assert field_ledger.mode_counts == {
         "legacy_behavior": 23610,
         "compiler_semantic": 27952,
-        "front_end_validation": 591,
+        "front_end_validation": 593,
         "identity_only": 104,
     }
     assert field_ledger.generation0_effect_counts == {
         "legacy_behavior": 48374,
-        "no_generation0_effect": 3883,
+        "no_generation0_effect": 3885,
     }
-    assert len({field.pointer for field in field_ledger.fields}) == 52257
+    assert len({field.pointer for field in field_ledger.fields}) == 52259
 
 
 def test_eligibility_concepts_are_validation_not_generation0_behavior(
