@@ -91,6 +91,71 @@ def test_align_refuses_mismatched_ids(produced, requested, match) -> None:
         align_rule_outputs(outputs, np.asarray(requested))
 
 
+@pytest.mark.parametrize(
+    ("ids", "match"),
+    [
+        (np.array([10.5, 11.0]), "a fraction in row 0"),
+        (np.array([10.0, np.nan]), "NaN in row 1"),
+        (np.array([np.inf, 11.0]), "an infinity in row 0"),
+        (np.array([10.0, 2.0**63]), "64-bit integer range in row 1"),
+        (np.array([10, 2**64 - 1], dtype=np.uint64), "64-bit integer range in row 1"),
+        (np.array([10, 2**64], dtype=object), "64-bit integer range in row 1"),
+        (np.array([10, 10.5], dtype=object), "a fraction in row 1"),
+        (np.array([10, None], dtype=object), "a missing value in row 1"),
+        (np.array([10, True], dtype=object), "a boolean in row 1"),
+        (pd.Series([10, pd.NA], dtype="Int64"), "NaN in row 1"),
+        (np.array([True, False]), "a boolean in row 0"),
+        (np.array(["10", "11"]), "text in row 0"),
+        (np.array([10, 11], dtype="m8[ns]"), "type timedelta64 in row 0"),
+        (np.array([10, "NaT"], dtype="m8[ns]"), "type timedelta64 in row 0"),
+        ([10, True], "a boolean in row 1"),
+        (np.array([[10, 11]]), "one-dimensional"),
+    ],
+)
+def test_align_refuses_requested_ids_a_conversion_would_change(ids, match) -> None:
+    outputs = _outputs([10, 11], tax=[1.0, 2.0])
+    with pytest.raises(ValueError, match=match):
+        align_rule_outputs(outputs, ids)
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [
+        np.array([11, 10], dtype=np.uint64),
+        np.array([11, 10], dtype=np.int32),
+        np.array([11.0, 10.0]),
+        np.array([11, 10.0], dtype=object),
+        pd.Series([11, 10], dtype="Int64"),
+    ],
+)
+def test_align_accepts_whole_ids_of_any_number_type(ids) -> None:
+    outputs = _outputs([10, 11], tax=[1.0, 2.0])
+    np.testing.assert_array_equal(align_rule_outputs(outputs, ids)["tax"], [2.0, 1.0])
+
+
+def test_a_negative_id_never_matches_an_unsigned_one() -> None:
+    values = {"tax": [1.0]}
+    with pytest.raises(ValueError, match="64-bit"):
+        FirmRuleOutputs(
+            firm_id=np.array([2**64 - 1], dtype=np.uint64), values=values, provenance={}
+        )
+    outputs = FirmRuleOutputs(
+        firm_id=np.array([1], dtype=np.uint64), values=values, provenance={}
+    )
+    with pytest.raises(ValueError, match="miss 1 firm ids"):
+        align_rule_outputs(outputs, np.array([-1]))
+
+
+def test_large_ids_keep_every_digit() -> None:
+    ids = [2**53, 2**53 + 1, 2**63 - 1, -(2**63)]
+    outputs = _outputs(ids, tax=[1.0, 2.0, 3.0, 4.0])
+    aligned = align_rule_outputs(outputs, np.array(ids[::-1], dtype=object))
+    np.testing.assert_array_equal(aligned["tax"], [4.0, 3.0, 2.0, 1.0])
+    # As one array, this list would round 2**53 + 1 to firm 2**53.
+    with pytest.raises(ValueError, match="miss 1 firm ids"):
+        align_rule_outputs(_outputs([2**53, 1], tax=[1.0, 2.0]), [2**53 + 1, 1.0])
+
+
 def test_a_rules_double_satisfies_the_protocol_and_aligns() -> None:
     rules: FirmRules = _FlatTax()
     firms = pd.DataFrame({"firm_id": [7, 5], "turnover": [100.0, 40.0]})
