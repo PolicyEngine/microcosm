@@ -696,17 +696,18 @@ The planned gate:
   which ignores the shift in age structure. If it passes, the
   test cannot tell methods apart. The synthetic tests show the pattern.
 - Cells, statistic, pass rule and tolerances are registered and reviewed
-  before the first scored run. Tolerances come from the survey's own sampling
-  error.
+  before the scored run that gates a method. Tolerances come from the
+  survey's own sampling error.
 
-Not built yet: the registered statistic, tolerances and negative-control
-check, a rate metric, and the scored run that gates a method. The reader for
-one CPS ASEC year (`read_asec_year_frame` in `us_runtime/survey_backcast.py`)
-and the inputs and actuals it measures are tested on synthetic files. Two
-checking runs also read the pinned files for income years 2022, 2023 and 2025
-and refused none; the registration's opening says what each did. The harness
-reports mean and maximum absolute log growth error by metric, per method and
-on common rows; the registration chooses among them before the scored run.
+The draft registration specifies the statistic, absolute log growth error,
+and compares methods with the harness's `common_summary()`: the mean and
+maximum by metric over the rows every method holds out. Not built yet: the
+tolerances, the negative-control check, a rate metric, and the scored run that
+gates a method. The reader for one CPS ASEC year (`read_asec_year_frame` in
+`us_runtime/survey_backcast.py`) and the inputs and actuals it measures are
+tested on synthetic files. Two checking runs also read the pinned files for
+income years 2022, 2023 and 2025 and refused none; the registration's opening
+says what each did.
 
 ## Older Microcosm bases
 

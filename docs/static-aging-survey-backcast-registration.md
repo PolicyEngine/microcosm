@@ -4,8 +4,9 @@ This document registers the test that gates any change to the default
 future-year projection method. It is a draft for review. The scored run, the
 one that scores methods for the gate, has not run, and it starts only after
 the review, the pass rule and the compute are approved (see "Before the scored
-run"). No score has been set against a tolerance or a pass rule; neither
-exists yet. Two checking runs on 2026-12-11 used the pinned files for income
+run"). No method's score has been compared with a gate tolerance or an
+approved pass rule: no tolerance value is set, and the pass rule below is
+proposed. Two checking runs on 2026-12-11 used the pinned files for income
 years 2022, 2023 and 2025:
 
 - The reader run read each file once with `read_asec_year_frame`, refused
@@ -14,22 +15,24 @@ years 2022, 2023 and 2025:
   with step 0b's. It scored nothing.
 - Step 0b (microcosm#1949) computed both candidates' scores, static aging and
   uniform growth per capita, on 2022 → 2025, this registration's pair for the
-  other rows, and on 2022 → 2023, as an arithmetic check before registration:
-  it compared the harness's floating-point scores with exact arithmetic. It
-  reported only the gaps between the two; the largest was 1.78e-15. The
-  scores are sealed until the pass rule is approved, in a file with SHA-256
+  other rows, and on 2022 → 2023, as an arithmetic check before registration,
+  while this document was a draft. It compared the harness's floating-point
+  scores with reference scores built from exact ratios and aggregates. Its
+  summary reported only the gaps between the two; the largest was 1.78e-15.
+  Its full output kept the scores, which are sealed until the pass rule is
+  approved, in a file with SHA-256
   `aa8e5f63eb923cfa36dca62ffe8b701471545e8954f3e5084afc1a550633ae60`.
 
-Three AI agents saw scores before they were sealed. One, drafting pull
-request text, printed all of them. The session that wrote this registration
-saw the scores of three rows on 2022 → 2025: uniform growth per capita's on
-Social Security dependents' count and average, and static aging's on the
-total population. A checking agent saw static aging's total population score
-again. No other session or agent log we checked shows a score. Every section
-that defines the test (years, frames, quantities, candidates, statistic,
-tolerances and pass rule) had its current text before any agent saw a score;
-since then only this opening and the wording that names the scored run have
-changed.
+AI agents in three runs saw scores before they were sealed. The run drafting
+pull request text printed all of them, in its main agent and two of its
+sub-agents. The session that wrote this registration saw the scores of three
+rows on 2022 → 2025: uniform growth per capita's on Social Security
+dependents' count and average, and static aging's on the total population. A
+checking agent saw static aging's total population score again. No other
+session or agent log we checked shows a score. Every section that defines the
+test (years, frames, quantities, candidates, statistic, tolerances and pass
+rule) had its current text before any agent saw a score; since then only this
+opening and the wording that names the scored run have changed.
 
 The test projects one CPS ASEC income year to a later one with each candidate
 method and scores each projection against the later year, measured the same
