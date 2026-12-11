@@ -1,10 +1,19 @@
 {
   "captured": {
-    "commit": "main 32f341d475 (after #1688, #1699, #1700 and #1698 merged) plus this change",
-    "date": "2026-11-21",
-    "how": "One in-memory probe: prepare_create_outputs(spec, sources, resume='forbid') with no inventory store, on the pinned donor and the NZ Chronicle feed artifact, with NZ's packaged spec selecting donor_profile.json. CREATE did not refuse."
+    "chronicle_feed": {
+      "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+      "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e"
+    },
+    "commit": "4d96ec0e0b (one commit on db2eeff49b) plus the uncommitted round-three assembly and test edits of PR #2039; the commit that adds this provenance differs from that tree only in changelog text and this field",
+    "date": "2026-12-11",
+    "dependencies": {
+      "numpy": "2.4.6",
+      "pandas": "3.0.3",
+      "tables": "3.11.1"
+    },
+    "how": "One in-memory probe: prepare_create_outputs(spec, sources, resume='forbid') with no inventory store, on the pinned donor and the pinned NZ Chronicle feed artifact, with NZ's packaged spec selecting donor_profile.json."
   },
-  "create_implementation_hash": "135f21143c6cc9bc7c355d5bf248a0c2c5731bd969d22bc591f201762bc7c867",
+  "create_implementation_hash": "a381bfd2a8ae41907c14bbb62a43ab7f83a8330fd87605b8d876a2b49b795ca2",
   "create_kernel": "transport.create@1",
   "donor": {
     "revision": "populace-us-2024-buildp-sparse-rmloss100-cae8640-20260728T011454Z",
@@ -15,9 +24,11 @@
     "choices": {
       "assisted_renter_tenure": "rented_public_authority",
       "blank_full_time_study": "read_false",
-      "housing_cost_contradicting_tenure": "tenure_wins"
+      "housing_cost_contradicting_tenure": "tenure_wins",
+      "zero_rent_in_rented_tenure": "draw_from_paying_renters"
     },
-    "document_sha256": "2229e09f725405ae03d228a1e497b9aec1c952c32e7eacdb08b3755d057d81c2",
+    "document_sha256": "45e76e8c3b506bf435f3b853bc6e5fb200af0a0567ab457dbc9e7941fc05d2df",
+    "fill_map_sha256": "bf955b52db44e9d4a8ff74b0b46c7adc149d1a40a91cd1c85d58e124f6dfce2e",
     "profile": "populace-us-cps-asec",
     "receipt_counts": {
       "blank_a_enrlw_by_source_year": {
@@ -26,6 +37,16 @@
         "2024": 0
       },
       "mortgage_interest_zeroed_households": 6310,
+      "payer_zeros": {
+        "mortgage_interest": {
+          "zero_households": 15921
+        },
+        "rent": {
+          "excluded_households": 0,
+          "zero_households": 9667,
+          "zero_households_after": 0
+        }
+      },
       "rent_zeroed_households": 10739,
       "spm_units": 59900,
       "spm_units_without_members": 0,
@@ -38,12 +59,12 @@
         "rented_public_authority": 830
       }
     },
-    "version": 1
+    "version": 3
   },
   "kind": "nz_create_inventory_fixture",
-  "note": "Measured at capture under the locked numpy 2.4.6, pandas 3.0.3 and tables 3.11.1: create@1's implementation hash is the value above. The staged columns household.tenure (string), person.enrolled_full_time (bool) and person.legal_marital_status (string) are the three columns this payload adds to the attempt-7 inventory (payload sha256 305107d61aacfbeebfb1c693dc9440f652441d273257a0460e1f7291203d6b6d); every other column and dtype is unchanged. A capture on 2026-11-20, before #1698's last staging edits, gave the same payload and receipt counts under create@1 hash bd47b928.",
+  "note": "The version 3 profile fills eligible zero rents for NZ measurement runs on the July US donor. The version 3 inventory matches the version 1 payload byte for byte.",
   "payload_format": "microcosm.transport.create-inventory/1 store payload: CREATE's non-structural output columns with dtypes (transport/cli.py prepare_create_outputs)",
   "payload_sha256": "b5f6ee552ec53f655af43da45221e3224d49c1c95e7e9e93adfe00e931349047",
-  "refresh": "Rerun prepare_create_outputs(spec, sources, resume='forbid') on the pinned donor and replace both files whenever the donor pin, donor_profile.json or CREATE's staging changes.",
+  "refresh": "Rerun prepare_create_outputs(spec, sources, resume='forbid') on the pinned donor and replace both files whenever the donor pin, donor_profile.json or CREATE implementation hash changes.",
   "schema_version": 1
 }

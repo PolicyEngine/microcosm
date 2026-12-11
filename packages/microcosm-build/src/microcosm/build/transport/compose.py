@@ -132,6 +132,7 @@ from microcosm.graph.expansion import (
 from .artifact_types import KERNEL_OUTPUTS
 from .codecs import RULESPEC_SOURCE_CODEC
 from .column_kernels import validate_receipt_contract
+from .donor_profile import check_measurement_only_donor_fills
 from .evidence_contract import (
     DONOR_RANGES_REF,
     DONOR_RANGES_TYPE,
@@ -4716,6 +4717,7 @@ def compose_transport_graph(
             replace(node, params=_target_feed_params(spec, node.kernel, node.params))
             for node in nodes
         )
+    check_measurement_only_donor_fills((*skeleton.nodes, *additional))
     if (
         not additional
         and not additional_sources

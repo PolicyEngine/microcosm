@@ -31,6 +31,7 @@ Example tests:
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
@@ -46,6 +47,9 @@ from microcosm.build.transport.artifact_types import (
     GATE_REPORT_TYPE,
     PACKAGE_RECEIPT_TYPE,
     TARGET_SURFACE_TYPE,
+)
+from microcosm.build.transport.donor_profile import (
+    MEASUREMENT_ONLY_DONOR_FILLS_METADATA,
 )
 from microcosm.build.transport.gate_kernels import GateBatteryKernel
 from microcosm.build.transport.terminal_kernels import (
@@ -74,6 +78,10 @@ from microcosm.graph import (
     NumericScope,
 )
 from microcosm.graph.canonical import canonical_json
+from test_support.microcosm_build.transport_create_payer_zero_baseline import (
+    FILL,
+    RENT_ZERO_FIELD,
+)
 from test_support.microcosm_build.transport_graph import (
     CALIBRATION_TARGETS,
     COUNTRY,
@@ -569,6 +577,28 @@ def test_prepare_refuses_blocking_gates_and_an_ungated_export() -> None:
     assert descriptor["bindings"]["gates"]["gate_report"]["outcome"] == (
         "evidence_absent"
     )
+
+
+def test_prepare_refuses_donor_fills_under_permitted_candidate_gates(toy_run) -> None:
+    measurement_payload = toy_run.artifact("toy.gates.terminal", "gate_report")
+    candidate_report = json.loads(measurement_payload)
+    candidate_report["enforcement"]["release_candidate"] = True
+    candidate = _value(canonical_json(candidate_report), GATE_REPORT_TYPE)
+    context = _prepare_context({"gate_report": candidate})
+    EXPORT_PREPARE.run(context)
+    profiled = replace(
+        context,
+        frame_metadata={
+            MEASUREMENT_ONLY_DONOR_FILLS_METADATA: (f"{RENT_ZERO_FIELD}: {FILL}",)
+        },
+    )
+    with pytest.raises(
+        ValueError, match="release_candidate posture with measurement-only donor fills"
+    ):
+        EXPORT_PREPARE.run(profiled)
+
+    measurement = _value(measurement_payload, GATE_REPORT_TYPE)
+    EXPORT_PREPARE.run(replace(profiled, artifacts={"gate_report": measurement}))
 
 
 def test_prepare_reads_one_batterys_reports_through_its_last_blocking_phase() -> None:

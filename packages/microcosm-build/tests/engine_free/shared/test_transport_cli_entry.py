@@ -11,9 +11,17 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
+from microcosm.build.transport.cli import execute_transport_graph
+from test_support.microcosm_build.transport_composed import make_composed_fixture
+from test_support.microcosm_build.transport_create_payer_zero_baseline import (
+    FILL,
+    profile_text,
+)
 from test_support.paths import paths_for
 
 ROOT = paths_for("microcosm-build").repository
@@ -59,3 +67,35 @@ def test_each_entry_form_exits_one_on_refused_arguments(command: list[str]) -> N
     result = _run(command)
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert "transport build refused: invalid command-line arguments." in result.stderr
+
+
+def test_executor_refuses_candidate_donor_fill_before_writing(tmp_path: Path) -> None:
+    composed = make_composed_fixture(tmp_path / "inputs")
+    graph = composed.graph()
+    create = graph.node("nz.create")
+    battery = graph.node("nz.gates.terminal")
+    changed_params = {
+        create.id: {"donor_profile": profile_text(create.params["donor_sha256"], FILL)},
+        battery.id: {"release_candidate": True},
+    }
+    graph = replace(
+        graph,
+        nodes=tuple(
+            replace(node, params={**node.params, **changed_params[node.id]})
+            if node.id in changed_params
+            else node
+            for node in graph.nodes
+        ),
+    )
+    out = tmp_path / "out"
+
+    with pytest.raises(ValueError, match="selects measurement-only donor fills"):
+        execute_transport_graph(
+            graph,
+            composed.registry,
+            composed.sources,
+            out=out,
+            endpoints=composed.endpoints,
+        )
+
+    assert not out.exists()

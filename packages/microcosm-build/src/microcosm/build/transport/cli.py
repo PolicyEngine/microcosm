@@ -81,6 +81,7 @@ from .compose import (
     transport_resource,
     validate_transport_activation,
 )
+from .donor_profile import check_measurement_only_donor_fills
 from .entitlement import money_node_factor_entries
 from .population_kernels import (
     TRANSPORT_CREATE,
@@ -93,6 +94,7 @@ from .unit_declarations import CREATE_V1_REF, create_unit_declaration
 
 __all__ = [
     "EXPORT_FILENAME",
+    "GRAPH_FILENAME",
     "TRANSPORT_RUNTIME_DISTRIBUTIONS",
     "PreparedTransportBuild",
     "execute_transport_graph",
@@ -106,6 +108,7 @@ __all__ = [
 
 #: The skeleton's exported dataset, written under ``--out``.
 EXPORT_FILENAME = "skeleton.h5"
+GRAPH_FILENAME = "graph.json"
 _STORE = ".graph-store"
 _CREATE_INVENTORY_FORMAT = "microcosm.transport.create-inventory/1"
 _CONTENT_BASIS = (
@@ -638,6 +641,7 @@ def execute_transport_graph(
     checked; a caller that composes a graph itself owns the currency check.
     """
 
+    check_measurement_only_donor_fills(graph.nodes)
     if resume not in {"auto", "require", "forbid"}:
         raise ValueError("resume must be 'auto', 'require' or 'forbid'.")
     compiled = compile_graph(graph)
@@ -685,7 +689,7 @@ def execute_transport_graph(
     later = "require" if resume == "require" else "auto"
     current = resume
     materialize_bytes(
-        graph_to_json(graph).encode("utf-8"), _destination(output, "graph.json")
+        graph_to_json(graph).encode("utf-8"), _destination(output, GRAPH_FILENAME)
     )
     # Checkpoint and terminal passes write only their manifests' JSON, so they
     # keep no population. The prepare pass keeps the one version the skeleton
@@ -758,7 +762,7 @@ def execute_transport_graph(
     manifest = _run(graph, registry, supplied, store, later)
     inventory = _evidence(manifest, store, output)
     produced = {
-        "graph": file_artifact(_destination(output, "graph.json")),
+        "graph": file_artifact(_destination(output, GRAPH_FILENAME)),
         "skeleton_dataset": file_artifact(exported),
         "export_descriptor": file_artifact(descriptor_path),
         "artifacts": inventory,
