@@ -12,12 +12,24 @@ years 2022, 2023 and 2025:
   none, measured the inputs and actuals for 2022 → 2025 and 2022 → 2023, and
   projected each pair with uniform growth per capita to compare its factors
   with step 0b's. It scored nothing.
-- Step 0b (microcosm#1949) scored both candidates, static aging and uniform
-  growth per capita, on 2022 → 2025, this registration's pair for the other
-  rows, and on 2022 → 2023, to check the harness's floating-point scores
-  against exact arithmetic. Of the scores, it reported only the gaps between
-  the two; the largest was 1.78e-15. The scores themselves stay in that run's
-  record and are not published.
+- Step 0b (microcosm#1949) computed both candidates' scores, static aging and
+  uniform growth per capita, on 2022 → 2025, this registration's pair for the
+  other rows, and on 2022 → 2023, as an arithmetic check before registration:
+  it compared the harness's floating-point scores with exact arithmetic. It
+  reported only the gaps between the two; the largest was 1.78e-15. The
+  scores are sealed until the pass rule is approved, in a file with SHA-256
+  `aa8e5f63eb923cfa36dca62ffe8b701471545e8954f3e5084afc1a550633ae60`.
+
+Three AI agents saw scores before they were sealed. One, drafting pull
+request text, printed all of them. The session that wrote this registration
+saw the scores of three rows on 2022 → 2025: uniform growth per capita's on
+Social Security dependents' count and average, and static aging's on the
+total population. A checking agent saw static aging's total population score
+again. No other session or agent log we checked shows a score. Every section
+that defines the test (years, frames, quantities, candidates, statistic,
+tolerances and pass rule) had its current text before any agent saw a score;
+since then only this opening and the wording that names the scored run have
+changed.
 
 The test projects one CPS ASEC income year to a later one with each candidate
 method and scores each projection against the later year, measured the same
