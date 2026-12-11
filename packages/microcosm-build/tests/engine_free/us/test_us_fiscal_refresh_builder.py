@@ -2012,8 +2012,8 @@ def test_runtime_versions_use_local_workspace_package_version(
 
 def test_reviewed_exclusions_do_not_report_active_cd_sources() -> None:
     builder = _load_builder_module()
-    acs_cd_alias = "census-acs-s0101-congressional-district-age-2024"
-    soi_cd_alias = "soi-congressional-district-2022"
+    acs_cd_alias, soi_cd_alias = builder.CONGRESSIONAL_DISTRICT_SOURCE_ALIASES
+    assert acs_cd_alias == "census-acs-s0101-congressional-district-age-2024"
 
     reviewed = builder._reviewed_exclusions(
         builder.DIRECT_ACTIVE_ALIASES + (acs_cd_alias, soi_cd_alias)
@@ -3559,7 +3559,9 @@ def test_cd_targets_default_to_the_packaged_vintage_crosswalk(monkeypatch) -> No
     args = builder._parse_args()
     default_path = args.congressional_district_vintage_crosswalk
     assert default_path is not None
-    assert default_path.name == "congressional_district_vintage_crosswalk.csv"
+    assert (
+        default_path == builder.default_congressional_district_vintage_crosswalk_path()
+    )
     assert default_path.exists()
 
     # An explicit path still overrides the default.
@@ -5891,10 +5893,11 @@ def test_release_gate_failures_reject_missing_critical_targets() -> None:
         {"dropped_target_names": []},
     )
 
+    # The requirement names the Historic Table 2 US row of tax year 2022 and
+    # of tax year 2023 (a release carries one, microcosm#1760), so the gate
+    # names the requirement.
     assert failures == [
-        "Critical fiscal target "
-        "'irs_soi.ty2022.historic_table_2.us.all."
-        f"income_tax_liability_amount@{builder.PERIOD}' "
+        "Critical fiscal target requirement 'federal_income_tax_amount' "
         "(federal income tax liability amount) is missing from calibration "
         "diagnostics."
     ]
@@ -7605,6 +7608,40 @@ def _run_green_register_release(
                 def simulate(reform):
                     return SimpleNamespace(calculate=calculate)
 
+            if name == "snap_caseload_composition_holdout":
+                captured["snap_holdout_scored"] = self.dataset_path
+                record.update(
+                    baseline_passes=1,
+                    reform_passes=0,
+                    reform_systems=0,
+                    n_batches=1,
+                    max_batch_households=2,
+                )
+
+                def calculate(variable, period):
+                    assert period == builder.PERIOD
+                    # Two eligible, receiving units: a one-person California
+                    # unit over the resource limit and a three-person Texas
+                    # unit within every federal limit.
+                    values = {
+                        "snap": [1_200.0, 2_400.0],
+                        "is_snap_eligible": [True, True],
+                        "meets_snap_gross_income_test": [True, True],
+                        "meets_snap_net_income_test": [True, True],
+                        "meets_snap_asset_test": [False, True],
+                        "snap_assets": [9_000.0, 0.0],
+                        "takes_up_snap_if_eligible": [True, True],
+                        "receives_snap": [False, True],
+                        "snap_unit_size": [1, 3],
+                        "spm_unit_state_fips": [6.0, 48.0],
+                    }
+                    return builder._PostExportValues(
+                        np.array(values[variable]), np.array([2.0, 3.0])
+                    )
+
+                def simulate(reform):
+                    return SimpleNamespace(calculate=calculate)
+
             return SimpleNamespace(
                 name=name,
                 simulate=simulate,
@@ -7783,6 +7820,9 @@ def _run_green_register_release(
         assert captured["planned_reform_passes"]["reform_coverage_smoke"] == 0
     # The holdouts score no reform, so _main gives them no count.
     assert captured["planned_reform_passes"]["ssi_social_security_holdout"] is None
+    assert (
+        captured["planned_reform_passes"]["snap_caseload_composition_holdout"] is None
+    )
     assert captured["scorer_opened_on"] == captured["written_dataset"]
     assert captured["holdout_scored"] == captured["written_dataset"]
     assert captured["scorer_closed"] is True
@@ -7812,6 +7852,25 @@ def _run_green_register_release(
     assert part_b["weighted_aggregate_premiums"] == pytest.approx(2 * 12 * 69.90)
     assert part_d["weighted_payers"] == 2
     assert part_d["weighted_aggregate_premiums"] == pytest.approx(2 * 12 * 12.90)
+    assert captured["snap_holdout_scored"] == captured["written_dataset"]
+    snap_holdout_path = release_dir / "us_snap_caseload_composition_holdout.json"
+    snap_holdout = json.loads(snap_holdout_path.read_text())
+    assert snap_holdout["status"] == "available"
+    assert snap_holdout["release_id"] == release_id
+    assert snap_holdout["enforced"] is False
+    assert snap_holdout["used_for_calibration"] is False
+    assert snap_holdout["benchmark"]["citation"] == "91 FR 72454"
+    snap_national = snap_holdout["national"]
+    assert snap_national["take_up"]["receiving_share_of_eligible_units"] == 1
+    snap_composition = snap_national["composition"]
+    assert snap_composition["income_failing"]["weighted_units"] == 0
+    assert snap_composition["asset_only"]["share_of_receiving_units"] == (
+        pytest.approx(0.4)
+    )
+    assert snap_composition["within_federal_limits"][
+        "share_of_receiving_units"
+    ] == pytest.approx(0.6)
+    assert [row["state_fips"] for row in snap_holdout["states"]] == ["06", "48"]
     # The population-structure holdout reads the written H5 only after the
     # scorer closes. The harness H5 holds placeholder bytes, so the step
     # records the report as unavailable and the release still publishes it.
@@ -7903,12 +7962,17 @@ def _run_green_register_release(
         assert block["post_export_scoring"] == {
             "dataset_sha256": build_manifest["dataset"]["sha256"],
             "consumers": (
-                ["ssi_social_security_holdout", "medicare_irmaa_holdout"]
+                [
+                    "ssi_social_security_holdout",
+                    "medicare_irmaa_holdout",
+                    "snap_caseload_composition_holdout",
+                ]
                 if skipped_smoke
                 else [
                     "reform_coverage_smoke",
                     "ssi_social_security_holdout",
                     "medicare_irmaa_holdout",
+                    "snap_caseload_composition_holdout",
                 ]
             ),
         }
@@ -7933,6 +7997,13 @@ def _run_green_register_release(
         "repo_id": builder.REPO_ID,
         "sha256": hashlib.sha256(population_path.read_bytes()).hexdigest(),
         "role": "us_population_structure_holdout",
+    }
+    assert artifacts["us_snap_caseload_composition_holdout"] == {
+        "kind": "diagnostics",
+        "path": snap_holdout_path.name,
+        "repo_id": builder.REPO_ID,
+        "sha256": hashlib.sha256(snap_holdout_path.read_bytes()).hexdigest(),
+        "role": "us_snap_caseload_composition_holdout",
     }
     if not skipped_smoke:
         smoke = json.loads((release_dir / "reform_coverage_smoke.json").read_text())
@@ -10865,6 +10936,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "demographics",
         "ssi_social_security_holdout",
         "medicare_irmaa_holdout",
+        "snap_caseload_composition_holdout",
     ]
     assert captured["diagnostics"]["default_dataset"] == {
         "method": "l0_refit",
@@ -15366,6 +15438,78 @@ def test_build_manifests_selects_medicare_irmaa_holdout_for_publication(
     assert holdout["release_id"] == release_id
     manifest = json.loads((release_dir / "release_manifest.json").read_text())
     assert manifest["artifacts"]["us_medicare_irmaa_holdout"] == {
+        "kind": "diagnostics",
+        "path": filename,
+        "repo_id": builder.REPO_ID,
+        "revision": release_id,
+        "sha256": hashlib.sha256(holdout_path.read_bytes()).hexdigest(),
+    }
+    assert filename in _declared_artifacts_in_build_directory(release_dir)
+    failures: list[str] = []
+    _check_release_manifest(manifest, release_id, failures)
+    _check_local_artifact_hashes(release_dir, manifest, failures)
+    assert failures == []
+
+
+@pytest.mark.parametrize(
+    "scoring_available", (True, False), ids=("available", "unavailable")
+)
+def test_build_manifests_selects_snap_caseload_composition_holdout_for_publication(
+    monkeypatch, tmp_path, scoring_available
+) -> None:
+    from microcosm.build.us_runtime.snap_caseload_composition_holdout import (
+        SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES,
+        snap_caseload_composition_holdout_payload,
+    )
+    from microcosm.data.contract import (
+        _check_local_artifact_hashes,
+        _check_release_manifest,
+    )
+
+    builder = _load_builder_module()
+    release_id, release_dir, artifact_root = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path, coverage={}
+    )
+
+    def score_holdout(name, consumer, **kwargs):
+        assert name == "snap_caseload_composition_holdout"
+        if not scoring_available:
+            raise RuntimeError("holdout scoring is unavailable")
+        values = (
+            [1_200.0, 0.0],
+            [True, True],
+            [False, True],
+            [True, True],
+            [True, True],
+            [0.0, 0.0],
+            [True, False],
+            [False, False],
+            [2, 1],
+            [6, 6],
+        )
+        units = pd.DataFrame(
+            dict(zip(SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES, values, strict=True))
+        )
+        units["weight"] = [1.0, 2.0]
+        return snap_caseload_composition_holdout_payload(units, period=builder.PERIOD)
+
+    monkeypatch.setattr(builder, "_score_post_export_consumer", score_holdout)
+    builder._write_snap_caseload_composition_holdout(
+        release_dir=release_dir,
+        dataset_path=artifact_root / builder.DATASET_FILENAME,
+        release_id=release_id,
+    )
+    builder._build_manifests(
+        **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root)
+    )
+
+    filename = "us_snap_caseload_composition_holdout.json"
+    holdout_path = release_dir / filename
+    holdout = json.loads(holdout_path.read_text())
+    assert holdout["status"] == ("available" if scoring_available else "unavailable")
+    assert holdout["release_id"] == release_id
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert manifest["artifacts"]["us_snap_caseload_composition_holdout"] == {
         "kind": "diagnostics",
         "path": filename,
         "repo_id": builder.REPO_ID,
@@ -22056,79 +22200,13 @@ def test_national_state_surface_drops_every_cd_classified_target() -> None:
     }
 
 
-def test_national_state_surface_holds_out_the_rows_of_a_known_gap() -> None:
-    """A row that a known gap of us/cross_grain_declarations.json holds out of
-    the national solve leaves ``national_state``, and the receipt counts it
-    apart from the district rows. ``full`` keeps it."""
-
-    builder = _load_builder_module()
-
-    def soi_total(name: str, record_set: str, measure: str, **metadata):
-        spec = _surface_spec(
-            name,
-            ledger_layout_record_set_id=record_set,
-            source_measure_id=measure,
-            filing_status="All",
-            agi_lower_bound="-inf",
-            agi_upper_bound="inf",
-            **metadata,
-        )
-        return replace(spec, family="irs_soi")
-
-    state_broad = "irs_soi.ty2022.historic_table_2.state_broad.ca"
-    held = soi_total(
-        "ca_charitable",
-        state_broad,
-        "charitable_amount",
-        ledger_geography_level="state",
-        state_fips="06",
-    )
-    specs = (
-        _surface_spec("us_income_tax", ledger_geography_level="us"),
-        held,
-        # Another measure of the same file, and the national row of the same
-        # measure in another table: both bind.
-        soi_total(
-            "ca_agi",
-            state_broad,
-            "adjusted_gross_income",
-            ledger_geography_level="state",
-            state_fips="06",
-        ),
-        soi_total(
-            "us_charitable",
-            "irs_soi.ty2023.table_2_1.itemized_all_returns",
-            "charitable_amount",
-            ledger_geography_level="country",
-        ),
-        _surface_spec(
-            "cd_0601_agi",
-            ledger_geography_level="congressional_district",
-            congressional_district_geoid="0601",
-        ),
-    )
-
-    kept, receipt = builder._select_target_surface(specs, "national_state")
-
-    assert [spec.name for spec in kept] == ["us_income_tax", "ca_agi", "us_charitable"]
-    assert receipt == {
-        "mode": "national_state",
-        "compiled_targets": 5,
-        "calibrated_targets": 3,
-        "dropped_congressional_district_targets": 1,
-        "held_out_known_gap_targets": 1,
-    }
-    full, full_receipt = builder._select_target_surface(specs, "full")
-    assert full == specs and "held_out_known_gap_targets" not in full_receipt
-
-
 def test_national_state_surface_refuses_a_drop_that_no_exclusion_names(
     monkeypatch,
 ) -> None:
     """The receipt counts each dropped row under the exclusion that names it.
-    A selection that drops a row that neither exclusion names, as a clause
+    A selection that drops a row that the exclusion does not name, as a clause
     added to the mode later could, is refused instead of being counted as a
-    held-out row."""
+    district row."""
 
     from types import SimpleNamespace
 
@@ -22153,7 +22231,7 @@ def test_national_state_surface_refuses_a_drop_that_no_exclusion_names(
         )
 
     monkeypatch.setattr(target_sets, "select_target_set", drops_the_state_row_too)
-    with pytest.raises(ValueError, match="dropped 1 target.s. that neither"):
+    with pytest.raises(ValueError, match="dropped 1 target.s. that its exclusion"):
         builder._select_target_surface(specs, "national_state")
 
 
@@ -22266,8 +22344,9 @@ def test_main_derives_source_coverage_aliases_from_the_target_surface() -> None:
     assert "_source_coverage_aliases(\n        target_surface_selection\n    )" in (
         certify_source
     )
-    assert '"soi-congressional-district-2022",' not in main_source
-    assert '"soi-congressional-district-2022",' not in certify_source
+    for alias in builder.CONGRESSIONAL_DISTRICT_SOURCE_ALIASES:
+        assert f'"{alias}",' not in main_source
+        assert f'"{alias}",' not in certify_source
 
 
 @pytest.mark.parametrize(

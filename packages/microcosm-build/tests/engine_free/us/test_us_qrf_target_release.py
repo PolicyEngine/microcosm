@@ -12,22 +12,32 @@ Two kinds of comparison:
   way (one ``fit`` over every target, then one ``predict``) on the callers'
   own inputs. These run on every platform.
 - Against SHA-256 digests of every output table, recorded by running
-  origin/main 3b75cf151's ``impute_us_org_wages`` and ``transfer_acs_inputs``
-  (which fitted every target, then predicted) on these fixtures. QRF draws are
-  bitwise reproducible only within one platform (see
-  ``docs/graph-qrf-cross-platform.md``), so the digests are kept per operating
-  system and machine: macOS arm64 natively, and Linux x86_64 (CI's platform)
-  under Docker emulation on Apple silicon. Python 3.13 and 3.14 gave the same
-  bytes on each, as did single-threaded native libraries and QRF thread
-  pools. They are checked only where the platform and the versions of the
-  libraries that compute the draws match the recording
-  (``_RECORDED_DEPENDENCIES``); elsewhere these tests skip.
+  ``impute_us_org_wages`` and ``transfer_acs_inputs`` with scikit-learn 1.9.1
+  and quantile-forest 1.5.0 on these fixtures (microcosm#1691). Before that
+  they were recorded with quantile-forest 1.4.2 (microcosm#1893), and until
+  then they were origin/main 3b75cf151's, which fitted every target, then
+  predicted, under scikit-learn 1.8.0. scikit-learn 1.9 changed the imputed
+  hourly wages, the paid-hourly flags and the ACS person and tax-unit values
+  (the sign classifier's ``HistGradientBoostingClassifier`` bins its inputs
+  at new edges, scikit-learn PR 29641, and some tree splits moved), so they
+  were recorded again. quantile-forest 1.5.0 then moved 16 of the 160 hourly
+  wages and, in the shared ACS run, 2 short-term capital gains, 5 private
+  pensions and 2 mortgage balances by floating-point rounding alone (at most
+  2.5e-15 of the value, none between zero and non-zero), so they were
+  recorded once more. QRF draws are bitwise reproducible only within one
+  platform (see ``docs/graph-qrf-cross-platform.md``), so the digests are
+  kept per operating system and machine. Only macOS arm64 is recorded:
+  Linux x86_64 (CI's platform) had digests under scikit-learn 1.8.0, recorded
+  under Docker emulation on Apple silicon, and has none for 1.9.1, so these
+  tests skip there and the in-process comparisons cover it. They are checked
+  only where the platform and the versions of the libraries that compute the
+  draws match the recording (``_RECORDED_DEPENDENCIES``); elsewhere they
+  skip. Those versions must be the ones ``uv.lock`` holds, so a lock change
+  that moves one of them fails here until the digests are recorded again.
 
 A change that is meant to move these outputs records new digests from its
-own code on each platform, says why the outputs move, and renames what here
-says the digests come from origin/main 3b75cf151 (this text,
-``_ORIGIN_MAIN_DIGESTS``, ``_origin_main_digests`` and the
-``*_reproduces_origin_main_bytes`` tests). Any other change must leave them
+own code on each recorded platform, says why the outputs move, and updates
+what this text says the digests come from. Any other change must leave them
 passing.
 """
 
@@ -53,7 +63,9 @@ from microcosm.build.us_runtime.acs_transfer_bank import AcsTransferTargetBankSt
 from microcosm.build.us_runtime.org_wages import ORG_QRF_TARGETS, impute_us_org_wages
 from microcosm.fit import RegimeGatedQRF
 from microcosm.frame import Frame
+from test_support.locked_versions import locked_versions
 from test_support.microcosm_build.qrf_chain_doubles import (
+    STORED_LEAF_ARRAYS,
     FitThenPredictQRF,
     table_bytes_digest,
     tracked_target_fits,
@@ -70,89 +82,77 @@ from test_support.microcosm_build.qrf_per_target import (
 )
 
 # ---------------------------------------------------------------------------
-# origin/main's output digests, by platform
+# The recorded output digests, by platform
 # ---------------------------------------------------------------------------
 
 _CARRIED = "e6cc97f0c8b7f14b052697c6f9f1ca5fa22fd6901a2d58fc7152b99b79f20727"
 _HOUSEHOLD = "afeb86cd88e684a8ade35d755d0600623c0fef67a4941c2de347ef7d3a99fd9c"
 
-_ORIGIN_MAIN_DIGESTS: dict[tuple[str, str], dict[str, dict]] = {
+_RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict]] = {
     ("Darwin", "arm64"): {
         "org": {
             "carried": _CARRIED,
-            "wages": "cea79a74a73a82d531ef8e449933689a29a2a5dd6766e2477bbb9e74a3309d3c",
+            "wages": "2c739bb31cdc862be74503bbeb0cda3caf818ce603cd259c9bdd8176ed3dfd2f",
         },
         "acs": {
             "shared": {
-                "person": "0cb0c10244a9dabeb32e5990d22a83ba03577047dbabd5554754269de72fb648",
+                "person": "00f2ebf01dda9c12080f95bfed93382b4bbadbcda234e7366544379d81d5ab3f",
                 "household": _HOUSEHOLD,
-                "tax_unit": "61592c687abd6d9ce359654b7ea6c57c9c37214c702195d4816e72106c59ecb1",
+                "tax_unit": "692dad48a3af2d0fbf1fbdbd4502dce7c1d8990ef8fce60da35455380db7271f",
             },
             "extension": {
-                "person": "2f80f645419a7d0a11abc82dc3a10ffec808e9eac4a5be9683dfb1603917ab70",
+                "person": "a6831589f6022681eef6fe529122d9c8316124668f07586addf08f89c5c85236",
                 "household": _HOUSEHOLD,
-                "tax_unit": "61592c687abd6d9ce359654b7ea6c57c9c37214c702195d4816e72106c59ecb1",
+                "tax_unit": "692dad48a3af2d0fbf1fbdbd4502dce7c1d8990ef8fce60da35455380db7271f",
             },
             "two_targets_per_fit": {
-                "person": "ba46f5eb133e772d147c7600ddb5e8effe83f98cdf484bf0167b621debf3b33c",
+                "person": "c180f8c176b1f34306bd84ade2a4f8bc6e7f2578cf4b071c335a8123f18beeea",
                 "household": _HOUSEHOLD,
-                "tax_unit": "61592c687abd6d9ce359654b7ea6c57c9c37214c702195d4816e72106c59ecb1",
-            },
-        },
-    },
-    ("Linux", "x86_64"): {
-        "org": {
-            "carried": _CARRIED,
-            "wages": "76731096ec682835990da06233f08b712475ceb78ccf29d198396cc147097d60",
-        },
-        "acs": {
-            "shared": {
-                "person": "62d53e4838cc36bb24946a5bfdb75bd42107a5e74561c590d9cac0ae273e87d2",
-                "household": _HOUSEHOLD,
-                "tax_unit": "6c98d6272405549d61daf548764c7a459b5fe0a644acc6a9c640c469c74cf294",
-            },
-            "extension": {
-                "person": "18c385b4f77c2c895e63cfd8df40a01ff0ed624283003b13e7f6fd78265e6a94",
-                "household": _HOUSEHOLD,
-                "tax_unit": "6c98d6272405549d61daf548764c7a459b5fe0a644acc6a9c640c469c74cf294",
-            },
-            "two_targets_per_fit": {
-                "person": "cb91f8676be420d48610ea2b6c0726408d0aa427553f1ad2ef56627c0a515b16",
-                "household": _HOUSEHOLD,
-                "tax_unit": "6c98d6272405549d61daf548764c7a459b5fe0a644acc6a9c640c469c74cf294",
+                "tax_unit": "692dad48a3af2d0fbf1fbdbd4502dce7c1d8990ef8fce60da35455380db7271f",
             },
         },
     },
 }
 
 
-#: Versions of the libraries that compute the draws, on both recordings.
+#: Versions of the libraries that compute the draws, on the recording.
 _RECORDED_DEPENDENCIES = {
     "numpy": "2.4.6",
     "pandas": "3.0.3",
     "scipy": "1.17.1",
-    "scikit-learn": "1.8.0",
-    "quantile-forest": "1.4.2",
+    "scikit-learn": "1.9.1",
+    "quantile-forest": "1.5.0",
 }
 
 
-def _origin_main_digests() -> dict[str, dict]:
+def _recorded_digests() -> dict[str, dict]:
     """This platform's recorded digests, or a skip where they do not apply."""
 
     here = (platform.system(), platform.machine())
-    recorded = _ORIGIN_MAIN_DIGESTS.get(here)
+    recorded = _RECORDED_DIGESTS.get(here)
     if recorded is None:
         pytest.skip(
-            f"origin/main's digests were recorded on {sorted(_ORIGIN_MAIN_DIGESTS)}, "
+            f"The digests were recorded on {sorted(_RECORDED_DIGESTS)}, "
             f"not {here}; the in-process comparisons cover this platform."
         )
     installed = {name: version(name) for name in _RECORDED_DEPENDENCIES}
     if installed != _RECORDED_DEPENDENCIES:
         pytest.skip(
-            f"origin/main's digests were recorded with {_RECORDED_DEPENDENCIES}, "
+            f"The digests were recorded with {_RECORDED_DEPENDENCIES}, "
             f"not {installed}; the in-process comparisons cover these versions."
         )
     return recorded
+
+
+def test_the_digests_were_recorded_with_the_locked_library_versions() -> None:
+    """A lock change that moves these libraries must record the digests again.
+
+    Where the installed versions differ from ``_RECORDED_DEPENDENCIES`` the
+    digest tests skip, so without this check a lock change would leave them
+    skipping on every platform.
+    """
+
+    assert _RECORDED_DEPENDENCIES == locked_versions(_RECORDED_DEPENDENCIES)
 
 
 # ---------------------------------------------------------------------------
@@ -170,8 +170,8 @@ def _impute_org_fixture() -> tuple[pd.DataFrame, pd.DataFrame]:
     )
 
 
-def test_org_wage_imputation_reproduces_origin_main_bytes() -> None:
-    expected = _origin_main_digests()["org"]
+def test_org_wage_imputation_reproduces_the_recorded_bytes() -> None:
+    expected = _recorded_digests()["org"]
     carried, wages = _impute_org_fixture()
 
     assert {
@@ -265,8 +265,8 @@ def _table_digests(result: AcsTransferResult) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("run", sorted(_ACS_RUN_OPTIONS))
-def test_acs_transfer_reproduces_origin_main_bytes(run: str) -> None:
-    expected = _origin_main_digests()["acs"][run]
+def test_acs_transfer_reproduces_the_recorded_bytes(run: str) -> None:
+    expected = _recorded_digests()["acs"][run]
     result = _transfer_acs_fixture(run)
 
     assert _table_digests(result) == expected
@@ -277,8 +277,8 @@ def test_acs_transfer_reproduces_origin_main_bytes(run: str) -> None:
     assert all(len(record.patterns) > 1 for record in result.imputed_inputs)
 
 
-def test_banked_acs_transfer_reproduces_origin_main_bytes(tmp_path: Path) -> None:
-    expected = _origin_main_digests()["acs"]["shared"]
+def test_banked_acs_transfer_reproduces_the_recorded_bytes(tmp_path: Path) -> None:
+    expected = _recorded_digests()["acs"]["shared"]
     cold = _transfer_acs_fixture("shared", target_bank=_bank_store(tmp_path / "bank"))
     resumed = _transfer_acs_fixture(
         "shared", target_bank=_bank_store(tmp_path / "bank")
@@ -371,12 +371,14 @@ def test_acs_transfer_refuses_a_target_drawn_under_another_regime(
 
 def _first_target_part(step: object, part: str) -> object:
     regressor = step.fitted._target_models["first"].positive.model
-    if part == "leaf array":
-        return regressor.forest_.y_train_leaves.base
-    return regressor.estimators_[0]
+    if part == "tree":
+        return regressor.estimators_[0]
+    stored = getattr(regressor.forest_, STORED_LEAF_ARRAYS[part], None)
+    assert stored is not None, f"the forest's leaf store has no {part}"
+    return stored.base
 
 
-@pytest.mark.parametrize("part", ["leaf array", "tree"])
+@pytest.mark.parametrize("part", [*STORED_LEAF_ARRAYS, "tree"])
 def test_lifetime_check_notices_a_kept_part_of_an_earlier_forest(
     part: str,
     monkeypatch: pytest.MonkeyPatch,

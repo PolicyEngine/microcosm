@@ -26,6 +26,7 @@ from microcosm.build.us_runtime.cd_plan_registry import (
     assemble_us_cd_plan_registry,
     cd_block_assignment,
     check_cd_plan_registry_against_block_ladder,
+    check_cd_plan_registry_plans_against_receipt,
     expected_district_counts,
     load_pinned_us_cd_plan_registry,
     load_us_cd_plan_registry,
@@ -241,6 +242,118 @@ def test_round_trip_preserves_every_plan_and_conserves_population(tmp_path):
     assert summary["plans"]["119th_congress"]["states_differing_from_primary"] == []
     assert registry.plan_sources["120th_congress"]["districts"] == 3
     assert registry.plan_sources["120th_congress"]["blocks_outside_universe"] == 0
+
+
+_POPULATION_SOURCE = {
+    "source_files": {
+        "pl94171_de": {"url": "https://example.test/de2020.pl.zip", "sha256": SHA}
+    }
+}
+
+
+def _receipt_of(registry) -> dict:
+    """The build receipt of ``registry``, in the build tool's layout."""
+
+    return {
+        "output_sha256": registry.sha256,
+        **summarize_cd_plan_registry(registry),
+        "plan_sources": {
+            plan: {
+                key: value
+                for key, value in spec.items()
+                if key not in {"districts", "blocks_outside_universe"}
+            }
+            for plan, spec in registry.plan_sources.items()
+        },
+        "population_source": registry.metadata["population_source"],
+    }
+
+
+def _only_120(tmp_path, plan=PLAN_120, spec=None, population_source=None):
+    return load_us_cd_plan_registry(
+        _write(
+            tmp_path,
+            _payload(
+                plan_assignments={
+                    "120th_congress": cd_block_assignment(plan, label="120")
+                },
+                plan_sources={"120th_congress": spec or _spec("120th_congress")},
+                metadata={"population_source": population_source or _POPULATION_SOURCE},
+            ),
+            name="only_120.npz",
+        )
+    )
+
+
+def test_a_registry_of_some_plans_carries_the_pinned_plans_it_matches(tmp_path):
+    full = load_us_cd_plan_registry(
+        _write(tmp_path, _payload(metadata={"population_source": _POPULATION_SOURCE}))
+    )
+    receipt = _receipt_of(full)
+    pinned = check_cd_plan_registry_plans_against_receipt(
+        full, ["119th_congress", "120th_congress"], receipt
+    )
+    assert pinned["basis"] == "the pinned artifact"
+
+    # A registry of the 120th plan only is another file with the same plan.
+    only_120 = _only_120(tmp_path)
+    assert only_120.sha256 != full.sha256
+    checked = check_cd_plan_registry_plans_against_receipt(
+        only_120, ["120th_congress"], receipt
+    )
+    assert checked == {
+        "pinned_sha256": full.sha256,
+        "plans": ["120th_congress"],
+        "basis": (
+            "blocks, population, population source files, and each plan's "
+            "sources and summary equal the pinned receipt's"
+        ),
+    }
+    with pytest.raises(ValueError, match=r"has no \['119th_congress'\] plan"):
+        check_cd_plan_registry_plans_against_receipt(
+            only_120, ["119th_congress", "120th_congress"], receipt
+        )
+
+
+def test_a_registry_whose_plan_or_sources_differ_from_the_receipt_is_refused(
+    tmp_path,
+):
+    receipt = _receipt_of(
+        load_us_cd_plan_registry(
+            _write(
+                tmp_path,
+                _payload(metadata={"population_source": _POPULATION_SOURCE}),
+            )
+        )
+    )
+    # Rhode Island's first two blocks swap districts: the same sources would
+    # not give this plan, and its district populations differ.
+    swapped = {**PLAN_120, RI[0]: 4402, RI[1]: 4401}
+    other_sources = _spec("120th_congress")
+    other_sources["source_files"]["120th_congress"]["sha256"] = "1" * 64
+    with pytest.raises(ValueError) as refusal:
+        check_cd_plan_registry_plans_against_receipt(
+            _only_120(tmp_path, plan=swapped, spec=other_sources),
+            ["120th_congress"],
+            receipt,
+        )
+    message = str(refusal.value)
+    assert "120th_congress: sources differ" in message
+    assert "120th_congress: summary" in message
+    other_population = {
+        "source_files": {
+            "pl94171_de": {
+                "url": "https://example.test/de2020.pl.zip",
+                "sha256": "2" * 64,
+            }
+        }
+    }
+    with pytest.raises(ValueError, match="population source files differ"):
+        check_cd_plan_registry_plans_against_receipt(
+            _only_120(tmp_path, population_source=other_population),
+            ["120th_congress"],
+            receipt,
+        )
 
 
 def test_plan_arrays_are_stored_as_int16_and_loaded_as_int64(tmp_path):
