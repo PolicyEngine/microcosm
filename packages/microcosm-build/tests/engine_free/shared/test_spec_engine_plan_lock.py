@@ -20,11 +20,12 @@ from microcosm.build.spec_engine.plan_lock import (
     plan_lock_payload,
 )
 from microcosm.build.spec_engine.schemas import load_schema_registry
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
 
 @pytest.fixture(scope="module")
 def compiled_us() -> CompiledSpecIR:
-    return compile_spec(load_bundle("us"))
+    return compile_spec(packaged_bundle("us"))
 
 
 def test_plan_lock_is_complete_and_closed_world(compiled_us: CompiledSpecIR) -> None:

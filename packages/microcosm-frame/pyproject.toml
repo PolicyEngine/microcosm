@@ -18,8 +18,8 @@ us = ["microunit>=0.1.0"]
 # microcosm#1086 (option 2): policyengine installs policyengine-us, so it
 # carries the US side's own policyengine-core pin.
 policyengine = [
-    "policyengine-us>=2.145.3,<3",
-    "policyengine-core==3.36.1",
+    "policyengine-us>=2.180.7,<3",
+    "policyengine-core==3.43.0",
     "microunit>=0.1.0",
 ]
 uk = ["policyengine-uk>=2.180.0", "policyengine-core==3.34.10"]

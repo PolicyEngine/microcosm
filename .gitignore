@@ -3,6 +3,9 @@ __pycache__/
 *.egg-info/
 .venv/
 .pytest_cache/
+# JUnit XML reports a CI shard's runner writes (tools/ci_test_plan.py
+# record-file-seconds reads them).
+/test-reports/
 .ruff_cache/
 dist/
 build/

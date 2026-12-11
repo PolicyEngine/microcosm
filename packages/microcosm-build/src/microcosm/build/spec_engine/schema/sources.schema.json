@@ -963,6 +963,9 @@
         "type": "string"
        }
       },
+      "targets_asset": {
+       "type": "string"
+      },
       "variable": {
        "type": "string"
       },
@@ -1033,6 +1036,84 @@
       "output",
       "propensity_output",
       "state_column",
+      "weight"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "base_draw": {
+       "type": "string"
+      },
+      "fill_draw": {
+       "type": "string"
+      },
+      "fpg": {
+       "type": "string"
+      },
+      "fpl_band_column": {
+       "type": "string"
+      },
+      "kind": {
+       "const": "derive_aca_price_response_inputs"
+      },
+      "magi": {
+       "type": "string"
+      },
+      "min_cell_rows": {
+       "type": "integer"
+      },
+      "off_domain_base_rate": {
+       "type": "number"
+      },
+      "off_domain_lt_100_base_rate": {
+       "type": "number"
+      },
+      "on_domain": {
+       "type": "string"
+      },
+      "ptc": {
+       "type": "string"
+      },
+      "slcsp": {
+       "type": "string"
+      },
+      "state_column": {
+       "type": "string"
+      },
+      "subsidized_anchor": {
+       "type": "string"
+      },
+      "takes_up_subsidized": {
+       "type": "string"
+      },
+      "takes_up_unsubsidized": {
+       "type": "string"
+      },
+      "unsubsidized_anchor": {
+       "type": "string"
+      },
+      "unsubsidized_weight": {
+       "type": "string"
+      },
+      "weight": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "base_draw",
+      "fill_draw",
+      "fpg",
+      "fpl_band_column",
+      "kind",
+      "magi",
+      "on_domain",
+      "ptc",
+      "slcsp",
+      "state_column",
+      "takes_up_subsidized",
+      "takes_up_unsubsidized",
       "weight"
      ]
     },
