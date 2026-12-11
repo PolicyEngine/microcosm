@@ -507,6 +507,62 @@ def test_a_hash_check_that_could_not_run_says_to_repeat_it_not_to_withdraw(
     assert "nothing is known to differ" in outcome.explanation()
 
 
+class _CheckRanError(ValueError):
+    """Raised by a check that must not run for the build under test."""
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [(), ("--preflight-only",), ("--make-current",)],
+    ids=["publish", "preflight", "make-current"],
+)
+def test_publication_refuses_compatibility_recertification(
+    tmp_path, monkeypatch, capsys, arguments
+) -> None:
+    """Microcosm no longer publishes US compatibility recertifications:
+    policyengine.py's compatibility check replaces them. The command and
+    ``publish_release_build`` refuse one before any check runs, say what
+    replaces it, and reach neither the Hub nor an emitter."""
+    release_dir = _release_dir(tmp_path, release_type=RECERTIFICATION_RELEASE_TYPE)
+    checks_run: list[str] = []
+
+    def must_not_run(name):
+        def check(*_args, **_kwargs):
+            checks_run.append(name)
+            raise _CheckRanError(f"{name} ran for a compatibility recertification")
+
+        return check
+
+    for name in (
+        "build_folder_identity",
+        "_refuse_pointer_files",
+        "complete_build_checks_at_upload",
+        "prepare_build_folder_release",
+        "_hub_api",
+        "_repository_files",
+        "_start_release_emitter",
+    ):
+        monkeypatch.setattr(release_publication, name, must_not_run(name))
+    environment = FakeEnvironment().install(monkeypatch)
+
+    exit_code = release_publication.main([str(release_dir), *arguments])
+
+    error_output = capsys.readouterr().err
+    assert exit_code == 1
+    assert "scripts/bundle.py check-compatibility" in error_output
+    assert checks_run == []
+    assert environment.calls == []
+
+    with pytest.raises(ValueError, match="scripts/bundle.py check-compatibility"):
+        release_publication.publish_release_build(
+            release_dir,
+            make_current="--make-current" in arguments,
+            client=_NoEmitter(),
+        )
+    assert checks_run == []
+    assert environment.calls == []
+
+
 # --- Promotion ----------------------------------------------------------------
 
 
