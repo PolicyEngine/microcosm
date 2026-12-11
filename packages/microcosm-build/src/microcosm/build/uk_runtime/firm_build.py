@@ -149,6 +149,10 @@ from microcosm.build.uk_runtime.firm_rd_tax_credits import (
     draw_uk_firm_rd_tax_credits,
     read_uk_firm_rd_source,
 )
+from microcosm.build.uk_runtime.firm_rti_section_check import (
+    check_uk_firm_rti_section_check,
+    uk_firm_rti_section_record,
+)
 from microcosm.build.uk_runtime.firm_rules import (
     UK_FIRM_DATA_YEARS_BY_VINTAGE,
     UK_FIRM_RULE_PERIOD_NOTE,
@@ -308,6 +312,7 @@ def build_uk_firm_dataset(
     sut_input_ratio: bool = False,
     abs_check_dir: str | Path | None = None,
     paye_rti_check: bool = False,
+    rti_section_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -375,6 +380,12 @@ def build_uk_firm_dataset(
     against the paybill anchors in four groups, and in-frame firm counts by
     ONS employment band and legal status group against ONS Table 12. It runs
     after the solve and changes no weight or column.
+    ``rti_section_dir`` (needs ``paye_rti_check``; tier 2 step 6b,
+    ``firm_rti_section_check.py``) holds ONS/HMRC PAYE RTI payrolled
+    employees and pay by SIC section
+    (``tests/fixtures/uk/firm_rti_section_2024_25``) and adds the
+    report-only ``by_section`` to ``uk_firm_paye_rti_check``. It runs after
+    the solve and changes no weight or column.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
@@ -402,6 +413,7 @@ def build_uk_firm_dataset(
         ("abs_check_dir", abs_check_dir),
         ("paybill_anchor_dir", paybill_anchor_dir),
         ("rd_tax_credits_dir", rd_tax_credits_dir),
+        ("rti_section_dir", rti_section_dir),
     ):
         if directory is not None and config.data_vintage != "2024-25":
             raise ValueError(
@@ -414,6 +426,13 @@ def build_uk_firm_dataset(
         check_uk_firm_paye_rti_check(
             paybill_anchor_dir=paybill_anchor_dir, attributes_dir=attributes_dir
         )
+    rti_section_source = (
+        check_uk_firm_rti_section_check(
+            rti_section_dir=rti_section_dir, paye_rti_check=paye_rti_check
+        )
+        if rti_section_dir is not None
+        else None
+    )
     if sut_input_ratio != (sut_industry_dir is not None):
         raise ValueError("sut_input_ratio and sut_industry_dir go together.")
     if vat_composition_dir is not None and consumption_dir is None:
@@ -889,6 +908,13 @@ def build_uk_firm_dataset(
                 attributes_dir=attributes_dir,
             )
             receipt["inputs"]["paye_rti_check"] = dict(rti_record["files_sha256"])
+            if rti_section_source is not None:
+                rti_record["by_section"] = uk_firm_rti_section_record(
+                    table, anchors, rti_section_source
+                )
+                receipt["inputs"]["rti_section_check"] = dict(
+                    rti_record["by_section"]["file_sha256"]
+                )
             receipt["uk_firm_paye_rti_check"] = rti_record
     if takeup_source is not None:
         receipt["inputs"]["employment_allowance_takeup"] = dict(takeup_source.sha256)
