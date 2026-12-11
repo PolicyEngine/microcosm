@@ -135,6 +135,150 @@ targets, moves the solved ratios off their centres by a few points.
 Compensation of employees and gross operating surplus are report-only
 checks.
 
+In the checks below, cell A is step 1 on the paper's targets. Step T3 (legal
+status counts) comes in a later pull request.
+
+Tier 2 step 4 (opt-in, `--abs-check-dir`, `uk_runtime/firm_abs_check.py`,
+status "assumed", role "check") records the solved frame against the ONS
+Annual Business Survey 2024 (read before the build, used only after the
+solve). It changes no weight, target or column. On step 1 alone with the paper targets (thinned builds, seeds
+42-44), the frame covers 0.53 of ABS turnover over the 14 comparable
+sections (B-J, L, M, N, R, S; A, P and Q are ABS "part" rows and K and O
+have none). Its input ratios sit 0.048-0.051 from ABS purchases over
+turnover (ABS-weighted mean absolute gap), against 0.135-0.142 without step
+1 (already seen at design stage). The SUT targets alone sit 0.032 from
+ABS; the largest section gaps are S, R, J and N. Within trade,
+every division's input ratio sits at 0.88-0.89, as predicted: one shift and
+one `phi_G` cover all of G. Retail is 0.10 above ABS's 0.791. The frame
+holds 0.68 of ABS retail turnover and 0.25 of wholesale. Retail is half of
+the frame's trade turnover, against 0.29 in ABS; that was outside its
+pre-written range. ABS was seen at design stage: this is a check, not a
+held-out test of step 1, and no ABS figure changes step 1.
+
+PAYE RTI check (national). Tier 2 step 6a (opt-in, `--paye-rti-check` with
+`--paybill-anchor-dir`, `uk_runtime/firm_paye_rti_check.py`, status
+"assumed", role "check") reports paybill and headcount against the national
+PAYE RTI and D.11 anchors after the solve, in four groups, and in-frame firm
+counts by ONS employment band and legal status group against ONS Table 12.
+It runs: on step 1 alone with the paper targets (thinned builds, seeds
+42-44), every weight and score equals cell A. The frame's headcount is
+0.832-0.835 of RTI payrolled employees, and its paybill is 0.854-0.860 of
+RTI pay and 0.874-0.880 of D.11
+(0.775-0.777, 0.793-0.798 and 0.812-0.817 on in-frame rows only). These net
+offsetting gaps (jobs and proprietors against persons, a public sector at
+0.08-0.10 of ONS's, out-of-frame rows in, private 1000+ firms short of
+BPE), so none is a coverage rate. In the count table, private firms are 1.015
+of Table 12 in total, rising with size from 1.01 (0-4) to 1.12-1.13 (250+),
+while statuses 5-6 are 0.45-0.49 and status 7 0.61: the solve pins each band
+over all statuses and legal status is drawn after it, so the private excess
+and the public and non-profit shortfall are the same firms. The 1000+
+headcount gap stays open. This is not a held-out test: the national figures
+were computable from saved results before the step.
+
+PAYE RTI check (by SIC section). Tier 2 step 6b (opt-in, `--rti-section-dir`
+with `--paye-rti-check`, `uk_runtime/firm_rti_section_check.py`, status
+"assumed", role "check") adds `by_section` to the PAYE RTI record: frame
+headcount and paybill by SIC section against RTI payrolled employees and pay
+for 2024-25, read from the November 2026 reference table (`pay_basis`
+"published"). It runs: every weight, score and 6a figure equals cell A, and
+the firm table is identical with and without it. In public administration,
+education and health (O, P, Q) frame headcount and paybill are 0.21-0.22 of
+the RTI figures; RTI pay there exceeds frame paybill by £252-256bn, against a
+national pay gap of £166.6-173.8bn. In finance (K) frame paybill is 0.24-0.29
+of RTI pay, a further £73-78bn. In the other sections together frame paybill
+is 1.21-1.22 of RTI pay, £158-166bn more than RTI. The ratios are not coverage
+rates: the frame counts jobs and working proprietors by enterprise section,
+RTI counts payrolled persons by the section of the PAYE scheme, and public
+bodies can sit in different sections on each side. This is not a held-out
+test: ASHE already showed the section pattern.
+
+Firm tax totals record and rule doubles. Tier 2 step T2 (opt-in,
+`--tax-totals-dir`, `uk_runtime/firm_tax_doubles.py` and
+`uk_runtime/firm_tax_totals.py`, status "assumed", role "check") adds
+`uk_firm_tax_totals` to the receipt. It holds the seven firm taxes under numpy
+copies of policyengine-uk 32c8e0a37's formulas for 2024, computed in its
+stored dtypes, beside official totals copied from held fixtures. On a
+committed fixture of 282 synthetic firms evaluated by policyengine-uk, the
+copies equal it bit for bit. On thinned builds their totals, components and
+section figures equal the policyengine-uk check to 1.2e-8, so later tax
+steps can read the record without running policyengine-uk. No total is a
+target. The step runs: weights equal cell A exactly, and the firm table is
+identical with and without the record. On seeds 42-44:
+
+- VAT is 1.03-1.05 of HMRC's all-band net liabilities, and 1.00-1.02 over
+  the six bands from the registration threshold up, which the solve targets.
+- Below the threshold, the frame's voluntary registrants pay £3.1bn, where
+  HMRC's band is a net repayment of £0.3bn.
+- Employer NIC is 0.88-0.89 of cash including Class 1A (the basis until
+  T8 pins Class 1A).
+- The apprenticeship levy is 0.56-0.58 of cash.
+- Employment Allowance cost is 1.79-1.80 of HMRC's, with claimants at 0.99.
+- Corporation tax is 0.99 of liabilities.
+- Business rates in England are 1.17 of net collectable.
+- No firm carries the bank flag, so the bank surcharge is 0 against £0.97bn.
+
+This is not a held-out test: the policyengine-uk results on a seed 42
+thinned build and the full build showed these ratios.
+
+Firm counts by ONS industry group. Tier 2 step T2b
+(`uk_runtime/firm_industry_group_counts.py`, a check on kept builds) adds no
+build, flag or receipt record. Its tool reads T2's thinned reference builds
+and compares in-frame weighted firm counts by ONS industry group with ONS UK
+Business 2025 Table 12, which is no solve target. It also gives the
+registered share by group beside HMRC's trader counts by sector. The step
+runs: the builds' weights equal cell A, and no existing source file changes.
+On seeds 42-44:
+
+- Retail (group 47) is 2.02 times ONS and health (86-88) is 0.15 times. The
+  distance between the two group shares is 0.12.
+- The base frame equals ONS in every group to within 0.1%, and the company
+  share within a group is within 0.035 of ONS, so the gap arises in the
+  solve's weights, not in the frame or the legal-status draw.
+- The solve meets HMRC's sector rows, summed to each group, to within 0.5%.
+  Its registration propensity is set by turnover band, the same in every
+  sector, so it meets them by moving each group's total weight; the
+  registered share is 0.68-0.78 in every group (its one other route is the
+  out-of-frame rows).
+
+The gate for T9b (firm weights moved so groups match ONS while traders by
+sector are held) is shut. The arithmetic leaves retail as a named residual
+and scales unregistered firms elsewhere, by up to 22.9 times in health. This
+gives a p99 weight ratio of 3.17-3.22, against limits of 2.66-2.70, and the
+maximum ratio also fails on seeds 43 and 44. T9b is not run, and payers by
+section become a named residual at T11.
+
+Public sector coverage (check). Tier 2 step T4
+(`tools/report_uk_firm_public_sector_coverage.py`) reads the legal-status-counts
+builds and changes nothing in them; it is not a target. Every pre-registered
+condition holds on seeds 42-44, so T4 runs. With central and local government
+employment pinned to ONS, the public headcount sits 0.73-0.78 in education
+(section P), against 0.16-0.18 in public administration (section O) and 0.02 in
+health (section Q). In section P, public rows alone are 1.37-1.46 times RTI
+employees, and all frame rows 1.54-1.63 times. Section O's employer NIC fall at
+T3 (34-42%) is the rescale's: persistent public rows shrank by the ratio of the
+new to the old scale factor, to three decimals, and carry 0.94-0.97 of the fall.
+On a rule written before the run, T3 moved both O and P further from RTI pay.
+The check proposes a step on public headcount by industry (T4a), which would
+need ONS Public sector employment Table 2 (not held) or a rule on held sources
+only; adding it, and any download, are separate decisions.
+
+Tier 2 steps that did not pass. Each was pre-registered, and its code is not
+on this branch. Each closed pull request keeps its step's code and results.
+
+| Step | Pull request | What failed |
+| --- | --- | --- |
+| 2, VAT mix from the Supply and Use Tables | PolicyEngine/microcosm#1916 | Band accuracy, VAT by sector, the input-cost fit and the weight limit |
+| 3, BPE turnover coverage | PolicyEngine/microcosm#1917 | With the VAT mix on: turnover kept after the solve, VAT by sector and the weight limit |
+| 3b, VAT target specification | PolicyEngine/microcosm#1919 | Section A turnover, VAT by sector, the weight limit and, marginally, the ONS population score |
+| 3c, turnover first | PolicyEngine/microcosm#1956 | The count scores only |
+| 5, headcount coverage | PolicyEngine/microcosm#1958 | Firms with 250-499 employees: 1.24-1.27 of BPE, against a 10% limit |
+| T9, VAT mix level check | PolicyEngine/microcosm#1974 | Check P6 is recorded as failed, though it could not be evaluated: its exclusion rule left no band. The step ran under its fallback (F3) and did not meet its bar |
+| T9a, VAT registration by sector | PolicyEngine/microcosm#1980 | The ONS population score: 0.9963-0.9979, against 0.9985 |
+
+The VAT formula that the report tools score with was written in steps 2 and 3.
+Those lines are kept, word for word, in
+`uk_runtime/firm_vat_liability_formula.py` and `tools/uk_firm_report_helpers.py`.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 

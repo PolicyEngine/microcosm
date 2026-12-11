@@ -159,6 +159,46 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--paye-rti-check",
+        action="store_true",
+        help=(
+            "report paybill and headcount against the PAYE RTI and D.11 anchors "
+            "in four groups, and in-frame firm counts by ONS band and legal "
+            "status against ONS Table 12 (tier 2 step 6a; needs "
+            "--paybill-anchor-dir; report only, runs after the solve)"
+        ),
+    )
+    parser.add_argument(
+        "--rti-section-dir",
+        type=Path,
+        default=None,
+        help=(
+            "directory with paye_rti_section.csv: report frame headcount and "
+            "paybill against PAYE RTI by SIC section (tier 2 step 6b; needs "
+            "--paye-rti-check; report only, runs after the solve)"
+        ),
+    )
+    parser.add_argument(
+        "--tax-totals-dir",
+        type=Path,
+        default=None,
+        help=(
+            "directory with tax_total_bases.csv: record the seven firm taxes "
+            "under the rule doubles against official figures (tier 2 step T2; "
+            "check only, runs after the table is written)"
+        ),
+    )
+    parser.add_argument(
+        "--abs-check-dir",
+        type=Path,
+        help=(
+            "directory holding the pinned ABS 2024 table "
+            "(tests/fixtures/uk/firm_vat_composition_2024); records the solved "
+            "frame against it in the receipt (tier 2 step 4; a check, no "
+            "weight or column changes)"
+        ),
+    )
+    parser.add_argument(
         "--rd-tax-credits-dir",
         type=Path,
         help=(
@@ -258,6 +298,10 @@ def main(argv: list[str] | None = None) -> int:
         rd_tax_credits_dir=args.rd_tax_credits_dir,
         sut_industry_dir=args.sut_industry_dir,
         sut_input_ratio=args.sut_input_ratio,
+        abs_check_dir=args.abs_check_dir,
+        paye_rti_check=args.paye_rti_check,
+        rti_section_dir=args.rti_section_dir,
+        tax_totals_dir=args.tax_totals_dir,
     )
     receipt = built["receipt"]
     print(
