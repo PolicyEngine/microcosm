@@ -1,0 +1,15 @@
+table,column,series_id,period,headcount_thousand
+table_2,construction,G7ER,Mar 2025,35
+table_2,hm_forces,G7EU,Mar 2025,147
+table_2,police,G7EX,Mar 2025,283
+table_2,public_administration,G7F2,Mar 2025,1235
+table_2,education,G7F5,Mar 2025,1658
+table_2,nhs,G7FG,Mar 2025,2061
+table_2,other_health_and_social_work,G7FJ,Mar 2025,204
+table_2,other_public_sector,G7FM,Mar 2025,526
+table_2,total_public_sector,G7AU,Mar 2025,6151
+table_1,central_government,G6NQ,Mar 2025,4020
+table_1,local_government,G6NT,Mar 2025,1977
+table_1,general_government,G6NW,Mar 2025,5997
+table_1,public_corporations,G7AR,Mar 2025,154
+table_1,total_public_sector,G7AU,Mar 2025,6151

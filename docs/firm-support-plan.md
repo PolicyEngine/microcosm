@@ -294,6 +294,27 @@ The check proposes a step on public headcount by industry (T4a), which would
 need ONS Public sector employment Table 2 (not held) or a rule on held sources
 only; adding it, and any download, are separate decisions.
 
+Public headcount by industry (opt-in). Tier 2 step T4a
+(`public_headcount_by_industry_dir`) places the pinned 5.997m of central and
+local government headcount by industry class, using ONS Public sector employment
+Table 2 (March 2025, a fixture rather than a Chronicle source): O 1.665m, P
+1.658m, Q 2.265m, and other 0.409m as the residual. It adds no rows and changes
+no weight or status, and the flag-off build is unchanged. On thinned builds of
+seeds 42-44, every pre-registered condition holds and the rule doubles match
+policyengine-uk. The two pass lines depend on Table 2 alone and were known before
+any build. Public rows are now 0.52 times RTI employees in education (all frame
+rows 0.68-0.69), 0.51 times in health (0.57-0.58) and 1.05 times in public
+administration. Employer NIC rises £0.59-0.78bn and the paybill £4.5-5.9bn,
+within public bodies only. NIC, the levy and the paybill move toward their
+official totals by under 1% and stay out of band. The paybill guard is
+0.767-0.774, which projects T6's guard to 1.236-1.239 against its 1.25 limit.
+Public corporations are assumed to sit outside O, P and Q, which nothing held can
+test; the bound on that error is their 154k. The model's own section mix places
+"other". Public health's 2.2m sits on 24-33 status 5 rows, with single rows up to
+239k, because there is no cap, so only totals are set: per-employer figures in
+public health (size bands, 250+ counts, levy payers) are not a credible employer
+structure. All figures are in-sample.
+
 Tier 2 steps that did not pass. Each was pre-registered, and its code is not
 on this branch. Each closed pull request keeps its step's code and results.
 

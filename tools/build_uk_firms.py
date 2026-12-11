@@ -198,6 +198,17 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--public-headcount-by-industry-dir",
+        type=Path,
+        default=None,
+        help=(
+            "directory with ons_public_sector_employment_by_industry.csv: "
+            "re-spread status 5 and 6 headcounts over industry class (O, P, Q, "
+            "other) to ONS Table 2 levels, keeping both Table 1 pins (tier 2 "
+            "step T4a; opt-in; needs --public-sector-dir)"
+        ),
+    )
+    parser.add_argument(
         "--abs-check-dir",
         type=Path,
         help=(
@@ -312,6 +323,7 @@ def main(argv: list[str] | None = None) -> int:
         paye_rti_check=args.paye_rti_check,
         rti_section_dir=args.rti_section_dir,
         tax_totals_dir=args.tax_totals_dir,
+        public_headcount_by_industry_dir=args.public_headcount_by_industry_dir,
     )
     receipt = built["receipt"]
     print(
