@@ -112,6 +112,9 @@ from microcosm.build.uk_runtime.firm_headcount_coverage import (
     check_uk_firm_headcount_coverage,
     uk_firm_headcount_coverage_record,
 )
+from microcosm.build.uk_runtime.firm_headcount_turnover_pairing import (
+    apply_uk_firm_headcount_turnover_pairing,
+)
 from microcosm.build.uk_runtime.firm_legal_status_counts import (
     relabel_uk_firm_legal_status_counts,
 )
@@ -147,6 +150,10 @@ from microcosm.build.uk_runtime.firm_profit import (
     assign_uk_firm_taxable_profit,
     read_uk_firm_profit_source,
     uk_firm_profit_diagnostics,
+)
+from microcosm.build.uk_runtime.firm_profit_net_of_rd_credit import (
+    uk_firm_profit_net_of_rd_credit,
+    uk_firm_profit_net_tax_record,
 )
 from microcosm.build.uk_runtime.firm_public_headcount_by_industry import (
     read_uk_firm_public_industry_source,
@@ -360,6 +367,8 @@ def build_uk_firm_dataset(
     public_headcount_by_industry_dir: str | Path | None = None,
     pay_by_size_dir: str | Path | None = None,
     pay_by_size_post_hoc: bool = False,
+    headcount_turnover_pairing: bool = False,
+    profit_net_of_rd_credit: bool = False,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -513,6 +522,24 @@ def build_uk_firm_dataset(
     ``pay_by_size_post_hoc`` (needs ``pay_by_size_dir``; T5-ph, post hoc,
     after the pre-registered T5's stop S3) reads the fixture with E4 as a
     report rather than a stop; the receipt and the record say so.
+    ``headcount_turnover_pairing`` (needs ``bpe_dir``, ``bpe_mid_headcount`` and
+    ``legal_status_counts``; tier 2 step T10p, post hoc,
+    ``firm_headcount_turnover_pairing.py``; opt-in) gives the headcounts of
+    in-frame private (statuses 1-4) firms to firms in the order of their
+    turnover, with noise, inside each SIC division and legal status, after
+    every headcount step and before the paybill. Band counts hold to about one
+    row's weight; staff totals do not hold exactly. Weights, rows, statuses
+    and turnover do not change. Every later consumer of headcount reads the
+    new employment. It cannot be combined with ``bpe_turnover``,
+    ``bpe_section_tail``, ``bpe_large_headcount`` or ``headcount_coverage``.
+    The receipt's ``uk_firm_headcount_turnover_pairing`` records it.
+    ``profit_net_of_rd_credit`` (needs ``profit_dir`` and
+    ``rd_tax_credits_dir``; tier 2 step T10p, post hoc,
+    ``firm_profit_net_of_rd_credit.py``; opt-in) takes the R&D expenditure
+    credit off ``firm_taxable_trading_profit`` on rows with qualifying R&D,
+    not below 0, because HMRC's liability is before the credit and already
+    includes the tax on it. The receipt's ``uk_firm_profit_net_of_rd_credit``
+    records it; ``uk_firm_profit``'s bands describe the profit before it.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
@@ -558,6 +585,24 @@ def build_uk_firm_dataset(
         raise ValueError("pay_by_size_dir needs paybill_dir.")
     if pay_by_size_post_hoc and pay_by_size_dir is None:
         raise ValueError("pay_by_size_post_hoc needs pay_by_size_dir.")
+    if headcount_turnover_pairing and (
+        bpe_dir is None or not bpe_mid_headcount or not legal_status_counts
+    ):
+        raise ValueError(
+            "headcount_turnover_pairing needs bpe_dir, bpe_mid_headcount and "
+            "legal_status_counts."
+        )
+    if headcount_turnover_pairing and (
+        bpe_turnover or bpe_section_tail or bpe_large_headcount or headcount_coverage
+    ):
+        raise ValueError(
+            "headcount_turnover_pairing cannot be combined with bpe_turnover, "
+            "bpe_section_tail, bpe_large_headcount or headcount_coverage."
+        )
+    if profit_net_of_rd_credit and (profit_dir is None or rd_tax_credits_dir is None):
+        raise ValueError(
+            "profit_net_of_rd_credit needs profit_dir and rd_tax_credits_dir."
+        )
     if bpe_section_tail != (bpe_coverage_dir is not None):
         raise ValueError("bpe_section_tail and bpe_coverage_dir go together.")
     if bpe_section_tail and bpe_turnover:
@@ -746,6 +791,16 @@ def build_uk_firm_dataset(
         firms, public_industry_record = rescale_uk_firm_public_headcount_by_industry(
             before_public_rescale, firms, public_sector_source, public_industry_source
         )
+    if headcount_turnover_pairing:
+        firms, headcount_turnover_pairing_record = (
+            apply_uk_firm_headcount_turnover_pairing(
+                firms,
+                industry_groups=attribute_source.legal_status_employment[
+                    "industry_group"
+                ],
+                seed=result.config.seed,
+            )
+        )
     # The rows the paybill and pay split read: with bpe_dir their headcount
     # is employees (employment less the assumed working proprietors).
     pay_rows = firms
@@ -798,6 +853,9 @@ def build_uk_firm_dataset(
             firm_qualifying_rd_expenditure=rd_draw.qualifying_rd_expenditure,
             firm_is_sme=rd_draw.is_sme,
         )
+    if profit_net_of_rd_credit:
+        net_profit, profit_net_record = uk_firm_profit_net_of_rd_credit(firms)
+        firms = firms.assign(firm_taxable_trading_profit=net_profit)
     rateable_value_source = None
     if rateable_value_dir is not None:
         rateable_value_source = read_uk_firm_rateable_value_source(rateable_value_dir)
@@ -1227,6 +1285,17 @@ def build_uk_firm_dataset(
             pay_by_size_source.file: pay_by_size_source.sha256
         }
         receipt["uk_firm_pay_by_size"] = pay_by_size_record
+    if headcount_turnover_pairing:
+        receipt["config"]["headcount_turnover_pairing"] = True
+        receipt["uk_firm_headcount_turnover_pairing"] = (
+            headcount_turnover_pairing_record
+        )
+    if profit_net_of_rd_credit:
+        receipt["config"]["profit_net_of_rd_credit"] = True
+        receipt["uk_firm_profit_net_of_rd_credit"] = {
+            **profit_net_record,
+            **uk_firm_profit_net_tax_record(written, profit_source.positive_liability),
+        }
     if result.vat_registration_by_sector is not None:
         receipt["uk_firm_vat_registration_by_sector"] = dict(
             result.vat_registration_by_sector

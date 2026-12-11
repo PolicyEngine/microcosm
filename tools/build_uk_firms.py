@@ -289,6 +289,24 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--headcount-turnover-pairing",
+        action="store_true",
+        help=(
+            "give private firms' headcounts to firms in the order of their "
+            "turnover, inside SIC division and legal status (T10p, post hoc; "
+            "needs --bpe-dir, --bpe-mid-headcount and --legal-status-counts)"
+        ),
+    )
+    parser.add_argument(
+        "--profit-net-of-rd-credit",
+        action="store_true",
+        help=(
+            "take the R&D expenditure credit off imputed trading profit, because "
+            "HMRC's liability is before the credit and includes the tax on it "
+            "(T10p, post hoc; needs --profit-dir and --rd-tax-credits-dir)"
+        ),
+    )
+    parser.add_argument(
         "--abs-check-dir",
         type=Path,
         help=(
@@ -433,6 +451,8 @@ def main(argv: list[str] | None = None) -> int:
         public_headcount_by_industry_dir=args.public_headcount_by_industry_dir,
         pay_by_size_dir=args.pay_by_size_dir,
         pay_by_size_post_hoc=args.pay_by_size_post_hoc,
+        headcount_turnover_pairing=args.headcount_turnover_pairing,
+        profit_net_of_rd_credit=args.profit_net_of_rd_credit,
     )
     receipt = built["receipt"]
     print(
