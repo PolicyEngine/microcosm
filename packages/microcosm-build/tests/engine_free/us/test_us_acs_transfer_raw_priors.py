@@ -39,10 +39,13 @@ year ahead of ``health_savings_account_ald``, and the components ahead of
 ``farm_rent_income`` and ``estate_income_would_be_qualified``, in the order
 production's declared ACS plan draws them. These tests pin that:
 
-- the outputs are byte-identical to what e89769879c (main before #1667)
-  produced on this fixture, in memory and banked. At e89769879c the in-memory
-  path fitted every target and then predicted, while the banked path already
-  drew target by target;
+- the outputs are byte-identical to the digests recorded on this fixture with
+  scikit-learn 1.9.1 and quantile-forest 1.5.0 (microcosm#1691), in memory
+  and banked. Before that they were recorded with quantile-forest 1.4.2
+  (microcosm#1893), and until then they were what e89769879c (main before
+  #1667) produced under scikit-learn 1.8.0,
+  where the in-memory path fitted every target and then predicted, while the
+  banked path already drew target by target;
 - they equal ``FitThenPredictQRF``'s outputs, the real model run the old
   in-memory way, on every platform;
 - every prior the chain feeds forward is byte-equal to the earlier raw draw,
@@ -104,19 +107,27 @@ production's declared ACS plan draws them. These tests pin that:
   the snapped year, the zeroed components or the zeroed partnership earnings
   alone draws different later targets.
 
-QRF draws are bitwise reproducible only within one platform (see
-``docs/graph-qrf-cross-platform.md``), so e89769879c's digests are kept per
-operating system and machine. The two ``*_reproduces_pre_1667_bytes`` tests
-run only where both the platform and the installed versions of the libraries
-that compute the draws (``_RECORDED_DEPENDENCIES``) match the recording, and
-skip elsewhere. Only macOS arm64 is recorded. Every other test runs on every
-platform.
+scikit-learn 1.9 changed the imputed farm rent, the estate-income flag and
+the tax unit's mortgage balance, origination year and HSA deduction on this
+fixture (the sign classifier's ``HistGradientBoostingClassifier`` bins its
+inputs at new edges, scikit-learn PR 29641, and some tree splits moved), so
+the digests were recorded again. quantile-forest 1.5.0 then moved 22 of the
+1,200 farm rents, 23 of the 600 mortgage balances and 4 of the 600 HSA
+deductions by floating-point rounding alone (at most 4.4e-16 of the value,
+none between zero and non-zero), so they were recorded once more.
+QRF draws are bitwise reproducible only
+within one platform (see ``docs/graph-qrf-cross-platform.md``), so the
+digests are kept per operating system and machine. The two
+``*_reproduces_the_recorded_bytes`` tests run only where both the platform and
+the installed versions of the libraries that compute the draws
+(``_RECORDED_DEPENDENCIES``) match the recording, and skip elsewhere. Those
+versions must be the ones ``uv.lock`` holds, so a lock change that moves one of
+them fails here until the digests are recorded again. Only macOS arm64 is
+recorded. Every other test runs on every platform.
 
 A change that is meant to move these outputs records new digests from its own
-code, says why the outputs move, and renames what here says the digests come
-from e89769879c (this text, ``_PRE_1667_DIGESTS``, ``_pre_1667_digests`` and
-the ``*_reproduces_pre_1667_bytes`` tests). Any other change must leave them
-passing.
+code, says why the outputs move, and updates what this text says the digests
+come from. Any other change must leave them passing.
 """
 
 from __future__ import annotations
@@ -153,6 +164,7 @@ from microcosm.build.us_runtime.us_late_producer_registry import (
     CANONICAL_US_LATE_TRANSFER_GROUPS,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.locked_versions import locked_versions
 from test_support.microcosm_build.qrf_chain_doubles import (
     FitThenPredictQRF,
     table_bytes_digest,
@@ -176,16 +188,17 @@ from test_support.microcosm_build.qrf_raw_priors import (
 )
 
 # ---------------------------------------------------------------------------
-# e89769879c's output digests, by platform
+# The recorded output digests, by platform
 # ---------------------------------------------------------------------------
 
-#: ``table_bytes_digest`` of each output table, from e89769879c's
-#: ``transfer_acs_inputs`` on this fixture, in memory and banked alike.
-_PRE_1667_DIGESTS: dict[tuple[str, str], dict[str, str]] = {
+#: ``table_bytes_digest`` of each output table, from ``transfer_acs_inputs``
+#: with scikit-learn 1.9.1 and quantile-forest 1.5.0 on this fixture, in memory
+#: and banked alike.
+_RECORDED_DIGESTS: dict[tuple[str, str], dict[str, str]] = {
     ("Darwin", "arm64"): {
-        "person": "b395e4936e76c677c6100cc0391d4ea1008717e614a4fb7cbffcf6ca93ea265c",
+        "person": "b01028e55f2410eacbd196f1b967d89682d35015eb6f4d37be2dbf3adcf4079b",
         "household": "548c8ba27511a28ea1b2a9717a296730aa4dc677f2010ad423e928d2d5172499",
-        "tax_unit": "3434b12b368aaa7221793b95e8d66a056a9e1565b4a152570a08013ea3dc50f3",
+        "tax_unit": "07e8ae692d9c6f80610bfd1573978a48329c4dc5847b78aef2b860026a8f91e6",
     },
 }
 
@@ -194,31 +207,42 @@ _RECORDED_DEPENDENCIES = {
     "numpy": "2.4.6",
     "pandas": "3.0.3",
     "scipy": "1.17.1",
-    "scikit-learn": "1.8.0",
-    "quantile-forest": "1.4.2",
+    "scikit-learn": "1.9.1",
+    "quantile-forest": "1.5.0",
 }
 
 #: The component the estate flag follows in the fixture.
 _PARTNERSHIP = "partnership_self_employment_net_earnings"
 
 
-def _pre_1667_digests() -> dict[str, str]:
+def _recorded_digests() -> dict[str, str]:
     """This platform's recorded digests, or a skip where they do not apply."""
 
     here = (platform.system(), platform.machine())
-    recorded = _PRE_1667_DIGESTS.get(here)
+    recorded = _RECORDED_DIGESTS.get(here)
     if recorded is None:
         pytest.skip(
-            f"e89769879c's digests were recorded on {sorted(_PRE_1667_DIGESTS)}, "
+            f"The digests were recorded on {sorted(_RECORDED_DIGESTS)}, "
             f"not {here}; the in-process comparisons cover this platform."
         )
     installed = {name: version(name) for name in _RECORDED_DEPENDENCIES}
     if installed != _RECORDED_DEPENDENCIES:
         pytest.skip(
-            f"e89769879c's digests were recorded with {_RECORDED_DEPENDENCIES}, "
+            f"The digests were recorded with {_RECORDED_DEPENDENCIES}, "
             f"not {installed}; the in-process comparisons cover these versions."
         )
     return recorded
+
+
+def test_the_digests_were_recorded_with_the_locked_library_versions() -> None:
+    """A lock change that moves these libraries must record the digests again.
+
+    Where the installed versions differ from ``_RECORDED_DEPENDENCIES`` the
+    digest tests skip, so without this check a lock change would leave them
+    skipping on every platform.
+    """
+
+    assert _RECORDED_DEPENDENCIES == locked_versions(_RECORDED_DEPENDENCIES)
 
 
 # ---------------------------------------------------------------------------
@@ -335,20 +359,20 @@ def recorded_banked(
 
 
 # ---------------------------------------------------------------------------
-# Identity with main before #1667
+# Identity with the recorded digests
 # ---------------------------------------------------------------------------
 
 
-def test_raw_prior_transfer_reproduces_pre_1667_bytes(
+def test_raw_prior_transfer_reproduces_the_recorded_bytes(
     production: AcsTransferResult,
 ) -> None:
-    assert _table_digests(production) == _pre_1667_digests()
+    assert _table_digests(production) == _recorded_digests()
 
 
-def test_banked_raw_prior_transfer_reproduces_pre_1667_bytes(
+def test_banked_raw_prior_transfer_reproduces_the_recorded_bytes(
     banked: tuple[AcsTransferResult, AcsTransferResult],
 ) -> None:
-    expected = _pre_1667_digests()
+    expected = _recorded_digests()
     cold, resumed = banked
 
     assert _table_digests(cold) == expected

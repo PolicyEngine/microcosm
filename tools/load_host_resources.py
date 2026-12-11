@@ -10,6 +10,12 @@ It imports only the standard library, which makes that safe. The module
 loaded here is a separate copy from ``microcosm.build.host_resources``: compare
 its exceptions and classes only with its own.
 
+:func:`load_build_module` loads any other ``microcosm.build`` module that
+imports only the standard library the same way: the supervisor and the sampler
+read each process's memory footprint with ``worker_pool``'s
+``process_memory_bytes``, and ``tools/route_a/stage_memory.py`` plans stages
+with ``pool_planner`` and ``stage_cost_model``.
+
 Run as a command, it prints one figure as a whole number, for the Route A
 driver::
 
@@ -24,20 +30,14 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import ModuleType
 
-#: The module's file in this checkout.
-HOST_RESOURCES_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "packages"
-    / "microcosm-build"
-    / "src"
-    / "microcosm"
-    / "build"
-    / "host_resources.py"
+#: The ``microcosm.build`` modules' directory below a checkout.
+BUILD_MODULES_RELATIVE = (
+    Path("packages") / "microcosm-build" / "src" / "microcosm" / "build"
 )
-#: The name the loaded module is kept under in ``sys.modules``: not
-#: ``microcosm.build.host_resources``, which a later import of the package
-#: would then skip without making it an attribute of ``microcosm.build``.
-MODULE_NAME = "microcosm_host_resources_from_file"
+#: The ``microcosm.build`` modules' directory in this checkout.
+BUILD_MODULES = Path(__file__).resolve().parents[1] / BUILD_MODULES_RELATIVE
+#: The module's file in this checkout.
+HOST_RESOURCES_PATH = BUILD_MODULES / "host_resources.py"
 
 #: The figures the command prints.
 FIGURES: dict[str, Callable[[ModuleType], int]] = {
@@ -47,26 +47,46 @@ FIGURES: dict[str, Callable[[ModuleType], int]] = {
 }
 
 
-def load_host_resources() -> ModuleType:
-    """``host_resources`` loaded from :data:`HOST_RESOURCES_PATH`, once per
-    process."""
-    loaded = sys.modules.get(MODULE_NAME)
+def load_build_module(name: str, directory: Path = BUILD_MODULES) -> ModuleType:
+    """``microcosm.build.<name>`` loaded from its file in ``directory``, once
+    per process, and kept in ``sys.modules`` as ``microcosm_<name>_from_file``.
+
+    The module must import only the standard library. ``directory`` is another
+    checkout's ``microcosm.build`` directory for a module of that checkout.
+
+    Raises:
+        ImportError: For a module this process already loaded from another
+            directory, or one that cannot be loaded.
+    """
+    path = Path(directory).resolve() / f"{name}.py"
+    # Not microcosm.build.<name>, which a later import of the package would
+    # then skip without making it an attribute of microcosm.build.
+    module_name = f"microcosm_{name}_from_file"
+    loaded = sys.modules.get(module_name)
     if loaded is not None:
+        if Path(loaded.__file__ or "").resolve() != path:
+            raise ImportError(
+                f"{module_name} is already loaded from {loaded.__file__}, not {path}"
+            )
         return loaded
-    specification = importlib.util.spec_from_file_location(
-        MODULE_NAME, HOST_RESOURCES_PATH
-    )
+    specification = importlib.util.spec_from_file_location(module_name, path)
     if specification is None or specification.loader is None:
-        raise ImportError(f"cannot load {HOST_RESOURCES_PATH}")
+        raise ImportError(f"cannot load {path}")
     module = importlib.util.module_from_spec(specification)
     # Dataclasses look their module up in sys.modules while they are made.
-    sys.modules[MODULE_NAME] = module
+    sys.modules[module_name] = module
     try:
         specification.loader.exec_module(module)
     except BaseException:
-        del sys.modules[MODULE_NAME]
+        del sys.modules[module_name]
         raise
     return module
+
+
+def load_host_resources() -> ModuleType:
+    """``host_resources`` loaded from :data:`HOST_RESOURCES_PATH`, once per
+    process."""
+    return load_build_module("host_resources")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -481,6 +481,21 @@ def test_the_national_line_refuses_a_spine_of_another_clone_count():
         )
 
 
+def test_the_national_line_refuses_a_spine_of_other_frs_years():
+    """The national recipe reads the anchor FRS year alone (microcosm#1765):
+    a one-clone spine that pooled other years is refused, naming the years; a
+    sidecar that records none, as every one-year spine's, read the anchor."""
+    pooled = ["2022_23", "2023_24", "2024_25"]
+    with pytest.raises(ValueError) as refused:
+        require_national_spine(_national_sidecar(frs_vintages=pooled))
+    assert str(refused.value) == (
+        _NATIONAL_LEAD
+        + f"the bound spine pooled the FRS years {pooled!r}, not the national "
+        "recipe's ['2024_25']."
+    )
+    assert require_national_spine(_national_sidecar(frs_vintages=["2024_25"])) is None
+
+
 def test_the_national_line_refuses_a_roster_that_is_not_geography_first():
     """A one-clone spine built before the area stages (the roster group (b)
     left, with no geography block) is refused, naming what its roster lacks

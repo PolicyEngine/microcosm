@@ -1266,6 +1266,22 @@ def _thin_columns(
     )
 
 
+def _thin_reference_columns(
+    reference_carriers: Mapping[str, int] | None,
+) -> frozenset[str]:
+    """Columns one or two source households carry on the reference side."""
+
+    from microcosm.build.uk_runtime.receipt_counts import UK_DISCLOSURE_FLOOR
+
+    if reference_carriers is None:
+        return frozenset()
+    return frozenset(
+        column
+        for column, count in reference_carriers.items()
+        if 0 < count < UK_DISCLOSURE_FLOOR
+    )
+
+
 def _excess_drops(
     candidate_totals: Mapping[str, float],
     reference_totals: Mapping[str, float],
@@ -1380,10 +1396,16 @@ def uk_input_mass_parity_gate(
     dormant and reported.
 
     Given both sides' carriers (``candidate_carriers`` and the reference's
-    own), a column one or two source households carry on either side is still
-    checked, but its figures never reach the report: its failure reads by
-    name, and it leaves ``worst_drifts`` for ``withheld_thin_columns``
-    (UKDS disclosure control, microcosm#1095).
+    own), a column one or two source households carry on the candidate side
+    is still checked, but its figures never reach the report: its failure
+    reads by name, and it leaves ``worst_drifts`` for
+    ``withheld_thin_columns`` (UKDS disclosure control, microcosm#1095). A
+    column one or two source households carry on the reference side is not
+    judged at all: a total that rests on one or two households is no
+    population mass to hold a candidate to. Its figures are withheld as
+    well, it is named in ``unjudged_thin_reference_columns``, and an
+    exclusion on it is dormant (microcosm#1765). The reference's carriers
+    alone decide this.
 
     The shared gate's tolerance is symmetric, so above one it fails no drop
     short of zero; ``policy.maximum_relative_drop`` bounds how much of its
@@ -1403,9 +1425,20 @@ def uk_input_mass_parity_gate(
     exclusions, expired, premature = _reviewed_exclusion_reasons(
         records, now=evaluated_on
     )
+    unjudged = _thin_reference_columns(reference.carriers)
+    judged_candidate = {
+        column: total
+        for column, total in candidate_totals.items()
+        if column not in unjudged
+    }
+    judged_reference = {
+        column: total
+        for column, total in reference.totals.items()
+        if column not in unjudged
+    }
     base = input_mass_parity_gate(
-        candidate_totals,
-        reference.totals,
+        judged_candidate,
+        judged_reference,
         candidate_name=candidate_name,
         reference_name=reference.filename,
         relative_tolerance=policy.relative_tolerance,
@@ -1413,8 +1446,8 @@ def uk_input_mass_parity_gate(
         reviewed_exclusions=exclusions,
     )
     all_drops = _excess_drops(
-        candidate_totals,
-        reference.totals,
+        judged_candidate,
+        judged_reference,
         maximum_relative_drop=policy.maximum_relative_drop,
         minimum_reference_total=policy.minimum_reference_total,
     )
@@ -1425,17 +1458,17 @@ def uk_input_mass_parity_gate(
     stale: list[str] = []
     dormant: list[str] = []
     for column in sorted(exclusions):
-        if column not in reference.totals:
+        if column not in judged_reference:
             dormant.append(column)
             continue
-        if abs(reference.totals[column]) <= policy.minimum_reference_total:
+        if abs(judged_reference[column]) <= policy.minimum_reference_total:
             dormant.append(column)
             continue
         # Re-check the single excluded column without its exclusion, reusing
         # the shared gate's exact semantics (zero-fail, drift, absence).
         probe = input_mass_parity_gate(
             ({column: candidate_totals[column]} if column in candidate_totals else {}),
-            {column: reference.totals[column]},
+            {column: judged_reference[column]},
             candidate_name=candidate_name,
             reference_name=reference.filename,
             relative_tolerance=policy.relative_tolerance,
@@ -1445,7 +1478,7 @@ def uk_input_mass_parity_gate(
         if probe.passed and column not in all_drops:
             stale.append(column)
 
-    thin = _thin_columns(candidate_carriers, reference.carriers)
+    thin = _thin_columns(candidate_carriers, reference.carriers) | unjudged
     since_baseline = _since_baseline(candidate_totals, reference, thin)
     failures = [_withheld_failure(message, thin) for message in base.failures]
     for column, drift in sorted(drops.items()):
@@ -1483,6 +1516,10 @@ def uk_input_mass_parity_gate(
             },
             "withheld_thin_columns": sorted(
                 thin & (set(reference.totals) | set(candidate_totals))
+            ),
+            # Names only: thin on the reference side, so not judged.
+            "unjudged_thin_reference_columns": sorted(
+                unjudged & (set(reference.totals) | set(candidate_totals))
             ),
             "maximum_relative_drop": policy.maximum_relative_drop,
             # Names only: a column's drift is in worst_drifts unless it is thin.

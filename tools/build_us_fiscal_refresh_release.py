@@ -146,6 +146,7 @@ from microcosm.build.us_runtime import (
     CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR,
     CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
     ORG_2024_DONOR_CONTENT_SHA256,
+    PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES,
     SCF_2025_FULL_EXTRACT,
     SCF_2025_SUMMARY_EXTRACT,
     SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256,
@@ -193,6 +194,7 @@ from microcosm.build.us_runtime import (
     load_scf_2022_financial_asset_donor,
     load_scf_2025_education_debt_donor,
     load_sipp_2023_tip_donor,
+    packaged_congressional_district_vintage_crosswalk_path,
     read_sipp_december_person_rows,
     reported_subsidized_marketplace_coverage_at_interview,
     ssi_take_up_prior_basis_from_artifact,
@@ -575,6 +577,11 @@ from microcosm.build.us_runtime.scf_auto_loans import (
 from microcosm.build.us_runtime.scf_wealth import (
     require_pinned_scf_2022_summary_extract,
 )
+from microcosm.build.us_runtime.snap_caseload_composition_holdout import (
+    snap_caseload_composition_holdout_from_sim,
+    snap_caseload_composition_holdout_unavailable,
+    write_snap_caseload_composition_holdout,
+)
 from microcosm.build.us_runtime.ssi_social_security_holdout import (
     ssi_social_security_holdout_from_sim,
     ssi_social_security_holdout_unavailable,
@@ -618,6 +625,7 @@ from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
 from microcosm.build.us_runtime.target_rows import (
     TargetRowAssembler,
     TargetRows,
+    household_values,
     read_target_rows,
     write_target_rows,
 )
@@ -998,12 +1006,11 @@ DIRECT_ACTIVE_ALIASES = (
     "soi-table-2-5-eitc-agi-children-2023",
     "soi-filing-season-week47-2024-eitc-total",
     "soi-table-4-3",
-    "soi-state-2022",
-    "soi-historic-table-2",
-    "soi-historic-table-2-state-agi-2022",
+    "soi-state-2023",
+    "soi-historic-table-2-2023",
     "soi-historic-table-2-state-agi-2023",
-    "soi-historic-table-2-state-broad-2022",
-    "soi-historic-table-2-state-eitc-2022",
+    "soi-historic-table-2-state-broad-2023",
+    "soi-historic-table-2-state-eitc-2023",
     "soi-w2-statistics-2020",
     "ssa-annual-statistical-supplement-2025",
     "usda-snap-fy69-to-current",
@@ -1024,7 +1031,7 @@ REVIEWED_EXCLUDED_ALIASES = (
     "cms-nhe-historical-service-source",
     "hhs-acf-liheap-fy2023-national-profile",
     "hhs-acf-liheap-fy2024-national-profile",
-    "soi-congressional-district-2022",
+    "soi-congressional-district-2023",
     "ssa-ssi-table-7b1-2024",
 )
 
@@ -3587,10 +3594,10 @@ def _sample_supported_targets(
     sampled source households hold a finite, nonzero value of its measure
     inside its filter. A source household counts once, whatever number of its
     copies hold the value. Every other target is kept. ``household`` is the
-    target frame's household table, which carries the source household ID
-    and every filter column: the staged columns, and on a cache miss the
-    columns target compilation writes (a cache hit refuses a filter it holds
-    only as a row). A measure ``target_rows`` stores is read from its row,
+    target frame's household table: the staged columns, which carry the
+    source household ID and every filter column (target compilation refuses
+    a filter it holds only as a row). A measure ``target_rows`` stores is
+    read from its row,
     which must list the households in the table's order; any other measure
     is read from the table.
     """
@@ -4389,12 +4396,12 @@ def _read_target_frame_checkpoint(
     was written.
 
     On a hit, the target frame is ``base_frame``'s tables with its household
-    weights and strata, as target compilation builds it without the columns
-    it writes, whose values the stored rows hold. The registry is compiled as
-    a miss compiles it: a target is kept when its measure and filter are a
-    staged household column or a stored row. A kept target whose filter is
-    a stored row is refused (see :func:`_targets_filtered_by_stored_rows`); a
-    miss writes no file for one.
+    weights and strata, as target compilation builds it; the stored rows hold
+    the values target compilation computes. The registry is compiled as a
+    miss compiles it: a target is kept when its measure and filter are a
+    staged household column or a stored row, and a kept target whose filter
+    is a stored row is refused
+    (:func:`_refuse_targets_filtered_by_stored_rows`).
     """
 
     if not path.exists():
@@ -4464,16 +4471,7 @@ def _read_target_frame_checkpoint(
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
-    filtered_by_rows = _targets_filtered_by_stored_rows(registry, rows)
-    if filtered_by_rows:
-        raise RuntimeError(
-            f"Target cache file {path} cannot serve targets whose filter is a "
-            "column target compilation writes, which it holds only as a target "
-            "row; a build of these targets writes no such file, so it was "
-            "written for other targets. Delete it to compute the targets: "
-            + ", ".join(filtered_by_rows)
-            + "."
-        )
+    _refuse_targets_filtered_by_stored_rows(registry, rows)
     compilation = {
         **compilation,
         "target_frame_checkpoint": {
@@ -4771,9 +4769,19 @@ def _assert_cd_vintage_support_matches(
     )
     actual_target = support_provenance.get(CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR)
     failures: list[str] = []
-    if actual_sha256 != expected_sha256:
+    # The support's households and the compile's targets share the current
+    # plan. Their crosswalks may come from different plans: the location draw
+    # reads the packaged 117th crosswalk, and the compile reads the crosswalk
+    # of the district file's plan. So the support carries the release's
+    # crosswalk or a packaged one, onto the current plan.
+    packaged_sha256 = {
+        _sha256(packaged_congressional_district_vintage_crosswalk_path(plan))
+        for plan in PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES
+    }
+    if actual_sha256 not in {expected_sha256, *packaged_sha256}:
         failures.append(
-            f"crosswalk sha256 {actual_sha256!r} != expected {expected_sha256!r}"
+            f"crosswalk sha256 {actual_sha256!r} is neither the release's "
+            f"{expected_sha256!r} nor a packaged one {sorted(packaged_sha256)}"
         )
     if actual_target != CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE:
         failures.append(
@@ -6761,10 +6769,17 @@ def _snap_eligibility_batch(
     batch: int,
     batches: int,
     refuse_population_aggregates: bool,
+    benefit_month_share: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """One household batch of the SNAP eligibility run: the batch's SPM-unit
-    IDs and their ``is_snap_eligible``, from a fresh batch engine that
-    ``checked_batch_engine`` checks and releases."""
+    IDs and their ``is_snap_eligible`` (with ``benefit_month_share``, their
+    share of the year's months with a positive ``snap_if_takes_up``), from a
+    fresh batch engine that ``checked_batch_engine`` checks and releases."""
+    unit_values = (
+        _snap_benefit_month_share_values
+        if benefit_month_share
+        else _snap_december_eligibility_values
+    )
     batch_simulation = _input_batch_engine(batch_frame)
     with checked_batch_engine(
         batch_simulation,
@@ -6774,10 +6789,7 @@ def _snap_eligibility_batch(
         work=_SNAP_ELIGIBILITY_PASS,
         remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
     ):
-        eligible = (
-            _calculate_array(batch_simulation, "is_snap_eligible", map_to="spm_unit")
-            > 0
-        )
+        eligible = unit_values(batch_simulation)
     return batch_frame.table("spm_unit")["spm_unit_id"].to_numpy(), eligible
 
 
@@ -6787,18 +6799,33 @@ def _snap_spm_unit_eligibility(
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     refuse_population_aggregates: bool | None = None,
+    benefit_month_share: bool = False,
     input_run_workers: _InputRunPooling | None = None,
 ) -> np.ndarray:
     """Engine-computed SPM-unit ``is_snap_eligible``, batched like Medicaid.
 
+    With ``benefit_month_share`` it returns each unit's share of the year's
+    twelve months with a positive ``snap_if_takes_up`` instead, the basis the
+    SNAP take-up stage counts units on (microcosm#1713). policyengine-core
+    answers a year request for the monthly ``is_snap_eligible`` with its
+    December value, so the flag misses units eligible only earlier in the
+    year and counts a unit eligible from October as a whole household.
+
     ``input_run_workers`` runs the batches in the shared worker pool when the
     operator's setting and the machine allow (:func:`_run_input_batches`).
     """
+    unit_values = (
+        _snap_benefit_month_share_values
+        if benefit_month_share
+        else _snap_december_eligibility_values
+    )
     if simulation is not None:
-        return _calculate_array(simulation, "is_snap_eligible", map_to="spm_unit") > 0
+        return unit_values(simulation)
 
     spm_unit_ids = frame.table("spm_unit")["spm_unit_id"].to_numpy()
-    eligibility = np.zeros(len(spm_unit_ids), dtype=bool)
+    eligibility = np.zeros(
+        len(spm_unit_ids), dtype=np.float64 if benefit_month_share else bool
+    )
     unit_positions = pd.Series(
         np.arange(len(spm_unit_ids), dtype=np.int64), index=spm_unit_ids
     )
@@ -6836,8 +6863,33 @@ def _snap_spm_unit_eligibility(
         place,
         run=SNAP_ELIGIBILITY_RUN,
         input_run_workers=input_run_workers,
+        benefit_month_share=benefit_month_share,
     )
     return eligibility
+
+
+def _snap_december_eligibility_values(simulation) -> np.ndarray:
+    return _calculate_array(simulation, "is_snap_eligible", map_to="spm_unit") > 0
+
+
+def _snap_benefit_month_share_values(simulation) -> np.ndarray:
+    positive_months = None
+    for month in range(1, 13):
+        positive = (
+            np.asarray(
+                simulation.calculate(
+                    "snap_if_takes_up", f"{PERIOD}-{month:02d}", map_to="spm_unit"
+                ),
+                dtype=np.float64,
+            )
+            > 0
+        )
+        positive_months = (
+            positive.astype(np.float64)
+            if positive_months is None
+            else positive_months + positive
+        )
+    return positive_months / 12.0
 
 
 def _with_snap_state_take_up_outputs(
@@ -6860,18 +6912,23 @@ def _with_snap_state_take_up_outputs(
             "SNAP state take-up requires FNS state household caseload targets "
             "(snap_households); none were compiled from the ledger facts."
         )
-    eligibility = _snap_spm_unit_eligibility(
+    # Count units by the months they would receive (microcosm#1713): the
+    # stage's domain is a unit with any such month, and it weighs each unit by
+    # its share of the year, matching the FNS average month.
+    benefit_month_share = _snap_spm_unit_eligibility(
         frame,
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
+        benefit_month_share=True,
         input_run_workers=input_run_workers,
     )
     return with_us_snap_state_take_up(
         frame,
-        is_snap_eligible=eligibility,
+        is_snap_eligible=benefit_month_share > 0,
         state_fips=_spm_unit_state_fips(frame),
         state_targets=target_table,
         seed=seed,
+        benefit_month_share=benefit_month_share,
     )
 
 
@@ -6952,9 +7009,13 @@ def _dataset_from_frame(
 
 
 def _calculate_array(
-    simulation, variable: str, *, map_to: str | None = None
+    simulation,
+    variable: str,
+    *,
+    map_to: str | None = None,
+    period: int | str = PERIOD,
 ) -> np.ndarray:
-    kwargs: dict[str, Any] = {"period": PERIOD}
+    kwargs: dict[str, Any] = {"period": period}
     if map_to is not None:
         kwargs["map_to"] = map_to
     return np.asarray(simulation.calculate(variable, **kwargs))
@@ -7833,6 +7894,15 @@ def _medicare_irmaa_holdout_consumer(simulate) -> dict[str, Any]:
         return medicare_irmaa_holdout_unavailable(error, period=PERIOD)
 
 
+def _snap_caseload_composition_holdout_consumer(simulate) -> dict[str, Any]:
+    try:
+        return snap_caseload_composition_holdout_from_sim(simulate(None), period=PERIOD)
+    except Exception as error:
+        # As for the SSI holdout: an optional diagnostic adds no failure to
+        # plan discovery when its inputs are unavailable (microcosm#647).
+        return snap_caseload_composition_holdout_unavailable(error, period=PERIOD)
+
+
 def _reform_validation_consumer(
     *, result, release_id: str
 ) -> Callable[[Callable[[Any], Any] | None], dict[str, Any]]:
@@ -7865,6 +7935,9 @@ def _post_export_holdout_consumers() -> dict[
     return {
         "ssi_social_security_holdout": _ssi_social_security_holdout_consumer,
         "medicare_irmaa_holdout": _medicare_irmaa_holdout_consumer,
+        "snap_caseload_composition_holdout": (
+            _snap_caseload_composition_holdout_consumer
+        ),
     }
 
 
@@ -9845,8 +9918,8 @@ def _print_pool_hold(work: str, hold: MemoryHold) -> None:
     """One line, naming ``work``, when a pool starts holding new units for
     lack of free memory, and one when it stops: post-export scoring's, target
     compilation's and each input run's pool, and the local-area release's
-    materialize pool (``tools/build_us_acs_local_release.py``), through
-    ``report_hold``."""
+    materialize pool and SSI and Medicaid take-up runs
+    (``tools/build_us_acs_local_release.py``), through ``report_hold``."""
 
     def gibibytes(count: int) -> str:
         return f"{count / 1024**3:.2f} GiB"
@@ -10145,6 +10218,7 @@ def _household_values(
     map_to: str | None = None,
     filter_variable: str | None = None,
     less_than: float | None = None,
+    period: int | str = PERIOD,
 ) -> np.ndarray:
     entity = _variable_entity(system, variable)
     if entity is None:
@@ -10152,10 +10226,12 @@ def _household_values(
     if map_to is not None:
         entity = map_to
     if entity == "household":
-        values = _calculate_array(simulation, variable, map_to=map_to)
+        values = _calculate_array(simulation, variable, map_to=map_to, period=period)
         filter_values = None
         if filter_variable is not None:
-            filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+            filter_values = _calculate_array(
+                simulation, filter_variable, map_to=map_to, period=period
+            )
         if less_than is not None:
             indicator = values < less_than
             if filter_values is not None:
@@ -10164,10 +10240,12 @@ def _household_values(
         if filter_values is not None:
             values = np.where(filter_values > 0, values, 0)
         return (values > 0).astype(np.float64) if positive_indicator else values
-    raw = _calculate_array(simulation, variable, map_to=map_to)
+    raw = _calculate_array(simulation, variable, map_to=map_to, period=period)
     filter_values = None
     if filter_variable is not None:
-        filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+        filter_values = _calculate_array(
+            simulation, filter_variable, map_to=map_to, period=period
+        )
     if less_than is not None:
         indicator = raw < less_than
         if filter_values is not None:
@@ -10220,6 +10298,30 @@ def _less_than_from_metadata(metadata: Mapping[str, str]) -> float | None:
     return float(threshold)
 
 
+def _indicator_month_mean_from_metadata(metadata: Mapping[str, str]) -> bool:
+    """Whether a count target averages its indicator over the year's months.
+
+    ``indicator_months: mean`` counts a unit by the share of the year's
+    months in which the indicator holds, the way FNS counts an average-month
+    caseload (microcosm#1713). Only count modes take it: the mean over
+    months of an amount is not the annual amount.
+    """
+    months = metadata.get("indicator_months")
+    if months is None:
+        return False
+    if months != "mean":
+        raise ValueError(f"indicator_months must be 'mean'; got {months!r}.")
+    if metadata.get("measure_mode", "sum") not in {
+        "indicator_sum",
+        "less_than_indicator_sum",
+    }:
+        raise ValueError(
+            "indicator_months applies only to indicator_sum and "
+            "less_than_indicator_sum targets."
+        )
+    return True
+
+
 def _combined_household_values(
     *,
     frame: Frame,
@@ -10231,6 +10333,7 @@ def _combined_household_values(
     map_to: str | None = None,
     filter_variable: str | None = None,
     less_than: float | None = None,
+    period: int | str = PERIOD,
 ) -> np.ndarray:
     if len(variables) == 1:
         return _household_values(
@@ -10243,6 +10346,7 @@ def _combined_household_values(
             map_to=map_to,
             filter_variable=filter_variable,
             less_than=less_than,
+            period=period,
         )
 
     entities = tuple(_variable_entity(system, variable) for variable in variables)
@@ -10261,7 +10365,8 @@ def _combined_household_values(
 
     raw_arrays = tuple(
         np.asarray(
-            _calculate_array(simulation, variable, map_to=map_to), dtype=np.float64
+            _calculate_array(simulation, variable, map_to=map_to, period=period),
+            dtype=np.float64,
         )
         for variable in variables
     )
@@ -10275,11 +10380,15 @@ def _combined_household_values(
     if less_than is not None:
         raw = raw < less_than
         if filter_variable is not None:
-            filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+            filter_values = _calculate_array(
+                simulation, filter_variable, map_to=map_to, period=period
+            )
             raw &= filter_values > 0
         raw = raw.astype(np.float64)
     elif filter_variable is not None:
-        filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+        filter_values = _calculate_array(
+            simulation, filter_variable, map_to=map_to, period=period
+        )
         raw = np.where(filter_values > 0, raw, 0)
 
     entity = map_to or entities[0]
@@ -10481,8 +10590,9 @@ def _compile_materialized_target_registry(
 ) -> tuple[TargetRegistry, dict[str, object]]:
     """Keep the targets whose measure and filter ``household_measures`` names.
 
-    ``household_measures`` names the target frame's household columns, or on
-    a cache hit the staged frame's household columns and the stored rows.
+    ``household_measures`` names the target frame's household columns and the
+    stored target rows, whether target compilation just computed the rows or
+    a cache hit read them.
     """
 
     available = frozenset(household_measures)
@@ -10506,24 +10616,33 @@ def _compile_materialized_target_registry(
     }
 
 
-def _targets_filtered_by_stored_rows(
+def _refuse_targets_filtered_by_stored_rows(
     registry: TargetRegistry, rows: TargetRows
-) -> list[str]:
-    """The registry's targets whose filter is a stored row, for messages.
+) -> None:
+    """Refuse the registry's targets whose filter is a stored row.
 
-    Calibration filters a target by a column of the target frame. A miss's
-    target frame holds every column target compilation writes, replacing a
-    staged column of the same name; a cache hit's frame holds only the staged
-    columns, and the file holds the written columns only as rows. So a hit
-    could not filter such a target by the values a miss filters it by, and
-    the target cache holds no registry with one.
+    Calibration filters a target by a column of the target frame, and the
+    target frame holds only the staged columns: target compilation keeps
+    each column it computes only as a target row. Such a target would be
+    filtered by a staged column of the same name, or skipped where there is
+    none, so it is refused, on a cache hit as on a miss. No US target has a
+    filter today.
     """
 
-    return [
+    filtered_by_rows = [
         f"{spec.name} (filter {spec.filter!r})"
         for spec in registry.specs
         if spec.filter is not None and spec.filter in rows
     ]
+    if filtered_by_rows:
+        raise RuntimeError(
+            "Targets whose filter is a column target compilation computes "
+            "cannot be calibrated: the target frame holds only the staged "
+            "columns, and target compilation keeps each column it computes "
+            "only as a target row. Declare these targets without that filter: "
+            + ", ".join(filtered_by_rows)
+            + "."
+        )
 
 
 def _load_or_materialize_target_frame(
@@ -10539,18 +10658,16 @@ def _load_or_materialize_target_frame(
     gate_congressional_district_targets: bool = True,
     target_compilation_workers: _TargetCompilationPooling | None = None,
 ) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
-    """The target frame, its target columns as sparse rows, registry and record.
+    """The target frame, the target values as sparse rows, registry and record.
 
     A cache hit (:func:`_read_target_frame_checkpoint`) returns the rows
     stored in ``target_frame_checkpoint_path`` with the staged frame
     ``base_frame``. Otherwise :func:`_materialize_target_frame_and_rows`
     computes them, in the worker pool when ``target_compilation_workers``
-    asks for it, the rows holding every household column it writes, and
+    asks for it, one row per household column it computes, and
     when a path is given the rows and the household weights are
     written to it, replacing any file there; the record names the schema
-    version of the file replaced, or ``None`` when there was none. No file is
-    written when a target's filter is a stored row
-    (:func:`_targets_filtered_by_stored_rows`); the record names those targets.
+    version of the file replaced, or ``None`` when there was none.
     """
     if (
         target_frame_checkpoint_path is not None
@@ -10600,19 +10717,7 @@ def _load_or_materialize_target_frame(
             target_compilation_workers=target_compilation_workers,
         )
     )
-    filtered_by_rows = _targets_filtered_by_stored_rows(registry, target_rows)
     if (
-        target_frame_checkpoint_path is not None
-        and target_frame_checkpoint_identity is not None
-        and filtered_by_rows
-    ):
-        checkpoint_payload = {
-            "enabled": True,
-            "status": "not_written",
-            "path": str(target_frame_checkpoint_path),
-            "targets_filtered_by_stored_rows": filtered_by_rows,
-        }
-    elif (
         target_frame_checkpoint_path is not None
         and target_frame_checkpoint_identity is not None
     ):
@@ -10663,13 +10768,13 @@ def _base_simulation_household_columns(
 ) -> dict[str, np.ndarray]:
     """Household target columns that one base simulation materializes.
 
-    Returns the columns in the order :func:`_materialize_target_frame` writes
-    them onto the household table. Each value is built from one household's
-    own persons, tax units and groups, collapsed onto that household and
-    masked by that household's own geography, so this function combines no
-    two households. Its engine dependencies can still aggregate across the
-    population; :func:`_materialize_base_simulation_columns` refuses the
-    watched aggregates when running more than one household batch.
+    Returns the columns for this simulation's households, in the order
+    :func:`_materialize_target_frame_and_rows` stores them as rows. Each value
+    is built from one household's own persons, tax units and groups, collapsed
+    onto that household and masked by that household's own geography, so this
+    function combines no two households. Its engine dependencies can still
+    aggregate across the population; :func:`_materialize_base_simulation_rows`
+    refuses the watched aggregates when running more than one household batch.
     """
 
     household = frame.table("household")
@@ -10822,12 +10927,14 @@ def _base_simulation_household_columns(
         map_to = spec.metadata.get("indicator_map_to")
         filter_variable = spec.metadata.get("indicator_filter_variable")
         less_than = _less_than_from_metadata(spec.metadata)
+        month_mean = _indicator_month_mean_from_metadata(spec.metadata)
         cache_key = (
             base_variables,
             mode,
             map_to or "",
             filter_variable or "",
             "" if less_than is None else str(less_than),
+            month_mean,
         )
         if cache_key not in direct_value_cache:
             variables_to_check = (
@@ -10836,16 +10943,31 @@ def _base_simulation_household_columns(
             )
             if any(variable not in system.variables for variable in variables_to_check):
                 continue
-            direct_value_cache[cache_key] = _combined_household_values(
-                frame=frame,
-                simulation=simulation,
-                system=system,
-                variables=base_variables,
-                tax_unit_positions=tax_unit_positions,
-                positive_indicator=mode == "indicator_sum",
-                map_to=map_to,
-                filter_variable=filter_variable,
-                less_than=less_than,
+            periods: tuple[int | str, ...] = (
+                tuple(f"{PERIOD}-{month:02d}" for month in range(1, 13))
+                if month_mean
+                else (PERIOD,)
+            )
+            # A month-mean indicator is the average over the year's months of
+            # the indicator at each month (microcosm#1713); the household
+            # collapse is linear, so averaging collapsed months is exact.
+            direct_value_cache[cache_key] = np.mean(
+                [
+                    _combined_household_values(
+                        frame=frame,
+                        simulation=simulation,
+                        system=system,
+                        variables=base_variables,
+                        tax_unit_positions=tax_unit_positions,
+                        positive_indicator=mode == "indicator_sum",
+                        map_to=map_to,
+                        filter_variable=filter_variable,
+                        less_than=less_than,
+                        period=period,
+                    )
+                    for period in periods
+                ],
+                axis=0,
             )
         values = direct_value_cache[cache_key]
         state_fips = spec.metadata.get("state_fips")
@@ -11060,15 +11182,22 @@ def _refuse_batch_baseline_branch_readers(
     )
 
 
-def _materialize_base_simulation_columns(
+#: The base simulation's household column that the JCT reform loop subtracts
+#: from each reform's household income tax. Target compilation keeps this one
+#: column whole for that loop; every other column is kept only as rows.
+_JCT_BASELINE_INCOME_TAX_COLUMN = "income_tax"
+
+
+def _materialize_base_simulation_rows(
     base_frame: Frame,
     target_specs: tuple,
     *,
     system,
     microsimulation_cls,
     maximum_microsim_batch_size: int | None,
+    target_rows: TargetRowAssembler,
     refuse_population_aggregates: bool | None = None,
-    target_rows: TargetRowAssembler | None = None,
+    whole_columns: Collection[str] = (),
 ) -> tuple[dict[str, np.ndarray], dict[str, object]]:
     """Run the target materializer's base simulation over household batches.
 
@@ -11083,9 +11212,13 @@ def _materialize_base_simulation_columns(
     stay within households. Each batch must preserve pool order, and all
     batches must return the same columns.
 
-    Returns the columns in write order, plus a receipt for the compilation
-    record. With ``target_rows``, each batch's columns are also added to it as
-    sparse rows, in the same order, before the batch's columns are deleted.
+    Each batch's household columns are added to ``target_rows`` as sparse
+    rows, in write order, and then deleted, so no full-length household column
+    is built for a target (decision 1.1 · 3). Only the columns named in
+    ``whole_columns`` are also kept for every household, as the batches write
+    them (:func:`_place_base_batch_columns`).
+
+    Returns those whole columns, plus a receipt for the compilation record.
     """
 
     n_households = base_frame.n("household")
@@ -11116,7 +11249,7 @@ def _materialize_base_simulation_columns(
         )
 
     column_order: tuple[str, ...] | None = None
-    columns: dict[str, np.ndarray] = {}
+    kept_columns: dict[str, np.ndarray] = {}
     for batch, household_positions in enumerate(batches, start=1):
         with automatic_gc_suspended():
             full_batch = len(household_positions) == n_households
@@ -11138,21 +11271,22 @@ def _materialize_base_simulation_columns(
                 refuse_population_aggregates=guard_armed,
             )
             column_order = _place_base_batch_columns(
-                columns,
+                kept_columns,
                 batch_columns,
                 household_positions,
                 n_households=n_households,
                 column_order=column_order,
+                target_rows=target_rows,
+                whole_columns=whole_columns,
             )
-            if target_rows is not None:
-                target_rows.add_batch(household_positions, batch_columns)
             del batch_columns, batch_frame
         collect_batch_garbage()
         _advance_work(pass_name="base", batch=batch, batches=len(batches))
     collect_pass_garbage()
 
     assert column_order is not None
-    return columns, _base_batching_receipt(
+    _refuse_missing_whole_columns(whole_columns, column_order)
+    return kept_columns, _base_batching_receipt(
         batches,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
         n_households=n_households,
@@ -11262,15 +11396,25 @@ def _base_batch_household_columns(
 
 
 def _place_base_batch_columns(
-    columns: dict[str, np.ndarray],
+    kept_columns: dict[str, np.ndarray],
     batch_columns: Mapping[str, np.ndarray],
     household_positions: np.ndarray,
     *,
     n_households: int,
     column_order: tuple[str, ...] | None,
+    target_rows: TargetRowAssembler,
+    whole_columns: Collection[str],
 ) -> tuple[str, ...]:
-    """Write one batch's base columns at their households' pool positions in
-    ``columns``; return the column order every batch must share."""
+    """Add one batch's base columns to ``target_rows`` as sparse rows, in
+    write order, and write those named in ``whole_columns`` at their
+    households' pool positions in ``kept_columns``; return the column order
+    every batch must share.
+
+    Only the ``whole_columns`` are kept for every household, so no
+    full-length household column is built for a target (decision 1.1 · 3).
+    The serial base pass and the pool's build process both place each batch
+    with this.
+    """
     full_batch = len(household_positions) == n_households
     if column_order is None:
         column_order = tuple(batch_columns)
@@ -11287,20 +11431,36 @@ def _place_base_batch_columns(
                 f"{values.shape} for a batch of "
                 f"{len(household_positions)} households."
             )
+        if column not in whole_columns:
+            continue
         if full_batch:
-            columns[column] = values
+            kept_columns[column] = values
             continue
         # Write each batch straight into its pool-length column, so no
         # per-batch slices are kept for a final concatenate. A dtype change
         # promotes by ``np.result_type``, as a concatenate would.
-        pool_values = columns.get(column)
+        pool_values = kept_columns.get(column)
         if pool_values is None:
             pool_values = np.empty(n_households, dtype=values.dtype)
         elif pool_values.dtype != values.dtype:
             pool_values = pool_values.astype(np.result_type(pool_values, values))
         pool_values[household_positions] = values
-        columns[column] = pool_values
+        kept_columns[column] = pool_values
+    target_rows.add_batch(household_positions, batch_columns)
     return column_order
+
+
+def _refuse_missing_whole_columns(
+    whole_columns: Collection[str], column_order: tuple[str, ...]
+) -> None:
+    """Refuse a base pass that wrote none of a column target compilation
+    keeps whole."""
+    missing_whole_columns = sorted(set(whole_columns) - set(column_order))
+    if missing_whole_columns:
+        raise RuntimeError(
+            "The base simulation wrote no household column "
+            f"{missing_whole_columns}, which target compilation reads whole."
+        )
 
 
 #: The directory in a build's ``--out`` in which target compilation in the
@@ -11324,7 +11484,7 @@ class _TargetCompilationPooling:
     """A request to compile targets in the shared worker pool.
 
     The release build and its export audit pass one to
-    :func:`_materialize_target_frame` (:func:`_target_compilation_pooling`);
+    :func:`_materialize_target_frame_and_rows` (:func:`_target_compilation_pooling`);
     every other caller passes none and compiles in its own process. With a
     request, compilation plans its workers from ``environment``
     (``MICROCOSM_BUILD_ENGINE_WORKERS``, ``MICROCOSM_MEMORY_BUDGET``,
@@ -11617,24 +11777,26 @@ def _compile_targets_in_pool(
     refuse_population_aggregates: bool | None,
     reforms: Sequence[SimpleTaxExpenditureReform],
     reform_compiled: Callable[[SimpleTaxExpenditureReform, np.ndarray], None],
-    target_rows: TargetRowAssembler | None = None,
+    target_rows: TargetRowAssembler,
+    whole_columns: Collection[str] = (),
 ) -> tuple[dict[str, np.ndarray], dict[str, object], dict[str, object]]:
     """Run the base pass and the passes of ``reforms`` in the shared pool.
 
     Each household batch is written once to its own file; the units
     (:func:`target_compilation_units`) are each base batch, then each run of
     ``REFORM_UNIT_BATCHES`` consecutive batches of each reform, in the serial
-    loop's order. Results are placed in unit order: a base batch's columns at
-    their households' pool positions, as the serial loop places them, and a
-    reform batch's ``income_tax`` likewise; ``reform_compiled(reform_spec,
-    values)`` is called as each reform's last unit is placed. The first
-    failure in unit order is raised as the serial loop would raise it
-    (:func:`_raise_pool_unit_failure`). The batch files are removed
-    when this returns or raises. With ``target_rows``, each base batch's
-    columns are also added to it as sparse rows as they are placed.
+    loop's order. Results are placed in unit order: a base batch's columns
+    are added to ``target_rows`` as sparse rows, and those named in
+    ``whole_columns`` written at their households' pool positions, as the
+    serial loop places them (:func:`_place_base_batch_columns`); a reform
+    batch's ``income_tax`` is written at its households' positions, and
+    ``reform_compiled(reform_spec, values)`` is called as each reform's last
+    unit is placed. The first failure in unit order is raised as the serial
+    loop would raise it (:func:`_raise_pool_unit_failure`). The batch files
+    are removed when this returns or raises.
 
-    Returns the base columns in write order, the base pass's receipt (the
-    serial loop's) and the record's ``units`` and ``pool``.
+    Returns the whole base columns, the base pass's receipt (the serial
+    loop's) and the record's ``units`` and ``pool``.
     """
     n_households = base_frame.n("household")
     household_ids = base_frame.table("household")["household_id"].to_numpy()
@@ -11684,7 +11846,7 @@ def _compile_targets_in_pool(
             f"households, on up to {settings.workers} pool worker(s).",
             flush=True,
         )
-        columns: dict[str, np.ndarray] = {}
+        kept_columns: dict[str, np.ndarray] = {}
         column_order: tuple[str, ...] | None = None
         reform_values: dict[str, np.ndarray] = {}
         with WorkerPool(
@@ -11717,14 +11879,14 @@ def _compile_targets_in_pool(
                     (batch_columns,) = result.values
                     del result
                     column_order = _place_base_batch_columns(
-                        columns,
+                        kept_columns,
                         batch_columns,
                         batches[unit.batch_start],
                         n_households=n_households,
                         column_order=column_order,
+                        target_rows=target_rows,
+                        whole_columns=whole_columns,
                     )
-                    if target_rows is not None:
-                        target_rows.add_batch(batches[unit.batch_start], batch_columns)
                     del batch_columns
                     _advance_work(
                         pass_name="base", batch=unit.batch_stop, batches=len(batches)
@@ -11757,6 +11919,7 @@ def _compile_targets_in_pool(
         remove_batch_files()
     collect_pass_garbage()
     assert column_order is not None
+    _refuse_missing_whole_columns(whole_columns, column_order)
     receipt = _base_batching_receipt(
         batches,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
@@ -11773,7 +11936,7 @@ def _compile_targets_in_pool(
         },
         "pool": pool_report_record(report),
     }
-    return columns, receipt, record
+    return kept_columns, receipt, record
 
 
 class _ReformIncomeTaxCache:
@@ -11874,7 +12037,7 @@ class _ReformIncomeTaxCache:
         entry["path"] = str(cache_path)
 
 
-def _materialize_target_frame(
+def _materialize_target_frame_and_rows(
     base_frame: Frame,
     target_specs: tuple,
     *,
@@ -11884,23 +12047,30 @@ def _materialize_target_frame(
     gate_congressional_district_targets: bool = False,
     refuse_population_aggregates: bool | None = None,
     target_compilation_workers: _TargetCompilationPooling | None = None,
-    target_rows: TargetRowAssembler | None = None,
-) -> tuple[Frame, TargetRegistry, dict[str, object]]:
+) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
     """Compile ``target_specs`` on ``base_frame``: the base pass's household
-    columns, then each requested JCT reform's change in household
+    target values, then each requested JCT reform's change in household
     ``income_tax``, from the reform cache where it holds them.
+
+    The values are returned as sparse rows, one per household column target
+    compilation computes, in write order: the base pass's columns batch by
+    batch, then one row per requested JCT reform, in request order. Each is
+    float64, without its zeros, with int32 indices (decision 1.1 · 3). No
+    full-length household column is built for a target; the JCT loop alone
+    keeps the base income tax whole.
+
+    The target frame holds ``base_frame``'s tables and household weights, as a
+    target cache hit does. The registry keeps the targets whose measure and
+    filter are a row or a household column, and a target whose filter is a
+    row is refused (:func:`_refuse_targets_filtered_by_stored_rows`).
 
     Without ``target_compilation_workers`` every pass runs in this process,
     batch by batch. With one (the release build and its export audit,
     tracker task 2.3 · 1), the worker plan chooses this process or the shared
     worker pool (:func:`_compile_targets_in_pool`), and the record gains a
     ``target_compilation_workers`` block: the plan, the units and the pool's
-    report. The frame, the registry and the rest of the record are the same
-    either way.
-
-    With ``target_rows``, every household column written here is also added
-    to it as a sparse row, in write order: the base pass's columns batch by
-    batch, then one row per requested JCT reform, in the reform loop's order.
+    report. The frame, the rows, the registry and the rest of the record are
+    the same either way.
     """
     if (
         target_materialization_cache_dir is not None
@@ -11951,23 +12121,24 @@ def _materialize_target_frame(
                 f"left in {leftover}.",
                 flush=True,
             )
+    target_rows = TargetRowAssembler(
+        base_frame.table("household")["household_id"].to_numpy()
+    )
     cache = _ReformIncomeTaxCache(
         target_materialization_cache_dir,
         target_materialization_cache_context,
         n_households=n_households,
     )
     if plan is None or plan.serial:
-        materialized, base_simulation_batching, jct_reform_families_simulated = (
-            _compile_targets_here(
-                base_frame,
-                target_specs,
-                requested_reforms=requested_reforms,
-                cache=cache,
-                maximum_microsim_batch_size=maximum_microsim_batch_size,
-                refuse_population_aggregates=refuse_population_aggregates,
-                batch_count=batch_count,
-                target_rows=target_rows,
-            )
+        base_simulation_batching, jct_reform_families_simulated = _compile_targets_here(
+            base_frame,
+            target_specs,
+            requested_reforms=requested_reforms,
+            cache=cache,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            refuse_population_aggregates=refuse_population_aggregates,
+            batch_count=batch_count,
+            target_rows=target_rows,
         )
         pool_record: dict[str, object] = {"units": None, "pool": None}
     else:
@@ -11993,7 +12164,7 @@ def _materialize_target_frame(
             cache.write(reform_spec, values)
             reform_values[reform_spec.measure] = values
 
-        base_columns, base_simulation_batching, pool_record = _compile_targets_in_pool(
+        whole_columns, base_simulation_batching, pool_record = _compile_targets_in_pool(
             base_frame,
             target_specs,
             pooling=target_compilation_workers,
@@ -12003,37 +12174,34 @@ def _materialize_target_frame(
             reforms=tuple(to_compile),
             reform_compiled=reform_compiled,
             target_rows=target_rows,
+            whole_columns=(_JCT_BASELINE_INCOME_TAX_COLUMN,),
         )
-        materialized = {
-            entity: base_frame.table(entity).copy() for entity in base_frame.entities
-        }
-        hh = materialized["household"]
-        for column in tuple(base_columns):
-            hh[column] = base_columns.pop(column)
-        del base_columns
-        base_income_tax_household = hh["income_tax"].to_numpy(dtype=np.float64)
-        # In the serial loop's order, which is the columns' order.
+        base_income_tax_household = np.asarray(
+            whole_columns.pop(_JCT_BASELINE_INCOME_TAX_COLUMN), dtype=np.float64
+        )
+        del whole_columns
+        # In the serial loop's order, which is the rows' order.
         for reform_spec in requested_reforms:
-            jct_values = (
-                reform_values.pop(reform_spec.measure) - base_income_tax_household
+            target_rows.add_row(
+                reform_spec.measure,
+                reform_values.pop(reform_spec.measure) - base_income_tax_household,
             )
-            hh[reform_spec.measure] = jct_values
-            if target_rows is not None:
-                target_rows.add_row(reform_spec.measure, jct_values)
-            del jct_values
+        del base_income_tax_household
         jct_reform_families_simulated = len(to_compile)
+    rows = target_rows.finish()
 
     target_frame = Frame(
-        materialized,
+        {entity: base_frame.table(entity) for entity in base_frame.entities},
         US_SCHEMA,
         {"household": base_frame.weights_for("household")},
         base_frame.strata,
     )
     registry, compilation = _compile_materialized_target_registry(
-        target_frame.table("household").columns,
+        (*target_frame.table("household").columns, *rows.names),
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
+    _refuse_targets_filtered_by_stored_rows(registry, rows)
     compilation = {
         **compilation,
         "target_materialization_cache": cache.stats,
@@ -12058,11 +12226,7 @@ def _materialize_target_frame(
             "plan": plan.record(),
             **pool_record,
         }
-    return (
-        target_frame,
-        registry,
-        compilation,
-    )
+    return target_frame, rows, registry, compilation
 
 
 def _compile_targets_here(
@@ -12074,36 +12238,32 @@ def _compile_targets_here(
     maximum_microsim_batch_size: int | None,
     refuse_population_aggregates: bool | None,
     batch_count: int,
-    target_rows: TargetRowAssembler | None = None,
-) -> tuple[dict[str, pd.DataFrame], dict[str, object], int]:
+    target_rows: TargetRowAssembler,
+) -> tuple[dict[str, object], int]:
     """The serial loop: the base pass, then each requested reform's pass the
-    cache does not hold, in this process. Returns the materialized tables,
-    the base pass's receipt and the reform passes run. With ``target_rows``,
-    each household column it writes is also added to it as a sparse row."""
+    cache does not hold, in this process. Every household column computed is
+    added to ``target_rows`` as a sparse row, in write order; only the base
+    income tax is kept whole, for the reform loop. Returns the base pass's
+    receipt and the reform passes run."""
     from policyengine_us import CountryTaxBenefitSystem, Microsimulation
 
     system = CountryTaxBenefitSystem()
     n_households = base_frame.n("household")
     # The base simulation uses the JCT reform loop's household partition.
-    base_columns, base_simulation_batching = _materialize_base_simulation_columns(
+    whole_columns, base_simulation_batching = _materialize_base_simulation_rows(
         base_frame,
         target_specs,
         system=system,
         microsimulation_cls=Microsimulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
-        refuse_population_aggregates=refuse_population_aggregates,
         target_rows=target_rows,
+        refuse_population_aggregates=refuse_population_aggregates,
+        whole_columns=(_JCT_BASELINE_INCOME_TAX_COLUMN,),
     )
-
-    materialized = {
-        entity: base_frame.table(entity).copy() for entity in base_frame.entities
-    }
-    hh = materialized["household"]
-    for column in tuple(base_columns):
-        hh[column] = base_columns.pop(column)
-    del base_columns
-
-    base_income_tax_household = hh["income_tax"].to_numpy(dtype=np.float64)
+    base_income_tax_household = np.asarray(
+        whole_columns.pop(_JCT_BASELINE_INCOME_TAX_COLUMN), dtype=np.float64
+    )
+    del whole_columns
     jct_reform_families_simulated = 0
     for reform_spec in requested_reforms:
         reform_income_tax = cache.read(reform_spec)
@@ -12125,50 +12285,13 @@ def _compile_targets_here(
             )
             jct_reform_families_simulated += 1
             cache.write(reform_spec, reform_income_tax)
-        jct_values = reform_income_tax - base_income_tax_household
-        hh[reform_spec.measure] = jct_values
-        if target_rows is not None:
-            target_rows.add_row(reform_spec.measure, jct_values)
-        del reform_income_tax, jct_values
+        target_rows.add_row(
+            reform_spec.measure, reform_income_tax - base_income_tax_household
+        )
+        del reform_income_tax
         collect_batch_garbage()
-    return materialized, base_simulation_batching, jct_reform_families_simulated
-
-
-def _materialize_target_frame_and_rows(
-    base_frame: Frame,
-    target_specs: tuple,
-    *,
-    maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
-    target_materialization_cache_dir: Path | None = None,
-    target_materialization_cache_context: Mapping[str, object] | None = None,
-    gate_congressional_district_targets: bool = False,
-    refuse_population_aggregates: bool | None = None,
-    target_compilation_workers: _TargetCompilationPooling | None = None,
-) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
-    """:func:`_materialize_target_frame`, plus its columns as sparse rows.
-
-    The target frame, registry and compilation record are the ones
-    :func:`_materialize_target_frame` returns, in this process or in the
-    shared worker pool as ``target_compilation_workers`` asks. The rows hold
-    every household column it writes, in write order, each without its zeros,
-    as float64 values with int32 indices (decision 1.1 · 3).
-    """
-
-    assembler = TargetRowAssembler(
-        base_frame.table("household")["household_id"].to_numpy()
-    )
-    target_frame, registry, compilation = _materialize_target_frame(
-        base_frame,
-        target_specs,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
-        target_materialization_cache_dir=target_materialization_cache_dir,
-        target_materialization_cache_context=target_materialization_cache_context,
-        gate_congressional_district_targets=gate_congressional_district_targets,
-        refuse_population_aggregates=refuse_population_aggregates,
-        target_compilation_workers=target_compilation_workers,
-        target_rows=assembler,
-    )
-    return target_frame, assembler.finish(), registry, compilation
+    del base_income_tax_household
+    return base_simulation_batching, jct_reform_families_simulated
 
 
 def _target_spec_is_materialized(spec, household_measures: frozenset[str]) -> bool:
@@ -14541,20 +14664,13 @@ def _select_target_surface(
     drops every spec ``is_congressional_district_target`` classifies as
     congressional-district (CD geography rows and rows sourced from the SOI
     CD file, whatever their geography), which leaves the country and state
-    rows of every family. It also drops the rows that a known gap of
-    ``us/cross_grain_declarations.json`` holds out of the national solve
-    (microcosm#1760); the receipt counts them apart, and only when there are
-    any. The target-parity and profile-coverage gates run on the full compiled
-    surface before this selection, so a dropped family is still proven
-    compiled.
+    rows of every family. The target-parity and profile-coverage gates run on
+    the full compiled surface before this selection, so a dropped family is
+    still proven compiled.
     """
 
-    from microcosm.build.us_runtime.fiscal_targets import (
-        us_target_is_held_out_known_gap,
-    )
     from microcosm.build.us_runtime.target_sets import (
         CONGRESSIONAL_DISTRICT_PREDICATE,
-        HELD_OUT_KNOWN_GAP_PREDICATE,
         NATIONAL_PRODUCT,
         us_target_set_declaration,
     )
@@ -14570,43 +14686,33 @@ def _select_target_surface(
         specs,
         predicates={
             CONGRESSIONAL_DISTRICT_PREDICATE: _target_is_congressional_district,
-            HELD_OUT_KNOWN_GAP_PREDICATE: us_target_is_held_out_known_gap,
         },
     ).specs
     if not kept:
         raise ValueError(f"Target surface {mode!r} keeps no targets.")
     kept_ids = {id(spec) for spec in kept}
     dropped = [spec for spec in specs if id(spec) not in kept_ids]
-    # Each dropped row is counted by the exclusion that names it, a district
-    # row first. A dropped row that neither names is refused, so the receipt
-    # stays exact if the mode gains a clause that drops other rows.
+    # Each dropped row is counted by the exclusion that names it. A dropped row
+    # that it does not name is refused, so the receipt stays exact if the mode
+    # gains a clause that drops other rows.
     districts = [spec for spec in dropped if _target_is_congressional_district(spec)]
-    held_out = [
-        spec
-        for spec in dropped
-        if not _target_is_congressional_district(spec)
-        and us_target_is_held_out_known_gap(spec)
-    ]
-    unnamed = len(dropped) - len(districts) - len(held_out)
+    unnamed = len(dropped) - len(districts)
     if unnamed:
         raise ValueError(
-            f"Target surface {mode!r} dropped {unnamed} target(s) that neither "
-            "of its exclusions names."
+            f"Target surface {mode!r} dropped {unnamed} target(s) that its "
+            "exclusion does not name."
         )
     return kept, {
         "mode": mode,
         "compiled_targets": len(specs),
         "calibrated_targets": len(kept),
         "dropped_congressional_district_targets": len(districts),
-        # Present only when a known gap holds rows out, so the receipt of a
-        # surface with none is unchanged.
-        **({"held_out_known_gap_targets": len(held_out)} if held_out else {}),
     }
 
 
 CONGRESSIONAL_DISTRICT_SOURCE_ALIASES = (
     "census-acs-s0101-congressional-district-age-2024",
-    "soi-congressional-district-2022",
+    "soi-congressional-district-2023",
 )
 
 
@@ -15624,6 +15730,44 @@ def _state_income_tax_target_sum(result) -> float:
     )
 
 
+def _exported_target_values(
+    target_rows: TargetRows, target_frame: Frame, targets: Sequence
+) -> tuple[float, ...]:
+    """Each target's weighted total, as calibration compiles the target.
+
+    A target whose measure is a stored row reads that row, laid out over
+    every household one row at a time and summed with the household weights
+    exactly as ``Target.achieved_value`` sums a household column, so the
+    total is the bytes the column gave; a NaN or infinite value is kept, as
+    the column held it. Such a target must be measured on households without
+    a filter, as calibration requires. Every other target is evaluated by
+    ``Target.achieved_value`` on ``target_frame``, which holds the staged
+    columns, as calibration compiles it from the frame.
+    """
+
+    household_weights = np.asarray(
+        target_frame.weights_for("household").values, dtype=np.float64
+    )
+    values: list[float] = []
+    for target in targets:
+        if isinstance(target.measure, str) and target.measure in target_rows:
+            if target.entity != "household" or target.filter is not None:
+                raise ValueError(
+                    f"{target.row_name} reads the target row {target.measure!r} "
+                    "but is measured on another entity or has a filter; "
+                    "calibration refuses such a target."
+                )
+            row = household_values(target_rows, target.measure)
+            values.append(float((row * household_weights).sum()))
+        else:
+            values.append(
+                target.achieved_value(
+                    target_frame, target_frame.weights_for(target.entity).values
+                )
+            )
+    return tuple(values)
+
+
 def _assert_export_matches_calibration(
     dataset_path: Path,
     result,
@@ -15632,11 +15776,13 @@ def _assert_export_matches_calibration(
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     target_compilation_workers: _TargetCompilationPooling | None = None,
 ) -> None:
-    target_frame, registry, compilation = _materialize_target_frame(
-        _load_frame(dataset_path),
-        target_specs,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
-        target_compilation_workers=target_compilation_workers,
+    target_frame, target_rows, registry, compilation = (
+        _materialize_target_frame_and_rows(
+            _load_frame(dataset_path),
+            target_specs,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            target_compilation_workers=target_compilation_workers,
+        )
     )
     dropped = compilation.get("dropped_target_names") or []
     if dropped:
@@ -15647,16 +15793,16 @@ def _assert_export_matches_calibration(
     diagnostics_by_name = {
         diagnostic.name: diagnostic for diagnostic in result.diagnostics
     }
+    targets = tuple(registry.to_target_set())
+    exported_values = _exported_target_values(target_rows, target_frame, targets)
+    del target_rows
     failures = []
-    for target in registry.to_target_set():
+    for target, observed in zip(targets, exported_values, strict=True):
         diagnostic = diagnostics_by_name.get(target.row_name)
         if diagnostic is None:
             failures.append(f"{target.row_name} missing from calibration diagnostics")
             continue
         expected = float(diagnostic.final_estimate)
-        observed = target.achieved_value(
-            target_frame, target_frame.weights_for(target.entity).values
-        )
         tolerance = max(
             abs(expected) * POST_EXPORT_RELATIVE_TOLERANCE,
             POST_EXPORT_ABSOLUTE_TOLERANCE,
@@ -16147,6 +16293,41 @@ def _write_medicare_irmaa_holdout(
         )
     write_medicare_irmaa_holdout(
         payload, release_dir / "us_medicare_irmaa_holdout.json"
+    )
+
+
+def _write_snap_caseload_composition_holdout(
+    *,
+    release_dir: Path,
+    dataset_path: Path,
+    release_id: str,
+    post_export_scorer: _HouseholdBatchedPostExportScorer | None = None,
+    baseline_plan: Sequence[PostExportKey] | None = None,
+    maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+) -> None:
+    """Report held-out SNAP composition and take-up; never refuses a release."""
+    try:
+        payload = _score_post_export_consumer(
+            "snap_caseload_composition_holdout",
+            _snap_caseload_composition_holdout_consumer,
+            dataset_path=dataset_path,
+            post_export_scorer=post_export_scorer,
+            baseline_plan=baseline_plan,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+        )
+        payload["release_id"] = release_id
+    except (HouseholdBatchFileError, WorkerPoolError):
+        # The scored file's integrity, or the worker pool's failure to score
+        # it, not a measurement: it stops certification.
+        raise
+    except Exception as error:
+        # Reporting is observational, including an unavailable measurement.
+        # It must not introduce a new release refusal or calibration target.
+        payload = snap_caseload_composition_holdout_unavailable(
+            error, period=PERIOD, release_id=release_id
+        )
+    write_snap_caseload_composition_holdout(
+        payload, release_dir / "us_snap_caseload_composition_holdout.json"
     )
 
 
@@ -16863,6 +17044,20 @@ def _build_manifests(
                     )
                 }
                 if (release_dir / "us_medicare_irmaa_holdout.json").exists()
+                else {}
+            ),
+            **(
+                {
+                    "us_snap_caseload_composition_holdout": _artifact_entry(
+                        "us_snap_caseload_composition_holdout.json",
+                        _sha256(
+                            release_dir / "us_snap_caseload_composition_holdout.json"
+                        ),
+                        kind="diagnostics",
+                        revision=release_id,
+                    )
+                }
+                if (release_dir / "us_snap_caseload_composition_holdout.json").exists()
                 else {}
             ),
             **(
@@ -17717,6 +17912,9 @@ US_STAGING_RESULT_FILES: Mapping[str, _StagedResultFile] = {
         "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
     ),
     "us_population_structure_holdout": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_snap_caseload_composition_holdout": _StagedResultFile(
         "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
     ),
     "us_snap_state_take_up": _StagedResultFile(
@@ -19608,6 +19806,7 @@ US_CERTIFICATION_OUTPUT_FILES = (
     "demographics.json",
     "us_ssi_social_security_holdout.json",
     "us_medicare_irmaa_holdout.json",
+    "us_snap_caseload_composition_holdout.json",
     "us_population_structure_holdout.json",
     "us_source_coverage.json",
     "us_take_up_participation.json",
@@ -25998,6 +26197,24 @@ def _certify_us_build(
             telemetry.attach_artifact(
                 "us_medicare_irmaa_holdout",
                 release_dir / "us_medicare_irmaa_holdout.json",
+            )
+            telemetry.stage(
+                "snap_caseload_composition_holdout",
+                message="Writing held-out SNAP caseload composition and take-up.",
+            )
+        _write_snap_caseload_composition_holdout(
+            release_dir=release_dir,
+            dataset_path=dataset_path,
+            release_id=release_id,
+            post_export_scorer=post_export_scorer,
+            baseline_plan=post_export_scoring_plan.baseline_plan(
+                "snap_caseload_composition_holdout"
+            ),
+        )
+        if telemetry is not None:
+            telemetry.attach_artifact(
+                "us_snap_caseload_composition_holdout",
+                release_dir / "us_snap_caseload_composition_holdout.json",
             )
         # Every post-export engine stage has run; remove the scorer's batch files.
         # The manifest must pin the bytes those stages scored, and both manifests

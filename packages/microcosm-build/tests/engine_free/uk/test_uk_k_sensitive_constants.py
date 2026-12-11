@@ -41,6 +41,7 @@ from microcosm.build.uk_runtime import (
     spi_benefit_coherence,
     spi_employment_shell,
     spi_rank_transport,
+    spi_spine,
     stage_health,
     support_clip,
     uc_capital_coherence,
@@ -300,6 +301,37 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
             "the heaviest whole households tried for the exact-total "
             "correction; they cover fewer sources at K clones, and the "
             "correction they place is of rounding size"
+        ),
+    ),
+    KSensitiveConstant(
+        name="SPI dominant-draw minimum carrying copies",
+        where=(
+            "spi_spine.SPI_SPINE_DOMINANT_DRAW_REDRAW['minimum_carrying_copies'] "
+            "(spi_rank_transport.redraw_dominant_identity_draws)"
+        ),
+        read=lambda: spi_spine.SPI_SPINE_DOMINANT_DRAW_REDRAW[
+            "minimum_carrying_copies"
+        ],
+        value=20,
+        counts="source count",
+        treatment="per clone",
+        reason=(
+            "the redraw rule judges each geographic clone on its own copies, "
+            "counted in distinct source households; every clone draws its own "
+            "share of copies, so a clone holds about the one-clone carriers at "
+            "any K (microcosm#1765)"
+        ),
+    ),
+    KSensitiveConstant(
+        name="SPI dominant-draw maximum copy share",
+        where="spi_spine.SPI_SPINE_DOMINANT_DRAW_REDRAW['maximum_copy_share']",
+        read=lambda: spi_spine.SPI_SPINE_DOMINANT_DRAW_REDRAW["maximum_copy_share"],
+        value=0.5,
+        counts="share",
+        treatment="invariant",
+        reason=(
+            "a share of one clone's drawn mass, which K clones at 1 / K of "
+            "their weight leave as it was (microcosm#1765)"
         ),
     ),
     KSensitiveConstant(
@@ -774,8 +806,10 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         reason=(
             "the rows each area must hold on the dense pool, which is the "
             "bound spine with its K clones (#931), so an area holds K times "
-            "its rows at one clone; releases run at the doctrine's K = 15 "
-            "only, the count the floor was set at"
+            "its rows at one clone; "
+            "releases run at the doctrine's K only, and the floor was set "
+            "at K = 15 on one FRS year, whose candidate rows K = 5 on three "
+            "pooled years exceeds by a fifth (microcosm#1765)"
         ),
         gate_parameters=frozenset({("uk_local_area_support", "minimum_rows")}),
     ),
@@ -793,8 +827,10 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         reason=(
             "each area's effective sample size over its household rows on the "
             "dense pool, where a source's K clones are K rows at 1 / K of its "
-            "weight, so it grows with K as the row floor does; releases run "
-            "at the doctrine's K = 15 only, the count the floor was set at"
+            "weight, so it grows with K as the row floor does; "
+            "releases run at the doctrine's K only, and the floor was set "
+            "at K = 15 on one FRS year, whose candidate rows K = 5 on three "
+            "pooled years exceeds by a fifth (microcosm#1765)"
         ),
     ),
     KSensitiveConstant(
@@ -812,8 +848,10 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
             "the distinct true sources each area must hold: a source counts "
             "once in an area however many of its clones land there, but its "
             "K clones are placed apart, so an area meets more sources as K "
-            "grows; releases run at the doctrine's K = 15 only, the count the "
-            "floor was set at"
+            "grows; "
+            "releases run at the doctrine's K only, and the floor was set "
+            "at K = 15 on one FRS year, whose candidate rows K = 5 on three "
+            "pooled years exceeds by a fifth (microcosm#1765)"
         ),
         gate_parameters=frozenset(
             {("uk_local_area_support", "minimum_distinct_sources")}

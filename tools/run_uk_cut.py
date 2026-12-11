@@ -12,11 +12,12 @@ can cut at the policyengine-uk version their checkout locks::
     uv run --no-sync python tools/run_uk_cut.py preflight --label sat24
     uv run --no-sync python tools/run_uk_cut.py all --label sat24
     uv run --no-sync python tools/run_uk_cut.py all --label sat24 --publish
-    uv run --no-sync python tools/run_uk_cut.py dense-spine --label k15
+    uv run --no-sync python tools/run_uk_cut.py dense-spine --label k5-pooled
 
 ``dense-spine`` builds only the dense line's spine (microcosm#931): a
-release candidate at the local doctrine's geographic clones, on the same
-pinned inputs, with the spine's per-node memory profile beside it, in
+release candidate at the local doctrine's geographic clones and FRS years
+(microcosm#1765), on the same pinned inputs, with the spine's per-node
+memory profile beside it, in
 ``<cut>/dense-spine/``. It needs no reference, emitter or publication
 access, and it fetches every input but the Chronicle artifact. Once the
 spine is done it links the files a dense build binds, and the profile, into
@@ -80,7 +81,7 @@ import sys
 import tempfile
 import time
 import zipfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -135,9 +136,12 @@ PUBLISHER_MODULE = "microcosm.build.release_publication"
 #: built elsewhere is handed over (``dense-spine``'s printed upload).
 BUILD_INPUTS_REPO = "policyengine/microcosm-uk-build-inputs"
 #: The inputs a spine reads: every declared source but the Chronicle
-#: artifact, which only the national and dense calibrations read.
+#: artifact, which only the national and dense calibrations read. A cut
+#: fetches only the FRS years its recipe pools (:func:`recipe_input_keys`).
 SPINE_INPUT_KEYS = frozenset(
     {
+        "frs_2022_23",
+        "frs_2023_24",
         "frs_2024_25",
         "spi_2023_24",
         "was_round_8",
@@ -193,6 +197,8 @@ class InputSource:
     archive_sha256: str | None = None
     url: str | None = None
     upload_note: str | None = None
+    #: The FRS vintage an FRS source holds; None for every other source.
+    frs_vintage: str | None = None
 
 
 def _sha256_file(path: Path) -> str:
@@ -218,8 +224,10 @@ def committed_source_pins(uk_dir: Path = UK_DIR) -> dict[str, dict[str, Any]]:
     """Every file pin in ``source_stages.json``, by file name.
 
     Tabs are named by ``filename`` or ``locator``; the HMRC workbook by its
-    URL, whose last segment is its file name. A name pinned twice must carry
-    the same digest.
+    URL, whose last segment is its file name. A raw FRS tab is named by its
+    vintage and file name, ``<vintage>/<file>``, since every pinned FRS
+    vintage has an ``adult.tab`` or ``adult_v2.tab`` of its own
+    (microcosm#1765). A name pinned twice must carry the same digest.
     """
 
     stages = json.loads((uk_dir / "source_stages.json").read_text())
@@ -227,6 +235,8 @@ def committed_source_pins(uk_dir: Path = UK_DIR) -> dict[str, dict[str, Any]]:
     for artifact in _walk_artifacts(stages):
         raw = str(artifact.get("filename") or artifact.get("locator"))
         name = raw.rsplit("/", 1)[-1]
+        if artifact.get("role") == "frs_table":
+            name = f"{artifact['vintage']}/{name}"
         pin = {
             "sha256": str(artifact["sha256"]),
             "size_bytes": artifact.get("size_bytes"),
@@ -312,6 +322,30 @@ def _check_pin_selectors(raw: Mapping[str, Any]) -> None:
             raise CutError(f"{raw['key']}: unknown pin selector {name}={value!r}.")
 
 
+def _stage_pin_name(raw: Mapping[str, Any], member: str) -> str:
+    """The name ``committed_source_pins`` gives a source's member: an FRS
+    source's tabs are named under the source's vintage."""
+
+    vintage = raw.get("vintage")
+    return f"{vintage}/{member}" if vintage else member
+
+
+def _frs_release_entry(
+    frs_release: Mapping[str, Any], raw: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    """The ``frs_release.json`` entry of the vintage a source names."""
+
+    vintage = raw.get("vintage")
+    entries = [
+        entry for entry in frs_release["releases"] if entry["vintage"] == vintage
+    ]
+    if len(entries) != 1:
+        raise CutError(
+            f"{raw['key']}: uk/frs_release.json pins no vintage {vintage!r}."
+        )
+    return entries[0]
+
+
 def load_input_sources(
     manifest_path: Path = CUT_INPUTS, uk_dir: Path = UK_DIR
 ) -> list[InputSource]:
@@ -361,8 +395,8 @@ def load_input_sources(
                 files.append(PinnedFile(member, digest))
             elif member in extra:
                 files.append(PinnedFile(member, extra[member]["sha256"]))
-            elif member in stage_pins:
-                pin = stage_pins[member]
+            elif _stage_pin_name(raw, member) in stage_pins:
+                pin = stage_pins[_stage_pin_name(raw, member)]
                 files.append(PinnedFile(member, pin["sha256"], pin["size_bytes"]))
                 url = url or pin["url"]
             else:
@@ -371,12 +405,12 @@ def load_input_sources(
                     "pinned in source_stages.json, chronicle_feed.json or gates.json."
                 )
         if raw.get("archive_sha256_pin") == "frs_release":
-            acquisition = frs_release["acquisition"]
+            acquisition = _frs_release_entry(frs_release, raw)["acquisition"]
             archive_sha256 = acquisition["zip_sha256"]
             if acquisition["huggingface_revision"] != revision:
-                raise CutError(
-                    "frs_2024_25 revision disagrees with uk/frs_release.json."
-                )
+                raise CutError(f"{key} revision disagrees with uk/frs_release.json.")
+            if acquisition["zip_filename"] != raw.get("filename"):
+                raise CutError(f"{key} zip name disagrees with uk/frs_release.json.")
         if raw["kind"] == "url" and not url:
             raise CutError(f"{key}: the pin carries no https URL.")
         sources.append(
@@ -393,9 +427,26 @@ def load_input_sources(
                 archive_sha256=archive_sha256,
                 url=url if raw["kind"] == "url" else None,
                 upload_note=raw.get("upload_note"),
+                frs_vintage=raw.get("vintage"),
             )
         )
     return sources
+
+
+def recipe_input_keys(
+    sources: Iterable[InputSource], frs_years: Sequence[str]
+) -> set[str]:
+    """The inputs a release line's cut reads: every declared source but the
+    FRS years its recipe does not pool (microcosm#1765). So the national cut
+    fetches the anchor year's zip alone, and an older year's zip cannot stop
+    it."""
+
+    years = set(frs_years)
+    return {
+        source.key
+        for source in sources
+        if source.frs_vintage is None or source.frs_vintage in years
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -845,20 +896,27 @@ def spine_argv(
     spine_h5: Path | None = None,
     n_clones: int = 1,
     stage_profile_dir: Path | None = None,
+    frs_years: Sequence[str] | None = None,
 ) -> list[str]:
     """The spine command, every input taken from the verified inputs dir.
 
-    The national cut's spine takes the defaults: one geographic clone, at
-    ``paths.spine_h5``. ``dense_spine_argv`` asks for the dense line's.
+    The national cut's spine takes the defaults: one geographic clone and the
+    anchor FRS year alone, at ``paths.spine_h5``. ``dense_spine_argv`` asks
+    for the dense line's. ``frs_years`` beyond the anchor add ``--frs-years``
+    and each older year's tab directory (microcosm#1765).
     """
+
+    from microcosm.build.uk_runtime.frs_release import uk_frs_anchor_vintage
 
     def tab(directory: str, name: str) -> str:
         return str(paths.input_file(directory, name))
 
+    anchor = uk_frs_anchor_vintage()
+    years = [anchor] if frs_years is None else list(frs_years)
     argv = [
         python,
         str(REPO_ROOT / "tools/build_uk_frs_spine.py"),
-        "--frs-raw-dir", str(paths.inputs / "frs_2024_25"),
+        "--frs-raw-dir", str(paths.inputs / f"frs_{anchor}"),
         "--spi-tab", tab("spi_2023_24", "put2324uk.tab"),
         "--hmrc-ods", tab("hmrc", "Collated_Tables_3_1_to_3_11_2324.ods"),
         "--was-tab", tab("was_round_8", "was_round_8_hhold_eul_may_2025_230525.tab"),
@@ -886,6 +944,13 @@ def spine_argv(
         ]
     if n_clones != 1:
         argv += ["--n-clones", str(n_clones)]
+    if years != [anchor]:
+        argv += ["--frs-years", *years]
+        for vintage in years:
+            if vintage != anchor:
+                argv.append(
+                    f"--frs-raw-dir={vintage}={paths.inputs / f'frs_{vintage}'}"
+                )
     if stage_profile_dir is not None:
         argv += ["--stage-profile-dir", str(stage_profile_dir)]
     if staging_local_only:
@@ -897,13 +962,16 @@ def dense_spine_argv(
     paths: CutPaths, *, python: str, min_memory_gib: float | None = None
 ) -> list[str]:
     """The dense line's spine (microcosm#931): a release candidate at the
-    local doctrine's geographic clones, the only count other than one a
-    release-candidate spine takes, with the per-node memory profile the
-    plan's guard reads. Its telemetry stays local. ``min_memory_gib`` is the
-    memory floor this command was given, which the spine build holds too
-    (microcosm#1815); without it the spine build holds its own default."""
+    local doctrine's geographic clones and FRS years (microcosm#1765), the
+    local recipe, with the per-node memory profile the plan's guard reads.
+    Its telemetry stays local. ``min_memory_gib`` is the memory floor this
+    command was given, which the spine build holds too (microcosm#1815);
+    without it the spine build holds its own default."""
 
-    from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_CLONE_COUNT
+    from microcosm.build.uk_runtime.local_doctrine import (
+        UK_LOCAL_CLONE_COUNT,
+        UK_LOCAL_FRS_YEARS,
+    )
 
     argv = spine_argv(
         paths,
@@ -912,6 +980,7 @@ def dense_spine_argv(
         spine_h5=paths.dense_spine_h5,
         n_clones=UK_LOCAL_CLONE_COUNT,
         stage_profile_dir=paths.dense_spine_profile,
+        frs_years=UK_LOCAL_FRS_YEARS,
     )
     if min_memory_gib is not None:
         argv += [UK_MULTI_CLONE_SPINE_MEMORY_OPTION, f"{min_memory_gib:g}"]
@@ -2522,14 +2591,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print("Preflight failed; nothing was fetched or built.")
                 return 1
         if args.command in {"fetch", "all", "dense-spine"}:
+            from microcosm.build.uk_runtime.local_doctrine import (
+                UK_LOCAL_FRS_YEARS,
+                UK_NATIONAL_FRS_YEARS,
+            )
+
             print("inputs:")
             only = set(args.only) if args.only else None
             if args.command == "dense-spine":
                 only = (
-                    set(SPINE_INPUT_KEYS) if only is None else only & SPINE_INPUT_KEYS
+                    recipe_input_keys(sources.values(), UK_LOCAL_FRS_YEARS)
+                    & SPINE_INPUT_KEYS
+                    if only is None
+                    else only & SPINE_INPUT_KEYS
                 )
                 if not only:
                     raise CutError("--only names none of the spine's inputs.")
+            elif only is None:
+                # The national cut reads its recipe's FRS years alone
+                # (microcosm#1765); --only still fetches any named input.
+                only = recipe_input_keys(sources.values(), UK_NATIONAL_FRS_YEARS)
             results = fetch_inputs(
                 list(sources.values()),
                 work / "inputs",
