@@ -435,6 +435,10 @@ inside a method's output is not a harness error. That includes:
 - Each log is the platform's `math.log`, taken to be within four units of
   2**−43, the last place of a log near its largest magnitude (`_LOG_ERROR`).
   The tolerance tests allow for that (`_LOG_ERROR`, `_GROWTH_ERROR`).
+- The survey reader stores each raw household weight w as w ×
+  `ASEC_WEIGHT_SCALE` (the float nearest 0.01), times a pool scale that is
+  exactly 1 for one year, rounded once. That is within 1.19 parts in 2**53 of
+  w/100. The frame stores that weight.
 
 **What the harness refuses.** A method's arithmetic that leaves the float's
 range is refused by name, as before:
