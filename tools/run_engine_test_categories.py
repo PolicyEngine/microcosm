@@ -10,6 +10,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import (
+    AsyncIterator,
     Awaitable,
     Callable,
     Collection,
@@ -422,6 +423,23 @@ def build_tasks(
     return tuple(light), workflows
 
 
+async def _output_lines(stream: asyncio.StreamReader) -> AsyncIterator[bytes]:
+    """Yield complete lines without StreamReader's per-line size limit."""
+
+    fragments: list[bytes] = []
+    while chunk := await stream.read(64 * 1024):
+        start = 0
+        while (newline := chunk.find(b"\n", start)) >= 0:
+            fragments.append(chunk[start : newline + 1])
+            yield b"".join(fragments)
+            fragments.clear()
+            start = newline + 1
+        if start < len(chunk):
+            fragments.append(chunk[start:])
+    if fragments:
+        yield b"".join(fragments)
+
+
 async def run_task(
     spec: TaskSpec, *, suite_started: float, report_directory: Path | None = None
 ) -> TaskResult:
@@ -455,7 +473,7 @@ async def run_task(
     assert process.stdout is not None
     timings: list[dict[str, Any]] = []
     try:
-        async for raw_line in process.stdout:
+        async for raw_line in _output_lines(process.stdout):
             line = raw_line.decode(errors="replace").rstrip("\n")
             if TIMING_PREFIX in line:
                 try:

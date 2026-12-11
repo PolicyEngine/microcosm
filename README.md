@@ -514,13 +514,15 @@ parent's build folder, or from its tag for a parent that keeps only its tag.
 
 The non-default ACS local-area chain (`tools/build_us_acs_local_release.py`)
 calibrates to the SOI `state` surface by default, the 4,459-target contract of
-Build O and Build P; `--soi-mode totals` and `--soi-mode full` are explicit
-opt-ins. See
+Build O and Build P; `--soi-mode full`, `state_cd` and `state_county` are
+explicit opt-ins. See
 [the ACS local-area SOI target surface](docs/us-acs-local-soi-target-surface.md)
 for what each mode contains and where the build records it. Its default
 `--families` also binds the Census Vintage 2025 state age groups and moves
 the state population targets to the same estimates (microcosm#1528); see
-[the ACS local-area state age groups](docs/us-acs-local-state-age.md). Its
+[the ACS local-area state age groups](docs/us-acs-local-state-age.md). It
+also binds the CMS 2024 Marketplace APTC recipients of each state, the counts
+that the ACS ACA take-up stage aims at (microcosm#1994). Its
 `--l2-basis chi_square` and `--mass-parametrization softmax` options (defaults:
 the historical `record` and `projection`) penalize distance from the design
 weights; see [penalized calibration toward the design weights](docs/calibration-l2-basis.md)

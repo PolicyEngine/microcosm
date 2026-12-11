@@ -33,6 +33,7 @@ from microcosm.build.us_runtime import (
     with_us_scf_auto_loan_inputs,
 )
 from microcosm.build.us_runtime.scf_auto_loans import (
+    _recipient_household_predictor_table,
     _scf_reference_person_mask,
     _sha256_hexdigest,
 )
@@ -376,6 +377,73 @@ def test_reference_person_mask_matches_retired_scf_rules() -> None:
 
     np.testing.assert_array_equal(
         mask, [False, True, True, False, False, True, True, False]
+    )
+
+
+def test_reference_child_count_stays_inside_its_own_household_after_the_clone() -> None:
+    # A two-child household and its PUF support clone: the clone keeps the
+    # source's PH_SEQ and line numbers in its own person_household_id.
+    source = _person_rows(1)
+    child = source.iloc[[1]].copy()
+    child["A_LINENO"] = 3
+    child["person_id"] = 3
+    source = pd.concat([source, child], ignore_index=True)
+    source["PH_SEQ"] = 7
+    source["age"] = [45.0, 12.0, 9.0]
+    source["A_MARITL"] = 7
+    source.loc[source["A_LINENO"] > 1, "PEPAR1"] = 1
+    clone = source.copy()
+    clone["person_household_id"] = 2
+    clone["person_id"] = clone["person_id"] + 100
+    frame = _us_frame(pd.concat([source, clone], ignore_index=True))
+
+    features = _recipient_household_predictor_table(frame)
+
+    # Keying on PH_SEQ, which the clone shares with its source, would count
+    # four children for each reference person.
+    np.testing.assert_array_equal(
+        features["own_children_in_household"].to_numpy(), [2.0, 2.0]
+    )
+
+
+def test_reference_child_count_compares_household_ids_by_their_own_value() -> None:
+    # A frame may carry its household ids as text. Reading them as numbers
+    # would merge "01" with "1" (two children each) and give "household-a"
+    # no household (no children).
+    household_ids = ["01", "1", "household-a"]
+    person = pd.concat([_person_rows(1)] * 3, ignore_index=True)
+    person["person_household_id"] = np.repeat(household_ids, 2).astype(object)
+    person["person_id"] = np.arange(1, 7)
+    person["PH_SEQ"] = np.repeat([5, 6, 7], 2)
+    person["age"] = [45.0, 12.0] * 3
+    person["A_MARITL"] = 7
+    person.loc[person["A_LINENO"] == 2, "PEPAR1"] = 1
+    ids = np.array(household_ids, dtype=object)
+    for group, prefix in (
+        ("tax_unit", "tu-"),
+        ("spm_unit", "spm-"),
+        ("family", "fam-"),
+    ):
+        person[f"person_{group}_id"] = prefix + person["person_household_id"]
+    person["person_marital_unit_id"] = np.arange(6) + 4_000
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame({"household_id": ids}),
+            "tax_unit": pd.DataFrame({"tax_unit_id": "tu-" + ids}),
+            "spm_unit": pd.DataFrame({"spm_unit_id": "spm-" + ids}),
+            "family": pd.DataFrame({"family_id": "fam-" + ids}),
+            "marital_unit": pd.DataFrame({"marital_unit_id": np.arange(6) + 4_000}),
+        },
+        US_SCHEMA,
+        {"household": Weights(values=np.full(3, 1_000_000.0), kind=WeightKind.DESIGN)},
+    )
+
+    features = _recipient_household_predictor_table(frame)
+
+    assert features.index.tolist() == household_ids
+    np.testing.assert_array_equal(
+        features["own_children_in_household"].to_numpy(), [1.0, 1.0, 1.0]
     )
 
 

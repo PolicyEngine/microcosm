@@ -411,7 +411,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # compiled clauses of each local mode replace its built population
             # entry, and the ladder population's source text changes
             # (microcosm#1760, decision 4).
-            "spec_sha256": "eac3e286a72270cfb35e7c39688654827ad8638a58d5e12437c2ddd035132a82",
+            # Counting own children within person_household_id in scf_wealth
+            # and scf_auto_loans moves it again through the seed protocol.
+            "spec_sha256": '98e82f756c34c9d21afefb0205588d70a9fb6f46643e16e962e6fa9d015af8dc',
         },
     }
 
