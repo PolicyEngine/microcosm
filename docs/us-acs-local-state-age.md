@@ -40,17 +40,22 @@ age-group fact before it builds targets, so every other build keeps its
 targets. On the pinned feed, the district feed of microcosm#1731 (measured
 again on 10 December 2026, at the re-pin to Chronicle `00151520`; again for
 microcosm#1731, whose ten district measures add 4,290 district rows to both
-compiles; again on the district feed, whose AGI classes add 2,574; and
-again for the returns with itemized deductions, which add 481):
+compiles; again on the district feed, whose AGI classes add 2,574; again
+for the returns with itemized deductions, which add 481; and again for the
+merge of main with the SNAP households counted by average month,
+microcosm#1713, which moves the versions and no count):
 
-- the national release's compile gives 34,685 targets (`9da04c4e9ef7`;
-  34,204 `00b5b3e501cc` before the returns with itemized deductions, 31,630
+- the national release's compile gives 34,685 targets (`a22ca07e5e19`;
+  `9da04c4e9ef7` before microcosm#1713, 34,204 `00b5b3e501cc` before the
+  returns with itemized deductions, 31,630
   `4b31698a34db` before the AGI classes, and 27,340 `af4c8262dad1` before
-  the ten measures) and its `national_state` surface 6,405 (`a4f42948d4ad`;
-  6,353 `2d3b382a0cdd` before the returns with itemized deductions), the
+  the ten measures) and its `national_state` surface 6,405 (`499c0d22b30a`;
+  `a4f42948d4ad` before microcosm#1713, 6,353 `2d3b382a0cdd` before the
+  returns with itemized deductions), the
   same counts as on the feed without the Vintage 2025 rows;
 - the ACS local release's compile always sets the flag, and the flag of the
-  district age bands, and gives 43,298 targets (`366462980a7a`; 42,817
+  district age bands, and gives 43,298 targets (`a1724c322b3c`;
+  `366462980a7a` before microcosm#1713, 42,817
   `ef9bb8e98dc0` before the returns with itemized deductions, 32,395
   `443173538317` before the district feed, and 28,105 `671c85b95284` before
   the ten measures): the national compile's 34,685, row for row and in

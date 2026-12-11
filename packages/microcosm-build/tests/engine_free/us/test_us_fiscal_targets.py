@@ -1348,16 +1348,21 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     (full 9da04c4e9ef7) and 6,405 (a4f42948d4ad): the Table 2.1 row binds as
     the national control of the 51 Historic Table 2 state rows of column
     N04470, which take its level, and 429 district rows nest in them. The
-    Historic Table 2 US row of the column binds nothing beside it."""
+    Historic Table 2 US row of the column binds nothing beside it.
+
+    The merge of main with the SNAP households counted by average month
+    (microcosm#1713) moved the versions and no count: the 52 SNAP household
+    rows carry ``indicator_months``, so full is a22ca07e5e19 and
+    national_state 499c0d22b30a."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
     assert len(registry.specs) == 34_685
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "9da04c4e9ef7"
+    assert TargetRegistry(full, country="us").version == "a22ca07e5e19"
     assert len(surface.specs) == 6_405
-    assert surface.version == "a4f42948d4ad"
+    assert surface.version == "499c0d22b30a"
     chip = [
         spec
         for spec in surface.specs

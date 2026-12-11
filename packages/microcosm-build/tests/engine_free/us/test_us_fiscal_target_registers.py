@@ -168,26 +168,30 @@ PINNED_REGISTERS = {
 #: 34,203 and 34,333 before): the Table 2.1 national row, the 51 Historic
 #: Table 2 state rows, which take its level, and the 429 district rows that
 #: nest in them. No other target moves, and the exclusion receipt holds.
+#: Measured again for the merge of main with the SNAP households counted by
+#: average month (microcosm#1713): the 52 SNAP household rows carry
+#: ``indicator_months``, so the versions move. No count or value moves, and
+#: the exclusion receipt holds.
 PINNED_COMPILES = {
     "unaged": (
         34_684,
-        "852dd4f9fd07",
-        "3d08e23493b69eaac187c33c7fc52bc8648dcece5039d2456f1d4c17a11d1a90",
+        "bbd9704d738a",
+        "cb29cadfb77d7cee55ceb7f6ed92f4d109c7bce639e0c40ec8d3640573a90361",
     ),
     "aged": (
         34_684,
-        "ff1e4fc099f7",
-        "988fa6e8435f7f7ac3dadfa86b4c1609544852587daa906081e8f9bd95f3ffb6",
+        "0ae7fdf50ac8",
+        "73f66b7b21718eab86c9a8eaadc9e5d141bd7b582ff1b3e4706172b525f65d1a",
     ),
     "unaged_student_loans": (
         34_814,
-        "908c9f493ae0",
-        "660d0a3b80555c5ff0fbb9889fa97063668cd19e096cfe994969ce1936613d09",
+        "bc7692818ba6",
+        "d52f3bfdb775851a52a4f60b2d0465aa47948292949a6aedec77123fb49c0516",
     ),
     "aged_student_loans": (
         34_814,
-        "06e6511e415f",
-        "f3c1d60ded4cb0f5a9f37b56d3971dae7ab5301aaa0e08e965e190d3d220a5c6",
+        "9e0215da08d8",
+        "8a8e55e697cbcf39b5bc8f9b1017acab25fa696f7f5eea369ec8f21e3ecaf374",
     ),
 }
 COMPILE_FLAGS = {

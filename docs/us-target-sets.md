@@ -139,7 +139,10 @@ the ACS tables S0101 and B11001 in its scope), their 2,574 district rows
 (microcosm#1731), every mode with state rows binds their 51 state rows, the
 national modes their Table 2.1 row, and national `full` and local `full` and
 `state_cd` their 429 district rows (34,204, 6,353, 4,635 and 32,486 before;
-see below). `state_county` was not measured again (see below). The last
+see below). Since the merge of main with the SNAP households counted by
+average month (microcosm#1713), the 52 SNAP household rows carry
+`indicator_months`, so the versions moved and no count did (see below).
+`state_county` was not measured again (see below). The last
 three columns give the counts on
 `e24e290e` with the SOI rows of tax year 2022 (the re-pin of 7 December
 2026), and on the two pins before it: `13294b93` (30 November 2026), and
@@ -149,12 +152,12 @@ three columns give the counts on
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 34,685 | `9da04c4e9ef7` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,405 | `a4f42948d4ad` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,686 compiled + 487 population = **5,173** | `d1cbcea18b34` (without population), `8479d84025db` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
-| `local` | `totals` | 153 compiled | `b36bca3f10f8` | 255 | 255 | 255 |
-| `local` | `full` | 32,966 compiled | `80394b530c45` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 32,966 compiled | `80394b530c45` | 25,941 | 25,463 | 26,425 |
+| `national` | `full` | 34,685 | `a22ca07e5e19` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,405 | `499c0d22b30a` | 6,347 | 6,197 | 6,102 |
+| `local` | `state` | 4,686 compiled + 487 population = **5,173** | `89b6a07c5964` (without population), `462cea0a1421` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `local` | `totals` | 153 compiled | `b5a7da7d26ee` | 255 | 255 | 255 |
+| `local` | `full` | 32,966 compiled | `d2811d39823c` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 32,966 compiled | `d2811d39823c` | 25,941 | 25,463 | 26,425 |
 | `local` | `state_county` | 4,686 + 9,481 county rows = 14,167 by that sum, not measured | not measured (`e4a55cd33508` before the returns with itemized deductions) | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
@@ -370,6 +373,14 @@ the same 51 state rows, 14,167 by that sum; the county rows are the return
 count and adjusted gross income only. It needs the pinned county facts,
 which were not at hand, so its count and version were not measured again.
 
+Then main's SNAP households counted by average month (microcosm#1713) were
+merged: the 52 SNAP household rows (national and state) carry
+`indicator_months`, so every version that holds them moved, and no count or
+value did. National `full` went to `a22ca07e5e19` and `national_state` to
+`499c0d22b30a`; local `state` to `89b6a07c5964`, and with its population rows
+to `462cea0a1421`; local `full` and `state_cd` to `d2811d39823c`, and
+`totals` to `b5a7da7d26ee`. `state_county` was not measured again.
+
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
 local run, the Vintage 2025 age groups), and 436 district rows, the shares
@@ -396,10 +407,10 @@ district age bands after them (microcosm#1731):
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
-| `state` | 5,451 compiled + 487 population = **5,938** | `6978fa6976ef` (without population), `391fa9400b34` (with population) |
-| `totals` | 918 compiled | `dfdfec16f1cc` |
-| `full` | 32,966 + 765 + 7,848 district bands = 41,579 compiled | `c02d9936085e` |
-| `state_cd` | 32,966 + 765 + 7,848 district bands = 41,579 compiled | `c02d9936085e` |
+| `state` | 5,451 compiled + 487 population = **5,938** | `e365c161cfd6` (without population), `8593ec737157` (with population) |
+| `totals` | 918 compiled | `bfec7e6950c4` |
+| `full` | 32,966 + 765 + 7,848 district bands = 41,579 compiled | `1db51922b488` |
+| `state_cd` | 32,966 + 765 + 7,848 district bands = 41,579 compiled | `1db51922b488` |
 | `state_county` | 5,451 + 9,481 county rows = 14,932 by that sum, not measured | not measured (`d82bfb76ea45` before the returns with itemized deductions) |
 
 Measured on 10 December 2026, at the merge of main, and again at the
@@ -407,7 +418,10 @@ re-pin to Chronicle `00151520` (`d2e5028aedc9`, `2f7f840fdae4`,
 `29fff010c508` and `80acb104fc40` before; `totals` keeps its version), and
 again for the returns with itemized deductions, except `state_county`
 (microcosm#1731; 5,400 `c08a7f6ff7b2`, 5,887 `9b05e4bf4816` and 41,099
-`52ac9271cb0d` before).
+`52ac9271cb0d` before), and again for the merge of main with the SNAP
+households counted by average month, except `state_county` (microcosm#1713;
+`6978fa6976ef`, `391fa9400b34`, `dfdfec16f1cc` and `c02d9936085e` before),
+which moved every version and no count.
 `test_us_target_sets.py` pins the five surfaces, and that the first rows of
 each are the surface without the clause, in the same order. Each mode also
 leaves out the compile's 18 country rows of `census_population`. The 487
@@ -427,7 +441,8 @@ versions, and their record of rows left out by level counts the 7,848
 bands. `full` and `state_cd` went from 30,677 (`ce8c13cf9a5f`) to 41,099
 (`52ac9271cb0d`): the 7,848 bands and the 2,574 district rows of the AGI
 classes; and then to 41,579 (`c02d9936085e`) with the 51 state rows and 429
-district rows of the returns with itemized deductions.
+district rows of the returns with itemized deductions (`1db51922b488` since
+the merge of main with microcosm#1713).
 
 ### The state rows of the two production surfaces
 

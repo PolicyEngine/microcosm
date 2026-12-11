@@ -132,9 +132,13 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: 34,204 ``00b5b3e501cc`` and 6,353 ``2d3b382a0cdd`` before): both surfaces
 #: gain the Table 2.1 national row and the 51 Historic Table 2 state rows,
 #: which take its level, and ``full`` the 429 district rows that nest in them.
+#: Measured again for the merge of main with the SNAP households counted by
+#: average month (microcosm#1713; ``9da04c4e9ef7`` and ``a4f42948d4ad``
+#: before): the 52 SNAP household rows carry ``indicator_months``, so the
+#: versions move and no count or value does.
 PINNED_NATIONAL = {
-    "full": (34_685, "9da04c4e9ef7"),
-    "national_state": (6_405, "a4f42948d4ad"),
+    "full": (34_685, "a22ca07e5e19"),
+    "national_state": (6_405, "499c0d22b30a"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -189,11 +193,16 @@ PINNED_NATIONAL = {
 #: 429 district rows. ``totals`` binds no state row and keeps its version.
 #: ``state_county`` gains the 51 state rows too; it needs the county facts and
 #: was not measured again, so its pin is owed.
+#: Measured again for the merge of main with the SNAP households counted by
+#: average month (microcosm#1713; ``d1cbcea18b34``, ``b36bca3f10f8`` and
+#: ``80394b530c45`` before): the SNAP household rows carry
+#: ``indicator_months``, so every version moves, ``totals`` too, and no count
+#: does. ``state_county`` was not measured again; its pin is owed.
 PINNED_LOCAL = {
-    "state": (4_686, "d1cbcea18b34"),
-    "totals": (153, "b36bca3f10f8"),
-    "full": (32_966, "80394b530c45"),
-    "state_cd": (32_966, "80394b530c45"),
+    "state": (4_686, "89b6a07c5964"),
+    "totals": (153, "b5a7da7d26ee"),
+    "full": (32_966, "d2811d39823c"),
+    "state_cd": (32_966, "d2811d39823c"),
     "state_county": (14_116, "e4a55cd33508"),
 }
 #: The Census Vintage 2025 state age groups: fifteen in each state and DC.
@@ -209,11 +218,13 @@ STATE_AGE_GROUPS = 765
 #: ``age_cd``; the other modes leave the bands out and keep their versions.
 #: Measured again for the returns with itemized deductions, as above (5,400
 #: ``c08a7f6ff7b2`` and 41,099 ``52ac9271cb0d`` before; ``state_county`` owed).
+#: Measured again for microcosm#1713, as above (``6978fa6976ef``,
+#: ``dfdfec16f1cc`` and ``c02d9936085e`` before; ``state_county`` owed).
 PINNED_LOCAL_WITH_AGE = {
-    "state": (5_451, "6978fa6976ef"),
-    "totals": (918, "dfdfec16f1cc"),
-    "full": (41_579, "c02d9936085e"),
-    "state_cd": (41_579, "c02d9936085e"),
+    "state": (5_451, "e365c161cfd6"),
+    "totals": (918, "bfec7e6950c4"),
+    "full": (41_579, "1db51922b488"),
+    "state_cd": (41_579, "1db51922b488"),
     "state_county": (14_881, "d82bfb76ea45"),
 }
 #: The compiled targets of the local families that each local mode leaves out
@@ -320,12 +331,15 @@ PINNED_NATIONAL_STATE_CENSUS = {
 #: state rows of the seven Table 1.4 pairs take their level. No count moves.
 #: Measured again for the returns with itemized deductions (microcosm#1731;
 #: 5,122 ``8cb56576e3ee`` and 5,887 ``9b05e4bf4816`` before): their 51 state
-#: rows join.
+#: rows join. Measured again for the merge of main with the SNAP households
+#: counted by average month (microcosm#1713; ``8479d84025db`` and
+#: ``391fa9400b34`` before): the SNAP household rows carry
+#: ``indicator_months``. No count moves.
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_WITH_POPULATION = (5_173, "8479d84025db")
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_938, "391fa9400b34")
+PINNED_LOCAL_WITH_POPULATION = (5_173, "462cea0a1421")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_938, "8593ec737157")
 
 
 def _load_tool(name: str):

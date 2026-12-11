@@ -105,7 +105,10 @@ its bytes. The registry, role and receipt digests and the counts of
 itemized deductions (microcosm#1731): ``state`` gains their 51 state rows
 (5,122 targets before), and ``full`` and ``state_cd`` the 51 state rows and
 429 district rows (32,973 before). ``totals`` keeps its bytes, and the
-population matrix keeps its bytes.
+population matrix keeps its bytes. The registry digests of every mode were
+measured again for the merge of main with the SNAP households counted by
+average month (microcosm#1713): the SNAP household rows carry
+``indicator_months``. No count, role, receipt or population digest moves.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -150,7 +153,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 33_453,
         "target_registry_sha256": (
-            "a5b71b7dfc76d090ad0073f12e9ac3d284d8496fe1815f8dad7e1a94eb549785"
+            "7155b538e5ef36a128ca222f8dc9e1914122e6ad69971b430d91dd974a5c9ac7"
         ),
         "target_roles_sha256": (
             "7c04b16317fc40ae0f4f60a675cb05d172db4f788263f550a2cec88b2a08cb3f"
@@ -165,7 +168,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_173,
         "target_registry_sha256": (
-            "808be73d2084a7f3272f572f3d82426665d802a8ec284c02056638ab6af9de99"
+            "44a078575db25d6d408908299300e319a6823120dcda37b59883097ab3ec727a"
         ),
         "target_roles_sha256": (
             "7768da91e432c326ece65cd977a288f9c7558fc24cc132679e9dbb6d355a6851"
@@ -180,7 +183,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 33_453,
         "target_registry_sha256": (
-            "a5b71b7dfc76d090ad0073f12e9ac3d284d8496fe1815f8dad7e1a94eb549785"
+            "7155b538e5ef36a128ca222f8dc9e1914122e6ad69971b430d91dd974a5c9ac7"
         ),
         "target_roles_sha256": (
             "02611d3bfaa4827bc2407110cecf14bbcc0a45f62c1ed509997a61078837f0aa"
@@ -195,7 +198,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "totals": {
         "targets": 640,
         "target_registry_sha256": (
-            "f9d92fea0dea296d049142d9f147a48660b5fb54902c8920a9eaaadb72756df2"
+            "991635982a702337820acc13133c7b074258c9e008d87c6fe8eb5ec0eeb4684a"
         ),
         "target_roles_sha256": (
             "136cb9a5d3e7c804133fb07ab98dae8ad7e28ca934d4a4a9f54dc85373bc0f29"
