@@ -361,11 +361,11 @@
         },
         {
           "measure_id": "premium_tax_credit_amount",
-          "reason": "Its district rows have no state parent on the local surface: since microcosm#1720 the local compile drops the state premium tax credit rows, which the CMS 2024 ACA rows supersede, and no local family takes cms_aca yet (microcosm#1994). The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column), and reads the right one now."
+          "reason": "Its district rows have no state parent on the local surface: since microcosm#1720 the local compile drops the state premium tax credit rows, which the CMS 2024 ACA rows supersede. The local aca family (microcosm#1994) binds only the CMS 2024 APTC recipients by state: people, not the returns or the amount of the credit, and no declared relation makes them the parent of a district row. The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column), and reads the right one now."
         },
         {
           "measure_id": "premium_tax_credit_returns",
-          "reason": "Its district rows have no state parent on the local surface: since microcosm#1720 the local compile drops the state premium tax credit rows, which the CMS 2024 ACA rows supersede, and no local family takes cms_aca yet (microcosm#1994). The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column), and reads the right one now."
+          "reason": "Its district rows have no state parent on the local surface: since microcosm#1720 the local compile drops the state premium tax credit rows, which the CMS 2024 ACA rows supersede. The local aca family (microcosm#1994) binds only the CMS 2024 APTC recipients by state: people, not the returns or the amount of the credit, and no declared relation makes them the parent of a district row. The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column), and reads the right one now."
         }
       ]
     },
@@ -1578,11 +1578,42 @@
             "populace-us-2024-spm-20260915, 23.58M units had a positive annual",
             "benefit against 22.50M in the average month.",
             "",
-            "average_monthly_persons is deliberately NOT mapped: the real SNAP",
-            "assistance unit is often a subset of the SPM unit (FY2024 FNS persons",
-            "per household is 1.88 vs 2.82 members per simulated taker unit), and",
-            "PolicyEngine-US does not model sub-unit participation, so a person",
-            "indicator overcounts by ~50% and would fight the household target."
+            "average_monthly_persons counts the members of these same units",
+            "(the entry below), so the two targets share one unit definition."
+          ]
+        },
+        {
+          "source": "usda_snap",
+          "measure_id": "average_monthly_persons",
+          "base_variables": "is_snap_excluded_member",
+          "family": "usda_snap",
+          "metadata": {
+            "target_role": "snap_persons",
+            "fact_aggregation": "time_mean",
+            "measure_mode": "less_than_indicator_sum",
+            "indicator_less_than": "1.0",
+            "indicator_map_to": "person",
+            "indicator_filter_variable": "snap",
+            "indicator_months": "mean"
+          },
+          "note": [
+            "FNS average monthly persons (microcosm#1843). In each month the",
+            "count is the people in SPM units with positive snap that month who",
+            "are not excluded from the SNAP unit (is_snap_excluded_member false:",
+            "ineligible students, ineligible immigrants, people failing the work",
+            "requirements), and the target averages the twelve months",
+            "(indicator_months: mean, microcosm#1713), as the household target",
+            "does. That is the sum of snap_unit_size over the units the household",
+            "target counts. snap is projected to person grain (indicator_map_to),",
+            "the pattern of the CMS APTC rows.",
+            "",
+            "PolicyEngine-US does not split an SPM unit into several SNAP",
+            "households, so where FNS counts adults sharing a home as separate",
+            "households the target is met by weight on small SPM units instead.",
+            "Before this target, the 27 November 2026 build had 2.53 SNAP-unit",
+            "members per recipient unit in January 2026 against 1.88 FNS persons",
+            "per household in FY2024; most of that gap is households with",
+            "children, which SNAP cannot split."
           ]
         },
         {

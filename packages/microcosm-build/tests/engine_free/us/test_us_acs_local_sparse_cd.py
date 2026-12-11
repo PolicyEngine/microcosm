@@ -1349,7 +1349,9 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
         "total": 32813,
     }
     assert len(soi) == 32813
-    assert len(specs) == 32813 + 102 + 51
+    # SNAP: the 51 state rows each of benefits, households and, since
+    # microcosm#1850, persons; Medicaid: the 51 state enrollment rows.
+    assert len(specs) == 32813 + 153 + 51
     reconciliation = module.cd_surface.state_parent_reconciliation(soi)
     # 44 states with district rows times 60 measures, less the three blocks
     # that the bridge's bound unbinds, and the 44 states' six blocks of the

@@ -544,7 +544,6 @@ def compile_us_fiscal_target_registry(
     district_age_band_targets: bool = False,
     student_loan_targets: bool = False,
     attainment_targets: bool = False,
-    supersede_stale_soi_ptc_with_cms_aca: bool = True,
     county_facts: Iterable[Mapping[str, Any]] | None = None,
     population_ladder: object | None = None,
 ) -> TargetRegistry:
@@ -692,8 +691,7 @@ def compile_us_fiscal_target_registry(
     # The derived CHIP and APTC rows are new targets: their values are their
     # sources.
     registry = _with_typed_adjustments(registry)
-    if supersede_stale_soi_ptc_with_cms_aca:
-        registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
+    registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
     # One call reconciles the SOI country, state and district rows, and the
     # state AGI bands, which are shares of the state total as it binds: a band
     # follows its state total onto the newer national level.

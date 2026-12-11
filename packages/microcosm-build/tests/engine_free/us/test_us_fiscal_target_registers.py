@@ -70,7 +70,7 @@ PINNED_REGISTERS = {
         "c991f34caf1e9bde876777a2785f42f736b0331013ce0a72c4e25c627863e9e5"
     ),
     ("fiscal_targets", "INDICATOR_LEDGER_TARGETS"): (
-        "43aa772712fa282c6604f4aa755eb89e06adb733b990f61b42a437ccb56f5dd1"
+        "7fad4f1eea00c49b3624797bdad437c0861f222a60ce0b87897a4d112b856a75"
     ),
     ("fiscal_targets", "US_FISCAL_TARGET_SUPPORT_EXCLUSIONS"): (
         "91ea81c11459b013713ba441f3bc884483eeeca450f92f6ce355c51cc249da35"
@@ -84,9 +84,10 @@ PINNED_REGISTERS = {
     ("fiscal_targets", "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS"): (
         "0209724942fcbafcd460630749e066fe46d0efdf2d44f61b18a8ce6279e63ed4"
     ),
-    # Ten measures left it with microcosm#1731.
+    # Ten measures left it with microcosm#1731, and the premium tax credit's
+    # reason says what the local aca family of microcosm#1994 binds.
     ("fiscal_targets", "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES"): (
-        "89b1f75fbca412ad48fd70d53130334c766282787b14855e29c017b4e4931ab4"
+        "1dff447042ae91dfb3a16693fdda31824e93483892484f8e887d8aef60281a07"
     ),
     # No literal before it: the district rows that never train (microcosm#1731).
     # The return count's reason says since that its AGI-class rows train
@@ -172,26 +173,30 @@ PINNED_REGISTERS = {
 #: average month (microcosm#1713): the 52 SNAP household rows carry
 #: ``indicator_months``, so the versions move. No count or value moves, and
 #: the exclusion receipt holds.
+#: Measured again for the FNS average monthly SNAP persons of microcosm#1850,
+#: with microcosm#1994 merged in (34,684 and 34,814 before): its 51 state
+#: rows and its US row join under each flag set, tied by the subset relation
+#: that ``us/cross_grain_declarations.json`` declares for them.
 PINNED_COMPILES = {
     "unaged": (
-        34_684,
-        "bbd9704d738a",
-        "cb29cadfb77d7cee55ceb7f6ed92f4d109c7bce639e0c40ec8d3640573a90361",
+        34_736,
+        "277f6892e69f",
+        "4a87f5689b70351dfed84d4e31e0dadb3f4f30c85189fde94d5e397fd563bc85",
     ),
     "aged": (
-        34_684,
-        "0ae7fdf50ac8",
-        "73f66b7b21718eab86c9a8eaadc9e5d141bd7b582ff1b3e4706172b525f65d1a",
+        34_736,
+        "6fb0c50124f8",
+        "e829097e0b93f80e5db0c6aaf1447de94efb644ab5df89342a00c9efc66194e0",
     ),
     "unaged_student_loans": (
-        34_814,
-        "bc7692818ba6",
-        "d52f3bfdb775851a52a4f60b2d0465aa47948292949a6aedec77123fb49c0516",
+        34_866,
+        "c5390b1520b8",
+        "fac158706b26695278d70dc1c86a2299ec64bae561e7f1478cfefda40caf3280",
     ),
     "aged_student_loans": (
-        34_814,
-        "9e0215da08d8",
-        "8a8e55e697cbcf39b5bc8f9b1017acab25fa696f7f5eea369ec8f21e3ecaf374",
+        34_866,
+        "c03eccee502d",
+        "a70fe0929bd67cf20bf785cf181a61e23e18d0121448950f8fb1798a4be42851",
     ),
 }
 COMPILE_FLAGS = {
@@ -208,9 +213,12 @@ COMPILE_FLAGS = {
 #: 2023. Measured again for fix 3 of microcosm#1760 (``72920b18…`` before):
 #: the receipt names the filing-season rows that the partial-year rule drops.
 #: Measured again for microcosm#1731 (``2f524a3e…`` before): the receipt names
-#: the deferred district facts of four measures, not fourteen.
+#: the deferred district facts of four measures, not fourteen. Measured
+#: again for the merge of microcosm#1994 (``4632475…`` before): the
+#: deferral reason of the premium tax credit says what the local ``aca``
+#: family binds.
 PINNED_EXCLUSION_RECEIPT_SHA256 = (
-    "4632475173ce862f96985a7dd5323388b512458112e3c4e92b2122cb65b85847"
+    "2e3c63c2e0d8dee394a88a8d7250510c6319f43a6f80a2d151346acf3fb3e5c8"
 )
 
 #: The register sections of the file, and the names the code gives them.

@@ -109,6 +109,10 @@ population matrix keeps its bytes. The registry digests of every mode were
 measured again for the merge of main with the SNAP households counted by
 average month (microcosm#1713): the SNAP household rows carry
 ``indicator_months``. No count, role, receipt or population digest moves.
+The count and the registry and role digests of every mode were measured
+again for the SNAP persons of microcosm#1850, merged in with microcosm#1994:
+each mode keeps the 51 state rows of the FNS average monthly SNAP persons,
+so it has 51 targets more. microcosm#1994 retired ``totals``.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -151,12 +155,12 @@ GEOGRAPHIES = ("state", "cd")
 #: population rows' matrix on the supporting household table.
 PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
-        "targets": 33_453,
+        "targets": 33_504,
         "target_registry_sha256": (
-            "7155b538e5ef36a128ca222f8dc9e1914122e6ad69971b430d91dd974a5c9ac7"
+            "1a2ed6f70f7f5009a78598e1af08b2c1a68245748f902a5903d51b7d3af5ca44"
         ),
         "target_roles_sha256": (
-            "7c04b16317fc40ae0f4f60a675cb05d172db4f788263f550a2cec88b2a08cb3f"
+            "d1522f043c0c40b0e2c78a3d6b38e68ced83a0567909b417b4fd1ad40a0737b3"
         ),
         "receipts_sha256": (
             "443c964ade34e5e25904e0333f7f65d6004dc54e9a184bb92c271483d3dee781"
@@ -166,12 +170,12 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
         ),
     },
     "state": {
-        "targets": 5_173,
+        "targets": 5_224,
         "target_registry_sha256": (
-            "44a078575db25d6d408908299300e319a6823120dcda37b59883097ab3ec727a"
+            "f9b1d9fddb7766a2a2e5ee7813958a09817ef3a8ed9b66320e5b4329740074cd"
         ),
         "target_roles_sha256": (
-            "7768da91e432c326ece65cd977a288f9c7558fc24cc132679e9dbb6d355a6851"
+            "048c393c7844181f78fa7388895d20bd9fd6324a1bea90b2db70a260710d4930"
         ),
         "receipts_sha256": (
             "a678d76f21ab2c1084ea41d997438528a6217b9e68c11570627efe433629dd24"
@@ -181,30 +185,15 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
         ),
     },
     "state_cd": {
-        "targets": 33_453,
+        "targets": 33_504,
         "target_registry_sha256": (
-            "7155b538e5ef36a128ca222f8dc9e1914122e6ad69971b430d91dd974a5c9ac7"
+            "1a2ed6f70f7f5009a78598e1af08b2c1a68245748f902a5903d51b7d3af5ca44"
         ),
         "target_roles_sha256": (
-            "02611d3bfaa4827bc2407110cecf14bbcc0a45f62c1ed509997a61078837f0aa"
+            "604e64cc99449eeda18d15621e8c843fce600119568619103952c6c53d540738"
         ),
         "receipts_sha256": (
             "b279161ddc9dad825ba5e6a1d1999d1294acbf2cd57f15af51e4f84fea2c08e5"
-        ),
-        "population_matrix_sha256": (
-            "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
-        ),
-    },
-    "totals": {
-        "targets": 640,
-        "target_registry_sha256": (
-            "991635982a702337820acc13133c7b074258c9e008d87c6fe8eb5ec0eeb4684a"
-        ),
-        "target_roles_sha256": (
-            "136cb9a5d3e7c804133fb07ab98dae8ad7e28ca934d4a4a9f54dc85373bc0f29"
-        ),
-        "receipts_sha256": (
-            "339c45b756289195a49b80c81d8202189cb003616fd7d6fed560a3a37c82cea8"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"

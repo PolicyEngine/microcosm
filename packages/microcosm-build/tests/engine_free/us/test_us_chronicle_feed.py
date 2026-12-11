@@ -219,8 +219,12 @@ def test_parity_resources_and_generator_restate_the_pin() -> None:
     # irs_soi.table_4_3 binds no target beside Table 1.4, and the four fenced
     # families of chronicle#472 and chronicle#473 join, while two us-data
     # families leave the source-absent list.
-    assert manifest["reference"]["compiled_families"] == "29"
-    assert manifest["reference"]["reviewed_exclusions"] == "71"
+    # 29 and 70 there; the two FNS persons families compile since
+    # microcosm#1843, and the district feed adds census_acs.acs1_2024, the
+    # ACS district age bands and households, to the exclusions
+    # (microcosm#1731).
+    assert manifest["reference"]["compiled_families"] == "31"
+    assert manifest["reference"]["reviewed_exclusions"] == "69"
 
 
 #: The dimension values the pinned feed labels more than one way, as the
