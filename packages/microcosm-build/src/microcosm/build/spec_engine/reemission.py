@@ -25,7 +25,7 @@ from .loader import (
 )
 from .model import FileReceipt, FrozenMap, ResolvedSpec, freeze_json, thaw_json
 from .plan_lock import plan_lock_bytes
-from .yaml12 import load_yaml12
+from .yaml12 import load_json_strict, load_yaml12
 
 
 class _AliasFreeSafeDumper(yaml.SafeDumper):
@@ -105,8 +105,9 @@ def _authored_bundle_bytes(spec: ResolvedSpec) -> dict[str, bytes]:
             raw = canonical_yaml_bytes(value, source=path)
         else:
             raw = canonical_json_bytes(value) + b"\n"
-            # JSON is inside the strict YAML subset used at the loader boundary.
-            parsed = load_yaml12(raw.decode("utf-8"), source=path)
+            # The loader reads declared-JSON resources with the strict JSON
+            # decoder, so read the bytes back the same way.
+            parsed = load_json_strict(raw.decode("utf-8"), source=path)
             if canonical_json_bytes(parsed) != canonical_json_bytes(value):
                 raise SpecValidationError(
                     "re-emitted JSON does not preserve the normalized value",

@@ -22,7 +22,6 @@ from microcosm.build.spec_engine import (
     ResourceKind,
     SpecResolutionError,
     SpecValidationError,
-    load_bundle,
     load_schema_registry,
 )
 from microcosm.build.spec_engine.model import thaw_json
@@ -33,6 +32,7 @@ from microcosm.build.spec_engine.seeds import (
 )
 from microcosm.build.spec_engine.yaml12 import load_yaml12_file
 from microcosm.build.us_runtime.take_up_contract import take_up_contract_identity
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.paths import paths_for
 from tools.us_bundle_generation.contracts import derive_battery_registry_views
 from tools.us_bundle_generation.core import (
@@ -220,7 +220,7 @@ def _prime_worker_identity(prime_primary_qrf_worker_identity: None) -> None:
 
 @pytest.fixture(scope="module")
 def resolved_us_spec() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")
