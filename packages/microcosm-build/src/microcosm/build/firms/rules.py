@@ -7,7 +7,8 @@ outputs, keyed by firm id. The seam is the same for every country:
 - a :class:`FirmRules` implementation's ``evaluate(firms, *, period)``
   returns :class:`FirmRuleOutputs`;
 - :func:`align_rule_outputs` puts the outputs back in the build's row order,
-  refusing a missing, repeated or unrequested firm id;
+  refusing a missing, repeated or unrequested firm id, and any id that a
+  conversion to a signed 64-bit integer would change;
 - :func:`weighted_totals` sums a per-firm output table by firm weight.
 
 What the table's columns mean, which outputs are read and what ``period``
@@ -29,6 +30,8 @@ from typing import Protocol
 import numpy as np
 import pandas as pd
 
+from ._arrays import whole_ids
+
 __all__ = [
     "FirmRuleOutputs",
     "FirmRules",
@@ -41,9 +44,10 @@ __all__ = [
 class FirmRuleOutputs:
     """Named per-firm rule results, keyed by ``firm_id``.
 
-    ``values`` maps each output's name to a float64 array aligned with
-    ``firm_id``; every value must be finite. ``provenance`` names the rules
-    that produced them.
+    ``firm_id`` holds integers of any type within the signed 64-bit range and
+    is stored as int64. ``values`` maps each output's name to a float64 array
+    aligned with ``firm_id``; every value must be finite. ``provenance`` names
+    the rules that produced them.
     """
 
     firm_id: np.ndarray
@@ -70,7 +74,7 @@ class FirmRuleOutputs:
             if not np.all(np.isfinite(array)):
                 raise ValueError(f"firm rule output {name} must be finite")
             values[name] = array
-        object.__setattr__(self, "firm_id", firm_id.astype(np.int64))
+        object.__setattr__(self, "firm_id", whole_ids("firm_id", firm_id))
         object.__setattr__(self, "values", MappingProxyType(values))
         object.__setattr__(
             self,
@@ -92,11 +96,12 @@ def align_rule_outputs(
 ) -> dict[str, np.ndarray]:
     """Every output of ``outputs``, in the order of ``firm_id``.
 
-    Raises ``ValueError`` when either side repeats a firm id, when a requested
+    Raises ``ValueError`` when a requested id is not a whole number within the
+    signed 64-bit range, when either side repeats a firm id, when a requested
     firm has no output, or when the outputs hold a firm not requested.
     """
 
-    requested = pd.Index(np.asarray(firm_id, dtype=np.int64))
+    requested = pd.Index(whole_ids("requested firm_id", firm_id))
     produced = pd.Index(outputs.firm_id)
     if not requested.is_unique:
         raise ValueError("requested firm ids repeat")
