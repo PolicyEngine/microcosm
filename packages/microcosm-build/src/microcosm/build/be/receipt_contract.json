@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "country": "be",
+  "description": "Simulate January 2026 family-benefit receipt for children determined eligible by the regional RuleSpec modules. The Flemish and Walloon flags cover the reform cohorts only.",
+  "receipts": {
+    "seed_column": "take_up_seed",
+    "programs": [
+      {
+        "program": "flanders_family_benefits",
+        "output": "receives_flanders_family_benefits",
+        "judgment_column": "flanders_family_benefits_child_entitlement_judgment",
+        "rate": 1.0
+      },
+      {
+        "program": "wallonia_family_benefits",
+        "output": "receives_wallonia_family_benefits",
+        "judgment_column": "wallonia_family_benefits_child_entitlement_judgment",
+        "rate": 1.0
+      },
+      {
+        "program": "brussels_family_benefits",
+        "output": "receives_brussels_family_benefits",
+        "judgment_column": "brussels_family_benefits_child_entitlement_judgment",
+        "rate": 1.0
+      },
+      {
+        "program": "german_speaking_community_family_benefits",
+        "output": "receives_german_speaking_community_family_benefits",
+        "judgment_column": "german_speaking_community_family_benefits_statutory_base_entitlement_judgment",
+        "rate": 1.0
+      }
+    ],
+    "exclusion_groups": []
+  },
+  "disclosures": [
+    "Under BE-MC10 (Max, 2026-12-07, d3517), the Flemish and Walloon receipt flags exclude the older cohorts. The flags stay false for Flemish children aged 7 or over and Walloon children aged 6 or over in completed years on 1 January 2026 because this slice omits the old systems.",
+    "Flanders 1.0 is inferred from automatic granting; not a measured take-up rate. The Groeipakket decree of 27 April 2018, article 84 (NUMAC 2018040369), provides for granting ex officio where materially possible or on written request. https://www.ejustice.just.fgov.be/eli/decreet/2018/04/27/2018040369/justel",
+    "Wallonia 1.0 is inferred from automatic granting; not a measured take-up rate. The decree of 8 February 2018, articles 25(2) and 73 §1 (NUMAC 2018201006), directs the public fund to examine unclaimed cases automatically and provides for granting ex officio or upon written application. https://www.ejustice.just.fgov.be/eli/decret/2018/02/08/2018201006/justel",
+    "Brussels 1.0 is proposed for the diagnostic draft and needs a take-up source. The ordinance of 25 April 2019, article 30 §1 (NUMAC 2019012118), says benefits are due on application. https://www.ejustice.just.fgov.be/eli/ordonnance/2019/04/25/2019012118/justel#Art.30",
+    "German-speaking Community 1.0 is inferred from automatic granting; not a measured take-up rate. The decree of 23 April 2018, article 40 (NUMAC 2018202523), provides for payment ex officio where materially possible or upon written application. https://www.ejustice.just.fgov.be/eli/decret/2018/04/23/2018202523/justel#Art.40"
+  ]
+}

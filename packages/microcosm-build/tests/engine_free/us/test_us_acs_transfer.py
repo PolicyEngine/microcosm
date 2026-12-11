@@ -36,6 +36,7 @@ from microcosm.frame import US_SCHEMA, EntitySchema, Frame, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSVariableMetadataIndex,
 )
+from test_support.microcosm_build.qrf_chain_doubles import FitPredictChainDouble
 
 SCHEMA = EntitySchema(group_entities=("household", "tax_unit"))
 
@@ -380,6 +381,26 @@ def _conditioning_frames() -> tuple[Frame, Frame]:
                 0.0,
                 0.0,
             ],
+            "taxable_public_pension_income": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+            "tax_exempt_public_pension_income": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
             "taxable_ira_distributions": [0.0, 0.0, 0.0, 0.0, 200.0, 100.0, 0.0, 0.0],
             "tax_exempt_interest_income": [0.0, 0.0, 0.0, 0.0, 50.0, 20.0, 0.0, 0.0],
             "non_qualified_dividend_income": [
@@ -440,7 +461,7 @@ def _channel_copy(
     )
 
 
-class _MeanQRF:
+class _MeanQRF(FitPredictChainDouble):
     calls: list[dict[str, object]] = []
 
     def __init__(self, *, n_estimators: int, seed: int) -> None:
@@ -491,12 +512,14 @@ class _MeanFitted:
 
 def _run_bank_fixture(
     target_bank: AcsTransferTargetBankStore | None = None,
+    *,
+    seed: int = 37,
 ) -> AcsTransferResult:
     return transfer_acs_inputs(
         _recipient_frame(),
         _donor_frame(),
         target_families={"person": {_BANK_FAMILY: _BANK_TARGETS}},
-        seed=37,
+        seed=seed,
         n_estimators=1,
         target_bank=target_bank,
         regime_evidence_targets=tuple(("person", target) for target in _BANK_TARGETS),
@@ -878,7 +901,7 @@ def test_explicit_transfer_adds_requested_model_inputs(
     )
 
 
-def test_large_target_family_is_split_to_bound_retained_qrf_forests(
+def test_large_target_family_is_split_into_bounded_chained_batches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     targets = tuple(f"wide_target_{index:02d}" for index in range(11))
@@ -1273,6 +1296,70 @@ def test_target_bank_interrupt_resumes_durable_prefix_byte_identically(
         sources=("checkpoint", "rebuilt", "rebuilt"),
         load_statuses=("resumed", "missing", "missing"),
     )
+
+
+def test_target_bank_reuses_targets_under_a_changed_fit_job_count(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    uninterrupted = _run_bank_fixture(_bank_store(tmp_path / "uninterrupted-bank"))
+
+    bank_root = tmp_path / "interrupted-bank"
+    interrupted_bank = _bank_store(bank_root)
+    durable_write = interrupted_bank.write_target
+
+    def interrupt_after_first_durable_target(checkpoint) -> None:
+        durable_write(checkpoint)
+        if checkpoint.target_index == 0:
+            raise RuntimeError("fixture interrupt after durable ACS target 0")
+
+    monkeypatch.setattr(
+        interrupted_bank,
+        "write_target",
+        interrupt_after_first_durable_target,
+    )
+    with pytest.raises(RuntimeError, match="fixture interrupt"):
+        _run_bank_fixture(interrupted_bank)
+
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "2")
+    resumed_bank = _bank_store(bank_root)
+    resumed = _run_bank_fixture(resumed_bank)
+    _assert_transfer_results_exact(resumed, uninterrupted)
+    _assert_bank_receipt(
+        resumed_bank,
+        sources=("checkpoint", "rebuilt", "rebuilt"),
+        load_statuses=("resumed", "missing", "missing"),
+    )
+
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "3")
+    complete_bank = _bank_store(bank_root)
+    reloaded = _run_bank_fixture(complete_bank)
+    _assert_transfer_results_exact(reloaded, uninterrupted)
+    _assert_bank_receipt(
+        complete_bank,
+        sources=("checkpoint", "checkpoint", "checkpoint"),
+        load_statuses=("resumed", "resumed", "resumed"),
+    )
+
+
+def test_target_bank_rebuilds_targets_saved_from_another_chain_state(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    bank_root = tmp_path / "bank"
+    _run_bank_fixture(_bank_store(bank_root), seed=37)
+
+    other_seed_bank = _bank_store(bank_root)
+    _run_bank_fixture(other_seed_bank, seed=38)
+
+    targets = _assert_bank_receipt(
+        other_seed_bank,
+        sources=("rebuilt", "rebuilt", "rebuilt"),
+        load_statuses=("invalid_rebuild", "invalid_rebuild", "invalid_rebuild"),
+    )
+    assert "predecessor state" in targets["0"]["invalid_checkpoint"]["message"]
 
 
 def test_target_bank_identity_mismatch_rebuilds_only_stale_target(
@@ -2473,7 +2560,10 @@ def test_formula_owned_target_is_refused_before_fit() -> None:
         )
 
 
-def test_weeks_worked_formula_owned_target_reproduces_pool_run_3_failure() -> None:
+def test_a_formula_owned_hours_target_is_refused_like_pool_run_3() -> None:
+    # Pool run 3 failed on weeks_worked, then formula-owned. policyengine-us
+    # 2.145.3 makes weeks_worked a pure input, so the guard is pinned on
+    # weekly_hours_worked, which the engine still computes.
     try:
         PolicyEngineUSVariableMetadataIndex()
     except ImportError:
@@ -2483,14 +2573,14 @@ def test_weeks_worked_formula_owned_target_reproduces_pool_run_3_failure() -> No
         ValueError,
         match=(
             r"ACS transfer targets must be PolicyEngine input leaves, not "
-            r"formula-owned outputs: \['weeks_worked'\]\."
+            r"formula-owned outputs: \['weekly_hours_worked'\]\."
         ),
     ):
         transfer_acs_inputs(
             _recipient_frame(),
             _donor_frame(),
             target_families={
-                "person": {"source_operator_hours_worked": ("weeks_worked",)},
+                "person": {"source_operator_hours_worked": ("weekly_hours_worked",)},
             },
             n_estimators=2,
         )
@@ -2995,13 +3085,13 @@ def test_adult_care_qualifying_rows_fails_closed_on_missing_structure(
 #: existed. Every caller that passes none (the shared plan, the pool lane,
 #: banked checkpoints and the spec projection) must keep these.
 _DEFAULT_CONTRACT_SHA256 = (
-    "f6294b47f18f223e757baafa545075c4b9fcea7d168fc59ac38fc7e9352cbb80"
+    "a9032eba97420ea9eb5c217bde1f6ce320a49b8f05658cf5f4c3e341df410805"
 )
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "e90a808a1218681a7084d16807f926d5522717556f2b97708e416082a876e0ca"
+    "e22a1cd59f976224a044664296d6597af9f732a9a70f5258f21d854815395821"
 )
 _PREGNANCY_CONTRACT_SHA256 = (
-    "cda751e047f1772b20fb019fab8dc72ea77730e13f76bb671744c51c9dc27fa5"
+    "0172898e4bc7411f475b6961256f6ca5999d3ce80d905fcf6430909ef59e9ee2"
 )
 _EXTENSION_FEATURE = "__acs_transfer_fixture_interest_total"
 _EXTENSION_FAMILIES = {

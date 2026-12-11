@@ -8,6 +8,7 @@ tests never start an emitter or reach the Hub.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from microcosm_emitter_interface import CollectorProvenance
@@ -15,6 +16,7 @@ from microcosm_emitter_interface import CollectorProvenance
 from microcosm.build import release_publication
 from microcosm.data.contract import US_RELEASES
 from microcosm.data.release import BuildFolderFile
+from test_support.microcosm_build.emitter import FakeEmitterClient
 
 #: The largest US builds, the ACS local-area ones, are about 10 GB.
 LARGEST_US_BUILD_BYTES = 10e9
@@ -92,6 +94,55 @@ def test_a_us_publication_names_its_build_for_the_collector(tmp_path) -> None:
     )
 
 
+#: A US build handed to the in-memory emitter by the promotion and
+#: withdrawal tests, and the build the receipts name as current.
+_US_BUILD = "populace-us-2024-20261201T000000Z"
+_US_CURRENT_BUILD = "populace-us-2024-20261101T000000Z"
+
+
+def test_a_us_promotion_names_its_build_for_the_collector(
+    tmp_path, monkeypatch
+) -> None:
+    """The emitter submits the releases.json the promotion wrote under the
+    US country code, as for the build's publication."""
+    release = "microcosm-us-2024-national"
+    release_dir = tmp_path / release
+    release_dir.mkdir()
+    monkeypatch.setattr(
+        release_publication,
+        "build_folder_identity",
+        lambda _path: (_US_REPOSITORY, release, _US_BUILD),
+    )
+    monkeypatch.setattr(release_publication, "_repository_files", lambda _repo: [])
+    client = FakeEmitterClient(release_receipts=[{"current": _US_BUILD}])
+
+    outcome = release_publication.promote_release_build(release_dir, client=client)
+
+    (promotion,) = client.release_requests
+    assert promotion.collector == CollectorProvenance(
+        country_code="US", build_id=_US_BUILD, licensed_data=False, release=release
+    )
+    assert client.collector_receipt_requests == [promotion.handover_id()]
+    assert outcome.current
+
+
+def test_a_us_withdrawal_names_its_build_for_the_collector(monkeypatch) -> None:
+    release = "microcosm-us-2024-local"
+    monkeypatch.setattr(release_publication, "_repository_files", lambda _repo: [])
+    client = FakeEmitterClient(release_receipts=[{"current": _US_CURRENT_BUILD}])
+
+    outcome = release_publication.withdraw_release_build(
+        _US_REPOSITORY, release, _US_BUILD, client=client
+    )
+
+    (withdrawal,) = client.release_requests
+    assert withdrawal.collector == CollectorProvenance(
+        country_code="US", build_id=_US_BUILD, licensed_data=False, release=release
+    )
+    assert client.collector_receipt_requests == [withdrawal.handover_id()]
+    assert outcome.withdrawn
+
+
 def _prepared(release_dir):
     from types import SimpleNamespace
 
@@ -103,6 +154,24 @@ def _prepared(release_dir):
         release_role="national",
         contract_warnings=(),
     )
+
+
+def _recording_hand_over(handed_over: list):
+    """A stand-in for the hand-over to the emitter: it records the change and
+    returns the outcome of a publication that landed, which the command then
+    adds its simulation and its check of the Hub's copies to."""
+
+    def hand_over(change, **_kwargs):
+        handed_over.append(change)
+        return release_publication.ReleasePublication(
+            repository=change.repository,
+            release=change.release,
+            build=change.build,
+            wanted_current=False,
+            receipt={"status": "published"},
+        )
+
+    return hand_over
 
 
 def test_the_command_passes_the_parent_h5_and_wheels(tmp_path, monkeypatch) -> None:
@@ -135,6 +204,35 @@ def test_the_command_passes_the_parent_h5_and_wheels(tmp_path, monkeypatch) -> N
     assert exit_code == 0
     assert passed["parent_h5"] == parent_h5
     assert passed["compatibility_wheels"] == (wheel,)
+
+
+def test_the_preflight_lists_the_release_contract_warnings(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """The preflight's verdict lists the release contract's warnings and still
+    passes: a warning never refuses a build (microcosm#1301, review of
+    microcosm#1307)."""
+    release_dir = tmp_path / "microcosm-us-2024-national"
+    release_dir.mkdir()
+    contract_warnings = ("synthetic.json carries a synthetic finding",)
+
+    def prepare(path, **_kwargs):
+        prepared = _prepared(path)
+        prepared.contract_warnings = contract_warnings
+        return prepared
+
+    monkeypatch.setattr(
+        release_publication, "publication_refusal", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(release_publication, "prepare_build_folder_release", prepare)
+
+    exit_code = release_publication.main([str(release_dir), "--preflight-only"])
+
+    assert exit_code == 0
+    verdict = json.loads(capsys.readouterr().out)
+    assert verdict["valid"] is True
+    assert verdict["published"] is False
+    assert verdict["contract_warnings"] == list(contract_warnings)
 
 
 def test_a_recertification_is_handed_over_only_once_its_parent_is_published(
@@ -303,6 +401,7 @@ def test_publication_says_the_builds_claim_records_on_stderr(
         as_json=lambda: {"published": True},
         explanation=lambda: "published",
         succeeded=True,
+        simulation=None,
     )
     monkeypatch.setattr(
         release_publication,
@@ -404,6 +503,8 @@ class _BaseOnTheHub:
         )
 
         self.requests.append((repo_id, filename, repo_type, revision))
+        if filename == "releases.json":
+            return self._record(repo_id, filename)
         if self.problem == "absent":
             raise missing_on_hub(repo_id, filename, revision)
         if self.problem == "unreachable":
@@ -442,11 +543,46 @@ class _BaseOnTheHub:
         local.write_text(json.dumps(manifest))
         return str(local)
 
+    def _record(self, repo_id, filename):
+        """``releases.json``, listing the base build (withdrawn, or not at all,
+        when the problem says so) beside another, current build."""
+        from microcosm_emitter_interface.releases import (
+            ReleasesRecord,
+            add_build,
+            withdraw_build,
+        )
+
+        record = ReleasesRecord.empty()
+        builds = [("an-earlier-national-build", True)]
+        if self.problem != "unlisted":
+            builds.append((_BASE_BUILD, False))
+        for build, current in builds:
+            record = add_build(
+                record,
+                release="microcosm-us-2024-national",
+                build=build,
+                release_role="national",
+                published_at="2026-11-01T00:00:00+00:00",
+                make_current=current,
+            )
+        if self.problem == "withdrawn":
+            record = withdraw_build(
+                record, release="microcosm-us-2024-national", build=_BASE_BUILD
+            )
+        local = self.directory / filename
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(record.serialize())
+        return str(local)
+
 
 @pytest.mark.parametrize(
     ("problem", "refusal"),
     [
         (None, None),
+        # A withdrawn base build, or one releases.json no longer lists, is
+        # not one to project.
+        ("withdrawn", "has been withdrawn"),
+        ("unlisted", "does not list"),
         ("absent", "not published"),
         ("other_sha256", "sha256"),
         ("unreachable", "did not answer"),
@@ -480,9 +616,7 @@ def test_an_annual_build_is_handed_over_only_once_its_base_build_is_published(
     )
     monkeypatch.setattr(release_publication, "_hub_api", lambda: hub)
     monkeypatch.setattr(
-        release_publication,
-        "_hand_over",
-        lambda change, **_kwargs: handed_over.append(change) or "handed over",
+        release_publication, "_hand_over", _recording_hand_over(handed_over)
     )
 
     def publish():
@@ -491,19 +625,24 @@ def test_an_annual_build_is_handed_over_only_once_its_base_build_is_published(
         )
 
     if refusal is None:
-        assert publish() == "handed over"
+        assert publish().succeeded
         assert len(handed_over) == 1
     else:
         with pytest.raises((ValueError, RuntimeError), match=refusal):
             publish()
         assert handed_over == []
+    manifest_request = (
+        _US_REPOSITORY,
+        f"releases/microcosm-us-2024-national/{_BASE_BUILD}/release_manifest.json",
+        "dataset",
+        "main",
+    )
+    record_request = (_US_REPOSITORY, "releases.json", "dataset", "main")
+    # releases.json is read once the base build's manifest checks out.
+    reads_record = problem in (None, "withdrawn", "unlisted")
     assert hub.requests == [
-        (
-            _US_REPOSITORY,
-            f"releases/microcosm-us-2024-national/{_BASE_BUILD}/release_manifest.json",
-            "dataset",
-            "main",
-        )
+        manifest_request,
+        *([record_request] if reads_record else []),
     ]
 
 
@@ -528,18 +667,61 @@ def test_a_hub_that_could_not_be_asked_is_not_read_as_an_unpublished_base(
         )
 
 
-@pytest.mark.parametrize("allow", [False, True])
-def test_the_command_takes_the_incomplete_reform_validation_override(
-    tmp_path, monkeypatch, capsys, allow
+@pytest.mark.parametrize(
+    ("override", "refused_file", "refused_payload"),
+    [
+        (
+            "--allow-incomplete-reform-validation",
+            "reform_validation.json",
+            {"out_of_sample_simulated": False},
+        ),
+        (
+            "--allow-missing-staging",
+            "build_manifest.json",
+            {
+                "build": "populace-us-2024-x",
+                "staging": {
+                    "enabled": True,
+                    "uploads_succeeded": 0,
+                    "build": {"enabled": False, "reason": "--no-staging"},
+                },
+            },
+        ),
+    ],
+    ids=["reform-validation", "staging"],
+)
+@pytest.mark.parametrize("checked", [False, True])
+def test_the_command_takes_each_override_only_for_a_build_without_its_own_checks(
+    tmp_path, monkeypatch, capsys, override, refused_file, refused_payload, checked
 ) -> None:
-    """The shared refusal of a build made with --skip-out-of-sample-reforms
-    names --allow-incomplete-reform-validation, as the tagged command did, so
-    the emitter command takes it too (review of #1571)."""
+    """A build without a record of its own checks (one made before builds ran
+    them, or a certification its final checks refused) is refused for an
+    incomplete reform validation or progress uploads that never arrived, and
+    publishes when upload is told to go on, without new scoring. A build whose
+    checks ran when it finished recorded its overrides there; upload refuses
+    an override that would lift nothing."""
     release_dir = tmp_path / "microcosm-us-2024-national"
     release_dir.mkdir()
+    # A complete reform validation, which a US national build needs, unless
+    # this case refuses it.
     (release_dir / "reform_validation.json").write_text(
-        json.dumps({"out_of_sample_simulated": False})
+        json.dumps({"out_of_sample_simulated": True})
     )
+    (release_dir / refused_file).write_text(json.dumps(refused_payload))
+    if checked:
+        manifest_path = release_dir / "build_manifest.json"
+        manifest = (
+            json.loads(manifest_path.read_text())
+            if manifest_path.is_file()
+            else {"build": "populace-us-2024-x"}
+        )
+        manifest["build_checks"] = {
+            "schema_version": 1,
+            "build": "populace-us-2024-x",
+            "command": "tools/certify_build.py",
+            "overrides": [override],
+        }
+        manifest_path.write_text(json.dumps(manifest))
     monkeypatch.setattr(
         release_publication,
         "prepare_build_folder_release",
@@ -547,16 +729,256 @@ def test_the_command_takes_the_incomplete_reform_validation_override(
     )
 
     exit_code = release_publication.main(
-        [
-            str(release_dir),
-            "--preflight-only",
-            *(["--allow-incomplete-reform-validation"] if allow else []),
-        ]
+        [str(release_dir), "--preflight-only", override]
     )
 
     error_output = capsys.readouterr().err
-    if allow:
+    if checked:
+        assert exit_code == 1
+        assert override in error_output
+        assert "build_checks" in error_output
+    else:
+        assert exit_code == 0
+        assert release_publication.main([str(release_dir), "--preflight-only"]) == 1
+        assert override in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("checked", [False, True])
+def test_the_command_repeats_the_reform_validation_check_only_for_an_older_build(
+    tmp_path, monkeypatch, capsys, checked
+) -> None:
+    """A build made before its own checks ran is still refused for a reform
+    validation that skipped its out-of-sample reforms; a build whose manifest
+    records its own checks was judged when it finished."""
+    release_dir = tmp_path / "microcosm-us-2024-national"
+    release_dir.mkdir()
+    (release_dir / "reform_validation.json").write_text(
+        json.dumps({"out_of_sample_simulated": False})
+    )
+    if checked:
+        (release_dir / "build_manifest.json").write_text(
+            json.dumps(
+                {
+                    "build": "populace-us-2024-x",
+                    "build_checks": {
+                        "schema_version": 1,
+                        "build": "populace-us-2024-x",
+                        "command": "tools/certify_build.py",
+                        "overrides": ["--allow-incomplete-reform-validation"],
+                    },
+                }
+            )
+        )
+    monkeypatch.setattr(
+        release_publication,
+        "prepare_build_folder_release",
+        lambda path, **_kwargs: _prepared(path),
+    )
+
+    exit_code = release_publication.main([str(release_dir), "--preflight-only"])
+
+    error_output = capsys.readouterr().err
+    if checked:
         assert exit_code == 0
     else:
         assert exit_code == 1
-        assert "--allow-incomplete-reform-validation" in error_output
+        assert "out_of_sample_simulated=false" in error_output
+
+
+class _LocalBaseOnTheHub:
+    """A Hub serving a local-area base build's published release and build
+    manifests, and the ``releases.json`` that lists it."""
+
+    def __init__(self, directory, manifest, build_manifest):
+        from test_support.microcosm_data.local_annual import local_releases_record
+
+        self.directory = directory
+        self.manifests = {
+            "release_manifest.json": manifest,
+            "build_manifest.json": build_manifest,
+            "releases.json": local_releases_record(),
+        }
+        self.requests = []
+        self.fresh = []
+
+    def hf_hub_download(
+        self,
+        *,
+        repo_id,
+        filename,
+        repo_type,
+        revision,
+        cache_dir=None,
+        force_download=False,
+    ):
+        import json
+
+        self.requests.append((repo_id, filename, repo_type, revision))
+        self.fresh.append(bool(force_download) and cache_dir is not None)
+        local = Path(cache_dir or self.directory) / filename
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_text(json.dumps(self.manifests[local.name]))
+        return str(local)
+
+
+@pytest.mark.parametrize("published_sha256", [None, "d" * 64])
+def test_a_local_annual_build_is_handed_over_only_once_its_local_base_is_published(
+    tmp_path, monkeypatch, published_sha256
+) -> None:
+    """A build of microcosm-us-2024-local-annual (microcosm#922) is an annual
+    build too: before the hand-over, the publisher reads its base build's
+    manifest from releases/microcosm-us-2024-local/<base build>/ and requires
+    the base-year H5 there."""
+    from test_support.microcosm_data.local_annual import (
+        LOCAL_BUILD,
+        LOCAL_DATASET_KEY,
+        local_annual_build_folder_of,
+        local_build_folder,
+        read_json,
+    )
+
+    root = tmp_path / "package"
+    local = local_build_folder(root)
+    published = read_json(local / "release_manifest.json")
+    if published_sha256 is not None:
+        published["artifacts"][LOCAL_DATASET_KEY]["sha256"] = published_sha256
+    release_dir = local_annual_build_folder_of(local, root)
+    hub = _LocalBaseOnTheHub(
+        tmp_path / "hub", published, read_json(local / "build_manifest.json")
+    )
+    handed_over = []
+    monkeypatch.setattr(
+        release_publication, "_refuse_pointer_files", lambda _repo: None
+    )
+    monkeypatch.setattr(
+        release_publication,
+        "prepare_build_folder_release",
+        lambda path, **_kwargs: _prepared(path),
+    )
+    monkeypatch.setattr(
+        release_publication,
+        "publication_request",
+        lambda prepared, **_kwargs: prepared,
+    )
+    monkeypatch.setattr(release_publication, "_hub_api", lambda: hub)
+    monkeypatch.setattr(
+        release_publication, "_hand_over", _recording_hand_over(handed_over)
+    )
+
+    def publish():
+        return release_publication.publish_release_build(
+            release_dir, artifact_root=root, client=object()
+        )
+
+    def request(name):
+        return (
+            _US_REPOSITORY,
+            f"releases/microcosm-us-2024-local/{LOCAL_BUILD}/{name}",
+            "dataset",
+            "main",
+        )
+
+    if published_sha256 is None:
+        assert publish().succeeded
+        assert len(handed_over) == 1
+        assert hub.requests == [
+            request("release_manifest.json"),
+            request("build_manifest.json"),
+            (_US_REPOSITORY, "releases.json", "dataset", "main"),
+        ]
+        # Both manifests and releases.json are read afresh, not from the
+        # client's cache.
+        assert hub.fresh == [True, True, True]
+    else:
+        with pytest.raises(ValueError, match="published base build's bytes"):
+            publish()
+        assert handed_over == []
+        assert hub.requests == [request("release_manifest.json")]
+
+
+class _StopBeforeHandOverError(Exception):
+    """Raised in place of listing a build's files, once the test has seen
+    what ran before."""
+
+
+def test_publication_records_the_build_checks_before_it_lists_the_files(
+    tmp_path, monkeypatch
+) -> None:
+    """A US certification whose final checks refused the scored build leaves
+    its checks to upload. Publication runs and records them, with the
+    overrides it was given, before it lists the build's files, so the
+    build manifest it lists and hands over carries that record."""
+    release = "microcosm-us-2024-national"
+    release_dir = tmp_path / release
+    release_dir.mkdir()
+    steps: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        release_publication,
+        "build_folder_identity",
+        lambda _path: (_US_REPOSITORY, release, _US_BUILD),
+    )
+    monkeypatch.setattr(release_publication, "_repository_files", lambda _repo: [])
+    monkeypatch.setattr(
+        release_publication,
+        "complete_build_checks_at_upload",
+        lambda path, **kwargs: (
+            steps.append(("build checks", {"path": path, **kwargs})) or True
+        ),
+    )
+
+    def prepare(path, **_kwargs):
+        steps.append(("list files", {"path": path}))
+        raise _StopBeforeHandOverError
+
+    monkeypatch.setattr(release_publication, "prepare_build_folder_release", prepare)
+    artifact_root = tmp_path / "artifacts"
+
+    with pytest.raises(_StopBeforeHandOverError):
+        release_publication.publish_release_build(
+            release_dir,
+            artifact_root=artifact_root,
+            client=_NoEmitter(),
+            allow_missing_staging=True,
+        )
+
+    assert steps == [
+        (
+            "build checks",
+            {
+                "path": release_dir,
+                "artifact_root": artifact_root,
+                "allow_incomplete_reform_validation": False,
+                "allow_missing_staging": True,
+            },
+        ),
+        ("list files", {"path": release_dir}),
+    ]
+
+
+def test_the_command_gives_publication_the_overrides_it_was_given(
+    tmp_path, monkeypatch
+) -> None:
+    release_dir = tmp_path / "microcosm-us-2024-national"
+    release_dir.mkdir()
+    passed = {}
+    monkeypatch.setattr(
+        release_publication, "publication_refusal", lambda *_a, **_k: None
+    )
+
+    def publish(_path, **kwargs):
+        passed.update(kwargs)
+        raise _StopBeforeHandOverError
+
+    monkeypatch.setattr(release_publication, "publish_release_build", publish)
+
+    with pytest.raises(_StopBeforeHandOverError):
+        release_publication.main(
+            [
+                str(release_dir),
+                "--allow-incomplete-reform-validation",
+                "--allow-missing-staging",
+            ]
+        )
+
+    assert passed["allow_incomplete_reform_validation"] is True
+    assert passed["allow_missing_staging"] is True

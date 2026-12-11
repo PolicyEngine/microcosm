@@ -1,8 +1,9 @@
 # UK dense line release assembly runbook (#762)
 
-The dense line `microcosm-uk-2024-25-dense` is the spine cloned K=15 times
-through the atomic output-area assignment and calibrated to the national and local
-target surfaces in one solve (`microcosm-build-uk --release-role dense`, the
+The dense line `microcosm-uk-2024-25-dense` is built on a spine of 15
+geographic clones of every FRS household, each clone drawing its own small
+area in the spine's own stages (microcosm#931), and calibrated to the national
+and local target surfaces in one solve (`microcosm-build-uk --release-role dense`, the
 graph driver `tools/build_uk_full.py`; `tools/build_uk_rowwise_candidate.py`
 is a stub over it). It ships
 as its own release, never the default one: a constant release id,
@@ -33,18 +34,31 @@ the gates stood on. See [Optional diagnostics](#optional-diagnostics-microcosm13
 
 ## Prerequisites
 
-- The four pins the run stood on (`spine`, `ladder`, `facts`, `manifest`) and
-  the signing key in `MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY` (base64, 32
-  bytes), which the publication command's release-contract check also reads.
+- The four pins the run stood on (`spine`, `ladder`, `facts`, `manifest`).
+  No signing key is needed: the local gate report carries no signature. It is
+  tied to the build by its SHA-256, which the candidate manifest records in
+  `outputs.local_gate_report.sha256` and the release manifest lists for
+  `uk_local_gates.json`, and by its `release_id`, which must equal the
+  build's attempt id. A build that no Logbook attempt bound writes the
+  report with release id `unbound-uk-dense-attempt`, which is never
+  shippable.
 - For publication: `HF_TOKEN` (or `HUGGINGFACE_TOKEN`, or a token saved by
   `hf auth login`) with write access to `policyengine/populace-uk-private`,
-  and the separately installed `microcosm-emitter` 0.15.0 or later, which the
+  and the separately installed `microcosm-emitter` 0.17.0 or later, which the
   publication command starts as its child process and which uses the token it
   inherits, for the release commit and for submitting the build's calibration
-  diagnostics to the collector. These come from your shell: the command does not read
-  `tools/release.env`, so if you keep the values there, `source
-  tools/release.env` first.
-- The Ledger consumer artifact, the spine H5 with its sidecar, the OA ladder.
+  diagnostics to the collector. These come from your shell.
+- The Ledger consumer artifact, the OA ladder, and the spine H5 with its
+  sidecars: a geography-first spine of the doctrine's local recipe, the three
+  pooled FRS years 2022-23, 2023-24 and 2024-25 at 5 geographic clones,
+  unsampled, built as a release candidate on the three conditioned atomic-area
+  supports `sources.yaml` registers (`tools/build_uk_frs_spine.py
+  --release-candidate --n-clones 5 --frs-years 2022_23 2023_24 2024_25
+  --frs-raw-dir 2022_23=<dir> --frs-raw-dir 2023_24=<dir>
+  --atomic-support-ew <file> --atomic-support-scotland <file>
+  --atomic-support-ni <file>`, with the licensed inputs; `tools/run_uk_cut.py
+  dense-spine` writes this command). The build refuses any other spine before
+  it solves (microcosm#931, microcosm#1765).
 - Optionally, the incumbent extraction
   (`tools/extract_uk_local_incumbent_surface.py`), only for the opt-in
   incumbent comparison.
@@ -77,8 +91,8 @@ uv run --no-sync python tools/preflight_uk_local_release_candidate.py --env \
   --ledger-facts <chronicle-uk-artifact-dir>
 ```
 
-Fails closed and by name on a missing or malformed key, a missing pin, a
-digest mismatch, or doctrine constants that are not the ruled ones.
+Fails closed and by name on a missing pin, a digest mismatch, or doctrine
+constants that are not the ruled ones.
 
 ## 2. Run the release candidate
 
@@ -91,8 +105,22 @@ uv run --no-sync python tools/build_uk_full.py --release-role dense \
   --input-mass-reference <reference-dir>/input_mass_reference.json \
   --reference-surface <reference-dir>/reference_surface.json \
   --review-date <YYYY-MM-DD> --graph-store <graph-store-dir> \
+  --spine-support-ew <file> --spine-support-scotland <file> \
+  --spine-support-ni <file> \
   --logbook-prev-row-digest <previous row> --out <candidate-dir>
 ```
+
+The three `--spine-support-*` files are the conditioned supports the spine
+was built on, which the spine took as `--atomic-support-*` (microcosm#931).
+They bind nothing: the build draws no area from them. Before it pins an
+input, the build holds each to `sources.yaml`'s conditioned register. It then
+recomputes the spine's area definition from them, and refuses a spine whose
+`definition_sha256` is another. It also refuses a spine whose sidecar's
+`resource_pins` or `stage_artifact_pins` are not this checkout's package's
+for the stages it ran, as for a spine built at another commit whose resources
+have changed since. A build that is not a release candidate on a bound spine
+refuses the three flags, since nothing reads them, and so does the national
+role.
 
 Pass `--review-date` and `--graph-store` explicitly, even though both have
 defaults. If this build's gate-only failures are signed (below), a second
@@ -119,25 +147,48 @@ which is also its file name), the new tail of the `uk/local` chain, as for
 build 2 below.
 
 `--release-role dense` is required (microcosm#823): the role supplies the
-solve defaults (K=15, seed 42, 2,000 epochs, learning rate 0.15,
+solve defaults (seed 42, 2,000 epochs, learning rate 0.15,
 `nation_grain_family_equal_sqrt_count`), names the outputs `microcosm_uk_2024_25_local.h5` and
 `microcosm_uk_2024_25_local.local_gates.json`, records itself in the
-manifest, and refuses the national role's flags. `--release-candidate` pins
-the doctrine (bound 10, `nation_grain_family_equal_sqrt_count`, K=15, 2000
-epochs). The rotated holdout runs only with `--rotated-holdout` (an opt-in,
+manifest, and refuses the national role's flags. The clone count K is the
+bound spine's; `--n-clones` only asserts it. `--release-candidate` pins
+the doctrine (bound 10, `nation_grain_family_equal_sqrt_count`, 2000
+epochs) and builds only on an unsampled spine of the local recipe (three FRS
+years at 5 clones), built as a release candidate, whose geography binding is
+a release's (microcosm#931, microcosm#1765).
+The rotated holdout runs only with `--rotated-holdout` (an opt-in,
 report-only diagnostic; `--skip-holdout` no longer exists, and the national
-role refuses `--rotated-holdout`). The engine may resolve in a single block or per clone
-(`--engine-blocks K`): each block's engine weights are scaled to the pool so
-weight-share formulas see the pool's denominator, and the measures receipt
-records whether the blocks were identical copies (an exact representation);
-a per-block run is releasable only when it was. Best-effort staging
-telemetry uploads every 300 s by default on this driver (the Hub allows about
-128 commits per hour per repository).
+role refuses `--rotated-holdout`). The engine may resolve in a single block or
+per clone (`--engine-blocks K`, K the spine's clone count; any other count is
+refused). Per clone, each block's engine weights are
+scaled to the pool's mass, and in every simulation the block builds,
+policyengine-uk's share formulas (`shareholding` and
+`consumption_shareholding`, which `corporate_land_value` reads) are corrected
+to the pool's denominator. A guard
+judges every whole-population formula the block ran against the UK
+declaration. Nothing a block computes may fall in the Universal Credit
+rebalancing years (2026 on), where policyengine-uk draws new-claimant status
+by benefit-unit position (microcosm#931). The measures receipt records the
+representation exact only when every block applied the correction, its checks
+of the engine's key totals and growth held, and its guard verdict was clean;
+`exact_basis` (`pool_share_injection_with_population_guard`) names that basis.
+Exact then means equal to one engine over the pool to float32 rounding, not
+bitwise. A receipt without `exact_basis` predates the correction, when exact
+meant identical copies. A per-block run is releasable only when it is exact.
+While policyengine-uk draws new-claimant status by position, a calibration
+year of 2026 or later therefore leaves every per-clone run inexact, and so
+not releasable, and refuses every batched spine call. A block's scratch
+engine holds no year after the calibration year (microcosm#1615): a measure
+dated later is refused, and the block computes at no such year.
+Best-effort staging telemetry uploads every 300 s by default on this
+driver (the Hub allows about 128 commits per hour per repository).
 For scale: at K=25 with `--engine-blocks 25` the graph driver's dense solve took
 about 3 hours (2,000 epochs over 1.6 million households, M1 Max), each of three
 size-search probes about as long, and the build peaked at 24.7 GiB (the
 2026-10-11 100,000-household candidate). At K=15 the pool is 60 % of that size,
 and the rowwise tool measured about 3.5 hours and 10 GB for an unsized build.
+The pooled spine at K=5 holds about a fifth more FRS household rows than
+K=15 on one FRS year (microcosm#1765); its first build measures its own figures.
 A run with `--rotated-holdout` also runs the holdout, which repeats the dense
 solve in each of its five folds, and in a sized build the size search and
 refit too. Since microcosm#901 the
@@ -146,7 +197,8 @@ candidate directory also holds `candidate.json`, `certification.json`,
 `operations.json` and the `build.json` completion marker, the graph store sits
 at `<candidate-dir>/.graph-store` unless `--graph-store` says otherwise, and
 `--input-h5` must be a spine whose gate manifest matches the branch's gate
-declarations.
+declarations and that is geography-first: the build refuses any other spine
+before it pins an input (microcosm#931).
 
 **Every row's figures ship (María's ruling of 2026-10-26).** The build no
 longer withholds the model figures of rows resting on fewer than ten source
@@ -154,10 +206,11 @@ households, nor of the rows that would give them back by difference
 (microcosm#1262, #1383). Every row is judged by the fit gates and carries its
 figures in the diagnostics, the targets table and the gate reports, so a
 release goes only to the licensed private repository. The graph's evidence
-summaries do not: the export stops if a summary carries a row's estimates or
-a failure line. No build publishes its graph to the public Orrery; its staged
-bundle submits the graph's inputs to the collector, which keeps a licensed
-build's graph private ([UK graph publication](orrery-publication.md)).
+summaries do not: if a summary carries a row's estimates or a failure line,
+the build's graph step hands the collector no Orrery inputs. No build
+publishes its graph to the public Orrery; its staged bundle submits the
+graph's inputs to the collector, which keeps a licensed build's graph private
+([UK graph inputs](orrery-publication.md)).
 
 ### Sized release (microcosm#1124)
 
@@ -220,7 +273,7 @@ uv run --no-sync python tools/draft_uk_dense_signoff.py --run-dir <build-1> \
   --gate-clock <planned build-2 gate clock> --out <outside-every-git-work-tree>/signoff
 ```
 
-**What the tool checks.** It reads the full gate report, the signed
+**What the tool checks.** It reads the full gate report, the
 `*.local_gates.json`, `*.targets.csv`, `*.area_support.csv`, the Logbook row
 and the measure exclusions build 1's solve ran under. Those come from
 `rowwise_candidate_manifest.json`, or, when build 1's gates stopped it before
@@ -414,8 +467,7 @@ and build 2 re-solves.
 
 ### Verify build 2
 
-Verify build 2 from a checkout at the sign-off's head, with the signing
-key exported:
+Verify build 2 from a checkout at the sign-off's head:
 
 ```bash
 uv run --no-sync python tools/draft_uk_dense_signoff.py --verify <build-2> \
@@ -430,7 +482,7 @@ Verification fails unless all of these hold:
   was dormant;
 - every receipt matches its register entry;
 - no release-blocking gate failed;
-- the signed local report passes the dense release contract;
+- the local report passes the dense release contract;
 - with `--draft-receipt`, every drafted entry is committed, no retired one is,
   and every rescoped one is committed for the national line only and otherwise
   unchanged (the receipt keeps it as committed before the sign-off);
@@ -449,16 +501,24 @@ engine-free tests evaluate the committed registers at today's date.
 uv run --no-sync python tools/preflight_uk_local_release_candidate.py --candidate-dir <candidate-dir>
 ```
 
-The pre-flight checks the manifest and the signed gate report for everything
+The pre-flight checks the manifest and the gate report for everything
 the contract will demand: release posture attested, shippable, every
-release-blocking gate passed, an exact engine population (single block, or
-per-block with identical copies scaled to the pool), the doctrine values (for
-a sized run, the size doctrine, a realized count equal to the request and the
-size search's L0 bracket), the
-A15 census household uprating and A17 tenure application, the measure
-exclusions and their windows, the holdout (recorded as not requested, or, when
-`--rotated-holdout` asked for it, measured with five folds and a finite mean,
-and in agreement with the request), the Logbook row, the artifact digest.
+release-blocking gate passed, an exact engine population (a single block, or
+one block per clone that the build recorded exact), the doctrine values (for a
+sized run, the size doctrine, a realized count equal to the request and the
+size search's L0 bracket), the spine's geography binding (`geography.assignment`:
+the atomic law on exactly the conditioned supports `sources.yaml` registers,
+on the spine's area stream, at the doctrine's 5 clones, the run's `n_clones`),
+the doctrine's three FRS years (`doctrine.frs_vintages`; microcosm#1765),
+the A15 census household uprating and A17 tenure
+application, the measure exclusions and their windows, the holdout (recorded
+as not requested, or, when `--rotated-holdout` asked for it, measured with
+five folds and a finite mean, and in agreement with the request), the Logbook
+row, the artifact digest. A build now records one block per clone exact only
+when every block was corrected to the pool's share denominator with a clean
+guard. The pre-flight does not require `exact_basis`, so a receipt from before
+the correction, when exact meant identical copies, passes too; whether it
+should is open for Max's review.
 
 `--incumbent-manifest <incumbent-dir>/incumbent_local_surface_manifest.json`
 checks that the extraction manifest you will attach exists. The pre-flight no
@@ -509,15 +569,18 @@ uv run --no-sync python tools/evaluate_uk_incumbent_surface.py \
 with `--incumbent-diagnostic` (or when `--steps` names them).
 
 The build's release-blocking fit gates read the measures it resolved, per
-clone when `--engine-blocks K`; the build records that representation as exact
-only for the weight-share scaling
-(`engine_population_representation.exact_scope`), and engine draws that depend
-on a record's position can differ between per-clone and single-block runs. The
-release states this in its `engine_measurement` limitation; nothing re-measures
-the released file on one engine unless this evaluation is run. Its assessment
-marks any national or local row more than 25% from its target, or any family
-of five or more rows with fewer than half within 25%. Signed deferrals and
-measure exclusions do not exempt a row.
+clone when `--engine-blocks K`. `engine_population_representation.exact_scope`
+says what the representation's `exact` covers. When `exact` holds, the blocks
+were corrected to the pool's share denominator with a clean guard, and nothing
+they computed fell in the Universal Credit rebalancing years (2026 on), where
+policyengine-uk draws new-claimant status by benefit-unit position. The
+measures then equal one engine over the pool to float32 rounding, at the
+measure step's starting weights. The release states this in its
+`engine_measurement` limitation; nothing re-measures the released file on one
+engine unless this evaluation is run. Its assessment marks any national or
+local row more than 25% from its target, or any family of five or more rows
+with fewer than half within 25%. Signed deferrals and measure exclusions do
+not exempt a row.
 
 Use the actual metrics and weights filenames from the extraction manifest.
 Only one engine block is accepted. The evaluation records the pinned row
@@ -555,15 +618,16 @@ grandfathered), verifies the hash join (every manifest output against its
 bytes, the spine against its pin, the gate report against the Logbook build
 id, and the full gate report `outputs.full_gate_report` against its digest),
 requires the manifest's `staging_delivery` receipt (the run's version 2 staging
-telemetry evidence, copied into `build_manifest.json` as `staging` so
-publication can apply its undelivered-staging refusal, as on the national
-lane), re-runs the candidate pre-flight, names the build after the run's
+telemetry evidence, copied into `build_manifest.json` as `staging`, where
+the assembler's build checks refuse a run whose uploads never arrived unless
+`--allow-missing-staging` is given, as on the national lane), re-runs the
+candidate pre-flight, names the build after the run's
 attempt id in both manifests (`release` and `build`; the release manifest
 also records `built_at` and the built-with packages at its top level and each
 file's `role`, and no artifact pins a revision), clones the H5 beside itself
 as `microcosm_uk_2024_25_dense.h5`, stages
 `build_manifest.json`, `release_manifest.json`, `calibration_diagnostics.json`,
-`gate_summary.json`, `uk_source_coverage.json`, the signed `uk_local_gates.json`,
+`gate_summary.json`, `uk_source_coverage.json`, `uk_local_gates.json`,
 the original `rowwise_candidate_manifest.json`,
 `source_calibration_diagnostics.json` and `sha256sums.txt` (plus
 `score_vs_incumbent.json`, `incumbent_surface_evaluation.json` and
@@ -574,7 +638,7 @@ directory with
 previous directory first. The JSON summary prints the publication command.
 
 A release directory ships per-area support figures (rows, Kish ESS and
-distinct sources, and their minima) in the signed `uk_local_gates.json`, the
+distinct sources, and their minima) in `uk_local_gates.json`, the
 diagnostics and the candidate manifest: María's ruling of 2026-10-26 dropped
 their withholding and the validator's disclosure walk with it (microcosm#1301).
 The release goes only to the licensed private repository.
@@ -596,7 +660,7 @@ beside the `area_support` block's `below_floor` codes. The assembler reads the
 first from the full gate report and records the names per gate in the
 coverage's `signed_deferrals.reviewed_exclusions`. The contract requires
 exactly those limitations; it checks the `uk_local_target_fit` names and the
-`below_floor` areas against the signed `uk_local_gates.json`, and requires the
+`below_floor` areas against `uk_local_gates.json`, and requires the
 `area_support` block. The full gate report is not shipped, so the build records
 the names each of the three gates stood on in the candidate manifest
 (`reviewed_exclusions_stood_on`), which the release ships and hash-joins, and

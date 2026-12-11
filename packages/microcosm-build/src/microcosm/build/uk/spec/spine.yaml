@@ -16,7 +16,39 @@ channels:
   - frs_oddjob
   - frs_penprov
   - frs_pension
+  - frs_2022_23_accounts
+  - frs_2022_23_adult
+  - frs_2022_23_benefits
+  - frs_2022_23_benunit
+  - frs_2022_23_care
+  - frs_2022_23_child
+  - frs_2022_23_chldcare
+  - frs_2022_23_extchild
+  - frs_2022_23_househol
+  - frs_2022_23_job
+  - frs_2022_23_maint
+  - frs_2022_23_mortgage
+  - frs_2022_23_oddjob
+  - frs_2022_23_penprov
+  - frs_2022_23_pension
+  - frs_2023_24_accounts
+  - frs_2023_24_adult
+  - frs_2023_24_benefits
+  - frs_2023_24_benunit
+  - frs_2023_24_care
+  - frs_2023_24_child
+  - frs_2023_24_chldcare
+  - frs_2023_24_extchild
+  - frs_2023_24_househol
+  - frs_2023_24_job
+  - frs_2023_24_maint
+  - frs_2023_24_mortgage
+  - frs_2023_24_oddjob
+  - frs_2023_24_penprov
+  - frs_2023_24_pension
   observed_geography: region
+  observed_constraints:
+  - imd_decile
 assembly:
   mass_anchor_channel: frs
   shared_dtype_policy: canonical_string_storage

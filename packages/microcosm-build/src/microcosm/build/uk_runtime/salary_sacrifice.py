@@ -30,6 +30,12 @@ from microcosm.build.uk_runtime.cgt_structure import (
     _assert_closed_world_operations,
 )
 from microcosm.build.uk_runtime.cgt_support import HOUSEHOLD_IS_CGT_SUPPORT_COPY
+from microcosm.build.uk_runtime.clone_strata import clone_zero_training_fold
+from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
+from microcosm.build.uk_runtime.household_lineage import (
+    GEOGRAPHIC_FOLD_EVIDENCE,
+    geographic_fold_receipt,
+)
 from microcosm.build.uk_runtime.national_frame import (
     uk_household_weight_kind,
     uk_national_frame,
@@ -43,8 +49,8 @@ from microcosm.build.uk_runtime.qrf_gates import (
 )
 from microcosm.build.uk_runtime.receipt_counts import (
     distinct_count,
+    record_source_households,
     small_cell_share,
-    source_household_ids,
     support_band,
 )
 from microcosm.build.uk_runtime.spi_support import support_channel_column
@@ -83,11 +89,17 @@ SALSAC_CONVERSION_SEED = 2024
 SALSAC_CONVERSION_SALT = "salary_sacrifice_conversion"
 #: Whom the QRF predicts for. Salary sacrifice is pay given up for a pension
 #: contribution, so a person not asked the question who has no employment
-#: income has none: the prediction covers the people not asked who are paid,
-#: and everyone else not asked is zero (microcosm#1063).
+#: income has none: the prediction covers the adult records not asked who are
+#: paid, and everyone else not asked is zero (microcosm#1063). The FRS asks
+#: the question on adults' job records, so the forest only ever sees adults; a
+#: dependent child (a child-table person, ``is_hbai_dependent_child``) is paid
+#: CHILD.CHEARNS since PolicyEngine/microcosm#1663, and the forest does not
+#: predict for them: a child not asked sacrifices none (Vahid's final review of
+#: PolicyEngine/microcosm#1663, María's reply of 19 November 2026).
 SALSAC_TARGET_POPULATION = (
-    "salary_sacrifice_asked != 1 and employment_income > 0, frame-wide; people "
-    "not asked who have no employment income are set to zero"
+    "salary_sacrifice_asked != 1 and employment_income > 0 and not "
+    "is_hbai_dependent_child, frame-wide; people not asked who have no "
+    "employment income, and dependent children not asked, are set to zero"
 )
 #: Whom the QRF trains on. A respondent asked the question who has no pay
 #: cannot show what a paid person sacrifices, and only predictions for paid
@@ -167,14 +179,17 @@ BONUS_SACRIFICE_MOVE = (
 #: An SPI-channel adult's pay is the tape's, and the FRS bonus it carries is
 #: its twin's, so the two do not belong together (Vahid's review of #1383,
 #: item 6). It draws a bonus share of pay from a base-FRS adult paid alike
-#: instead (María's ruling of 2026-10-24); FRS rows keep their own bonus.
+#: instead (María's ruling of 2026-10-24); FRS rows keep their own bonus. It
+#: draws within its own geographic clone, from cells pooled over every clone
+#: (microcosm#931; :func:`draw_spi_bonuses`).
 BONUS_SACRIFICE_SPI_DRAW = (
     "an SPI-channel adult with pay draws the bonus share of pay "
     "(frs_bonus_amount over employment_income) of a base-FRS adult with pay in "
-    "the same pay cell, by person weight, keyed on person_id; the cells are the "
-    "base-FRS paid adults' weighted pay quantiles at spi_cell_quantiles, and a "
-    "cell with fewer than spi_min_donor_sources donor source households joins "
-    "the one below"
+    "the same pay cell and the same geographic clone (household_clone_index; a "
+    "spine without it is one clone), by person weight, keyed on person_id; the "
+    "cells are the base-FRS paid adults' weighted pay quantiles over every clone "
+    "at spi_cell_quantiles, and a cell with fewer than spi_min_donor_sources "
+    "donor source households joins the one below, and the lowest the one above"
 )
 BONUS_SACRIFICE_SPI_CELL_QUANTILES = (
     0.1,
@@ -342,14 +357,29 @@ def draw_spi_bonuses(
     source_ids: np.ndarray,
     donors: np.ndarray,
     spi: np.ndarray,
+    clone_indices: np.ndarray | None = None,
 ) -> UKSpiBonusDraw:
     """Each SPI-channel adult's bonus, as a share of pay drawn from FRS adults.
 
-    ``donors`` marks the base-FRS adults (no clone, no support copy) and
-    ``spi`` the SPI-channel adults. Each SPI adult with pay takes the bonus
-    share of pay of one donor with pay in its pay cell, drawn by person weight
-    on a uniform keyed on its own ``person_id`` (``BONUS_SACRIFICE_SPI_DRAW``);
-    an SPI adult without pay has no bonus. Every other row keeps its own.
+    ``donors`` marks the base-FRS adults (no capital-gains clone, no support
+    copy) and ``spi`` the SPI-channel adults. Each SPI adult with pay takes
+    the bonus share of pay of one donor with pay in its pay cell, drawn by
+    person weight on a uniform keyed on its own ``person_id``
+    (``BONUS_SACRIFICE_SPI_DRAW``); an SPI adult without pay has no bonus.
+    Every other row keeps its own.
+
+    ``clone_indices`` gives each row's geographic clone (microcosm#931), 0
+    throughout a one-clone spine; None, for a frame without
+    ``household_clone_index``, puts every row in clone 0. The pay cells and the
+    donor-source floor pool every clone's donors, the floor counted in
+    distinct ``source_ids``. Each SPI adult draws from the donors of its own
+    clone in its cell, in id order, on the same keyed uniform. So a frame of
+    one clone draws as before, value for value. Where the clones agree on the
+    donors' pay, clone 0 of ``K``, whose ids are the one-clone ids, draws on
+    the one-clone pool at ``w / K``, up to the 1/K split's rounding, which can
+    move a pooled cell edge where a quantile falls exactly on a cumulative
+    weight share. A cell with no donor in an SPI adult's clone is refused,
+    without a count.
     """
 
     bonus = np.maximum(np.asarray(bonus, dtype=float), 0.0)
@@ -379,7 +409,7 @@ def draw_spi_bonuses(
     groups = [[cell] for cell in range(len(edges) + 1)]
 
     def donor_sources(group: list[int]) -> int:
-        return len(pd.unique(sources[paid_donors & np.isin(raw_cells, group)]))
+        return distinct_count(sources, paid_donors & np.isin(raw_cells, group))
 
     position = len(groups) - 1
     while len(groups) > 1 and position >= 0:
@@ -403,19 +433,50 @@ def draw_spi_bonuses(
         salt=BONUS_SACRIFICE_SPI_DRAW_SALT,
     )
     ids = np.asarray(person_ids)
+    clones = (
+        np.zeros(len(pay), dtype=np.int64)
+        if clone_indices is None
+        else np.asarray(clone_indices)
+    )
     for cell in np.unique(cells[recipients]):
-        pool = np.flatnonzero(paid_donors & (cells == cell))
-        if not len(pool):
-            raise ValueError("An SPI-channel bonus pay cell has no donor to draw.")
-        pool = pool[np.argsort(ids[pool], kind="stable")]
-        pool_cumulative = np.cumsum(weights[pool]) / weights[pool].sum()
-        takers = np.flatnonzero(recipients & (cells == cell))
-        picks = np.minimum(
-            np.searchsorted(pool_cumulative, uniforms[takers], side="right"),
-            len(pool) - 1,
-        )
-        drawn[takers] = share[pool[picks]] * pay[takers]
+        in_cell = cells == cell
+        # The cell's SPI adults in each clone draw from that clone's donors
+        # alone; with one clone, from the whole cell.
+        for clone in np.unique(clones[recipients & in_cell]):
+            members = in_cell & (clones == clone)
+            pool = np.flatnonzero(paid_donors & members)
+            if not len(pool):
+                raise ValueError(
+                    "An SPI-channel bonus pay cell has no donor to draw in an "
+                    "SPI adult's geographic clone."
+                )
+            pool = pool[np.argsort(ids[pool], kind="stable")]
+            pool_cumulative = np.cumsum(weights[pool]) / weights[pool].sum()
+            takers = np.flatnonzero(recipients & members)
+            picks = np.minimum(
+                np.searchsorted(pool_cumulative, uniforms[takers], side="right"),
+                len(pool) - 1,
+            )
+            drawn[takers] = share[pool[picks]] * pay[takers]
     return UKSpiBonusDraw(bonus=drawn, recipients=recipients, cells=len(groups))
+
+
+def _geographic_clone_indices(
+    person_households: pd.Series, households: pd.DataFrame
+) -> np.ndarray | None:
+    """Each person's geographic clone: its household's ``household_clone_index``.
+
+    ``households`` is indexed by ``household_id``. None without the column,
+    which is one clone; the spine's ``geographic_expand`` stage writes it on
+    every household, 0 throughout a one-clone spine (microcosm#931). The stage's
+    geographic fold reads the column first, as the ``geographic_support``
+    branch's ordinals, and refuses one that is not a nonnegative integer.
+    """
+
+    column = ladder_clone_index_column("household")
+    if column not in households.columns:
+        return None
+    return person_households.map(households[column]).to_numpy(dtype=np.int64)
 
 
 @dataclass(frozen=True)
@@ -427,6 +488,8 @@ class UKSalarySacrificeResult:
     prediction_rows: int
     not_asked_without_pay_rows: int
     not_asked_without_pay_mass: float
+    not_asked_dependent_child_rows: int
+    not_asked_dependent_child_mass: float
     limited_to_pay_rows: int
     limited_to_pay_mass: float
     limited_to_pay_amount: float
@@ -447,6 +510,9 @@ class UKSalarySacrificeResult:
     bonus_receipt: Mapping[str, object] | None = None
     #: The fit's gate outcome, when the gate is not in-sample.
     gate_outcomes: Mapping[str, str] | None = None
+    #: How the forest's geographic fold met its survey records
+    #: (``household_lineage.geographic_fold_receipt``); None on one clone.
+    geographic_fold: Mapping[str, object] | None = None
 
     def evidence(self) -> dict[str, object]:
         return {
@@ -459,6 +525,10 @@ class UKSalarySacrificeResult:
                 # zero, never predicted for.
                 "not_asked_without_pay_rows": self.not_asked_without_pay_rows,
                 "not_asked_without_pay_mass": self.not_asked_without_pay_mass,
+                # Dependent children not asked who have pay (CHILD.CHEARNS):
+                # set to zero, never predicted for.
+                "not_asked_dependent_child_rows": self.not_asked_dependent_child_rows,
+                "not_asked_dependent_child_mass": self.not_asked_dependent_child_mass,
                 # Amounts above the person's pay, reported or predicted,
                 # limited to it: rows, weighted people and unweighted pounds
                 # removed.
@@ -499,6 +569,11 @@ class UKSalarySacrificeResult:
                 {UK_GATE_OUTCOMES_EVIDENCE: dict(self.gate_outcomes)}
                 if self.gate_outcomes
                 else {}
+            ),
+            **(
+                {}
+                if self.geographic_fold is None
+                else {GEOGRAPHIC_FOLD_EVIDENCE: dict(self.geographic_fold)}
             ),
         }
 
@@ -556,6 +631,7 @@ def impute_salary_sacrifice(
         "salary_sacrifice_asked",
         SALSAC_OUTPUT,
         "employee_pension_contributions",
+        "is_hbai_dependent_child",
     }
     missing = sorted(required_person - set(person.columns))
     if missing:
@@ -582,6 +658,10 @@ def impute_salary_sacrifice(
     asked = pd.to_numeric(person["salary_sacrifice_asked"], errors="coerce")
     if asked.isna().any():
         raise ValueError("salary_sacrifice_asked contains non-numeric values.")
+    dependent = person["is_hbai_dependent_child"]
+    if not dependent.isin([True, False]).all():
+        raise ValueError("is_hbai_dependent_child must be true or false for everyone.")
+    dependent_child = dependent.astype(bool)
     numeric = person.loc[:, [*SALSAC_PREDICTORS, SALSAC_OUTPUT]].apply(
         pd.to_numeric, errors="coerce"
     )
@@ -601,19 +681,43 @@ def impute_salary_sacrifice(
         raise ValueError(
             "Salary-sacrifice QRF has no eligible asked FRS rows with pay."
         )
-    # The prediction population is the people not asked who are paid; a
-    # person not asked with no employment income sacrifices none of it.
+    # The prediction population is the adult records not asked who are paid;
+    # a person not asked with no employment income sacrifices none of it, and
+    # nor does a dependent child not asked, whom the forest never sees.
     not_asked = ~asked.eq(1)
-    predict_mask = not_asked & paid
+    predict_mask = not_asked & paid & ~dependent_child
     without_pay = not_asked & ~paid
-    person.loc[without_pay, SALSAC_OUTPUT] = 0.0
+    child_with_pay = not_asked & paid & dependent_child
+    person.loc[without_pay | child_with_pay, SALSAC_OUTPUT] = 0.0
     household_weights = pd.Series(
         frame.weights_for("household").values,
         index=household["household_id"],
     )
     person_weights = person_households.map(household_weights).to_numpy(dtype=float)
+    # The forest trains on each asked respondent once: on
+    # geographic clone 0's rows alone, each at the clone count times its
+    # weight. Those are the rows and weights a one-clone spine trains on, so
+    # the fit is that spine's whatever the other clones hold; every other
+    # copy stays its own row, and a frame of one clone keeps every row and
+    # weight
+    # (clone_strata.clone_zero_training_fold, microcosm#1815). On more than
+    # one clone the evidence records how many respondents' clones differ on
+    # the predictors and the sacrifice, which the fit leaves out.
+    lineage_tables = {"person": person, "household": household}
+    fold = clone_zero_training_fold(
+        lineage_tables,
+        "person",
+        training_mask.to_numpy(dtype=bool),
+        person_weights,
+        inputs=numeric[[*SALSAC_PREDICTORS, SALSAC_OUTPUT]].reset_index(drop=True),
+    )
+    geographic_fold = geographic_fold_receipt(
+        lineage_tables, "person", fold, stage="The salary-sacrifice stage"
+    )
+    kept, fit_weights = fold.kept, fold.weights
+    training_mask = pd.Series(kept, index=training_mask.index)
     training = numeric.loc[training_mask, [*SALSAC_PREDICTORS, SALSAC_OUTPUT]].copy()
-    training["_fit_weight"] = person_weights[training_mask.to_numpy()]
+    training["_fit_weight"] = fit_weights[kept]
     model = _qrf_class()(
         n_estimators=SALSAC_QRF_ESTIMATORS,
         seed=SALSAC_QRF_SEED,
@@ -733,12 +837,18 @@ def impute_salary_sacrifice(
             f"{bonus_resource['data_year']}, but the frame's period is "
             f"{uk_time_period(frame)!r}."
         )
-    source_ids = person_households.map(
-        pd.Series(
-            source_household_ids(household, stage="The salary-sacrifice stage"),
-            index=household["household_id"].to_numpy(),
-        )
-    ).to_numpy()
+    source_ids = record_source_households(
+        {"person": person, "household": household},
+        "person",
+        stage="The salary-sacrifice stage",
+    )
+    # Donors and drawers are adults, as BONUS_SACRIFICE_SPI_DRAW says. Since
+    # PolicyEngine/microcosm#1663 a dependent child's CHILD.CHEARNS is their
+    # pay, and a paid child would join the donors with no bonus and move the
+    # pay cells' edges.
+    adult_record = ~dependent_child
+    # Each SPI adult draws a bonus share from its own geographic clone's
+    # donors: its household's clone index, or clone 0 without the column.
     spi_draw = draw_spi_bonuses(
         bonus=bonus_source,
         employment_income=employment_income,
@@ -746,9 +856,13 @@ def impute_salary_sacrifice(
         person_ids=person["person_id"].to_numpy(),
         source_ids=source_ids,
         donors=(
-            channels.eq("frs") & ~clones.astype(bool) & ~support_copies.astype(bool)
+            channels.eq("frs")
+            & ~clones.astype(bool)
+            & ~support_copies.astype(bool)
+            & adult_record
         ).to_numpy(),
-        spi=channels.ne("frs").to_numpy(),
+        spi=(channels.ne("frs") & adult_record).to_numpy(),
+        clone_indices=_geographic_clone_indices(person_households, households),
     )
     bonus = convert_bonuses_to_bonus_sacrifice(
         bonus=spi_draw.bonus,
@@ -845,6 +959,10 @@ def impute_salary_sacrifice(
         prediction_rows=int(predict_mask.sum()),
         not_asked_without_pay_rows=int(without_pay.sum()),
         not_asked_without_pay_mass=float(person_weights[without_pay.to_numpy()].sum()),
+        not_asked_dependent_child_rows=int(child_with_pay.sum()),
+        not_asked_dependent_child_mass=float(
+            person_weights[child_with_pay.to_numpy()].sum()
+        ),
         limited_to_pay_rows=int(limited.sum()),
         limited_to_pay_mass=float(person_weights[limited].sum()),
         limited_to_pay_amount=limited_to_pay_amount,
@@ -871,6 +989,7 @@ def impute_salary_sacrifice(
             if SALSAC_QRF_GATE_CALIBRATION != UK_DEFAULT_GATE_CALIBRATION
             else None
         ),
+        geographic_fold=geographic_fold,
     )
 
 

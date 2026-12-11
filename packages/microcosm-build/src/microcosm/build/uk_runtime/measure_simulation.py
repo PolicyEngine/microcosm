@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import json
 import warnings
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date
 from importlib import resources as importlib_resources
 from pathlib import Path
@@ -15,12 +15,29 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.declared_registers import (
+    ReviewWindow,
+    canonical_date,
+    stale_entries,
+)
 from microcosm.build.target_materialization import (
     evaluate_named_term,
     named_term_leaves,
 )
+from microcosm.build.uk_runtime.annuity_trust_column import (
+    ANNUITY_AND_TRUST_INCOME_COLUMN,
+)
 from microcosm.build.uk_runtime.atomic_area_support import (
     without_uk_native_alias_columns,
+)
+from microcosm.build.uk_runtime.centax_childcare_parents import (
+    CENTAX_EMPLOYEE_MAIN_SOURCE,
+    CENTAX_EMPLOYEE_SOURCE_INPUTS,
+    CENTAX_PARENT_ENGINE_INPUTS,
+    CENTAX_PARENT_MEASURES,
+    CENTAX_PARENT_OF_ELIGIBLE_3_4,
+    employment_main_income_source,
+    parent_of_eligible_3_4_year_old,
 )
 from microcosm.build.uk_runtime.cgt_calibration import UK_CGT_DATED_MEASURE
 from microcosm.build.uk_runtime.dfe_spring_term import (
@@ -42,7 +59,6 @@ from microcosm.build.uk_runtime.frs_annual_income import (
     SELF_EMPLOYMENT_INCOME_ANNUAL_SHARE,
     SELF_EMPLOYMENT_INCOME_OTHER_SPELLS,
 )
-from microcosm.build.uk_runtime.frs_spine import ANNUITY_AND_TRUST_INCOME_COLUMN
 from microcosm.build.uk_runtime.high_value_homes import (
     high_value_home_mask,
     uk_high_value_home_thresholds,
@@ -86,6 +102,12 @@ from microcosm.build.uk_runtime.weighted_integrity import (
 )
 from microcosm.calibrate import TargetRegistry
 from microcosm.frame import Frame, MassChangeRecord, Weights
+from microcosm.frame.adapters.engine_population import (
+    MEASURE_PASS,
+    EngineBlock,
+    PoolShare,
+    validate_pool_shares,
+)
 from microcosm.frame.adapters.policyengine_uk import (
     frame_isa_income_contract,
     uk_dataset_through,
@@ -93,6 +115,7 @@ from microcosm.frame.adapters.policyengine_uk import (
     uk_whole_rebalancing_years,
     validate_uc_claimant_input,
 )
+from microcosm.frame.adapters.policyengine_uk_population import UK_ENGINE_POPULATION
 
 _ENTITY_LINK = {"benunit": "person_benunit_id", "household": "person_household_id"}
 _ENTITY_ID = {
@@ -299,10 +322,10 @@ def savings_interest_outside_isas(frame: Any) -> np.ndarray:
 #: private_pension_income, where the engine's means tests, household income
 #: and tax read them (microcosm#1428). The frame stores each person's annuity
 #: and trust payments at the dataset's year
-#: (frs_spine.ANNUITY_AND_TRUST_INCOME_COLUMN), and their share of the stored
-#: private pension carries them to the measurement year on the engine's own
-#: private pension path. A frame without the column (the enhanced FRS
-#: reference) reads the engine's other income alone. A reserved name.
+#: (annuity_trust_column.ANNUITY_AND_TRUST_INCOME_COLUMN), and their share of
+#: the stored private pension carries them to the measurement year on the
+#: engine's own private pension path. A frame without the column (the enhanced
+#: FRS reference) reads the engine's other income alone. A reserved name.
 UK_SPI_OTHER_INVESTMENT_INCOME = "other_investment_income_spi_concept"
 
 
@@ -370,6 +393,8 @@ UK_HOUSEHOLD_ENERGY_MEASURES: Mapping[str, str] = {
 #: tax year: the 12 months before the interview, applied to the engine's
 #: amounts at the calibration year (the stage module says how). Poverty,
 #: benefits and the engine's published tax keep reading current income.
+#: CenTax's tabulations of parents' adjusted net income come from the same
+#: HMRC data, so they band on the year's ANI too.
 UK_ANNUAL_INCOME_MEASURES: Mapping[str, str] = {
     "employment_income_annual": "employment_income",
     # Pay plus the company car and car fuel benefits, which HMRC's employment
@@ -401,6 +426,8 @@ UK_ANNUAL_INCOME_MEASURES: Mapping[str, str] = {
     "basic_rate_savings_income_annual": "basic_rate_savings_income",
     "higher_rate_savings_income_annual": "higher_rate_savings_income",
     "add_rate_savings_income_annual": "add_rate_savings_income",
+    # CenTax's parent cells band on the year's ANI (microcosm#1399).
+    "adjusted_net_income_annual": "adjusted_net_income",
 }
 #: The inputs the annual simulation replaces at the measurement year: the
 #: engine's current amount times its annual share, plus its other spells,
@@ -420,6 +447,24 @@ _ANNUAL_INCOME_INPUTS: tuple[tuple[str, str, str | None], ...] = (
     ("jsa_contrib_reported", CONTRIBUTORY_BENEFITS_ANNUAL_SHARE, None),
     ("esa_contrib_reported", CONTRIBUTORY_BENEFITS_ANNUAL_SHARE, None),
     ("incapacity_benefit_reported", CONTRIBUTORY_BENEFITS_ANNUAL_SHARE, None),
+)
+#: The growth series policyengine-uk's dataset projection carries each input
+#: with other spells by (its ``data/uprating_indices.yaml``: pay, stored as
+#: ``employment_income``, by average earnings; profit by mixed income per
+#: head). The other spells grow from the dataset's year by the product of the
+#: engine's own rates in that series, read from its parameters, so the factor
+#: is the same in every per-clone engine block and in one engine over the pool
+#: (María's ruling of 2026-11-06, microcosm#931; it was the median of the
+#: engine's own year-on-year ratios, a statistic of whichever block ran).
+_ANNUAL_INCOME_OTHER_SPELLS_GROWTH: Mapping[str, str] = MappingProxyType(
+    {
+        "employment_income_before_lsr": (
+            "gov.economic_assumptions.yoy_growth.obr.average_earnings"
+        ),
+        "self_employment_income": (
+            "gov.economic_assumptions.yoy_growth.obr.per_capita.mixed_income"
+        ),
+    }
 )
 #: Taxable benefits whose entitlement reads earnings, held at their baseline
 #: values: a carer was paid in the year at the earnings of the time, which the
@@ -649,6 +694,30 @@ def compute_uk_measure_input(
             year,
         )
         return status[variable], f"dfe_spring_term:{variable}"
+
+    if variable == CENTAX_PARENT_OF_ELIGIBLE_3_4:
+        if entity != "person":
+            raise KeyError(f"{variable} is person-only: {entity}")
+        inputs = {
+            name: compute_uk_measure_input(frame, simulation, "person", name, year)[0]
+            for name in CENTAX_PARENT_ENGINE_INPUTS
+        }
+        return (
+            parent_of_eligible_3_4_year_old(
+                birth_year=inputs["birth_year"],
+                country=inputs["country"],
+                term_share_before_school=inputs["early_years_term_share_before_school"],
+                dependent_child=inputs["is_hbai_dependent_child"],
+                benunit_id=frame.table("person")[_ENTITY_LINK["benunit"]].to_numpy(),
+                year=year,
+            ),
+            f"engine_terms_and_benunit_roles:{variable}",
+        )
+    if variable == CENTAX_EMPLOYEE_MAIN_SOURCE:
+        raise KeyError(
+            f"{variable} compares the year's income sources; resolve it through "
+            "UKMeasureResolver, which computes the annual measures."
+        )
 
     if variable in UK_NAMED_TERMS:
         if entity != "person":
@@ -916,9 +985,11 @@ def _engine_scratch_frame(
     (and only those: the resolver's own frame keeps the block's true mass).
     A per-clone engine block carries a K-th of the pool, so a formula that
     allocates a national total by weighted share would hand every block the
-    whole total; scaled to the pool's mass the block's weighted sums equal
-    the pool's and the formula is exact for identical clone copies. The
-    scaling is declared on the engine frame's mass log.
+    whole total; scaled to the pool's mass each block hands out a share of it
+    instead. That share is the pool's for identical clone copies; for clones
+    that differ, the resolver's pool-share correction (``engine_pool_shares``)
+    sets each share formula to the pool's value. The scaling is declared on
+    the engine frame's mass log.
 
     The identifiers leave as the release's too (microcosm#1194,
     ``national_frame.uk_release_identifier_tables``): policyengine-uk stores
@@ -1051,7 +1122,19 @@ def engine_bus_pricing_parameters(tax_benefit_system: Any, year: int) -> dict[st
 
 
 class UKMeasureResolver:
-    """B2 measure provider backed by a policyengine-uk Microsimulation."""
+    """B2 measure provider backed by a policyengine-uk Microsimulation.
+
+    ``engine_pool_shares`` makes the resolver one per-clone engine block of
+    the dense measure step (microcosm#931): a :class:`PoolShare` for each of
+    policyengine-uk's share formulas (``UK_ENGINE_POPULATION.corrected``),
+    carrying the block's ``engine_weight_scale``. Right after its simulation
+    is built the resolver opens the shared :class:`EngineBlock` on it, with
+    the UK declaration and the measure pass, which records and never raises
+    (María's ruling of 2026-11-06). Every simulation the resolver builds then
+    reads the pool's shares, and :meth:`receipt` says how;
+    :meth:`close_engine_block` judges what the block computed, once it has
+    computed everything. Scratch mode only.
+    """
 
     def __init__(
         self,
@@ -1063,11 +1146,25 @@ class UKMeasureResolver:
         microsimulation_factory: Any | None = None,
         engine_weight_scale: float | None = None,
         engine_identifier_universe: Any | None = None,
+        engine_pool_shares: Mapping[str, PoolShare] | None = None,
     ):
         self.year = int(year)
         self._engine_weight_scale = (
             None if engine_weight_scale is None else float(engine_weight_scale)
         )
+        self._engine_pool_block: EngineBlock | None = None
+        if engine_pool_shares is not None:
+            # A block's shares carry the factor its engine weights do (1 when
+            # unscaled); checked before any engine is built.
+            validate_pool_shares(
+                UK_ENGINE_POPULATION,
+                engine_pool_shares,
+                weight_scale=(
+                    1.0
+                    if self._engine_weight_scale is None
+                    else self._engine_weight_scale
+                ),
+            )
         policyengine_uk = _policyengine_uk_module()
         factory = (
             microsimulation_factory
@@ -1099,6 +1196,11 @@ class UKMeasureResolver:
                 raise ValueError(
                     "an identifier universe needs scratch-mode resolution; a direct "
                     "H5 source carries its own identifiers."
+                )
+            if engine_pool_shares is not None:
+                raise ValueError(
+                    "pool shares need scratch-mode resolution; a direct H5 source "
+                    "carries its own weights and is no engine block of a pool."
                 )
             dropped = ()
             source_path = Path(simulation_source)
@@ -1157,10 +1259,22 @@ class UKMeasureResolver:
                 "DfE spring-term measures must not be persisted as source inputs: "
                 f"{persisted_spring_term}"
             )
+        persisted_centax = sorted(
+            set(CENTAX_PARENT_MEASURES) & set(map(str, frame.table("person")))
+        )
+        if persisted_centax:
+            raise ValueError(
+                "CenTax parent measures must not be persisted as source inputs: "
+                f"{persisted_centax}"
+            )
         self.simulation = self._new_simulation()
         validate_uc_claimant_input(self.simulation, frame.table("person"), self.year)
         self.contract_targets = _uk_contract_targets()
         bound_cgt_periods = {}
+        # The years a dated measure is computed at besides this one: an engine
+        # block corrects its shares at each one its scratch engine holds
+        # (microcosm#931).
+        bound_years: set[int] = set()
         for target_id, target in self.contract_targets.items():
             binding = target["bindings"]["policyengine"]
             for name in _binding_variable_names(binding):
@@ -1173,6 +1287,8 @@ class UKMeasureResolver:
                     raise ValueError(
                         f"company car benefit year/period mismatch: {target_id}"
                     )
+                if benefit_year is not None:
+                    bound_years.add(int(benefit_year))
                 cgt_measure = _cgt_model_measure(name, self.year)
                 if cgt_measure is None:
                     continue
@@ -1185,6 +1301,7 @@ class UKMeasureResolver:
                     "model_variable": model_variable,
                     "measurement_period": measure_year,
                 }
+                bound_years.add(int(measure_year))
         self._receipt = {
             "mode": mode,
             "source_path": str(source_path),
@@ -1222,6 +1339,55 @@ class UKMeasureResolver:
         self._annual_income_fallback: str | None = None
         self._annual_income_simulation_cache: Any | None = None
         self._annual_income_factors: dict[str, float] = {}
+        if engine_pool_shares is not None:
+            # After the simulation is built and its roles validated, before
+            # anything reads it: the dataset's year, this year and every
+            # dated measure's year up to this one are the periods the block
+            # computes at. Pool shares need a scratch engine, which holds no
+            # later year: a measure dated later is refused before it is
+            # computed (:meth:`_refuse_dated_measure_after_window`), so the
+            # block neither checks the engine's growth nor sets the pool's
+            # shares there.
+            dataset_year = self._dataset_year()
+            held_years = {
+                bound_year for bound_year in bound_years if bound_year <= self.year
+            }
+            self._engine_pool_block = EngineBlock(
+                self.simulation,
+                engine_pool_shares,
+                declaration=UK_ENGINE_POPULATION,
+                policy=MEASURE_PASS,
+                periods=(dataset_year, self.year, *held_years),
+                dataset_year=dataset_year,
+            )
+            self._factory = self._engine_pool_block.wrap(self._factory)
+
+    def close_engine_block(self) -> None:
+        """Judge what this engine block's simulations computed (microcosm#931).
+
+        The dense measure step calls it once the block has resolved every
+        measure and local metric, before reading :meth:`receipt`; the
+        receipt then carries the verdict (``engine_population_reach``). A
+        resolver that is no engine block has nothing to judge.
+        """
+
+        block = getattr(self, "_engine_pool_block", None)
+        if block is not None:
+            block.close()
+
+    def _note_engine_request(self, variable: str) -> None:
+        block = getattr(self, "_engine_pool_block", None)
+        if block is not None:
+            block.note_request(variable, self.year)
+
+    def _refuse_pool_share_substitution(
+        self, names: Iterable[str | None], route: str
+    ) -> None:
+        """Refuse a sibling that would change what the block's correction read."""
+
+        block = getattr(self, "_engine_pool_block", None)
+        if block is not None:
+            block.refuse_substitution(names, route)
 
     def use_current_income_for_annual_measures(self, *, reason: str) -> None:
         """Let a frame without annual income descriptors read current values.
@@ -1291,6 +1457,14 @@ class UKMeasureResolver:
             return entity == "person" and all(
                 self.knows("person", name) for name in DFE_SPRING_TERM_ENGINE_INPUTS
             )
+        if variable == CENTAX_PARENT_OF_ELIGIBLE_3_4:
+            return entity == "person" and all(
+                self.knows("person", name) for name in CENTAX_PARENT_ENGINE_INPUTS
+            )
+        if variable == CENTAX_EMPLOYEE_MAIN_SOURCE:
+            return entity == "person" and all(
+                self.knows("person", name) for name in CENTAX_EMPLOYEE_SOURCE_INPUTS
+            )
         cgt_measure = _cgt_model_measure(variable, self.year)
         if cgt_measure is not None:
             return entity == "person" and self.knows(entity, cgt_measure[0])
@@ -1342,7 +1516,11 @@ class UKMeasureResolver:
             return "person"
         if company_car_dated_benefit_year(variable) is not None:
             return "person"
-        if variable in UK_NAMED_TERMS or variable in DFE_SPRING_TERM_MEASURES:
+        if (
+            variable in UK_NAMED_TERMS
+            or variable in DFE_SPRING_TERM_MEASURES
+            or variable in CENTAX_PARENT_MEASURES
+        ):
             return "person"
         if variable in UK_HOUSEHOLD_ENERGY_MEASURES:
             return "household"
@@ -1388,8 +1566,11 @@ class UKMeasureResolver:
 
     def compute(self, entity: str, variable: str) -> tuple[np.ndarray, str]:
         self._refuse_dated_measure_after_window(variable)
+        self._note_engine_request(variable)
         if variable in UK_ANNUAL_INCOME_MEASURES:
             return self._annual_income_measure(entity, variable)
+        if variable == CENTAX_EMPLOYEE_MAIN_SOURCE:
+            return self._employment_main_income_source(entity)
         if variable in UK_HOUSEHOLD_ENERGY_MEASURES:
             return self._household_energy(entity, variable)
         result = compute_uk_measure_input(
@@ -1445,6 +1626,7 @@ class UKMeasureResolver:
         ):
             raise ValueError(f"unsupported output_delta {direction!r}")
         metric = str(binding.get("metric_name") or output)
+        self._note_engine_request(output)
         allocation = binding.get("allocation")
         if allocation is not None:
             rate_class = _declared_rate_class(allocation, output, direction, entity)
@@ -1642,6 +1824,39 @@ class UKMeasureResolver:
         )
         return values, f"annual_income_simulation:{route}"
 
+    def _employment_main_income_source(self, entity: str) -> tuple[np.ndarray, str]:
+        """One where employment is the largest of the year's income sources.
+
+        Every source is the year's, as in the annual ANI the cells band on: the
+        annual measures through their own route, and the rest on the annual
+        simulation, which carries the contributory benefits at their share of
+        the year and every other source as the engine computes it. At their
+        current amounts, a benefit paid for part of the year could outrank the
+        year's pay.
+        """
+
+        if entity != "person":
+            raise KeyError(f"{CENTAX_EMPLOYEE_MAIN_SOURCE} is person-only: {entity}")
+        simulation = (
+            self._annual_income_simulation()
+            if self._carries_annual_income_descriptors()
+            else self.simulation
+        )
+        sources = {
+            name: (
+                self.compute("person", name)[0]
+                if name in UK_ANNUAL_INCOME_MEASURES
+                else compute_uk_measure_input(
+                    self.frame, simulation, "person", name, self.year
+                )[0]
+            )
+            for name in CENTAX_EMPLOYEE_SOURCE_INPUTS
+        }
+        return (
+            employment_main_income_source(sources),
+            "annual_income_sources:" + ",".join(CENTAX_EMPLOYEE_SOURCE_INPUTS),
+        )
+
     def _household_energy(self, entity: str, variable: str) -> tuple[np.ndarray, str]:
         """A household's domestic energy measure from its stored spend."""
 
@@ -1689,6 +1904,11 @@ class UKMeasureResolver:
         that would. A direct H5 keeps the engine's whole projection, and is
         built where no cut of that loop is in force
         (:func:`~microcosm.frame.adapters.policyengine_uk.uk_whole_rebalancing_years`).
+
+        Once the resolver is an engine block, ``self._factory`` is the block's
+        wrapped factory (``EngineBlock.wrap``), so each sibling built here,
+        the annual-income and counterfactual simulations, reads the pool's
+        shares and is built inside the same cut (microcosm#931).
         """
 
         if self._simulation_end_year is None:
@@ -1715,6 +1935,15 @@ class UKMeasureResolver:
 
         if self._annual_income_simulation_cache is not None:
             return self._annual_income_simulation_cache
+        self._refuse_pool_share_substitution(
+            (
+                *(name for name, _share, _other in _ANNUAL_INCOME_INPUTS),
+                "state_pension",
+                _COMPANY_CAR_AVAILABILITY,
+                *_ANNUAL_INCOME_HELD_VARIABLES,
+            ),
+            "the annual-income simulation",
+        )
         person = self.frame.table("person")
         simulation = self._new_simulation()
         annual_inputs: dict[str, np.ndarray] = {}
@@ -1772,32 +2001,53 @@ class UKMeasureResolver:
     def _engine_projection_factor(self, name: str) -> float:
         """The factor the engine carries ``name`` by from the dataset's year.
 
-        Read off the engine's own projection, so the other spells grow by the
-        series the current amount grows by; a projection that is not one
-        factor for every row refuses, since no single factor then carries the
-        other spells as the engine carries pay.
+        The product, over each year after the dataset's up to this one, of
+        one plus the engine's own growth rate in the series its dataset
+        projection carries ``name`` by (``_ANNUAL_INCOME_OTHER_SPELLS_GROWTH``),
+        read from the simulation's parameters as the projection reads them.
+        A parameter, not a statistic of the rows, so every engine block and
+        one engine over the pool carry the other spells alike (microcosm#931).
+        The engine's own arrays must agree with it, within 1e-5, on every row
+        that carries ``name``; otherwise no single factor carries the other
+        spells as the engine carries pay, and it refuses.
         """
 
+        series = _ANNUAL_INCOME_OTHER_SPELLS_GROWTH.get(name)
+        if series is None:
+            raise ValueError(
+                f"No engine growth series is declared for {name}, so its other "
+                "spells cannot be carried to the measurement year."
+            )
         dataset_year = self._dataset_year()
+        if self.year < dataset_year:
+            raise ValueError(
+                f"The engine projects the dataset from {dataset_year} forward, so "
+                f"the other spells of {name} cannot be carried back to {self.year}."
+            )
+        growth = self.simulation.tax_benefit_system.parameters.get_child(series)
+        factor = 1.0
+        for year in range(dataset_year + 1, self.year + 1):
+            factor *= 1.0 + float(growth(str(year)))
         then = _values(self.simulation.calculate(name, dataset_year)).astype(float)
         now = _values(self.simulation.calculate(name, self.year)).astype(float)
         carried = np.abs(then) > 0
         if not carried.any():
             raise ValueError(
                 f"No row carries {name} in {dataset_year}, so the engine's factor "
-                f"to {self.year} for the other spells cannot be read."
+                f"to {self.year} for the other spells cannot be checked."
             )
         factors = now[carried] / then[carried]
-        factor = float(np.median(factors))
         if (np.abs(factors - factor) > 1e-5 * max(abs(factor), 1.0)).any():
             raise ValueError(
                 f"The engine does not carry {name} from {dataset_year} to "
-                f"{self.year} by one factor, so the other spells cannot follow it."
+                f"{self.year} by one factor, its growth series {series}, so the "
+                "other spells cannot follow it."
             )
         self._annual_income_factors[name] = factor
         return factor
 
     def _counterfactual_simulation(self, zeroed: str, folded: str | None) -> Any:
+        self._refuse_pool_share_substitution((zeroed, folded), "a counterfactual")
         key = (zeroed, folded)
         if key in self._counterfactuals:
             return self._counterfactuals[key]
@@ -1904,6 +2154,12 @@ class UKMeasureResolver:
             }
         if getattr(self, "_annual_income_measures_used", None):
             receipt["annual_income_measures"] = self._annual_income_receipt()
+        block = getattr(self, "_engine_pool_block", None)
+        if block is not None:
+            # Only an engine block of the dense measure step carries these
+            # (engine_pool_shares, and engine_population_reach once judged),
+            # so a single-block receipt keeps its bytes (microcosm#931).
+            receipt.update(block.receipt_entries())
         return receipt
 
     def _annual_income_receipt(self) -> dict[str, Any]:
@@ -2018,16 +2274,14 @@ def load_uk_calibration_measure_exclusions(
                     "resolved, who approved it, and for how long."
                 )
         for field in ("approved_on", "expires_on"):
-            try:
-                parsed = date.fromisoformat(record[field])
-            except ValueError:
-                parsed = None
-            if parsed is None or parsed.isoformat() != record[field]:
+            if canonical_date(record[field]) is None:
                 raise ValueError(
                     f"UK calibration measure exclusion {name!r} {field} must be "
                     f"canonical ISO (YYYY-MM-DD), got {record[field]!r}."
                 )
-        if record["expires_on"] <= record["approved_on"]:
+        if canonical_date(record["expires_on"]) <= canonical_date(
+            record["approved_on"]
+        ):
             raise ValueError(
                 f"UK calibration measure exclusion {name!r} expires_on must be "
                 "after approved_on."
@@ -2055,9 +2309,11 @@ def apply_uk_calibration_measure_exclusions(
 
     evaluated_on = exclusion_evaluation_date(now)
     for entry in exclusions:
-        approved = date.fromisoformat(entry["approved_on"])
-        expires = date.fromisoformat(entry["expires_on"])
-        if not approved <= evaluated_on <= expires:
+        window = ReviewWindow(
+            date.fromisoformat(entry["approved_on"]),
+            date.fromisoformat(entry["expires_on"]),
+        )
+        if not window.in_force(evaluated_on):
             raise ValueError(
                 f"UK calibration measure exclusion {entry['name']!r} is outside "
                 f"its reviewed window ({entry['approved_on']}..{entry['expires_on']}, "
@@ -2065,7 +2321,7 @@ def apply_uk_calibration_measure_exclusions(
                 f"gap ({entry['tracking']}) or renew the adjudication with a new "
                 "approval and expiry."
             )
-        if (expires - evaluated_on).days <= 7:
+        if window.days_left(evaluated_on) <= 7:
             warnings.warn(
                 f"UK calibration measure exclusion {entry['name']!r} expires "
                 f"{entry['expires_on']} — within one week of the evaluation "
@@ -2077,7 +2333,7 @@ def apply_uk_calibration_measure_exclusions(
             )
     declared = {entry["name"]: entry for entry in exclusions}
     matched = {spec.name for spec in registry.specs if spec.name in declared}
-    stale = sorted(set(declared) - matched)
+    stale = stale_entries(declared, matched)
     if stale:
         raise ValueError(
             "UK calibration measure exclusion matched zero registry specs: "

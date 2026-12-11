@@ -19,6 +19,10 @@ from microcosm.build.us_runtime.household_type_targets import (
     household_type_household_values,
     household_universe_receipt,
 )
+from microcosm.build.us_runtime.target_rows import (
+    household_values,
+    target_rows_from_household_columns,
+)
 from test_support.microcosm_build.us_batched_target_materialization import (
     _install_fake_engine,
     _load_builder_module,
@@ -544,15 +548,20 @@ def test_release_materializes_required_roster_indicators(
         ),
     )
     _install_fake_engine(builder, monkeypatch, reform_specs=())
-    target_frame, _, compilation = builder._materialize_target_frame(
-        frame, targets, maximum_microsim_batch_size=batch_size
+    target_frame, target_rows, _, compilation = (
+        builder._materialize_target_frame_and_rows(
+            frame, targets, maximum_microsim_batch_size=batch_size
+        )
     )
     assert compilation["dropped_target_names"] == []
+    household = target_frame.table("household")
     np.testing.assert_array_equal(
-        target_frame.table("household")["households"], [1, 1, 1, 1, 0]
+        household_values(target_rows, "households", household=household),
+        [1, 1, 1, 1, 0],
     )
     np.testing.assert_array_equal(
-        target_frame.table("household")["married_with_children"], [1, 0, 0, 0, 0]
+        household_values(target_rows, "married_with_children", household=household),
+        [1, 0, 0, 0, 0],
     )
 
 
@@ -650,16 +659,22 @@ def test_release_records_the_roster_fallback_in_calibration_diagnostics(
     builder = _load_builder_module()
     _install_fake_engine(builder, monkeypatch, reform_specs=())
     with pytest.warns(HouseholdUniverseFallbackWarning):
-        target_frame, _, compilation = builder._load_or_materialize_target_frame(
-            _release_roster_frame(),
-            _RELEASE_HOUSEHOLD_TARGETS,
-            maximum_microsim_batch_size=batch_size,
+        target_frame, target_rows, _, compilation = (
+            builder._load_or_materialize_target_frame(
+                _release_roster_frame(),
+                _RELEASE_HOUSEHOLD_TARGETS,
+                maximum_microsim_batch_size=batch_size,
+            )
         )
     household = target_frame.table("household")
+
+    def values(measure: str) -> np.ndarray:
+        return household_values(target_rows, measure, household=household)
+
     # The fallback leaves the materialized numbers as they were.
-    np.testing.assert_array_equal(household["households"], [1, 1, 1, 1, 0])
-    np.testing.assert_array_equal(household["living_alone"], [0, 1, 0, 0, 0])
-    np.testing.assert_array_equal(household["married_with_children"], [1, 0, 0, 0, 0])
+    np.testing.assert_array_equal(values("households"), [1, 1, 1, 1, 0])
+    np.testing.assert_array_equal(values("living_alone"), [0, 1, 0, 0, 0])
+    np.testing.assert_array_equal(values("married_with_children"), [1, 0, 0, 0, 0])
     receipt = compilation["household_universe"]
     assert receipt == {
         "weight_basis": "initial_household_weights",
@@ -706,12 +721,17 @@ def test_release_receipt_without_fallback_records_hrhtype_and_stays_quiet(
     # Household 2 is native ASEC group quarters; household 3 a housing unit.
     with warnings.catch_warnings():
         warnings.simplefilter("error", HouseholdUniverseFallbackWarning)
-        target_frame, _, compilation = builder._load_or_materialize_target_frame(
-            _release_roster_frame(hrhtype=[np.nan, 9, 6, np.nan, np.nan]),
-            _RELEASE_HOUSEHOLD_TARGETS,
+        target_frame, target_rows, _, compilation = (
+            builder._load_or_materialize_target_frame(
+                _release_roster_frame(hrhtype=[np.nan, 9, 6, np.nan, np.nan]),
+                _RELEASE_HOUSEHOLD_TARGETS,
+            )
         )
     np.testing.assert_array_equal(
-        target_frame.table("household")["households"], [1, 0, 1, 1, 0]
+        household_values(
+            target_rows, "households", household=target_frame.table("household")
+        ),
+        [1, 0, 1, 1, 0],
     )
     receipt = compilation["household_universe"]
     assert receipt["households"] == {"TYPEHUGQ": 3, "HRHTYPE": 2, "roster_fallback": 0}
@@ -749,8 +769,8 @@ def test_release_receipt_follows_a_checkpoint_hit_and_needs_a_household_target(
                 target_frame_checkpoint_build_commit=build_commit,
             )
 
-    _, _, written = load("a" * 40)
-    _, _, reloaded = load("b" * 40)
+    _, _, _, written = load("a" * 40)
+    _, _, _, reloaded = load("b" * 40)
     assert written["target_frame_checkpoint"]["status"] == "miss_written"
     assert reloaded["target_frame_checkpoint"]["status"] == "hit"
     # A re-solve that reuses the checkpoint runs no materializer, yet still
@@ -769,9 +789,12 @@ def test_release_receipt_follows_a_checkpoint_hit_and_needs_a_household_target(
     frame.table("household")["other"] = 1.0
     other = _spec("other", "fixture", {"materializer": "policyengine_variable"})
     registry, compilation = builder._compile_materialized_target_registry(
-        frame, (other,)
+        frame.table("household").columns, (other,)
     )
-    _, _, compilation = builder._with_household_universe(frame, registry, compilation)
+    rows = target_rows_from_household_columns(frame.table("household"), ("other",))
+    _, _, _, compilation = builder._with_household_universe(
+        frame, rows, registry, compilation
+    )
     assert compilation["compiled_candidate_targets"] == 1
     assert "household_universe" not in compilation
 
@@ -780,13 +803,14 @@ def test_release_receipt_follows_a_checkpoint_hit_and_needs_a_household_target(
 def test_materializing_without_the_release_records_no_receipt(
     monkeypatch, capsys, batch_size
 ) -> None:
-    # The scorers and the post-export audit run _materialize_target_frame on
-    # their own frames and weights. The materializer still warns, but only
-    # the release's own target frame carries the receipt and its stderr line.
+    # The scorers and the post-export audit run
+    # _materialize_target_frame_and_rows on their own frames and weights. The
+    # materializer still warns, but only the release's own target frame
+    # carries the receipt and its stderr line.
     builder = _load_builder_module()
     _install_fake_engine(builder, monkeypatch, reform_specs=())
     with pytest.warns(HouseholdUniverseFallbackWarning):
-        _, _, compilation = builder._materialize_target_frame(
+        _, _, _, compilation = builder._materialize_target_frame_and_rows(
             _release_roster_frame(),
             _RELEASE_HOUSEHOLD_TARGETS,
             maximum_microsim_batch_size=batch_size,

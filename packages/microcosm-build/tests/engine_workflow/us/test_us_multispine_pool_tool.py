@@ -106,7 +106,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
         assert published_transfer["completion"] == {
             "status": "complete",
             "group_count": 19,
-            "target_count": 72,
+            "target_count": 71,
             "residual_null_rows": 0,
         }
         calibrated = [
@@ -355,7 +355,63 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # through the bundle's source stages.
             # The hierarchy value ranks move it through medicaid_take_up's
             # attested bytes.
-            "spec_sha256": "bd526d8cf819e9f97fa46c5fe279c7b9ef4458b3e2d3498f823602f45e6a7575",
+            # microcosm#1096's exact softmax cap projection in solve moves it.
+            # microcosm#1387's SEMP-covered partnership step moves it through
+            # acs_transfer's attested bytes.
+            # microcosm#922's county facts pin, two declared legacy resources,
+            # moves it.
+            # microcosm#1543's fit input checks in microcosm.fit.qrf move it again.
+            # microcosm#1641 moves it again: docstring and comment wording in
+            # solve and ssi_take_up, and the calibration contract's renamed modes.
+            # microcosm#1585's us/gates.json row in country_package.json moves it.
+            # The in-place QRF leaf array in microcosm.fit.qrf moves it again.
+            # The ACS transfer fitting and drawing one QRF target at a time
+            # moves it again (acs_transfer's attested bytes; no draw changes).
+            # The QRF draw's default thread count, joblib.cpu_count() in
+            # microcosm.fit.qrf, moves it again.
+            # calibrate's return_frame option in solve moves it again.
+            # microcosm#1686's shared SIPP person-file read moves it again.
+            # The SIPP 2023 donor download tag and the financial-asset cache lookup
+            # move it again.
+            # Importing torch inside the solve functions that use it, and the
+            # QRF chain passing its workers a lock-file check record, move it
+            # again.
+            # #931's additions to stochastic_assignment move it again through
+            # the seed protocol.
+            # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
+            # microcosm#1728's three declared US resources (target sets, local
+            # target construction and compile registers) move it again.
+            # microcosm#1720's staged inputs move it again through the seed
+            # protocol (weeks_unemployed and retirement_contributions).
+            # microcosm#1883's two exact-k target-set inputs move it again.
+            # microcosm#1943's per-batch premium function in
+            # other_health_insurance moves it again through the seed protocol.
+            # Calibration from stored target rows (target_rows on the
+            # calibrate kernel's entries) moves it again.
+            # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again
+            # through the seed protocol: each QRF seed site's rng_version names
+            # the installed scikit-learn.
+            # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again
+            # the same way, and through microcosm.fit.qrf's attested bytes.
+            # microcosm#1760 moves it again: the US cross-grain declarations,
+            # the feed re-pin to Chronicle 13294b93 with its registers, the
+            # district record set and seat 98 in congressional_district_geography
+            # (through the seed protocol), and the set order of exclude and
+            # left_out_levels in the target sets. The national_state exclusion
+            # that loses its known-gap hold-out moves it again (microcosm#1760).
+            # The local modes' two district rules leave the target sets when
+            # the compile nests every district row in one call (microcosm#1760).
+            # The move of the SOI rows to tax year 2023 moves it again: the feed
+            # and county pins with their scopes, the registers, the
+            # declarations, and the district record set and source plan
+            # (microcosm#1760). The county rows' move into the compile moves it
+            # again: in the target sets, two compiled clauses of the county mode
+            # replace its two built county entries (microcosm#1760). The
+            # population rows' move into the compile moves it again: three
+            # compiled clauses of each local mode replace its built population
+            # entry, and the ladder population's source text changes
+            # (microcosm#1760, decision 4).
+            "spec_sha256": 'eac3e286a72270cfb35e7c39688654827ad8638a58d5e12437c2ddd035132a82',
         },
     }
 
@@ -780,7 +836,7 @@ def test_stacked_checkpoint_identity_binds_both_scale_controls_and_manifest(
     producer_schedule = identities["base"]["pool_code"]["gap_fill_producer_schedule"]
     assert producer_schedule["status"] == "all_producers_precede_activation"
     assert producer_schedule["direction_count"] == 2
-    assert producer_schedule["target_count"] == 48
+    assert producer_schedule["target_count"] == 50
     digests = {
         name: pool_tool._pool_checkpoint_identity_sha256(value)
         for name, value in identities.items()

@@ -22,9 +22,7 @@ from microcosm.build.uk_runtime.national_frame import (
 from microcosm.frame import Frame
 from microcosm.frame.rules import assert_rules_engine_country
 
-FRS_EDUCATION_GRANT_OUTPUT_COLUMNS = (
-    "disabled_students_allowance_eligible_expenses",
-)
+FRS_EDUCATION_GRANT_OUTPUT_COLUMNS = ("disabled_students_allowance_eligible_expenses",)
 FRS_EDUCATION_GRANT_REWRITES = ("education_grants",)
 UK_EDUCATION_GRANT_CAPACITY_PREDICTORS = (
     "childcare_grant",
@@ -67,15 +65,24 @@ class UKFRSEducationGrantSplitStageTransform:
         stage: SourceStageSpec,
         engine: object,
         policy: UKDSAPolicy | None = None,
+        survey_year: int | None = None,
     ) -> None:
         self.stage = stage
         self.engine = engine
         self.policy = policy
+        #: The FRS survey year whose grant capacity a pooled year's students
+        #: are read at; the year rule's, the anchor's, when none is given
+        #: (microcosm#1765).
+        self.survey_year = survey_year
 
     def __call__(self, frame: Frame) -> Frame:
         _assert_frs_education_grant_stage_parameters(self.stage)
         assert_rules_engine_country(self.engine, "uk")
-        survey_year = resolve_uk_year_rule(GRANT_CAPACITY_YEAR_RULE)
+        survey_year = (
+            resolve_uk_year_rule(GRANT_CAPACITY_YEAR_RULE)
+            if self.survey_year is None
+            else int(self.survey_year)
+        )
         policy_year = resolve_uk_year_rule(DSA_YEAR_RULE)
         capacities = self.engine.materialize(
             frame,

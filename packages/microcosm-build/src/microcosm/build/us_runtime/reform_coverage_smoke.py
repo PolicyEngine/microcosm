@@ -28,6 +28,10 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from microcosm.build.gates import GateResult
+from microcosm.build.us_runtime.post_export_requests import (
+    RECORDS_REQUESTS_ONLY,
+    described_reform,
+)
 from microcosm.build.us_runtime.release_input_coverage import (
     ListParameterEdit,
     ReformCoverageProbe,
@@ -38,18 +42,11 @@ from microcosm.build.us_runtime.release_input_coverage import (
 )
 
 __all__ = [
-    "RECORDS_REQUESTS_ONLY",
     "us_reform_coverage_smoke_gate",
 ]
 
 # simulate(reform_or_None) -> object with .calculate(measure, period).sum()
 SimulateFn = Callable[[Any], Any]
-
-#: Set to ``True`` on a ``simulate`` that only records the keys it is asked
-#: for and never applies a reform (the release tool's post-export plan dry
-#: run). The gate then passes it each probe in place of the probe's built
-#: reform, so recording resolves no list edit and needs no engine.
-RECORDS_REQUESTS_ONLY = "records_requests_only"
 
 
 def _weighted_total(simulation: Any, measure: str, period: int) -> float:
@@ -69,10 +66,17 @@ def _build_reform(probe: ReformCoverageProbe) -> Any:
     (:func:`check_resolved_list_edit_target`), so the resolved list can only
     replace the baseline it was derived from.
 
+    The reform carries the probe as its description
+    (:func:`~microcosm.build.us_runtime.post_export_requests.described_reform`).
+
     Raises:
         ValueError: Naming the probe, if a list edit does not fit the installed
             baseline.
     """
+    return described_reform(_build_undescribed_reform(probe), probe)
+
+
+def _build_undescribed_reform(probe: ReformCoverageProbe) -> Any:
     from policyengine_core.reforms import Reform
 
     if probe.neutralized_variable:
@@ -152,9 +156,10 @@ def us_reform_coverage_smoke_gate(
         simulate: ``simulate(None)`` builds the baseline; ``simulate(reform)``
             builds the reformed simulation. Each result answers
             ``.calculate(measure, period).sum()`` as a weighted total. A
-            ``simulate`` whose :data:`RECORDS_REQUESTS_ONLY` attribute is true
-            only records requests: it receives each probe in place of the
-            probe's reform, and no reform is built.
+            ``simulate`` whose
+            :data:`~microcosm.build.us_runtime.post_export_requests.RECORDS_REQUESTS_ONLY`
+            attribute is true only records requests: it receives each probe
+            in place of the probe's reform, and no reform is built.
         probes: Probes to run. Defaults to the shipped manifest's probe set.
         period: Default period for probes without a probe-specific period.
         name: Gate name for the manifest.

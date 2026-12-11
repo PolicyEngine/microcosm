@@ -1100,34 +1100,86 @@ class TestOperatorBoundary:
             assert_operator_free_source_frame(_run(_realistic_rows(40)), label="raw")
 
 
-#: Committed reports of the re-pins after microcosm#454 that kept every row of
-#: the feed before them, oldest first, each with the rows it adds. Together
-#: they carry the three banked B4923C facts from the #454 feed to the pinned
-#: one. A re-pin that keeps the rows adds its report here, with ``None`` when it
-#: adds no row, or else the committed listing of its added rows
+#: Committed reports of the re-pins after microcosm#454, oldest first, in one
+#: ordered list: a re-pin that keeps the feed's rows can follow one that
+#: changes them. Together they carry the three banked B4923C facts from the
+#: #454 feed to the pinned one. Each entry is the kind of re-pin, its report
+#: and, for a re-pin that adds rows, what it adds.
+#:
+#: ``"keeps"``: the re-pin kept every row of the feed before it. Its report is
+#: a row-by-row comparison
+#: (``experiments/us-feed-agi-age-labels/compare_feeds.py``), with ``None``
+#: when it adds no row, or else the committed listing of its added rows
 #: (``experiments/us-feed-ed-fsa/list_added_rows.py``), and the reviewed mapping
 #: from each source to the record-set namespaces its added rows must sit in. The
 #: namespace is declared rather than read from the source, because a source's
 #: record sets need not sit in a namespace of its name (``bea`` rows sit in
-#: ``bea_nipa.`` and ``bea_regional.``). One that drops or changes rows needs
-#: its own check.
-_LATER_ROW_KEEPING_REPIN_REPORTS: tuple[
-    tuple[str, tuple[str, dict[str, tuple[str, ...]]] | None], ...
+#: ``bea_nipa.`` and ``bea_regional.``).
+#:
+#: ``"changes"``: the re-pin dropped or changed rows of the feed before it, so
+#: it cannot be followed row by row. Its report lists the B4923C rows of the
+#: feed before it and of the feed after it
+#: (``experiments/us-feed-13294b93/list_anchor_rows.py``), and
+#: ``_follow_row_changing_repin_report`` holds both lists to the banked rows.
+_KEEPS_ROWS = "keeps"
+_CHANGES_ROWS = "changes"
+_LATER_REPIN_REPORTS: tuple[
+    tuple[str, str, tuple[str, dict[str, tuple[str, ...]]] | None], ...
 ] = (
     # microcosm#1343: three dimension values relabelled, nothing else.
-    ("experiments/us-feed-agi-age-labels/compare.json", None),
+    (_KEEPS_ROWS, "experiments/us-feed-agi-age-labels/compare.json", None),
     # microcosm#1074: Federal Student Aid's loan portfolio tables added, 461
     # rows from the six packages/ed_fsa packages; nothing else.
     (
+        _KEEPS_ROWS,
         "experiments/us-feed-ed-fsa/compare.json",
         ("experiments/us-feed-ed-fsa/added_rows.json", {"ed_fsa": ("ed_fsa.",)}),
     ),
-    # microcosm#880: eight household-type and filing-status pairs added;
-    # every old row stays byte-identical, including the three B4923C anchors.
+    # microcosm#1760: the re-pin to Chronicle 13294b93 (chronicle#451 and the
+    # vintage review of chronicle#449) drops, restates and adds rows.
+    (_CHANGES_ROWS, "experiments/us-feed-13294b93/anchor_rows.json", None),
+    # microcosm#1760: the re-pin to Chronicle e24e290e (chronicle#461) adds the
+    # Historic Table 2 US charitable rows and moves the record-set hash of the
+    # other US rows of that file.
+    (_CHANGES_ROWS, "experiments/us-feed-e24e290e/anchor_rows.json", None),
+    # microcosm#1760: the move of the SOI state, US and district rows to tax
+    # year 2023, at the same Chronicle commit, swaps the TY2022 rows of those
+    # files for their TY2023 rows.
+    (_CHANGES_ROWS, "experiments/us-feed-e24e290e-ty2023/anchor_rows.json", None),
+    # microcosm#1528: Census Vintage 2025 state population by age group, 816
+    # rows from the one census_pep package, added at the same Chronicle commit
+    # by the merge of the two scopes; nothing else. (On main the same rows
+    # joined the 13294b93 feed: experiments/us-feed-census-age-bands, a feed
+    # this chain no longer passes.)
     (
-        "experiments/us-feed-household-filing-status-880/compare.json",
+        _KEEPS_ROWS,
+        "experiments/us-feed-e24e290e-census-age-bands/compare.json",
         (
-            "experiments/us-feed-household-filing-status-880/added_rows.json",
+            "experiments/us-feed-e24e290e-census-age-bands/added_rows.json",
+            {
+                "census_pep": (
+                    "census_pep.v2025.cy2024.state_resident_population_age_bands.",
+                )
+            },
+        ),
+    ),
+    # microcosm#1760: the re-pin to Chronicle 00151520 (chronicle#463, #472,
+    # #473) adds the Table 1.4 all-returns lines of tax years 2020 to 2023 and
+    # 54 fenced record sets of four other sources, and moves the record-set
+    # hash of the Table 1.4 rows.
+    (_CHANGES_ROWS, "experiments/us-feed-00151520/anchor_rows.json", None),
+    # microcosm#880: ACS 2024 B11001/B11003 national and state household types
+    # and SOI TY2023 Table 1.3 filing statuses, 3,094 rows from eight pairs,
+    # added at the same Chronicle commit by the merge of the two scopes; every
+    # old row stays byte-identical, including the three B4923C anchors. (On
+    # microcosm#1610's branch the same keys joined the 41b2fb2b feed at
+    # 60266a3: experiments/us-feed-household-filing-status-880, a feed this
+    # chain no longer passes.)
+    (
+        _KEEPS_ROWS,
+        "experiments/us-feed-00151520-household-filing-status-880/compare.json",
+        (
+            "experiments/us-feed-00151520-household-filing-status-880/added_rows.json",
             {
                 "census_acs": (
                     "census_acs.acs1_2024.b11001.",
@@ -1138,8 +1190,8 @@ _LATER_ROW_KEEPING_REPIN_REPORTS: tuple[
         ),
     ),
 )
-#: The row fields those re-pins may change: labels, and the record-set hash
-#: that covers the labels.
+#: The row fields a re-pin that keeps rows may change: labels, and the
+#: record-set hash that covers the labels.
 _LABEL_AND_HASH_FIELDS = (
     "dimension_value_labels/",
     "layout/groupby_value_label",
@@ -1245,6 +1297,142 @@ def _follow_later_repin_report(
     return later["feeds"]["new"]["sha256"], rows["new_rows"]
 
 
+#: The fields of a B4923C row that a re-pin which changes rows must keep.
+_ANCHOR_ROW_FIELDS = ("period", "value", "source_sha256")
+
+
+def _follow_row_changing_repin_report(
+    report: dict,
+    *,
+    feed_sha256: str,
+    feed_rows: int,
+    banked_rows: dict[str, dict],
+    label: str = "report",
+) -> tuple[str, int]:
+    """Check the B4923C rows of a re-pin that drops or changes other rows.
+
+    The report must start at ``feed_sha256``. The feed before the re-pin and
+    the feed after it must each hold one row for each B4923C record set and
+    no other row there, with the period, value and source file of
+    ``banked_rows``. Returns the new feed's digest and row count.
+    """
+
+    feeds = report["feeds"]
+    assert feeds["old"]["sha256"] == feed_sha256, (label, "starts from another feed")
+    assert feeds["old"]["rows"] == feed_rows, (label, "an old feed of another size")
+    assert set(report["anchor_record_sets"]) == set(banked_rows), (
+        label,
+        "lists other record sets",
+    )
+    for side in ("old", "new"):
+        rows = report["rows"][side]
+        by_record_set = {row["record_set_id"]: row for row in rows}
+        assert len(by_record_set) == len(rows), (label, side, "a record set twice")
+        assert set(by_record_set) == set(banked_rows), (
+            label,
+            side,
+            "not one row for each B4923C record set",
+        )
+        for record_set, banked in banked_rows.items():
+            for field in _ANCHOR_ROW_FIELDS:
+                assert by_record_set[record_set][field] == banked[field], (
+                    label,
+                    side,
+                    "a B4923C row differs from the banked row",
+                    record_set,
+                    field,
+                )
+    return feeds["new"]["sha256"], feeds["new"]["rows"]
+
+
+def _row_changing_refusals() -> list[tuple[str, object, str]]:
+    """Reports that ``_follow_row_changing_repin_report`` must refuse.
+
+    Each case names the check that must refuse it. The cases of one row run
+    for each side of the report and for each of the three rows, so a check
+    that reads one side, or only the first or the last row, lets one through.
+    """
+
+    cases: list[tuple[str, object, str]] = [
+        (
+            "wrong-base",
+            lambda r: r["feeds"]["old"].update(sha256="other"),
+            "starts from another feed",
+        ),
+        (
+            "wrong-base-sorts-first",
+            lambda r: r["feeds"]["old"].update(sha256="aaa"),
+            "starts from another feed",
+        ),
+        (
+            "old-row-count",
+            lambda r: r["feeds"]["old"].update(rows=11),
+            "an old feed of another size",
+        ),
+        (
+            "old-row-count-short",
+            lambda r: r["feeds"]["old"].update(rows=9),
+            "an old feed of another size",
+        ),
+        (
+            "record-set-list-short",
+            lambda r: r["anchor_record_sets"].pop(1),
+            "lists other record sets",
+        ),
+        (
+            "record-set-list-extra",
+            lambda r: r["anchor_record_sets"].append(
+                "bea_nipa.cy2024.total_wages_salaries"
+            ),
+            "lists other record sets",
+        ),
+    ]
+    for side in ("old", "new"):
+        cases.append(
+            (
+                f"{side}-row-of-another-record-set",
+                lambda r, side=side: r["rows"][side].insert(
+                    1,
+                    {
+                        **r["rows"][side][0],
+                        "record_set_id": "bea_nipa.cy2024.total_wages_salaries",
+                    },
+                ),
+                "not one row for each B4923C record set",
+            )
+        )
+        for index in range(3):
+            cases += [
+                (
+                    f"{side}-row-{index}-missing",
+                    lambda r, side=side, index=index: r["rows"][side].pop(index),
+                    "not one row for each B4923C record set",
+                ),
+                (
+                    f"{side}-row-{index}-twice",
+                    lambda r, side=side, index=index: r["rows"][side].append(
+                        dict(r["rows"][side][index])
+                    ),
+                    "a record set twice",
+                ),
+            ]
+            for field, value in (
+                ("value", -1),
+                ("period", {"type": "calendar_year", "value": 1999}),
+                ("source_sha256", "another-file"),
+            ):
+                cases.append(
+                    (
+                        f"{side}-row-{index}-{field}",
+                        lambda r, side=side, index=index, field=field, value=value: r[
+                            "rows"
+                        ][side][index].update({field: value}),
+                        "a B4923C row differs from the banked row",
+                    )
+                )
+    return cases
+
+
 class TestAnchorFeedCheck:
     @staticmethod
     def _facts(values: dict[int, object]) -> list[dict]:
@@ -1275,12 +1463,16 @@ class TestAnchorFeedCheck:
 
         The feed itself is too large for the repository, so this reads the
         committed row-by-row report of the re-pin that added them, then the
-        committed report of every later re-pin that kept the feed's rows
-        (``_LATER_ROW_KEEPING_REPIN_REPORTS``). Each later report must start
-        from the feed before it, keep every key, change no value, leave the
-        three B4923C record sets alone and add rows only within each source's
-        declared namespaces (``_follow_later_repin_report``). The last report
-        must end at the pin.
+        committed report of every later re-pin, in order
+        (``_LATER_REPIN_REPORTS``). Each report must start from the feed
+        before it. The report of a re-pin that kept the feed's rows must keep
+        every key, change no value, leave the three B4923C record sets alone
+        and add rows only within each source's declared namespaces
+        (``_follow_later_repin_report``). A re-pin that drops or changes rows
+        has a committed report of the three B4923C rows before and after it:
+        both sides must be the banked rows
+        (``_follow_row_changing_repin_report``). The last report must end at
+        the pin.
         Changing the anchor without re-pinning the feed, or the reverse, fails
         here and not only at a release preflight.
         """
@@ -1308,8 +1500,23 @@ class TestAnchorFeedCheck:
 
         feed_sha256 = report["new"]["sha256"]
         feed_rows = report["new"]["rows"]
-        for report_path, additions in _LATER_ROW_KEEPING_REPIN_REPORTS:
+        banked_rows = {
+            row["record_set_id"]: {field: row[field] for field in _ANCHOR_ROW_FIELDS}
+            for row in added
+        }
+        for kind, report_path, additions in _LATER_REPIN_REPORTS:
             later = json.loads((_REPOSITORY_ROOT / report_path).read_text())
+            if kind == _CHANGES_ROWS:
+                assert additions is None, report_path
+                feed_sha256, feed_rows = _follow_row_changing_repin_report(
+                    later,
+                    feed_sha256=feed_sha256,
+                    feed_rows=feed_rows,
+                    banked_rows=banked_rows,
+                    label=report_path,
+                )
+                continue
+            assert kind == _KEEPS_ROWS, (report_path, kind)
             later_added, declared_source_namespaces = None, None
             if additions is not None:
                 added_path, declared_source_namespaces = additions
@@ -1368,6 +1575,103 @@ class TestAnchorFeedCheck:
         "bea_nipa.cy2025.private_group_health_insurance",
     }
 
+    def test_a_later_report_may_add_rows_from_two_reviewed_sources(self) -> None:
+        declared = _LATER_REPIN_REPORTS[-1][2][1]
+        added = self._added(
+            [
+                ("k1", "census_acs", "census_acs.acs1_2024.b11001.national"),
+                ("k2", "irs_soi", "irs_soi.ty2023.table_1_3.filing_status_returns"),
+                ("k3", "census_acs", "census_acs.acs1_2024.b11003.state"),
+            ]
+        )
+        assert _follow_later_repin_report(
+            self._later_report(added_keys=["k1", "k2", "k3"]),
+            feed_sha256="old",
+            feed_rows=10,
+            anchor_record_sets=self._ANCHORS,
+            added=added,
+            declared_source_namespaces=declared,
+        ) == ("new", 13)
+
+    @pytest.mark.parametrize(
+        ("source", "record_set"),
+        [
+            ("census_acs", "irs_soi.ty2023.table_1_3.filing_status_returns"),
+            ("irs_soi", "census_acs.acs1_2024.b11001.national"),
+            ("census_acs", "census_acs.acs1_2023.b11001.national"),
+            ("irs_soi", "irs_soi.ty2023.table_1_2.all"),
+            ("census_acs", "x.census_acs.acs1_2024.b11003.state"),
+        ],
+        ids=[
+            "acs-in-irs",
+            "irs-in-acs",
+            "other-acs-year",
+            "other-irs-table",
+            "embedded",
+        ],
+    )
+    def test_two_sources_keep_their_own_reviewed_namespaces(
+        self, source, record_set
+    ) -> None:
+        added = self._added(
+            [
+                ("k1", "census_acs", "census_acs.acs1_2024.b11001.national"),
+                ("k2", source, record_set),
+                ("k3", "irs_soi", "irs_soi.ty2023.table_1_3.filing_status_returns"),
+            ]
+        )
+        with pytest.raises(AssertionError, match="an added row outside the namespace"):
+            _follow_later_repin_report(
+                self._later_report(added_keys=["k1", "k2", "k3"]),
+                feed_sha256="old",
+                feed_rows=10,
+                anchor_record_sets=self._ANCHORS,
+                added=added,
+                declared_source_namespaces=_LATER_REPIN_REPORTS[-1][2][1],
+            )
+
+    def test_household_filing_receipt_keeps_exact_pairs_and_the_banked_anchors(
+        self,
+    ) -> None:
+        kind, report_path, (added_path, _) = _LATER_REPIN_REPORTS[-1]
+        assert kind == _KEEPS_ROWS
+        report = json.loads((_REPOSITORY_ROOT / report_path).read_text())
+        added = json.loads((_REPOSITORY_ROOT / added_path).read_text())
+        assert added["row_count"] == 3094
+        assert added["by_source"] == {"census_acs": 3074, "irs_soi": 20}
+        expected_pairs = {
+            **{
+                f"census_acs.acs1_2024.{table}.{geography}": ("calendar_year", "2024")
+                for table in ("b11001", "b11003")
+                for geography in ("national", "state")
+            },
+            **{
+                f"irs_soi.ty2023.table_1_3.filing_status_{measure}": (
+                    "tax_year",
+                    "2023",
+                )
+                for measure in ("returns", "agi", "ctc_returns", "ctc_amount")
+            },
+        }
+        assert set(added["by_record_set"]) == set(expected_pairs)
+        for row in added["rows"]:
+            assert (row["period"]["type"], str(row["period"]["value"])) == (
+                expected_pairs[row["record_set_id"]]
+            )
+        assert report["rows"]["changed_fields"] == {}
+        assert report["rows"]["retained_bytes_equal_old_feed"]
+        assert report["rows"]["retained_sha256"] == report["feeds"]["old"]["sha256"]
+        assert set(report["anchors"]) == self._ANCHORS
+        for year, value in esi.EMPLOYER_PREMIUM_ANCHOR["values"].items():
+            record_set = esi.EMPLOYER_PREMIUM_ANCHOR["feed_record_set"].format(
+                year=year
+            )
+            expected = {
+                "value": value,
+                "source_sha256": esi.EMPLOYER_PREMIUM_ANCHOR["sha256"],
+            }
+            assert report["anchors"][record_set] == {"old": expected, "new": expected}
+
     def test_a_later_report_may_add_rows_from_its_declared_source(self) -> None:
         later = self._later_report(
             added_keys=["k1", "k2"],
@@ -1419,102 +1723,6 @@ class TestAnchorFeedCheck:
             feed_rows=10,
             anchor_record_sets=self._ANCHORS,
         ) == ("new", 10)
-
-    def test_a_later_report_may_add_rows_from_two_reviewed_sources(self) -> None:
-        declared = _LATER_ROW_KEEPING_REPIN_REPORTS[-1][1][1]
-        added = self._added(
-            [
-                ("k1", "census_acs", "census_acs.acs1_2024.b11001.national"),
-                ("k2", "irs_soi", "irs_soi.ty2023.table_1_3.filing_status_returns"),
-                ("k3", "census_acs", "census_acs.acs1_2024.b11003.state"),
-            ]
-        )
-        assert _follow_later_repin_report(
-            self._later_report(added_keys=["k1", "k2", "k3"]),
-            feed_sha256="old",
-            feed_rows=10,
-            anchor_record_sets=self._ANCHORS,
-            added=added,
-            declared_source_namespaces=declared,
-        ) == ("new", 13)
-
-    @pytest.mark.parametrize(
-        ("source", "record_set"),
-        [
-            ("census_acs", "irs_soi.ty2023.table_1_3.filing_status_returns"),
-            ("irs_soi", "census_acs.acs1_2024.b11001.national"),
-            ("census_acs", "census_acs.acs1_2023.b11001.national"),
-            ("irs_soi", "irs_soi.ty2023.table_1_2.all"),
-            ("census_acs", "x.census_acs.acs1_2024.b11003.state"),
-        ],
-        ids=[
-            "acs-in-irs",
-            "irs-in-acs",
-            "other-acs-year",
-            "other-irs-table",
-            "embedded",
-        ],
-    )
-    def test_two_sources_keep_their_own_reviewed_namespaces(
-        self, source, record_set
-    ) -> None:
-        added = self._added(
-            [
-                ("k1", "census_acs", "census_acs.acs1_2024.b11001.national"),
-                ("k2", source, record_set),
-                ("k3", "irs_soi", "irs_soi.ty2023.table_1_3.filing_status_returns"),
-            ]
-        )
-        with pytest.raises(AssertionError, match="an added row outside the namespace"):
-            _follow_later_repin_report(
-                self._later_report(added_keys=["k1", "k2", "k3"]),
-                feed_sha256="old",
-                feed_rows=10,
-                anchor_record_sets=self._ANCHORS,
-                added=added,
-                declared_source_namespaces=_LATER_ROW_KEEPING_REPIN_REPORTS[-1][1][1],
-            )
-
-    def test_household_filing_receipt_keeps_exact_pairs_and_the_banked_anchors(
-        self,
-    ) -> None:
-        report_path, (added_path, _) = _LATER_ROW_KEEPING_REPIN_REPORTS[-1]
-        report = json.loads((_REPOSITORY_ROOT / report_path).read_text())
-        added = json.loads((_REPOSITORY_ROOT / added_path).read_text())
-        assert added["row_count"] == 3094
-        assert added["by_source"] == {"census_acs": 3074, "irs_soi": 20}
-        expected_pairs = {
-            **{
-                f"census_acs.acs1_2024.{table}.{geography}": ("calendar_year", "2024")
-                for table in ("b11001", "b11003")
-                for geography in ("national", "state")
-            },
-            **{
-                f"irs_soi.ty2023.table_1_3.filing_status_{measure}": (
-                    "tax_year",
-                    "2023",
-                )
-                for measure in ("returns", "agi", "ctc_returns", "ctc_amount")
-            },
-        }
-        assert set(added["by_record_set"]) == set(expected_pairs)
-        for row in added["rows"]:
-            assert (row["period"]["type"], str(row["period"]["value"])) == (
-                expected_pairs[row["record_set_id"]]
-            )
-        assert report["rows"]["changed_fields"] == {}
-        assert report["rows"]["retained_bytes_equal_old_feed"]
-        assert report["rows"]["retained_sha256"] == report["feeds"]["old"]["sha256"]
-        assert set(report["anchors"]) == self._ANCHORS
-        for year, value in esi.EMPLOYER_PREMIUM_ANCHOR["values"].items():
-            record_set = esi.EMPLOYER_PREMIUM_ANCHOR["feed_record_set"].format(
-                year=year
-            )
-            expected = {
-                "value": value,
-                "source_sha256": esi.EMPLOYER_PREMIUM_ANCHOR["sha256"],
-            }
-            assert report["anchors"][record_set] == {"old": expected, "new": expected}
 
     def test_a_later_report_may_add_rows_from_a_source_with_its_own_namespace(
         self,
@@ -1850,6 +2058,61 @@ class TestAnchorFeedCheck:
                 added=self._added([("k1", "ed_fsa", "ed_fsa.a")]),
                 declared_source="ed_fsa",
                 declared_namespace="ed_fsa.",
+            )
+
+    @classmethod
+    def _banked_rows(cls) -> dict[str, dict]:
+        return {
+            record_set: {
+                "period": {"type": "calendar_year", "value": 2023 + index},
+                "value": 100 + index,
+                "source_sha256": "bea-file",
+            }
+            for index, record_set in enumerate(sorted(cls._ANCHORS))
+        }
+
+    @classmethod
+    def _row_changing_report(cls) -> dict:
+        def rows() -> list[dict]:
+            return [
+                {"record_set_id": record_set, **row}
+                for record_set, row in cls._banked_rows().items()
+            ]
+
+        return {
+            "anchor_record_sets": sorted(cls._ANCHORS),
+            "feeds": {
+                "old": {"sha256": "old", "rows": 10},
+                "new": {"sha256": "new", "rows": 25},
+            },
+            "rows": {"old": rows(), "new": rows()},
+        }
+
+    def test_a_row_changing_report_carries_the_banked_rows(self) -> None:
+        # Such a re-pin drops and adds other rows: the new count is its own.
+        assert _follow_row_changing_repin_report(
+            self._row_changing_report(),
+            feed_sha256="old",
+            feed_rows=10,
+            banked_rows=self._banked_rows(),
+        ) == ("new", 25)
+
+    @pytest.mark.parametrize(
+        ("mutate", "refusal"),
+        [case[1:] for case in _row_changing_refusals()],
+        ids=[case[0] for case in _row_changing_refusals()],
+    )
+    def test_a_row_changing_report_refuses_what_it_cannot_follow(
+        self, mutate, refusal
+    ) -> None:
+        report = self._row_changing_report()
+        mutate(report)
+        with pytest.raises(AssertionError, match=refusal):
+            _follow_row_changing_repin_report(
+                report,
+                feed_sha256="old",
+                feed_rows=10,
+                banked_rows=self._banked_rows(),
             )
 
     def test_a_missing_repeated_or_different_fact_is_named(self) -> None:

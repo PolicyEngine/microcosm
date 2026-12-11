@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 from types import SimpleNamespace
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -541,3 +542,66 @@ def test_both_passes_count_the_same_taxpayers() -> None:
         "12570": pytest.approx(5.0),
         "50000": pytest.approx(1_000.0 / 300.0),
     }
+
+
+def test_each_clone_s_copies_are_anchored_to_the_tape_on_their_own() -> None:
+    """On a frame of geographic clones the gift leaves are scaled within each
+    clone, at the clone count times the stage's weights, so every clone
+    carries the tape's total as a one-clone frame does, and clone 0's values
+    are that frame's whatever the other clones drew (microcosm#1815)."""
+
+    def tables(clones: int, later: float):
+        ids = np.arange(1, 4 * clones + 1)
+        clone = np.repeat(np.arange(clones), 4)
+        gifts = np.tile([100.0, 300.0, 50.0, 70.0], clones)
+        gifts[clone > 0] *= later
+        person = pd.DataFrame(
+            {
+                "person_id": ids,
+                "person_household_id": ids * 10,
+                "gift_aid": gifts,
+                "charitable_investment_gifts": np.tile([0.0, 400.0, 0.0, 9.0], clones),
+            }
+        )
+        household = pd.DataFrame(
+            {
+                "household_id": ids * 10,
+                "household_weight": np.tile([2.0, 3.0, 5.0, 7.0], clones) / clones,
+                "household_clone_index": clone,
+            }
+        )
+        drawn = pd.Series(np.tile([True, True, False, False], clones))
+        return person, household, drawn
+
+    donor = pd.DataFrame(
+        {
+            "FACT": [10.0, 20.0],
+            "gift_aid": [100.0, 100.0],
+            "charitable_investment_gifts": [0.0, 30.0],
+        }
+    )
+    person, household, drawn = tables(1, 1.0)
+    alone, alone_receipt = spi_income._anchor_spi_gifts_to_tape(
+        person, household, donor, spi_people=drawn
+    )
+    for clones in (2, 4):
+        for later in (1.0, 3.0):
+            person, household, drawn = tables(clones, later)
+            anchored, receipt = spi_income._anchor_spi_gifts_to_tape(
+                person, household, donor, spi_people=drawn
+            )
+            # Clone 0 is the one-clone frame, bit for bit at a power of two.
+            for column in ("gift_aid", "charitable_investment_gifts"):
+                assert (
+                    anchored[column].to_numpy()[:4].tobytes()
+                    == alone[column].to_numpy().tobytes()
+                )
+            assert receipt["factors"] == alone_receipt["factors"]
+            # Every clone carries the tape's total at one-clone weights.
+            weights = household["household_weight"].to_numpy() * clones
+            clone = household["household_clone_index"].to_numpy()
+            for index in range(clones):
+                rows = (clone == index) & drawn.to_numpy()
+                assert (
+                    weights[rows] * anchored["gift_aid"].to_numpy()[rows]
+                ).sum() == (pytest.approx(3_000.0))

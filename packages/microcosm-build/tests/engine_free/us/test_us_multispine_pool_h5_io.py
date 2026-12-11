@@ -54,7 +54,13 @@ from microcosm.build.us_runtime.support_provenance import (
     support_clone_index_column,
     support_source_id_column,
 )
-from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    SharedColumnChangedError,
+    WeightKind,
+    Weights,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -1108,7 +1114,7 @@ def _cached_canonical_stacked_late_dag_receipt(
         "completion": {
             "status": "complete",
             "group_count": 19,
-            "target_count": 72,
+            "target_count": 71,
             "residual_null_rows": 0,
         },
     }
@@ -1314,7 +1320,7 @@ def _canonical_stacked_late_dag_receipt() -> dict[str, object]:
         _cached_canonical_stacked_late_dag_receipt(
             worker_identity_module.os.environ.get("POPULACE_FIT_N_JOBS"),
             worker_identity_module.os.environ.get("POPULACE_FIT_PREDICT_WORKERS"),
-            worker_identity_module.os.cpu_count(),
+            worker_identity_module._default_predict_workers(),
         )
     )
 
@@ -1384,9 +1390,50 @@ def _rewrite_as_legacy_relocated_worker_pool(
     config["qrf"]["worker_execution"] = recorded_worker
     # A schema-4 pool predates the recipient-share bound and records none.
     config["qrf"].pop("recipient_share_bound")
+    # A schema-9/16 pool predates the public-pension split (microcosm#1068).
+    config["qrf"]["person_outputs"] = [
+        column
+        for column in config["qrf"]["person_outputs"]
+        if column != "taxable_public_pension_income"
+    ]
     config_receipt["binding_sha256"] = _json_sha256(config)
     config_receipt_sha256 = _json_sha256(config_receipt)
 
+    checkpoint_receipt = available.get("tax_unit.@primary_qrf_checkpoint")
+    checkpoint_receipt_sha256: str | None = None
+    if isinstance(checkpoint_receipt, dict):
+        checkpoint_binding = checkpoint_receipt["binding"]
+        checkpoint_binding["target_order"] = list(
+            stacked_spine_module._LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER
+        )
+        checkpoint_binding["target_order_sha256"] = (
+            stacked_spine_module._LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER_SHA256
+        )
+        checkpoint_receipt["binding_sha256"] = _json_sha256(checkpoint_binding)
+        checkpoint_receipt_sha256 = _json_sha256(checkpoint_receipt)
+
+    # A schema-9/16 pool predates housing-tenure conditioning inputs and
+    # public-pension allocation on the primary-PUF stage and sealed the
+    # historical 118-input readiness surface and 57-output person surface.
+    primary["declared_inputs"] = [
+        declared_input
+        for declared_input in primary["declared_inputs"]
+        if (declared_input["entity"], declared_input["column"])
+        not in {
+            ("household", "@effective:housing_tenure_household"),
+            ("spm_unit", "@effective:housing_tenure_spm_unit"),
+            (
+                "person",
+                "@effective:person_output_allocation_basis:taxable_public_pension_income",
+            ),
+        }
+    ]
+    primary["output_surface"] = [
+        output
+        for output in primary["output_surface"]
+        if (output["entity"], output["column"])
+        != ("person", "taxable_public_pension_income")
+    ]
     for declared_input in primary["declared_inputs"]:
         evidence = declared_input["evidence"]
         changed = False
@@ -1398,6 +1445,13 @@ def _rewrite_as_legacy_relocated_worker_pool(
                 ):
                     column["content_sha256"] = config_receipt_sha256
                     changed = True
+                elif (
+                    checkpoint_receipt_sha256 is not None
+                    and column["entity"] == "tax_unit"
+                    and column["column"] == "@primary_qrf_checkpoint"
+                ):
+                    column["content_sha256"] = checkpoint_receipt_sha256
+                    changed = True
         if changed:
             evidence["sha256"] = _json_sha256(
                 {"alternatives": evidence["alternatives"]}
@@ -1406,24 +1460,127 @@ def _rewrite_as_legacy_relocated_worker_pool(
         available
     )
 
-    schedule = dag["producer_schedule"]
-    schedule["schema_version"] = 16
-    schedule["execution_receipt_contract"]["version"] = 3
-    schedule["execution_receipt_contract"]["transition_authority"]["version"] = 1
-    schedule_payload = {
-        key: value
-        for key, value in schedule.items()
-        if key
-        not in {
-            "payload_sha256",
-            "producer_count",
-            "source_producer_count",
-            "transfer_group_count",
-            "transfer_target_count",
-            "status",
-        }
+    # A schema-9/16 pool predates the public-pension leaves on late transfer
+    # retirement-predictor inputs and carries the historical 3-component
+    # transfer execution contract.
+    legacy_excluded_transfer_cols = {
+        ("person", "taxable_public_pension_income"),
+        ("person", "tax_exempt_public_pension_income"),
     }
-    schedule["payload_sha256"] = _json_sha256(schedule_payload)
+    transfer_model_config_col = stacked_spine_module.US_LATE_TRANSFER_MODEL_CONFIG_INPUT
+    rewritten_transfer_rows = 0
+    for row in dag["execution"]:
+        if not str(row.get("producer", "")).startswith("transfer:"):
+            continue
+        model_config_shas: dict[tuple[str, str], str] = {}
+        for receipt_key, receipt_val in row["available_input_receipts"].items():
+            if not receipt_key.endswith(f".{transfer_model_config_col}"):
+                continue
+            if not isinstance(receipt_val, dict):
+                continue
+            entity = receipt_key.split(".", 1)[0]
+            model_binding = receipt_val["binding"]
+            model_binding["transfer_execution_contract"] = (
+                stacked_spine_module._legacy_late_transfer_execution_contract_identity(
+                    targets=model_binding["ordered_targets"]
+                )
+            )
+            receipt_val["binding_sha256"] = stacked_spine_module._canonical_sha256(
+                model_binding
+            )
+            model_config_shas[(entity, transfer_model_config_col)] = (
+                stacked_spine_module._canonical_sha256(receipt_val)
+            )
+        row["declared_inputs"] = [
+            declared_input
+            for declared_input in row["declared_inputs"]
+            if (declared_input["entity"], declared_input["column"])
+            not in legacy_excluded_transfer_cols
+        ]
+        for declared_input in row["declared_inputs"]:
+            evidence = declared_input["evidence"]
+            changed = False
+            new_alternatives = []
+            for alternative in evidence["alternatives"]:
+                filtered_alt = []
+                for column in alternative:
+                    col_key = (column["entity"], column["column"])
+                    if col_key in legacy_excluded_transfer_cols:
+                        changed = True
+                        continue
+                    if col_key in model_config_shas:
+                        column["content_sha256"] = model_config_shas[col_key]
+                        changed = True
+                    filtered_alt.append(column)
+                if filtered_alt:
+                    new_alternatives.append(filtered_alt)
+            if changed:
+                evidence["alternatives"] = new_alternatives
+                evidence["sha256"] = _json_sha256({"alternatives": new_alternatives})
+        rewritten_transfer_rows += 1
+    assert rewritten_transfer_rows > 0
+
+    # A schema-9/16 pool predates housing-stage edits to source_stages.json, so
+    # its 15 manifest-backed post-clone source receipts bind the historical
+    # source_stages.json asset SHA-256 even though their 15 stage specs are
+    # unchanged.
+    source_config_column = stacked_spine_module.US_LATE_SOURCE_EXECUTION_CONFIG_INPUT
+    source_config_key = f"person.{source_config_column}"
+    rewritten_source_rows = 0
+    for row in dag["execution"]:
+        if row.get("kind") != "post_clone_source":
+            continue
+        if (
+            row.get("producer")
+            == "source:impute_us_housing_assistance_to_puf_support"
+        ):
+            row["declared_inputs"] = [
+                declared_input
+                for declared_input in row["declared_inputs"]
+                if (declared_input["entity"], declared_input["column"])
+                != ("spm_unit", "@effective:spm_unit_tenure_type")
+            ]
+        source_config_receipt = row["available_input_receipts"].get(source_config_key)
+        if not isinstance(source_config_receipt, dict):
+            continue
+        source_stage_spec = source_config_receipt["binding"].get("source_stage_spec")
+        if not isinstance(source_stage_spec, dict):
+            continue
+        source_stage_spec["asset_sha256"] = (
+            stacked_spine_module._LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
+        )
+        source_config_receipt["binding_sha256"] = (
+            stacked_spine_module._canonical_sha256(source_config_receipt["binding"])
+        )
+        source_config_receipt_sha256 = stacked_spine_module._canonical_sha256(
+            source_config_receipt
+        )
+        for declared_input in row["declared_inputs"]:
+            evidence = declared_input["evidence"]
+            changed = False
+            for alternative in evidence["alternatives"]:
+                for column in alternative:
+                    if (
+                        column["entity"] == "person"
+                        and column["column"] == source_config_column
+                    ):
+                        column["content_sha256"] = source_config_receipt_sha256
+                        changed = True
+            if changed:
+                evidence["sha256"] = _json_sha256(
+                    {"alternatives": evidence["alternatives"]}
+                )
+        rewritten_source_rows += 1
+    assert rewritten_source_rows == 15
+
+    schedule = json.loads(
+        json.dumps(
+            stacked_spine_module._json_ready(
+                stacked_spine_module.legacy_us_late_producer_schedule_receipt()
+            )
+        )
+    )
+    dag["producer_schedule"] = schedule
     dag["post_puf_transfer"]["producer_schedule"] = json.loads(json.dumps(schedule))
     dag["post_puf_transfer"]["authority"] = (
         stacked_spine_module._legacy_stacked_authority_receipt()
@@ -1688,7 +1845,7 @@ def test_ready_legacy_pool_loader_accepts_pre_653_schema_four_envelope(
     "materializer_version",
     (
         pytest.param(2, id="older-version"),
-        pytest.param(5, id="unknown-version"),
+        pytest.param(6, id="unknown-version"),
         pytest.param("3", id="string-version"),
         pytest.param(True, id="boolean-version"),
         pytest.param(3.0, id="float-version"),
@@ -1885,6 +2042,51 @@ def test_ready_stacked_pool_loader_binds_terminal_gate_aliases(
         )
         == (manifest["stack_manifest"])
     )
+
+
+def _load_pool_for_release(manifest_path: Path):
+    return load_authenticated_us_multispine_pool_for_release(
+        manifest_path,
+        allow_terminal_gate_failure=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "load_pool",
+    (
+        pytest.param(load_simulation_ready_us_multispine_pool, id="ready"),
+        pytest.param(_load_pool_for_release, id="release"),
+        pytest.param(load_authenticated_us_multispine_pool_for_scoring, id="scoring"),
+    ),
+)
+def test_stacked_pool_loads_under_other_qrf_thread_counts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    load_pool: Callable[[Path], tuple[Frame, dict[str, object], object]],
+) -> None:
+    pytest.importorskip("tables")
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "2")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "3")
+    manifest_path = _write_ready_pool(tmp_path, stacked=True)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    primary_producer = next(
+        row
+        for row in manifest["stage_receipts"]["impute"]["stacked_late_producer_dag"][
+            "execution"
+        ]
+        if row["producer"] == stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE
+    )
+    recorded_controls = primary_producer["available_input_receipts"][
+        "tax_unit.@primary_puf_execution_config"
+    ]["binding"]["qrf"]["worker_execution"]["audit_thread_controls"]
+    assert recorded_controls["POPULACE_FIT_N_JOBS"]["resolved"] == 2
+    assert recorded_controls["POPULACE_FIT_PREDICT_WORKERS"]["resolved"] == 3
+
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "5")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "9")
+    frame, _loaded_manifest, _authenticated_h5 = load_pool(manifest_path)
+
+    assert frame.n("household") == 3
 
 
 def test_ready_stacked_pool_loader_restores_sampled_rung_manifest(
@@ -3660,3 +3862,24 @@ def test_legacy_stacked_manifest_refuses_h5_location_rule_attrs(
 
     with pytest.raises(ValueError, match="legacy-rule manifest"):
         load_simulation_ready_us_multispine_pool(manifest_path)
+
+
+def test_nullable_h5_writer_refuses_a_frame_whose_shared_column_changed(
+    tmp_path: Path,
+) -> None:
+    # The writer converts object strings to new arrays before writing them, so
+    # only a check of the frame itself can see this column.
+    source = _pool_frame_with_object_strings_on_every_entity()
+    shared = source.replace_tables()
+    np.asarray(source.table("person")["PERIDNUM"].array)[0] = "changed"
+
+    with pytest.raises(SharedColumnChangedError) as raised:
+        write_nullable_us_h5(
+            shared,
+            tmp_path / "pool.h5",
+            period=2024,
+            artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+        )
+
+    assert raised.value.changed_columns == (("person", "PERIDNUM"),)
+    assert list(tmp_path.iterdir()) == []

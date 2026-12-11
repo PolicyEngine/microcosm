@@ -62,6 +62,13 @@ DOMAIN_KINDS = (
     "take_up",
     "vintages",
 )
+#: Typed domains that are written by hand. The constants-era code never held
+#: them, so no extractor builds them and this tool does not write their YAML.
+#: The manifest declares them, and the bundle loader validates them.
+AUTHORED_DOMAIN_KINDS = (
+    # The declared target set of each US product (microcosm#1728).
+    "target_sets",
+)
 
 
 def _domain_builders() -> dict[str, Callable[[], object]]:
@@ -123,13 +130,13 @@ LEGACY_COMPATIBILITY_PROJECTIONS = {
 # frozen files, is the forward YAML -> legacy-payload path.
 FROZEN_LEGACY_RESOURCE_SHA256 = {
     "source_stages.json": (
-        "959214c437bfa59d43e32279b82f29a0987649cd7579ff87567c70f084eae66c"
+        '43965f930f793ef123dcf2dde4dc7da6f7fef43d37fdc0cb826a038074bece63'
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
     ),
     "take_up_contract.json": (
-        "282dbc4c31e30134d008152138a95dd1a84f4355b44ac83607760dcaeef35db5"
+        "eb9e00354e878ce3d22f405f85a55be374642562543dc0197ea8e168b9085a15"
     ),
 }
 
@@ -137,12 +144,24 @@ FROZEN_LEGACY_RESOURCE_SHA256 = {
 # The three projections above are byte-frozen and equality-attested during the
 # F0 bridge; their existing direct consumers retire with the constants adapter.
 LEGACY_RESOURCE_PATHS = (
+    # The county facts pin (microcosm#922): read only by the ACS-local county
+    # rung through --county-facts, never by a fiscal compile.
+    "chronicle_county_facts.json",
+    "chronicle_county_facts_scope.json",
     "chronicle_feed.json",
     "chronicle_feed_scope.json",
+    # The US nesting declarations of the shared cross-grain operator
+    # (microcosm#1760).
+    "cross_grain_declarations.json",
     "ecps_parity_known_gaps.json",
     "ecps_parity_reference.json",
     "federal_eitc_by_state.json",
     "fiscal_target_references.json",
+    # The reviewed registers of the US fiscal target compile (microcosm#1728).
+    "fiscal_target_registers.json",
+    "gates.json",
+    # The ACS local release's declared target construction (microcosm#1728).
+    "local_target_construction.json",
     "obbba_reforms.json",
     "puf_aggregate_record_disaggregation.json",
     "release_input_coverage_manifest.json",
@@ -254,7 +273,7 @@ def country_manifest() -> dict[str, object]:
             "kind": kind,
             "schema_id": f"{kind}.schema.json",
         }
-        for kind in DOMAIN_KINDS
+        for kind in sorted((*DOMAIN_KINDS, *AUTHORED_DOMAIN_KINDS))
     ]
     legacy_rows = [
         {"path": path, "kind": "legacy_json", "schema_id": "legacy_json"}

@@ -67,7 +67,7 @@ def _frame():
         {
             "household_id": [1, 2, 3, 4, 5, 6],
             "region": ["LONDON"] * 6,
-            "household_source_id": [10, 10, 20, 30, 40, 40],
+            "source_household_id": [10, 10, 20, 30, 40, 40],
             "band_low": [1.0, 1.0, 1.0, 1.0, 0.0, 0.0],
             "band_thin": [1.0, 1.0, 0.0, 0.0, 0.0, 1.0],
             "band_zero_weight": [0.0, 0.0, 0.0, 0.0, 1.0, 1.0],
@@ -290,11 +290,11 @@ def test_lineage_is_read_only_when_a_row_in_scope_needs_it():
     no_lineage = uk_national_frame(
         person=frame.table("person"),
         benunit=frame.table("benunit"),
-        household=frame.table("household").drop(columns=["household_source_id"]),
+        household=frame.table("household").drop(columns=["source_household_id"]),
         household_weights=frame.weights_for("household").values,
         time_period="2025",
     )
-    with pytest.raises(ValueError, match="household_source_id"):
+    with pytest.raises(ValueError, match="source_household_id"):
         uk_household_source_ids(no_lineage)
 
 
@@ -378,7 +378,7 @@ def test_the_packaged_floor_drops_only_unsupported_bands_and_binds_thin_ones():
     assert (floor.approved_by, floor.approved_on, floor.expires_on) == (
         "juaristi22",
         date(2026, 10, 22),
-        date(2027, 1, 8),
+        date(2027, 2, 15),
     )
     # The rows once left out for thin support are bound again; the floor
     # covers the ones no household carries.
@@ -708,3 +708,21 @@ def test_readers_take_the_solved_register_from_the_problem_bindings():
         solved_national_measure_exclusions(
             document, {"measure_exclusions": {"thin": record}}
         )
+
+
+def test_the_floor_counts_the_receipts_true_source_column() -> None:
+    """The floor and the receipts read one definition, the frame's own name
+    for a row's true source, where each spelled it before (microcosm#931,
+    microcosm#1815)."""
+
+    from microcosm.build.uk_runtime import receipt_counts, support_floor
+    from microcosm.frame import concepts
+
+    assert (
+        support_floor.SOURCE_HOUSEHOLD_ID_COLUMN is concepts.SOURCE_HOUSEHOLD_ID_COLUMN
+    )
+    assert (
+        support_floor.UK_SUPPORT_LINEAGE_COLUMN
+        is receipt_counts.SOURCE_HOUSEHOLD_COLUMN
+        is concepts.SOURCE_HOUSEHOLD_ID_COLUMN
+    )

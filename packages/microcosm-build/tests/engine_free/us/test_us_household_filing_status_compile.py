@@ -279,7 +279,7 @@ def test_soi_sixteen_status_cells_bind_and_all_four_totals_are_excluded() -> Non
         reason = soi_filing_status_fact_exclusion_reason(fact)
         if fact["dimensions"]["filing_status"] == "all":
             assert (
-                "Table 1.2"
+                "Table 1.1 binds"
                 if fact["layout"]["measure_id"]
                 in {"return_count", "adjusted_gross_income"}
                 else "implied"
@@ -316,7 +316,7 @@ def test_soi_status_partition_supersedes_only_national_ht2_ctc_totals() -> None:
         for measure in ("ctc_claims", "ctc_amount")
     ]
     older = []
-    for year in (2021, 2022):
+    for year in (2021, 2022, 2023):
         for measure in ("ctc_claims", "ctc_amount"):
             fact = filing_status_fact("all", measure)
             record_set = f"irs_soi.ty{year}.historic_table_2.us"

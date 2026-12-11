@@ -59,7 +59,8 @@ follows this pattern once the ledger splits the concepts.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -89,6 +90,7 @@ __all__ = [
     "us_medicaid_source_person_table",
     "us_medicaid_take_up_diagnostics",
     "us_medicaid_take_up_gate",
+    "with_us_medicaid_state_population_weights",
     "with_us_medicaid_take_up",
     "with_us_medicaid_take_up_rate",
     "write_us_medicaid_take_up_diagnostics",
@@ -250,6 +252,120 @@ def _require_target_columns(state_targets: pd.DataFrame) -> None:
         )
 
 
+def _require_population_columns(state_population_targets: pd.DataFrame) -> None:
+    missing = [
+        column
+        for column in ("state_fips", "population")
+        if column not in state_population_targets
+    ]
+    if missing:
+        raise ValueError(
+            "US Medicaid state population targets require columns "
+            f"['state_fips', 'population']; missing {missing}."
+        )
+
+
+def with_us_medicaid_state_population_weights(
+    table: pd.DataFrame,
+    state_population_targets: pd.DataFrame,
+) -> tuple[pd.DataFrame, dict[str, dict[str, float]]]:
+    """Scale each state's stage person weights to its Census PEP population target.
+
+    Pre-calibration weights carry only a national population factor, leaving
+    individual states far from their Census resident population (for example,
+    Texas at 51% of Census population in #1656). Dividing a full-population CMS
+    Medicaid count by an underweighted state's modeled eligibles clips the fill
+    rate to 1.0 and marks every person in the state ``takes_up_medicaid_if_eligible
+    = True``. Scaling only the stage table's ``person_weight`` by each state's
+    ``target_population / pre_calibration_population`` aligns the stage's
+    denominator with the administrative count without mutating the release
+    frame's household weights.
+    """
+    if state_population_targets.empty:
+        raise ValueError(
+            "US Medicaid state population scaling requires non-empty state "
+            "population targets."
+        )
+    _require_population_columns(state_population_targets)
+    normalized_targets = state_population_targets.copy(deep=True)
+    normalized_targets["state_fips"] = _normalize_state_fips(
+        normalized_targets["state_fips"].to_numpy()
+    )
+    duplicated = normalized_targets["state_fips"][
+        normalized_targets["state_fips"].duplicated()
+    ].unique()
+    if len(duplicated):
+        raise ValueError(
+            "US Medicaid state population targets carry duplicate state rows "
+            f"for state_fips {sorted(duplicated)}."
+        )
+    populations = pd.to_numeric(normalized_targets["population"], errors="coerce")
+    invalid = populations.isna() | ~np.isfinite(populations) | (populations <= 0.0)
+    if invalid.any():
+        bad_states = sorted(normalized_targets.loc[invalid, "state_fips"].tolist())
+        raise ValueError(
+            "US Medicaid state population targets must be positive and finite; "
+            f"invalid state_fips {bad_states}."
+        )
+    target_by_state = dict(
+        zip(
+            normalized_targets["state_fips"].tolist(),
+            populations.astype(float).tolist(),
+            strict=True,
+        )
+    )
+
+    result = table.copy(deep=True)
+    frame_states = sorted({str(state) for state in result["state_fips"].unique()})
+    missing_states = sorted(set(frame_states) - set(target_by_state))
+    if missing_states:
+        raise ValueError(
+            "US Medicaid state population targets are missing state(s) present "
+            f"in the frame: {missing_states}."
+        )
+
+    weights = pd.to_numeric(result["person_weight"], errors="coerce")
+    if weights.isna().any() or not np.isfinite(weights).all() or (weights < 0.0).any():
+        raise ValueError(
+            "US Medicaid take-up stage table requires finite non-negative "
+            "person weights."
+        )
+    pre_cal_by_state = weights.groupby(result["state_fips"]).sum().astype(float)
+    scaling: dict[str, dict[str, float]] = {}
+    scale_map: dict[str, float] = {}
+    for state in frame_states:
+        pre_cal_pop = float(pre_cal_by_state.get(state, 0.0))
+        if not math.isfinite(pre_cal_pop) or pre_cal_pop <= 0.0:
+            raise ValueError(
+                f"State {state!r} has non-positive pre-calibration person "
+                f"weight {pre_cal_pop!r}; cannot scale to Census population."
+            )
+        target_pop = float(target_by_state[state])
+        factor = target_pop / pre_cal_pop
+        if not math.isfinite(factor) or factor <= 0.0:
+            raise ValueError(
+                f"State {state!r} produced invalid population scale factor "
+                f"{factor!r} from target {target_pop!r} / pre-calibration "
+                f"population {pre_cal_pop!r}."
+            )
+        scale_map[state] = factor
+        scaling[state] = {
+            "pre_calibration_population": pre_cal_pop,
+            "target_population": target_pop,
+            "population_scale_factor": factor,
+        }
+
+    factors = result["state_fips"].map(scale_map).to_numpy(dtype=np.float64)
+    scaled_weights = weights.to_numpy(dtype=np.float64) * factors
+    if not np.isfinite(scaled_weights).all() or (scaled_weights < 0.0).any():
+        raise ValueError(
+            "US Medicaid state population scaling produced non-finite or "
+            "negative person weights."
+        )
+    result["person_weight"] = scaled_weights
+    return result, scaling
+
+
 def with_us_medicaid_take_up(
     frame: Frame,
     *,
@@ -258,6 +374,7 @@ def with_us_medicaid_take_up(
     state_targets: pd.DataFrame,
     seed: int,
     substitutions: Sequence[dict[str, object]] = (),
+    state_population_targets: pd.DataFrame | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Assign ``takes_up_medicaid_if_eligible`` onto the frame's person table.
 
@@ -265,6 +382,12 @@ def with_us_medicaid_take_up(
     then greedy count-calibration among eligible non-anchored persons) and
     writes the flag back. The column is always recomputed — this stage owns
     it; a persisted landmine is repaired, not trusted.
+
+    When ``state_population_targets`` is provided (Census PEP state resident
+    populations, columns ``state_fips`` and ``population``), each state's
+    stage-table person weights are scaled to its target population before fill
+    rates and greedy calibration run (microcosm#1656). The returned frame keeps
+    its original household weights untouched.
 
     ``substitutions`` are the reviewed CMS enrollment substitution records in
     effect (from :func:`apply_us_medicaid_enrollment_substitutions`); they are
@@ -297,6 +420,13 @@ def with_us_medicaid_take_up(
         state_fips=state_fips,
         seed=seed,
     )
+    population_scaling: dict[str, dict[str, float]] | None = None
+    weights_basis = "pre_calibration_design_weights"
+    if state_population_targets is not None:
+        table, population_scaling = with_us_medicaid_state_population_weights(
+            table, state_population_targets
+        )
+        weights_basis = "state_population_scaled_pre_calibration_weights"
     table = with_us_medicaid_take_up_rate(table, state_targets)
 
     stage = US_SOURCE_MANIFEST.stage_map()[US_MEDICAID_TAKE_UP_STAGE]
@@ -335,7 +465,11 @@ def with_us_medicaid_take_up(
         metadata=frame.metadata,
     )
     diagnostics = us_medicaid_take_up_diagnostics(
-        output, state_targets, substitutions=substitutions
+        output,
+        state_targets,
+        substitutions=substitutions,
+        weights_basis=weights_basis,
+        population_scaling=population_scaling,
     )
     return result, diagnostics
 
@@ -346,22 +480,27 @@ def us_medicaid_take_up_diagnostics(
     *,
     substitutions: Sequence[dict[str, object]] = (),
     weights_basis: str = "pre_calibration_design_weights",
+    population_scaling: Mapping[str, Mapping[str, float]] | None = None,
+    stage_time: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """The #170 eligibility-to-enrollment surface, by state and nationally.
 
     ``assigned`` is the stage output table (person grain, carrying the flag,
     eligibility, anchor, weight, and state). Each state row records eligible
     weight, anchored-eligible weight, modeled enrollment (flag AND eligible —
-    the engine's gate), the CMS target, the enrollment/eligibility ratio, and
-    whether the state is ``saturated`` (target at or above eligible weight, so
-    full enrollment is the calibrated answer, not a landmine).
+    the engine's gate), the CMS target, the enrollment/eligibility ratio, the
+    unclipped/clipped stage fill rate, off-domain (ineligible) take-up rate,
+    and whether the state is ``saturated`` (target at or above eligible weight,
+    so full enrollment is the calibrated answer, not a landmine).
 
     ``substitutions`` are the reviewed CMS enrollment substitution records
     (:func:`apply_us_medicaid_enrollment_substitutions`) in effect for this
-    build. They ride the diagnostics so the release artifact records exactly
-    which states shipped a substituted point-in-time count and so the gate can
-    fail on a stale (backfilled) substitution — the anti-rot half of the
-    register.
+    build. They ride the diagnostics so the gate can rot-check them and the
+    release artifact records them.
+
+    ``stage_time``, when attached to the post-calibration release payload,
+    preserves the stage-time saturation, rate-clipping, and population-scaling
+    surface inside ``us_medicaid_take_up.json`` (microcosm#1656).
     """
     eligible = assigned[US_MEDICAID_ELIGIBILITY_COLUMN].fillna(False).astype(bool)
     anchored = assigned[US_MEDICAID_TAKE_UP_ANCHOR].fillna(False).astype(bool)
@@ -382,38 +521,82 @@ def us_medicaid_take_up_diagnostics(
 
     states = []
     for state, group in assigned.groupby("state_fips", sort=True):
+        state_code = str(state)
         index = group.index
         eligible_weight = float(weights[index][eligible[index]].sum())
         enrolled_weight = float(weights[index][enrolled[index]].sum())
         anchored_eligible_weight = float(
             weights[index][(anchored & eligible)[index]].sum()
         )
-        target = targets_by_state.get(str(state))
-        saturated = target is not None and target >= eligible_weight
-        states.append(
-            {
-                "state_fips": str(state),
-                "target": target,
-                "eligible_weight": eligible_weight,
-                "anchored_eligible_weight": anchored_eligible_weight,
-                "enrolled_weight": enrolled_weight,
-                "enrollment_to_eligibility_ratio": (
-                    enrolled_weight / eligible_weight if eligible_weight > 0 else None
-                ),
-                "saturated": bool(saturated),
-                "anchored_not_taking_up_count": int(anchor_violated[index].sum()),
-                # Greedy calibration lands within one person of the count;
-                # the gate uses this to size the granularity allowance.
-                "max_person_weight": float(weights[index].max()) if len(index) else 0.0,
-            }
+        ineligible_mask = (~eligible)[index]
+        ineligible_weight = float(weights[index][ineligible_mask].sum())
+        ineligible_take_up_weight = float(
+            weights[index][ineligible_mask & takes_up[index]].sum()
         )
+        target = targets_by_state.get(state_code)
+        saturated = target is not None and target >= eligible_weight
+        raw_rate = (
+            float(target / eligible_weight)
+            if target is not None and eligible_weight > 0
+            else None
+        )
+        if raw_rate is not None and not math.isfinite(raw_rate):
+            raw_rate = None
+        fill_rate_unclipped = raw_rate
+        if raw_rate is not None:
+            fill_rate_clipped: float | None = float(min(max(raw_rate, 0.0), 1.0))
+        elif target is not None:
+            # Matches with_us_medicaid_take_up_rate: non-finite / zero-eligible
+            # ratios fall back to 0.0 rather than clipping to 1.0.
+            fill_rate_clipped = 0.0
+        else:
+            fill_rate_clipped = None
+        row: dict[str, object] = {
+            "state_fips": state_code,
+            "target": target,
+            "eligible_weight": eligible_weight,
+            "anchored_eligible_weight": anchored_eligible_weight,
+            "enrolled_weight": enrolled_weight,
+            "enrollment_to_eligibility_ratio": (
+                enrolled_weight / eligible_weight if eligible_weight > 0 else None
+            ),
+            "fill_rate_unclipped": fill_rate_unclipped,
+            "fill_rate_clipped": fill_rate_clipped,
+            "ineligible_weight": ineligible_weight,
+            "ineligible_take_up_weight": ineligible_take_up_weight,
+            "ineligible_take_up_rate": (
+                ineligible_take_up_weight / ineligible_weight
+                if ineligible_weight > 0
+                else None
+            ),
+            "saturated": bool(saturated),
+            "anchored_not_taking_up_count": int(anchor_violated[index].sum()),
+            # Greedy calibration lands within one person of the count;
+            # the gate uses this to size the granularity allowance.
+            "max_person_weight": float(weights[index].max()) if len(index) else 0.0,
+        }
+        if population_scaling is not None and state_code in population_scaling:
+            row.update(
+                {
+                    str(key): float(val)
+                    for key, val in population_scaling[state_code].items()
+                }
+            )
+        states.append(row)
 
     total_eligible = float(weights[eligible].sum())
     total_enrolled = float(weights[enrolled].sum())
-    return {
+    saturated_states = sorted(row["state_fips"] for row in states if row["saturated"])
+    clipped_rate_states = sorted(
+        row["state_fips"]
+        for row in states
+        if row["fill_rate_unclipped"] is not None
+        and float(row["fill_rate_unclipped"]) > 1.0
+    )
+    payload: dict[str, object] = {
         "schema_version": 1,
         "classification": "release_diagnostics",
-        "issues": ["microcosm#331", "microcosm#170", "microcosm#332"],
+        "issues": ["microcosm#331", "microcosm#170", "microcosm#332", "microcosm#1656"],
         "variable": US_MEDICAID_TAKE_UP_VARIABLE,
         "anchor": US_MEDICAID_TAKE_UP_ANCHOR,
         "enrollment_semantics": "point_in_time_monthly_snapshot",
@@ -429,16 +612,19 @@ def us_medicaid_take_up_diagnostics(
             if targets_by_state
             else None,
             "anchored_not_taking_up_count": int(anchor_violated.sum()),
+            "saturated_state_count": len(saturated_states),
         },
         "states": states,
         "states_without_targets": sorted(
             {str(s) for s in assigned["state_fips"].unique()} - set(targets_by_state)
         ),
-        "saturated_states": sorted(
-            row["state_fips"] for row in states if row["saturated"]
-        ),
+        "saturated_states": saturated_states,
+        "clipped_rate_states": clipped_rate_states,
         "medicaid_enrollment_substitutions": [dict(record) for record in substitutions],
     }
+    if stage_time is not None:
+        payload["stage_time"] = dict(stage_time)
+    return payload
 
 
 def us_medicaid_take_up_gate(

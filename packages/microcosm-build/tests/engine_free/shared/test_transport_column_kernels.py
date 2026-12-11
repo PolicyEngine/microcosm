@@ -18,6 +18,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.transport import column_kernels
 from microcosm.build.transport.artifact_types import TARGET_SURFACE_TYPE
 from microcosm.build.transport.column_kernels import (
     CONCEPTS_ENCODE,
@@ -76,6 +77,7 @@ from microcosm.graph import (
     StructuralDelta,
 )
 from microcosm.graph.population import dtype_for_token
+from test_support.microcosm_build.first_party_imports import assert_an_edit_rekeys
 from test_support.microcosm_build.transport_graph import (
     canonical_text,
     reference_document,
@@ -711,7 +713,8 @@ def test_without_person_role_defaults_encoding_matches_the_old_gather(
     result = CONCEPTS_ENCODE.run(_context(CONCEPTS_ENCODE, frame, params, outputs))
     with mock.patch.object(ConceptMapping, "person_role_entities", return_value=()):
         old = CONCEPTS_ENCODE.run(_context(CONCEPTS_ENCODE, frame, params, outputs))
-    assert result.columns.keys() == old.columns.keys()
+    expected_columns = {(output.entity, output.column) for output in outputs}
+    assert result.columns.keys() == old.columns.keys() == expected_columns
     for key, values in result.columns.items():
         pd.testing.assert_series_equal(values, old.columns[key], check_exact=True)
 
@@ -1231,8 +1234,16 @@ def test_take_up_refuses_undetermined_even_when_rate_zero_and_keeps_existing_exc
     for row in contract["programs"]:
         row["exclude_columns"] = ["existing_receipt"]
     out, _ = assign_receipts(person, contract)
-    assert not out.iloc[:, 1:].to_numpy().any()
+    assert list(out.columns) == [
+        "person_id",
+        *(program["output"] for program in contract["programs"]),
+    ]
+    assert out["person_id"].tolist() == [7]
+    for program in contract["programs"]:
+        assert out[program["output"]].tolist() == [False]
     assert person["existing_receipt"].tolist() == [True]
+    allowed, _ = assign_receipts(person.assign(existing_receipt=False), contract)
+    assert allowed["receives_alpha"].tolist() == [True]
 
 
 def test_target_driven_receipts_bind_surface_and_report_expected_and_realized_mass(
@@ -1487,7 +1498,9 @@ def test_wrappers_refuse_missing_resource_ids_missing_columns_and_non_input_over
         )
 
 
-def test_capabilities_are_deterministic_country_neutral_and_hash_code_only():
+def test_capabilities_are_deterministic_country_neutral_and_rekey_on_source_edits(
+    tmp_path, monkeypatch
+):
     for kernel in (
         TRANSPORT_UNIT_ATTRIBUTES,
         CONCEPTS_ENCODE,
@@ -1498,7 +1511,10 @@ def test_capabilities_are_deterministic_country_neutral_and_hash_code_only():
         assert "nz" not in kernel.ref
         assert kernel.capabilities.determinism.value == "deterministic"
         assert kernel.capabilities.consumes_se is False
-        assert kernel.implementation_hash() == kernel.implementation_hash()
+        original_hash = kernel.implementation_hash()
+        assert kernel.implementation_hash() == original_hash
+        with monkeypatch.context() as patch:
+            assert_an_edit_rekeys(kernel, column_kernels, tmp_path, patch)
         assert kernel.capabilities.seed_source is (
             SeedSource.KEYED if kernel is TAKEUP_ASSIGN else SeedSource.NONE
         )
@@ -1594,6 +1610,8 @@ def test_person_encoding_encodes_only_the_selected_paths(tmp_path):
             CONCEPTS_ENCODE, frame, params, (Owned("person", "input_age", "int64"),)
         )
     )
+    assert result.columns.keys() == {("person", "input_age")}
+    _assert_column(result, frame, "person", "input_age", frame.person["age"])
     # The group path's two bindings are outside the selection, so none defer.
     assert result.receipt["n_deferred"] == 0
     with pytest.raises(ValueError, match="did not encode declared column"):

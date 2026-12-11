@@ -40,12 +40,14 @@ def inputs(tmp_path, monkeypatch):
             )
         store.put("_time_period", pd.Series([2024]), format="table")
     ssa = tmp_path / "ssa.csv"
+    # The file's top age holds everyone that age and over, so it must reach
+    # the builder's age_top (85). Nobody in the frame or the file is that old.
     pd.DataFrame(
         {
-            "Year": [2024, 2025, 2026],
-            "Age": [40] * 3,
-            "M Tot": [4, 5, 6],
-            "F Tot": [2, 3, 4],
+            "Year": [2024, 2025, 2026] * 2,
+            "Age": [40] * 3 + [85] * 3,
+            "M Tot": [4, 5, 6] + [0] * 3,
+            "F Tot": [2, 3, 4] + [0] * 3,
         }
     ).to_csv(ssa, index=False)
     monkeypatch.setattr(
@@ -81,8 +83,15 @@ def test_annual_files_preserve_base_shape_values_and_year(inputs, monkeypatch):
                 "employment_income_before_lsr": 2.0,
                 "miscellaneous_income": SignedScale(3.0, 4.0),
             },
-            demographic_fit=pd.DataFrame({"target": [1.0], "achieved": [1.0]}),
+            demographic_fit=pd.DataFrame(
+                {"base": [1.0], "target": [1.0], "achieved": [1.0]}
+            ),
+            nested_fit=(),
             fraction_within_10pct=1.0,
+            bounds=None,
+            person_distance=None,
+            skipped_cells=None,
+            zero_source_cells=None,
         )
         return SimpleNamespace(year=lambda requested: projection)
 
@@ -143,8 +152,15 @@ def test_the_base_year_keeps_the_base_build_s_dataset_key(inputs, monkeypatch):
     projection = SimpleNamespace(
         weights=Weights(np.array([2.0, 3.0, 4.0]), WeightKind.CALIBRATED),
         factors={},
-        demographic_fit=pd.DataFrame({"target": [1.0], "achieved": [1.0]}),
+        demographic_fit=pd.DataFrame(
+            {"base": [1.0], "target": [1.0], "achieved": [1.0]}
+        ),
+        nested_fit=(),
         fraction_within_10pct=1.0,
+        bounds=None,
+        person_distance=None,
+        skipped_cells=None,
+        zero_source_cells=None,
     )
     monkeypatch.setattr(
         annual,
@@ -179,6 +195,86 @@ def test_small_actual_calibration_exports_independent_years(inputs):
     receipt = json.loads((inputs["output_dir"] / "projection_2025.json").read_text())
     assert receipt["demographic_fit"]
     assert receipt["column_series"]["employment_income_before_lsr"] in receipt["totals"]
+    # The national line reports state share drift too; every household is in
+    # California, so the share stays 1.
+    states = receipt["geography_shares"]["state_fips"]
+    assert states["value_count"] == 1
+    assert states["max_abs_share_change"] == pytest.approx(0.0, abs=1e-12)
+    assert set(receipt["composition"]) == {"base", "projected"}
+    assert receipt["person_distance"]["kl_distance"] >= 0.0
+
+
+def test_receipts_name_both_population_paths_from_parameter_metadata(inputs):
+    """The weights' SSA population and the population PolicyEngine-US grows
+    its weights by, with the uprating chain and cited sources of every total,
+    as the installed parameters state them."""
+    from policyengine_core.parameters.operations.get_parameter import get_parameter
+    from policyengine_core.parameters.operations.uprate_parameters import (
+        get_uprating_dependency_name,
+    )
+    from policyengine_us import CountryTaxBenefitSystem
+
+    def link(path):
+        """The next parameter, by policyengine-core's own uprating reader."""
+        parameter = get_parameter(parameters, path)
+        if parameter.metadata.get("uprating") is not None:
+            return get_uprating_dependency_name(parameter)
+        return parameter.metadata.get("derived_from")
+
+    annual.build_annual_static_aging(**inputs)
+    receipt = json.loads((inputs["output_dir"] / "projection_2025.json").read_text())
+    vintages = receipt["vintages"]
+    demographic = vintages["demographic"]
+    assert demographic == {
+        "path": str(inputs["ssa_csv"].absolute()),
+        "sha256": inputs["ssa_sha256"],
+        "source": demographic["source"],
+        "population": 8.0,  # 5 men and 3 women in the 2025 row
+        "growth": 8.0 / 6.0,  # 4 men and 2 women in 2024
+    }
+    assert demographic["source"].startswith("SSA")
+    # The frame holds 4 men and 2 women by weight, growing 1.25 and 1.5.
+    fit = pd.DataFrame(receipt["demographic_fit"])
+    target_growth = fit["target"].sum() / fit["base"].sum()
+    assert target_growth == pytest.approx((4 * 1.25 + 2 * 1.5) / 6)
+    assert vintages["weights"]["target_growth"] == pytest.approx(target_growth)
+    # The default SSA build has no January 2026 CBO file to compare with.
+    assert vintages["factor_demographics"]["compared"] is False
+    assert vintages["factor_demographics"]["reason"].startswith(
+        "no vintage_cbo_csv was given"
+    )
+    assert vintages["growth_ratio"] is None
+    aggregate = vintages["aggregate"]
+    parameters = CountryTaxBenefitSystem().parameters
+    population = get_parameter(parameters, aggregate["population_series"])
+    assert aggregate["population"] == float(population("2025-01-01"))
+    assert aggregate["growth"] == pytest.approx(
+        aggregate["population"] / float(population("2024-01-01")), rel=1e-12
+    )
+    assert vintages["population_ratio"] == pytest.approx(8.0 / aggregate["population"])
+    assert vintages["policyengine_us_growth_ratio"] == pytest.approx(
+        target_growth / aggregate["growth"], rel=1e-12
+    )
+    assert set(aggregate["series"]) == set(receipt["totals"])
+    for series, chain in aggregate["series"].items():
+        assert chain[0] == series
+        for earlier, later in zip(chain[:-1], chain[1:], strict=True):
+            assert link(earlier) == later
+        assert link(chain[-1]) is None
+    met = {path for chain in aggregate["series"].values() for path in chain}
+    assert set(aggregate["references"]) == met | {aggregate["population_series"]}
+    for path, references in aggregate["references"].items():
+        cited = get_parameter(parameters, path).metadata.get("reference") or []
+        if isinstance(cited, (str, dict)):
+            cited = [cited]
+        # Each title and link as the parameter's metadata block gives it.
+        assert references == [
+            {key: str(source[key]) for key in ("title", "href") if source.get(key)}
+            if isinstance(source, dict)
+            else str(source)
+            for source in cited
+        ]
+    assert aggregate["references"][aggregate["population_series"]]
 
 
 def test_base_h5_symlink_to_extensionless_cache_blob(inputs):
@@ -333,3 +429,66 @@ def test_model_provenance_requires_imported_clean_pinned_source(tmp_path, monkey
     source_file.write_text("# edited\n")
     with pytest.raises(ValueError, match="clean, committed"):
         annual._model_provenance(**kwargs)
+
+
+def test_a_national_raking_build_with_the_marital_margin(inputs):
+    """The national line ages the full frame. Raking meets the age and sex
+    cells and the marital split within them exactly; the marital columns reach
+    static aging but never the written files."""
+    base = inputs["base_h5"]
+    with pd.HDFStore(base, "r") as store:
+        tables = {
+            entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
+        }
+    tables["person"]["A_MARITL"] = [1, 1, 7]  # married, married, never married
+    with pd.HDFStore(base, "w") as store:
+        for entity, table in tables.items():
+            put_frame_table(
+                store, entity, table, preferred_format="table", data_columns=True
+            )
+        store.put("_time_period", pd.Series([2024]), format="table")
+    ssa = pd.read_csv(inputs["ssa_csv"])
+    # Married men aged 40 grow from 2 to 4 while never-married men stay at 2;
+    # every woman is married. The fixture's age-85 rows stay zero.
+    at_40 = ssa["Age"] == 40
+    for column, values in (("M Mar", [2, 3, 4]), ("M Sin", [2, 2, 2])):
+        ssa[column] = 0
+        ssa.loc[at_40, column] = values
+    ssa["F Mar"] = ssa["F Tot"]
+    ssa["F Sin"] = 0
+    for column in ("M Wid", "M Div", "F Wid", "F Div"):
+        ssa[column] = 0
+    ssa.to_csv(inputs["ssa_csv"], index=False)
+    options = {key: value for key, value in inputs.items() if key != "epochs"}
+    options["base_sha256"] = annual._sha256(base)
+    options["ssa_sha256"] = annual._sha256(inputs["ssa_csv"])
+
+    manifest = annual.build_annual_static_aging(
+        **options, aging_method="raking", raking_bounds="fixed", marital_margin=True
+    )
+
+    assert manifest["settings"]["aging_method"] == "raking"
+    assert "marital_margin" in manifest["settings"]
+    output = inputs["output_dir"]
+    # Each sex's target is its base count times SSA's growth; within men, the
+    # base split (1 married, 3 never married) times each status's growth is
+    # rescaled to the men's target. Each person is a household of their own.
+    expected = {
+        2025: [5 * 1.5 / 4.5, 3.0, 5 * 3 / 4.5],
+        2026: [6 * 2 / 5, 4.0, 6 * 3 / 5],
+    }
+    for year, weights in expected.items():
+        with pd.HDFStore(output / f"microcosm_us_{year}.h5", "r") as store:
+            household = read_frame_table(store, "household")
+            person = read_frame_table(store, "person")
+        np.testing.assert_allclose(household["household_weight"], weights, rtol=1e-9)
+        assert person["A_MARITL"].tolist() == [1, 1, 7]
+        assert not any(column.startswith("_ssa_") for column in person.columns)
+        receipt = json.loads((output / f"projection_{year}.json").read_text())
+        assert receipt["raking"]["max_relative_error"] <= 1e-9
+        assert receipt["weight_shift"]["max_margin_error"] <= 1e-9
+        fit = pd.DataFrame(receipt["marital_fit"])
+        positive = fit["target"] > 0
+        np.testing.assert_allclose(
+            fit.loc[positive, "achieved"], fit.loc[positive, "target"], rtol=1e-9
+        )

@@ -35,6 +35,7 @@ from microcosm.build.target_materialization import (
     resolve_target_measures,
 )
 from microcosm.build.uk_runtime import measure_simulation
+from microcosm.build.uk_runtime.centax_childcare_parents import CENTAX_PARENT_MEASURES
 from microcosm.build.uk_runtime.hmrc_income import (
     LOSS_RELIEF_COLUMN,
     self_employment_income_after_loss_relief,
@@ -866,6 +867,11 @@ REVIEWED_PLAIN_COLUMN_POPULATION_VARIABLES = frozenset(
         "guarantee_credit",
         "household_num_benunits",
         "housing_benefit",
+        # Engine-computed at the calibration period: the RTI rows' measure since
+        # PolicyEngine/microcosm#1663 counts people in work, a policyengine-uk
+        # formula of the stored hours and employment and self-employment
+        # income; no stage stores a copy.
+        "in_work",
         "income_tax",
         # PR2's diagnostics (8 Nov 2026). Y4's UC people: the benefit unit's
         # head or partner, a role no uprating moves. Y3's NEET proxy: the FRS
@@ -927,6 +933,10 @@ REVIEWED_PLAIN_COLUMN_POPULATION_VARIABLES = frozenset(
         "uc_childcare_element",
         "uc_deductions",
         "uc_housing_costs_element",
+        # The young LCWRA row (part 3 of PolicyEngine/microcosm#1663): the WRA
+        # flag the uc_limited_capability stage stores over policyengine-uk's
+        # proxy, which nothing uprates, the same in every period.
+        "uc_limited_capability_for_WRA",
         # Engine-computed at the calibration period: B5's UC conditionality
         # groups (microcosm#1095) read policyengine-uk's work-related
         # requirement group apart from earnings, a formula of the stored
@@ -938,6 +948,11 @@ REVIEWED_PLAIN_COLUMN_POPULATION_VARIABLES = frozenset(
         # resolver computes each on its annual simulation at the calibration
         # period.
         *measure_simulation.UK_ANNUAL_INCOME_MEASURES,
+        # The CenTax parent measures: the frame may not store them (the
+        # resolver refuses them as inputs). The resolver computes the parent
+        # flag from the engine's term shares at the calibration period and the
+        # main income source from the annual measures.
+        *CENTAX_PARENT_MEASURES,
     }
 )
 

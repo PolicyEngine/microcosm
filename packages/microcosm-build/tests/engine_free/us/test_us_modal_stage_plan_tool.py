@@ -338,6 +338,46 @@ def test_package_argv_adds_release_root_and_bool_flags() -> None:
     assert "--allow-dirty" not in argv
 
 
+@pytest.mark.parametrize("stage", ["finalize", "package"])
+def test_the_esi_premium_waiver_reaches_the_stages_that_grade_it(stage) -> None:
+    # microcosm#454: a diagnostic run on a checkpoint without the premium
+    # needs the waiver forwarded; a release plan leaves it unset.
+    data = _plan_data(stage)
+    data["options"] = {"allow_esi_premium_gaps": True}
+    assert "--allow-esi-premium-gaps" in plan_lib.planned_argv(
+        plan_lib.parse_plan(data)
+    )
+    data["options"] = {"allow_esi_premium_gaps": False}
+    assert "--allow-esi-premium-gaps" not in plan_lib.planned_argv(
+        plan_lib.parse_plan(data)
+    )
+    assert "--allow-esi-premium-gaps" not in plan_lib.planned_argv(
+        plan_lib.parse_plan(_plan_data(stage))
+    )
+
+
+def test_modal_staging_never_forwards_the_esi_premium_waiver() -> None:
+    # microcosm#454: the staging waiver is the builder's own diagnostic flag.
+    # A staging plan cannot name it, and the runner owns it so that no
+    # option can reach it, so every Modal staging run qualifies the donor
+    # and enforces both ESI gates.
+    staging = plan_lib.US_ACS_MULTISPINE_STAGING
+    assert "allow_esi_premium_gaps" not in staging.options
+    assert "--allow-esi-premium-gaps" in staging.owned_flags
+    assert "--allow-esi-premium-gaps" not in {
+        option.flag for option in staging.options.values()
+    }
+    # The release stages that grade the premium are the only ones that take it.
+    assert {
+        tool.name
+        for tool in plan_lib.TOOLS.values()
+        if any(
+            option.flag == "--allow-esi-premium-gaps"
+            for option in tool.options.values()
+        )
+    } == {plan_lib.US_ACS_LOCAL_RELEASE.name}
+
+
 def test_argv_paths_are_stable_across_stages() -> None:
     # run_identity.json records the staging path and every later stage
     # re-verifies the staging digest, so staged paths must not move.
@@ -359,6 +399,48 @@ def test_no_option_maps_to_a_runner_owned_flag() -> None:
             assert (
                 plan_lib.option_flag_problem(key, option.flag, tool.owned_flags) is None
             ), (tool.name, key)
+
+
+def test_a_release_plan_cannot_pass_the_county_facts(app, monkeypatch) -> None:
+    """microcosm#922: county materialize runs are local.
+
+    No staged input or plan option of the release tool reaches
+    ``--county-facts`` or ``--county-facts-sha256``, so a ``state_county``
+    materialize plan builds an argv without them. The check stage hands that
+    argv to the tool's registered parser, whose own argument check
+    (``county_surface._validate_county_facts``) refuses it; without the
+    registration the check would only run ``--help`` and pass.
+    """
+
+    tool = plan_lib.US_ACS_LOCAL_RELEASE
+    assert not [name for name in tool.inputs if "county" in name]
+    assert not [
+        option.flag
+        for option in tool.options.values()
+        if option.flag.startswith("--county-facts")
+    ]
+    data = _plan_data()
+    data["options"] = {
+        **data.get("options", {}),
+        "soi_mode": "state_county",
+        "geographies": "state,cd,county",
+    }
+    plan = plan_lib.parse_plan(data)
+    argv = plan_lib.planned_argv(plan)
+    assert argv[argv.index("--soi-mode") + 1] == "state_county"
+    assert not [item for item in argv if item.startswith("--county-facts")]
+
+    # Run the check stage's parse in this checkout instead of the image.
+    local_argv = [sys.executable, *argv[1:]]
+    monkeypatch.setattr(app.plan_lib, "IMAGE_REPO_ROOT", str(ROOT))
+    parse = app._parse_check(
+        plan, local_argv, dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    )
+    assert parse["returncode"] == 2, parse
+    assert (
+        "--soi-mode state_county needs --county-facts and --county-facts-sha256"
+        in parse["stderr_tail"]
+    ), parse
 
 
 def test_build_stage_argv_requires_every_staged_path() -> None:
@@ -419,7 +501,7 @@ def test_image_installs_the_emitter_command_on_its_own(app) -> None:
     commands = plan_lib.image_build_commands(plan)
     sync = next(index for index, command in enumerate(commands) if "uv sync" in command)
     install_command = (
-        "UV_TOOL_BIN_DIR=/usr/local/bin uv tool install 'microcosm-emitter>=0.15.0'"
+        "UV_TOOL_BIN_DIR=/usr/local/bin uv tool install 'microcosm-emitter>=0.17.0'"
     )
     assert install_command in commands
     install = commands.index(install_command)
@@ -2646,6 +2728,28 @@ def test_a_plan_may_set_the_telemetry_requirement_only_to_0(value: str) -> None:
     with pytest.raises(plan_lib.PlanError, match="may only be 0"):
         plan_lib.tool_environment({}, {"MICROCOSM_TELEMETRY_REQUIRED": value})
     env = {"MICROCOSM_TELEMETRY_REQUIRED": "0"}
+    assert dict(plan_lib.parse_plan(_plan_data(env=env)).env) == env
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "0",
+        "-1",
+        "+4",
+        " 3 ",
+        "4.0",
+        "four",
+        pytest.param("9" * 5000, id="longer_than_int_parses"),
+    ],
+)
+def test_a_plan_s_thread_setting_must_be_a_positive_whole_number(value: str) -> None:
+    # The base tool's check step loads it without running its start-up step,
+    # so a bad value would otherwise stop the run only after the runner had
+    # staged the inputs.
+    with pytest.raises(plan_lib.PlanError, match="MICROCOSM_THREADS"):
+        plan_lib.parse_plan(_plan_data(env={"MICROCOSM_THREADS": value}))
+    env = {"MICROCOSM_THREADS": "4"}
     assert dict(plan_lib.parse_plan(_plan_data(env=env)).env) == env
 
 

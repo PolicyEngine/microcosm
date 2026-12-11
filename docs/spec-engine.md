@@ -411,7 +411,16 @@ final_owner_stage: …
   compilation; engine bumps fail closed until the lock is regenerated
   and every bundle-owned treatment re-reviewed. The engine owns its
   facts; the bundle owns treatments and pipelines; neither derives from
-  the other at build time.
+  the other at build time. A process that passed the comparison (fully, or
+  by matching its own parent's record) can pass the processes it starts a
+  record of it in
+  `MICROCOSM_ENGINE_ABI_LOCK_CHECK_RECORD` (the lock file's SHA-256, the
+  installed policyengine-us version and a digest of the take-up and
+  sources domains, bound to the issuing process ID). A direct child
+  compares those three values instead of deriving the lock again and
+  refuses to run when any differs. In the US base stage, the `--stage all`
+  process passes its record to each step process, and each step process
+  passes a record of its own check to the QRF workers it starts.
 - Column/entity mapping comes from the ABI projection with a
   **total-and-injective assertion** (the suffix naming rule died on
   `takes_up_eitc`/`takes_up_dc_ptc`).
@@ -551,6 +560,19 @@ per-target `requires_concepts` blocks from the concept registry.
 Per "Gates and calibration": each gate a full executable record; the
 solver surface fully resolved; `k` a run-request knob with a declared
 bundle default and precedence; no `device` in normative content.
+
+### target_sets.yaml
+
+The declared target sets: which compiled targets each product calibrates to,
+for each mode, and the country's level rule (microcosm#1728, microcosm#1759).
+The schema is country-free, and the UK and the US both ship the file. The
+release tools read the typed domain themselves through
+`country_spec.load_country_target_sets`. Each `description` and `rationale` is
+documentation; the rest is normative. A clause's `left_out_levels` is a list
+of `{level, rationale}`: the level is normative, and its reason is
+documentation. It is the one typed US file that is written by hand: the
+constants-era code never held it. See
+[US target sets](us-target-sets.md) and [UK target sets](uk-target-sets.md).
 
 ### publication.yaml
 

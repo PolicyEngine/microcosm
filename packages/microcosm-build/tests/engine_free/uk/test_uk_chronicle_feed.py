@@ -15,14 +15,14 @@ def test_national_feed_records_the_complete_merged_source_artifact():
     pin = load_uk_chronicle_feed()
     resource = files("microcosm.build.uk").joinpath("chronicle_feed.json")
     raw = resource.read_bytes()
-    assert pin.source_commit == "4ce631f5ad690fb85007193273ee85a873b824d3"
+    assert pin.source_commit == "e4d46c93112f69da0c9cea5ce89a43bd8adf0cf9"
     assert pin.source_repo == "PolicyEngine/chronicle"
-    assert pin.fact_row_count == 2160233
+    assert pin.fact_row_count == 2160837
     assert pin.facts_sha256 == (
-        "c294ba2013d0ff61b150589640ec63add8563390057b769447c0241661ad5a1c"
+        "7a6a83b0396cce0662f7eadd1db343a6ab8793d2b74814c6bfcbc6ebe12f9297"
     )
     assert pin.manifest_sha256 == (
-        "74e564fba1c4589e15e4bb19138414c46e4db316486b5c0d7ccbcccb211c52df"
+        "7488dbf86b546eafeacb2b560aeb09ca894353e7f25ee55efad614d62b660397"
     )
     assert pin.artifact_schema_version == "policyengine_ledger.consumer_artifact.v2"
     assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
@@ -92,7 +92,11 @@ def test_national_feed_rejects_an_undeclared_row_contract(
     ("tool", "check"),
     [
         ("tools/vendor_uk_ledger_facts.py", "require_uk_chronicle_feed_row_contracts("),
-        ("tools/certify_uk_release_cut.py", "require_uk_chronicle_feed_row_contracts("),
+        (
+            "packages/microcosm-build/src/microcosm/build/uk_runtime/"
+            "release_cut_certifier.py",
+            "require_uk_chronicle_feed_row_contracts(",
+        ),
         (
             "tools/generate_uk_target_references.py",
             "require_uk_chronicle_feed_subset_row_contracts(",
@@ -121,7 +125,9 @@ def test_uk_feed_tools_check_the_row_contracts_of_the_rows_they_read(tool, check
     """
     from test_support.paths import paths_for
 
-    source = (paths_for("microcosm-build").repository / tool).read_text()
+    tool_path = paths_for("microcosm-build").repository / tool
+    assert tool_path.is_file(), tool
+    source = tool_path.read_text()
 
     assert check in source
 

@@ -1,6 +1,8 @@
 """Tests split from packages/microcosm-build/tests/test_us_batched_target_materialization.py."""
 
 # ruff: noqa: F403, F405
+import dataclasses
+
 from test_support.microcosm_build.us_batched_target_materialization import *
 
 
@@ -8,29 +10,35 @@ from test_support.microcosm_build.us_batched_target_materialization import *
 def test_batched_base_simulation_matches_unbatched_target_frame(
     monkeypatch, batch_size
 ) -> None:
-    """Identical target columns, column order and dtypes at every batch size."""
+    """Identical target rows, row order and target frame at every batch size."""
 
     builder = _load_builder_module()
     frame = _nested_frame()
-    unbatched, unbatched_registry, unbatched_compilation, _ = _materialize(
-        builder, monkeypatch, frame, None
+    unbatched, unbatched_rows, unbatched_registry, unbatched_compilation, _ = (
+        _materialize(builder, monkeypatch, frame, None)
     )
-    batched, batched_registry, batched_compilation, _ = _materialize(
+    batched, batched_rows, batched_registry, batched_compilation, _ = _materialize(
         builder, monkeypatch, frame, batch_size
     )
 
     # Every declared target materialized, so the comparison covers every
     # branch of the base simulation rather than an empty surface.
     assert unbatched_compilation["dropped_target_names"] == []
-    unbatched_household = unbatched.table("household")
+    unbatched_household = _household_with_target_rows(unbatched, unbatched_rows)
     assert set(spec.measure for spec in _TARGETS) <= set(unbatched_household)
-    # The fixture exercises non-trivial values, not columns of zeros.
+    # The fixture exercises non-trivial values, not rows of zeros.
     for spec in _TARGETS:
         assert unbatched_household[spec.measure].to_numpy().any(), spec.measure
 
-    pd.testing.assert_frame_equal(
-        batched.table("household"), unbatched_household, check_exact=True
+    assert batched_rows.names == unbatched_rows.names
+    np.testing.assert_array_equal(
+        batched_rows.household_ids, unbatched_rows.household_ids
     )
+    for part in ("indptr", "indices", "data"):
+        assert (
+            getattr(batched_rows.matrix, part).tobytes()
+            == getattr(unbatched_rows.matrix, part).tobytes()
+        ), part
     for entity in frame.entities:
         pd.testing.assert_frame_equal(
             batched.table(entity), unbatched.table(entity), check_exact=True
@@ -49,13 +57,17 @@ def test_batched_base_simulation_matches_unbatched_target_frame(
 def test_batched_base_simulation_reproduces_the_hand_computed_columns(
     monkeypatch,
 ) -> None:
-    """Spot-check that the batched columns are the right numbers, not only
+    """Spot-check that the batched values are the right numbers, not only
     equal to the unbatched ones. Household 4 has three tax units (a single, a
     joint and a head-of-household filer) and two SPM units."""
 
     builder = _load_builder_module()
-    target_frame, _, _, _ = _materialize(builder, monkeypatch, _nested_frame(), 1)
-    household = target_frame.table("household").set_index("household_id")
+    target_frame, target_rows, _, _, _ = _materialize(
+        builder, monkeypatch, _nested_frame(), 1
+    )
+    household = _household_with_target_rows(target_frame, target_rows).set_index(
+        "household_id"
+    )
 
     tax_units = (40, 41, 42)
     expected_income_tax = sum(_record_value("income_tax", id_) for id_ in tax_units)
@@ -87,7 +99,7 @@ def test_batched_base_engines_partition_the_pool_and_are_released(
     household_ids = tuple(
         int(value) for value in frame.table("household")["household_id"]
     )
-    _, _, compilation, ledger = _materialize(builder, monkeypatch, frame, batch_size)
+    _, _, _, compilation, ledger = _materialize(builder, monkeypatch, frame, batch_size)
 
     base = [entry for entry in ledger.constructions if entry["reform"] is None]
     reform = [entry for entry in ledger.constructions if entry["reform"] is not None]
@@ -148,7 +160,7 @@ def test_unbatched_base_simulation_runs_once_over_the_whole_frame(
 ) -> None:
     builder = _load_builder_module()
     frame = _nested_frame()
-    _, _, compilation, ledger = _materialize(builder, monkeypatch, frame, batch_size)
+    _, _, _, compilation, ledger = _materialize(builder, monkeypatch, frame, batch_size)
 
     base = [entry for entry in ledger.constructions if entry["reform"] is None]
     assert len(base) == 1
@@ -190,7 +202,7 @@ def test_batched_base_simulation_refuses_groups_that_cross_households(
         ValueError,
         match=rf"marital_unit units must be nested .*\[{crossing_unit}\]",
     ):
-        builder._materialize_target_frame(
+        builder._materialize_target_frame_and_rows(
             frame, _TARGETS, maximum_microsim_batch_size=2
         )
     assert ledger.constructions == []
@@ -215,7 +227,7 @@ def test_batched_base_simulation_refuses_nonlocal_claiming_tax_units(
     )
     ledger = _install_fake_engine(builder, monkeypatch, reform_specs=())
     with pytest.raises(ValueError, match="medicaid_claiming_tax_unit_id.*household"):
-        builder._materialize_target_frame(
+        builder._materialize_target_frame_and_rows(
             frame, _AGGREGATE_PROBE_TARGETS, maximum_microsim_batch_size=2
         )
     assert ledger.constructions == []
@@ -239,7 +251,7 @@ def test_batched_base_simulation_allows_household_local_claiming_tax_units(
         {"household": frame.weights_for("household")},
     )
     ledger = _install_fake_engine(builder, monkeypatch, reform_specs=())
-    _, _, compilation = builder._materialize_target_frame(
+    _, _, _, compilation = builder._materialize_target_frame_and_rows(
         frame, _AGGREGATE_PROBE_TARGETS, maximum_microsim_batch_size=2
     )
     assert len(ledger.constructions) == 3
@@ -261,6 +273,7 @@ def test_batched_base_simulation_refuses_each_population_aggregate(
     builder = _load_builder_module()
     assert builder.US_POPULATION_AGGREGATE_VARIABLES == (
         "household_income_decile",
+        "medicaid_slcsp_relative_cost_index",
         "medicaid_slcsp_state_average_cost_index",
         "medicaid_slcsp_state_denominator",
         "spm_unit_income_decile",
@@ -280,7 +293,7 @@ def test_batched_base_simulation_refuses_each_population_aggregate(
                 rf"{builder.PERIOD}\. .*unbatched.*one slice or chunk"
             ),
         ):
-            builder._materialize_target_frame(
+            builder._materialize_target_frame_and_rows(
                 _nested_frame(),
                 _AGGREGATE_PROBE_TARGETS,
                 maximum_microsim_batch_size=2,
@@ -288,13 +301,13 @@ def test_batched_base_simulation_refuses_each_population_aggregate(
         assert len(ledger.constructions) == 1, aggregate
         assert all(simulation.dataset is None for simulation in ledger.simulations)
 
-        target_frame, _, compilation = builder._materialize_target_frame(
+        _, target_rows, _, compilation = builder._materialize_target_frame_and_rows(
             _nested_frame(),
             _AGGREGATE_PROBE_TARGETS,
             maximum_microsim_batch_size=None,
         )
         assert compilation["dropped_target_names"] == []
-        assert "aggregate_probe_total" in target_frame.table("household")
+        assert "aggregate_probe_total" in target_rows
         assert ledger.simulations[-1].known[aggregate] == [str(builder.PERIOD)]
         receipt = compilation["target_materialization_batching"]
         assert receipt["batches"] == 1
@@ -317,7 +330,7 @@ def test_batched_base_simulation_refuses_an_aggregate_first_reached_in_last_batc
         ValueError,
         match=r"household batch 3/3 computed medicaid_slcsp_state_denominator@",
     ):
-        builder._materialize_target_frame(
+        builder._materialize_target_frame_and_rows(
             _nested_frame(), _AGGREGATE_PROBE_TARGETS, maximum_microsim_batch_size=2
         )
     assert len(ledger.constructions) == 3
@@ -325,7 +338,7 @@ def test_batched_base_simulation_refuses_an_aggregate_first_reached_in_last_batc
 
 
 @pytest.mark.parametrize("branch_depth", [1, 2])
-@pytest.mark.parametrize("clone_branches", [False, True])
+@pytest.mark.parametrize("clone_branches", [False, True, "rebind"])
 def test_batched_base_simulation_reads_aggregates_held_by_live_branches(
     monkeypatch, branch_depth, clone_branches
 ) -> None:
@@ -339,12 +352,12 @@ def test_batched_base_simulation_reads_aggregates_held_by_live_branches(
         clone_branches=clone_branches,
     )
     with pytest.raises(ValueError, match=r"computed spm_unit_income_decile@"):
-        builder._materialize_target_frame(
+        builder._materialize_target_frame_and_rows(
             _nested_frame(), _AGGREGATE_PROBE_TARGETS, maximum_microsim_batch_size=2
         )
 
 
-@pytest.mark.parametrize("clone_branches", [False, True])
+@pytest.mark.parametrize("clone_branches", [False, True, "rebind"])
 def test_batched_base_simulation_reads_aggregates_held_by_deleted_branches(
     monkeypatch, clone_branches
 ) -> None:
@@ -359,7 +372,7 @@ def test_batched_base_simulation_reads_aggregates_held_by_deleted_branches(
         clone_branches=clone_branches,
     )
     with pytest.raises(ValueError, match=r"computed spm_unit_income_decile@"):
-        builder._materialize_target_frame(
+        builder._materialize_target_frame_and_rows(
             _nested_frame(), _AGGREGATE_PROBE_TARGETS, maximum_microsim_batch_size=2
         )
     assert ledger.simulations[0].branches == {}
@@ -379,16 +392,56 @@ def test_batched_base_simulation_refuses_a_stored_aggregate_input(
         stored_inputs={"household_income_decile": (str(builder.PERIOD),)},
     )
     with pytest.raises(ValueError, match=r"computed household_income_decile@"):
-        builder._materialize_target_frame(
+        builder._materialize_target_frame_and_rows(
             _nested_frame(), _AGGREGATE_PROBE_TARGETS, maximum_microsim_batch_size=2
         )
     assert len(ledger.constructions) == 1
     assert all(simulation.dataset is None for simulation in ledger.simulations)
 
 
-@pytest.mark.parametrize("aggregate_in_baseline", [False, True])
+@pytest.mark.parametrize("clone_branches", [True, "rebind"])
+def test_branch_hook_retains_branches_under_both_core_clone_behaviours(
+    clone_branches,
+) -> None:
+    """Core 3.32's clone copies the parent's bound get_branch wrapper; core
+    3.36's binds it to the copy (microcosm#1676). Either way every branch is
+    retained, each branch's own branches are too, and the originals return."""
+
+    builder = _load_builder_module()
+    simulation = _FakeHolders()
+    simulation.clone_branches = clone_branches
+    with builder.record_engine_branches(simulation):
+        child = simulation.get_branch("child")
+        grandchild = child.get_branch("grandchild")
+        retained = simulation._target_materialization_branches
+        assert [id(item) for item in retained] == [
+            id(simulation),
+            id(child),
+            id(grandchild),
+        ]
+        assert child.get_branch.__self__ is child
+    assert "get_branch" not in vars(simulation)
+    assert "get_branch" not in vars(child)
+    assert "_target_materialization_branches" not in vars(simulation)
+
+
+def test_branch_hook_refuses_a_simulation_copied_outside_get_branch() -> None:
+    """A copy made outside get_branch carries the wrapper, bound to the copy
+    as core 3.36's clone binds it, but was never recorded: its get_branch
+    refuses rather than make a branch nothing retains."""
+
+    builder = _load_builder_module()
+    simulation = _FakeHolders()
+    with builder.record_engine_branches(simulation):
+        stray = _rebinding_copy(simulation)
+        with pytest.raises(RuntimeError, match=r"was not recorded"):
+            stray.get_branch("branch")
+    assert "get_branch" not in vars(simulation)
+
+
+@pytest.mark.parametrize("clone_branches", [True, "rebind"])
 def test_batched_reform_simulation_refuses_population_aggregates(
-    monkeypatch, aggregate_in_baseline
+    monkeypatch, clone_branches
 ) -> None:
     builder = _load_builder_module()
     ledger = _install_fake_engine(
@@ -396,14 +449,21 @@ def test_batched_reform_simulation_refuses_population_aggregates(
         monkeypatch,
         reform_specs=_REFORMS,
         aggregate_reads={"income_tax": ("medicaid_slcsp_state_denominator",)},
-        aggregate_branch="baseline/temporary",
+        aggregate_branch="temporary_parent/temporary_child",
         aggregate_delete_branch=True,
         aggregate_reform_only=True,
-        aggregate_in_baseline=aggregate_in_baseline,
-        clone_branches=True,
+        clone_branches=clone_branches,
     )
-    with pytest.raises(ValueError, match=r"computed medicaid_slcsp_state_denominator@"):
-        builder._materialize_target_frame(
+    # The Medicaid denominator is also a baseline-branch reader; this matches
+    # the population-aggregate refusal's own message, which comes first.
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"is not batch-invariant: the engine for household batch \d+/\d+ "
+            r"computed medicaid_slcsp_state_denominator@"
+        ),
+    ):
+        builder._materialize_target_frame_and_rows(
             _nested_frame(), _TARGETS, maximum_microsim_batch_size=2
         )
     assert sum(entry["reform"] is None for entry in ledger.constructions) == 3
@@ -411,11 +471,121 @@ def test_batched_reform_simulation_refuses_population_aggregates(
     assert all(simulation.dataset is None for simulation in ledger.simulations)
 
 
+@pytest.mark.parametrize("batch_size", [None, 2])
+def test_jct_reform_engines_get_the_family_system_alone(
+    monkeypatch, batch_size
+) -> None:
+    """Each JCT batch engine gets the family's reform system and no ``reform=``.
+
+    Given both, policyengine-us 2.2.1 clones the supplied system for every
+    batch and adds a ``baseline`` branch. The family system's
+    behavioral-response parameters are compared once, before its first
+    engine, with the engine's shared baseline system."""
+
+    builder = _load_builder_module()
+    _, _, _, _, ledger = _materialize(builder, monkeypatch, _nested_frame(), batch_size)
+
+    family_system = ledger.reform_systems[1]
+    assert family_system.reform == "mock_credit"
+    reform_constructions = [
+        entry for entry in ledger.constructions if entry["reform"] is not None
+    ]
+    assert len(reform_constructions) == (1 if batch_size is None else 3)
+    for entry in reform_constructions:
+        assert entry["reform_argument"] is None
+        assert entry["tax_benefit_system"] is family_system
+    assert not any(entry["baseline_branch"] for entry in ledger.constructions)
+    assert ledger.behavioral_response_checks == [
+        (family_system, ledger.shared_baseline_system, builder.PERIOD)
+    ]
+
+
+@pytest.mark.parametrize("batch_size", [None, 2])
+@pytest.mark.parametrize(
+    ("branch", "delete_branch"),
+    [
+        pytest.param(None, False, id="root-engine"),
+        pytest.param("temporary_parent/temporary_child", True, id="deleted-branch"),
+    ],
+)
+def test_jct_reform_batches_refuse_baseline_branch_readers(
+    monkeypatch, batch_size, branch, delete_branch
+) -> None:
+    """A JCT batch engine refuses a formula that reads the ``baseline`` branch.
+
+    It carries none, at every batch count, so the refusal does not depend on
+    the population-aggregate refusal being on, and it reads branches a formula
+    created and deleted again. The first reform engine refuses, and every
+    engine is released."""
+
+    builder = _load_builder_module()
+    for reader in builder.POST_EXPORT_BASELINE_BRANCH_READERS:
+        ledger = _install_fake_engine(
+            builder,
+            monkeypatch,
+            reform_specs=_REFORMS,
+            aggregate_reads={"income_tax": (reader,)},
+            aggregate_branch=branch,
+            aggregate_delete_branch=delete_branch,
+            aggregate_reform_only=True,
+        )
+        with pytest.raises(
+            ValueError, match=rf"computed {reader}@{builder.PERIOD}"
+        ) as raised:
+            builder._materialize_target_frame_and_rows(
+                _nested_frame(), _TARGETS, maximum_microsim_batch_size=batch_size
+            )
+        if (
+            batch_size is None
+            or reader not in builder.US_POPULATION_AGGREGATE_VARIABLES
+        ):
+            # Otherwise the population-aggregate refusal names it first.
+            assert "jct_mock_credit" in str(raised.value), reader
+            assert "baseline branch" in str(raised.value), reader
+        reform_engines = [
+            simulation for simulation in ledger.simulations if simulation.reform
+        ]
+        assert len(reform_engines) == 1, reader
+        assert all(simulation.dataset is None for simulation in ledger.simulations), (
+            reader
+        )
+
+
+def test_jct_reform_refuses_moved_behavioral_responses_before_its_engines(
+    monkeypatch,
+) -> None:
+    """A JCT reform system that sets a behavioral-response parameter off
+    baseline is refused before any of its batch engines is built: those
+    engines carry no ``baseline`` branch, so policyengine-us would score the
+    response as zero."""
+
+    builder = _load_builder_module()
+    moved = "gov.simulation.labor_supply_responses.elasticities.income"
+    ledger = _install_fake_engine(
+        builder,
+        monkeypatch,
+        reform_specs=_REFORMS,
+        moved_behavioral_response_parameters=(moved,),
+    )
+    with pytest.raises(
+        ValueError,
+        match=rf"jct_mock_credit.* off baseline at {builder.PERIOD}: {re.escape(moved)}\.",
+    ):
+        builder._materialize_target_frame_and_rows(
+            _nested_frame(), _TARGETS, maximum_microsim_batch_size=2
+        )
+    assert [entry for entry in ledger.constructions if entry["reform"]] == []
+    assert ledger.behavioral_response_checks == [
+        (ledger.reform_systems[1], ledger.shared_baseline_system, builder.PERIOD)
+    ]
+    assert all(simulation.dataset is None for simulation in ledger.simulations)
+
+
 @pytest.mark.parametrize(
     ("target", "wrap", "message"),
     [
         (
-            "_select_households_by_position",
+            "select_households_by_position",
             # Each batch is handed the next batch's households.
             lambda real: lambda frame, positions: real(frame, positions + 1),
             "does not carry exactly its households in pool order",
@@ -443,7 +613,7 @@ def test_batched_base_simulation_refuses_batches_it_cannot_place(
     monkeypatch.setattr(builder, target, wrap(getattr(builder, target)))
 
     with pytest.raises(RuntimeError, match=message):
-        builder._materialize_target_frame(
+        builder._materialize_target_frame_and_rows(
             _nested_frame(), _TARGETS, maximum_microsim_batch_size=2
         )
 
@@ -460,7 +630,7 @@ def test_checkpoint_round_trip_keeps_the_batching_receipt(
     }
     path = tmp_path / "target_frame_checkpoint.h5"
 
-    target_frame, _, compilation = builder._load_or_materialize_target_frame(
+    target_frame, _, _, compilation = builder._load_or_materialize_target_frame(
         frame,
         _TARGETS,
         target_frame_checkpoint_path=path,
@@ -473,7 +643,7 @@ def test_checkpoint_round_trip_keeps_the_batching_receipt(
     assert receipt["batches"] == 3
     engines_after_miss = len(ledger.constructions)
 
-    reloaded, _, reloaded_compilation = builder._load_or_materialize_target_frame(
+    reloaded, _, _, reloaded_compilation = builder._load_or_materialize_target_frame(
         frame,
         _TARGETS,
         target_frame_checkpoint_path=path,
@@ -495,11 +665,359 @@ def test_checkpoint_round_trip_keeps_the_batching_receipt(
     assert checkpoint["stored_compilation"]["target_materialization_batching"] == (
         receipt
     )
-    pd.testing.assert_frame_equal(
-        reloaded.table("household")[list(target_frame.table("household"))],
-        target_frame.table("household"),
-        check_dtype=False,
+    # The hit holds the staged tables: the target values are in its rows.
+    for entity in frame.entities:
+        pd.testing.assert_frame_equal(
+            reloaded.table(entity), frame.table(entity), check_exact=True
+        )
+    np.testing.assert_array_equal(
+        reloaded.weights_for("household").values,
+        target_frame.weights_for("household").values,
     )
+
+
+def _cache_identity(builder, kind: str = "fixture") -> dict[str, object]:
+    return {
+        "kind": kind,
+        "materializer_version": builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
+    }
+
+
+def _load_through_cache(builder, frame, path, identity, commit):
+    return builder._load_or_materialize_target_frame(
+        frame,
+        _TARGETS,
+        target_frame_checkpoint_path=path,
+        target_frame_checkpoint_identity=identity,
+        target_frame_checkpoint_build_commit=commit,
+        maximum_microsim_batch_size=2,
+    )
+
+
+def _assert_same_rows(rows, expected) -> None:
+    assert rows.names == expected.names
+    assert rows.household_ids.tobytes() == expected.household_ids.tobytes()
+    for attribute in ("data", "indices", "indptr"):
+        assert getattr(rows.matrix, attribute).tobytes() == (
+            getattr(expected.matrix, attribute).tobytes()
+        ), attribute
+
+
+def test_target_cache_hit_gives_calibration_the_rows_and_matrix_of_the_miss(
+    monkeypatch, tmp_path
+) -> None:
+    """A hit returns the rows the miss built, bit for bit, with the staged
+    frame and the miss's registry, and the calibration kernel compiles from
+    them the matrix it compiles from the columns target compilation computes,
+    written into the target frame as it used to write them: the same targets
+    skipped for NaN or infinite values, and the measure no row holds (an
+    input column) read from the staged frame."""
+
+    import h5py
+
+    from microcosm.calibrate import (
+        build_constraint_matrix,
+        build_constraint_matrix_from_rows,
+    )
+
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    ledger = _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    monkeypatch.setattr(
+        builder,
+        "_base_simulation_household_columns",
+        _with_non_finite_values(builder._base_simulation_household_columns),
+    )
+    # Installed after the non-finite values, so it records them too.
+    computed = _record_computed_columns(builder, monkeypatch)
+    identity = _cache_identity(builder)
+    path = tmp_path / "target_frame_checkpoint.h5"
+
+    miss_frame, miss_rows, miss_registry, miss = _load_through_cache(
+        builder, frame, path, identity, "a" * 40
+    )
+    engines_after_miss = len(ledger.constructions)
+    hit_frame, hit_rows, hit_registry, hit = _load_through_cache(
+        builder, frame, path, identity, "b" * 40
+    )
+
+    assert miss["target_frame_checkpoint"]["status"] == "miss_written"
+    assert miss["target_frame_checkpoint"]["replaced_file_schema_version"] is None
+    assert hit["target_frame_checkpoint"]["status"] == "hit"
+    assert len(ledger.constructions) == engines_after_miss
+    with h5py.File(path, "r") as h5:
+        assert set(h5) == {"rows", "weights"}
+    _assert_same_rows(hit_rows, miss_rows)
+    assert "household_input" not in hit_rows
+    assert set(hit_frame.table("household").columns) == set(
+        frame.table("household").columns
+    )
+    assert [spec.name for spec in hit_registry.specs] == [
+        spec.name for spec in miss_registry.specs
+    ]
+    assert hit["dropped_target_names"] == miss["dropped_target_names"]
+    targets = miss_registry.to_target_set()
+    # The miss's target frame holds only the staged columns (tracker task
+    # 2.4 · 4); the reference is the frame with the computed columns.
+    from_columns = build_constraint_matrix(
+        computed.column_target_frame(miss_frame), targets
+    )
+    assert {skip.target.name for skip in from_columns.skipped} == {
+        "agi_amount",
+        "ny_snap",
+        "ctc_amount",
+    }
+    for target_frame, target_rows in ((miss_frame, miss_rows), (hit_frame, hit_rows)):
+        from_rows = build_constraint_matrix_from_rows(
+            target_frame, targets, builder._stored_target_rows(target_rows)
+        )
+        assert from_rows.names == from_columns.names
+        assert [(skip.target.name, skip.reason) for skip in from_rows.skipped] == [
+            (skip.target.name, skip.reason) for skip in from_columns.skipped
+        ]
+        assert from_rows.matrix.data.tobytes() == from_columns.matrix.data.tobytes()
+        np.testing.assert_array_equal(
+            from_rows.matrix.indices, from_columns.matrix.indices
+        )
+        np.testing.assert_array_equal(
+            from_rows.matrix.indptr, from_columns.matrix.indptr
+        )
+
+
+def _write_file_in_another_schema(path, schema_version: int, identity) -> None:
+    """A cache file as an earlier or later schema writes it: its layout is not
+    this schema's, and its identity is the one the build looks for."""
+
+    import json
+
+    import h5py
+
+    with h5py.File(path, "w") as h5:
+        h5.attrs["schema_version"] = schema_version
+        h5.attrs["identity_json"] = json.dumps(identity, sort_keys=True)
+        h5.attrs["identity_sha256"] = "0" * 64
+        h5.create_group("tables").create_group("household").create_dataset(
+            "values", data=np.zeros(3)
+        )
+
+
+@pytest.mark.parametrize(
+    "stored_schema_version", [1, 2, 4], ids=["schema 1", "schema 2", "schema 4"]
+)
+def test_target_cache_file_in_another_schema_is_recomputed_and_replaced(
+    monkeypatch, tmp_path, stored_schema_version
+) -> None:
+    import h5py
+
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    ledger = _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    identity = _cache_identity(builder)
+    path = tmp_path / "target_frame_checkpoint.h5"
+    _write_file_in_another_schema(path, stored_schema_version, identity)
+
+    _, rows, _, compilation = _load_through_cache(
+        builder, frame, path, identity, "a" * 40
+    )
+
+    checkpoint = compilation["target_frame_checkpoint"]
+    assert checkpoint["status"] == "miss_written"
+    assert checkpoint["replaced_file_schema_version"] == stored_schema_version
+    assert len(ledger.constructions) > 0
+    with h5py.File(path, "r") as h5:
+        assert int(h5.attrs["schema_version"]) == 3
+        assert set(h5) == {"rows", "weights"}
+    _, hit_rows, _, hit = _load_through_cache(builder, frame, path, identity, "b" * 40)
+    assert hit["target_frame_checkpoint"]["status"] == "hit"
+    _assert_same_rows(hit_rows, rows)
+
+
+def test_target_cache_file_for_other_inputs_is_recomputed_and_replaced(
+    monkeypatch, tmp_path
+) -> None:
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    ledger = _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    path = tmp_path / "target_frame_checkpoint.h5"
+    _load_through_cache(builder, frame, path, _cache_identity(builder), "a" * 40)
+    engines_after_first = len(ledger.constructions)
+
+    _, _, _, compilation = _load_through_cache(
+        builder, frame, path, _cache_identity(builder, "other inputs"), "b" * 40
+    )
+
+    checkpoint = compilation["target_frame_checkpoint"]
+    assert checkpoint["status"] == "miss_written"
+    assert checkpoint["replaced_file_schema_version"] == 3
+    assert len(ledger.constructions) > engines_after_first
+
+
+def _reverse_household_ids(h5) -> None:
+    household_ids = h5["rows"]["household_ids"]
+    household_ids[...] = np.asarray(household_ids)[::-1]
+
+
+def _double_weights(h5) -> None:
+    values = h5["weights"]["values"]
+    values[...] = 2.0 * np.asarray(values)
+
+
+def _mark_weights_calibrated(h5) -> None:
+    h5["weights"].attrs["kind"] = "calibrated"
+
+
+def _widen_positions(h5) -> None:
+    indices = np.asarray(h5["rows"]["indices"]).astype(np.int64)
+    del h5["rows"]["indices"]
+    h5["rows"].create_dataset("indices", data=indices)
+
+
+def _drop_rows(h5) -> None:
+    del h5["rows"]
+
+
+def _drop_schema_version(h5) -> None:
+    del h5.attrs["schema_version"]
+
+
+def _change_identity_digest(h5) -> None:
+    h5.attrs["identity_sha256"] = "0" * 64
+
+
+def _store_household_ids_as_floats(h5) -> None:
+    household_ids = np.asarray(h5["rows"]["household_ids"]).astype(np.float64)
+    del h5["rows"]["household_ids"]
+    h5["rows"].create_dataset("household_ids", data=household_ids)
+
+
+@pytest.mark.parametrize(
+    "alter, error, message",
+    [
+        (_reverse_household_ids, RuntimeError, "other households"),
+        (_double_weights, RuntimeError, "household weights"),
+        (_mark_weights_calibrated, RuntimeError, "household weights"),
+        (_widen_positions, TypeError, "target rows.*int32"),
+        (_drop_rows, RuntimeError, "no target rows"),
+        (_drop_schema_version, RuntimeError, "records no schema_version"),
+        (_change_identity_digest, RuntimeError, "identity hash mismatch"),
+        (_store_household_ids_as_floats, RuntimeError, "other households"),
+    ],
+    ids=[
+        "household IDs reordered",
+        "weights changed",
+        "weights of another kind",
+        "positions stored as int64",
+        "rows missing",
+        "schema version missing",
+        "identity digest changed",
+        "household IDs stored as floats",
+    ],
+)
+def test_target_cache_file_this_schema_cannot_have_written_is_refused(
+    monkeypatch, tmp_path, alter, error, message
+) -> None:
+    """A file in this schema and for these inputs whose contents differ from
+    what the build would write is refused, never recomputed: it was changed
+    after it was written."""
+
+    import h5py
+
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    identity = _cache_identity(builder)
+    path = tmp_path / "target_frame_checkpoint.h5"
+    _load_through_cache(builder, frame, path, identity, "a" * 40)
+    with h5py.File(path, "r+") as h5:
+        alter(h5)
+
+    with pytest.raises(error, match=message):
+        _load_through_cache(builder, frame, path, identity, "b" * 40)
+
+
+def _with_staged_agi_amount(frame):
+    """``frame`` with a staged household column named like a column target
+    compilation computes (``agi_amount``) and keeps only as a row."""
+
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["household"] = tables["household"].assign(
+        agi_amount=np.asarray([1.0, 0.0, 1.0, 0.0, 1.0])
+    )
+    return Frame(tables, frame.schema, {"household": frame.weights_for("household")})
+
+
+_FILTERED_BY_A_WRITTEN_COLUMN = dataclasses.replace(
+    _spec("household_input_of_agi_filers", "fixture", measure="household_input"),
+    filter="agi_amount",
+)
+
+
+def _load_filtered_targets_through_cache(builder, frame, path, identity, commit):
+    return builder._load_or_materialize_target_frame(
+        frame,
+        (*_TARGETS, _FILTERED_BY_A_WRITTEN_COLUMN),
+        target_frame_checkpoint_path=path,
+        target_frame_checkpoint_identity=identity,
+        target_frame_checkpoint_build_commit=commit,
+        maximum_microsim_batch_size=2,
+    )
+
+
+@pytest.mark.parametrize(
+    "staged_frame",
+    [_nested_frame, lambda: _with_staged_agi_amount(_nested_frame())],
+    ids=["filter not staged", "filter staged under the same name"],
+)
+def test_target_compilation_refuses_a_filter_that_is_a_stored_row(
+    monkeypatch, tmp_path, staged_frame
+) -> None:
+    """Calibration filters by the target frame's column, and the target frame
+    holds only the staged columns: target compilation keeps ``agi_amount``
+    only as a row. A target filtered by it is refused, whether or not the
+    staged frame has a column of that name, and no cache file is written."""
+
+    builder = _load_builder_module()
+    _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    path = tmp_path / "target_frame_checkpoint.h5"
+    refusal = "household_input_of_agi_filers.*'agi_amount'"
+
+    with pytest.raises(RuntimeError, match=refusal):
+        _load_filtered_targets_through_cache(
+            builder, staged_frame(), path, _cache_identity(builder), "a" * 40
+        )
+    assert not path.exists()
+    with pytest.raises(RuntimeError, match=refusal):
+        builder._materialize_target_frame_and_rows(
+            staged_frame(),
+            (*_TARGETS, _FILTERED_BY_A_WRITTEN_COLUMN),
+            maximum_microsim_batch_size=2,
+        )
+
+
+@pytest.mark.parametrize(
+    "staged_frame",
+    [_nested_frame, lambda: _with_staged_agi_amount(_nested_frame())],
+    ids=["filter not staged", "filter staged under the same name"],
+)
+def test_target_cache_hit_refuses_a_filter_that_is_a_stored_row(
+    monkeypatch, tmp_path, staged_frame
+) -> None:
+    """A file holding the rows of these inputs cannot serve a target whose
+    filter is one of its rows, whether or not the staged frame has a column
+    of that name: the hit refuses it instead of filtering by another
+    column's values or none."""
+
+    builder = _load_builder_module()
+    frame = staged_frame()
+    _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    identity = _cache_identity(builder)
+    path = tmp_path / "target_frame_checkpoint.h5"
+    _load_through_cache(builder, frame, path, identity, "a" * 40)
+
+    with pytest.raises(
+        RuntimeError, match="household_input_of_agi_filers.*'agi_amount'"
+    ):
+        _load_filtered_targets_through_cache(builder, frame, path, identity, "b" * 40)
 
 
 def test_population_aggregate_scan_follows_helpers_and_cross_record_markers(
@@ -582,6 +1100,208 @@ def test_refusal_reads_a_value_held_only_on_baseline() -> None:
     with pytest.raises(
         ValueError, match=r"computed medicaid_slcsp_state_denominator@2024"
     ):
-        builder._refuse_batch_population_aggregates(
-            root, batch=1, batches=3, n_households=6
+        builder.refuse_batch_population_aggregates(
+            root,
+            batch=1,
+            batches=3,
+            work=builder.TARGET_MATERIALIZATION_PASS,
+            remedy=builder.TARGET_POPULATION_AGGREGATE_REMEDY,
         )
+
+
+# ---------------------------------------------------------------------------
+# Target values as float64 sparse rows (decision 1.1 · 3)
+# ---------------------------------------------------------------------------
+
+
+def _materialize_recording_columns(builder, monkeypatch, frame, batch_size):
+    """Target compilation's result, and the columns it computed on the way."""
+
+    _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    computed = _record_computed_columns(builder, monkeypatch)
+    target_frame, target_rows, registry, compilation = (
+        builder._materialize_target_frame_and_rows(
+            frame,
+            _TARGETS,
+            maximum_microsim_batch_size=batch_size,
+        )
+    )
+    return target_frame, target_rows, registry, compilation, computed
+
+
+def _float_bits(values) -> np.ndarray:
+    """Float64 values as their bit patterns, so NaN compares equal to NaN."""
+
+    return np.ascontiguousarray(values, dtype=np.float64).view(np.uint64)
+
+
+@pytest.mark.parametrize("batch_size", [1, 2, 3, 0])
+def test_target_compilation_adds_no_household_column(monkeypatch, batch_size) -> None:
+    """The target frame holds the staged frame's tables and household weights
+    unchanged: no value target compilation computes becomes a household
+    column; every one is in the target rows only."""
+
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    target_frame, target_rows, _, _, _ = _materialize_recording_columns(
+        builder, monkeypatch, frame, batch_size
+    )
+
+    assert {"income_tax", "state_income_tax", "jct_mock_credit"} <= set(
+        target_rows.names
+    )
+    for entity in frame.entities:
+        pd.testing.assert_frame_equal(
+            target_frame.table(entity), frame.table(entity), check_exact=True
+        )
+    np.testing.assert_array_equal(
+        target_frame.weights_for("household").values,
+        frame.weights_for("household").values,
+    )
+
+
+@pytest.mark.parametrize("batch_size", [1, 2, 3, 0])
+def test_target_rows_hold_every_computed_column_without_its_zeros(
+    monkeypatch, batch_size
+) -> None:
+    builder = _load_builder_module()
+    target_frame, target_rows, _, _, computed = _materialize_recording_columns(
+        builder, monkeypatch, _nested_frame(), batch_size
+    )
+    household_ids = target_frame.table("household")["household_id"].to_numpy()
+    columns = computed.columns(household_ids)
+
+    # Every column target compilation computed, in write order: the helper
+    # columns, each target measure the base simulation computes, then the JCT
+    # column.
+    names = tuple(columns)
+    assert {"income_tax", "state_income_tax", "jct_mock_credit"} <= set(names)
+    assert names[-1] == "jct_mock_credit"
+    assert target_rows.names == names
+    np.testing.assert_array_equal(target_rows.household_ids, household_ids)
+    matrix = target_rows.matrix
+    assert matrix.shape == (len(names), len(household_ids))
+    assert matrix.data.dtype == np.float64
+    assert matrix.indices.dtype == np.int32
+    assert matrix.indptr.dtype == np.int32
+    for position, name in enumerate(names):
+        column = columns[name]
+        start, stop = matrix.indptr[position], matrix.indptr[position + 1]
+        nonzero = np.flatnonzero(column)
+        np.testing.assert_array_equal(matrix.indices[start:stop], nonzero, name)
+        np.testing.assert_array_equal(
+            _float_bits(matrix.data[start:stop]), _float_bits(column[nonzero]), name
+        )
+
+
+@pytest.mark.parametrize("batch_size", [1, 2, 3, 0])
+def test_target_rows_give_the_kernels_constraint_matrix(
+    monkeypatch, batch_size
+) -> None:
+    """The rows of the compiled targets, looked up by measure, are the CSR the
+    calibration kernel compiles from the computed columns: the same values,
+    column indices and row offsets, bit for bit."""
+
+    from microcosm.build.us_runtime.target_rows import constraint_matrix_for_targets
+    from microcosm.calibrate.matrix import build_constraint_matrix
+
+    builder = _load_builder_module()
+    target_frame, target_rows, registry, _, computed = _materialize_recording_columns(
+        builder, monkeypatch, _nested_frame(), batch_size
+    )
+    kernel = build_constraint_matrix(
+        computed.column_target_frame(target_frame), registry.to_target_set()
+    )
+    assert kernel.skipped == ()
+    # One target reads an input household column, which no row holds.
+    assert "household_input" in {spec.measure for spec in registry.specs}
+    assert "household_input" not in target_rows
+
+    stored = constraint_matrix_for_targets(
+        target_rows, registry.specs, household=target_frame.table("household")
+    )
+
+    assert stored.shape == kernel.matrix.shape
+    np.testing.assert_array_equal(stored.indptr, kernel.matrix.indptr)
+    np.testing.assert_array_equal(stored.indices, kernel.matrix.indices)
+    assert stored.data.tobytes() == kernel.matrix.data.tobytes()
+
+
+@pytest.mark.parametrize("batch_size", [1, 3, 0])
+def test_target_rows_keep_nan_and_infinite_values_the_kernel_skips(
+    monkeypatch, batch_size
+) -> None:
+    """A NaN or infinite household value is stored in its row as the computed
+    column holds it, and a -0.0 is left out as a zero is;
+    ``build_constraint_matrix`` skips the targets whose computed columns hold a
+    NaN or infinite value."""
+
+    from microcosm.calibrate.matrix import build_constraint_matrix
+
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    monkeypatch.setattr(
+        builder,
+        "_base_simulation_household_columns",
+        _with_non_finite_values(builder._base_simulation_household_columns),
+    )
+    computed = _record_computed_columns(builder, monkeypatch)
+    target_frame, target_rows, registry, _ = builder._materialize_target_frame_and_rows(
+        frame, _TARGETS, maximum_microsim_batch_size=batch_size
+    )
+    household_ids = target_frame.table("household")["household_id"].to_numpy()
+    columns = computed.columns(household_ids)
+    position_of = {
+        int(household_id): position
+        for position, household_id in enumerate(household_ids)
+    }
+
+    for name, household_id, value in _NON_FINITE_VALUES:
+        position = position_of[household_id]
+        # The computed column holds the value as the engine returned it.
+        assert _float_bits(columns[name][position]) == _float_bits(value)
+        indices, values = target_rows.row(name)
+        if value == 0.0:
+            assert position not in indices, name
+        else:
+            assert position in indices, name
+            stored = values[list(indices).index(position)]
+            assert _float_bits(stored) == _float_bits(value), name
+
+    skipped = {
+        skipped_target.target.name
+        for skipped_target in build_constraint_matrix(
+            computed.column_target_frame(target_frame), registry.to_target_set()
+        ).skipped
+    }
+    assert skipped == {"agi_amount", "ny_snap", "ctc_amount"}
+
+
+@pytest.mark.parametrize("batch_size", [1, 0])
+def test_rows_from_the_computed_columns_equal_the_rows_built_while_materializing(
+    monkeypatch, batch_size
+) -> None:
+    """The computed columns, laid side by side, give the same rows as target
+    compilation built batch by batch."""
+
+    from microcosm.build.us_runtime.target_rows import (
+        target_rows_from_household_columns,
+    )
+
+    builder = _load_builder_module()
+    target_frame, target_rows, _, _, computed = _materialize_recording_columns(
+        builder, monkeypatch, _nested_frame(), batch_size
+    )
+
+    from_columns = target_rows_from_household_columns(
+        computed.column_target_frame(target_frame).table("household"),
+        target_rows.names,
+    )
+
+    assert "jct_mock_credit" in target_rows.names
+    assert from_columns.names == target_rows.names
+    np.testing.assert_array_equal(from_columns.household_ids, target_rows.household_ids)
+    assert from_columns.matrix.indptr.tobytes() == target_rows.matrix.indptr.tobytes()
+    assert from_columns.matrix.indices.tobytes() == target_rows.matrix.indices.tobytes()
+    assert from_columns.matrix.data.tobytes() == target_rows.matrix.data.tobytes()

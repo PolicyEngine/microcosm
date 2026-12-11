@@ -150,7 +150,7 @@ def test_writers_json_names_a_writer_for_exactly_the_pinned_files():
             assert modules == {GENERATOR}, relative_path
 
 
-def test_no_fixture_holds_a_signed_certification():
+def test_no_fixture_holds_a_certification():
     """No fixture file is a certification, and no fixture document carries an
     ``attestation`` or a ``signature`` at any depth."""
 
@@ -208,7 +208,7 @@ def test_uk_national_golden_is_refused_only_for_the_files_it_omits(tmp_path):
     """``validate_release_dir`` refuses the UK golden for exactly the two
     required files it omits on purpose: both bind live gate digests
     (docs/release-contract.md, Golden fixtures). The assembler's own tests
-    validate a full signed directory."""
+    validate a full directory."""
 
     assert _refusals("uk", tmp_path) == [
         "required file 'calibration_diagnostics.json' is missing.",
@@ -217,11 +217,12 @@ def test_uk_national_golden_is_refused_only_for_the_files_it_omits(tmp_path):
 
 
 def test_us_national_golden_is_refused_only_for_the_files_it_omits(tmp_path):
-    """``validate_release_dir`` refuses the US golden for exactly five things,
-    each caused by one of the three files it omits on purpose: the calibration
-    diagnostics, the source coverage, and the stored-input verdict, which
-    binds a digest of the live stored-column register. The verdict's absence
-    draws three refusals: each manifest records ``stored_inputs`` as
+    """``validate_release_dir`` refuses the US golden for exactly six things,
+    each caused by one of the four files it omits on purpose: the calibration
+    diagnostics, the source coverage, the certification record that
+    certification writes (tracker task 7b · 6), and the stored-input verdict,
+    which binds a digest of the live stored-column register. The verdict's
+    absence draws three refusals: each manifest records ``stored_inputs`` as
     ``not_evaluated``, and the release manifest declares no such artifact."""
 
     failures = _refusals("us", tmp_path)
@@ -229,7 +230,8 @@ def test_us_national_golden_is_refused_only_for_the_files_it_omits(tmp_path):
         "required file 'calibration_diagnostics.json' is missing.",
         f"required file {contract.US_SOURCE_COVERAGE_DIAGNOSTICS_FILE!r} is missing.",
     ]
-    stored_inputs = failures[2:]
+    assert failures[2].startswith("release_certification.json is missing")
+    stored_inputs = failures[3:]
     assert [failure.split(" ", 1)[0] for failure in stored_inputs] == [
         "build_manifest.json",
         "release_manifest.json",
@@ -271,10 +273,9 @@ def test_inventory_matches_the_live_contract():
     inventory = _json(FIXTURES / "c1" / "inventory.json")
     certification = inventory["certification"]
     assert inventory["release_id"] == UK_RELEASE
-    assert inventory["line"] == contract.line_for_release_id(UK_RELEASE)
-    assert inventory["dataset_role"] == contract.dataset_role_for_line(
-        inventory["line"]
-    )
+    # A build's role, not a pointer file's name, says what it is.
+    assert "line" not in inventory
+    assert inventory["dataset_role"] == contract.NATIONAL_DEFAULT_DATASET_ROLE
     assert (
         inventory["release_role"] == contract.RELEASE_ROLES[inventory["dataset_role"]]
     )
@@ -295,8 +296,8 @@ def test_inventory_matches_the_live_contract():
         "required_fields": sorted(contract._UK_CERTIFICATION_REQUIRED_FIELDS),
         "part_evidence_files": dict(contract._UK_CERTIFICATION_PART_EVIDENCE_FILES),
         "score_receipt_file": contract._UK_CERTIFICATION_SCORE_RECEIPT_FILE,
+        "reform_validation_file": contract._UK_CERTIFICATION_REFORM_VALIDATION_FILE,
         "gate_battery_phases": list(contract._UK_GATE_BATTERY_PHASES),
-        "signing_key_env": contract._UK_GATE_BATTERY_SIGNING_KEY_ENV,
     }, REGENERATE
 
 
@@ -315,6 +316,7 @@ def test_inventory_files_are_the_files_the_manifests_ship():
     assert {
         certification["file"],
         certification["score_receipt_file"],
+        certification["reform_validation_file"],
         *certification["part_evidence_files"].values(),
     } <= directory_files
 
@@ -364,7 +366,6 @@ def test_loader_selects_each_golden_build_through_its_releases_record(country):
         spec,
         release_id,
         release_manifest,
-        expected_revision=None,
         build=entry.current,
         release_role=entry.role,
     )
@@ -400,7 +401,6 @@ def test_loader_refuses_a_golden_build_under_the_other_role(country):
             spec,
             release_id,
             _manifests(country)[1],
-            expected_revision=None,
             build=entry.current,
             release_role=other_role,
         )
@@ -413,3 +413,11 @@ def test_registry_snapshot_matches_the_live_registry():
         {"key": list(key), **dataclasses.asdict(REGISTRY[key])}
         for key in sorted(REGISTRY)
     ], f"the dataset registry changed; {REGENERATE} (C5)"
+
+
+def test_registry_snapshot_names_no_pointer_file():
+    """Every entry is read through its repository's releases.json."""
+    snapshot = _json(FIXTURES / "c5" / "registry.json")
+    for entry in snapshot["entries"]:
+        assert "pointer_path" not in entry
+        assert entry["release"]

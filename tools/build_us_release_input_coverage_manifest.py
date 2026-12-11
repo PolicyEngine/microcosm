@@ -52,6 +52,7 @@ from pathlib import Path
 
 from microcosm.build.us_runtime.release_input_coverage import (
     REFERENCE_ECPS_LAYER_RENAMES,
+    REFERENCE_ECPS_RETIRED_LAYERS,
     US_RELEASE_INPUT_COVERAGE_SCHEMA_VERSION,
     project_ecps_parity_known_gap_names,
 )
@@ -109,6 +110,10 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = (
     "detailed_industry_recode",
     "major_industry_recode",
     "worked_last_year",
+    # PolicyEngine/microcosm#1068: public DB pension leaves split from private
+    # pensions using ASEC PEN_SC1/PEN_SC2 and PEN_VAL1/PEN_VAL2.
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
 )
 
 # Shared tail of the three #978 reported-receipt notes: why each is a hard
@@ -255,6 +260,26 @@ POST_REFERENCE_COLUMN_NOTES = {
             ("worked_last_year", "Worked at any time last year", "WKSWORK > 0"),
         )
     },
+    **{
+        column: (
+            f"{description} (PolicyEngine/microcosm#1068): split from private "
+            "pensions using Census ASEC PEN_SC1/PEN_SC2 and PEN_VAL1/PEN_VAL2 "
+            "in cps_carried.derive_us_cps_carried_inputs, reconciled on PUF "
+            "clones, and transferred onto ACS rows. Required with NO reviewed "
+            "exclusion so no national default can silently drop public DB "
+            "pensions back to zero."
+        )
+        for column, description in (
+            (
+                "taxable_public_pension_income",
+                "Taxable income from public (government) defined-benefit pensions",
+            ),
+            (
+                "tax_exempt_public_pension_income",
+                "Tax-exempt income from public (government) defined-benefit pensions",
+            ),
+        )
+    },
 }
 
 QBI_INPUTS = (
@@ -332,6 +357,7 @@ RELATIONSHIP_INPUTS = (
     "is_household_head",
     "is_separated",
     "is_surviving_spouse",
+    "is_unmarried_partner_of_household_head",
 )
 
 HOUSING_INPUTS = (
@@ -1024,19 +1050,21 @@ REFORM_COVERAGE_PROBES = [
         "name": "State and local tax refund income neutralization",
         "parameter_changes": {},
         "neutralized_variable": "salt_refund_income",
-        "budget_measure": "state_income_tax",
+        "budget_measure": "income_tax",
         "period": 2024,
         "effect_direction": "baseline_minus_reform",
-        "expected_sign": "negative",
+        "expected_sign": "positive",
         "binding_inputs": ["salt_refund_income"],
         "min_abs_effect": 1_000_000.0,
         "reason": (
-            "PolicyEngine-US 2.2.1 includes salt_refund_income in the "
-            "South Carolina, Idaho, and West Virginia subtraction lists. "
-            "Neutralizing only that leaf removes the state subtraction and "
-            "raises state income tax, so baseline-minus-reform state income "
-            "tax must be negative. Without the restored E00700 input the "
-            "neutralization is a structural zero."
+            "PolicyEngine-US 2.145.3 counts salt_refund_income in federal "
+            "gross income (gov.irs.gross_income.sources). Neutralizing only "
+            "that leaf lowers adjusted gross income and income tax, so "
+            "baseline-minus-reform income tax must be positive. (The 2.2.1 "
+            "probe measured state income tax through three state subtraction "
+            "lists; about 29 state lists now read the leaf, in both "
+            "directions, so that sign is no longer fixed.) Without the "
+            "restored E00700 input the neutralization is a structural zero."
         ),
         "issue": "PolicyEngine/microcosm#38",
     },
@@ -1211,7 +1239,7 @@ REFORM_COVERAGE_PROBES = [
         "list_edits": {
             "gov.irs.ald.deductions": {
                 "period": "2024-01-01.2024-12-31",
-                "remove": ["educator_expense"],
+                "remove": ["educator_expense_ald"],
             }
         },
         "budget_measure": "income_tax",
@@ -1221,9 +1249,11 @@ REFORM_COVERAGE_PROBES = [
         "binding_inputs": ["educator_expense"],
         "min_abs_effect": 1_000_000.0,
         "reason": (
-            "Removing only educator_expense from the above-the-line deduction "
-            "source list raises taxable income and must increase income tax for "
-            "some filers. Without the restored PUF E03220 leaf, abolition is a "
+            "Removing only educator_expense_ald (the capped deduction built "
+            "from the educator_expense input; policyengine-us lists it in the "
+            "above-the-line deduction sources in place of the raw input) "
+            "raises taxable income and must increase income tax for some "
+            "filers. Without the restored PUF E03220 leaf, abolition is a "
             "structural zero."
         ),
         "issue": "PolicyEngine/microcosm#32",
@@ -1451,12 +1481,18 @@ REFORM_COVERAGE_PROBES = [
         "min_abs_effect": 100_000_000.0,
         "reason": (
             "PolicyEngine-US includes would_file_taxes_voluntarily in "
-            "tax_unit_is_filer alongside required and credit filers. "
-            "Neutralizing only the restored SIPP filing-response leaf therefore "
-            "removes ACA premium tax credits from otherwise eligible voluntary "
-            "filers, so baseline-minus-neutralized aca_ptc must be positive. "
-            "With the filing leaf absent or degenerate, this isolated response "
-            "channel scores exactly $0."
+            "tax_unit_is_filer alongside required and credit filers. In "
+            "2.145.3 aca_ptc is the credit before take-up, and a tax unit gets "
+            "it when it files for any reason or takes up ACA coverage with a "
+            "positive credit (files_return_for_aca_ptc). The credit a "
+            "household receives, assigned_aca_ptc (aca_ptc times take-up), "
+            "does not move under this neutralization. Neutralizing only the "
+            "restored SIPP filing-response leaf removes the pre-take-up credit "
+            "of eligible voluntary filers who do not take up coverage, so "
+            "baseline-minus-neutralized aca_ptc must be positive. The probe "
+            "checks that the filing leaf binds into the graph: with the leaf "
+            "absent or degenerate, this isolated response channel scores "
+            "exactly $0."
         ),
         "issue": "PolicyEngine/microcosm#312",
     },
@@ -1530,11 +1566,13 @@ def build_manifest() -> dict:
     # retired WIC name. Its layers and the known-gap register names both
     # resolve through the runtime rename register the parity gate uses, so a
     # gap filed under a historical spelling is excluded, and guarded, as the
-    # live column the gate exempts.
+    # live column the gate exempts. A layer whose engine input the pinned
+    # engine retired (REFERENCE_ECPS_RETIRED_LAYERS) is not a requirement; its
+    # live successor is required in its place.
     populated_layers = {
         REFERENCE_ECPS_LAYER_RENAMES.get(name, name)
         for name, share in parity["nonzero_shares"].items()
-        if float(share) > 0.0
+        if float(share) > 0.0 and name not in REFERENCE_ECPS_RETIRED_LAYERS
     } | set(POST_REFERENCE_ECPS_REQUIRED_INPUTS)
     gap_register_names = project_ecps_parity_known_gap_names(register_gaps)
     known_gaps = {
@@ -1655,7 +1693,10 @@ def build_manifest() -> dict:
             "local-area transfer requires in its donor "
             "(PolicyEngine/microcosm#978 option 1), the work-experience inputs "
             "detailed_industry_recode, major_industry_recode, worked_last_year "
-            "(PolicyEngine/microcosm#719), and the engine's declared "
+            "(PolicyEngine/microcosm#719), the public defined-benefit pension "
+            "leaves taxable_public_pension_income and "
+            "tax_exempt_public_pension_income (PolicyEngine/microcosm#1068), "
+            "and the engine's declared "
             "dataset source input is_spm_independent_minor_role (the "
             "spm_independence_role base-builder stage; "
             "PolicyEngine/microcosm#893). "

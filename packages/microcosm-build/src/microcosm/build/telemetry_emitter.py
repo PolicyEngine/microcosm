@@ -3,8 +3,11 @@
 A build imports only ``microcosm-emitter-interface``. Starting the adapter
 starts the ``microcosm-emitter`` command, installed on its own (for example
 ``uv tool install microcosm-emitter``), as this build's child process, with
-three modules: telemetry, Orrery graph publication, and the Hugging Face
-hand-over of staging run files and staged dataset bundles. The interface
+two modules: telemetry, and the Hugging Face hand-over of staging run files
+and staged dataset bundles. A build starts no graph publication module: its
+staged bundle hands the graph's Orrery inputs to the Hugging Face module,
+which submits them to the collector, and the collector builds the Orrery
+graph files. The interface
 finds the command through ``MICROCOSM_EMITTER_COMMAND``, then ``PATH``.
 
 The child inherits the build's environment variables and runs as the same
@@ -33,9 +36,23 @@ convenience of people outside PolicyEngine who run Microcosm without access
 to the collector; PolicyEngine's own builds keep telemetry required.
 
 The adapter never starts an emitter older than ``MINIMUM_EMITTER_VERSION``.
-It reads the version from ``microcosm-emitter version`` first, because the
-emitter's telemetry module records the run's start as soon as the emitter
-starts, before its ``hello`` answer can name its release.
+It reads the version first, through the interface's ``emitter_version``
+(which runs ``microcosm-emitter version``), because the emitter's telemetry
+module records the run's start as soon as the emitter starts, before its
+``hello`` answer can name its release.
+
+A build that asks for it (``record_stage_resources``) has the adapter record
+each stage's memory footprint and CPU time over the build's process tree
+(:mod:`microcosm.build.stage_resource_use`). The adapter then ends every stage
+itself before the next one starts, or before the run's outcome, so that the
+event ending the stage carries the stage's figures; the emitter would
+otherwise end it without them. The emitter then records every such end's
+``stage_span.closed_by`` as null, its value for a stage the build ended,
+where it would have named what ended the stage (``next_stage_started``,
+``run_completed``, ``run_failed`` and so on). A failing stage's end carries the
+failure's text and details, as the emitter's own end of it would. The figures
+are recorded whether or not an emitter runs, so the build's manifests have
+them either way.
 """
 
 from __future__ import annotations
@@ -43,9 +60,9 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+import threading
+from collections.abc import Callable, Mapping, Sequence
 from importlib import resources as importlib_resources
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -54,25 +71,20 @@ from microcosm_emitter_interface import (
     COMMAND_ENVIRONMENT_VARIABLE,
     DEFAULT_COMMAND,
     PROTOCOL_VERSION,
+    CommandFailure,
     EmitterClient,
     EmitterStartupError,
+    EmitterVersion,
     HuggingFaceSettings,
-    OrrerySettings,
     RequestFailure,
     StageDatasetBundle,
     TelemetryRun,
     TelemetrySettings,
     default_spool_path,
+    emitter_version,
 )
 from microcosm_emitter_interface.bundles import DatasetBundleReceipt, WriteAccess
 from microcosm_emitter_interface.launcher import StartupFailureReason, resolve_command
-from microcosm_emitter_interface.orrery import (
-    PublicationFileRole,
-    PublicationInventory,
-    PublicationReceipt,
-    publication_id_of,
-    unavailable_receipt,
-)
 from microcosm_emitter_interface.protocol import HUGGING_FACE_MODULE, TELEMETRY_MODULE
 from microcosm_emitter_interface.telemetry import (
     DEFAULT_FAILURE_CLASS,
@@ -83,6 +95,7 @@ from microcosm_emitter_interface.telemetry import (
 )
 
 from microcosm.build.collector_submissions import CollectorReceipts
+from microcosm.build.stage_resource_use import StageResourceRecorder
 from microcosm.build.telemetry_identity import runtime_identity
 
 __all__ = [
@@ -98,8 +111,6 @@ __all__ = [
     "TelemetryRun",
     "emitter_problem",
     "hugging_face_settings",
-    "publication_inventory",
-    "publish_graph",
     "start_bundle_emitter",
     "start_local_telemetry_emitter_service",
 ]
@@ -112,9 +123,10 @@ SETUP_WARNING = (
 STARTUP_TIMEOUT_SECONDS = 15.0
 #: The package data file that holds the oldest emitter release a build
 #: starts, ``MINIMUM_EMITTER_VERSION``. It is the one place the release is
-#: written: the Modal stage runner (``tools/modal_us_stage_plan.py``), which
-#: imports nothing from the workspace, reads the same file by its path in the
-#: checkout that launches it, and installs at least that release in its image.
+#: written: the US Modal stage runner (``tools/modal_us_stage_plan.py``) and
+#: the UK Modal launcher (``tools/modal_uk_cut.py``), which import nothing
+#: from the workspace, read the same file by its path in the checkout that
+#: launches them, and install at least that release in their images.
 MINIMUM_EMITTER_VERSION_RESOURCE = "minimum_emitter_version.json"
 _RELEASE_NUMBER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
@@ -138,46 +150,24 @@ def _packaged_minimum_emitter_version() -> str:
     return version
 
 
-#: The oldest emitter release a build starts: 0.15.0 since 2026-11-13, the
-#: newest release then. 0.15.0 adds the Hugging Face module's setting that
-#: switches collector submissions on (``hugging_face_settings``), collector
-#: provenance on a release publication, which it submits after the release
-#: commit, and a ``skipped`` collector receipt with an error code when it
-#: refuses its collector settings. An older emitter accepts the setting but
-#: drops a publication's provenance, so it would submit no release, and its
-#: hand-over ID differs from the interface's. 0.14.0, from 2026-11-09, added
-#: the build machine's readings. 0.13.0, from 2026-11-05, added
-#: ``microcosm-emitter status``, which the Modal stage runner runs in the
-#: container after a stage's tool to record how many telemetry events each
-#: run left undelivered, so the image needs it; a build requires the same
-#: release, so that the release is written once
-#: (``MINIMUM_EMITTER_VERSION_RESOURCE``). Practically no machine ran the
-#: separately installed emitter at any of these rises, so refusing the
-#: releases before them cost nothing. Earlier floors: 0.11.9 from
-#: 2026-11-02, because since 0.10.0 the emitter sends to the collector's
-#: hostname by default, which stays the
-#: same when the collector moves to another Google Cloud project, while
-#: earlier releases send to its Cloud Run address, which changes with the
-#: move; 0.11.1 fixed two cases in which the telemetry module stopped. A
-#: refused emitter costs a build its hosted telemetry, its staging hand-overs
-#: and its Orrery graph publication, fails a UK build given
-#: ``--staging-read-back``, and refuses a UK build that asks for remote
-#: staging of its dataset bundle (``OUTDATED_EMITTER_WARNING``), so a later
-#: rise weighs that against how many machines would have to upgrade.
-#: 0.6.0 added the Hugging Face module (``stage_run_files``,
-#: ``run_files_receipt`` and ``read_back_run_files`` for staging run files;
-#: ``stage_dataset_bundle``, ``dataset_bundle_receipt`` and
-#: ``check_write_access`` for staged dataset bundles) and its queue in
-#: ``events.handovers.sqlite3``; releases 0.4.0 to 0.5.1 accept the same
-#: protocol version but start without that module.
+#: The oldest emitter release a build starts: 0.17.0 since 2026-11-19, the
+#: newest release then. It is the first that hands a release's
+#: ``parent_build_manifest.json`` and ``reform_validation.json``, which some
+#: US releases, the UK national release and every BE build have, to the
+#: collector with its ``calibration-diagnostics`` submission. The changelog
+#: of microcosm-emitter says what each earlier release added. A refused emitter costs a build its
+#: hosted telemetry and its staging hand-overs, including the Orrery inputs
+#: in its staged bundle, fails a UK build given ``--staging-read-back``, and
+#: refuses a UK build that asks for remote staging of its dataset bundle
+#: (``OUTDATED_EMITTER_WARNING``), so a later rise weighs that against how
+#: many machines would have to upgrade.
 MINIMUM_EMITTER_VERSION = _packaged_minimum_emitter_version()
 UPGRADE_EMITTER_COMMAND = (
     f"uv tool install --upgrade 'microcosm-emitter>={MINIMUM_EMITTER_VERSION}'"
 )
 INSTALL_EMITTER_COMMAND = "uv tool install microcosm-emitter"
 #: Printed instead of starting an older emitter. Without one, staging run
-#: files are still written locally, the UK graph step records a failed
-#: receipt (``local_service_unavailable``) and creates no publication job,
+#: files are still written locally,
 #: ``StagingRunBundleWriterV2.verify_remote`` fails because no files were
 #: handed over, and the UK pre-flight refuses a remote stage of the dataset
 #: bundle (``rowwise_staging.preflight_staged_dataset``), naming the upgrade
@@ -185,8 +175,8 @@ INSTALL_EMITTER_COMMAND = "uv tool install microcosm-emitter"
 OUTDATED_EMITTER_WARNING = (
     "The installed microcosm-emitter {reported}; this build needs {required} "
     "or later, so it did not start that emitter. The build continues without "
-    "hosted telemetry or staging hand-overs and queues no Orrery graph "
-    "publication; a UK build given --staging-read-back will fail at the "
+    "hosted telemetry or staging hand-overs; a UK build given "
+    "--staging-read-back will fail at the "
     "read-back. But a UK build that asks for remote staging of its dataset "
     "bundle is refused before it starts; UK builds ask for it by default, and "
     "--staging-local-only or --no-staged-dataset keeps the bundle local. "
@@ -280,9 +270,12 @@ _REASONS_AFTER_VERSION_CHECK: Mapping[StartupFailureReason, AdapterFailureReason
     "unsupported_protocol_version": "hello_failed"
 }
 #: How ``microcosm-emitter version`` gave no usable answer: it did not answer
-#: in time, did not run, exited with an error, or answered with something no
-#: emitter release prints.
-type VersionFailureKind = Literal["timeout", "not_run", "exited", "not_an_answer"]
+#: in time, did not run, exited with an error, answered with something no
+#: emitter release prints, or was not run because the interface refused the
+#: request (a time limit that is not more than 0 s and at most a day).
+type VersionFailureKind = Literal[
+    "timeout", "not_run", "exited", "not_an_answer", "refused_request"
+]
 _NOT_STARTED = "so the emitter was not started"
 #: For a ``version`` that ran and answered with something no emitter
 #: release prints: the command may be another program.
@@ -402,36 +395,38 @@ def _release_number(version: object) -> tuple[int, ...] | None:
 
 def _version_description(
     command: str, timeout: float
-) -> tuple[dict[str, Any] | None, tuple[VersionFailureKind, str] | None]:
-    """``command version``'s answer, or None and how ``version`` failed.
+) -> tuple[EmitterVersion | None, tuple[VersionFailureKind, str] | None]:
+    """What ``command version`` reports, or None and how ``version`` failed.
 
-    ``microcosm-emitter version`` (every release since 0.4.0, the first with
-    the command) prints the same description as the emitter's ``hello``
-    answer, and starts none of its modules. A failure is its kind and a
-    phrase for an error message.
+    The interface's ``emitter_version`` runs ``microcosm-emitter version``
+    (every release since 0.4.0, the first with the command), which prints
+    the same description as the emitter's ``hello`` answer and starts none
+    of its modules. A failure is its kind and a phrase for an error message.
     """
-    try:
-        answer = subprocess.run(
-            [command, "version"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
+    answer = emitter_version(command=command, timeout=timeout)
+    if isinstance(answer, EmitterVersion):
+        return answer, None
+    return None, _version_failure(answer, timeout)
+
+
+def _version_failure(
+    failure: CommandFailure, timeout: float
+) -> tuple[VersionFailureKind, str]:
+    """The kind and phrase for a ``version`` the interface got no answer from."""
+    if failure.reason == "timed_out":
+        return "timeout", f"did not answer within {timeout:g} s"
+    if failure.reason == "unusable_output":
+        return "not_an_answer", "printed no JSON object"
+    if failure.reason == "invalid_arguments":
+        return "refused_request", (
+            f"was not run: its time limit of {timeout:g} s is outside what "
+            "microcosm-emitter-interface accepts (more than 0 s, at most a day)"
         )
-    except subprocess.TimeoutExpired:
-        return None, ("timeout", f"did not answer within {timeout:g} s")
-    except Exception as error:
-        return None, ("not_run", f"could not be run ({type(error).__name__})")
-    if answer.returncode != 0:
-        return None, ("exited", f"exited {answer.returncode}")
-    try:
-        description = json.loads(answer.stdout)
-    except ValueError:
-        description = None
-    if not isinstance(description, dict):
-        return None, ("not_an_answer", "printed no JSON object")
-    return description, None
+    if failure.exit_code is not None:
+        return "exited", f"exited {failure.exit_code}"
+    if failure.reason == "command_not_found":
+        return "not_run", "could not be run (the command was not found)"
+    return "not_run", f"could not be run ({failure.error_type or failure.reason})"
 
 
 def _version_refusal(
@@ -464,6 +459,10 @@ def _version_refusal(
         return TelemetryRequiredError(
             "version_timeout", f"`{command} version` {detail}, {_NOT_STARTED}."
         )
+    if kind == "refused_request":
+        return TelemetryRequiredError(
+            "version_failed", f"`{command} version` {detail}, {_NOT_STARTED}."
+        )
     if kind == "not_run":
         advice = f"Check that `{command}` runs on this machine."
     elif kind == "exited":
@@ -480,13 +479,15 @@ def _version_refusal(
 
 
 def _protocol_refusal(
-    command: str, description: Mapping[str, Any]
+    command: str, description: EmitterVersion
 ) -> TelemetryRequiredError | None:
-    """A required build's refusal of an emitter that lists no protocol version 1."""
-    versions = description.get("protocol_versions")
-    if not isinstance(versions, list) or not all(
-        type(version) is int for version in versions
-    ):
+    """A required build's refusal of an emitter that lists no protocol version 1.
+
+    The interface reports ``protocol_versions`` as None unless ``version``
+    printed a list of integers.
+    """
+    versions = description.protocol_versions
+    if versions is None:
         return TelemetryRequiredError(
             "version_failed",
             f"`{command} version` ran but printed no list of protocol versions, "
@@ -495,8 +496,9 @@ def _protocol_refusal(
     if PROTOCOL_VERSION not in versions:
         return TelemetryRequiredError(
             "unsupported_protocol_version",
-            f"`{command} version` lists protocol versions {versions}, not protocol "
-            f"version {PROTOCOL_VERSION}, the one this build sends, {_NOT_STARTED}.",
+            f"`{command} version` lists protocol versions {list(versions)}, not "
+            f"protocol version {PROTOCOL_VERSION}, the one this build sends, "
+            f"{_NOT_STARTED}.",
         )
     return None
 
@@ -539,10 +541,7 @@ def _start_emitter(*, required: bool = False, **options: Any) -> EmitterClient:
         return EmitterClient.start(**options)
     timeout = options.get("startup_timeout", STARTUP_TIMEOUT_SECONDS)
     description, failure = _version_description(command, timeout)
-    reported_version = (
-        None if description is None else description.get("emitter_version")
-    )
-    version = reported_version if isinstance(reported_version, str) else None
+    version = None if description is None else description.emitter_version
     installed = _release_number(version)
     if installed is not None and installed >= _MINIMUM_RELEASE:
         if required and description is not None:
@@ -665,6 +664,12 @@ class LocalTelemetryEmitter:
     Recording the run's outcome (``complete``, ``fail`` or ``block``) shuts
     the emitter down unless ``close_service_on_finish`` is false; a build that
     still hands work over afterwards passes false and calls ``close``.
+
+    ``stage_resources``, when given, records each stage's memory footprint and
+    CPU time (see the module's description): every stage change, calibration's
+    first epoch and the run's outcome end the open stage with its figures. The
+    adapter sends one request at a time, so a stage's report from the
+    recorder's thread never reaches the emitter after the stage has ended.
     """
 
     def __init__(
@@ -673,11 +678,14 @@ class LocalTelemetryEmitter:
         run: TelemetryRun,
         client: EmitterClient | None,
         close_service_on_finish: bool = True,
+        stage_resources: StageResourceRecorder | None = None,
     ) -> None:
         self.run = run
         self.client = client
+        self.stage_resources = stage_resources
         self._close_service_on_finish = close_service_on_finish
         self._closed = False
+        self._requests = threading.RLock()
 
     @classmethod
     def start(
@@ -694,6 +702,8 @@ class LocalTelemetryEmitter:
         startup_timeout_seconds: float = STARTUP_TIMEOUT_SECONDS,
         spool_path: Path | str | None = None,
         close_service_on_finish: bool = True,
+        resource_plan: Mapping[str, Any] | None = None,
+        record_stage_resources: bool = False,
     ) -> LocalTelemetryEmitter:
         """Start the installed emitter; a failure leaves an unavailable adapter.
 
@@ -709,6 +719,13 @@ class LocalTelemetryEmitter:
         is refused too. Whether the emitter later authenticates to the
         collector is not visible here: the interface has no call that reports
         it. Any value other than ``1``, ``0`` or unset raises ``ValueError``.
+
+        ``resource_plan`` is the run's resource plan, which the run's first
+        event carries in its identity (tracker task 1.8 · 4).
+
+        With ``record_stage_resources`` the adapter records each stage's
+        memory footprint and CPU time, and its recorder's thread starts, also
+        when the emitter could not be used.
         """
         required = _telemetry_required()
         run = TelemetryRun(
@@ -722,7 +739,7 @@ class LocalTelemetryEmitter:
         setup_error: str | None = None
         try:
             path = Path(spool_path) if spool_path else default_spool_path()
-            identity = runtime_identity()
+            identity = runtime_identity(resource_plan=resource_plan)
         except Exception as error:
             # Only the type: the message can name private paths.
             setup_error = type(error).__name__
@@ -735,7 +752,7 @@ class LocalTelemetryEmitter:
             print(SETUP_WARNING.format(error_type=setup_error), file=sys.stderr)
             return cls(
                 run=run, client=None, close_service_on_finish=close_service_on_finish
-            )
+            )._recording_stage_resources(record_stage_resources)
         client = _start_emitter(
             required=required,
             telemetry=TelemetrySettings(
@@ -744,14 +761,22 @@ class LocalTelemetryEmitter:
                 development_collector_url=development_collector_url,
                 heartbeat_seconds=heartbeat_seconds,
             ),
-            orrery=OrrerySettings(development_collector_url=development_collector_url),
             hugging_face=hugging_face_settings(development_collector_url),
             spool_path=path,
             startup_timeout=startup_timeout_seconds,
         )
         return cls(
             run=run, client=client, close_service_on_finish=close_service_on_finish
-        )
+        )._recording_stage_resources(record_stage_resources)
+
+    def _recording_stage_resources(self, record: bool) -> LocalTelemetryEmitter:
+        """Give this adapter a recorder whose thread runs, when ``record``."""
+        if record:
+            self.stage_resources = StageResourceRecorder(run_id=self.run.run_id)
+            self.stage_resources.start_background_readings(
+                report=self._report_stage_progress
+            )
+        return self
 
     @property
     def available(self) -> bool:
@@ -770,14 +795,15 @@ class LocalTelemetryEmitter:
         message: str | None = None,
         details: Mapping[str, Any] | None = None,
     ) -> None:
-        if (telemetry := self._telemetry()) is not None:
-            telemetry.emit(
-                event_type=event_type,
-                status=status,
-                stage_id=stage_id,
-                message=message,
-                details=details,
-            )
+        with self._requests:
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.emit(
+                    event_type=event_type,
+                    status=status,
+                    stage_id=stage_id,
+                    message=message,
+                    details=details,
+                )
 
     def stage(
         self,
@@ -787,8 +813,9 @@ class LocalTelemetryEmitter:
         message: str | None = None,
         **details: Any,
     ) -> None:
-        if (telemetry := self._telemetry()) is not None:
-            telemetry.stage(stage_id, status=status, message=message, **details)
+        with self._requests:
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.stage(stage_id, status=status, message=message, **details)
 
     def transition_stage(
         self,
@@ -798,10 +825,34 @@ class LocalTelemetryEmitter:
         message: str | None = None,
         **details: Any,
     ) -> None:
-        if (telemetry := self._telemetry()) is not None:
-            telemetry.transition_stage(
-                stage_id, status=status, message=message, **details
-            )
+        """Change or end the run's current stage, as the emitter's rules say.
+
+        ``running`` or ``started`` makes ``stage_id`` current; ``completed``,
+        ``passed`` or ``failed`` ends it when it is current; any other status
+        is progress. Recording stage resources, the adapter first ends a
+        current stage other than ``stage_id`` itself, with its figures, as the
+        emitter would end it, and attaches the figures to the build's own end
+        of the current stage.
+        """
+        with self._requests:
+            recorder = self.stage_resources
+            if recorder is not None:
+                current = recorder.current_stage
+                if current is not None and current != stage_id:
+                    self._end_recorded_stage("completed")
+                elif current == stage_id and status in _STAGE_END_STATUSES:
+                    figures = self._recorded_stage_end(_STAGE_END_STATUSES[status])
+                    details = {**figures, **details}
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.transition_stage(
+                    stage_id, status=status, message=message, **details
+                )
+            if (
+                recorder is not None
+                and status in _STAGE_START_STATUSES
+                and recorder.current_stage != stage_id
+            ):
+                self._record(lambda: recorder.start_stage(stage_id))
 
     def progress(
         self,
@@ -818,18 +869,36 @@ class LocalTelemetryEmitter:
         ``outer`` is the counter one level above, such as the reform pass a
         scoring batch belongs to; the emitter sends it only when given.
         """
-        if (telemetry := self._telemetry()) is not None:
-            telemetry.progress(
-                stage_id, done=done, total=total, unit=unit, outer=outer, **details
-            )
+        with self._requests:
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.progress(
+                    stage_id, done=done, total=total, unit=unit, outer=outer, **details
+                )
 
     def calibration_progress(self, event: Mapping[str, Any]) -> None:
-        if (telemetry := self._telemetry()) is not None:
-            telemetry.calibration_progress(event)
+        with self._requests:
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.calibration_progress(event)
 
     def transition_calibration_progress(self, event: Mapping[str, Any]) -> None:
-        if (telemetry := self._telemetry()) is not None:
-            telemetry.transition_calibration_progress(event)
+        """Send a calibration epoch, the first of which makes calibrating current.
+
+        Recording stage resources, the stage current before the first epoch
+        ends with its figures and ``calibrating`` opens.
+        """
+        with self._requests:
+            recorder = self.stage_resources
+            opens = (
+                recorder is not None
+                and event.get("kind") == _CALIBRATION_EPOCH_KIND
+                and recorder.current_stage != _CALIBRATING_STAGE
+            )
+            if opens:
+                self._end_recorded_stage("completed")
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.transition_calibration_progress(event)
+            if opens:
+                self._record(lambda: recorder.start_stage(_CALIBRATING_STAGE))
 
     def fail(
         self,
@@ -840,13 +909,40 @@ class LocalTelemetryEmitter:
         error_code: str | None = None,
     ) -> None:
         try:
-            if (telemetry := self._telemetry()) is not None:
-                telemetry.fail(
-                    error,
-                    failed_during=failed_during,
-                    failure_class=failure_class,
-                    error_code=error_code,
+            with self._requests:
+                # The failure's text and details, which the emitter attaches
+                # to the stage it ends when the run fails.
+                current = (
+                    None
+                    if self.stage_resources is None
+                    else self.stage_resources.current_stage
                 )
+                try:
+                    self._end_recorded_stage(
+                        "failed",
+                        message=_error_text(error),
+                        details={
+                            "error_type": type(error).__name__,
+                            "failure_class": failure_class,
+                            "failed_during": failed_during or current,
+                            **(
+                                {"error_code": error_code}
+                                if error_code is not None
+                                else {}
+                            ),
+                        },
+                    )
+                finally:
+                    # An interrupt while the stage ends must not cost the run
+                    # its failure; the emitter then names the failing stage
+                    # itself, whether or not the stage's end went out.
+                    if (telemetry := self._telemetry()) is not None:
+                        telemetry.fail(
+                            error,
+                            failed_during=failed_during,
+                            failure_class=failure_class,
+                            error_code=error_code,
+                        )
         finally:
             self._finish()
 
@@ -860,62 +956,144 @@ class LocalTelemetryEmitter:
     ) -> None:
         """Record that the build's validation checks refused its candidate."""
         try:
-            if (telemetry := self._telemetry()) is not None:
-                telemetry.refuse(
-                    phase=phase,
-                    refusing_check_ids=list(blocking_gate_ids),
-                    refusing_check_count=blocking_failure_count,
-                    check_statuses=gate_statuses,
-                )
+            with self._requests:
+                # The emitter ends the stage of a refused run as completed.
+                self._end_recorded_stage("completed")
+                if (telemetry := self._telemetry()) is not None:
+                    telemetry.refuse(
+                        phase=phase,
+                        refusing_check_ids=list(blocking_gate_ids),
+                        refusing_check_count=blocking_failure_count,
+                        check_statuses=gate_statuses,
+                    )
         finally:
             self._finish()
 
     def complete(self) -> None:
         try:
-            if (telemetry := self._telemetry()) is not None:
-                telemetry.complete()
+            with self._requests:
+                self._end_recorded_stage("completed")
+                if (telemetry := self._telemetry()) is not None:
+                    telemetry.complete()
         finally:
             self._finish()
 
+    def completed_stage_resource_use(self) -> list[dict[str, Any]]:
+        """Each ended stage's memory and CPU entry; none unless recording."""
+        if self.stage_resources is None:
+            return []
+        return self.stage_resources.completed_stages()
+
+    def _record(self, action: Callable[[], Any]) -> Any:
+        """Run a recorder ``action``; an error in it warns and never stops the build."""
+        try:
+            return action()
+        except Exception as error:
+            print(
+                "warning: a stage's memory and CPU use could not be recorded "
+                f"({type(error).__name__}: {error}); the build goes on.",
+                file=sys.stderr,
+            )
+            return None
+
+    def _recorded_stage_end(self, status: str) -> dict[str, Any]:
+        """End the recorder's open stage: its figures, or none."""
+        recorder = self.stage_resources
+        if recorder is None:
+            return {}
+        return self._record(lambda: recorder.end_stage(status)) or {}
+
+    def _end_recorded_stage(
+        self,
+        status: str,
+        *,
+        message: str | None = None,
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
+        """End the open stage with ``status``, sending its figures and ``details``.
+
+        The caller holds the request lock. Nothing is sent without a
+        recorder or an open stage.
+        """
+        recorder = self.stage_resources
+        stage_id = None if recorder is None else recorder.current_stage
+        if stage_id is None:
+            return
+        figures = self._recorded_stage_end(status)
+        if (telemetry := self._telemetry()) is not None:
+            telemetry.transition_stage(
+                stage_id, status=status, message=message, **figures, **(details or {})
+            )
+
+    def _report_stage_progress(
+        self, stage_id: str, serial: int, figures: Mapping[str, Any]
+    ) -> None:
+        """Send a running stage's figures so far, if it is still the open stage.
+
+        The recorder's thread calls this; under the request lock, a stage that
+        ended while the figures were read is never reported, since a report
+        for a stage that is not current would end the stage that is.
+        """
+        with self._requests:
+            recorder = self.stage_resources
+            if recorder is None or not recorder.is_current(serial):
+                return
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.transition_stage(stage_id, status="progress", **figures)
+
     def _finish(self) -> None:
+        self._stop_recording()
         if self._close_service_on_finish:
             self.close()
 
+    def _stop_recording(self) -> None:
+        """Open no more stages and stop the recorder's thread.
+
+        Called without the request lock held: the thread may be waiting for
+        it to send a report.
+        """
+        if self.stage_resources is not None:
+            self.stage_resources.stop()
+
     def close(self) -> None:
         """Ask the emitter to finish its hand-overs and stop; repeats do nothing."""
+        self._stop_recording()
         if self._closed:
             return
         self._closed = True
         if self.client is not None:
             self.client.close()
 
-    def publication_inventory(
-        self, directory: Path, roles: Mapping[str, PublicationFileRole]
-    ) -> PublicationInventory | None:
-        """Ask this build's emitter to measure selected public files."""
-        if not self.available:
-            return None
-        return self.client.orrery_inventory(directory, roles)
 
-    def publish_graph(
-        self,
-        directory: Path,
-        inventory: PublicationInventory,
-        *,
-        wait_seconds: float = 30.0,
-    ) -> PublicationReceipt:
-        """Queue the measured files; wait only after the emitter queued them."""
-        if not self.available:
-            return unavailable_receipt(publication_id_of(inventory))
-        return self.client.hand_over_orrery_inputs(
-            directory, inventory, wait_seconds=wait_seconds
-        )
+def _error_text(error: BaseException) -> str | None:
+    """``error``'s text as the interface sends a failure's, ``None`` if ``str`` raises."""
+    try:
+        return str(error)
+    except Exception:
+        return None
 
 
-#: Whether the emitters a build starts submit described staged bundles and
-#: release publications to the collector. On since emitter 0.15.0
-#: (2026-11-13), whose default leaves them off: switching them off again is
-#: this change, not an emitter release.
+#: How the emitter reads a transition's status: these end the current stage,
+#: with the status its end records.
+_STAGE_END_STATUSES = {
+    "completed": "completed",
+    "passed": "completed",
+    "failed": "failed",
+}
+#: These make the stage named current.
+_STAGE_START_STATUSES = frozenset({"running", "started"})
+#: The stage the emitter moves to at calibration's first epoch, and the kind
+#: of event that is (the emitter's ``STAGE_CALIBRATING`` and
+#: ``CALIBRATION_EVENT_KIND``).
+_CALIBRATING_STAGE = "calibrating"
+_CALIBRATION_EPOCH_KIND = "calibration_epoch"
+
+
+#: Whether the emitters a build starts submit described staged bundles,
+#: release publications, promotions and withdrawals to the collector. On
+#: since emitter 0.15.0 (2026-11-13), whose default leaves them off, and for
+#: promotions and withdrawals since 0.16.0 (2026-11-16): switching them off
+#: again is this change, not an emitter release.
 COLLECTOR_SUBMISSIONS = True
 
 
@@ -929,18 +1107,11 @@ def hugging_face_settings(
     the spool database on one machine. Collector submissions are switched
     on (``COLLECTOR_SUBMISSIONS``) and go to the production collector, or to
     ``development_collector_url``, a loopback collector for tests and local
-    development, as telemetry and Orrery graph publication do.
+    development, as telemetry does.
     """
     return HuggingFaceSettings(
         collector_submissions=COLLECTOR_SUBMISSIONS,
         development_collector_url=development_collector_url,
-    )
-
-
-def _orrery_emitter() -> EmitterClient:
-    """A short-lived emitter that runs only the Orrery module."""
-    return _start_emitter(
-        orrery=OrrerySettings(), startup_timeout=STARTUP_TIMEOUT_SECONDS
     )
 
 
@@ -959,37 +1130,6 @@ def start_bundle_emitter(
         hugging_face=hugging_face_settings(development_collector_url),
         startup_timeout=STARTUP_TIMEOUT_SECONDS,
     )
-
-
-def publication_inventory(
-    directory: Path, roles: Mapping[str, PublicationFileRole]
-) -> PublicationInventory | None:
-    """Measure graph files when the build has no emitter of its own."""
-    client = _orrery_emitter()
-    try:
-        return client.orrery_inventory(directory, roles)
-    finally:
-        client.close()
-
-
-def publish_graph(
-    directory: Path,
-    inventory: PublicationInventory,
-    *,
-    wait_seconds: float = 30.0,
-) -> PublicationReceipt:
-    """Queue graph files when the build has no emitter of its own.
-
-    The emitter's queue is durable, so a pending job is delivered by a later
-    emitter or by ``microcosm-emitter-publish-graph``.
-    """
-    client = _orrery_emitter()
-    try:
-        return client.hand_over_orrery_inputs(
-            directory, inventory, wait_seconds=wait_seconds
-        )
-    finally:
-        client.close()
 
 
 def start_local_telemetry_emitter_service(**run: Any) -> LocalTelemetryEmitter:

@@ -103,7 +103,7 @@ from test_support.microcosm_build.spec_source_citations import (
     unrecognised_line_locators,
 )
 
-PACKAGES = ("am", "be", "nz", "uk", "us")
+PACKAGES = ("am", "be", "ca", "nz", "uk", "us")
 
 
 # ---------------------------------------------------------------------------
@@ -233,7 +233,6 @@ def test_every_dotted_microcosm_symbol_resolves(country: str) -> None:
             {
                 "microcosm.build.us_runtime.asec_pool.load_asec_h5_tables",
                 "microcosm.build.us_runtime.asec_pool._prepare_year_input",
-                "microcosm.build.us_runtime.asec_pool._with_relationship_recode",
             },
         ),
     ],
@@ -2803,7 +2802,7 @@ def test_a_line_link_of_this_repository_is_refused_where_a_dot_segment_forms_its
     dockerfile = (
         "docs/evidence/us-release-reimputation-1191/scripts/platform/Dockerfile"
     )
-    sums = "packages/microcosm-build/tests/fixtures/staging/v1/SHA256SUMS"
+    sums = "packages/microcosm-build/tests/fixtures/staging/v2/SHA256SUMS"
     code_span = 'Use `prefix="` before the value.\n\n'
     # markdown-it-py 4.2 and parse5 7.3 render each of these, and bun 1.3's
     # ``URL`` resolves each, to a link to a line of a file here, and github.com
@@ -2892,7 +2891,7 @@ _OTHER_REPOSITORY_PATHS = (
 _FILES_NO_READING_CITES = (
     "LICENSE",
     "docs/evidence/us-release-reimputation-1191/scripts/platform/Dockerfile",
-    "packages/microcosm-build/tests/fixtures/staging/v1/SHA256SUMS",
+    "packages/microcosm-build/tests/fixtures/staging/v2/SHA256SUMS",
 )
 
 
@@ -2934,7 +2933,7 @@ _FILES_NO_READING_CITES = (
     other="PolicyEngine/x%2f..%2fmicrocosm",
     route="blame",
     ref="a1b2c3d",
-    path="packages/microcosm-build/tests/fixtures/staging/v1/SHA256SUMS",
+    path="packages/microcosm-build/tests/fixtures/staging/v2/SHA256SUMS",
     query="",
     fragment="#L{a}-L{b}",
     sha="a1b2c3d",
@@ -3725,7 +3724,6 @@ def _known_gaps() -> dict[str, dict[str, object]]:
 #: the reviewed restore leaves out.
 _UNRESTORED_GAP_COLUMNS = {
     "financial_assistance": ("FIN_VAL", "FIN_YN", "I_FINVAL"),
-    "is_unmarried_partner_of_household_head": ("PERRP", "PECOHAB", "A_FAMREL"),
     "survivor_benefits": ("SRVS_VAL",),
 }
 
@@ -3741,11 +3739,22 @@ def test_a_known_gap_names_columns_the_census_restore_leaves_out(
         assert column not in ASEC_CENSUS_PERSON_COLUMN_NAMES
 
 
-def test_the_restore_runs_before_the_relationship_fallback() -> None:
-    contract = _known_gaps()["is_unmarried_partner_of_household_head"]["evidence"][
-        "hermetic_build_contract"
+def test_the_unmarried_partner_flag_reads_restored_perrp() -> None:
+    # Microcosm #38 retired the known gap: the pinned Census person files
+    # carry PERRP, the restore appends it, and relationship_inputs reads it.
+    assert "is_unmarried_partner_of_household_head" not in _known_gaps()
+    assert "PERRP" in ASEC_CENSUS_PERSON_COLUMN_NAMES
+    (perrp,) = [
+        column for column in ASEC_CENSUS_PERSON_COLUMNS if column.name == "PERRP"
     ]
-    assert "restores the 2022 and 2023 inputs' missing A_EXPRRP" in contract
+    assert perrp.domain == frozenset(range(40, 60))
+    stages = package_payloads("us")["source_stages.json"]["stages"]
+    (stage,) = [item for item in stages if item["stage"] == "relationship_inputs"]
+    assert "is_unmarried_partner_of_household_head" in stage["outputs"]
+    assert "PERRP in {43, 44, 46, 47}" in stage["notes"]
+
+
+def test_the_restore_runs_before_the_relationship_fallback() -> None:
     (exprrp,) = [
         column for column in ASEC_CENSUS_PERSON_COLUMNS if column.name == "A_EXPRRP"
     ]
@@ -3753,7 +3762,6 @@ def test_the_restore_runs_before_the_relationship_fallback() -> None:
     source = inspect.getsource(asec_pool._prepare_year_input)
     restore = source.index("restore_asec_census_person_columns(")
     assert restore < source.index("_with_relationship_recode(person)")
-    assert "Build J predates #720" in contract
     summary = json.loads(
         (REPOSITORY_ROOT / "experiments/build_j_recert/base_j.summary.json").read_text()
     )

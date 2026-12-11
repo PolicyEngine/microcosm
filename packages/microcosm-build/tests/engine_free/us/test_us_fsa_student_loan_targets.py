@@ -751,7 +751,7 @@ def test_release_parity_contract_reads_the_registry_without_fsa_rows() -> None:
         student_loan_targets=True,
     )
 
-    parity = builder._without_opt_in_student_loan_targets(registry)
+    parity = builder._without_opt_in_target_families(registry)
     assert len(parity) == len(registry) - 130
     assert not [spec for spec in parity.specs if spec.family == FSA_TARGET_FAMILY]
 

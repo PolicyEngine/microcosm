@@ -61,7 +61,7 @@ PRIS counts them among its landlords.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -70,8 +70,14 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.gates import FitWeightRecord
+from microcosm.build.replicate_strata import ReplicateStratum
 from microcosm.build.source_manifest import SourceStageSpec
-from microcosm.build.stochastic_assignment import stable_identity_uniforms
+from microcosm.build.stochastic_assignment import (
+    keyed_tie_order,
+    stable_identity_uniforms,
+)
+from microcosm.build.uk_runtime.clone_strata import clone_strata
+from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
 from microcosm.build.uk_runtime.hmrc_property_rental import (
     HMRC_PROPERTY_RENTAL_RECEIPTS_BAND_LOWER_BOUNDS,
     HMRC_PROPERTY_RENTAL_RECORD_SETS,
@@ -259,14 +265,32 @@ class FinanceCostModelSpec:
 
 @dataclass(frozen=True)
 class ReceiptsAllocationSpec:
-    """The ``allocate_property_rental_income`` operation."""
+    """The ``allocate_property_rental_income`` operation.
+
+    ``tie_salt`` keys the walk's tie-break: landlords tied on profit take the
+    order of a uniform keyed on their person_id under ``walk_seed`` and this
+    salt, then of their ids (microcosm#931).
+    """
 
     band_lower_bounds: tuple[int, ...]
     walk_seed: int
+    tie_salt: str
     maximum_top_band_multiplier: float
 
     @classmethod
-    def from_parameters(cls, parameters: Mapping[str, Any]) -> ReceiptsAllocationSpec:
+    def from_parameters(
+        cls,
+        parameters: Mapping[str, Any],
+        *,
+        salts_in_use: Collection[str] = (),
+    ) -> ReceiptsAllocationSpec:
+        """The declared operation, refused where it drifts from the stage's rules.
+
+        ``salts_in_use`` names the salts the stage's other draws key on the
+        same person ids (the stage passes its finance-cost draws'): a tie
+        salt equal to one of them would order tied landlords by that draw.
+        """
+
         bounds = tuple(int(v) for v in parameters["band_lower_bounds"])
         if bounds != HMRC_PROPERTY_RENTAL_RECEIPTS_BAND_LOWER_BOUNDS:
             raise PropertyComponentsError(
@@ -286,9 +310,20 @@ class ReceiptsAllocationSpec:
             raise PropertyComponentsError(
                 "maximum_top_band_multiplier must be finite and above 1."
             )
+        tie_salt = parameters.get("tie_salt")
+        if not isinstance(tie_salt, str) or not tie_salt:
+            raise PropertyComponentsError(
+                "allocate_property_rental_income must declare a non-empty tie_salt."
+            )
+        if tie_salt in set(salts_in_use):
+            raise PropertyComponentsError(
+                "the receipts walk's tie_salt must differ from the salts of the "
+                "stage's other draws on the same person ids."
+            )
         return cls(
             band_lower_bounds=bounds,
             walk_seed=int(parameters["walk_seed"]),
+            tie_salt=tie_salt,
             maximum_top_band_multiplier=multiplier,
         )
 
@@ -671,7 +706,9 @@ def allocate_property_rental_income(
 ) -> ReceiptsAllocation:
     """Receipts for every person with ``profit`` above zero (zero elsewhere).
 
-    Ranked by profit (person id breaks ties), walked top band first into
+    Ranked by profit, landlords tied on profit in the order of a uniform
+    keyed on their person id under the walk seed and the tie salt, then of
+    their ids (``keyed_tie_order``), walked top band first into
     Table 13's bands, each filled to its share of the individuals-basis
     landlords times the landlords' weight here, linear within a bounded band
     from its upper bound down, never below profit; the open top band takes
@@ -691,7 +728,11 @@ def allocate_property_rental_income(
     top_down = list(reversed(bands))
     if not len(landlord):
         raise PropertyComponentsError("no landlord with profit above zero to allocate.")
-    order = landlord[np.lexsort((ids[landlord], -profit[landlord]))]
+    order = landlord[
+        keyed_tie_order(
+            -profit[landlord], ids[landlord], seed=spec.walk_seed, salt=spec.tie_salt
+        )
+    ]
     ranked_weights = weights[order]
     landlord_weight = float(ranked_weights.sum())
     published_landlords = float(sum(band.landlords for band in bands))
@@ -822,7 +863,11 @@ def allocate_property_rental_income(
     on = profit > 0.0
     receipt = {
         "population": "persons with profit from property other than sub-letting above zero",
-        "order": "profit descending, person_id ascending",
+        "order": (
+            "profit descending, landlords tied on profit in ascending order of a "
+            "uniform keyed on person_id under walk_seed and tie_salt, then "
+            "person_id ascending"
+        ),
         "walk": {"seed": spec.walk_seed, "offset": offset},
         "band_basis": (
             "PRIS 2024-25 Table 13 (all tax entities) x Table 1 individuals' "
@@ -858,6 +903,106 @@ def allocate_property_rental_income(
     return ReceiptsAllocation(receipts=receipts, receipt=receipt)
 
 
+def allocate_property_rental_income_within_clones(
+    *,
+    person_ids: np.ndarray,
+    profit: np.ndarray,
+    weights: np.ndarray,
+    facts: HMRCPropertyRentalFacts,
+    spec: ReceiptsAllocationSpec,
+    strata: Sequence[ReplicateStratum],
+) -> ReceiptsAllocation:
+    """:func:`allocate_property_rental_income`, walked within each clone.
+
+    ``strata`` are the persons of each geographic clone
+    (``clone_strata``). Each clone's landlords are ranked and walked into
+    Table 13's bands on their own, at the weights of a one-clone spine (the
+    clone count times the stage's), so every clone fills the bands as a
+    one-clone spine does and clone 0's receipts do not move with the other
+    clones' profits (microcosm#1815). One walk over every clone's landlords
+    placed each landlord by its rank among all of them.
+
+    With one stratum the walk is the plain one, on the same arrays. With
+    more, the receipt is clone 0's walk, in one-clone weights, with two
+    changes and one block:
+
+    - ``rows_floored_at_profit`` and ``rows_with_profit_above_their_band``
+      add every clone's rows, since the stage's check allows the clone count
+      times its declared row maxima;
+    - ``clones`` holds what the check needs of the other clones' walks, as
+      ratios and counts: the largest band error over its rounding allowance
+      (the allowance capped at twice the clone's largest landlord weight, as
+      the check caps it), the bands with an error and no allowance, and the
+      largest top-band profit multiplier.
+
+    Clone 0 without a landlord is refused, as one clone is; another clone
+    without one is left at zero receipts.
+    """
+
+    if len(strata) == 1:
+        return allocate_property_rental_income(
+            person_ids=person_ids,
+            profit=profit,
+            weights=weights,
+            facts=facts,
+            spec=spec,
+        )
+    profit = np.asarray(profit, dtype=float)
+    weights = np.asarray(weights, dtype=float)
+    ids = np.asarray(person_ids)
+    receipts = np.zeros(len(profit), dtype=float)
+    first: dict[str, Any] | None = None
+    floored = above = unallowed = 0
+    largest_ratio = 0.0
+    largest_multiplier = 0.0
+    for stratum in strata:
+        rows = stratum.rows
+        if stratum.replicate != 0 and not (profit[rows] > 0.0).any():
+            continue
+        part = allocate_property_rental_income(
+            person_ids=ids[rows],
+            profit=profit[rows],
+            weights=weights[rows] * stratum.weight_factor,
+            facts=facts,
+            spec=spec,
+        )
+        receipts[rows] = part.receipts
+        walked = part.receipt
+        floored += int(walked["rows_floored_at_profit"])
+        above += int(walked["rows_with_profit_above_their_band"])
+        cap = 2.0 * float(walked["largest_landlord_weight"])
+        for band in walked["bands_top_down"][:-1]:
+            error = abs(
+                float(band["walk_landlords_weight"]) - float(band["target_landlords"])
+            )
+            allowance = min(float(band["boundary_allowance_weight"]), cap)
+            if allowance > 0.0:
+                largest_ratio = max(largest_ratio, error / allowance)
+            elif error > 0.0:
+                unallowed += 1
+        largest_multiplier = max(
+            largest_multiplier, float(walked["bands_top_down"][0]["profit_multiplier"])
+        )
+        if stratum.replicate == 0:
+            first = walked
+    assert first is not None
+    receipt = {
+        **first,
+        "rows_floored_at_profit": floored,
+        "rows_with_profit_above_their_band": above,
+        "clones": {
+            "walk": (
+                "each geographic clone's landlords walked on their own at "
+                "one-clone weights; the bands and totals given are clone 0's"
+            ),
+            "largest_band_error_in_boundary_weights": largest_ratio,
+            "bands_with_an_error_and_no_allowance": unallowed,
+            "largest_top_band_profit_multiplier": largest_multiplier,
+        },
+    }
+    return ReceiptsAllocation(receipts=receipts, receipt=receipt)
+
+
 # --------------------------------------------------------------------------
 # Stage transform
 # --------------------------------------------------------------------------
@@ -873,9 +1018,13 @@ class UKPropertyComponentsResult:
     channels: Mapping[str, Any]
     residuals: Mapping[str, Any]
     coherence: Mapping[str, Any]
+    #: The frame's geographic clone count ``K`` (microcosm#931). The receipt
+    #: gives it only when it is more than one, and the stage's check then
+    #: allows ``K`` times its declared row maxima.
+    clone_count: int = 1
 
     def evidence(self) -> dict[str, object]:
-        return {
+        evidence: dict[str, object] = {
             "stage": UK_PROPERTY_COMPONENTS_STAGE_NAME,
             "facts": dict(self.facts),
             "donor": dict(self.donor),
@@ -885,6 +1034,9 @@ class UKPropertyComponentsResult:
             "residuals": dict(self.residuals),
             "coherence": dict(self.coherence),
         }
+        if self.clone_count > 1:
+            evidence["clone_count"] = self.clone_count
+        return evidence
 
 
 @dataclass
@@ -928,7 +1080,8 @@ class UKPropertyComponentsStageTransform:
             _operation(self.stage, IMPUTE_FRS_PROPERTY_FINANCE_COSTS_KIND)
         )
         receipts_spec = ReceiptsAllocationSpec.from_parameters(
-            _operation(self.stage, ALLOCATE_PROPERTY_RENTAL_INCOME_KIND)
+            _operation(self.stage, ALLOCATE_PROPERTY_RENTAL_INCOME_KIND),
+            salts_in_use=(finance_spec.incidence_salt, finance_spec.amount_salt),
         )
         verify = _operation(self.stage, VERIFY_VENDORED_FACT_RESOURCE_KIND)
         if (
@@ -951,6 +1104,9 @@ class UKPropertyComponentsStageTransform:
 
         person = frame.table("person").copy()
         household = frame.table("household")
+        clone_count = geographic_clone_count(
+            household, stage=UK_PROPERTY_COMPONENTS_STAGE_NAME
+        )
         missing = sorted(PROPERTY_COMPONENTS_PERSON_INPUTS - set(person.columns))
         if missing:
             raise PropertyComponentsError(f"the spine's person table lacks {missing}.")
@@ -1015,13 +1171,18 @@ class UKPropertyComponentsStageTransform:
         profit_out = profit_in + added
         rental_out = rental + added
 
-        # Receipts.
-        allocation = allocate_property_rental_income(
+        # Receipts, walked within each geographic clone (microcosm#1815).
+        allocation = allocate_property_rental_income_within_clones(
             person_ids=person_ids,
             profit=rental_out,
             weights=weights,
             facts=facts,
             spec=receipts_spec,
+            strata=clone_strata(
+                {"person": person, "household": household},
+                "person",
+                stage=UK_PROPERTY_COMPONENTS_STAGE_NAME,
+            ),
         )
         receipts = allocation.receipts + sublet
         if (receipts + 1e-6 < profit_out).any():
@@ -1124,6 +1285,7 @@ class UKPropertyComponentsStageTransform:
             channels=channels,
             residuals=residuals,
             coherence=coherence,
+            clone_count=clone_count,
         )
         return result
 

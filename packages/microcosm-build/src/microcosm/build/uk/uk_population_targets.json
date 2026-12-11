@@ -1079,10 +1079,12 @@
       "ons.neet.people_aged_16_to_24": "No incumbent target: uk-data binds no NEET row. ONS's NEET estimates (PolicyEngine/chronicle#420 item 1) join as a measured diagnostic (Y3 of the November event-data plan).",
       "hmrc.pris.rental_income.scotland": "No incumbent target: uk-data binds no PRIS row, and its registry used PRIS only for the x1.9 scaling of the SPI net amounts, retired in microcosm#1106. PRIS 2026's Scottish landlords' receipts (Table 9) join as a measured diagnostic for the Scottish Budget 2027-28 property rate costing.",
       "hmrc.pris.expenses.scotland": "No incumbent target: uk-data binds no PRIS row, and its registry used PRIS only for the x1.9 scaling of the SPI net amounts, retired in microcosm#1106. PRIS 2026's Scottish landlords' expenses (Table 11) join as a measured diagnostic for the Scottish Budget 2027-28 property rate costing.",
+      "hmrc.spi_scotland_property.taxpayers": "No incumbent target: uk-data binds no Scottish property income row. The Scottish Government's published 2023-24 outturn shares (4.5% of Scottish taxpayers have property income; it is 1.2% of their total income) applied to SPI 2023-24 Table 3.11's Scottish taxpayers and total income bind Scotland's share of the UK property rows, which the solve otherwise left free (microcosm#1868).",
+      "hmrc.spi_scotland_property.amount": "No incumbent target: uk-data binds no Scottish property income row. The Scottish Government's published 2023-24 outturn shares (4.5% of Scottish taxpayers have property income; it is 1.2% of their total income) applied to SPI 2023-24 Table 3.11's Scottish taxpayers and total income bind Scotland's share of the UK property rows, which the solve otherwise left free (microcosm#1868).",
       "hmrc.scottish_income_tax.nsnd_outturn": "No incumbent target: uk-data binds no Scottish outturn row. HMRC's Scottish income tax outturn 2024-25 (Table 1, NSND revenue) joins as a measured diagnostic for the Scottish Budget 2027-28 income tax costing.",
       "hmrc.scottish_income_tax.nsnd_taxpayers": "No incumbent target: uk-data binds no Scottish outturn row. HMRC's Scottish income tax outturn 2024-25 (Table 2, NSND taxpayers) joins as a measured diagnostic beside the revenue row.",
-      "ons.paye_rti.employees_aged_0_to_17": "No incumbent target: uk-data binds no PAYE RTI row. ONS and HMRC's payrolled employees by age (PolicyEngine/chronicle#420 item 4) join as a measured diagnostic (B1 of the November event-data plan's PR3).",
-      "ons.paye_rti.employees_aged_18_to_24": "No incumbent target: uk-data binds no PAYE RTI row. ONS and HMRC's payrolled employees by age (PolicyEngine/chronicle#420 item 4) join as a measured diagnostic (B1 of the November event-data plan's PR3).",
+      "ons.paye_rti.employees_aged_0_to_17": "No incumbent target: uk-data binds no PAYE RTI row. ONS and HMRC's payrolled employees by age (PolicyEngine/chronicle#420 item 4) join as a measured diagnostic (B1 of the November event-data plan's PR3); this row stays held out.",
+      "ons.paye_rti.employees_aged_18_to_24": "No incumbent target: uk-data binds no PAYE RTI row. ONS and HMRC's payrolled employees by age (PolicyEngine/chronicle#420 item 4) joined as a measured diagnostic (B1 of the November event-data plan's PR3); this row binds since PolicyEngine/microcosm#1663.",
       "dwp.pip.cases_england_aged_16_to_24": "No incumbent target: uk-data binds no PIP row by age. DWP's PIP cases in broad age bands (PolicyEngine/chronicle#420 item 6) bind in PR3 (B2 of the November event-data plan, microcosm#1095; María's call of 2026-11-11).",
       "dwp.pip.cases_england_aged_25_to_34": "No incumbent target: uk-data binds no PIP row by age. DWP's PIP cases in broad age bands (PolicyEngine/chronicle#420 item 6) bind in PR3 (B2 of the November event-data plan, microcosm#1095; María's call of 2026-11-11).",
       "dwp.pip.cases_england_aged_35_to_49": "No incumbent target: uk-data binds no PIP row by age. DWP's PIP cases in broad age bands (PolicyEngine/chronicle#420 item 6) bind in PR3 (B2 of the November event-data plan, microcosm#1095; María's call of 2026-11-11).",
@@ -1093,7 +1095,16 @@
       "dwp.uc.people_aged_22_to_24_no_work_requirements": "No incumbent target: uk-data binds no UC row by conditionality regime. DWP's people on Universal Credit by conditionality group (PolicyEngine/chronicle#420 item 3) join as a measured diagnostic (B5 of the November event-data plan's PR3).",
       "dwp.uc.people_aged_22_to_24_other_regimes": "No incumbent target: uk-data binds no UC row by conditionality regime. DWP's people on Universal Credit by conditionality group (PolicyEngine/chronicle#420 item 3) join as a measured diagnostic (B5 of the November event-data plan's PR3).",
       "scotgov.adp.caseload_scotland": "No incumbent target: uk-data binds no Social Security Scotland caseload row. Its ADP and Carer Support Payment caseloads (PolicyEngine/chronicle#420 item 7) join as measured diagnostics (B10 of the November event-data plan's PR3).",
-      "scotgov.carer_support_payment.in_payment_scotland": "No incumbent target: uk-data binds no Social Security Scotland caseload row. Its ADP and Carer Support Payment caseloads (PolicyEngine/chronicle#420 item 7) join as measured diagnostics (B10 of the November event-data plan's PR3)."
+      "scotgov.carer_support_payment.in_payment_scotland": "No incumbent target: uk-data binds no Social Security Scotland caseload row. Its ADP and Carer Support Payment caseloads (PolicyEngine/chronicle#420 item 7) join as measured diagnostics (B10 of the November event-data plan's PR3).",
+      "ons.paye_rti.pay_aged_18_to_24": "No incumbent target: uk-data binds no PAYE RTI row. ONS and HMRC's payrolled employees and their mean pay by age (PolicyEngine/chronicle#420 item 4) join as a held-out pay check (PolicyEngine/microcosm#1663).",
+      "dwp.pip.cases_england_aged_16_to_24_daily_living_enhanced": "No incumbent target: uk-data binds no PIP row by age or award. DWP's PIP cases with entitlement by award and age (PolicyEngine/chronicle#420 item 6) join as a held-out check on the young award mix (PolicyEngine/microcosm#1663).",
+      "dwp.pip.cases_england_aged_16_to_24_mobility_enhanced": "No incumbent target: uk-data binds no PIP row by age or award. DWP's PIP cases with entitlement by award and age (PolicyEngine/chronicle#420 item 6) join as a held-out check on the young award mix (PolicyEngine/microcosm#1663).",
+      "dwp.uc.people_aged_16_to_24_lcwra_element": "No incumbent target: uk-data binds no UC row by age and capability. DWP's young people with the UC health element (Young people and work: interim report, Table 28; PolicyEngine/chronicle#443) bind with part 3 of PolicyEngine/microcosm#1663.",
+      "microcosm.centax_childcare_parents.ani_50k_to_80k": "Microcosm-derived fact family (parents of age-eligible 3- and 4-year-olds in England by adjusted net income, from CenTax's HMRC tabulations; uk/centax_childcare_parent_facts.json, microcosm#1399), no uk-data metric. Bound on the national line only (calibration_lines).",
+      "microcosm.centax_childcare_parents.ani_80k_to_120k": "Microcosm-derived fact family (parents of age-eligible 3- and 4-year-olds in England by adjusted net income, from CenTax's HMRC tabulations; uk/centax_childcare_parent_facts.json, microcosm#1399), no uk-data metric. Bound on the national line only (calibration_lines).",
+      "microcosm.centax_childcare_parents.ani_120k_to_200k": "Microcosm-derived fact family (parents of age-eligible 3- and 4-year-olds in England by adjusted net income, from CenTax's HMRC tabulations; uk/centax_childcare_parent_facts.json, microcosm#1399), no uk-data metric. Bound on the national line only (calibration_lines).",
+      "microcosm.centax_childcare_parents.female_ani_80k_to_150k": "Microcosm-derived fact family (parents of age-eligible 3- and 4-year-olds in England by adjusted net income, from CenTax's HMRC tabulations; uk/centax_childcare_parent_facts.json, microcosm#1399), no uk-data metric. Bound on the national line only (calibration_lines).",
+      "microcosm.centax_childcare_parents.london_ani_80k_to_150k": "Microcosm-derived fact family (parents of age-eligible 3- and 4-year-olds in England by adjusted net income, from CenTax's HMRC tabulations; uk/centax_childcare_parent_facts.json, microcosm#1399), no uk-data metric. Bound on the national line only (calibration_lines)."
     },
     "suppressed_ancestors": {
       "hmrc/salary_sacrifice_it_relief_basic_rate": {
@@ -1129,7 +1140,8 @@
       "ons_20_24_sex_band_split": "Y5 of the November event-data plan, approved by María on 2026-11-06 (microcosm#1095): the two national 20_24 sex bands are split into the single years 20 to 24. The bands fitted, but the light read of 6 November 2026 on the occs-df032 inspection build found the single ages inside them off ONS around the ages at which the young people and work review's measures change (21, 22 and 25). The ten rows partition the two bands and read the same ONS mid-year estimate by single year of age, so each sex's five rows sum to the band they replace. The incumbent ons/female_20_24 and ons/male_20_24 rows move from mapped to excluded: no single contract row has their definition.",
       "ons_single_year_ages_0_2": "microcosm#1278 (the pre-Budget PR's plan, approved by María on 2026-10-20; microcosm#1095): three all-persons rows bind ages 0, 1 and 2, read from the same ONS mid-year estimate by single year of age as the 0_4 sex bands. Unlike the 15_19 split, whose pieces replaced the bands, the 0_4 sex bands keep their incumbent mapping and stay bound: the three rows cover ages 0 to 2 for both sexes together, so neither band is their sum. The three are contract-only declarations; no incumbent row moves.",
       "ons_single_year_ages_0_6": "Requested by María on 2026-10-21 for the £100k childcare costing fixes (item 6; microcosm#1278, #1095). Eleven all-persons rows extend the single years of age: the UK rows go on from age 2 to age 6, and England binds ages 0 to 6 at E92000001. Every row reads the ONS mid-2025 estimate by single year of age (Population estimates for the UK, England, Wales, Scotland and Northern Ireland: mid-2025, published 1 October 2026; on the feed since the 942a1fa re-pin, microcosm#1123), the series the 0_4 and 5_9 sex bands and the region 0_9 cells sum, so the nested rows are consistent: the UK rows for ages 0 to 4 sum to the two 0_4 sex bands, and England's rows sit inside England's nine region 0_9 cells. Every band stays bound; the eleven are contract-only declarations and no incumbent row moves. Scotland's age 0 is already bound as ons.population.scotland_babies_under_1; Wales and Northern Ireland are left to the UK rows, as each nation's single year rests on too few FRS households.",
-      "dfe_funded_childcare_single_ages": "Requested by María on 2026-10-21 for the £100k childcare costing fixes (microcosm#1278, #1095): bind every DfE funded-childcare count the model can carry, even on few records, and sign out only those with a real reason. María's ruling of 2026-10-22 (Vahid's round-2 finding A on microcosm#1338) measures every DfE row at the spring term. DfE counts the children registered in its January census by their age on the preceding 31 December, so each row counts the children funded in the term that starts on 1 January of the model year's April-to-March span, by their age on 31 December (uk_runtime/dfe_spring_term.py). policyengine-uk 2.147.2 stops the free hours when a child starts school, from its date of birth (reception the September after the fourth birthday), and starts working parent hours the term after the minimum age; the universal and 2-year-old measures count every child of the DfE age, as the term after the birthday does, where the engine still gates them on the age on 6 October. No row reads current_education. Bound, England, January 2026 census: working parent registrations at 9 to 11 months and at ages 1, 2 and 3; universal registrations in nursery at age 3; and the three earlier rows, working parent 2 to 4, early learning for 2-year-olds and universal-only (nursery ages 3 and 4 less working parent ages 3 and 4). The under-2 rows take their own take-up: a child under 2 in a family that claims working-parent hours draws whether it uses them, at its own contract rate, as DfE registers far fewer of the youngest eligible children (parental leave) than of those aged 2 to 4. The model year is 2025, so its spring term is January 2026, the census the rows read (each declares observation_period 2026-01; microcosm#1095 D5), which retired the in-year snapshot holds that had read the January 2025 census. Signed out, each for its reason: the three age-4 cells (working parent and universal in nursery: the bound 2 to 4 and universal-only rows, less the bound ages 2 and 3, already fix them on the facts and on the measures; universal in reception: the school place meets those children's entitlement, the model funds no early-years hours for them, and who is in reception follows only the date of birth, which the survey does not record); reception at age 3 (the same reason, and DfE records a handful); the 9 months to 2 years, 3 to 4 years and Total working parent cells, the nursery and reception Totals, the early learning for 2-year-olds Total and the all-entitlements Total (sums or copies of bound cells, or sums that include a signed-out cell); the universal all-provision cells at ages 3, 4 and Total (nursery plus reception, a few children off their sum in DfE's own table); the estimated eligible children, eligible nursery children and all-children estimates (DfE builds them from population and survey-based inputs, not administrative counts, and the all-children estimates restate the ONS England single years already bound at a different reference date); and the registered percentages (ratios of a bound count to one of those estimates). The FRS records no deferred school start and no council-funded independent reception place, so the model starts every child at school on the date its date of birth implies, which slightly undercounts the 4-year-olds in nursery; DfE notes that in 2025 some 2-year-olds eligible for both entitlements were recorded under working parents rather than early learning."
+      "dfe_funded_childcare_single_ages": "Requested by María on 2026-10-21 for the £100k childcare costing fixes (microcosm#1278, #1095): bind every DfE funded-childcare count the model can carry, even on few records, and sign out only those with a real reason. María's ruling of 2026-10-22 (Vahid's round-2 finding A on microcosm#1338) measures every DfE row at the spring term. DfE counts the children registered in its January census by their age on the preceding 31 December, so each row counts the children funded in the term that starts on 1 January of the model year's April-to-March span, by their age on 31 December (uk_runtime/dfe_spring_term.py). policyengine-uk 2.147.2 stops the free hours when a child starts school, from its date of birth (reception the September after the fourth birthday), and starts working parent hours the term after the minimum age; the universal and 2-year-old measures count every child of the DfE age, as the term after the birthday does, where the engine still gates them on the age on 6 October. No row reads current_education. Bound, England, January 2026 census: working parent registrations at 9 to 11 months and at ages 1, 2 and 3; universal registrations in nursery at age 3; and the three earlier rows, working parent 2 to 4, early learning for 2-year-olds and universal-only (nursery ages 3 and 4 less working parent ages 3 and 4). The under-2 rows take their own take-up: a child under 2 in a family that claims working-parent hours draws whether it uses them, at its own contract rate, as DfE registers far fewer of the youngest eligible children (parental leave) than of those aged 2 to 4. The model year is 2025, so its spring term is January 2026, the census the rows read (each declares observation_period 2026-01; microcosm#1095 D5), which retired the in-year snapshot holds that had read the January 2025 census. Signed out, each for its reason: the three age-4 cells (working parent and universal in nursery: the bound 2 to 4 and universal-only rows, less the bound ages 2 and 3, already fix them on the facts and on the measures; universal in reception: the school place meets those children's entitlement, the model funds no early-years hours for them, and who is in reception follows only the date of birth, which the survey does not record); reception at age 3 (the same reason, and DfE records a handful); the 9 months to 2 years, 3 to 4 years and Total working parent cells, the nursery and reception Totals, the early learning for 2-year-olds Total and the all-entitlements Total (sums or copies of bound cells, or sums that include a signed-out cell); the universal all-provision cells at ages 3, 4 and Total (nursery plus reception, a few children off their sum in DfE's own table); the estimated eligible children, eligible nursery children and all-children estimates (DfE builds them from population and survey-based inputs, not administrative counts, and the all-children estimates restate the ONS England single years already bound at a different reference date); and the registered percentages (ratios of a bound count to one of those estimates). The FRS records no deferred school start and no council-funded independent reception place, so the model starts every child at school on the date its date of birth implies, which slightly undercounts the 4-year-olds in nursery; DfE notes that in 2025 some 2-year-olds eligible for both entitlements were recorded under working parents rather than early learning.",
+      "centax_childcare_parents": "Requested for the £100k childcare costing (scorecard#207, microcosm#1399): six Microcosm-derived parent cells from CenTax's HMRC tabulations of parents of age-eligible 3- and 4-year-olds in England for 2021-22 (Advani, Flew, Pepin-Hall and Summers 2026; Chronicle centax-childcare-cliff-edge-2026). Three bands partition (£50k, £200k] in 2021-22 pounds (Figure 3.1); three splits of (£80k, £150k] give the female share (3.6), the share whose main income source is not employment (3.3) and London's share (3.7, pooled 2018-19 to 2021-22, England columns). Microcosm targets are sums, so every share is a count: the share times the baseline build's parents in the aged (£50k, £200k] at 2025. Vahid's review (microcosm#1399) left the band up to £50k, which holds the adults HMRC's PAYE and Self Assessment data do not, and the two region groups outside London, whose regions the figure does not list, as diagnostics of tools/diagnose_uk_centax_parents.py, with Figure 2.1 (childcare-account shares), Figure 3.12 (non-working partners) and Table A.1's levels. CenTax's model outputs are never targets (d2014). The rows have no uk-data metric and bind on the national line only."
     },
     "scope_target_ids": [
       "obr.income_tax",
@@ -1177,6 +1189,8 @@
       "hmrc.spi.property_income.count_by_total_income_band",
       "hmrc.pris.rental_income.scotland",
       "hmrc.pris.expenses.scotland",
+      "hmrc.spi_scotland_property.taxpayers",
+      "hmrc.spi_scotland_property.amount",
       "hmrc.scottish_income_tax.nsnd_outturn",
       "hmrc.scottish_income_tax.nsnd_taxpayers",
       "hmrc.spi.private_pension_income.amount_by_total_income_band",
@@ -1418,6 +1432,7 @@
       "dwp.uc.households_childcare_element",
       "dwp.uc.households_with_deduction",
       "dwp.uc.people_aged_16_to_24",
+      "dwp.uc.people_aged_16_to_24_lcwra_element",
       "dwp.uc.people_aged_16_to_21",
       "dwp.uc.people_aged_22_to_24",
       "dwp.uc.people_aged_16_to_21_no_work_requirements",
@@ -1562,6 +1577,8 @@
       "dwp.pip.cases_england_aged_70_to_74",
       "dwp.pip.cases_england_aged_75_and_over",
       "dwp.pip.cases_england_aged_16_to_24",
+      "dwp.pip.cases_england_aged_16_to_24_daily_living_enhanced",
+      "dwp.pip.cases_england_aged_16_to_24_mobility_enhanced",
       "dwp.pip.cases_england_aged_25_to_34",
       "dwp.pip.cases_england_aged_35_to_49",
       "dwp.pip.cases_england_aged_50_to_64",
@@ -1722,7 +1739,13 @@
       "ons.occupation.male_elementary_administration_and_service",
       "ons.neet.people_aged_16_to_24",
       "ons.paye_rti.employees_aged_0_to_17",
-      "ons.paye_rti.employees_aged_18_to_24"
+      "ons.paye_rti.employees_aged_18_to_24",
+      "ons.paye_rti.pay_aged_18_to_24",
+      "microcosm.centax_childcare_parents.ani_50k_to_80k",
+      "microcosm.centax_childcare_parents.ani_80k_to_120k",
+      "microcosm.centax_childcare_parents.ani_120k_to_200k",
+      "microcosm.centax_childcare_parents.female_ani_80k_to_150k",
+      "microcosm.centax_childcare_parents.london_ani_80k_to_150k"
     ]
   },
   "profile_parity": {
@@ -4856,6 +4879,160 @@
       "label": "Landlords' allowable expenses, residential finance costs included, Scotland",
       "uprating_index": "policyengine_uk_parameter:gov.economic_assumptions.indices.obr.per_capita.gdp",
       "selector_note": "HMRC Property Rental Income Statistics 2026 (28 August 2026), Table 11, Scotland, 2024-25. Uprated from the 2024-25 fact to the 2025 calibration period by the pinned engine's gov.economic_assumptions.indices.obr.per_capita.gdp between 1 January 2024 and 1 January 2025: the index the engine uprates property_rental_income and property_income by."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.taxpayers",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.045,
+          "label": "factsheet 4.5% x Table 3.11 Scotland taxpayers, all ranges",
+          "source_concept": "hmrc.spi_table_3_11_total_income_count",
+          "source_measure_id": "total_income_count",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "filters": [
+          {
+            "concept": "uk.income.property.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers",
+          "filters": [
+            {
+              "variable": "property_income",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            }
+          ],
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "Scottish taxpayers with property income: The Scottish Government's Scottish Income Tax 2027 to 2028: technical factsheet (3 December 2026, https://www.gov.scot/publications/scottish-income-tax-2027-to-2028-technical-factsheet) gives the latest outturn for 2023-24: 'around 4.5% of all taxpayers in Scotland have property income' and 'property income accounted for approximately 1.2% of total taxpayer income in Scotland'. Each row applies its published share, as a fixed weight, to SPI 2023-24 Table 3.11's Scotland row over all ranges of total income (2,980,000 taxpayers and GBP 112,000m of total income), the published cells the hmrc.spi_region rows bind band by band, and is uprated to 2025 with HMRC's own all-ranges growth in Income Tax Liabilities Table 2.5, as the area totals are. The shares are rounded: 4.5% stands for 4.45% to 4.55% (about 1% either way) and 1.2% for 1.15% to 1.25% (about 4%). The factsheet does not say whether property income is net of expenses; the Scottish Fiscal Commission's net figure for all Scottish taxpayers (GBP 1,664m in 2027-28, Scotland's Economic and Fiscal Forecasts, December 2026, paragraph A.5, from the SPI 2023-24 Public Use Tape) is about 1.2% of their projected income, so the share is read on property_income, the SPI's net concept. Nothing else binds Scotland's share of the UK property rows: without these rows the solve met the UK Table 3.7 property rows and Scotland's Table 3.11 rows by scaling Scottish landlord households 1.84 times their design mass, against 1.19 times elsewhere (build b891aa69), so Scotland held about 1.6 times the Commission's total. The two rows form their own register family, so loss_family_equal gives them one family's share and their pull is not diluted among the 360 Table 3.11 rows (microcosm#1868). HMRC's PRIS Scottish receipts and expenses stay measured diagnostics."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Scottish taxpayers with property income",
+      "uprating_index": "hmrc.itl_2026.taxpayer_count_growth_all_bands",
+      "selector_note": "The factsheet's 4.5% of Scottish taxpayers (2023-24 outturn) applied to SPI 2023-24 Table 3.11's Scottish taxpayers over all ranges, uprated to 2025 by HMRC's all-ranges taxpayer growth (Income Tax Liabilities Table 2.5). microcosm#1868."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.amount",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.012,
+          "label": "factsheet 1.2% x Table 3.11 Scotland total income, all ranges",
+          "source_concept": "hmrc.spi_table_3_11_total_income_amount",
+          "source_measure_id": "total_income_amount",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.income.property.amount",
+        "filters": [
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/amount",
+          "filters": [
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            }
+          ],
+          "value_variable": "property_income",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "Property income of Scottish taxpayers: The Scottish Government's Scottish Income Tax 2027 to 2028: technical factsheet (3 December 2026, https://www.gov.scot/publications/scottish-income-tax-2027-to-2028-technical-factsheet) gives the latest outturn for 2023-24: 'around 4.5% of all taxpayers in Scotland have property income' and 'property income accounted for approximately 1.2% of total taxpayer income in Scotland'. Each row applies its published share, as a fixed weight, to SPI 2023-24 Table 3.11's Scotland row over all ranges of total income (2,980,000 taxpayers and GBP 112,000m of total income), the published cells the hmrc.spi_region rows bind band by band, and is uprated to 2025 with HMRC's own all-ranges growth in Income Tax Liabilities Table 2.5, as the area totals are. The shares are rounded: 4.5% stands for 4.45% to 4.55% (about 1% either way) and 1.2% for 1.15% to 1.25% (about 4%). The factsheet does not say whether property income is net of expenses; the Scottish Fiscal Commission's net figure for all Scottish taxpayers (GBP 1,664m in 2027-28, Scotland's Economic and Fiscal Forecasts, December 2026, paragraph A.5, from the SPI 2023-24 Public Use Tape) is about 1.2% of their projected income, so the share is read on property_income, the SPI's net concept. Nothing else binds Scotland's share of the UK property rows: without these rows the solve met the UK Table 3.7 property rows and Scotland's Table 3.11 rows by scaling Scottish landlord households 1.84 times their design mass, against 1.19 times elsewhere (build b891aa69), so Scotland held about 1.6 times the Commission's total. The two rows form their own register family, so loss_family_equal gives them one family's share and their pull is not diluted among the 360 Table 3.11 rows (microcosm#1868). HMRC's PRIS Scottish receipts and expenses stay measured diagnostics."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/amount",
+          "status": "pending",
+          "value_rule": "uk.income.property.amount"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Property income of Scottish taxpayers",
+      "uprating_index": "hmrc.itl_2026.total_income_growth_all_bands",
+      "selector_note": "The factsheet's 1.2% of Scottish taxpayers' total income (2023-24 outturn) applied to SPI 2023-24 Table 3.11's Scottish total income over all ranges, uprated to 2025 by HMRC's all-ranges total income growth (Income Tax Liabilities Table 2.5). microcosm#1868."
     },
     {
       "target_id": "hmrc.scottish_income_tax.nsnd_outturn",
@@ -16800,7 +16977,7 @@
         "policyengine": {
           "metric_name": "ons/land_value",
           "value_variable": "land_value",
-          "notes": "National balance sheet land series for the total_economy sector; uk-data carries the last estimate flat to later years (populace-side declaration, uk-data targets/sources/_land.py:48-52 at 12a1e028afeef08d8b2d74ee03fd9de3a78b2dd3)."
+          "notes": "National balance sheet land series for the total_economy sector; uk-data carries the last estimate flat to later years (populace-side declaration, uk-data targets/sources/_land.py:48-52 at 12a1e028afeef08d8b2d74ee03fd9de3a78b2dd3). Held as a measured diagnostic (calibration_measure_exclusions.json, María's ruling of 2026-11-06, microcosm#1521 workstream 2): E44R also counts the land of financial corporations, government and NPISH, which neither ons.land.household_land_value (E44N) nor ons.land.corporate_land_value (E43B) covers, and land_value is the sum of the two columns those rows read, so the three rows could not all be met."
         },
         "axiom": {
           "metric_name": "ons/land_value",
@@ -16834,7 +17011,7 @@
         "policyengine": {
           "metric_name": "ons/household_land_value",
           "value_variable": "household_land_value",
-          "notes": "National balance sheet land series for the households_and_npish sector; uk-data carries the last estimate flat to later years (populace-side declaration, uk-data targets/sources/_land.py:54-59 at 12a1e028afeef08d8b2d74ee03fd9de3a78b2dd3)."
+          "notes": "National balance sheet land series for the households sector (ONS E44N, households alone: NPISH land, like financial corporations' and government's, counts only in the total-economy row, ons.land.land_value); uk-data carries the last estimate flat to later years (populace-side declaration, uk-data targets/sources/_land.py:54-59 at 12a1e028afeef08d8b2d74ee03fd9de3a78b2dd3)."
         },
         "axiom": {
           "metric_name": "ons/household_land_value",
@@ -16868,7 +17045,7 @@
         "policyengine": {
           "metric_name": "ons/corporate_land_value",
           "value_variable": "corporate_land_value",
-          "notes": "National balance sheet land series for the non_financial_corporations sector; uk-data carries the last estimate flat to later years (populace-side declaration, uk-data targets/sources/_land.py:60-65 at 12a1e028afeef08d8b2d74ee03fd9de3a78b2dd3)."
+          "notes": "National balance sheet land series for the non_financial_corporations sector; uk-data carries the last estimate flat to later years (populace-side declaration, uk-data targets/sources/_land.py:60-65 at 12a1e028afeef08d8b2d74ee03fd9de3a78b2dd3). Held as a measured diagnostic (calibration_measure_exclusions.json, María's ruling of 2026-11-06, microcosm#1521 workstream 2): policyengine-uk's corporate_land_value spreads the engine's own aggregate by each household's share of the weighted corporate-sector wealth, so the column meets that aggregate at any weights and, bound, the row pins corporate-wealth mass, not land."
         },
         "axiom": {
           "metric_name": "ons/corporate_land_value",
@@ -21099,6 +21276,139 @@
           }
         }
       ]
+    },
+    {
+      "target_id": "dwp.uc.people_aged_16_to_24_lcwra_element",
+      "family": "dwp_universal_credit",
+      "geography_levels": [
+        "country"
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "filters": [
+          {
+            "concept": "uk.benefits.universal_credit.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.benefits.universal_credit.lcwra_element.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.benefits.universal_credit.claimant_or_partner",
+            "equals": true
+          },
+          {
+            "concept": "uk.benefits.universal_credit.limited_capability_for_work_related_activity",
+            "equals": true
+          },
+          {
+            "concept": "uk.demographics.age",
+            "operator": ">=",
+            "value": 16
+          },
+          {
+            "concept": "uk.demographics.age",
+            "operator": "<=",
+            "value": 24
+          },
+          {
+            "concept": "uk.geography.country",
+            "operator": "in",
+            "value": [
+              "england",
+              "wales"
+            ]
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "from_entity": "person",
+          "map_to": "household",
+          "metric_name": "dwp/uc/people_aged_16_to_24_lcwra_element",
+          "value_variable": "person_count",
+          "filters": [
+            {
+              "variable": "universal_credit",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "uc_LCWRA_element",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "is_claimant_or_partner",
+              "equals": true
+            },
+            {
+              "variable": "uc_limited_capability_for_WRA",
+              "equals": true
+            },
+            {
+              "variable": "age",
+              "operator": ">=",
+              "value": 16
+            },
+            {
+              "variable": "age",
+              "operator": "<=",
+              "value": 24
+            }
+          ],
+          "household_conditions": [
+            {
+              "variable": "region",
+              "entity": "household",
+              "reduce": "any",
+              "operator": "in",
+              "value": [
+                "NORTH_EAST",
+                "NORTH_WEST",
+                "YORKSHIRE",
+                "EAST_MIDLANDS",
+                "WEST_MIDLANDS",
+                "EAST_OF_ENGLAND",
+                "LONDON",
+                "SOUTH_EAST",
+                "SOUTH_WEST",
+                "WALES"
+              ],
+              "map_to": "person"
+            }
+          ],
+          "notes": "DWP, Young people and work: interim report, analytical annex data tables, Table 28 (PolicyEngine/chronicle#443): people aged 16 to 24 in England and Wales in receipt of the Universal Credit health element (UCH-LCWRA, 'claimants in receipt of the limited capability to work element ... offered to claimants receiving a LCWRA WCA outcome'), rounded to the nearest 1,000, in financial years 2024-25 (outturn) and 2025-26 (DWP's projection, which the annex calls an indication only). Bound at the calendar-2025 window, three twelfths of 2024-25 and nine twelfths of 2025-26 (calendar_year_window), María's rule of 2026-09-22 for fiscal-year facts. Three quarters of the bound count is therefore DWP's 2025-26 projection, and the row will move when DWP publishes that year's outturn. The model counts claimants and partners aged 16 to 24 holding uc_limited_capability_for_WRA in benefit units paid Universal Credit with the LCWRA element, in England and Wales. Part 3 of PolicyEngine/microcosm#1663 (María's go of 2026-11-18): with uc_take_up's young LCWRA fit, which aims at the same count on the spine's design weights, it holds young people with the element to DWP's count, which the bound LCWRA households row would otherwise raise."
+        },
+        "axiom": {
+          "metric_name": "dwp/uc/people_aged_16_to_24_lcwra_element",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "assertion_policy": "allow_source_projection",
+      "ledger_selector": {
+        "source_name": "dwp",
+        "source_concept": "dwp.benefit_caseload_count",
+        "entity_name": "person",
+        "geography_id": "K04000001",
+        "dimension_values": {
+          "age_band": "16_to_24",
+          "health_and_disability_benefit": "uc_health_lcwra"
+        },
+        "source_measure_id_by_opening_year": {
+          "2024": "caseload_2024",
+          "2025": "caseload_2025"
+        }
+      },
+      "category_id": "dwp.universal_credit",
+      "label": "Universal Credit people aged 16 to 24 with the LCWRA element, England and Wales",
+      "value_operation": "calendar_year_window"
     },
     {
       "target_id": "dwp.uc.people_aged_16_to_21",
@@ -35533,6 +35843,284 @@
       ]
     },
     {
+      "target_id": "dwp.pip.cases_england_aged_16_to_24_daily_living_enhanced",
+      "family": "dwp_pip",
+      "geography_levels": [
+        "country"
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "filters": [
+          {
+            "concept": "uk.benefits.pip.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.benefits.pip.daily_living_award",
+            "equals": "enhanced"
+          },
+          {
+            "concept": "uk.demographics.age",
+            "operator": ">=",
+            "value": 16
+          },
+          {
+            "concept": "uk.demographics.age",
+            "operator": "<=",
+            "value": 24
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "england"
+          }
+        ],
+        "source_months": [
+          "2025-01",
+          "2025-04",
+          "2025-07",
+          "2025-10"
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "from_entity": "person",
+          "map_to": "household",
+          "metric_name": "dwp/pip/cases_england_aged_16_to_24_daily_living_enhanced",
+          "value_variable": "person_count",
+          "filters": [
+            {
+              "variable": "pip",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "pip_dl_category",
+              "operator": "==",
+              "value": "ENHANCED"
+            },
+            {
+              "variable": "age",
+              "operator": ">=",
+              "value": 16
+            },
+            {
+              "variable": "age",
+              "operator": "<=",
+              "value": 24
+            }
+          ],
+          "household_conditions": [
+            {
+              "variable": "country",
+              "entity": "household",
+              "reduce": "any",
+              "operator": "==",
+              "value": "ENGLAND",
+              "map_to": "person"
+            }
+          ],
+          "notes": "DWP Stat-Xplore PIP cases with entitlement (PIP_Monthly_new; PolicyEngine/chronicle#420 item 6): PIP cases in England aged 16 to 24 at the caseload date with the daily living component at enhanced (DWP's 'Daily Living - Enhanced'), every award of the other component, the sum of the published bands 16-19 and 20-24 at each quarter-end inside calendar 2025 (January, April, July, October), averaged. The model counts people aged 16 to 24 with a PIP award (pip above zero) and the enhanced daily living category (pip_dl_category). A held-out check on the award mix at the ages whose PIP binds by band (PolicyEngine/microcosm#1663). It is an award-by-age cross: its cell and its complement in the bound bands (the standard and nil awards) each rest on three or more survey households, where the crosses that do not keep P3's rows to single breakdowns (María, 2026-11-08)."
+        },
+        "axiom": {
+          "metric_name": "dwp/pip/cases_england_aged_16_to_24_daily_living_enhanced",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "dwp",
+        "source_table": "PIP cases with entitlement by country, daily living award, mobility award and age band, January 2024 to July 2026",
+        "source_concept": [
+          "dwp.pip_cases_with_entitlement"
+        ],
+        "source_measure_id": "cases_with_entitlement",
+        "dimensions": [
+          "daily_living_award_status",
+          "mobility_award_status",
+          "age_bands_and_single_year"
+        ],
+        "dimension_values": {
+          "daily_living_award_status": "Daily Living - Enhanced",
+          "mobility_award_status": "all",
+          "age_bands_and_single_year": [
+            "16-19",
+            "20-24"
+          ]
+        },
+        "entity_name": "person",
+        "period_type": "month",
+        "period_value": [
+          "2025-01",
+          "2025-04",
+          "2025-07",
+          "2025-10"
+        ],
+        "geography_id": "E92000001"
+      },
+      "category_id": "dwp.pip",
+      "label": "PIP cases with entitlement, England, aged 16 to 24, daily living enhanced",
+      "value_operation": "monthly_window_sum_average",
+      "period_match_policy": "source_window",
+      "value_operands": [
+        {
+          "dimension_values": {
+            "daily_living_award_status": "Daily Living - Enhanced",
+            "mobility_award_status": "all",
+            "age_bands_and_single_year": "16-19"
+          }
+        },
+        {
+          "dimension_values": {
+            "daily_living_award_status": "Daily Living - Enhanced",
+            "mobility_award_status": "all",
+            "age_bands_and_single_year": "20-24"
+          }
+        }
+      ]
+    },
+    {
+      "target_id": "dwp.pip.cases_england_aged_16_to_24_mobility_enhanced",
+      "family": "dwp_pip",
+      "geography_levels": [
+        "country"
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "filters": [
+          {
+            "concept": "uk.benefits.pip.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.benefits.pip.mobility_award",
+            "equals": "enhanced"
+          },
+          {
+            "concept": "uk.demographics.age",
+            "operator": ">=",
+            "value": 16
+          },
+          {
+            "concept": "uk.demographics.age",
+            "operator": "<=",
+            "value": 24
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "england"
+          }
+        ],
+        "source_months": [
+          "2025-01",
+          "2025-04",
+          "2025-07",
+          "2025-10"
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "from_entity": "person",
+          "map_to": "household",
+          "metric_name": "dwp/pip/cases_england_aged_16_to_24_mobility_enhanced",
+          "value_variable": "person_count",
+          "filters": [
+            {
+              "variable": "pip",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "pip_m_category",
+              "operator": "==",
+              "value": "ENHANCED"
+            },
+            {
+              "variable": "age",
+              "operator": ">=",
+              "value": 16
+            },
+            {
+              "variable": "age",
+              "operator": "<=",
+              "value": 24
+            }
+          ],
+          "household_conditions": [
+            {
+              "variable": "country",
+              "entity": "household",
+              "reduce": "any",
+              "operator": "==",
+              "value": "ENGLAND",
+              "map_to": "person"
+            }
+          ],
+          "notes": "DWP Stat-Xplore PIP cases with entitlement (PIP_Monthly_new; PolicyEngine/chronicle#420 item 6): PIP cases in England aged 16 to 24 at the caseload date with the mobility component at enhanced (DWP's 'Mobility Award - Enhanced'), every award of the other component, the sum of the published bands 16-19 and 20-24 at each quarter-end inside calendar 2025 (January, April, July, October), averaged. The model counts people aged 16 to 24 with a PIP award (pip above zero) and the enhanced mobility category (pip_m_category). A held-out check on the award mix at the ages whose PIP binds by band (PolicyEngine/microcosm#1663). It is an award-by-age cross: its cell and its complement in the bound bands (the standard and nil awards) each rest on three or more survey households, where the crosses that do not keep P3's rows to single breakdowns (María, 2026-11-08)."
+        },
+        "axiom": {
+          "metric_name": "dwp/pip/cases_england_aged_16_to_24_mobility_enhanced",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "dwp",
+        "source_table": "PIP cases with entitlement by country, daily living award, mobility award and age band, January 2024 to July 2026",
+        "source_concept": [
+          "dwp.pip_cases_with_entitlement"
+        ],
+        "source_measure_id": "cases_with_entitlement",
+        "dimensions": [
+          "daily_living_award_status",
+          "mobility_award_status",
+          "age_bands_and_single_year"
+        ],
+        "dimension_values": {
+          "daily_living_award_status": "all",
+          "mobility_award_status": "Mobility Award - Enhanced",
+          "age_bands_and_single_year": [
+            "16-19",
+            "20-24"
+          ]
+        },
+        "entity_name": "person",
+        "period_type": "month",
+        "period_value": [
+          "2025-01",
+          "2025-04",
+          "2025-07",
+          "2025-10"
+        ],
+        "geography_id": "E92000001"
+      },
+      "category_id": "dwp.pip",
+      "label": "PIP cases with entitlement, England, aged 16 to 24, mobility enhanced",
+      "value_operation": "monthly_window_sum_average",
+      "period_match_policy": "source_window",
+      "value_operands": [
+        {
+          "dimension_values": {
+            "daily_living_award_status": "all",
+            "mobility_award_status": "Mobility Award - Enhanced",
+            "age_bands_and_single_year": "16-19"
+          }
+        },
+        {
+          "dimension_values": {
+            "daily_living_award_status": "all",
+            "mobility_award_status": "Mobility Award - Enhanced",
+            "age_bands_and_single_year": "20-24"
+          }
+        }
+      ]
+    },
+    {
       "target_id": "dwp.pip.cases_england_aged_25_to_34",
       "family": "dwp_pip",
       "geography_levels": [
@@ -49734,9 +50322,16 @@
         "concept": "uk.person.count",
         "filters": [
           {
-            "concept": "uk.income.employment.amount",
-            "operator": ">",
-            "value": 0
+            "concept": "uk.employment.status",
+            "in": [
+              "ft_employed",
+              "pt_employed",
+              "child"
+            ]
+          },
+          {
+            "concept": "uk.employment.in_work",
+            "equals": true
           },
           {
             "concept": "uk.demographics.age",
@@ -49753,9 +50348,17 @@
           "value_variable": "person_count",
           "filters": [
             {
-              "variable": "employment_income",
-              "operator": ">",
-              "value": 0
+              "variable": "employment_status",
+              "in": [
+                "FT_EMPLOYED",
+                "PT_EMPLOYED",
+                "CHILD"
+              ]
+            },
+            {
+              "variable": "in_work",
+              "operator": "==",
+              "value": true
             },
             {
               "variable": "age",
@@ -49763,7 +50366,7 @@
               "value": 17
             }
           ],
-          "notes": "ONS and HMRC Earnings and employment from PAYE Real Time Information, UK, not seasonally adjusted, October 2026 edition, Table 28 (PolicyEngine/chronicle#420 item 4): payrolled employees aged 0 to 17 by their age at payment, each month's average of daily counts, averaged over the twelve months of 2025. The model counts the people aged 0 to 17 with positive employment_income in the year, which includes anyone paid in only part of it, so it reads above a monthly average by the turnover of young people's jobs. A measured diagnostic of the employee base of the employer NICs relief for employees under 21 (B1 of the November event-data plan's PR3, microcosm#1095): at 2024-25 rules the build's relief sits 3.5 percent under HMRC's outturn, so the base is not bound (María, 2026-11-11). The table publishes no split at 21."
+          "notes": "ONS and HMRC Earnings and employment from PAYE Real Time Information, UK, not seasonally adjusted, October 2026 edition, Table 28 (PolicyEngine/chronicle#420 item 4): payrolled employees aged 0 to 17 by their age at payment, each month's average of daily counts, averaged over the twelve months of 2025. Since PolicyEngine/microcosm#1663 (María's go of 2026-11-18), the model counts its employees at the FRS interview aged 0 to 17 (employment_status FT_EMPLOYED or PT_EMPLOYED, in work), a point-in-time stock like RTI's monthly count, in place of anyone with employment income in the year: on the November builds the count at interview read at least as high as the annual one, so the job turnover the rows were held out for does not show. Since Vahid's review of #1663 (María's call of 2026-11-18), the count adds the dependent children with pay: people the FRS keeps on its child table (under 16, or aged 16 to 19 in full-time non-advanced education) are CHILD, and the spine now carries their own pay, CHILD.CHEARNS, so those in work (in_work: pay or hours above zero) count as RTI counts anyone on a payroll. The rows are the employee base of the employer NICs relief for employees under 21 (B1 of the November event-data plan's PR3, microcosm#1095); the table publishes no split at 21. This row stays a held-out check."
         },
         "axiom": {
           "metric_name": "ons/paye_rti/employees_aged_0_to_17",
@@ -49819,9 +50422,16 @@
         "concept": "uk.person.count",
         "filters": [
           {
-            "concept": "uk.income.employment.amount",
-            "operator": ">",
-            "value": 0
+            "concept": "uk.employment.status",
+            "in": [
+              "ft_employed",
+              "pt_employed",
+              "child"
+            ]
+          },
+          {
+            "concept": "uk.employment.in_work",
+            "equals": true
           },
           {
             "concept": "uk.demographics.age",
@@ -49843,9 +50453,17 @@
           "value_variable": "person_count",
           "filters": [
             {
-              "variable": "employment_income",
-              "operator": ">",
-              "value": 0
+              "variable": "employment_status",
+              "in": [
+                "FT_EMPLOYED",
+                "PT_EMPLOYED",
+                "CHILD"
+              ]
+            },
+            {
+              "variable": "in_work",
+              "operator": "==",
+              "value": true
             },
             {
               "variable": "age",
@@ -49858,7 +50476,7 @@
               "value": 24
             }
           ],
-          "notes": "ONS and HMRC Earnings and employment from PAYE Real Time Information, UK, not seasonally adjusted, October 2026 edition, Table 28 (PolicyEngine/chronicle#420 item 4): payrolled employees aged 18 to 24 by their age at payment, each month's average of daily counts, averaged over the twelve months of 2025. The model counts the people aged 18 to 24 with positive employment_income in the year, which includes anyone paid in only part of it, so it reads above a monthly average by the turnover of young people's jobs. A measured diagnostic of the employee base of the employer NICs relief for employees under 21 (B1 of the November event-data plan's PR3, microcosm#1095): at 2024-25 rules the build's relief sits 3.5 percent under HMRC's outturn, so the base is not bound (María, 2026-11-11). The table publishes no split at 21."
+          "notes": "ONS and HMRC Earnings and employment from PAYE Real Time Information, UK, not seasonally adjusted, October 2026 edition, Table 28 (PolicyEngine/chronicle#420 item 4): payrolled employees aged 18 to 24 by their age at payment, each month's average of daily counts, averaged over the twelve months of 2025. Since PolicyEngine/microcosm#1663 (María's go of 2026-11-18), the model counts its employees at the FRS interview aged 18 to 24 (employment_status FT_EMPLOYED or PT_EMPLOYED, in work), a point-in-time stock like RTI's monthly count, in place of anyone with employment income in the year: on the November builds the count at interview read at least as high as the annual one, so the job turnover the rows were held out for does not show. Since Vahid's review of #1663 (María's call of 2026-11-18), the count adds the dependent children with pay: people the FRS keeps on its child table (under 16, or aged 16 to 19 in full-time non-advanced education) are CHILD, and the spine now carries their own pay, CHILD.CHEARNS, so those in work (in_work: pay or hours above zero) count as RTI counts anyone on a payroll. The rows are the employee base of the employer NICs relief for employees under 21 (B1 of the November event-data plan's PR3, microcosm#1095); the table publishes no split at 21. This row binds since #1663."
         },
         "axiom": {
           "metric_name": "ons/paye_rti/employees_aged_18_to_24",
@@ -49901,6 +50519,503 @@
       "label": "Payrolled employees aged 18 to 24 (PAYE RTI)",
       "value_operation": "monthly_window_average",
       "period_match_policy": "source_window"
+    },
+    {
+      "target_id": "ons.paye_rti.pay_aged_18_to_24",
+      "family": "ons_employment",
+      "geography_levels": [
+        "country"
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.income.employment.amount",
+        "filters": [
+          {
+            "concept": "uk.employment.status",
+            "in": [
+              "ft_employed",
+              "pt_employed",
+              "child"
+            ]
+          },
+          {
+            "concept": "uk.employment.in_work",
+            "equals": true
+          },
+          {
+            "concept": "uk.demographics.age",
+            "operator": ">=",
+            "value": 18
+          },
+          {
+            "concept": "uk.demographics.age",
+            "operator": "<=",
+            "value": 24
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "from_entity": "person",
+          "map_to": "household",
+          "metric_name": "ons/paye_rti/pay_aged_18_to_24",
+          "value_variable": "employment_income",
+          "filters": [
+            {
+              "variable": "employment_status",
+              "in": [
+                "FT_EMPLOYED",
+                "PT_EMPLOYED",
+                "CHILD"
+              ]
+            },
+            {
+              "variable": "in_work",
+              "operator": "==",
+              "value": true
+            },
+            {
+              "variable": "age",
+              "operator": ">=",
+              "value": 18
+            },
+            {
+              "variable": "age",
+              "operator": "<=",
+              "value": 24
+            }
+          ],
+          "notes": "ONS and HMRC Earnings and employment from PAYE Real Time Information, UK, not seasonally adjusted, October 2026 edition, Tables 28 and 30 (PolicyEngine/chronicle#420 item 4): payrolled employees aged 18 to 24 by their age at payment (Table 28, each month's average of daily counts) times their mean gross monthly pay (Table 30) times 12, for each month of 2025, averaged (monthly_window_count_x_mean): the pay bill of employees aged 18 to 24 at an annual rate. The model sums employment_income, pay before benefits in kind as RTI's gross pay is, over the base of ons.paye_rti.employees_aged_18_to_24, which binds: its employees at the FRS interview aged 18 to 24 (employment_status FT_EMPLOYED or PT_EMPLOYED) and its dependent children of that age with pay (CHILD, from CHILD.CHEARNS), each in work. A held-out check on the young pay behind the employer NICs relief for employees under 21 (PolicyEngine/microcosm#1663): with their count bound, the row reads the model's pay per young employee."
+        },
+        "axiom": {
+          "metric_name": "ons/paye_rti/pay_aged_18_to_24",
+          "status": "pending",
+          "value_rule": "uk.income.employment.amount"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "ons",
+        "source_concept": [
+          "ons.paye_rti_payrolled_employees",
+          "ons.paye_rti_mean_monthly_pay"
+        ],
+        "source_measure_id": [
+          "employees_18_to_24",
+          "mean_pay_18_to_24"
+        ],
+        "groupby_dimension": "ons.paye_rti_month",
+        "dimensions": [
+          "age_band",
+          "seasonal_adjustment"
+        ],
+        "dimension_values": {
+          "age_band": "18_to_24",
+          "seasonal_adjustment": "not_seasonally_adjusted"
+        },
+        "entity_name": "person",
+        "geography_id": "K02000001",
+        "period_type": "month",
+        "period_value": [
+          "2025-01",
+          "2025-02",
+          "2025-03",
+          "2025-04",
+          "2025-05",
+          "2025-06",
+          "2025-07",
+          "2025-08",
+          "2025-09",
+          "2025-10",
+          "2025-11",
+          "2025-12"
+        ]
+      },
+      "category_id": "ons.employment",
+      "label": "Pay of payrolled employees aged 18 to 24 (PAYE RTI)",
+      "value_operation": "monthly_window_count_x_mean",
+      "period_match_policy": "source_window",
+      "value_operands": [
+        {
+          "role": "count",
+          "concept": "ons.paye_rti_payrolled_employees"
+        },
+        {
+          "role": "mean",
+          "concept": "ons.paye_rti_mean_monthly_pay",
+          "period_factor": 12
+        }
+      ]
+    },
+    {
+      "target_id": "microcosm.centax_childcare_parents.ani_50k_to_80k",
+      "family": "centax_childcare_parents",
+      "geography_levels": [
+        "country"
+      ],
+      "calibration_lines": [
+        "national"
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "observation_basis": "fiscal_year_flow",
+        "filters": [
+          {
+            "concept": "uk.childcare.centax_parent_of_eligible_3_4_year_old",
+            "equals": 1
+          },
+          {
+            "concept": "uk.income.adjusted_net.amount",
+            "operator": ">",
+            "value": 61686
+          },
+          {
+            "concept": "uk.income.adjusted_net.amount",
+            "operator": "<=",
+            "value": 98698
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "microcosm/centax_childcare_parents/ani_50k_to_80k",
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "filters": [
+            {
+              "variable": "centax_parent_of_eligible_3_4_year_old",
+              "equals": 1
+            },
+            {
+              "variable": "adjusted_net_income_annual",
+              "operator": ">",
+              "value": 61686
+            },
+            {
+              "variable": "adjusted_net_income_annual",
+              "operator": "<=",
+              "value": 98698
+            }
+          ],
+          "notes": "One of the six CenTax parent cells (microcosm#1399). centax_parent_of_eligible_3_4_year_old is 1 for an adult (not an HBAI dependent child) of a benefit unit with a dependent child in England whose DfE age (the model year less birth_year, as uk_runtime/dfe_spring_term.py keys it) is 3, 4 or 5 and whose early_years_term_share_before_school exceeds a sixth: a child age-eligible for the universal hours in at least one of the year's three terms, as CenTax counts it. The DfE caseloads read the same age and term share but count the spring term only (share above a half). adjusted_net_income_annual is the year's ANI on the annual-income simulation, because HMRC's data count what each parent received in the tax year. The edges are CenTax's 2021-22 pounds aged to the calibration year by the OBR average earnings index policyengine-uk carries, rounded to whole pounds; the derived-facts loader refuses a resource whose edges differ."
+        },
+        "axiom": {
+          "metric_name": "microcosm/centax_childcare_parents/ani_50k_to_80k",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "microcosm",
+        "source_measure_id": "parents_of_eligible_3_4_year_olds",
+        "record_set_spec_id": "uk.centax_childcare_parents.ani_50k_to_80k.v1"
+      },
+      "category_id": "microcosm.centax_childcare_parents",
+      "label": "Parents of age-eligible 3- and 4-year-olds, ANI over £50,000 to £80,000 (2021-22 pounds)",
+      "selector_note": "Microcosm-derived counts (uk/centax_childcare_parent_facts.json, built by tools/build_uk_centax_childcare_parent_facts.py from CenTax's data for the charts of Advani, Flew, Pepin-Hall and Summers 2026, Removing the £100,000 childcare cliff-edge, which Chronicle registers raw-only as centax-childcare-cliff-edge-2026; the builder checks the workbook's bytes against that registration). Each value is a share CenTax published from HMRC's 2021-22 tabulations (Figures 3.1, 3.3, 3.6 and 3.7) of the parents with ANI in (£50k, £200k], times the baseline build's own parents in that range aged to the calibration year, so the cells set the shape of the distribution above £50k and leave its level where the baseline put it. The range starts at £50k because CenTax counts the taxpayers HMRC's PAYE and Self Assessment data hold: a parent whose only income is savings interest or a taxable benefit has positive ANI in the model but no such record, and almost all of them sit below £50k, so a share of (0, £200k] would have scaled every cell up with them. The band up to £50k is a diagnostic (tools/diagnose_uk_centax_parents.py), not a target. The bands are wide on purpose: in 2021-22, with the cliff at £100k, the (£80k, £120k] band held both the parents who bunched below it and those they came from above it, and the FRS has too few effective households above £80k to bind narrower bins. Aged to the calibration year, though, that band and the split band start at £98,698 while the cliff stays at £100k, so a parent who bunches that year to below £98,698 leaves them for the band below. Their counts therefore assume no bunching under the frozen cliff, and lean high by about the parents who bunch below that edge: CenTax estimates 2,610 bunching parents of 3- and 4-year-olds in 2022 (p. 22). The edges are aged by average earnings because the spine's incomes are, so each cell keeps its place in the distribution. The three splits cover (£80k, £150k], the widest band every split figure covers. Its top edge was the additional-rate threshold in 2021-22, and Figures 3.3 and 3.7 show a spike in the last bin; aged to £185,059 it marks no 2025-26 threshold, while the £125,140 additional-rate threshold falls inside the band, so the band holds that bin's extra mass. London binds; the South excluding London and the North and Midlands are diagnostics, because Figure 3.7 does not list its regions and the East of England's place in the South is inferred. Figure 3.7 pools the tax years 2018-19 to 2021-22 in nominal pounds, so London's share of the band is a pooled share held for 2021-22's band. England only: CenTax tabulates England's free hours. CenTax finds parents through childcare accounts (2018-2025), PAYE parental leave (from 2014-15) and address matching of partners (pp. 12-13 and Appendix A, Figure A.1), so it misses couples with none of these, mostly self-employed or company-owning parents over £100k; the report says this understates parents above £100k relative to those below, so the upper cells may lean low. CenTax's model outputs (the bunching estimates of Tables 3.1, 3.2 and 4.1, frictions, elasticities, marginal bunchers and costs) never enter. Bound on the national line only (calibration_lines); the local line drops the rows."
+    },
+    {
+      "target_id": "microcosm.centax_childcare_parents.ani_80k_to_120k",
+      "family": "centax_childcare_parents",
+      "geography_levels": [
+        "country"
+      ],
+      "calibration_lines": [
+        "national"
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "observation_basis": "fiscal_year_flow",
+        "filters": [
+          {
+            "concept": "uk.childcare.centax_parent_of_eligible_3_4_year_old",
+            "equals": 1
+          },
+          {
+            "concept": "uk.income.adjusted_net.amount",
+            "operator": ">",
+            "value": 98698
+          },
+          {
+            "concept": "uk.income.adjusted_net.amount",
+            "operator": "<=",
+            "value": 148048
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "microcosm/centax_childcare_parents/ani_80k_to_120k",
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "filters": [
+            {
+              "variable": "centax_parent_of_eligible_3_4_year_old",
+              "equals": 1
+            },
+            {
+              "variable": "adjusted_net_income_annual",
+              "operator": ">",
+              "value": 98698
+            },
+            {
+              "variable": "adjusted_net_income_annual",
+              "operator": "<=",
+              "value": 148048
+            }
+          ],
+          "notes": "One of the six CenTax parent cells (microcosm#1399). centax_parent_of_eligible_3_4_year_old is 1 for an adult (not an HBAI dependent child) of a benefit unit with a dependent child in England whose DfE age (the model year less birth_year, as uk_runtime/dfe_spring_term.py keys it) is 3, 4 or 5 and whose early_years_term_share_before_school exceeds a sixth: a child age-eligible for the universal hours in at least one of the year's three terms, as CenTax counts it. The DfE caseloads read the same age and term share but count the spring term only (share above a half). adjusted_net_income_annual is the year's ANI on the annual-income simulation, because HMRC's data count what each parent received in the tax year. The edges are CenTax's 2021-22 pounds aged to the calibration year by the OBR average earnings index policyengine-uk carries, rounded to whole pounds; the derived-facts loader refuses a resource whose edges differ."
+        },
+        "axiom": {
+          "metric_name": "microcosm/centax_childcare_parents/ani_80k_to_120k",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "microcosm",
+        "source_measure_id": "parents_of_eligible_3_4_year_olds",
+        "record_set_spec_id": "uk.centax_childcare_parents.ani_80k_to_120k.v1"
+      },
+      "category_id": "microcosm.centax_childcare_parents",
+      "label": "Parents of age-eligible 3- and 4-year-olds, ANI over £80,000 to £120,000 (2021-22 pounds)",
+      "selector_note": "Microcosm-derived counts (uk/centax_childcare_parent_facts.json, built by tools/build_uk_centax_childcare_parent_facts.py from CenTax's data for the charts of Advani, Flew, Pepin-Hall and Summers 2026, Removing the £100,000 childcare cliff-edge, which Chronicle registers raw-only as centax-childcare-cliff-edge-2026; the builder checks the workbook's bytes against that registration). Each value is a share CenTax published from HMRC's 2021-22 tabulations (Figures 3.1, 3.3, 3.6 and 3.7) of the parents with ANI in (£50k, £200k], times the baseline build's own parents in that range aged to the calibration year, so the cells set the shape of the distribution above £50k and leave its level where the baseline put it. The range starts at £50k because CenTax counts the taxpayers HMRC's PAYE and Self Assessment data hold: a parent whose only income is savings interest or a taxable benefit has positive ANI in the model but no such record, and almost all of them sit below £50k, so a share of (0, £200k] would have scaled every cell up with them. The band up to £50k is a diagnostic (tools/diagnose_uk_centax_parents.py), not a target. The bands are wide on purpose: in 2021-22, with the cliff at £100k, the (£80k, £120k] band held both the parents who bunched below it and those they came from above it, and the FRS has too few effective households above £80k to bind narrower bins. Aged to the calibration year, though, that band and the split band start at £98,698 while the cliff stays at £100k, so a parent who bunches that year to below £98,698 leaves them for the band below. Their counts therefore assume no bunching under the frozen cliff, and lean high by about the parents who bunch below that edge: CenTax estimates 2,610 bunching parents of 3- and 4-year-olds in 2022 (p. 22). The edges are aged by average earnings because the spine's incomes are, so each cell keeps its place in the distribution. The three splits cover (£80k, £150k], the widest band every split figure covers. Its top edge was the additional-rate threshold in 2021-22, and Figures 3.3 and 3.7 show a spike in the last bin; aged to £185,059 it marks no 2025-26 threshold, while the £125,140 additional-rate threshold falls inside the band, so the band holds that bin's extra mass. London binds; the South excluding London and the North and Midlands are diagnostics, because Figure 3.7 does not list its regions and the East of England's place in the South is inferred. Figure 3.7 pools the tax years 2018-19 to 2021-22 in nominal pounds, so London's share of the band is a pooled share held for 2021-22's band. England only: CenTax tabulates England's free hours. CenTax finds parents through childcare accounts (2018-2025), PAYE parental leave (from 2014-15) and address matching of partners (pp. 12-13 and Appendix A, Figure A.1), so it misses couples with none of these, mostly self-employed or company-owning parents over £100k; the report says this understates parents above £100k relative to those below, so the upper cells may lean low. CenTax's model outputs (the bunching estimates of Tables 3.1, 3.2 and 4.1, frictions, elasticities, marginal bunchers and costs) never enter. Bound on the national line only (calibration_lines); the local line drops the rows."
+    },
+    {
+      "target_id": "microcosm.centax_childcare_parents.ani_120k_to_200k",
+      "family": "centax_childcare_parents",
+      "geography_levels": [
+        "country"
+      ],
+      "calibration_lines": [
+        "national"
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "observation_basis": "fiscal_year_flow",
+        "filters": [
+          {
+            "concept": "uk.childcare.centax_parent_of_eligible_3_4_year_old",
+            "equals": 1
+          },
+          {
+            "concept": "uk.income.adjusted_net.amount",
+            "operator": ">",
+            "value": 148048
+          },
+          {
+            "concept": "uk.income.adjusted_net.amount",
+            "operator": "<=",
+            "value": 246746
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "microcosm/centax_childcare_parents/ani_120k_to_200k",
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "filters": [
+            {
+              "variable": "centax_parent_of_eligible_3_4_year_old",
+              "equals": 1
+            },
+            {
+              "variable": "adjusted_net_income_annual",
+              "operator": ">",
+              "value": 148048
+            },
+            {
+              "variable": "adjusted_net_income_annual",
+              "operator": "<=",
+              "value": 246746
+            }
+          ],
+          "notes": "One of the six CenTax parent cells (microcosm#1399). centax_parent_of_eligible_3_4_year_old is 1 for an adult (not an HBAI dependent child) of a benefit unit with a dependent child in England whose DfE age (the model year less birth_year, as uk_runtime/dfe_spring_term.py keys it) is 3, 4 or 5 and whose early_years_term_share_before_school exceeds a sixth: a child age-eligible for the universal hours in at least one of the year's three terms, as CenTax counts it. The DfE caseloads read the same age and term share but count the spring term only (share above a half). adjusted_net_income_annual is the year's ANI on the annual-income simulation, because HMRC's data count what each parent received in the tax year. The edges are CenTax's 2021-22 pounds aged to the calibration year by the OBR average earnings index policyengine-uk carries, rounded to whole pounds; the derived-facts loader refuses a resource whose edges differ."
+        },
+        "axiom": {
+          "metric_name": "microcosm/centax_childcare_parents/ani_120k_to_200k",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "microcosm",
+        "source_measure_id": "parents_of_eligible_3_4_year_olds",
+        "record_set_spec_id": "uk.centax_childcare_parents.ani_120k_to_200k.v1"
+      },
+      "category_id": "microcosm.centax_childcare_parents",
+      "label": "Parents of age-eligible 3- and 4-year-olds, ANI over £120,000 to £200,000 (2021-22 pounds)",
+      "selector_note": "Microcosm-derived counts (uk/centax_childcare_parent_facts.json, built by tools/build_uk_centax_childcare_parent_facts.py from CenTax's data for the charts of Advani, Flew, Pepin-Hall and Summers 2026, Removing the £100,000 childcare cliff-edge, which Chronicle registers raw-only as centax-childcare-cliff-edge-2026; the builder checks the workbook's bytes against that registration). Each value is a share CenTax published from HMRC's 2021-22 tabulations (Figures 3.1, 3.3, 3.6 and 3.7) of the parents with ANI in (£50k, £200k], times the baseline build's own parents in that range aged to the calibration year, so the cells set the shape of the distribution above £50k and leave its level where the baseline put it. The range starts at £50k because CenTax counts the taxpayers HMRC's PAYE and Self Assessment data hold: a parent whose only income is savings interest or a taxable benefit has positive ANI in the model but no such record, and almost all of them sit below £50k, so a share of (0, £200k] would have scaled every cell up with them. The band up to £50k is a diagnostic (tools/diagnose_uk_centax_parents.py), not a target. The bands are wide on purpose: in 2021-22, with the cliff at £100k, the (£80k, £120k] band held both the parents who bunched below it and those they came from above it, and the FRS has too few effective households above £80k to bind narrower bins. Aged to the calibration year, though, that band and the split band start at £98,698 while the cliff stays at £100k, so a parent who bunches that year to below £98,698 leaves them for the band below. Their counts therefore assume no bunching under the frozen cliff, and lean high by about the parents who bunch below that edge: CenTax estimates 2,610 bunching parents of 3- and 4-year-olds in 2022 (p. 22). The edges are aged by average earnings because the spine's incomes are, so each cell keeps its place in the distribution. The three splits cover (£80k, £150k], the widest band every split figure covers. Its top edge was the additional-rate threshold in 2021-22, and Figures 3.3 and 3.7 show a spike in the last bin; aged to £185,059 it marks no 2025-26 threshold, while the £125,140 additional-rate threshold falls inside the band, so the band holds that bin's extra mass. London binds; the South excluding London and the North and Midlands are diagnostics, because Figure 3.7 does not list its regions and the East of England's place in the South is inferred. Figure 3.7 pools the tax years 2018-19 to 2021-22 in nominal pounds, so London's share of the band is a pooled share held for 2021-22's band. England only: CenTax tabulates England's free hours. CenTax finds parents through childcare accounts (2018-2025), PAYE parental leave (from 2014-15) and address matching of partners (pp. 12-13 and Appendix A, Figure A.1), so it misses couples with none of these, mostly self-employed or company-owning parents over £100k; the report says this understates parents above £100k relative to those below, so the upper cells may lean low. CenTax's model outputs (the bunching estimates of Tables 3.1, 3.2 and 4.1, frictions, elasticities, marginal bunchers and costs) never enter. Bound on the national line only (calibration_lines); the local line drops the rows."
+    },
+    {
+      "target_id": "microcosm.centax_childcare_parents.female_ani_80k_to_150k",
+      "family": "centax_childcare_parents",
+      "geography_levels": [
+        "country"
+      ],
+      "calibration_lines": [
+        "national"
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "observation_basis": "fiscal_year_flow",
+        "filters": [
+          {
+            "concept": "uk.childcare.centax_parent_of_eligible_3_4_year_old",
+            "equals": 1
+          },
+          {
+            "concept": "uk.income.adjusted_net.amount",
+            "operator": ">",
+            "value": 98698
+          },
+          {
+            "concept": "uk.income.adjusted_net.amount",
+            "operator": "<=",
+            "value": 185059
+          },
+          {
+            "concept": "uk.demographics.gender",
+            "equals": "FEMALE"
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "microcosm/centax_childcare_parents/female_ani_80k_to_150k",
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "filters": [
+            {
+              "variable": "centax_parent_of_eligible_3_4_year_old",
+              "equals": 1
+            },
+            {
+              "variable": "adjusted_net_income_annual",
+              "operator": ">",
+              "value": 98698
+            },
+            {
+              "variable": "adjusted_net_income_annual",
+              "operator": "<=",
+              "value": 185059
+            },
+            {
+              "variable": "gender",
+              "equals": "FEMALE"
+            }
+          ],
+          "notes": "One of the six CenTax parent cells (microcosm#1399). centax_parent_of_eligible_3_4_year_old is 1 for an adult (not an HBAI dependent child) of a benefit unit with a dependent child in England whose DfE age (the model year less birth_year, as uk_runtime/dfe_spring_term.py keys it) is 3, 4 or 5 and whose early_years_term_share_before_school exceeds a sixth: a child age-eligible for the universal hours in at least one of the year's three terms, as CenTax counts it. The DfE caseloads read the same age and term share but count the spring term only (share above a half). adjusted_net_income_annual is the year's ANI on the annual-income simulation, because HMRC's data count what each parent received in the tax year. The edges are CenTax's 2021-22 pounds aged to the calibration year by the OBR average earnings index policyengine-uk carries, rounded to whole pounds; the derived-facts loader refuses a resource whose edges differ."
+        },
+        "axiom": {
+          "metric_name": "microcosm/centax_childcare_parents/female_ani_80k_to_150k",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "microcosm",
+        "source_measure_id": "parents_of_eligible_3_4_year_olds",
+        "record_set_spec_id": "uk.centax_childcare_parents.female_ani_80k_to_150k.v1"
+      },
+      "category_id": "microcosm.centax_childcare_parents",
+      "label": "Parents of age-eligible 3- and 4-year-olds, women, ANI over £80,000 to £150,000 (2021-22 pounds)",
+      "selector_note": "Microcosm-derived counts (uk/centax_childcare_parent_facts.json, built by tools/build_uk_centax_childcare_parent_facts.py from CenTax's data for the charts of Advani, Flew, Pepin-Hall and Summers 2026, Removing the £100,000 childcare cliff-edge, which Chronicle registers raw-only as centax-childcare-cliff-edge-2026; the builder checks the workbook's bytes against that registration). Each value is a share CenTax published from HMRC's 2021-22 tabulations (Figures 3.1, 3.3, 3.6 and 3.7) of the parents with ANI in (£50k, £200k], times the baseline build's own parents in that range aged to the calibration year, so the cells set the shape of the distribution above £50k and leave its level where the baseline put it. The range starts at £50k because CenTax counts the taxpayers HMRC's PAYE and Self Assessment data hold: a parent whose only income is savings interest or a taxable benefit has positive ANI in the model but no such record, and almost all of them sit below £50k, so a share of (0, £200k] would have scaled every cell up with them. The band up to £50k is a diagnostic (tools/diagnose_uk_centax_parents.py), not a target. The bands are wide on purpose: in 2021-22, with the cliff at £100k, the (£80k, £120k] band held both the parents who bunched below it and those they came from above it, and the FRS has too few effective households above £80k to bind narrower bins. Aged to the calibration year, though, that band and the split band start at £98,698 while the cliff stays at £100k, so a parent who bunches that year to below £98,698 leaves them for the band below. Their counts therefore assume no bunching under the frozen cliff, and lean high by about the parents who bunch below that edge: CenTax estimates 2,610 bunching parents of 3- and 4-year-olds in 2022 (p. 22). The edges are aged by average earnings because the spine's incomes are, so each cell keeps its place in the distribution. The three splits cover (£80k, £150k], the widest band every split figure covers. Its top edge was the additional-rate threshold in 2021-22, and Figures 3.3 and 3.7 show a spike in the last bin; aged to £185,059 it marks no 2025-26 threshold, while the £125,140 additional-rate threshold falls inside the band, so the band holds that bin's extra mass. London binds; the South excluding London and the North and Midlands are diagnostics, because Figure 3.7 does not list its regions and the East of England's place in the South is inferred. Figure 3.7 pools the tax years 2018-19 to 2021-22 in nominal pounds, so London's share of the band is a pooled share held for 2021-22's band. England only: CenTax tabulates England's free hours. CenTax finds parents through childcare accounts (2018-2025), PAYE parental leave (from 2014-15) and address matching of partners (pp. 12-13 and Appendix A, Figure A.1), so it misses couples with none of these, mostly self-employed or company-owning parents over £100k; the report says this understates parents above £100k relative to those below, so the upper cells may lean low. CenTax's model outputs (the bunching estimates of Tables 3.1, 3.2 and 4.1, frictions, elasticities, marginal bunchers and costs) never enter. Bound on the national line only (calibration_lines); the local line drops the rows."
+    },
+    {
+      "target_id": "microcosm.centax_childcare_parents.london_ani_80k_to_150k",
+      "family": "centax_childcare_parents",
+      "geography_levels": [
+        "country"
+      ],
+      "calibration_lines": [
+        "national"
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "observation_basis": "fiscal_year_flow",
+        "filters": [
+          {
+            "concept": "uk.childcare.centax_parent_of_eligible_3_4_year_old",
+            "equals": 1
+          },
+          {
+            "concept": "uk.income.adjusted_net.amount",
+            "operator": ">",
+            "value": 98698
+          },
+          {
+            "concept": "uk.income.adjusted_net.amount",
+            "operator": "<=",
+            "value": 185059
+          },
+          {
+            "concept": "uk.geography.region",
+            "in": [
+              "LONDON"
+            ]
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "microcosm/centax_childcare_parents/london_ani_80k_to_150k",
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "filters": [
+            {
+              "variable": "centax_parent_of_eligible_3_4_year_old",
+              "equals": 1
+            },
+            {
+              "variable": "adjusted_net_income_annual",
+              "operator": ">",
+              "value": 98698
+            },
+            {
+              "variable": "adjusted_net_income_annual",
+              "operator": "<=",
+              "value": 185059
+            },
+            {
+              "variable": "region",
+              "in": [
+                "LONDON"
+              ]
+            }
+          ],
+          "notes": "One of the six CenTax parent cells (microcosm#1399). centax_parent_of_eligible_3_4_year_old is 1 for an adult (not an HBAI dependent child) of a benefit unit with a dependent child in England whose DfE age (the model year less birth_year, as uk_runtime/dfe_spring_term.py keys it) is 3, 4 or 5 and whose early_years_term_share_before_school exceeds a sixth: a child age-eligible for the universal hours in at least one of the year's three terms, as CenTax counts it. The DfE caseloads read the same age and term share but count the spring term only (share above a half). adjusted_net_income_annual is the year's ANI on the annual-income simulation, because HMRC's data count what each parent received in the tax year. The edges are CenTax's 2021-22 pounds aged to the calibration year by the OBR average earnings index policyengine-uk carries, rounded to whole pounds; the derived-facts loader refuses a resource whose edges differ."
+        },
+        "axiom": {
+          "metric_name": "microcosm/centax_childcare_parents/london_ani_80k_to_150k",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "microcosm",
+        "source_measure_id": "parents_of_eligible_3_4_year_olds",
+        "record_set_spec_id": "uk.centax_childcare_parents.london_ani_80k_to_150k.v1"
+      },
+      "category_id": "microcosm.centax_childcare_parents",
+      "label": "Parents of age-eligible 3- and 4-year-olds, London, ANI over £80,000 to £150,000 (2021-22 pounds)",
+      "selector_note": "Microcosm-derived counts (uk/centax_childcare_parent_facts.json, built by tools/build_uk_centax_childcare_parent_facts.py from CenTax's data for the charts of Advani, Flew, Pepin-Hall and Summers 2026, Removing the £100,000 childcare cliff-edge, which Chronicle registers raw-only as centax-childcare-cliff-edge-2026; the builder checks the workbook's bytes against that registration). Each value is a share CenTax published from HMRC's 2021-22 tabulations (Figures 3.1, 3.3, 3.6 and 3.7) of the parents with ANI in (£50k, £200k], times the baseline build's own parents in that range aged to the calibration year, so the cells set the shape of the distribution above £50k and leave its level where the baseline put it. The range starts at £50k because CenTax counts the taxpayers HMRC's PAYE and Self Assessment data hold: a parent whose only income is savings interest or a taxable benefit has positive ANI in the model but no such record, and almost all of them sit below £50k, so a share of (0, £200k] would have scaled every cell up with them. The band up to £50k is a diagnostic (tools/diagnose_uk_centax_parents.py), not a target. The bands are wide on purpose: in 2021-22, with the cliff at £100k, the (£80k, £120k] band held both the parents who bunched below it and those they came from above it, and the FRS has too few effective households above £80k to bind narrower bins. Aged to the calibration year, though, that band and the split band start at £98,698 while the cliff stays at £100k, so a parent who bunches that year to below £98,698 leaves them for the band below. Their counts therefore assume no bunching under the frozen cliff, and lean high by about the parents who bunch below that edge: CenTax estimates 2,610 bunching parents of 3- and 4-year-olds in 2022 (p. 22). The edges are aged by average earnings because the spine's incomes are, so each cell keeps its place in the distribution. The three splits cover (£80k, £150k], the widest band every split figure covers. Its top edge was the additional-rate threshold in 2021-22, and Figures 3.3 and 3.7 show a spike in the last bin; aged to £185,059 it marks no 2025-26 threshold, while the £125,140 additional-rate threshold falls inside the band, so the band holds that bin's extra mass. London binds; the South excluding London and the North and Midlands are diagnostics, because Figure 3.7 does not list its regions and the East of England's place in the South is inferred. Figure 3.7 pools the tax years 2018-19 to 2021-22 in nominal pounds, so London's share of the band is a pooled share held for 2021-22's band. England only: CenTax tabulates England's free hours. CenTax finds parents through childcare accounts (2018-2025), PAYE parental leave (from 2014-15) and address matching of partners (pp. 12-13 and Appendix A, Figure A.1), so it misses couples with none of these, mostly self-employed or company-owning parents over £100k; the report says this understates parents above £100k relative to those below, so the upper cells may lean low. CenTax's model outputs (the bunching estimates of Tables 3.1, 3.2 and 4.1, frictions, elasticities, marginal bunchers and costs) never enter. Bound on the national line only (calibration_lines); the local line drops the rows."
     },
     {
       "target_id": "hmrc.self_employment_income.amount",
@@ -54311,6 +55426,10 @@
       "hmrc.benefits_in_kind": {
         "provider_id": "hmrc",
         "label": "Benefits in kind"
+      },
+      "microcosm.centax_childcare_parents": {
+        "provider_id": "microcosm",
+        "label": "Parents of 3- and 4-year-olds by income (CenTax)"
       }
     }
   }

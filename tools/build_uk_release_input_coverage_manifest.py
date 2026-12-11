@@ -104,7 +104,7 @@ ENGINE_DERIVED_EXCLUSIONS: dict[str, dict[str, str]] = {
         "reason": ENGINE_DERIVED_EXCLUSION_REASON,
         "tracking_note": (
             "microcosm#1095 (P1 of the November event-data plan): "
-            "policyengine-uk 2.177.7 derives pip_dl_category from "
+            "policyengine-uk 2.180.0 derives pip_dl_category from "
             "pip_dl_points (8 points for the standard rate, 12 for the "
             "enhanced) where no category is supplied for the year; the "
             "pip_points stage stores the points within the stored award, and "
@@ -118,7 +118,7 @@ ENGINE_DERIVED_EXCLUSIONS: dict[str, dict[str, str]] = {
         "reason": ENGINE_DERIVED_EXCLUSION_REASON,
         "tracking_note": (
             "microcosm#1095 (P1 of the November event-data plan): "
-            "policyengine-uk 2.177.7 derives pip_m_category from pip_m_points "
+            "policyengine-uk 2.180.0 derives pip_m_category from pip_m_points "
             "(8 points for the standard rate, 12 for the enhanced) where no "
             "category is supplied for the year; the pip_points stage stores "
             "the points within the stored award, and the release and "
@@ -132,7 +132,7 @@ ENGINE_DERIVED_EXCLUSIONS: dict[str, dict[str, str]] = {
         "reason": ENGINE_DERIVED_EXCLUSION_REASON,
         "tracking_note": (
             "microcosm#1095 (A4 of the November event-data plan's PR3): "
-            "policyengine-uk 2.177.7 derives is_severely_disabled_for_benefits "
+            "policyengine-uk 2.180.0 derives is_severely_disabled_for_benefits "
             "from the DLA care, PIP daily living and Attendance Allowance "
             "categories and Armed Forces Independence Payment; frs_disability "
             "no longer stores it, so a change to PIP's points thresholds "
@@ -170,12 +170,12 @@ EFFECTIVE_MASS_COVERAGE = {
 #: these beyond the reference's own list (microcosm#1095, P1).
 ENGINE_DERIVED_SINCE_REFERENCE: dict[str, str] = {
     "pip_dl_category": (
-        "policyengine-uk 2.177.7, variables/input/pip_dl_category.py through "
+        "policyengine-uk 2.180.0, variables/input/pip_dl_category.py through "
         "utils/pip.py pip_category: from pip_dl_points where no category is "
         "supplied for the year"
     ),
     "pip_m_category": (
-        "policyengine-uk 2.177.7, variables/input/pip_m_category.py through "
+        "policyengine-uk 2.180.0, variables/input/pip_m_category.py through "
         "utils/pip.py pip_category: from pip_m_points where no category is "
         "supplied for the year"
     ),
@@ -953,6 +953,16 @@ def build_manifest(
         },
         "effective_mass_coverage": EFFECTIVE_MASS_COVERAGE,
         "family_coverage": {
+            # The geographic expansion gives every household K clones that
+            # split its design weight equally (microcosm#931). Its one mass
+            # record keeps the household total to the split's rounding at any
+            # K, one clone included. The record's reason names no K, and the
+            # stage's transform refuses a declared reason other than it, so
+            # the terminal gate demands that receipt like any other stage's.
+            "geographic_expand": _source_stage_family_coverage_contract(
+                stage_name="geographic_expand",
+                candidate_source=candidate_source,
+            ),
             "cgt_incidence_clone": _source_stage_family_coverage_contract(
                 stage_name="cgt_incidence_clone",
                 candidate_source=candidate_source,
@@ -1006,6 +1016,26 @@ def build_manifest(
             "hmrc_spi_income": _hmrc_family_coverage_contract(
                 candidate_source=candidate_source
             ),
+            # Great Britain private renters' rents are read off their BRMA's
+            # list in the spine (microcosm#931); the stage rewrites rent only
+            # and records its own conservation receipt.
+            "private_rent": _source_stage_family_coverage_contract(
+                stage_name="private_rent",
+                candidate_source=candidate_source,
+            ),
+            # Great Britain council tax is priced at each household's drawn
+            # local authority just before the WAS chain (microcosm#931); the
+            # stage rewrites the bill, the rebate and the reported reduction
+            # in place, keeps the paid bill from before, and records its own
+            # conservation receipt.
+            "council_tax_localise": _source_stage_family_coverage_contract(
+                stage_name="council_tax_localise",
+                candidate_source=candidate_source,
+            ),
+            # The WAS chain reads England and Wales home values off each
+            # owner's constituency inside the stage (microcosm#931), so the
+            # family carries the draw it keeps beside them; the retired
+            # regional_home_values family went with that stage.
             "was_wealth": _source_stage_family_coverage_contract(
                 stage_name="was_wealth",
                 candidate_source=candidate_source,
@@ -1024,6 +1054,12 @@ def build_manifest(
                 stage_name="uc_limited_capability",
                 candidate_source=candidate_source,
             ),
+            # B1 of microcosm#1710: the housing costs element claim flag, from
+            # DWP's award statement on linked claims.
+            "uc_housing_costs_claim": _source_stage_family_coverage_contract(
+                stage_name="uc_housing_costs_claim",
+                candidate_source=candidate_source,
+            ),
             # microcosm#1095 (P1): the PIP points, drawn within the stored awards.
             "pip_points": _source_stage_family_coverage_contract(
                 stage_name="pip_points",
@@ -1031,6 +1067,12 @@ def build_manifest(
             ),
             "trading_allowance_receipts": _source_stage_family_coverage_contract(
                 stage_name="trading_allowance_receipts",
+                candidate_source=candidate_source,
+            ),
+            # microcosm#1095: UC's new-claimant health element draw, by claim
+            # recency within the units paid the LCWRA element.
+            "uc_new_claimant_draw": _source_stage_family_coverage_contract(
+                stage_name="uc_new_claimant_draw",
                 candidate_source=candidate_source,
             ),
             # PolicyEngine/uk-autumn-budget-dashboard-2026#316: the company cars
@@ -1049,10 +1091,6 @@ def build_manifest(
             ),
             "property_components": _source_stage_family_coverage_contract(
                 stage_name="property_components",
-                candidate_source=candidate_source,
-            ),
-            "regional_home_values": _source_stage_family_coverage_contract(
-                stage_name="regional_home_values",
                 candidate_source=candidate_source,
             ),
             "property_purchases": _source_stage_family_coverage_contract(

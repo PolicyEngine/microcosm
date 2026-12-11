@@ -80,7 +80,7 @@ def artifact():
 
 @pytest.fixture(scope="module")
 def operand_facts(artifact):
-    keys = {f"ledger.aggregate_fact.v2:{suffix}" for _, _, suffix, _ in _OPERANDS}
+    keys = {f"ledger.aggregate_fact.v2:{suffix}" for _, suffix, _ in _OPERANDS}
     keys.add("ledger.aggregate_fact.v2:aba7d3d54489b068116e6a25")
     return tuple(fact for fact in artifact.facts if fact["aggregate_fact_key"] in keys)
 
@@ -165,9 +165,9 @@ def test_all_nine_factors_and_observed_diagnostic_are_exact(factor_id, operand_f
 
 
 def test_each_reviewed_operand_resolves_once_with_exact_lexical_evidence(artifact):
-    for line, period, suffix, expected in _OPERANDS:
-        fact = artifact.facts[line - 1]
-        assert fact["aggregate_fact_key"] == f"ledger.aggregate_fact.v2:{suffix}"
+    facts = {fact["aggregate_fact_key"]: fact for fact in artifact.facts}
+    for period, suffix, expected in _OPERANDS:
+        fact = facts[f"ledger.aggregate_fact.v2:{suffix}"]
         assert fact["period"]["value"] == period
         assert fact["value"].lexical_token == expected
     checked = set()
@@ -225,7 +225,7 @@ def test_treasury_fy2027_source_column_uses_chronicle_2026_and_2027_refuses(
 def _p1_numerators(declaration):
     """A P1 factor's numerator under one half-even rounding, and what truncation
     or an intermediate rounding would declare instead, all in millionths."""
-    value = {period: Decimal(text) for _, period, _, text in _OPERANDS}
+    value = {period: Decimal(text) for period, _, text in _OPERANDS}
     sources = [
         row["selector"]["period_value"] for row in declaration["source_schedule"]
     ]

@@ -65,6 +65,74 @@ def test_manifest_files_refuses_a_manifest_without_files(tmp_path: Path) -> None
         manifest_files(path)
 
 
+def test_unique_keys_refuses_a_key_given_twice(tmp_path: Path) -> None:
+    """By default YAML's safe loader keeps a repeated key's last value, as
+    before; with unique_keys the manifest is refused, at any depth."""
+    path = tmp_path / "manifest.yaml"
+    path.write_text(
+        "package_id: x\nfiles:\n  data:\n    filename: a.csv\n"
+        "  data:\n    filename: b.csv\n",
+        encoding="utf-8",
+    )
+    _, files = manifest_files(path)
+    assert files == {"data": {"filename": "b.csv"}}
+    with pytest.raises(ValueError, match="'data' given twice"):
+        manifest_files(path, unique_keys=True)
+    path.write_text(
+        "package_id: x\npackage_id: y\nfiles:\n  data:\n    filename: a.csv\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="'package_id' given twice"):
+        manifest_files(path, unique_keys=True)
+    path.write_text("package_id: x\nfiles:\n  data:\n    filename: a.csv\n")
+    manifest, files = manifest_files(path, unique_keys=True)
+    assert (manifest["package_id"], files) == ("x", {"data": {"filename": "a.csv"}})
+    path.write_text("- a\n- b\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a YAML mapping"):
+        manifest_files(path, unique_keys=True)
+
+
+def test_unique_keys_refuses_entries_that_collapse_to_one(tmp_path: Path) -> None:
+    """A file entry written as a list of pairs, or two file keys with one
+    spelling as text, would read as one entry with the last value; by
+    default they still do, and with unique_keys they are refused."""
+    path = tmp_path / "manifest.yaml"
+    path.write_text(
+        "package_id: x\nfiles:\n  data:\n"
+        "    - [filename, a.csv]\n    - [filename, b.csv]\n",
+        encoding="utf-8",
+    )
+    assert manifest_files(path)[1] == {"data": {"filename": "b.csv"}}
+    with pytest.raises(ValueError, match="'data' is not a mapping"):
+        manifest_files(path, unique_keys=True)
+    path.write_text(
+        "package_id: x\nfiles:\n  2026:\n    filename: a.csv\n"
+        "  '2026':\n    filename: b.csv\n",
+        encoding="utf-8",
+    )
+    assert manifest_files(path)[1] == {"2026": {"filename": "b.csv"}}
+    with pytest.raises(ValueError, match="'2026' given twice"):
+        manifest_files(path, unique_keys=True)
+
+
+def test_unique_keys_refuses_merge_keys_and_unreadable_yaml(tmp_path: Path) -> None:
+    """A merge key lets a later key override a merged value without
+    repeating a key, so unique_keys refuses it; YAML the loader cannot read
+    is refused with the manifest's path, like every other refusal."""
+    path = tmp_path / "manifest.yaml"
+    path.write_text(
+        "package_id: x\nbase: &base\n  filename: a.csv\nfiles:\n  data:\n"
+        "    <<: *base\n    filename: b.csv\n",
+        encoding="utf-8",
+    )
+    assert manifest_files(path)[1] == {"data": {"filename": "b.csv"}}
+    with pytest.raises(ValueError, match="merge key << not allowed"):
+        manifest_files(path, unique_keys=True)
+    path.write_text("package_id: x\nfiles: [unclosed\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"manifest\.yaml: "):
+        manifest_files(path, unique_keys=True)
+
+
 def test_verify_pinned_file_records_the_pin(tmp_path: Path) -> None:
     data, path = _write(tmp_path)
     _, files = manifest_files(path)

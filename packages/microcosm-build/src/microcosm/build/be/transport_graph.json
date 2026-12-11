@@ -1,0 +1,2994 @@
+{
+  "schema_version": 1,
+  "country": "be",
+  "description": "Belgium's diagnostic family-benefit transport graph. Ostbelgien Kindergeld facts use statistical_scope/nis_2025; geography support uses the Statbel commune population references.",
+  "sources": [
+    {
+      "name": "populace_us_donor",
+      "codec": "populace-us-h5-v1"
+    },
+    {
+      "name": "be_chronicle_facts",
+      "codec": "ledger-consumer-artifact-v1"
+    },
+    {
+      "name": "rulespec_be",
+      "codec": "rulespec-tree-v1"
+    },
+    {
+      "name": "be_exported_dataset",
+      "codec": "axiom-entity-table-h5-v1"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "be.create",
+      "kernel": "transport.create@2",
+      "structural": "create",
+      "sources": [
+        "populace_us_donor",
+        "be_chronicle_facts"
+      ],
+      "citation": "PolicyEngine/microcosm#1918 implements the design-weight remedy for BE-MC6, adopted by Max, 2026-12-07, d3517.",
+      "params": {
+        "donor_source": "populace_us_donor",
+        "donor_sha256": {
+          "resource": "transport_inputs",
+          "path": [
+            "donor",
+            "sha256"
+          ],
+          "encoding": "value"
+        },
+        "donor_size": {
+          "resource": "transport_inputs",
+          "path": [
+            "donor",
+            "size_bytes"
+          ],
+          "encoding": "value"
+        },
+        "facts_source": "be_chronicle_facts",
+        "donor_pin_sha256": {
+          "resource": "source_stages",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "donor_profile": {
+          "resource": "donor_profile",
+          "path": [],
+          "encoding": "json"
+        },
+        "unit_rule": {
+          "resource": "unit_declarations",
+          "path": [],
+          "encoding": "json"
+        },
+        "unit_rule_sha256": {
+          "resource": "unit_declarations",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "mass_reference": {
+          "resource": "mass_references",
+          "path": [],
+          "encoding": "json"
+        },
+        "mass_reference_sha256": {
+          "resource": "mass_references",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "country": "be",
+        "concept_schema_sha256": "5a55669d0447a686692911a6327ae298f19741dde29559f2654a75807878a141",
+        "seed_stream": "be:takeup:v0",
+        "weight_initialization": "uniform_source_household"
+      }
+    },
+    {
+      "id": "be.open",
+      "kernel": "transport.boundary@1",
+      "structural": "filter",
+      "base": "be.create",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "be.facts.precal",
+      "kernel": "targets.compile@1",
+      "population": "be.open",
+      "sources": [
+        "be_chronicle_facts"
+      ],
+      "params": {
+        "country": "be",
+        "references": {
+          "resource": "precal_references",
+          "path": [],
+          "encoding": "json"
+        },
+        "references_sha256": {
+          "resource": "precal_references",
+          "path": [],
+          "encoding": "sha256"
+        }
+      }
+    },
+    {
+      "id": "be.geo.support",
+      "kernel": "geography.support_from_facts@1",
+      "population": "be.open",
+      "params": {
+        "definition": {
+          "resource": "transport_atomic_geography_support",
+          "path": [],
+          "encoding": "json"
+        },
+        "definition_sha256": {
+          "resource": "transport_atomic_geography_support",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "system": "be-commune"
+      },
+      "artifact_inputs": [
+        {
+          "name": "surface",
+          "producer": "be.facts.precal",
+          "artifact": "surface"
+        }
+      ]
+    },
+    {
+      "id": "be.geo.assign",
+      "kernel": "geography.assign_atomic@1",
+      "population": "be.open",
+      "inputs": [
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "household",
+          "column": "be_atomic_area",
+          "dtype": "string"
+        },
+        {
+          "entity": "household",
+          "column": "be_area_system",
+          "dtype": "string"
+        },
+        {
+          "entity": "household",
+          "column": "be_area_basis",
+          "dtype": "string"
+        }
+      ],
+      "params": {
+        "definition": "{\"identity\":[\"household_id\"],\"outputs\":{\"area\":\"be_atomic_area\",\"basis\":\"be_area_basis\",\"system\":\"be_area_system\"},\"stream\":[\"sha256-u53-v1\",\"be-commune-geography\",0,0],\"systems\":[{\"code_system\":\"be_nis\",\"constraints\":[],\"id\":\"be-commune\",\"layers\":[{\"input\":\"commune_nis\",\"output\":\"household_commune_nis\",\"relation\":\"exact\",\"source\":\"Statbel registered population on 1 January 2025 by NIS 2025 commune, Chronicle record set statbel.population_structure.cy2025.people.by_commune_nis2025.total\",\"vintage\":\"nis_2025\"},{\"input\":\"province_nis\",\"output\":\"household_province_nis\",\"relation\":\"exact\",\"source\":\"statbel-population-structure-2025@sha256:33910ea36437e39cfffd82ad82c759a2a8d1f2ab7662d45ce71c8ec9f336716c#CD_PROV_REFNIS, Statbel's 2025 province code; the 19 Brussels-Capital Region communes belong to no province and Statbel codes them 04000\",\"vintage\":\"province_2025\"},{\"input\":\"region_nuts1\",\"output\":\"household_region_nuts1\",\"relation\":\"exact\",\"source\":\"statbel-population-structure-2025@sha256:33910ea36437e39cfffd82ad82c759a2a8d1f2ab7662d45ce71c8ec9f336716c#CD_RGN_REFNIS, renamed one to one to NUTS 2024 level 1 (02000 BE2, 03000 BE3, 04000 BE1) by eurostat-lau-2024-nuts-2024@sha256:1528df47dfc8fa6815e3e7b9fca78b38d40c1142c6b4748ff5fa512f281b5446#BE/NUTS3 via statbel-nis-2025-commune-crosswalk@sha256:717b0fecc3d78ee072a07f35ada4280f2ae4595ef2366b23d02e96efd872b1ba\",\"vintage\":\"nuts1_2025\"},{\"input\":\"community_code\",\"output\":\"household_community_code\",\"relation\":\"exact\",\"source\":\"language region from ngi-communes-2025@sha256:9aad1cb0239b962dde14d647f134dea187f8a34a534b90b536f256c7e695f29b#mun_off_language, the National Geographic Institute's 2025 official language or language combination of each commune (ODWB dataset communes-gemeente-vintage-millesime-belgium; © NGI-IGN, 2025, licence CC BY 4.0: https://creativecommons.org/licenses/by/4.0/), each value read as a whole: NL dutch, NL-fr dutch, FR french, FR-nl french, FR-de french, DE-fr german, NL-FR brussels_bilingual; a lowercase second language, which the dataset does not define, does not change the region. The builder refuses the file unless german is exactly the 9 communes in NUTS 2024 BE336 'Bezirk Verviers — Deutschsprachige Gemeinschaft' by eurostat-lau-2024-nuts-2024@sha256:1528df47dfc8fa6815e3e7b9fca78b38d40c1142c6b4748ff5fa512f281b5446#BE/NUTS3 via statbel-nis-2025-commune-crosswalk@sha256:717b0fecc3d78ee072a07f35ada4280f2ae4595ef2366b23d02e96efd872b1ba, labels eurostat-nuts-2021-2024@sha256:1c46016ce209e1cf61cfb66535374dba58851485a72006c6db72676d5dcd9623#NUTS2024, and every other commune takes its statbel-population-structure-2025@sha256:33910ea36437e39cfffd82ad82c759a2a8d1f2ab7662d45ce71c8ec9f336716c#CD_RGN_REFNIS region's language region (02000 dutch, 03000 french, 04000 brussels_bilingual)\",\"vintage\":\"community_2025\"}],\"level\":\"commune\",\"observed_area\":null,\"selector\":{},\"source\":\"be_chronicle_facts\",\"stages\":[{\"level\":\"area\",\"weight\":\"population\"}],\"vintage\":\"nis_2025\"}],\"version\":1}",
+        "stream": {
+          "resource": "geography_assignment",
+          "path": [
+            "stream"
+          ],
+          "encoding": "value"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "be-commune",
+          "producer": "be.geo.support",
+          "artifact": "support"
+        }
+      ]
+    },
+    {
+      "id": "be.geo.derive",
+      "kernel": "geography.derive@1",
+      "population": "be.open",
+      "inputs": [
+        {
+          "entity": "household",
+          "columns": [
+            "be_atomic_area",
+            "be_area_system",
+            "be_area_basis"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "household",
+          "column": "household_commune_nis",
+          "dtype": "string"
+        },
+        {
+          "entity": "household",
+          "column": "household_province_nis",
+          "dtype": "string"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_nuts1",
+          "dtype": "string"
+        },
+        {
+          "entity": "household",
+          "column": "household_community_code",
+          "dtype": "string"
+        }
+      ],
+      "params": {
+        "definition": "{\"identity\":[\"household_id\"],\"outputs\":{\"area\":\"be_atomic_area\",\"basis\":\"be_area_basis\",\"system\":\"be_area_system\"},\"stream\":[\"sha256-u53-v1\",\"be-commune-geography\",0,0],\"systems\":[{\"code_system\":\"be_nis\",\"constraints\":[],\"id\":\"be-commune\",\"layers\":[{\"input\":\"commune_nis\",\"output\":\"household_commune_nis\",\"relation\":\"exact\",\"source\":\"Statbel registered population on 1 January 2025 by NIS 2025 commune, Chronicle record set statbel.population_structure.cy2025.people.by_commune_nis2025.total\",\"vintage\":\"nis_2025\"},{\"input\":\"province_nis\",\"output\":\"household_province_nis\",\"relation\":\"exact\",\"source\":\"statbel-population-structure-2025@sha256:33910ea36437e39cfffd82ad82c759a2a8d1f2ab7662d45ce71c8ec9f336716c#CD_PROV_REFNIS, Statbel's 2025 province code; the 19 Brussels-Capital Region communes belong to no province and Statbel codes them 04000\",\"vintage\":\"province_2025\"},{\"input\":\"region_nuts1\",\"output\":\"household_region_nuts1\",\"relation\":\"exact\",\"source\":\"statbel-population-structure-2025@sha256:33910ea36437e39cfffd82ad82c759a2a8d1f2ab7662d45ce71c8ec9f336716c#CD_RGN_REFNIS, renamed one to one to NUTS 2024 level 1 (02000 BE2, 03000 BE3, 04000 BE1) by eurostat-lau-2024-nuts-2024@sha256:1528df47dfc8fa6815e3e7b9fca78b38d40c1142c6b4748ff5fa512f281b5446#BE/NUTS3 via statbel-nis-2025-commune-crosswalk@sha256:717b0fecc3d78ee072a07f35ada4280f2ae4595ef2366b23d02e96efd872b1ba\",\"vintage\":\"nuts1_2025\"},{\"input\":\"community_code\",\"output\":\"household_community_code\",\"relation\":\"exact\",\"source\":\"language region from ngi-communes-2025@sha256:9aad1cb0239b962dde14d647f134dea187f8a34a534b90b536f256c7e695f29b#mun_off_language, the National Geographic Institute's 2025 official language or language combination of each commune (ODWB dataset communes-gemeente-vintage-millesime-belgium; © NGI-IGN, 2025, licence CC BY 4.0: https://creativecommons.org/licenses/by/4.0/), each value read as a whole: NL dutch, NL-fr dutch, FR french, FR-nl french, FR-de french, DE-fr german, NL-FR brussels_bilingual; a lowercase second language, which the dataset does not define, does not change the region. The builder refuses the file unless german is exactly the 9 communes in NUTS 2024 BE336 'Bezirk Verviers — Deutschsprachige Gemeinschaft' by eurostat-lau-2024-nuts-2024@sha256:1528df47dfc8fa6815e3e7b9fca78b38d40c1142c6b4748ff5fa512f281b5446#BE/NUTS3 via statbel-nis-2025-commune-crosswalk@sha256:717b0fecc3d78ee072a07f35ada4280f2ae4595ef2366b23d02e96efd872b1ba, labels eurostat-nuts-2021-2024@sha256:1c46016ce209e1cf61cfb66535374dba58851485a72006c6db72676d5dcd9623#NUTS2024, and every other commune takes its statbel-population-structure-2025@sha256:33910ea36437e39cfffd82ad82c759a2a8d1f2ab7662d45ce71c8ec9f336716c#CD_RGN_REFNIS region's language region (02000 dutch, 03000 french, 04000 brussels_bilingual)\",\"vintage\":\"community_2025\"}],\"level\":\"commune\",\"observed_area\":null,\"selector\":{},\"source\":\"be_chronicle_facts\",\"stages\":[{\"level\":\"area\",\"weight\":\"population\"}],\"vintage\":\"nis_2025\"}],\"version\":1}",
+        "stream": {
+          "resource": "geography_assignment",
+          "path": [
+            "stream"
+          ],
+          "encoding": "value"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "be-commune",
+          "producer": "be.geo.support",
+          "artifact": "support"
+        }
+      ]
+    },
+    {
+      "id": "be.geo.person",
+      "kernel": "geography.person_location@1",
+      "population": "be.open",
+      "inputs": [
+        {
+          "entity": "household",
+          "columns": [
+            "household_commune_nis",
+            "household_province_nis",
+            "household_region_nuts1",
+            "household_community_code"
+          ]
+        },
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "commune_nis",
+          "dtype": "string"
+        },
+        {
+          "entity": "person",
+          "column": "province_nis",
+          "dtype": "string"
+        },
+        {
+          "entity": "person",
+          "column": "region_nuts1",
+          "dtype": "string"
+        },
+        {
+          "entity": "person",
+          "column": "community_code",
+          "dtype": "string"
+        }
+      ],
+      "params": {
+        "columns": "{\"household_commune_nis\":\"commune_nis\",\"household_community_code\":\"community_code\",\"household_province_nis\":\"province_nis\",\"household_region_nuts1\":\"region_nuts1\"}"
+      }
+    },
+    {
+      "id": "be.geo.gate",
+      "kernel": "geography.gate@1",
+      "population": "be.open",
+      "inputs": [
+        {
+          "entity": "household",
+          "columns": [
+            "be_atomic_area",
+            "be_area_system",
+            "be_area_basis",
+            "household_commune_nis",
+            "household_province_nis",
+            "household_region_nuts1",
+            "household_community_code"
+          ]
+        }
+      ],
+      "params": {
+        "definition": "{\"identity\":[\"household_id\"],\"outputs\":{\"area\":\"be_atomic_area\",\"basis\":\"be_area_basis\",\"system\":\"be_area_system\"},\"stream\":[\"sha256-u53-v1\",\"be-commune-geography\",0,0],\"systems\":[{\"code_system\":\"be_nis\",\"constraints\":[],\"id\":\"be-commune\",\"layers\":[{\"input\":\"commune_nis\",\"output\":\"household_commune_nis\",\"relation\":\"exact\",\"source\":\"Statbel registered population on 1 January 2025 by NIS 2025 commune, Chronicle record set statbel.population_structure.cy2025.people.by_commune_nis2025.total\",\"vintage\":\"nis_2025\"},{\"input\":\"province_nis\",\"output\":\"household_province_nis\",\"relation\":\"exact\",\"source\":\"statbel-population-structure-2025@sha256:33910ea36437e39cfffd82ad82c759a2a8d1f2ab7662d45ce71c8ec9f336716c#CD_PROV_REFNIS, Statbel's 2025 province code; the 19 Brussels-Capital Region communes belong to no province and Statbel codes them 04000\",\"vintage\":\"province_2025\"},{\"input\":\"region_nuts1\",\"output\":\"household_region_nuts1\",\"relation\":\"exact\",\"source\":\"statbel-population-structure-2025@sha256:33910ea36437e39cfffd82ad82c759a2a8d1f2ab7662d45ce71c8ec9f336716c#CD_RGN_REFNIS, renamed one to one to NUTS 2024 level 1 (02000 BE2, 03000 BE3, 04000 BE1) by eurostat-lau-2024-nuts-2024@sha256:1528df47dfc8fa6815e3e7b9fca78b38d40c1142c6b4748ff5fa512f281b5446#BE/NUTS3 via statbel-nis-2025-commune-crosswalk@sha256:717b0fecc3d78ee072a07f35ada4280f2ae4595ef2366b23d02e96efd872b1ba\",\"vintage\":\"nuts1_2025\"},{\"input\":\"community_code\",\"output\":\"household_community_code\",\"relation\":\"exact\",\"source\":\"language region from ngi-communes-2025@sha256:9aad1cb0239b962dde14d647f134dea187f8a34a534b90b536f256c7e695f29b#mun_off_language, the National Geographic Institute's 2025 official language or language combination of each commune (ODWB dataset communes-gemeente-vintage-millesime-belgium; © NGI-IGN, 2025, licence CC BY 4.0: https://creativecommons.org/licenses/by/4.0/), each value read as a whole: NL dutch, NL-fr dutch, FR french, FR-nl french, FR-de french, DE-fr german, NL-FR brussels_bilingual; a lowercase second language, which the dataset does not define, does not change the region. The builder refuses the file unless german is exactly the 9 communes in NUTS 2024 BE336 'Bezirk Verviers — Deutschsprachige Gemeinschaft' by eurostat-lau-2024-nuts-2024@sha256:1528df47dfc8fa6815e3e7b9fca78b38d40c1142c6b4748ff5fa512f281b5446#BE/NUTS3 via statbel-nis-2025-commune-crosswalk@sha256:717b0fecc3d78ee072a07f35ada4280f2ae4595ef2366b23d02e96efd872b1ba, labels eurostat-nuts-2021-2024@sha256:1c46016ce209e1cf61cfb66535374dba58851485a72006c6db72676d5dcd9623#NUTS2024, and every other commune takes its statbel-population-structure-2025@sha256:33910ea36437e39cfffd82ad82c759a2a8d1f2ab7662d45ce71c8ec9f336716c#CD_RGN_REFNIS region's language region (02000 dutch, 03000 french, 04000 brussels_bilingual)\",\"vintage\":\"community_2025\"}],\"level\":\"commune\",\"observed_area\":null,\"selector\":{},\"source\":\"be_chronicle_facts\",\"stages\":[{\"level\":\"area\",\"weight\":\"population\"}],\"vintage\":\"nis_2025\"}],\"version\":1}",
+        "stream": {
+          "resource": "geography_assignment",
+          "path": [
+            "stream"
+          ],
+          "encoding": "value"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "be-commune",
+          "producer": "be.geo.support",
+          "artifact": "support"
+        }
+      ]
+    },
+    {
+      "id": "be.central",
+      "kernel": "transport.boundary@1",
+      "structural": "filter",
+      "base": "be.open",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "be.targets.prepare",
+      "kernel": "calibration.prepare@1",
+      "population": "be.central",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "sex",
+            "region_nuts1"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "people",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be1_male_age_0_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be1_male_age_18_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be1_male_age_65_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be1_female_age_0_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be1_female_age_18_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be1_female_age_65_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be2_male_age_0_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be2_male_age_18_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be2_male_age_65_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be2_female_age_0_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be2_female_age_18_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be2_female_age_65_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be3_male_age_0_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be3_male_age_18_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be3_male_age_65_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be3_female_age_0_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be3_female_age_18_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be3_female_age_65_plus_indicator",
+          "dtype": "bool"
+        }
+      ],
+      "params": {
+        "bindings": {
+          "resource": "calibration_bindings",
+          "path": [],
+          "encoding": "json"
+        },
+        "references": {
+          "resource": "target_references",
+          "path": [],
+          "encoding": "json"
+        },
+        "references_sha256": {
+          "resource": "target_references",
+          "path": [],
+          "encoding": "sha256"
+        }
+      }
+    },
+    {
+      "id": "be.targets.compile",
+      "kernel": "targets.compile@1",
+      "population": "be.central",
+      "sources": [
+        "be_chronicle_facts"
+      ],
+      "params": {
+        "country": "be",
+        "references": {
+          "resource": "target_references",
+          "path": [],
+          "encoding": "json"
+        },
+        "references_sha256": {
+          "resource": "target_references",
+          "path": [],
+          "encoding": "sha256"
+        }
+      }
+    },
+    {
+      "id": "be.targets.problem",
+      "kernel": "targets.problem@1",
+      "population": "be.central",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "people",
+            "population_region_be1_male_age_0_17_indicator",
+            "population_region_be1_male_age_18_64_indicator",
+            "population_region_be1_male_age_65_plus_indicator",
+            "population_region_be1_female_age_0_17_indicator",
+            "population_region_be1_female_age_18_64_indicator",
+            "population_region_be1_female_age_65_plus_indicator",
+            "population_region_be2_male_age_0_17_indicator",
+            "population_region_be2_male_age_18_64_indicator",
+            "population_region_be2_male_age_65_plus_indicator",
+            "population_region_be2_female_age_0_17_indicator",
+            "population_region_be2_female_age_18_64_indicator",
+            "population_region_be2_female_age_65_plus_indicator",
+            "population_region_be3_male_age_0_17_indicator",
+            "population_region_be3_male_age_18_64_indicator",
+            "population_region_be3_male_age_65_plus_indicator",
+            "population_region_be3_female_age_0_17_indicator",
+            "population_region_be3_female_age_18_64_indicator",
+            "population_region_be3_female_age_65_plus_indicator"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        },
+        {
+          "entity": "family_benefit_unit",
+          "columns": [
+            "family_benefit_unit_head_person_id"
+          ]
+        }
+      ],
+      "params": {
+        "entities": [
+          "person",
+          "household",
+          "family_benefit_unit"
+        ],
+        "weight_entity": "household"
+      },
+      "artifact_inputs": [
+        {
+          "name": "surface",
+          "producer": "be.targets.compile",
+          "artifact": "surface"
+        },
+        {
+          "name": "preparation",
+          "producer": "be.targets.prepare",
+          "artifact": "preparation"
+        }
+      ]
+    },
+    {
+      "id": "be.calibrate",
+      "kernel": "calibrate.ordered_adam@1",
+      "structural": "reweight",
+      "base": "be.central",
+      "mass": "free",
+      "inputs": [
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        }
+      ],
+      "weights": {
+        "entity": "household",
+        "to_kind": "calibrated",
+        "mass": "free"
+      },
+      "params": {
+        "epochs": {
+          "resource": "calibration_settings",
+          "path": [
+            "epochs"
+          ],
+          "encoding": "value"
+        },
+        "learning_rate": {
+          "resource": "calibration_settings",
+          "path": [
+            "learning_rate"
+          ],
+          "encoding": "value"
+        },
+        "mass": {
+          "resource": "calibration_settings",
+          "path": [
+            "mass"
+          ],
+          "encoding": "value"
+        },
+        "max_weight_ratio": {
+          "resource": "calibration_settings",
+          "path": [
+            "max_weight_ratio"
+          ],
+          "encoding": "value"
+        },
+        "weight_anchor": {
+          "resource": "calibration_settings",
+          "path": [
+            "weight_anchor"
+          ],
+          "encoding": "value"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "problem",
+          "producer": "be.targets.problem",
+          "artifact": "problem"
+        }
+      ]
+    },
+    {
+      "id": "be.family_benefits",
+      "kernel": "transport.boundary@1",
+      "structural": "filter",
+      "base": "be.calibrate",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "be.family_benefits.selectors",
+      "kernel": "calibration.prepare@1",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "region_nuts1",
+            "community_code"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_candidate",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_candidate",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_candidate",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_child_candidate",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_child_candidate",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_family_benefits_region_at_least_1",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_family_benefits_region_at_least_2",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_family_benefits_region_at_least_3",
+          "dtype": "int64"
+        }
+      ],
+      "params": {
+        "bindings": "{\"columns\":[{\"entity\":\"person\",\"name\":\"flanders_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"eq\",\"value\":\"BE2\"},{\"column\":\"community_code\",\"operator\":\"eq\",\"value\":\"dutch\"},{\"column\":\"age\",\"operator\":\"lt\",\"value\":7}]},{\"entity\":\"person\",\"name\":\"brussels_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"eq\",\"value\":\"BE1\"},{\"column\":\"community_code\",\"operator\":\"eq\",\"value\":\"brussels_bilingual\"},{\"column\":\"age\",\"operator\":\"lt\",\"value\":25}]},{\"entity\":\"person\",\"name\":\"wallonia_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"eq\",\"value\":\"BE3\"},{\"column\":\"community_code\",\"operator\":\"eq\",\"value\":\"french\"},{\"column\":\"age\",\"operator\":\"lt\",\"value\":6}]},{\"entity\":\"person\",\"name\":\"german_speaking_community_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"eq\",\"value\":\"BE3\"},{\"column\":\"community_code\",\"operator\":\"eq\",\"value\":\"german\"},{\"column\":\"age\",\"operator\":\"lt\",\"value\":25}]},{\"entity\":\"person\",\"name\":\"belgium_lgaf_child_candidate\",\"predicates\":[{\"column\":\"age\",\"operator\":\"lt\",\"value\":0}]},{\"entity\":\"person\",\"name\":\"belgium_family_benefits_region_at_least_1\",\"predicates\":[{\"column\":\"community_code\",\"operator\":\"in\",\"value\":[\"brussels_bilingual\",\"french\",\"german\"]}]},{\"entity\":\"person\",\"name\":\"belgium_family_benefits_region_at_least_2\",\"predicates\":[{\"column\":\"community_code\",\"operator\":\"in\",\"value\":[\"french\",\"german\"]}]},{\"entity\":\"person\",\"name\":\"belgium_family_benefits_region_at_least_3\",\"predicates\":[{\"column\":\"community_code\",\"operator\":\"in\",\"value\":[\"german\"]}]}],\"input_domains\":{\"person\":{\"age\":{\"kind\":\"nonnegative_integer\"},\"community_code\":{\"values\":[\"dutch\",\"brussels_bilingual\",\"french\",\"german\"]},\"region_nuts1\":{\"values\":[\"BE1\",\"BE2\",\"BE3\"]}}},\"required_inputs\":{\"person\":[\"age\",\"region_nuts1\",\"community_code\"]},\"schema_version\":1}",
+        "references": "{\"target_references\":[]}",
+        "references_sha256": "54053d97b387a8faf8faae72ada5adda2c7908722ad3839a2bbb409d62aa2d77"
+      },
+      "citation": "BE-MC10 adopted (Max, 2026-12-07, d3517)"
+    },
+    {
+      "id": "be.family_benefits.outside_regional_selectors",
+      "kernel": "calibration.prepare@1",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "flanders_family_benefits_child_candidate",
+            "brussels_family_benefits_child_candidate",
+            "wallonia_family_benefits_child_candidate",
+            "german_speaking_community_family_benefits_child_candidate"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_family_benefits_outside_regional_selectors",
+          "dtype": "bool"
+        }
+      ],
+      "params": {
+        "bindings": "{\"columns\":[{\"entity\":\"person\",\"name\":\"belgium_family_benefits_outside_regional_selectors\",\"predicates\":[{\"column\":\"flanders_family_benefits_child_candidate\",\"operator\":\"eq\",\"value\":false},{\"column\":\"brussels_family_benefits_child_candidate\",\"operator\":\"eq\",\"value\":false},{\"column\":\"wallonia_family_benefits_child_candidate\",\"operator\":\"eq\",\"value\":false},{\"column\":\"german_speaking_community_family_benefits_child_candidate\",\"operator\":\"eq\",\"value\":false}]}],\"input_domains\":{\"person\":{\"brussels_family_benefits_child_candidate\":{\"values\":[false,true]},\"flanders_family_benefits_child_candidate\":{\"values\":[false,true]},\"german_speaking_community_family_benefits_child_candidate\":{\"values\":[false,true]},\"wallonia_family_benefits_child_candidate\":{\"values\":[false,true]}}},\"required_inputs\":{\"person\":[\"flanders_family_benefits_child_candidate\",\"brussels_family_benefits_child_candidate\",\"wallonia_family_benefits_child_candidate\",\"german_speaking_community_family_benefits_child_candidate\"]},\"schema_version\":1}",
+        "references": "{\"target_references\":[]}",
+        "references_sha256": "54053d97b387a8faf8faae72ada5adda2c7908722ad3839a2bbb409d62aa2d77"
+      },
+      "citation": "BE-MC10 adopted (Max, 2026-12-07, d3517)"
+    },
+    {
+      "id": "be.family_benefits.national_selector",
+      "kernel": "calibration.prepare@1",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_family_benefits_outside_regional_selectors"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_family_benefits_child_candidate",
+          "dtype": "bool"
+        }
+      ],
+      "params": {
+        "bindings": "{\"columns\":[{\"entity\":\"person\",\"name\":\"belgium_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"belgium_family_benefits_outside_regional_selectors\",\"operator\":\"eq\",\"value\":false}]}],\"input_domains\":{\"person\":{\"belgium_family_benefits_outside_regional_selectors\":{\"values\":[false,true]}}},\"required_inputs\":{\"person\":[\"belgium_family_benefits_outside_regional_selectors\"]},\"schema_version\":1}",
+        "references": "{\"target_references\":[]}",
+        "references_sha256": "54053d97b387a8faf8faae72ada5adda2c7908722ad3839a2bbb409d62aa2d77"
+      },
+      "citation": "BE-MC10 adopted (Max, 2026-12-07, d3517)"
+    },
+    {
+      "id": "be.family_benefits.region",
+      "kernel": "measure.combine@1",
+      "description": "The measure output holds the exact signed integer sum.",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_family_benefits_region_at_least_1",
+            "belgium_family_benefits_region_at_least_2",
+            "belgium_family_benefits_region_at_least_3"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_family_benefits_region",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_family_benefits_region_as_float",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_family_benefits_region_sign_status",
+          "dtype": "string"
+        }
+      ],
+      "params": {
+        "measure": "{\"add_backs\":[],\"components\":[{\"column\":\"belgium_family_benefits_region_at_least_1\",\"sign\":1},{\"column\":\"belgium_family_benefits_region_at_least_2\",\"sign\":1},{\"column\":\"belgium_family_benefits_region_at_least_3\",\"sign\":1}],\"entity\":\"person\",\"floor\":0,\"outputs\":{\"measure\":\"belgium_family_benefits_region\",\"unit\":\"belgium_family_benefits_region_as_float\",\"universe_status\":\"belgium_family_benefits_region_sign_status\"},\"scale\":1}",
+        "measure_sha256": "37854e882744ff4b613aa41c900918d9d9fff2aaf8e2a5a7eedf96bd8cbe60a1"
+      }
+    },
+    {
+      "id": "be.family_benefits.closure",
+      "kernel": "concepts.encode@1",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "education_enrollment"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_allocataires_qualifying_relationship_or_de_facto_household",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_allocataires_same_principal_residence",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_article_41_single_parent_supplement_conditions_met",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_article_42bis_social_supplement_conditions_met",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_article_42bis_third_or_later_allocataire_meets_article_41_first_two_conditions",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_birth_order_rank",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_child_age_on_december_31_years",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_child_age_years",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_child_has_article_41_42bis_47_or_50ter_supplement",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_child_is_article_50bis_orphan",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_child_is_article_62_or_63_beneficiary",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_current_index_multiplier",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_current_revaluation_coefficient",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_multiple_birth",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_receives_article_41_42bis_47_50ter_or_50bis_for_july",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_single_allocataire_for_rank_group",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_supplied_child_rank_for_amounts",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_supplied_third_and_later_birth_allowance_base_amount",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_article_26_condition_met",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_age_on_august_31_years",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_age_years",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_domiciled_in_brussels_capital_region",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_enrolled_in_higher_education",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_has_belgian_nationality",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_has_foreign_residence_title",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_has_foreign_study_training_volunteer_or_au_pair_stay_authorization",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_in_qualifying_education_training_or_stage",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_is_apprentice",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_prepares_higher_education_thesis",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_registered_jobseeker_after_studies_or_apprenticeship",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_right_open_on_2025_08_31",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_single_child_without_article_8_9_or_12_supplement",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_social_supplement_beneficiary_child_count",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_social_supplement_cadastral_income_cap_exceeded",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_social_supplement_child_age_years",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_social_supplement_child_in_single_parent_family",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_social_supplement_household_annual_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_age_on_december_31_years",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_book_5_transition_no_age_limit_applies",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_age_years",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_disappeared_or_abducted",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_domiciled_in_dutch_language_region",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_has_authorized_residence",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_has_belgian_nationality_proof",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_has_excluded_study_training_volunteer_or_au_pair_residence_right",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_has_specific_support_need",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_in_month_turning_18",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_in_month_turning_21",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_in_month_turning_25",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_is_child_of_excluded_residence_holder",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_is_pupil_student_intern_or_school_leaver",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_raised_or_studies_outside_belgium",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_disability_tier",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_equal_shared_housing",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_family_annual_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_in_qualifying_foster_care",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_orphan_status_code",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_outside_belgium_government_exemption_applies",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_qualifying_children_in_family_count",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_residence_and_status_condition_met_at_disappearance_or_abduction",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_abduction_ended",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_abduction_reported_to_authority",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_adoption_premium_conditions_met",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_article_10_extension_months_used",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_benefit_year",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_birth_premium_conditions_met",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_child_abducted",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_child_age_years",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_child_disappeared",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_child_domiciled_in_german_language_region",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_child_has_base_entitlement",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_child_has_foreign_nationality",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_child_in_training",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_child_was_article_9_1_entitled_at_abduction",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_child_was_entitled_at_disappearance",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_current_index_factor",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_disability_category",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_disappeared_child_found",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_employment_suspends_training_or_extension_entitlement",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_foreign_stay_or_settlement_authorized_more_than_three_months",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_government_residence_condition_deemed_met",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_has_increased_health_insurance_reimbursement",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_has_july_base_entitlement",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_impairment_can_open_disability_supplement",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_impairment_started_while_entitled",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_is_full_orphan",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_is_half_orphan",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_months_since_disappearance",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_no_current_article_9_entitlement",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_pre_2025_index_factor",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_same_recipient_entitled_child_count",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_age_on_december_31_years",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_age_on_august_31_years",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_age_years",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_disappeared",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_has_belgian_nationality",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_has_disability_supplement_condition",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_has_registration_attestation_only",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_has_residence_title",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_in_month_turning_21",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_in_qualifying_courses_or_stage",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_in_qualifying_diploma_training",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_is_apprentice",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_is_third_country_student_authorized_to_stay_for_studies",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_legal_domicile_in_french_language_region",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_parents_are_stateless",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_registered_jobseeker_after_studies_or_apprenticeship",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_was_beneficiary_at_disappearance",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_without_legal_domicile_effectively_resides_in_french_language_region",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_disability_tier",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_disabled_household_member_supplement_applies",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_disappeared_child_found",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_double_orphan_or_only_parent_orphan",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_government_derogation_applies",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_household_annual_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_household_member_has_loss_capacity",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_in_qualifying_foster_care",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_no_government_obstacle_applies",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_no_other_belgian_foreign_or_international_family_benefit_right",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_one_parent_or_only_filiation_orphan",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_parents_eu_or_reg883_and_economic_activity_in_french_region",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_qualifying_children_in_household_count",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_single_parent",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_supranational_family_member_right_applies",
+          "dtype": "bool"
+        }
+      ],
+      "params": {
+        "mapping": {
+          "resource": "concept_mapping",
+          "path": [],
+          "encoding": "json"
+        },
+        "mapping_sha256": {
+          "resource": "concept_mapping",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "closure": {
+          "resource": "axiom_input_closure",
+          "path": [],
+          "encoding": "json"
+        },
+        "closure_sha256": {
+          "resource": "axiom_input_closure",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "rulespec_paths": [
+          "be-bru/statutes/family_benefits/basic_amounts.yaml",
+          "be-bru/statutes/family_benefits/eligibility.yaml",
+          "be-bru/statutes/family_benefits/selected_amount.yaml",
+          "be-bru/statutes/family_benefits/social_supplements.yaml",
+          "be-dg/statutes/family_benefits/amounts.yaml",
+          "be-dg/statutes/family_benefits/eligibility.yaml",
+          "be-vlg/statutes/family_benefits/amounts.yaml",
+          "be-vlg/statutes/family_benefits/eligibility.yaml",
+          "be-wal/statutes/family_benefits/amounts.yaml",
+          "be-wal/statutes/family_benefits/eligibility.yaml",
+          "be/statutes/family_benefits/lgaf_amounts.yaml",
+          "be/statutes/family_benefits/regional_routing.yaml"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.brussels_family_benefits_basic_amounts",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "brussels_family_benefits_basic_amounts",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "brussels_family_benefits_child_candidate",
+            "brussels_family_benefits_child_age_years",
+            "brussels_family_benefits_child_enrolled_in_higher_education",
+            "brussels_family_benefits_single_child_without_article_8_9_or_12_supplement"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_article_7_base_monthly_amount",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "brussels_family_benefits_article_7_base_monthly_amount"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.brussels_family_benefits_eligibility",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "brussels_family_benefits_eligibility",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "brussels_family_benefits_child_candidate",
+            "brussels_family_benefits_article_26_condition_met",
+            "brussels_family_benefits_child_age_on_august_31_years",
+            "brussels_family_benefits_child_age_years",
+            "brussels_family_benefits_child_domiciled_in_brussels_capital_region",
+            "brussels_family_benefits_child_enrolled_in_higher_education",
+            "brussels_family_benefits_child_has_belgian_nationality",
+            "brussels_family_benefits_child_has_foreign_residence_title",
+            "brussels_family_benefits_child_has_foreign_study_training_volunteer_or_au_pair_stay_authorization",
+            "brussels_family_benefits_child_in_qualifying_education_training_or_stage",
+            "brussels_family_benefits_child_is_apprentice",
+            "brussels_family_benefits_child_prepares_higher_education_thesis",
+            "brussels_family_benefits_child_registered_jobseeker_after_studies_or_apprenticeship",
+            "brussels_family_benefits_right_open_on_2025_08_31",
+            "brussels_family_benefits_single_child_without_article_8_9_or_12_supplement",
+            "brussels_family_benefits_social_supplement_beneficiary_child_count",
+            "brussels_family_benefits_social_supplement_cadastral_income_cap_exceeded",
+            "brussels_family_benefits_social_supplement_child_age_years",
+            "brussels_family_benefits_social_supplement_child_in_single_parent_family",
+            "brussels_family_benefits_social_supplement_household_annual_income"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_eligible_monthly_amount",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_entitlement",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "brussels_family_benefits_eligible_monthly_amount",
+          "brussels_family_benefits_child_entitlement"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.brussels_family_benefits_selected_amount",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "brussels_family_benefits_selected_amount",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "brussels_family_benefits_child_candidate",
+            "brussels_family_benefits_child_age_years",
+            "brussels_family_benefits_child_enrolled_in_higher_education",
+            "brussels_family_benefits_single_child_without_article_8_9_or_12_supplement",
+            "brussels_family_benefits_social_supplement_beneficiary_child_count",
+            "brussels_family_benefits_social_supplement_cadastral_income_cap_exceeded",
+            "brussels_family_benefits_social_supplement_child_age_years",
+            "brussels_family_benefits_social_supplement_child_in_single_parent_family",
+            "brussels_family_benefits_social_supplement_household_annual_income"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_selected_monthly_amount",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "brussels_family_benefits_selected_monthly_amount"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.brussels_family_benefits_social_supplements",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "brussels_family_benefits_social_supplements",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "brussels_family_benefits_child_candidate",
+            "brussels_family_benefits_social_supplement_beneficiary_child_count",
+            "brussels_family_benefits_social_supplement_cadastral_income_cap_exceeded",
+            "brussels_family_benefits_social_supplement_child_age_years",
+            "brussels_family_benefits_social_supplement_child_in_single_parent_family",
+            "brussels_family_benefits_social_supplement_household_annual_income"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_article_9_social_supplement_monthly_amount",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "brussels_family_benefits_article_9_social_supplement_monthly_amount"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.german_speaking_community_family_benefits_amounts",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "german_speaking_community_family_benefits_amounts",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "german_speaking_community_family_benefits_child_candidate",
+            "german_speaking_community_family_benefits_adoption_premium_conditions_met",
+            "german_speaking_community_family_benefits_benefit_year",
+            "german_speaking_community_family_benefits_birth_premium_conditions_met",
+            "german_speaking_community_family_benefits_child_has_base_entitlement",
+            "german_speaking_community_family_benefits_current_index_factor",
+            "german_speaking_community_family_benefits_disability_category",
+            "german_speaking_community_family_benefits_has_increased_health_insurance_reimbursement",
+            "german_speaking_community_family_benefits_has_july_base_entitlement",
+            "german_speaking_community_family_benefits_is_full_orphan",
+            "german_speaking_community_family_benefits_is_half_orphan",
+            "german_speaking_community_family_benefits_pre_2025_index_factor",
+            "german_speaking_community_family_benefits_same_recipient_entitled_child_count"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_selected_monthly_amount",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "german_speaking_community_family_benefits_selected_monthly_amount"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.german_speaking_community_family_benefits_eligibility",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "german_speaking_community_family_benefits_eligibility",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "german_speaking_community_family_benefits_child_candidate",
+            "german_speaking_community_family_benefits_abduction_ended",
+            "german_speaking_community_family_benefits_abduction_reported_to_authority",
+            "german_speaking_community_family_benefits_adoption_premium_conditions_met",
+            "german_speaking_community_family_benefits_article_10_extension_months_used",
+            "german_speaking_community_family_benefits_benefit_year",
+            "german_speaking_community_family_benefits_birth_premium_conditions_met",
+            "german_speaking_community_family_benefits_child_abducted",
+            "german_speaking_community_family_benefits_child_age_years",
+            "german_speaking_community_family_benefits_child_disappeared",
+            "german_speaking_community_family_benefits_child_domiciled_in_german_language_region",
+            "german_speaking_community_family_benefits_child_has_base_entitlement",
+            "german_speaking_community_family_benefits_child_has_foreign_nationality",
+            "german_speaking_community_family_benefits_child_in_training",
+            "german_speaking_community_family_benefits_child_was_article_9_1_entitled_at_abduction",
+            "german_speaking_community_family_benefits_child_was_entitled_at_disappearance",
+            "german_speaking_community_family_benefits_current_index_factor",
+            "german_speaking_community_family_benefits_disability_category",
+            "german_speaking_community_family_benefits_disappeared_child_found",
+            "german_speaking_community_family_benefits_employment_suspends_training_or_extension_entitlement",
+            "german_speaking_community_family_benefits_foreign_stay_or_settlement_authorized_more_than_three_months",
+            "german_speaking_community_family_benefits_government_residence_condition_deemed_met",
+            "german_speaking_community_family_benefits_has_increased_health_insurance_reimbursement",
+            "german_speaking_community_family_benefits_has_july_base_entitlement",
+            "german_speaking_community_family_benefits_impairment_can_open_disability_supplement",
+            "german_speaking_community_family_benefits_impairment_started_while_entitled",
+            "german_speaking_community_family_benefits_is_full_orphan",
+            "german_speaking_community_family_benefits_is_half_orphan",
+            "german_speaking_community_family_benefits_months_since_disappearance",
+            "german_speaking_community_family_benefits_no_current_article_9_entitlement",
+            "german_speaking_community_family_benefits_pre_2025_index_factor",
+            "german_speaking_community_family_benefits_same_recipient_entitled_child_count"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_eligible_monthly_amount",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_statutory_base_entitlement",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "german_speaking_community_family_benefits_eligible_monthly_amount",
+          "german_speaking_community_family_benefits_statutory_base_entitlement"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.flanders_family_benefits_amounts",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "flanders_family_benefits_amounts",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "flanders_family_benefits_child_candidate",
+            "flanders_family_benefits_age_on_december_31_years",
+            "flanders_family_benefits_disability_tier",
+            "flanders_family_benefits_equal_shared_housing",
+            "flanders_family_benefits_family_annual_income",
+            "flanders_family_benefits_in_qualifying_foster_care",
+            "flanders_family_benefits_orphan_status_code",
+            "flanders_family_benefits_qualifying_children_in_family_count"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_selected_monthly_amount",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "flanders_family_benefits_selected_monthly_amount"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.flanders_family_benefits_eligibility",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "flanders_family_benefits_eligibility",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "flanders_family_benefits_child_candidate",
+            "flanders_family_benefits_age_on_december_31_years",
+            "flanders_family_benefits_book_5_transition_no_age_limit_applies",
+            "flanders_family_benefits_child_age_years",
+            "flanders_family_benefits_child_disappeared_or_abducted",
+            "flanders_family_benefits_child_domiciled_in_dutch_language_region",
+            "flanders_family_benefits_child_has_authorized_residence",
+            "flanders_family_benefits_child_has_belgian_nationality_proof",
+            "flanders_family_benefits_child_has_excluded_study_training_volunteer_or_au_pair_residence_right",
+            "flanders_family_benefits_child_has_specific_support_need",
+            "flanders_family_benefits_child_in_month_turning_18",
+            "flanders_family_benefits_child_in_month_turning_21",
+            "flanders_family_benefits_child_in_month_turning_25",
+            "flanders_family_benefits_child_is_child_of_excluded_residence_holder",
+            "flanders_family_benefits_child_is_pupil_student_intern_or_school_leaver",
+            "flanders_family_benefits_child_raised_or_studies_outside_belgium",
+            "flanders_family_benefits_disability_tier",
+            "flanders_family_benefits_equal_shared_housing",
+            "flanders_family_benefits_family_annual_income",
+            "flanders_family_benefits_in_qualifying_foster_care",
+            "flanders_family_benefits_orphan_status_code",
+            "flanders_family_benefits_outside_belgium_government_exemption_applies",
+            "flanders_family_benefits_qualifying_children_in_family_count",
+            "flanders_family_benefits_residence_and_status_condition_met_at_disappearance_or_abduction"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_eligible_monthly_amount",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_entitlement",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "flanders_family_benefits_eligible_monthly_amount",
+          "flanders_family_benefits_child_entitlement"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.wallonia_family_benefits_amounts",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "wallonia_family_benefits_amounts",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "wallonia_family_benefits_child_candidate",
+            "wallonia_family_benefits_age_on_december_31_years",
+            "wallonia_family_benefits_child_age_years",
+            "wallonia_family_benefits_disability_tier",
+            "wallonia_family_benefits_disabled_household_member_supplement_applies",
+            "wallonia_family_benefits_double_orphan_or_only_parent_orphan",
+            "wallonia_family_benefits_household_annual_income",
+            "wallonia_family_benefits_household_member_has_loss_capacity",
+            "wallonia_family_benefits_in_qualifying_foster_care",
+            "wallonia_family_benefits_one_parent_or_only_filiation_orphan",
+            "wallonia_family_benefits_qualifying_children_in_household_count",
+            "wallonia_family_benefits_single_parent"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_selected_monthly_amount",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "wallonia_family_benefits_selected_monthly_amount"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.wallonia_family_benefits_eligibility",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "wallonia_family_benefits_eligibility",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "wallonia_family_benefits_child_candidate",
+            "wallonia_family_benefits_age_on_december_31_years",
+            "wallonia_family_benefits_child_age_on_august_31_years",
+            "wallonia_family_benefits_child_age_years",
+            "wallonia_family_benefits_child_disappeared",
+            "wallonia_family_benefits_child_has_belgian_nationality",
+            "wallonia_family_benefits_child_has_disability_supplement_condition",
+            "wallonia_family_benefits_child_has_registration_attestation_only",
+            "wallonia_family_benefits_child_has_residence_title",
+            "wallonia_family_benefits_child_in_month_turning_21",
+            "wallonia_family_benefits_child_in_qualifying_courses_or_stage",
+            "wallonia_family_benefits_child_in_qualifying_diploma_training",
+            "wallonia_family_benefits_child_is_apprentice",
+            "wallonia_family_benefits_child_is_third_country_student_authorized_to_stay_for_studies",
+            "wallonia_family_benefits_child_legal_domicile_in_french_language_region",
+            "wallonia_family_benefits_child_parents_are_stateless",
+            "wallonia_family_benefits_child_registered_jobseeker_after_studies_or_apprenticeship",
+            "wallonia_family_benefits_child_was_beneficiary_at_disappearance",
+            "wallonia_family_benefits_child_without_legal_domicile_effectively_resides_in_french_language_region",
+            "wallonia_family_benefits_disability_tier",
+            "wallonia_family_benefits_disabled_household_member_supplement_applies",
+            "wallonia_family_benefits_disappeared_child_found",
+            "wallonia_family_benefits_double_orphan_or_only_parent_orphan",
+            "wallonia_family_benefits_government_derogation_applies",
+            "wallonia_family_benefits_household_annual_income",
+            "wallonia_family_benefits_household_member_has_loss_capacity",
+            "wallonia_family_benefits_in_qualifying_foster_care",
+            "wallonia_family_benefits_no_government_obstacle_applies",
+            "wallonia_family_benefits_no_other_belgian_foreign_or_international_family_benefit_right",
+            "wallonia_family_benefits_one_parent_or_only_filiation_orphan",
+            "wallonia_family_benefits_parents_eu_or_reg883_and_economic_activity_in_french_region",
+            "wallonia_family_benefits_qualifying_children_in_household_count",
+            "wallonia_family_benefits_single_parent",
+            "wallonia_family_benefits_supranational_family_member_right_applies"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_eligible_monthly_amount",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_entitlement",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "wallonia_family_benefits_eligible_monthly_amount",
+          "wallonia_family_benefits_child_entitlement"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.belgium_lgaf_amounts",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "belgium_lgaf_amounts",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_lgaf_child_candidate",
+            "belgium_lgaf_allocataires_qualifying_relationship_or_de_facto_household",
+            "belgium_lgaf_allocataires_same_principal_residence",
+            "belgium_lgaf_article_41_single_parent_supplement_conditions_met",
+            "belgium_lgaf_article_42bis_social_supplement_conditions_met",
+            "belgium_lgaf_article_42bis_third_or_later_allocataire_meets_article_41_first_two_conditions",
+            "belgium_lgaf_birth_order_rank",
+            "belgium_lgaf_child_age_on_december_31_years",
+            "belgium_lgaf_child_age_years",
+            "belgium_lgaf_child_has_article_41_42bis_47_or_50ter_supplement",
+            "belgium_lgaf_child_is_article_50bis_orphan",
+            "belgium_lgaf_child_is_article_62_or_63_beneficiary",
+            "belgium_lgaf_current_index_multiplier",
+            "belgium_lgaf_current_revaluation_coefficient",
+            "belgium_lgaf_multiple_birth",
+            "belgium_lgaf_receives_article_41_42bis_47_50ter_or_50bis_for_july",
+            "belgium_lgaf_single_allocataire_for_rank_group",
+            "belgium_lgaf_supplied_child_rank_for_amounts",
+            "belgium_lgaf_supplied_third_and_later_birth_allowance_base_amount"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_lgaf_selected_monthly_indexed_amount",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "belgium_lgaf_selected_monthly_indexed_amount"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.belgium_family_benefits_regional_routing",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "belgium_family_benefits_regional_routing",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_family_benefits_child_candidate",
+            "belgium_family_benefits_region",
+            "brussels_family_benefits_article_26_condition_met",
+            "brussels_family_benefits_child_age_on_august_31_years",
+            "brussels_family_benefits_child_age_years",
+            "brussels_family_benefits_child_domiciled_in_brussels_capital_region",
+            "brussels_family_benefits_child_enrolled_in_higher_education",
+            "brussels_family_benefits_child_has_belgian_nationality",
+            "brussels_family_benefits_child_has_foreign_residence_title",
+            "brussels_family_benefits_child_has_foreign_study_training_volunteer_or_au_pair_stay_authorization",
+            "brussels_family_benefits_child_in_qualifying_education_training_or_stage",
+            "brussels_family_benefits_child_is_apprentice",
+            "brussels_family_benefits_child_prepares_higher_education_thesis",
+            "brussels_family_benefits_child_registered_jobseeker_after_studies_or_apprenticeship",
+            "brussels_family_benefits_right_open_on_2025_08_31",
+            "brussels_family_benefits_single_child_without_article_8_9_or_12_supplement",
+            "brussels_family_benefits_social_supplement_beneficiary_child_count",
+            "brussels_family_benefits_social_supplement_cadastral_income_cap_exceeded",
+            "brussels_family_benefits_social_supplement_child_age_years",
+            "brussels_family_benefits_social_supplement_child_in_single_parent_family",
+            "brussels_family_benefits_social_supplement_household_annual_income",
+            "flanders_family_benefits_age_on_december_31_years",
+            "flanders_family_benefits_book_5_transition_no_age_limit_applies",
+            "flanders_family_benefits_child_age_years",
+            "flanders_family_benefits_child_disappeared_or_abducted",
+            "flanders_family_benefits_child_domiciled_in_dutch_language_region",
+            "flanders_family_benefits_child_has_authorized_residence",
+            "flanders_family_benefits_child_has_belgian_nationality_proof",
+            "flanders_family_benefits_child_has_excluded_study_training_volunteer_or_au_pair_residence_right",
+            "flanders_family_benefits_child_has_specific_support_need",
+            "flanders_family_benefits_child_in_month_turning_18",
+            "flanders_family_benefits_child_in_month_turning_21",
+            "flanders_family_benefits_child_in_month_turning_25",
+            "flanders_family_benefits_child_is_child_of_excluded_residence_holder",
+            "flanders_family_benefits_child_is_pupil_student_intern_or_school_leaver",
+            "flanders_family_benefits_child_raised_or_studies_outside_belgium",
+            "flanders_family_benefits_disability_tier",
+            "flanders_family_benefits_equal_shared_housing",
+            "flanders_family_benefits_family_annual_income",
+            "flanders_family_benefits_in_qualifying_foster_care",
+            "flanders_family_benefits_orphan_status_code",
+            "flanders_family_benefits_outside_belgium_government_exemption_applies",
+            "flanders_family_benefits_qualifying_children_in_family_count",
+            "flanders_family_benefits_residence_and_status_condition_met_at_disappearance_or_abduction",
+            "german_speaking_community_family_benefits_abduction_ended",
+            "german_speaking_community_family_benefits_abduction_reported_to_authority",
+            "german_speaking_community_family_benefits_adoption_premium_conditions_met",
+            "german_speaking_community_family_benefits_article_10_extension_months_used",
+            "german_speaking_community_family_benefits_benefit_year",
+            "german_speaking_community_family_benefits_birth_premium_conditions_met",
+            "german_speaking_community_family_benefits_child_abducted",
+            "german_speaking_community_family_benefits_child_age_years",
+            "german_speaking_community_family_benefits_child_disappeared",
+            "german_speaking_community_family_benefits_child_domiciled_in_german_language_region",
+            "german_speaking_community_family_benefits_child_has_base_entitlement",
+            "german_speaking_community_family_benefits_child_has_foreign_nationality",
+            "german_speaking_community_family_benefits_child_in_training",
+            "german_speaking_community_family_benefits_child_was_article_9_1_entitled_at_abduction",
+            "german_speaking_community_family_benefits_child_was_entitled_at_disappearance",
+            "german_speaking_community_family_benefits_current_index_factor",
+            "german_speaking_community_family_benefits_disability_category",
+            "german_speaking_community_family_benefits_disappeared_child_found",
+            "german_speaking_community_family_benefits_employment_suspends_training_or_extension_entitlement",
+            "german_speaking_community_family_benefits_foreign_stay_or_settlement_authorized_more_than_three_months",
+            "german_speaking_community_family_benefits_government_residence_condition_deemed_met",
+            "german_speaking_community_family_benefits_has_increased_health_insurance_reimbursement",
+            "german_speaking_community_family_benefits_has_july_base_entitlement",
+            "german_speaking_community_family_benefits_impairment_can_open_disability_supplement",
+            "german_speaking_community_family_benefits_impairment_started_while_entitled",
+            "german_speaking_community_family_benefits_is_full_orphan",
+            "german_speaking_community_family_benefits_is_half_orphan",
+            "german_speaking_community_family_benefits_months_since_disappearance",
+            "german_speaking_community_family_benefits_no_current_article_9_entitlement",
+            "german_speaking_community_family_benefits_pre_2025_index_factor",
+            "german_speaking_community_family_benefits_same_recipient_entitled_child_count",
+            "wallonia_family_benefits_age_on_december_31_years",
+            "wallonia_family_benefits_child_age_on_august_31_years",
+            "wallonia_family_benefits_child_age_years",
+            "wallonia_family_benefits_child_disappeared",
+            "wallonia_family_benefits_child_has_belgian_nationality",
+            "wallonia_family_benefits_child_has_disability_supplement_condition",
+            "wallonia_family_benefits_child_has_registration_attestation_only",
+            "wallonia_family_benefits_child_has_residence_title",
+            "wallonia_family_benefits_child_in_month_turning_21",
+            "wallonia_family_benefits_child_in_qualifying_courses_or_stage",
+            "wallonia_family_benefits_child_in_qualifying_diploma_training",
+            "wallonia_family_benefits_child_is_apprentice",
+            "wallonia_family_benefits_child_is_third_country_student_authorized_to_stay_for_studies",
+            "wallonia_family_benefits_child_legal_domicile_in_french_language_region",
+            "wallonia_family_benefits_child_parents_are_stateless",
+            "wallonia_family_benefits_child_registered_jobseeker_after_studies_or_apprenticeship",
+            "wallonia_family_benefits_child_was_beneficiary_at_disappearance",
+            "wallonia_family_benefits_child_without_legal_domicile_effectively_resides_in_french_language_region",
+            "wallonia_family_benefits_disability_tier",
+            "wallonia_family_benefits_disabled_household_member_supplement_applies",
+            "wallonia_family_benefits_disappeared_child_found",
+            "wallonia_family_benefits_double_orphan_or_only_parent_orphan",
+            "wallonia_family_benefits_government_derogation_applies",
+            "wallonia_family_benefits_household_annual_income",
+            "wallonia_family_benefits_household_member_has_loss_capacity",
+            "wallonia_family_benefits_in_qualifying_foster_care",
+            "wallonia_family_benefits_no_government_obstacle_applies",
+            "wallonia_family_benefits_no_other_belgian_foreign_or_international_family_benefit_right",
+            "wallonia_family_benefits_one_parent_or_only_filiation_orphan",
+            "wallonia_family_benefits_parents_eu_or_reg883_and_economic_activity_in_french_region",
+            "wallonia_family_benefits_qualifying_children_in_household_count",
+            "wallonia_family_benefits_single_parent",
+            "wallonia_family_benefits_supranational_family_member_right_applies"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_family_benefits_eligibility_gated_monthly_amount",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "belgium_family_benefits_eligibility_gated_monthly_amount"
+        ]
+      }
+    },
+    {
+      "id": "be.takeup.entitlement_counts",
+      "kernel": "calibration.prepare@1",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "flanders_family_benefits_child_entitlement",
+            "wallonia_family_benefits_child_entitlement",
+            "brussels_family_benefits_child_entitlement",
+            "german_speaking_community_family_benefits_statutory_base_entitlement"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_entitlement_judgment_positive",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_entitlement_judgment_negative",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_entitlement_judgment_positive",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_entitlement_judgment_negative",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_entitlement_judgment_positive",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_entitlement_judgment_negative",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_statutory_base_entitlement_judgment_positive",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_statutory_base_entitlement_judgment_negative",
+          "dtype": "int64"
+        }
+      ],
+      "params": {
+        "bindings": "{\"columns\":[{\"entity\":\"person\",\"name\":\"flanders_family_benefits_child_entitlement_judgment_positive\",\"predicates\":[{\"column\":\"flanders_family_benefits_child_entitlement\",\"operator\":\"eq\",\"value\":1}]},{\"entity\":\"person\",\"name\":\"flanders_family_benefits_child_entitlement_judgment_negative\",\"predicates\":[{\"column\":\"flanders_family_benefits_child_entitlement\",\"operator\":\"eq\",\"value\":0}]},{\"entity\":\"person\",\"name\":\"wallonia_family_benefits_child_entitlement_judgment_positive\",\"predicates\":[{\"column\":\"wallonia_family_benefits_child_entitlement\",\"operator\":\"eq\",\"value\":1}]},{\"entity\":\"person\",\"name\":\"wallonia_family_benefits_child_entitlement_judgment_negative\",\"predicates\":[{\"column\":\"wallonia_family_benefits_child_entitlement\",\"operator\":\"eq\",\"value\":0}]},{\"entity\":\"person\",\"name\":\"brussels_family_benefits_child_entitlement_judgment_positive\",\"predicates\":[{\"column\":\"brussels_family_benefits_child_entitlement\",\"operator\":\"eq\",\"value\":1}]},{\"entity\":\"person\",\"name\":\"brussels_family_benefits_child_entitlement_judgment_negative\",\"predicates\":[{\"column\":\"brussels_family_benefits_child_entitlement\",\"operator\":\"eq\",\"value\":0}]},{\"entity\":\"person\",\"name\":\"german_speaking_community_family_benefits_statutory_base_entitlement_judgment_positive\",\"predicates\":[{\"column\":\"german_speaking_community_family_benefits_statutory_base_entitlement\",\"operator\":\"eq\",\"value\":1}]},{\"entity\":\"person\",\"name\":\"german_speaking_community_family_benefits_statutory_base_entitlement_judgment_negative\",\"predicates\":[{\"column\":\"german_speaking_community_family_benefits_statutory_base_entitlement\",\"operator\":\"eq\",\"value\":0}]}],\"input_domains\":{\"person\":{\"brussels_family_benefits_child_entitlement\":{\"values\":[0.0,1.0]},\"flanders_family_benefits_child_entitlement\":{\"values\":[0.0,1.0]},\"german_speaking_community_family_benefits_statutory_base_entitlement\":{\"values\":[0.0,1.0]},\"wallonia_family_benefits_child_entitlement\":{\"values\":[0.0,1.0]}}},\"required_inputs\":{\"person\":[\"flanders_family_benefits_child_entitlement\",\"wallonia_family_benefits_child_entitlement\",\"brussels_family_benefits_child_entitlement\",\"german_speaking_community_family_benefits_statutory_base_entitlement\"]},\"schema_version\":1}",
+        "references": "{\"target_references\":[]}",
+        "references_sha256": "54053d97b387a8faf8faae72ada5adda2c7908722ad3839a2bbb409d62aa2d77"
+      },
+      "citation": ""
+    },
+    {
+      "id": "be.takeup.flanders_family_benefits.judgment",
+      "kernel": "measure.combine@1",
+      "description": "The measure output holds the exact signed integer sum.",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "flanders_family_benefits_child_entitlement_judgment_positive",
+            "flanders_family_benefits_child_entitlement_judgment_negative"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_entitlement_judgment",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_entitlement_judgment_as_float",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "flanders_family_benefits_child_entitlement_judgment_sign_status",
+          "dtype": "string"
+        }
+      ],
+      "params": {
+        "measure": "{\"add_backs\":[],\"components\":[{\"column\":\"flanders_family_benefits_child_entitlement_judgment_positive\",\"sign\":1},{\"column\":\"flanders_family_benefits_child_entitlement_judgment_negative\",\"sign\":-1}],\"entity\":\"person\",\"floor\":0,\"outputs\":{\"measure\":\"flanders_family_benefits_child_entitlement_judgment\",\"unit\":\"flanders_family_benefits_child_entitlement_judgment_as_float\",\"universe_status\":\"flanders_family_benefits_child_entitlement_judgment_sign_status\"},\"scale\":1}",
+        "measure_sha256": "1838e393d46316b8e7713f0faf39e788f6f5035acee8e9a6b4747852ebf6be71"
+      }
+    },
+    {
+      "id": "be.takeup.wallonia_family_benefits.judgment",
+      "kernel": "measure.combine@1",
+      "description": "The measure output holds the exact signed integer sum.",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "wallonia_family_benefits_child_entitlement_judgment_positive",
+            "wallonia_family_benefits_child_entitlement_judgment_negative"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_entitlement_judgment",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_entitlement_judgment_as_float",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "wallonia_family_benefits_child_entitlement_judgment_sign_status",
+          "dtype": "string"
+        }
+      ],
+      "params": {
+        "measure": "{\"add_backs\":[],\"components\":[{\"column\":\"wallonia_family_benefits_child_entitlement_judgment_positive\",\"sign\":1},{\"column\":\"wallonia_family_benefits_child_entitlement_judgment_negative\",\"sign\":-1}],\"entity\":\"person\",\"floor\":0,\"outputs\":{\"measure\":\"wallonia_family_benefits_child_entitlement_judgment\",\"unit\":\"wallonia_family_benefits_child_entitlement_judgment_as_float\",\"universe_status\":\"wallonia_family_benefits_child_entitlement_judgment_sign_status\"},\"scale\":1}",
+        "measure_sha256": "4eeb4b636ee77df6a284bf852c5ac27933929e5b3b9e3f510228cfd0bfd464e5"
+      }
+    },
+    {
+      "id": "be.takeup.brussels_family_benefits.judgment",
+      "kernel": "measure.combine@1",
+      "description": "The measure output holds the exact signed integer sum.",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "brussels_family_benefits_child_entitlement_judgment_positive",
+            "brussels_family_benefits_child_entitlement_judgment_negative"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_entitlement_judgment",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_entitlement_judgment_as_float",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "brussels_family_benefits_child_entitlement_judgment_sign_status",
+          "dtype": "string"
+        }
+      ],
+      "params": {
+        "measure": "{\"add_backs\":[],\"components\":[{\"column\":\"brussels_family_benefits_child_entitlement_judgment_positive\",\"sign\":1},{\"column\":\"brussels_family_benefits_child_entitlement_judgment_negative\",\"sign\":-1}],\"entity\":\"person\",\"floor\":0,\"outputs\":{\"measure\":\"brussels_family_benefits_child_entitlement_judgment\",\"unit\":\"brussels_family_benefits_child_entitlement_judgment_as_float\",\"universe_status\":\"brussels_family_benefits_child_entitlement_judgment_sign_status\"},\"scale\":1}",
+        "measure_sha256": "b123b3187fd7e58c127bcdb4178388c18054161a396f68e93efecc05d5ddfecc"
+      }
+    },
+    {
+      "id": "be.takeup.german_speaking_community_family_benefits.judgment",
+      "kernel": "measure.combine@1",
+      "description": "The measure output holds the exact signed integer sum.",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "german_speaking_community_family_benefits_statutory_base_entitlement_judgment_positive",
+            "german_speaking_community_family_benefits_statutory_base_entitlement_judgment_negative"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_statutory_base_entitlement_judgment",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_statutory_base_entitlement_judgment_as_float",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "german_speaking_community_family_benefits_statutory_base_entitlement_judgment_sign_status",
+          "dtype": "string"
+        }
+      ],
+      "params": {
+        "measure": "{\"add_backs\":[],\"components\":[{\"column\":\"german_speaking_community_family_benefits_statutory_base_entitlement_judgment_positive\",\"sign\":1},{\"column\":\"german_speaking_community_family_benefits_statutory_base_entitlement_judgment_negative\",\"sign\":-1}],\"entity\":\"person\",\"floor\":0,\"outputs\":{\"measure\":\"german_speaking_community_family_benefits_statutory_base_entitlement_judgment\",\"unit\":\"german_speaking_community_family_benefits_statutory_base_entitlement_judgment_as_float\",\"universe_status\":\"german_speaking_community_family_benefits_statutory_base_entitlement_judgment_sign_status\"},\"scale\":1}",
+        "measure_sha256": "036df779f075cad77c45f122b4017fa3546b0c04af7df400658f234a4fd7e068"
+      }
+    },
+    {
+      "id": "be.takeup.assign",
+      "kernel": "takeup.assign@1",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "take_up_seed",
+            "flanders_family_benefits_child_entitlement_judgment",
+            "wallonia_family_benefits_child_entitlement_judgment",
+            "brussels_family_benefits_child_entitlement_judgment",
+            "german_speaking_community_family_benefits_statutory_base_entitlement_judgment"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "receives_flanders_family_benefits",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "receives_wallonia_family_benefits",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "receives_brussels_family_benefits",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "receives_german_speaking_community_family_benefits",
+          "dtype": "bool"
+        }
+      ],
+      "params": {
+        "receipt_contract": {
+          "resource": "receipt_contract",
+          "path": [
+            "receipts"
+          ],
+          "encoding": "json"
+        },
+        "receipt_contract_sha256": {
+          "resource": "receipt_contract",
+          "path": [],
+          "encoding": "sha256"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "surface",
+          "producer": "be.facts.precal",
+          "artifact": "surface"
+        }
+      ]
+    },
+    {
+      "id": "be.terminal",
+      "kernel": "transport.boundary@1",
+      "structural": "filter",
+      "base": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "be.calibration.diagnostics",
+      "kernel": "diagnostics.calibration@1",
+      "population": "be.terminal",
+      "inputs": [
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        }
+      ],
+      "params": {
+        "weight_entity": "household"
+      },
+      "artifact_inputs": [
+        {
+          "name": "problem",
+          "producer": "be.targets.problem",
+          "artifact": "problem"
+        },
+        {
+          "name": "solution",
+          "producer": "be.calibrate",
+          "artifact": "solution"
+        },
+        {
+          "name": "result",
+          "producer": "be.calibrate",
+          "artifact": "result"
+        },
+        {
+          "name": "surface",
+          "producer": "be.targets.compile",
+          "artifact": "surface"
+        }
+      ]
+    },
+    {
+      "id": "be.evidence.donor_receipt",
+      "kernel": "transport.donor_receipt@1",
+      "population": "be.open",
+      "sources": [
+        "populace_us_donor"
+      ],
+      "params": {
+        "donor_source": "populace_us_donor",
+        "donor_sha256": {
+          "resource": "transport_inputs",
+          "path": [
+            "donor",
+            "sha256"
+          ],
+          "encoding": "value"
+        },
+        "donor_size": {
+          "resource": "transport_inputs",
+          "path": [
+            "donor",
+            "size_bytes"
+          ],
+          "encoding": "value"
+        },
+        "donor_locator": {
+          "resource": "transport_inputs",
+          "path": [
+            "donor",
+            "locator"
+          ],
+          "encoding": "value"
+        },
+        "donor_revision": {
+          "resource": "transport_inputs",
+          "path": [
+            "donor",
+            "revision"
+          ],
+          "encoding": "value"
+        },
+        "source_stages": {
+          "resource": "source_stages",
+          "path": [],
+          "encoding": "json"
+        },
+        "source_stages_sha256": {
+          "resource": "source_stages",
+          "path": [],
+          "encoding": "sha256"
+        }
+      }
+    },
+    {
+      "id": "be.evidence.donor_ranges",
+      "kernel": "transport.donor_ranges@1",
+      "population": "be.open",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "sex"
+          ]
+        }
+      ],
+      "params": {
+        "support_roster": {
+          "prepared": "support_roster"
+        }
+      }
+    },
+    {
+      "id": "be.evidence.input_closure",
+      "kernel": "transport.input_closure@1",
+      "population": "be.terminal",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_family_benefits_child_candidate",
+            "belgium_family_benefits_region",
+            "belgium_lgaf_allocataires_qualifying_relationship_or_de_facto_household",
+            "belgium_lgaf_allocataires_same_principal_residence",
+            "belgium_lgaf_article_41_single_parent_supplement_conditions_met",
+            "belgium_lgaf_article_42bis_social_supplement_conditions_met",
+            "belgium_lgaf_article_42bis_third_or_later_allocataire_meets_article_41_first_two_conditions",
+            "belgium_lgaf_birth_order_rank",
+            "belgium_lgaf_child_age_on_december_31_years",
+            "belgium_lgaf_child_age_years",
+            "belgium_lgaf_child_candidate",
+            "belgium_lgaf_child_has_article_41_42bis_47_or_50ter_supplement",
+            "belgium_lgaf_child_is_article_50bis_orphan",
+            "belgium_lgaf_child_is_article_62_or_63_beneficiary",
+            "belgium_lgaf_current_index_multiplier",
+            "belgium_lgaf_current_revaluation_coefficient",
+            "belgium_lgaf_multiple_birth",
+            "belgium_lgaf_receives_article_41_42bis_47_50ter_or_50bis_for_july",
+            "belgium_lgaf_single_allocataire_for_rank_group",
+            "belgium_lgaf_supplied_child_rank_for_amounts",
+            "belgium_lgaf_supplied_third_and_later_birth_allowance_base_amount",
+            "brussels_family_benefits_article_26_condition_met",
+            "brussels_family_benefits_child_age_on_august_31_years",
+            "brussels_family_benefits_child_age_years",
+            "brussels_family_benefits_child_candidate",
+            "brussels_family_benefits_child_domiciled_in_brussels_capital_region",
+            "brussels_family_benefits_child_enrolled_in_higher_education",
+            "brussels_family_benefits_child_has_belgian_nationality",
+            "brussels_family_benefits_child_has_foreign_residence_title",
+            "brussels_family_benefits_child_has_foreign_study_training_volunteer_or_au_pair_stay_authorization",
+            "brussels_family_benefits_child_in_qualifying_education_training_or_stage",
+            "brussels_family_benefits_child_is_apprentice",
+            "brussels_family_benefits_child_prepares_higher_education_thesis",
+            "brussels_family_benefits_child_registered_jobseeker_after_studies_or_apprenticeship",
+            "brussels_family_benefits_right_open_on_2025_08_31",
+            "brussels_family_benefits_single_child_without_article_8_9_or_12_supplement",
+            "brussels_family_benefits_social_supplement_beneficiary_child_count",
+            "brussels_family_benefits_social_supplement_cadastral_income_cap_exceeded",
+            "brussels_family_benefits_social_supplement_child_age_years",
+            "brussels_family_benefits_social_supplement_child_in_single_parent_family",
+            "brussels_family_benefits_social_supplement_household_annual_income",
+            "flanders_family_benefits_age_on_december_31_years",
+            "flanders_family_benefits_book_5_transition_no_age_limit_applies",
+            "flanders_family_benefits_child_age_years",
+            "flanders_family_benefits_child_candidate",
+            "flanders_family_benefits_child_disappeared_or_abducted",
+            "flanders_family_benefits_child_domiciled_in_dutch_language_region",
+            "flanders_family_benefits_child_has_authorized_residence",
+            "flanders_family_benefits_child_has_belgian_nationality_proof",
+            "flanders_family_benefits_child_has_excluded_study_training_volunteer_or_au_pair_residence_right",
+            "flanders_family_benefits_child_has_specific_support_need",
+            "flanders_family_benefits_child_in_month_turning_18",
+            "flanders_family_benefits_child_in_month_turning_21",
+            "flanders_family_benefits_child_in_month_turning_25",
+            "flanders_family_benefits_child_is_child_of_excluded_residence_holder",
+            "flanders_family_benefits_child_is_pupil_student_intern_or_school_leaver",
+            "flanders_family_benefits_child_raised_or_studies_outside_belgium",
+            "flanders_family_benefits_disability_tier",
+            "flanders_family_benefits_equal_shared_housing",
+            "flanders_family_benefits_family_annual_income",
+            "flanders_family_benefits_in_qualifying_foster_care",
+            "flanders_family_benefits_orphan_status_code",
+            "flanders_family_benefits_outside_belgium_government_exemption_applies",
+            "flanders_family_benefits_qualifying_children_in_family_count",
+            "flanders_family_benefits_residence_and_status_condition_met_at_disappearance_or_abduction",
+            "german_speaking_community_family_benefits_abduction_ended",
+            "german_speaking_community_family_benefits_abduction_reported_to_authority",
+            "german_speaking_community_family_benefits_adoption_premium_conditions_met",
+            "german_speaking_community_family_benefits_article_10_extension_months_used",
+            "german_speaking_community_family_benefits_benefit_year",
+            "german_speaking_community_family_benefits_birth_premium_conditions_met",
+            "german_speaking_community_family_benefits_child_abducted",
+            "german_speaking_community_family_benefits_child_age_years",
+            "german_speaking_community_family_benefits_child_candidate",
+            "german_speaking_community_family_benefits_child_disappeared",
+            "german_speaking_community_family_benefits_child_domiciled_in_german_language_region",
+            "german_speaking_community_family_benefits_child_has_base_entitlement",
+            "german_speaking_community_family_benefits_child_has_foreign_nationality",
+            "german_speaking_community_family_benefits_child_in_training",
+            "german_speaking_community_family_benefits_child_was_article_9_1_entitled_at_abduction",
+            "german_speaking_community_family_benefits_child_was_entitled_at_disappearance",
+            "german_speaking_community_family_benefits_current_index_factor",
+            "german_speaking_community_family_benefits_disability_category",
+            "german_speaking_community_family_benefits_disappeared_child_found",
+            "german_speaking_community_family_benefits_employment_suspends_training_or_extension_entitlement",
+            "german_speaking_community_family_benefits_foreign_stay_or_settlement_authorized_more_than_three_months",
+            "german_speaking_community_family_benefits_government_residence_condition_deemed_met",
+            "german_speaking_community_family_benefits_has_increased_health_insurance_reimbursement",
+            "german_speaking_community_family_benefits_has_july_base_entitlement",
+            "german_speaking_community_family_benefits_impairment_can_open_disability_supplement",
+            "german_speaking_community_family_benefits_impairment_started_while_entitled",
+            "german_speaking_community_family_benefits_is_full_orphan",
+            "german_speaking_community_family_benefits_is_half_orphan",
+            "german_speaking_community_family_benefits_months_since_disappearance",
+            "german_speaking_community_family_benefits_no_current_article_9_entitlement",
+            "german_speaking_community_family_benefits_pre_2025_index_factor",
+            "german_speaking_community_family_benefits_same_recipient_entitled_child_count",
+            "wallonia_family_benefits_age_on_december_31_years",
+            "wallonia_family_benefits_child_age_on_august_31_years",
+            "wallonia_family_benefits_child_age_years",
+            "wallonia_family_benefits_child_candidate",
+            "wallonia_family_benefits_child_disappeared",
+            "wallonia_family_benefits_child_has_belgian_nationality",
+            "wallonia_family_benefits_child_has_disability_supplement_condition",
+            "wallonia_family_benefits_child_has_registration_attestation_only",
+            "wallonia_family_benefits_child_has_residence_title",
+            "wallonia_family_benefits_child_in_month_turning_21",
+            "wallonia_family_benefits_child_in_qualifying_courses_or_stage",
+            "wallonia_family_benefits_child_in_qualifying_diploma_training",
+            "wallonia_family_benefits_child_is_apprentice",
+            "wallonia_family_benefits_child_is_third_country_student_authorized_to_stay_for_studies",
+            "wallonia_family_benefits_child_legal_domicile_in_french_language_region",
+            "wallonia_family_benefits_child_parents_are_stateless",
+            "wallonia_family_benefits_child_registered_jobseeker_after_studies_or_apprenticeship",
+            "wallonia_family_benefits_child_was_beneficiary_at_disappearance",
+            "wallonia_family_benefits_child_without_legal_domicile_effectively_resides_in_french_language_region",
+            "wallonia_family_benefits_disability_tier",
+            "wallonia_family_benefits_disabled_household_member_supplement_applies",
+            "wallonia_family_benefits_disappeared_child_found",
+            "wallonia_family_benefits_double_orphan_or_only_parent_orphan",
+            "wallonia_family_benefits_government_derogation_applies",
+            "wallonia_family_benefits_household_annual_income",
+            "wallonia_family_benefits_household_member_has_loss_capacity",
+            "wallonia_family_benefits_in_qualifying_foster_care",
+            "wallonia_family_benefits_no_government_obstacle_applies",
+            "wallonia_family_benefits_no_other_belgian_foreign_or_international_family_benefit_right",
+            "wallonia_family_benefits_one_parent_or_only_filiation_orphan",
+            "wallonia_family_benefits_parents_eu_or_reg883_and_economic_activity_in_french_region",
+            "wallonia_family_benefits_qualifying_children_in_household_count",
+            "wallonia_family_benefits_single_parent",
+            "wallonia_family_benefits_supranational_family_member_right_applies"
+          ]
+        }
+      ],
+      "params": {
+        "closure": {
+          "resource": "axiom_input_closure",
+          "path": [],
+          "encoding": "json"
+        },
+        "closure_sha256": {
+          "resource": "axiom_input_closure",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "mapping": {
+          "resource": "concept_mapping",
+          "path": [],
+          "encoding": "json"
+        },
+        "mapping_sha256": {
+          "resource": "concept_mapping",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "bindings": {
+          "resource": "axiom_rules_bindings",
+          "path": [],
+          "encoding": "json"
+        },
+        "bindings_sha256": {
+          "resource": "axiom_rules_bindings",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "engine_refs": {
+          "prepared": "engine_refs"
+        }
+      }
+    },
+    {
+      "id": "be.evidence.weights",
+      "kernel": "transport.weights_audit@1",
+      "population": "be.terminal",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        },
+        {
+          "entity": "family_benefit_unit",
+          "columns": [
+            "family_benefit_unit_head_person_id"
+          ]
+        }
+      ],
+      "params": {
+        "weight_entity": "household",
+        "unit_entities": {
+          "prepared": "unit_entities"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "problem",
+          "producer": "be.targets.problem",
+          "artifact": "problem"
+        },
+        {
+          "name": "solution",
+          "producer": "be.calibrate",
+          "artifact": "solution"
+        },
+        {
+          "name": "result",
+          "producer": "be.calibrate",
+          "artifact": "result"
+        }
+      ]
+    },
+    {
+      "id": "be.evidence.support",
+      "kernel": "transport.support_bounds@1",
+      "population": "be.terminal",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "sex"
+          ]
+        }
+      ],
+      "params": {
+        "support_roster": {
+          "prepared": "support_roster"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "donor_ranges",
+          "producer": "be.evidence.donor_ranges",
+          "artifact": "donor_ranges"
+        }
+      ]
+    },
+    {
+      "id": "be.gates.terminal",
+      "kernel": "gates.battery@1",
+      "population": "be.terminal",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "sex",
+            "commune_nis",
+            "province_nis",
+            "region_nuts1",
+            "community_code",
+            "receives_flanders_family_benefits",
+            "receives_wallonia_family_benefits",
+            "receives_brussels_family_benefits",
+            "receives_german_speaking_community_family_benefits"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id",
+            "be_atomic_area",
+            "be_area_system",
+            "be_area_basis",
+            "household_commune_nis",
+            "household_province_nis",
+            "household_region_nuts1",
+            "household_community_code"
+          ]
+        },
+        {
+          "entity": "family_benefit_unit",
+          "columns": [
+            "family_benefit_unit_head_person_id"
+          ]
+        }
+      ],
+      "params": {
+        "entities": [
+          "person",
+          "household",
+          "family_benefit_unit"
+        ],
+        "weight_entity": "household",
+        "country": "be",
+        "gates": {
+          "resource": "gates",
+          "path": [],
+          "encoding": "json"
+        },
+        "gates_sha256": {
+          "resource": "gates",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "phase": "terminal",
+        "release_candidate": false
+      },
+      "artifact_inputs": [
+        {
+          "name": "problem",
+          "producer": "be.targets.problem",
+          "artifact": "problem"
+        },
+        {
+          "name": "solution",
+          "producer": "be.calibrate",
+          "artifact": "solution"
+        },
+        {
+          "name": "result",
+          "producer": "be.calibrate",
+          "artifact": "result"
+        },
+        {
+          "name": "diagnostics",
+          "producer": "be.calibration.diagnostics",
+          "artifact": "diagnostics"
+        },
+        {
+          "name": "surface",
+          "producer": "be.targets.compile",
+          "artifact": "surface"
+        },
+        {
+          "name": "donor_artifact_receipt",
+          "producer": "be.evidence.donor_receipt",
+          "artifact": "donor_artifact_receipt"
+        },
+        {
+          "name": "axiom_input_closure",
+          "producer": "be.evidence.input_closure",
+          "artifact": "axiom_input_closure"
+        },
+        {
+          "name": "donor_ranges",
+          "producer": "be.evidence.donor_ranges",
+          "artifact": "donor_ranges"
+        },
+        {
+          "name": "donor_support_bounds",
+          "producer": "be.evidence.support",
+          "artifact": "donor_support_bounds"
+        },
+        {
+          "name": "fit_weight_records",
+          "producer": "be.evidence.weights",
+          "artifact": "fit_weight_records"
+        }
+      ]
+    },
+    {
+      "id": "be.export.prepare",
+      "kernel": "export.prepare@1",
+      "population": "be.terminal",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "sex",
+            "commune_nis",
+            "province_nis",
+            "region_nuts1",
+            "community_code",
+            "receives_flanders_family_benefits",
+            "receives_wallonia_family_benefits",
+            "receives_brussels_family_benefits",
+            "receives_german_speaking_community_family_benefits"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id",
+            "be_atomic_area",
+            "be_area_system",
+            "be_area_basis",
+            "household_commune_nis",
+            "household_province_nis",
+            "household_region_nuts1",
+            "household_community_code"
+          ]
+        },
+        {
+          "entity": "family_benefit_unit",
+          "columns": [
+            "family_benefit_unit_head_person_id"
+          ]
+        }
+      ],
+      "params": {
+        "entities": [
+          "person",
+          "household",
+          "family_benefit_unit"
+        ],
+        "weight_entity": "household",
+        "time_period": 2026
+      },
+      "artifact_inputs": [
+        {
+          "name": "gate_report",
+          "producer": "be.gates.terminal",
+          "artifact": "gate_report"
+        }
+      ]
+    },
+    {
+      "id": "be.export.readback",
+      "kernel": "export.readback@1",
+      "population": "be.terminal",
+      "sources": [
+        "be_exported_dataset"
+      ],
+      "artifact_inputs": [
+        {
+          "name": "export_descriptor",
+          "producer": "be.export.prepare",
+          "artifact": "export_descriptor"
+        }
+      ]
+    },
+    {
+      "id": "be.package",
+      "kernel": "transport.package@1",
+      "population": "be.terminal",
+      "params": {
+        "bindings": {
+          "prepared": "engine_refs"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "export_readback",
+          "producer": "be.export.readback",
+          "artifact": "export_readback"
+        },
+        {
+          "name": "gate_report",
+          "producer": "be.gates.terminal",
+          "artifact": "gate_report"
+        },
+        {
+          "name": "diagnostics",
+          "producer": "be.calibration.diagnostics",
+          "artifact": "diagnostics"
+        },
+        {
+          "name": "surface",
+          "producer": "be.targets.compile",
+          "artifact": "surface"
+        }
+      ]
+    }
+  ],
+  "endpoints": {
+    "geography": "be.geo.gate",
+    "calibration": "be.calibrate",
+    "terminal": [
+      "be.export.prepare",
+      "be.package"
+    ]
+  },
+  "pending_outputs": [
+    "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. BE-MC10 was adopted by Max, 2026-12-07, d3517.",
+    "The export projects no money columns while Belgian money methods remain pending."
+  ]
+}

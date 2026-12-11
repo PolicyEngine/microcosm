@@ -1,0 +1,417 @@
+{
+  "schema_version": 1,
+  "resources": {
+    "target_references": {
+      "exempt": [
+        {
+          "name": "statbel_a1_standin_declarations__under_10k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_taxable_income__under_10k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_declarations__10k_20k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_taxable_income__10k_20k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_declarations__20k_30k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_taxable_income__20k_30k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_declarations__30k_40k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_taxable_income__30k_40k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_declarations__40k_50k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_taxable_income__40k_50k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_declarations__50k_75k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_taxable_income__50k_75k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_declarations__75k_100k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_taxable_income__75k_100k",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_declarations__100k_plus",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_a1_standin_taxable_income__100k_plus",
+          "activation_status": "requires_prerequisites",
+          "reason": "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 (rule-computed net professional income per declaration on the S2-d tax_unit) has no producer, and legal pensions, part of professional income, are not modelled until d1902. The band cuts are income-year-2023 euros: ageing them to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair. scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs dated observations through the target period; neither fits FPB's annual 2026 projections or summed bands, so reference_profile:aging_index stays deferred. The stand-in is never described as reproducing official taxable income."
+        },
+        {
+          "name": "statbel_b4_declarations__joint",
+          "activation_status": "requires_declared_tax_units",
+          "reason": "S1/S2-d: the declared tax-unit partition and the BE-MC4 legal-status proxy (partner pointers calibrated to these counts) are not built; joint and individual declaration indicators have no producer. B.4, like A.1, counts only declarations with positive total net taxable income (Statbel's 523,770 zero-income declarations of income year 2023 are outside it), so the indicators must count the same declared filing universe as the A.1 bands (d1952 build item 2), or the target overshoots by up to 7%."
+        },
+        {
+          "name": "statbel_b4_declarations__individual",
+          "activation_status": "requires_declared_tax_units",
+          "reason": "S1/S2-d: the declared tax-unit partition and the BE-MC4 legal-status proxy (partner pointers calibrated to these counts) are not built; joint and individual declaration indicators have no producer. B.4, like A.1, counts only declarations with positive total net taxable income (Statbel's 523,770 zero-income declarations of income year 2023 are outside it), so the indicators must count the same declared filing universe as the A.1 bands (d1952 build item 2), or the target overshoots by up to 7%."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__decile_01",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__decile_02",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__decile_03",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__decile_04",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__decile_05",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__decile_06",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__decile_07",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__decile_08",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__decile_09",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__percentile_091",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__percentile_092",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__percentile_093",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__percentile_094",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__percentile_095",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__percentile_096",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__percentile_097",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__percentile_098",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__percentile_099",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "statbel_b1_enrolled_tax__percentile_100",
+          "activation_status": "inactive_pending_b1_checks",
+          "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
+        },
+        {
+          "name": "onss_worker_personal_contributions",
+          "activation_status": "requires_rules_binding",
+          "reason": "W3: needs a pinned rulespec-be binding for be/statutes/social_security/workers/contribution_rates.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902)."
+        },
+        {
+          "name": "onem_complete_unemployment_recipients",
+          "activation_status": "requires_ageing_ruling_and_receipt_binding",
+          "reason": "No declared ageing pair: FPB publishes jobseeker levels (BFP unemployment, +0.6% 2026/2025), not benefit recipients, and its unemployment benefit spending falls 24% in 2026, so the two series point opposite ways and neither ages a recipient count. Kept unaged at its 2024 source period. Also needs W3's receipt contract for unemployment."
+        },
+        {
+          "name": "fpb_unemployment_benefit_expenditure",
+          "activation_status": "requires_receipt_contract_and_rules_binding",
+          "reason": "W3: needs a pinned rulespec-be binding for be/regulations/unemployment/pilot_oracle_pipeline.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902). Unemployment history inputs and W3's receipt contract are also missing."
+        },
+        {
+          "name": "fpb_grapa_expenditure",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "GRAPA is means-tested on pension income, and legal pensions are not modelled until d1902 settles BE-MC3's pension route. W3: needs a pinned rulespec-be binding for be/statutes/income_guarantee_for_elderly/payable_amount.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902)."
+        },
+        {
+          "name": "fpb_net_mixed_income",
+          "activation_status": "requires_money_node_and_mixed_income_factor",
+          "reason": "B4: BE-MC3 gives self-employment income FX and uprating only, then calibrates its aggregate. money_normalization.json converts the euro column once at the donor-year rate and, while FPB's projected 2026 level cannot be a money factor's target, holds it at 2024 levels under an interim identity (proposed pending d1902). The row waits for a Belgian transport graph that runs that normalization, the column's producer, and for d1902 item 20's net mixed income factor, without which held 2024 amounts would be calibrated to a 2026 total. FPB's net mixed income also covers farm income, which the donor carries separately."
+        }
+      ]
+    },
+    "precal_references": {
+      "exempt": [
+        {
+          "name": "rsz_employed_workers_by_daily_wage_class__lt100",
+          "activation_status": "requires_wage_map",
+          "reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs."
+        },
+        {
+          "name": "rsz_employed_workers_by_daily_wage_class__100_149",
+          "activation_status": "requires_wage_map",
+          "reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs."
+        },
+        {
+          "name": "rsz_employed_workers_by_daily_wage_class__150_199",
+          "activation_status": "requires_wage_map",
+          "reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs."
+        },
+        {
+          "name": "rsz_employed_workers_by_daily_wage_class__200_299",
+          "activation_status": "requires_wage_map",
+          "reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs."
+        },
+        {
+          "name": "rsz_employed_workers_by_daily_wage_class__300_plus",
+          "activation_status": "requires_wage_map",
+          "reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__0_01_to_125",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__125_to_250",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__250_to_375",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__375_to_500",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__500_to_625",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__625_to_750",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__750_to_875",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__875_to_1000",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__1000_to_1125",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__1125_to_1250",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__1250_to_1375",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__1375_to_1500",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__1500_to_1625",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__1625_to_1750",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__1750_to_1875",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__1875_to_2000",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__2000_to_2125",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__2125_to_2250",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__2250_to_2375",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__2375_to_2500",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__2500_to_2625",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__2625_to_2750",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__2750_to_2875",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__2875_to_3000",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__3000_to_3125",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        },
+        {
+          "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__3125_plus",
+          "activation_status": "requires_pension_route_d1902",
+          "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized."
+        }
+      ]
+    },
+    "holdout_references": {
+      "exempt": [
+        {
+          "name": "eurostat_d51a_c1_individual_income_tax",
+          "activation_status": "requires_holdout_measure",
+          "reason": "Held out of calibration; compared, never fitted. Accrual national-accounts revenue held out against assessed tax (BE-MC5). W3: needs a pinned rulespec-be binding for be/statutes/income_tax/individual/final_tax.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902)."
+        },
+        {
+          "name": "nbb_household_gross_disposable_income",
+          "activation_status": "requires_holdout_measure",
+          "reason": "Held out of calibration; compared, never fitted. No producer: rulespec-be's disposable-income policy is a narrow worker bridge, not integrated disposable income."
+        },
+        {
+          "name": "eurostat_household_gross_disposable_income",
+          "activation_status": "requires_holdout_measure",
+          "reason": "Held out of calibration; compared, never fitted. No producer, as for NBB's B6G. Eurostat's S14_S15 sector adds non-profit institutions to NBB's household figure."
+        },
+        {
+          "name": "eurostat_household_social_benefits_received",
+          "activation_status": "requires_holdout_measure",
+          "reason": "Held out of calibration; compared, never fitted. No producer: pensions (d1902), child benefits (not modelled at level) and unemployment receipts (W3) are missing."
+        },
+        {
+          "name": "eurostat_household_social_contributions_paid",
+          "activation_status": "requires_holdout_measure",
+          "reason": "Held out of calibration; compared, never fitted. No producer: employer and self-employed contributions are not bound (W3)."
+        },
+        {
+          "name": "eurostat_household_current_taxes_paid",
+          "activation_status": "requires_holdout_measure",
+          "reason": "Held out of calibration; compared, never fitted. No producer: needs the PIT binding (W3) aggregated to households."
+        },
+        {
+          "name": "fpb_gross_wages_and_salaries",
+          "activation_status": "requires_holdout_measure",
+          "reason": "Held out of calibration; compared, never fitted. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer until a transport quantile map writes it from RSZ/ONSS's daily-wage classes; d1902 item 18 proposes mapping wages from raw donor values, never converted at the rate."
+        }
+      ]
+    }
+  }
+}

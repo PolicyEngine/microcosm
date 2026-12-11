@@ -42,8 +42,10 @@ dependent credit return count, and that credit's amount. Existing SOI dollar
 aging carries amounts to the build year; counts retain the published values.
 These use the existing SOI compiler and tax-unit materializer.
 
-The Table 1.3 all-status returns and AGI cells repeat Table 1.2's bound totals,
-so only Table 1.2 supplies them. Table 1.2 in the pinned feed has no CTC count
+The Table 1.3 all-status returns and AGI cells repeat the national totals of
+Tables 1.1 and 1.2, which give one value; the Table 1.1 targets bind and the
+copies do not ([US target nesting](us-target-nesting.md)), so only Table 1.1
+supplies them. Table 1.2 in the pinned feed has no CTC count
 or amount: Table 1.3's two CTC totals instead remain implied by the four bound
 filing-status cells. Published rounding can leave a one-unit difference.
 
@@ -71,7 +73,7 @@ specific filing status.
 | `irs_soi.ty2022.historic_table_2.us` and `.state_broad.<postal>` | All-status return counts, national and 51 states/DC | TY2022 | All tax units rather than specific statuses |
 | `irs_soi.ty2023.historic_table_2.state_agi.<postal>` | All-status return counts, four high-AGI bands per state/DC, rebased to state controls | TY2023 | Income distribution, rather than filing-status distribution |
 | `irs_soi.ty2023.state_2022.us.return_count` and `.eitc_three_or_more_children_returns` | National all returns and EITC returns with three or more qualifying children | TY2022 data (`22in54us.xlsx`), labelled tax year 2023 in the feed | All-status total or receipt subset |
-| `irs_soi.ty2023.table_1_1`, `.table_1_2.all_returns`, `.table_4_3.all_returns_excluding_dependents` | National all-status return counts, including the Table 4.3 dependent exclusion | TY2023 | No status split; Table 1.2 supplies the duplicated all-status returns and AGI |
+| `irs_soi.ty2023.table_1_1`, `.table_1_2.all_returns`, `.table_4_3.all_returns_excluding_dependents` | National all-status return counts, including the Table 4.3 dependent exclusion | TY2023 | No status split; Table 1.1 supplies the duplicated all-status returns and AGI |
 | `irs_soi.ty2022.historic_table_2.us` | National all-status CTC claims and amount | TY2022 | Superseded by the newer Table 1.3 status partition; both old aggregates receive reviewed exclusions |
 | `irs_soi.ty2022.historic_table_2.state_broad.<postal>` | All-status CTC claims and amount, 51 states/DC | TY2022 | The same credit vectors split by state; they stay bound beside the status partition (see below) |
 

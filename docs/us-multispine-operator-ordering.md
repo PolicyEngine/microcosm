@@ -254,7 +254,7 @@ by_origin_battery
    contract 4, transition authority 2, and resource-semantics receipt 2. The
    primary execution config is version 6 (it binds the recipient-share bound,
    #1259), its portable worker identity is
-   version 1, and its checkpoint input sidecar is version 2. The companion pool
+   version 2, and its checkpoint input sidecar is version 2. The companion pool
    manifest uses schema version 10.
    Older outer authority or materializer payloads are stale; primary-QRF
    version 6 remains current.
@@ -434,18 +434,20 @@ under-15 structural universe, and emits both mapped earnings columns plus
 `frame.@acs_pums_earnings_universe_application`. Primary PUF consumes all
 three outputs directly, making the universe-to-primary edge unavoidable.
 
-The primary PUF producer has 114 external logical requirements: the following
-83-input QRF/tail bundle `Q83`, plus the 31-item validation bundle `V0` below.
-`Q83` consists of 17 required core rows, the optional finite
-`is_full_time_college_student` tuition fallback, all 56 optional person-output
-allocation bases, and all nine optional tax-unit passthroughs. Each optional
-row can be absent only under its own counted receipt; a present value must be
+The primary PUF producer has 115 external logical requirements: the following
+84-input QRF/tail/tenure bundle `Q84`, plus the 31-item validation bundle `V0` below.
+`Q84` consists of 17 required core rows, the optional finite
+`is_full_time_college_student` tuition fallback, all 57 optional person-output
+allocation bases, all seven optional tax-unit passthroughs, and the two
+optional housing-tenure columns (`household.tenure_type` and
+`spm_unit.spm_unit_tenure_type`). Each optional
+row can be absent only under its own counted receipt; a present numeric value must be
 finite. `V0` is the common 32-item late-transfer validation bundle `V` with
 only the post-PUF clone-attachment manifest removed, because primary PUF
 creates that manifest.
 The raw ACS `WAGP`/`SEMP` authority, the two ACS-scoped mapped-earnings outputs,
 and the application receipt add five direct dependencies, giving the executable
-primary contract exactly 119 inputs.
+primary contract exactly 120 inputs.
 
 ```text
 F(p.age)
@@ -473,7 +475,7 @@ tu.@primary_qrf_checkpoint
 tu.@primary_puf_execution_config
 ```
 
-The 56 optional finite person allocation bases are, in canonical order:
+The 57 optional finite person allocation bases are, in canonical order:
 
 ```text
 employment_income_before_lsr, self_employment_income_before_lsr,
@@ -508,15 +510,17 @@ sstb_w2_wages_from_qualified_business,
 unadjusted_basis_qualified_property, w2_wages_from_qualified_business
 ```
 
-The nine optional finite tax-unit passthroughs are:
+The seven optional finite tax-unit passthroughs are:
 
 ```text
 domestic_production_ald, unrecaptured_section_1250_gain,
 first_home_mortgage_balance, second_home_mortgage_balance,
-first_home_mortgage_interest, second_home_mortgage_interest,
 first_home_mortgage_origination_year,
 second_home_mortgage_origination_year, health_savings_account_ald
 ```
+
+The two optional housing-tenure columns (`column_present`) are
+`household.tenure_type` and `spm_unit.spm_unit_tenure_type`.
 
 ```text
 V0 = support channel + F(clone index) on p, h, tu, s, family, marital_unit
@@ -546,19 +550,20 @@ primary-QRF schema, manifest name, and exact target order; the physical
 checkpoint directory basename must independently equal that bound identity.
 The execution-config receipt resolves and hashes the actual predictor/output
 sequences, all 65 optional allocation/passthrough reads, clone fraction/seed,
-QRF seed/estimator count, worker module/interpreter/argv and reviewed fit
-environment, strict-recipient and null-preserving doctrines, the once-resolved
+QRF seed/estimator count, worker module/interpreter/argv and environment
+policy, strict-recipient and null-preserving doctrines, the once-resolved
 aggregate-disaggregation spec and SOI AGI-band bytes/semantics, every tail
 selection/topcode/five-times/concentration control, and enabled audit sinks.
 The same three receipts form an exact SHA-bound sidecar beside the primary-QRF
-manifest; resume refuses a missing or different sidecar, including a
+manifest; resume refuses a missing sidecar or one that differs in anything but
+the worker's `audit_aliases` and `audit_thread_controls`, including a
 same-row-count donor with changed bytes. This closes stale-bank reuse under a
 newly claimed outer route.
 
 #### Portable primary-QRF `worker_execution` identity
 
-Worker identity schema v1 separates semantic authentication from launcher
-aliases. `semantic_identity` binds the interpreter-launcher bytes, the exact
+Worker identity schema v2 separates semantic authentication from launcher
+aliases and thread counts. `semantic_identity` binds the interpreter-launcher bytes, the exact
 loaded Python runtime library (or the executable for a static build), and a
 digest of the source and extension bytes for stdlib modules observed during or
 present after a clean worker import. It also binds implementation, version and
@@ -566,9 +571,9 @@ ABI, cache tag,
 canonical `pyvenv.cfg` fields, worker-module source, the statically resolved
 Python closure plus every Microcosm namespace file opened by that clean import,
 the exact approved `uv.lock`, installed-distribution/RECORD and combined
-transitive environment/code digests, arguments after `argv[0]` with `argv[0]`
-replaced by `{python_interpreter}`, and configured/resolved fit-job and
-prediction-worker controls. `TORCH_DEVICE_BACKEND_AUTOLOAD=0` is a forced,
+transitive environment/code digests, and arguments after `argv[0]` with
+`argv[0]` replaced by `{python_interpreter}`.
+`TORCH_DEVICE_BACKEND_AUTOLOAD=0` is a forced,
 bound worker-bootstrap override applied before the QRF runtime can import
 Torch. Before the clean import, identity construction enumerates
 all installed `torch.backends` entry-point declarations, refuses duplicate
@@ -577,8 +582,13 @@ binds declarations belonging to selected distributions. Authentication
 compares that payload and its
 `semantic_identity_sha256`, so byte-identical interpreters reached through
 different worktrees remain the same worker. `audit_aliases` records absolute
-`sys_executable`, `sys_prefix`, and raw `argv_template_0`, but those aliases are
-never compared for authentication.
+`sys_executable`, `sys_prefix`, and raw `argv_template_0`, and
+`audit_thread_controls` records the configured and resolved fit-job and
+prediction-worker counts. Neither field is compared for authentication: the
+counts change no imputed value, and an unset prediction-worker count follows
+the machine. Schema v1 records, which kept the counts in `semantic_identity`,
+still validate, and a pool holding one is refused because its worker identity
+changed.
 
 A schema-9 gate-failed pool receives no implicit alias exception. Its only
 relocation path is the scoring-only loader with an operator-supplied
@@ -662,7 +672,7 @@ excuse a present invalid raw value.
 
 | Post-clone source producer | Complete effective kernel input set |
 |---|---|
-| `impute_us_housing_assistance_to_puf_support` | `C + p.person_spm_unit_id + s.spm_unit_id + F(s.receives_housing_assistance) + F(s.takes_up_housing_assistance_if_eligible) + s.spm_unit_support_channel + s.spm_unit_support_clone_index ?R` |
+| `impute_us_housing_assistance_to_puf_support` | `C + p.person_spm_unit_id + s.spm_unit_id + s.spm_unit_tenure_type + F(s.receives_housing_assistance) + F(s.takes_up_housing_assistance_if_eligible) + s.spm_unit_support_channel + s.spm_unit_support_clone_index ?R` |
 | `with_us_adult_care_inputs` | `F(p.age) + F(p.employment_income_before_lsr) + F(p.self_employment_income_before_lsr) + F(p.sstb_self_employment_income_before_lsr) + F(p.PEDISDRS) + F(p.is_full_time_college_student) + p.tax_unit_role_input + F(p.person_tax_unit_id) + F(p.person_spm_unit_id) + F(p.person_id) + [p.person_support_channel + F(p.person_support_clone_index)] + F(s.spm_unit_pre_subsidy_childcare_expenses) + F(s.spm_unit_id) + F(tu.tax_unit_id) + p.@weight + s.@weight + tu.@weight` |
 | `with_us_child_support_inputs` | `C + p.CSP_VAL + p.CHSP_VAL` |
 | `with_us_childcare_inputs` | `C + F(p.person_spm_unit_id) + F(p.SPM_CHILDCAREXPNS) + s.spm_unit_id` |
@@ -686,7 +696,7 @@ table. These counts make that expansion auditable:
 
 | Source producer | External inventory rows | Executable contract inputs |
 |---|---:|---:|
-| `impute_us_housing_assistance_to_puf_support` | 36 | 59 |
+| `impute_us_housing_assistance_to_puf_support` | 37 | 60 |
 | `with_us_adult_care_inputs` | 33 | 54 |
 | `with_us_child_support_inputs` | 32 | 53 |
 | `with_us_childcare_inputs` | 33 | 54 |
@@ -943,13 +953,13 @@ Registry schema version 17 and execution-receipt contract version 4 bind the
 canonical input declarations, outputs, edges, waves, exact kind-specific
 virtual-resource bindings, content-hashed execution-row schema, and immutable
 transition authority version 2. The schedule SHA-256 is
-`f1fb754e6ade602be394837bc0d7d091f2fba4b4b83fb00f59a0258fe56eb5da`;
+`9f06e7710b13fa858aa73f5ac1af4424bc6bc5bd579e6a9e22933c4281207bbb`;
 the full payload SHA-256 is
-`76a79c9d05cfde1ec1c812de530b5080e6bc212f9c9e693eba628711d6f553e1`.
+`7528964c40f6be7fd987690df60775fc7d76e3ef1d7684aa0247dc5396e99a53`.
 Reversing registry iteration produces those same bytes.
 
 The virtual-resource payload ledger is independently versioned: ACS-universe
-config v2, primary execution config v5, source execution config v3, source
+config v2, primary execution config v6, source execution config v3, source
 finalizer config v2, and transfer model config v3. Donor content,
 primary-checkpoint routing, source callback receipts, and transfer-bank routing
 remain v1. The outer all-producer resource-semantics receipt is v2 and binds
@@ -971,7 +981,7 @@ and valid. Neither receipt authorizes an upstream null.
 | PUF raw predictor sources | Every filing-status, count, and income component is observed in its declared source universe. Raw WAGP/SEMP authority is present and agrees with mapped leaves; a cross-grain source collision is rejected. A null on any eligible member fails before coercion. | Structure supplies status/count; ACS-native or ASEC-carried earnings supply earnings; early transfer supplies interest, dividends, and gains. | No. ACS under-15 WAGP/SEMP blanks are an exact source-universe state, not transfer starvation; all other source nulls fail. |
 | PUF tax-unit features | Every clone-1 recipient has a finite feature vector. Post-aggregation NaN, `+inf`, and `-inf` are counted by named predictor and rejected before fitting; none is coerced or snapped to zero. | Universe-aware person sums plus tax-unit structural inputs. | No. Eligible member values must be complete; the only special case is an all-child unit whose numeric-zero predictor is explicitly owned and counted by the named universe-zero rule. |
 | Primary QRF banks and chain | Donor/recipient banks are immutable; target order and RNG prefix are contiguous; all targets complete; live recipient identity, source-universe receipt, and feature digest match before finalization. | The processed full PUF donor and strict recipient checkpoint initialized above. | No. Mutation or missing receipt invalidates the bank; it cannot resume under legacy semantics. |
-| Outer pool checkpoint identity and resume | Primary-QRF schema v6, primary execution config v5, portable worker identity v1, tail-manifest schema v2, late-registry schema v17/receipt contract v4, outer stacked materializer v13/authority v12, stacked pool-stage materializer v7, pool manifest schema v10, and the ACS-universe, QBI-mutation, tail-support, late-DAG, and signed virtual-resource-semantics identities must match exactly before any cached stage is discovered. The retiring legacy envelope remains manifest schema v4/materializer v3. | Fresh input pins, live stack receipt, scale controls, code identity, and all semantic contract identities. | No. An older stacked materializer or authority payload is stale; a self-consistent old receipt cannot reopen a checkpoint. Primary-QRF v6 remains current. |
+| Outer pool checkpoint identity and resume | Primary-QRF schema v6, primary execution config v6, portable worker identity v2, tail-manifest schema v2, late-registry schema v17/receipt contract v4, outer stacked materializer v13/authority v12, stacked pool-stage materializer v7, pool manifest schema v10, and the ACS-universe, QBI-mutation, tail-support, late-DAG, and signed virtual-resource-semantics identities must match exactly before any cached stage is discovered. The retiring legacy envelope writes manifest schema v4/materializer v5 (while finished schema-4 publications remain readable at materializer versions 3, 4, and 5). | Fresh input pins, live stack receipt, scale controls, code identity, and all semantic contract identities. | No. An older stacked materializer or authority payload is stale; a self-consistent old receipt cannot reopen a checkpoint. Primary-QRF v6 remains current. |
 | Clone-2 capital-gains tail | Each filing status requires as many eligible recipient households as selected q99.5 donors. Eligibility requires unique single-tax-unit PUF-detail lineage and half-weight capacity for the global maximum assigned donor weight. An adequate status assigns every selected donor once; a thin status skips as a whole with a named, counted `insufficient_support` receipt. | Completed clone-1 QRF output and full PUF tail donors. At 1%, `SINGLE` and `HEAD_OF_HOUSEHOLD` attach, `JOINT` and `SEPARATE` skip, and zero-requirement `SURVIVING_SPOUSE` is `not_applicable`. | No widening or partial attachment is permitted. All 22 AGI bands provide nearest-first fallback only inside a status. Universe-aware PUF recipients remain eligible, including explicitly receipted empty-universe tax units. |
 | Late producer DAG | Before any callback, all declared inputs are filled on their required scopes or carry an input-specific counted absence receipt; numeric inputs are finite. The exact derived order, readiness rows, once-only source finalizer, and bounded transfer receipts must validate. | ACS earnings-universe materialization, primary PUF/tail, 16 source producers, and 19 bounded transfer groups execute in six derived waves. | No. The refusing producer names the unfilled input and its declared producing stage. A cycle fails at import with its path. |
 | Late transfer completion | Every declared PUF-clone or ASEC source-producer cell is nonnull; all complementary recipients are filled; the allowed count for both unmodeled and residual rows is zero. | Forty-five PUF and 29 source targets, with two overlaps, supply the 72-target late surface. | No. A missing producer or recipient value is terminal at this boundary. |
@@ -994,10 +1004,13 @@ complete terminal comparison is testable.
 ### Retiring `--legacy-two-spine` sequence
 
 The explicit compatibility flag preserves the previous assemble-first pool
-path, including its publication bytes. It remains reproducible for lineage
-comparison but is not the production default. That path runs this fixed
-sequence under its preserved manifest schema 4/checkpoint materializer 3
-identity. The loader uses the complete schema/envelope surface and rejects a
+path and its schema-4 publication envelope (fresh runs write checkpoint
+materializer version 5 with updated housing-tenure conditioning, while finished
+schema-4 publications remain readable at versions 3, 4, and 5). It remains
+reproducible for lineage comparison but is not the production default. That
+path runs this fixed sequence under its preserved manifest schema 4/checkpoint
+materializer 5 identity. The loader uses the complete schema/envelope surface
+and rejects a
 stacked artifact whose pipeline markers were stripped, so schema lowering
 cannot bypass late-DAG validation:
 

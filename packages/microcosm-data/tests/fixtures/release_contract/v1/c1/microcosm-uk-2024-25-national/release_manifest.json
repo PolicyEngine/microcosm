@@ -87,6 +87,13 @@
    "repo_id": "policyengine/populace-uk-private",
    "sha256": "75064c846279290ec8980518224b0ef5d65b2646813883dc643ef3954ef59cf4",
    "role": "score_vs_reference"
+  },
+  "reform_validation": {
+   "kind": "diagnostics",
+   "path": "reform_validation.json",
+   "repo_id": "policyengine/populace-uk-private",
+   "sha256": "eb34ba01a2bcbf8a2981a238708b13533ac12c4ed475ded935ed87eb2d5db0eb",
+   "role": "reform_validation"
   }
  },
  "description": "UK national calibration pipeline release build assembled from attempt uk-frs-calibration-attempt-20260101T000000Z-00000000.",
