@@ -135,6 +135,51 @@ targets, moves the solved ratios off their centres by a few points.
 Compensation of employees and gross operating surplus are report-only
 checks.
 
+Legal status by size. Tier 2 step T3 (`uk_runtime/firm_legal_status_counts.py`)
+is an opt-in flag, `legal_status_counts`; the default build is unchanged. The
+paper's legal-status draw is blind to the solved weights. With the flag, after
+that draw and the small-band headcount redraw, each ONS UK Business 2025 Table
+12 cell (industry group by employment band) has its weighted status counts
+brought to Table 12's status shares of the cell's in-frame weight, by
+relabelling the fewest rows in a seeded order. Out-of-frame rows and the
+weights are unchanged, and it adds no target. Columns that read status change
+with it: the status flags, public-sector headcounts (rescaled), the mid-band
+headcount remap, paybill, the Employment Allowance flags, profit, R&D and
+rateable value. On thinned builds of seeds 42-44 it relabels 4,357-4,551 rows
+(25,800-30,300 weighted firms) and passes its pre-registered pass line. The
+policyengine-uk check holds: the rule doubles match policyengine-uk to within
+1.2e-8, and only the 19 pre-registered columns change. On those builds:
+
+- private firms with 250 or more employees fall by 296-351, from 1.12-1.13 to
+  1.08-1.09 times Table 12's 8,365;
+- corporation tax (0.987-0.992 of liabilities) and Employment Allowance
+  claimants (0.993-0.994 of HMRC's) stay in band.
+
+The weights, VAT and total rateable value do not move; corporation tax and
+claimants move by under 0.05%. Public-sector employment is pinned to ONS, so
+the headcount of rows relabelled into central or local government leaves the
+total. Weighted employment falls 1.7-2.0% and employer NICs 2.0-2.6%, so
+employer NICs move further below HMRC cash (0.86-0.87, from 0.88-0.89). The
+levy and paybill also move further below their official totals, and net rates
+further above. The rest of the 250+ excess, 7.4-9.2% above Table 12, comes
+from the solved weights' mix of industry groups, which this step does not
+change. So the large-firm headcount remap (T6) is not ready. The flag stays
+opt-in, as every step using Table 12 must until Table 12 is registered in
+Chronicle.
+
+Tier 2 steps that did not pass. Each was pre-registered, and its code is not
+on this branch. Each closed pull request keeps its step's code and results.
+
+| Step | Pull request | What failed |
+| --- | --- | --- |
+| 2, VAT mix from the Supply and Use Tables | PolicyEngine/microcosm#1916 | Band accuracy, VAT by sector, the input-cost fit and the weight limit |
+| 3, BPE turnover coverage | PolicyEngine/microcosm#1917 | With the VAT mix on: turnover kept after the solve, VAT by sector and the weight limit |
+| 3b, VAT target specification | PolicyEngine/microcosm#1919 | Section A turnover, VAT by sector, the weight limit and, marginally, the ONS population score |
+| 3c, turnover first | PolicyEngine/microcosm#1956 | The count scores only |
+| 5, headcount coverage | PolicyEngine/microcosm#1958 | Firms with 250-499 employees: 1.24-1.27 of BPE, against a 10% limit |
+| T9, VAT mix level check | PolicyEngine/microcosm#1974 | Check P6 is recorded as failed, though it could not be evaluated: its exclusion rule left no band. The step ran under its fallback (F3) and did not meet its bar |
+| T9a, VAT registration by sector | PolicyEngine/microcosm#1980 | The ONS population score: 0.9963-0.9979, against 0.9985 |
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
