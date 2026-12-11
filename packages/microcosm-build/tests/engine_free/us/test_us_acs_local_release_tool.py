@@ -2315,9 +2315,9 @@ def test_materialize_refuses_a_pre_1020_staging_before_hashing_it(
         "state_admin_surface",
         lambda *a, **k: module.AdminSurface([], [], {}),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -2690,9 +2690,9 @@ def test_materialize_refuses_a_pre_ssi_disability_staging_before_hashing_it(
         "state_admin_surface",
         lambda *a, **k: module.AdminSurface([], [], {}),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -2908,9 +2908,9 @@ def test_materialize_refuses_a_pre_anchor_staging_before_hashing_it(
         "state_admin_surface",
         lambda *a, **k: module.AdminSurface([], [], {}),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -3470,14 +3470,17 @@ def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
             }
         )
     )
+    compiled_registry = SimpleNamespace(specs=[])
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: module.AdminSurface([], [], {}),
+        lambda *a, **k: module.AdminSurface(
+            [], [], {}, compiled_registry=compiled_registry
+        ),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -3485,30 +3488,32 @@ def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
         module, "_load_staging_frame", lambda path: touched.append(path)
     )
 
-    # microcosm#1720: one compile serves the SSI/Medicaid and ACA counts.
+    # microcosm#1720, #1760: the surface's compile serves the SSI/Medicaid and
+    # ACA counts, so the stage compiles the feed no second time.
     compiles = []
     monkeypatch.setattr(
         module,
         "_compiled_fiscal_registry",
-        lambda feed: compiles.append(feed) or (SimpleNamespace(specs=[]), []),
+        lambda *a, **k: compiles.append(a) or (SimpleNamespace(specs=[]), []),
     )
 
     def unavailable(feed, *, compiled):
-        assert compiled[0].specs == []
+        assert compiled == (compiled_registry, [])
         raise SystemExit(f"no SSA band counts in {Path(feed).name}")
 
     monkeypatch.setattr(module, "acs_local_ssi_medicaid_take_up_targets", unavailable)
     with pytest.raises(SystemExit, match="no SSA band counts in facts.jsonl"):
         module.do_materialize(args)
     assert touched == []
-    assert len(compiles) == 1
+    assert compiles == []
 
 
 def test_materialize_reads_the_aca_counts_from_the_same_compile(
     tmp_path, monkeypatch
 ) -> None:
     """microcosm#1720: a feed without the ACA tables stops materialize
-    before the staging H5 is hashed, and the feed is compiled once."""
+    before the staging H5 is hashed, and the feed is compiled once: the
+    admin surface's compile serves the counts (microcosm#1760)."""
 
     module = _load_tool_module()
     args = module._parse_args(_materialize_argv(tmp_path))
@@ -3524,34 +3529,38 @@ def test_materialize_reads_the_aca_counts_from_the_same_compile(
             }
         )
     )
+    compiled_registry = SimpleNamespace(specs=[])
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: module.AdminSurface([], [], {}),
+        lambda *a, **k: module.AdminSurface(
+            [], [], {}, compiled_registry=compiled_registry
+        ),
     )
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
     monkeypatch.setattr(
         module, "_load_staging_frame", lambda path: touched.append(path)
     )
-    compiled = (SimpleNamespace(specs=[]), [])
     compiles = []
     monkeypatch.setattr(
         module,
         "_compiled_fiscal_registry",
-        lambda feed: compiles.append(feed) or compiled,
+        lambda *a, **k: compiles.append(a) or (SimpleNamespace(specs=[]), []),
     )
+    read = []
     monkeypatch.setattr(
         module,
         "acs_local_ssi_medicaid_take_up_targets",
-        lambda feed, *, compiled: {"compiled": compiled},
+        lambda feed, *, compiled: read.append(compiled) or {"compiled": compiled},
     )
     with pytest.raises(SystemExit, match="microcosm#1720.*cms_aca_aptc_recipients"):
         module.do_materialize(args)
     assert touched == []
-    assert len(compiles) == 1
+    assert compiles == []
+    assert read == [(compiled_registry, [])]
 
 
 def test_calibrate_refuses_a_checkpoint_without_the_ssi_medicaid_assignment(
@@ -3875,9 +3884,9 @@ def test_materialize_refuses_a_pre_1021_staging_before_hashing_it(
         "state_admin_surface",
         lambda *a, **k: module.AdminSurface([], [], {}),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -4911,11 +4920,14 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     3,972-spec admin contract plus the 408 state AGI-band rows of
     microcosm#940 and, since the feed re-pin to Chronicle 13294b93
     (microcosm#1760), the Historic Table 2 state rows of charitable
-    contributions and the QBI deduction, less the 102 state premium tax
-    credit rows that the CMS 2024 rows supersede since microcosm#1720 (4,482
-    specs), built only from the Historic Table 2 state tables at state
-    geography; no mode keeps a state SOI premium tax credit row; ``totals``
-    holds no SOI spec; ``full`` adds the ``soi_fiscal_distribution`` specs to
+    contributions and the QBI deduction (4,584 specs), the filer count's 51
+    state rows (7 December 2026) and, since the SOI rows moved to tax year
+    2023, 102 state rows of the split top band of taxable interest (4,737
+    specs), less the 102 state premium tax credit rows that the CMS 2024 rows
+    supersede since microcosm#1720 (4,635 specs), built only from the
+    Historic Table 2 state tables at state geography; no mode keeps a state
+    SOI premium tax credit row; ``totals`` holds no SOI spec; ``full`` adds
+    the ``soi_fiscal_distribution`` specs to
     ``totals`` and contains ``state``.
 
     The pinned consumer-facts feed is a 164 MB public aggregate export that
@@ -4943,15 +4955,18 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # specs (4,459 with the 487 population marginals); Build O's 4,461 plus the
     # Vermont under-$1 taxable-interest pair the compiler now excludes. The
     # TY2023 state AGI bands (#940: 51 states x 4 bands x 2 measures, same
-    # record-set spec) add 408 SOI specs, and the re-pin 204 broad state rows
-    # (charitable and QBI, amount and returns, 51 states). Since microcosm#1720
-    # the CMS 2024 rows supersede the 102 state premium tax credit rows
-    # (TY2022, returns and amounts), as in the national build (d3800); the
-    # local families have no cms_aca yet (microcosm#1994).
+    # record-set spec) add 408 SOI specs, the re-pin 204 broad state rows
+    # (charitable and QBI, amount and returns, 51 states), and the filer
+    # count's state rows 51 more (7 December 2026). The band package of tax
+    # year 2023 splits the top band of taxable interest at $1 million: 102
+    # state rows more (8 December 2026). Since microcosm#1720 the CMS 2024
+    # rows supersede the 102 state premium tax credit rows (returns and
+    # amounts), as in the national build (d3800); the local families have no
+    # cms_aca yet (microcosm#1994).
     families_count = {}
     for spec in state_specs:
         families_count[spec.family] = families_count.get(spec.family, 0) + 1
-    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4329}
+    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4482}
     soi = [spec for spec in state_specs if spec.family == "irs_soi"]
     ptc_measures = {"premium_tax_credit_returns", "premium_tax_credit_amount"}
     for registry in (state_registry, totals_registry, full_registry):
@@ -4966,8 +4981,8 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
         key = spec.metadata["ledger_layout_record_set_spec_id"]
         record_sets[key] = record_sets.get(key, 0) + 1
     assert record_sets == {
-        "irs_soi.historic_table_2.state_broad_totals.v1": 2499,
-        "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1": 1320,
+        "irs_soi.historic_table_2.state_broad_totals.v1": 2550,
+        "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1": 1422,
         "irs_soi.historic_table_2.state_eitc.v1": 510,
     }
     assert {spec.metadata["ledger_geography_level"] for spec in soi} == {"state"}
@@ -4978,10 +4993,10 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # Table 2 premium-tax-credit rows, returns and amounts; since the CMS 2024
     # rows supersede those (microcosm#1720), `totals` keeps no SOI row
     # (microcosm#1994 decides what it keeps). `full` nests its district rows
-    # in the Historic Table 2 state row, as `state_cd` does: 25,208 SOI specs.
+    # in the Historic Table 2 state row, as `state_cd` does: 25,469 SOI specs.
     totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
     assert totals_soi == []
-    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_208
+    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_469
 
     assert not [
         spec

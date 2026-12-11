@@ -596,6 +596,27 @@ def test_us_aca_selected_plan_ratio_uses_neutral_defaults_and_clips() -> None:
     assert ratios.nunique() > 1
 
 
+def test_us_aca_unsubsidized_calibration_requires_its_target_table() -> None:
+    # Without the table the handler once loaded the full CMS counts, which a
+    # caller running the stage on part of the rows must not get (microcosm#1985).
+    stage = US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"]
+
+    with pytest.raises(
+        SourceRuntimeError, match="cms_aca_unsubsidized_consumers_by_state"
+    ):
+        run_source_stage(
+            stage,
+            tables={
+                "cps_person": _make_aca_people(),
+                "tax_unit": _make_aca_tax_units(),
+                "cms_aca_aptc_recipients_by_state": _make_aca_state_targets(),
+            },
+            operation_handlers=us_aca_source_operation_handlers(),
+            config=SourceRuntimeConfig(seed=42, target_year=2024),
+            stop_after="support_clip",
+        )
+
+
 def test_us_aca_marketplace_stage_runs_through_expression_calibration() -> None:
     stage = US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"]
 

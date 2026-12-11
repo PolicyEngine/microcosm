@@ -1,0 +1,1045 @@
+{
+ "after": {
+  "feed": "consumer_facts_us_0015152.jsonl",
+  "feed_sha256": "6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5",
+  "kind": "us_target_registry_snapshot",
+  "registry_version": "af4c8262dad1",
+  "target_period": 2024,
+  "targets": 27340,
+  "version": 1
+ },
+ "before": {
+  "feed": "consumer_facts_us_e24e290_ty2023_age.jsonl",
+  "feed_sha256": "db8c24db6121415a945363fb2c0f755d450f5ad14978b50283fd4e5d12636c86",
+  "kind": "us_target_registry_snapshot",
+  "registry_version": "0556df040b7f",
+  "target_period": 2024,
+  "targets": 27340,
+  "version": 1
+ },
+ "classes": [
+  "same",
+  "changed",
+  "renamed",
+  "renamed_changed",
+  "new",
+  "gone"
+ ],
+ "groups": [
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "bea_nipa.cy2023.proprietors_income.a041rc.amount"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "bea_nipa.proprietors_income.v1"
+  },
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "bea_nipa.cy2024.total_wages_salaries.a034rc.wages_salaries_amount"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "bea_nipa.total_wages_salaries.v1"
+  },
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "cbo.revenue_projection.ty2024.income_by_source.adjusted_gross_income.projected_amount"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "cbo.revenue_projection.income_by_source.adjusted_gross_income.v1"
+  },
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "cbo.revenue_projection.ty2024.income_by_source.net_business_income.projected_amount"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "cbo.revenue_projection.income_by_source.net_business_income.v1"
+  },
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "cbo.revenue_projection.ty2024.income_by_source.net_capital_gain.projected_amount"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "cbo.revenue_projection.income_by_source.net_capital_gain.v1"
+  },
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "cbo.revenue_projection.ty2024.income_by_source.qualified_dividend_income.projected_amount"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "cbo.revenue_projection.income_by_source.qualified_dividend_income.v1"
+  },
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "cbo.revenue_projection.ty2024.income_by_source.wages_and_salaries.projected_amount"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "cbo.revenue_projection.income_by_source.wages_and_salaries.v1"
+  },
+  {
+   "after": 18,
+   "before": 18,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "census_pep.cy2024.national_resident_population_age.0_to_4.population",
+     "census_pep.cy2024.national_resident_population_age.10_to_14.population",
+     "census_pep.cy2024.national_resident_population_age.15_to_19.population",
+     "census_pep.cy2024.national_resident_population_age.20_to_24.population",
+     "census_pep.cy2024.national_resident_population_age.25_to_29.population"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 18,
+   "source": "census_pep.national_resident_population_age.v1"
+  },
+  {
+   "after": 918,
+   "before": 918,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "census_pep.v2024.cy2024.state_resident_population.01.0_to_4.population",
+     "census_pep.v2024.cy2024.state_resident_population.01.10_to_14.population",
+     "census_pep.v2024.cy2024.state_resident_population.01.15_to_19.population",
+     "census_pep.v2024.cy2024.state_resident_population.01.20_to_24.population",
+     "census_pep.v2024.cy2024.state_resident_population.01.25_to_29.population"
+    ]
+   },
+   "gone": 0,
+   "level": "state",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 918,
+   "source": "census_pep.v2024.state_resident_population_age.v1"
+  },
+  {
+   "after": 44,
+   "before": 44,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "census_stc.fy2023.individual_income_tax_collections.al.t40.collections",
+     "census_stc.fy2023.individual_income_tax_collections.ar.t40.collections",
+     "census_stc.fy2023.individual_income_tax_collections.az.t40.collections",
+     "census_stc.fy2023.individual_income_tax_collections.ca.t40.collections",
+     "census_stc.fy2023.individual_income_tax_collections.co.t40.collections"
+    ]
+   },
+   "gone": 0,
+   "level": "state",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 44,
+   "source": "census_stc.individual_income_tax_collections.v1"
+  },
+  {
+   "after": 102,
+   "before": 102,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "cms_aca.oep2024.state_marketplace.ak.aptc_recipients",
+     "cms_aca.oep2024.state_marketplace.ak.marketplace_enrollment",
+     "cms_aca.oep2024.state_marketplace.al.aptc_recipients",
+     "cms_aca.oep2024.state_marketplace.al.marketplace_enrollment",
+     "cms_aca.oep2024.state_marketplace.ar.aptc_recipients"
+    ]
+   },
+   "gone": 0,
+   "level": "state",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 102,
+   "source": "cms_aca.oep_state_marketplace.v1"
+  },
+  {
+   "after": 3,
+   "before": 3,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "cms_medicaid.month2024_12.state_enrollment.us.total_chip_enrollment",
+     "cms_medicaid.month2024_12.state_enrollment.us.total_medicaid_chip_enrollment",
+     "cms_medicaid.month2024_12.state_enrollment.us.total_medicaid_enrollment"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 3,
+   "source": "cms_medicaid.state_monthly_enrollment.v1"
+  },
+  {
+   "after": 132,
+   "before": 132,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "cms_medicaid.month2024_11.state_enrollment.ri.total_medicaid_enrollment.medicaid_enrollment_substitution",
+     "cms_medicaid.month2024_12.state_enrollment.ak.total_medicaid_chip_enrollment",
+     "cms_medicaid.month2024_12.state_enrollment.ak.total_medicaid_enrollment",
+     "cms_medicaid.month2024_12.state_enrollment.al.total_chip_enrollment",
+     "cms_medicaid.month2024_12.state_enrollment.al.total_medicaid_chip_enrollment"
+    ]
+   },
+   "gone": 0,
+   "level": "state",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 132,
+   "source": "cms_medicaid.state_monthly_enrollment.v1"
+  },
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "cms_medicare.cy2024.part_b_premium_income.premiums_from_enrollees.actual_amount"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "cms_medicare.part_b_premium_income.v1"
+  },
+  {
+   "after": 2,
+   "before": 2,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays",
+     "cms_aca.oep2024.state_marketplace.us.aptc_recipients"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 2,
+   "source": "family:cms_aca"
+  },
+  {
+   "after": 51,
+   "before": 51,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "cms_aca.oep2024.state_marketplace.ak.annualized_aptc_outlays",
+     "cms_aca.oep2024.state_marketplace.al.annualized_aptc_outlays",
+     "cms_aca.oep2024.state_marketplace.ar.annualized_aptc_outlays",
+     "cms_aca.oep2024.state_marketplace.az.annualized_aptc_outlays",
+     "cms_aca.oep2024.state_marketplace.ca.annualized_aptc_outlays"
+    ]
+   },
+   "gone": 0,
+   "level": "state",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 51,
+   "source": "family:cms_aca"
+  },
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "federal_reserve_z1.cy2023.households_nonprofits_balance_sheet.net_worth.fl152090005.amount_outstanding"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "federal_reserve_z1.households_nonprofits_balance_sheet.net_worth.v1"
+  },
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "hhs_acf_liheap.fy2024.national_profile.state_programs.households_served"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "hhs_acf_liheap.national_profile.v1"
+  },
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "hhs_acf_tanf.fy2024.cash_assistance.us.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "hhs_acf_tanf.cash_assistance.v1"
+  },
+  {
+   "after": 29,
+   "before": 29,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "hhs_acf_tanf.fy2024.cash_assistance.ak.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds",
+     "hhs_acf_tanf.fy2024.cash_assistance.al.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds",
+     "hhs_acf_tanf.fy2024.cash_assistance.ca.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds",
+     "hhs_acf_tanf.fy2024.cash_assistance.dc.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds",
+     "hhs_acf_tanf.fy2024.cash_assistance.fl.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds"
+    ]
+   },
+   "gone": 0,
+   "level": "state",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 29,
+   "source": "hhs_acf_tanf.cash_assistance.v1"
+  },
+  {
+   "after": 20987,
+   "before": 20987,
+   "changed": 2574,
+   "examples": {
+    "changed": [
+     "irs_soi.ty2023.congressional_district_2023.all_returns.current_cd.0101.ordinary_dividends_amount.7fbbbd5433507df6",
+     "irs_soi.ty2023.congressional_district_2023.all_returns.current_cd.0101.ordinary_dividends_returns.a6792db4d332faf2",
+     "irs_soi.ty2023.congressional_district_2023.all_returns.current_cd.0101.qualified_dividends_amount.c7434326538f2b76",
+     "irs_soi.ty2023.congressional_district_2023.all_returns.current_cd.0101.qualified_dividends_returns.87935aa3433c8892",
+     "irs_soi.ty2023.congressional_district_2023.all_returns.current_cd.0101.taxable_interest_amount.549c89a6f70e961b"
+    ],
+    "same": [
+     "irs_soi.ty2023.congressional_district_2023.all_returns.current_cd.0101.actc_amount.f7a8007a6375a4e6",
+     "irs_soi.ty2023.congressional_district_2023.all_returns.current_cd.0101.actc_claims.6c89ac3e5352b347",
+     "irs_soi.ty2023.congressional_district_2023.all_returns.current_cd.0101.adjusted_gross_income.2a551a0430ad3512",
+     "irs_soi.ty2023.congressional_district_2023.all_returns.current_cd.0101.charitable_amount.f377717d43ee828e",
+     "irs_soi.ty2023.congressional_district_2023.all_returns.current_cd.0101.charitable_returns.913de36f092575b7"
+    ]
+   },
+   "gone": 0,
+   "level": "congressional_district",
+   "new": 0,
+   "ratio_max": 1.020175009290642,
+   "ratio_min": 1.0022125583480197,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 18413,
+   "source": "irs_soi.congressional_district_2023.all_returns.v1"
+  },
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "irs_soi.ty2020.form_w2_social_security_tips.box_7_social_security_tips.amount"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "irs_soi.form_w2_social_security_tips.v1"
+  },
+  {
+   "after": 1422,
+   "before": 1422,
+   "changed": 1014,
+   "examples": {
+    "changed": [
+     "irs_soi.ty2023.historic_table_2.state_agi.ak.100k_to_200k.taxable_interest_amount",
+     "irs_soi.ty2023.historic_table_2.state_agi.ak.100k_to_200k.taxable_interest_returns",
+     "irs_soi.ty2023.historic_table_2.state_agi.ak.10k_to_25k.taxable_interest_amount",
+     "irs_soi.ty2023.historic_table_2.state_agi.ak.10k_to_25k.taxable_interest_returns",
+     "irs_soi.ty2023.historic_table_2.state_agi.ak.1_to_10k.taxable_interest_amount"
+    ],
+    "same": [
+     "irs_soi.ty2023.historic_table_2.state_agi.ak.100k_to_200k.adjusted_gross_income",
+     "irs_soi.ty2023.historic_table_2.state_agi.ak.100k_to_200k.return_count",
+     "irs_soi.ty2023.historic_table_2.state_agi.ak.1m_plus.adjusted_gross_income",
+     "irs_soi.ty2023.historic_table_2.state_agi.ak.1m_plus.return_count",
+     "irs_soi.ty2023.historic_table_2.state_agi.ak.200k_to_500k.adjusted_gross_income"
+    ]
+   },
+   "gone": 0,
+   "level": "state",
+   "new": 0,
+   "ratio_max": 1.020175009290642,
+   "ratio_min": 1.0022125583480201,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 408,
+   "source": "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1"
+  },
+  {
+   "after": 2550,
+   "before": 2550,
+   "changed": 357,
+   "examples": {
+    "changed": [
+     "irs_soi.ty2023.historic_table_2.state_broad.ak.all.ordinary_dividends_amount",
+     "irs_soi.ty2023.historic_table_2.state_broad.ak.all.ordinary_dividends_returns",
+     "irs_soi.ty2023.historic_table_2.state_broad.ak.all.qualified_dividends_amount",
+     "irs_soi.ty2023.historic_table_2.state_broad.ak.all.qualified_dividends_returns",
+     "irs_soi.ty2023.historic_table_2.state_broad.ak.all.taxable_income_returns"
+    ],
+    "same": [
+     "irs_soi.ty2023.historic_table_2.state_broad.ak.all.actc_amount",
+     "irs_soi.ty2023.historic_table_2.state_broad.ak.all.actc_claims",
+     "irs_soi.ty2023.historic_table_2.state_broad.ak.all.adjusted_gross_income",
+     "irs_soi.ty2023.historic_table_2.state_broad.ak.all.charitable_amount",
+     "irs_soi.ty2023.historic_table_2.state_broad.ak.all.charitable_returns"
+    ]
+   },
+   "gone": 0,
+   "level": "state",
+   "new": 0,
+   "ratio_max": 1.0201750092906419,
+   "ratio_min": 1.00221255834802,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 2193,
+   "source": "irs_soi.historic_table_2.state_broad_totals.v1"
+  },
+  {
+   "after": 510,
+   "before": 510,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "irs_soi.ty2023.historic_table_2.state_eitc.ak.ak.eitc_amount",
+     "irs_soi.ty2023.historic_table_2.state_eitc.ak.ak.eitc_claims",
+     "irs_soi.ty2023.historic_table_2.state_eitc.ak.ak.eitc_no_children_amount",
+     "irs_soi.ty2023.historic_table_2.state_eitc.ak.ak.eitc_no_children_claims",
+     "irs_soi.ty2023.historic_table_2.state_eitc.ak.ak.eitc_one_child_amount"
+    ]
+   },
+   "gone": 0,
+   "level": "state",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 510,
+   "source": "irs_soi.historic_table_2.state_eitc.v1"
+  },
+  {
+   "after": 41,
+   "before": 46,
+   "changed": 20,
+   "examples": {
+    "changed": [
+     "irs_soi.ty2023.historic_table_2.us.100k_to_200k.taxable_interest_amount",
+     "irs_soi.ty2023.historic_table_2.us.100k_to_200k.taxable_interest_returns",
+     "irs_soi.ty2023.historic_table_2.us.10k_to_25k.taxable_interest_amount",
+     "irs_soi.ty2023.historic_table_2.us.10k_to_25k.taxable_interest_returns",
+     "irs_soi.ty2023.historic_table_2.us.1_to_10k.taxable_interest_amount"
+    ],
+    "gone": [
+     "irs_soi.ty2023.historic_table_2.us.all.ordinary_dividends_amount",
+     "irs_soi.ty2023.historic_table_2.us.all.ordinary_dividends_returns",
+     "irs_soi.ty2023.historic_table_2.us.all.qualified_dividends_amount",
+     "irs_soi.ty2023.historic_table_2.us.all.qualified_dividends_returns",
+     "irs_soi.ty2023.historic_table_2.us.all.taxable_income_returns"
+    ],
+    "same": [
+     "irs_soi.ty2023.historic_table_2.us.all.actc_amount",
+     "irs_soi.ty2023.historic_table_2.us.all.actc_claims",
+     "irs_soi.ty2023.historic_table_2.us.all.ctc_amount",
+     "irs_soi.ty2023.historic_table_2.us.all.ctc_claims",
+     "irs_soi.ty2023.historic_table_2.us.all.income_tax_before_credits_amount"
+    ]
+   },
+   "gone": 5,
+   "level": "country",
+   "new": 0,
+   "ratio_max": 1.0201750092906419,
+   "ratio_min": 1.0022125583480201,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 21,
+   "source": "irs_soi.historic_table_2.us.v1"
+  },
+  {
+   "after": 2,
+   "before": 2,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "irs_soi.ty2023.table_1_1.all.adjusted_gross_income",
+     "irs_soi.ty2023.table_1_1.all.return_count"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 2,
+   "source": "irs_soi.table_1_1.v1"
+  },
+  {
+   "after": 2,
+   "before": 2,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "irs_soi.ty2023.table_1_2.all_returns.all.taxable_income_amount",
+     "irs_soi.ty2023.table_1_2.all_returns.all.total_itemized_deductions_amount"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 2,
+   "source": "irs_soi.table_1_2.all_returns.v1"
+  },
+  {
+   "after": 33,
+   "before": 26,
+   "changed": 0,
+   "examples": {
+    "new": [
+     "irs_soi.ty2023.table_1_4.all.ordinary_dividends_amount",
+     "irs_soi.ty2023.table_1_4.all.ordinary_dividends_returns",
+     "irs_soi.ty2023.table_1_4.all.qualified_dividends_amount",
+     "irs_soi.ty2023.table_1_4.all.qualified_dividends_returns",
+     "irs_soi.ty2023.table_1_4.all.taxable_income_returns"
+    ],
+    "same": [
+     "irs_soi.ty2023.table_1_4.all.capital_gain_distributions_amount",
+     "irs_soi.ty2023.table_1_4.all.capital_gain_distributions_returns",
+     "irs_soi.ty2023.table_1_4.all.estate_trust_net_income_amount",
+     "irs_soi.ty2023.table_1_4.all.estate_trust_net_income_returns",
+     "irs_soi.ty2023.table_1_4.all.estate_trust_net_loss_amount"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 7,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 26,
+   "source": "irs_soi.table_1_4.total_wages.v1"
+  },
+  {
+   "after": 21,
+   "before": 21,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "irs_soi.ty2023.table_2_1.itemized_all_returns.all.adjusted_gross_income",
+     "irs_soi.ty2023.table_2_1.itemized_all_returns.all.charitable_amount",
+     "irs_soi.ty2023.table_2_1.itemized_all_returns.all.charitable_returns",
+     "irs_soi.ty2023.table_2_1.itemized_all_returns.all.home_mortgage_interest_amount",
+     "irs_soi.ty2023.table_2_1.itemized_all_returns.all.home_mortgage_interest_returns"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 21,
+   "source": "irs_soi.table_2_1.itemized_all_returns.v1"
+  },
+  {
+   "after": 3,
+   "before": 3,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "irs_soi.ty2023.table_2_5.eitc_all_returns.total.adjusted_gross_income",
+     "irs_soi.ty2023.table_2_5.eitc_all_returns.total.total_earned_income_credit_amount",
+     "irs_soi.ty2023.table_2_5.eitc_all_returns.total.total_earned_income_credit_returns"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 3,
+   "source": "irs_soi.table_2_5.eitc_all_returns.v1"
+  },
+  {
+   "after": 58,
+   "before": 58,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.no_qualifying_children.10k_to_11k.eitc_returns",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.no_qualifying_children.10k_to_11k.eitc_total",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.no_qualifying_children.11k_to_12k.eitc_returns",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.no_qualifying_children.11k_to_12k.eitc_total",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.no_qualifying_children.12k_to_13k.eitc_returns"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 58,
+   "source": "irs_soi.table_2_5.eitc_by_agi_children.no_qualifying_children.v1"
+  },
+  {
+   "after": 58,
+   "before": 58,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.one_qualifying_child.10k_to_11k.eitc_returns",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.one_qualifying_child.10k_to_11k.eitc_total",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.one_qualifying_child.11k_to_12k.eitc_returns",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.one_qualifying_child.11k_to_12k.eitc_total",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.one_qualifying_child.12k_to_13k.eitc_returns"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 58,
+   "source": "irs_soi.table_2_5.eitc_by_agi_children.one_qualifying_child.v1"
+  },
+  {
+   "after": 58,
+   "before": 58,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.three_or_more_qualifying_children.10k_to_11k.eitc_returns",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.three_or_more_qualifying_children.10k_to_11k.eitc_total",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.three_or_more_qualifying_children.11k_to_12k.eitc_returns",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.three_or_more_qualifying_children.11k_to_12k.eitc_total",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.three_or_more_qualifying_children.12k_to_13k.eitc_returns"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 58,
+   "source": "irs_soi.table_2_5.eitc_by_agi_children.three_or_more_qualifying_children.v1"
+  },
+  {
+   "after": 58,
+   "before": 58,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.two_qualifying_children.10k_to_11k.eitc_returns",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.two_qualifying_children.10k_to_11k.eitc_total",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.two_qualifying_children.11k_to_12k.eitc_returns",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.two_qualifying_children.11k_to_12k.eitc_total",
+     "irs_soi.ty2023.table_2_5.eitc_by_agi_children.two_qualifying_children.12k_to_13k.eitc_returns"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 58,
+   "source": "irs_soi.table_2_5.eitc_by_agi_children.two_qualifying_children.v1"
+  },
+  {
+   "after": 0,
+   "before": 2,
+   "changed": 0,
+   "examples": {
+    "gone": [
+     "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents.all.taxable_interest_amount",
+     "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents.all.taxable_interest_returns"
+    ]
+   },
+   "gone": 2,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 0,
+   "source": "irs_soi.table_4_3.all_returns_excluding_dependents.v1"
+  },
+  {
+   "after": 11,
+   "before": 11,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "jct.tax_expenditures.fy2024.cdcc_and_employer_child_care_exclusion.revenue_loss",
+     "jct.tax_expenditures.fy2024.charitable_deduction.revenue_loss",
+     "jct.tax_expenditures.fy2024.deductible_mortgage_interest.revenue_loss",
+     "jct.tax_expenditures.fy2024.health_savings_account_deduction.revenue_loss",
+     "jct.tax_expenditures.fy2024.medical_expense_deduction.revenue_loss"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 11,
+   "source": "jct.individual_tax_expenditure_revenue_loss.v1"
+  },
+  {
+   "after": 3,
+   "before": 3,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "ssa_ssi_monthly.month2024_12.ssi_federal_payment_recipients.by_age.age_18_to_64.recipient_count",
+     "ssa_ssi_monthly.month2024_12.ssi_federal_payment_recipients.by_age.age_65_or_older.recipient_count",
+     "ssa_ssi_monthly.month2024_12.ssi_federal_payment_recipients.by_age.under_18.recipient_count"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 3,
+   "source": "ssa_ssi_monthly.ssi_federal_payment_recipients.by_age.v1"
+  },
+  {
+   "after": 6,
+   "before": 6,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "ssa_supplement.cy2024.oasdi_ssi_payments.social_security_benefits.payment_amount",
+     "ssa_supplement.cy2024.oasdi_ssi_payments.social_security_dependents_benefits.payment_amount",
+     "ssa_supplement.cy2024.oasdi_ssi_payments.social_security_disability_benefits.payment_amount",
+     "ssa_supplement.cy2024.oasdi_ssi_payments.social_security_retirement_benefits.payment_amount",
+     "ssa_supplement.cy2024.oasdi_ssi_payments.social_security_survivors_benefits.payment_amount"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 6,
+   "source": "ssa_supplement.oasdi_ssi_payments.v1"
+  },
+  {
+   "after": 51,
+   "before": 51,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "ssa_supplement.cy2024.ssi_payments.by_area_category.alabama_total.payment_amount",
+     "ssa_supplement.cy2024.ssi_payments.by_area_category.alaska_total.payment_amount",
+     "ssa_supplement.cy2024.ssi_payments.by_area_category.arizona_total.payment_amount",
+     "ssa_supplement.cy2024.ssi_payments.by_area_category.arkansas_total.payment_amount",
+     "ssa_supplement.cy2024.ssi_payments.by_area_category.california_total.payment_amount"
+    ]
+   },
+   "gone": 0,
+   "level": "state",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 51,
+   "source": "ssa_supplement.ssi_payments.by_area_category.v1"
+  },
+  {
+   "after": 51,
+   "before": 51,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "ssa_supplement.cy2024.ssi_recipients.by_area_category.alabama_total.recipient_count",
+     "ssa_supplement.cy2024.ssi_recipients.by_area_category.alaska_total.recipient_count",
+     "ssa_supplement.cy2024.ssi_recipients.by_area_category.arizona_total.recipient_count",
+     "ssa_supplement.cy2024.ssi_recipients.by_area_category.arkansas_total.recipient_count",
+     "ssa_supplement.cy2024.ssi_recipients.by_area_category.california_total.recipient_count"
+    ]
+   },
+   "gone": 0,
+   "level": "state",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 51,
+   "source": "ssa_supplement.ssi_recipients.by_area_category.v1"
+  },
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "usda_snap.fy2024.national_average_monthly_households.national_total.average_monthly_households"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "usda_snap.national_average_monthly_households.v1"
+  },
+  {
+   "after": 1,
+   "before": 1,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "usda_snap.fy2024.national_benefits.national_total.total_benefits"
+    ]
+   },
+   "gone": 0,
+   "level": "country",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 1,
+   "source": "usda_snap.national_benefits.v1"
+  },
+  {
+   "after": 51,
+   "before": 51,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "usda_snap.fy2024.state_average_monthly_households.maro.dc.average_monthly_households",
+     "usda_snap.fy2024.state_average_monthly_households.maro.de.average_monthly_households",
+     "usda_snap.fy2024.state_average_monthly_households.maro.md.average_monthly_households",
+     "usda_snap.fy2024.state_average_monthly_households.maro.nj.average_monthly_households",
+     "usda_snap.fy2024.state_average_monthly_households.maro.pa.average_monthly_households"
+    ]
+   },
+   "gone": 0,
+   "level": "state",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 51,
+   "source": "usda_snap.state_average_monthly_households.v1"
+  },
+  {
+   "after": 51,
+   "before": 51,
+   "changed": 0,
+   "examples": {
+    "same": [
+     "usda_snap.fy2024.state_benefits.maro.dc.total_benefits",
+     "usda_snap.fy2024.state_benefits.maro.de.total_benefits",
+     "usda_snap.fy2024.state_benefits.maro.md.total_benefits",
+     "usda_snap.fy2024.state_benefits.maro.nj.total_benefits",
+     "usda_snap.fy2024.state_benefits.maro.pa.total_benefits"
+    ]
+   },
+   "gone": 0,
+   "level": "state",
+   "new": 0,
+   "ratio_max": null,
+   "ratio_min": null,
+   "renamed": 0,
+   "renamed_changed": 0,
+   "same": 51,
+   "source": "usda_snap.state_benefits.v1"
+  }
+ ],
+ "kind": "target_registry_comparison",
+ "totals": {
+  "after": 27340,
+  "before": 27340,
+  "changed": 3965,
+  "gone": 7,
+  "new": 7,
+  "renamed": 0,
+  "renamed_changed": 0,
+  "same": 23368
+ },
+ "version": 1
+}

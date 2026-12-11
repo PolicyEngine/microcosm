@@ -686,10 +686,12 @@ class TestDeriveUsAcaPriceResponseInputs:
         assert ((draw >= 0.0) & (draw < 1.0)).all()
         assert np.array_equal(draw < p_ref, expected_take_up)
 
-        # Anchored on-domain takers lie strictly below 0.5 * p_ref; unanchored in [0.5*p_ref, p_ref).
+        # Anchored takers hold 3 of the CA cell's 9 equal taker weights, so they
+        # lie strictly below p_ref / 3 and the others in [p_ref / 3, p_ref).
         assert p_ref[0] == pytest.approx(0.75, abs=1e-6)
-        assert (draw[:3] < 0.5 * p_ref[:3]).all()
-        assert ((draw[3:9] >= 0.5 * p_ref[3:9]) & (draw[3:9] < p_ref[3:9])).all()
+        split = np.float32(np.float32(1.0 / 3.0) * p_ref[0])
+        assert (draw[:3] < split).all()
+        assert ((draw[3:9] >= split) & (draw[3:9] < p_ref[3:9])).all()
         assert (draw[9:12] >= p_ref[9:12]).all()
 
         # Small WY cell (<10 rows) falls back to national 100_150 rate (10/14).
@@ -716,6 +718,240 @@ class TestDeriveUsAcaPriceResponseInputs:
         assert out.loc[n_ca + 4, "aca_take_up_reference_coshare"] == pytest.approx(
             1.0, abs=1e-6
         )
+
+    @pytest.mark.parametrize("on_domain", [True, False])
+    @pytest.mark.parametrize("anchored_share", [0.3, 0.8])
+    def test_exit_share_follows_the_price_response_for_any_anchored_share(
+        self, on_domain: bool, anchored_share: float
+    ) -> None:
+        # effective_takes_up_aca drops a taker when draw >= p_ref * exp(-dq), so
+        # a group's takers must draw uniformly on [0, p_ref) for a share
+        # 1 - exp(-dq) of them to exit. A fixed split at 0.5 * p_ref gave
+        # 2 * (1 - a) * (1 - exp(-dq)) for dq up to ln 2 (microcosm#1985).
+        n_take, n_non = 1_000, 250
+        n = n_take + n_non
+        takes = np.r_[np.ones(n_take, dtype=bool), np.zeros(n_non, dtype=bool)]
+        anchored = np.arange(n) < round(anchored_share * n_take)
+        none = np.zeros(n, dtype=bool)
+        rng = np.random.default_rng(20261210)
+        df = pd.DataFrame(
+            {
+                "tax_unit_id": np.arange(1, n + 1, dtype=np.int64),
+                "state_fips": ["06"] * n,
+                "aca_fpl_band": ["100_150" if on_domain else "gt_500"] * n,
+                "is_aca_ptc_eligible": [on_domain] * n,
+                "takes_up_aca_if_eligible": takes if on_domain else none,
+                "takes_up_unsubsidized_aca_marketplace": none if on_domain else takes,
+                "reported_has_subsidized_marketplace_health_coverage_at_interview": (
+                    anchored if on_domain else none
+                ),
+                "reported_has_unsubsidized_marketplace_health_coverage_at_interview": (
+                    none if on_domain else anchored
+                ),
+                "tax_unit_weight": np.full(n, 10.0),
+                "aca_unsubsidized_person_weight": np.full(n, 10.0),
+                "stable_tax_unit_draw": rng.random(n),
+                "aca_fill_draw": rng.random(n),
+                "aca_ptc_slcsp": np.full(n, 6_000.0),
+                "assigned_aca_ptc": np.full(n, 4_800.0 if on_domain else 0.0),
+                "aca_magi": np.full(n, 20_000.0),
+                "aca_fpg": np.full(n, 15_060.0),
+            }
+        )
+        out = derive_us_aca_price_response_inputs(df)
+        draw = out["aca_take_up_draw"].to_numpy(dtype=np.float64)[:n_take]
+        p_ref = out["aca_take_up_reference_probability"].to_numpy(dtype=np.float64)
+        for dq in (0.05, 0.3, 1.0):
+            exits = float((draw >= p_ref[:n_take] * np.exp(-dq)).mean())
+            # Equal weights put the ranks 1 / n_take apart.
+            assert exits == pytest.approx(1.0 - np.exp(-dq), abs=2.0 / n_take), dq
+        # Anchored takers never exit before unanchored ones.
+        assert draw[anchored[:n_take]].max() < draw[~anchored[:n_take]].min()
+
+    def test_exit_share_holds_at_a_low_reference_probability(self) -> None:
+        # A cell's takers hold 1,000 of 5,000,000 weight, so p_ref = 2e-4, and
+        # none is anchored, so a = 0. The absolute 1e-5 guard below p_ref kept
+        # every draw under 0.95 * p_ref, so no taker exited at dq = 0.05 under
+        # either earlier layout; the guard is now 1e-5 of p_ref
+        # (microcosm#1985).
+        n_take, n_non = 1_000, 250
+        n = n_take + n_non
+        takes = np.r_[np.ones(n_take, dtype=bool), np.zeros(n_non, dtype=bool)]
+        none = np.zeros(n, dtype=bool)
+        weight = np.r_[np.ones(n_take), np.full(n_non, 19_996.0)]
+        rng = np.random.default_rng(20261212)
+        df = pd.DataFrame(
+            {
+                "tax_unit_id": np.arange(1, n + 1, dtype=np.int64),
+                "state_fips": ["06"] * n,
+                "aca_fpl_band": ["100_150"] * n,
+                "is_aca_ptc_eligible": [True] * n,
+                "takes_up_aca_if_eligible": takes,
+                "takes_up_unsubsidized_aca_marketplace": none,
+                "reported_has_subsidized_marketplace_health_coverage_at_interview": (
+                    none
+                ),
+                "reported_has_unsubsidized_marketplace_health_coverage_at_interview": (
+                    none
+                ),
+                "tax_unit_weight": weight,
+                "aca_unsubsidized_person_weight": np.zeros(n),
+                "stable_tax_unit_draw": rng.random(n),
+                "aca_fill_draw": rng.random(n),
+                "aca_ptc_slcsp": np.full(n, 6_000.0),
+                "assigned_aca_ptc": np.full(n, 4_800.0),
+                "aca_magi": np.full(n, 20_000.0),
+                "aca_fpg": np.full(n, 15_060.0),
+            }
+        )
+        out = derive_us_aca_price_response_inputs(df)
+        p_ref = out["aca_take_up_reference_probability"].to_numpy(dtype=np.float64)
+        assert p_ref[:n_take] == pytest.approx(2e-4, rel=1e-6)
+        draw = out["aca_take_up_draw"].to_numpy(dtype=np.float64)[:n_take]
+        for dq in (0.05, 0.3):
+            exits = float((draw >= p_ref[:n_take] * np.exp(-dq)).mean())
+            assert exits == pytest.approx(1.0 - np.exp(-dq), abs=2.0 / n_take), dq
+
+    @pytest.mark.parametrize("on_domain", [True, False])
+    def test_exit_share_weighs_takers_by_their_lanes_weight(
+        self, on_domain: bool
+    ) -> None:
+        # Anchored takers are half the rows but three quarters of the weight
+        # the lane ranks by: tax_unit_weight on the domain, the unsubsidized
+        # person weight off it. The other weight column is flat, so splitting
+        # by count or by the wrong column gives a = 0.5 and a smaller exit share.
+        n_take, n_non = 1_000, 250
+        n = n_take + n_non
+        takes = np.r_[np.ones(n_take, dtype=bool), np.zeros(n_non, dtype=bool)]
+        anchored = np.arange(n) < n_take // 2
+        none = np.zeros(n, dtype=bool)
+        lane_weight = np.where(anchored, 30.0, 10.0)
+        flat_weight = np.full(n, 10.0)
+        rng = np.random.default_rng(20261211)
+        df = pd.DataFrame(
+            {
+                "tax_unit_id": np.arange(1, n + 1, dtype=np.int64),
+                "state_fips": ["06"] * n,
+                "aca_fpl_band": ["100_150" if on_domain else "gt_500"] * n,
+                "is_aca_ptc_eligible": [on_domain] * n,
+                "takes_up_aca_if_eligible": takes if on_domain else none,
+                "takes_up_unsubsidized_aca_marketplace": none if on_domain else takes,
+                "reported_has_subsidized_marketplace_health_coverage_at_interview": (
+                    anchored if on_domain else none
+                ),
+                "reported_has_unsubsidized_marketplace_health_coverage_at_interview": (
+                    none if on_domain else anchored
+                ),
+                "tax_unit_weight": lane_weight if on_domain else flat_weight,
+                "aca_unsubsidized_person_weight": (
+                    flat_weight if on_domain else lane_weight
+                ),
+                "stable_tax_unit_draw": rng.random(n),
+                "aca_fill_draw": rng.random(n),
+                "aca_ptc_slcsp": np.full(n, 6_000.0),
+                "assigned_aca_ptc": np.full(n, 4_800.0 if on_domain else 0.0),
+                "aca_magi": np.full(n, 20_000.0),
+                "aca_fpg": np.full(n, 15_060.0),
+            }
+        )
+        out = derive_us_aca_price_response_inputs(df)
+        draw = out["aca_take_up_draw"].to_numpy(dtype=np.float64)[:n_take]
+        p_ref = out["aca_take_up_reference_probability"].to_numpy(dtype=np.float64)
+        weight = lane_weight[:n_take]
+        for dq in (0.05, 0.3, 1.0):
+            exits = draw >= p_ref[:n_take] * np.exp(-dq)
+            share = float(weight[exits].sum() / weight.sum())
+            # One taker's weight is at most 30 / 20,000 of the total.
+            assert share == pytest.approx(1.0 - np.exp(-dq), abs=0.003), dq
+
+    def test_entry_share_holds_near_a_reference_probability_of_one(self) -> None:
+        # Takers hold all but 2,000 of 250,002,000 weight, so the non-takers'
+        # p_ref clamps to 1 - 1e-4. effective_takes_up_aca adds a non-taker
+        # with a positive credit when draw < p_ref - (1 - p_ref) * expm1(dq),
+        # so a share -expm1(dq) of them should enter. The absolute 1e-5 guard
+        # above p_ref kept every draw above that threshold at dq = -0.05;
+        # the guard is now 1e-5 of 1 - p_ref, at least one float32 step
+        # (microcosm#1985).
+        n_take, n_non = 250, 2_000
+        n = n_take + n_non
+        takes = np.r_[np.ones(n_take, dtype=bool), np.zeros(n_non, dtype=bool)]
+        none = np.zeros(n, dtype=bool)
+        rng = np.random.default_rng(20261213)
+        stable = rng.random(n)
+        # Evenly spaced base draws place the non-takers evenly on their interval.
+        stable[n_take:] = (np.arange(n_non) + 0.5) / n_non
+        df = pd.DataFrame(
+            {
+                "tax_unit_id": np.arange(1, n + 1, dtype=np.int64),
+                "state_fips": ["06"] * n,
+                "aca_fpl_band": ["100_150"] * n,
+                "is_aca_ptc_eligible": [True] * n,
+                "takes_up_aca_if_eligible": takes,
+                "takes_up_unsubsidized_aca_marketplace": none,
+                "reported_has_subsidized_marketplace_health_coverage_at_interview": (
+                    none
+                ),
+                "reported_has_unsubsidized_marketplace_health_coverage_at_interview": (
+                    none
+                ),
+                "tax_unit_weight": np.r_[np.full(n_take, 1e6), np.ones(n_non)],
+                "aca_unsubsidized_person_weight": np.zeros(n),
+                "stable_tax_unit_draw": stable,
+                "aca_fill_draw": rng.random(n),
+                "aca_ptc_slcsp": np.full(n, 6_000.0),
+                "assigned_aca_ptc": np.full(n, 4_800.0),
+                "aca_magi": np.full(n, 20_000.0),
+                "aca_fpg": np.full(n, 15_060.0),
+            }
+        )
+        out = derive_us_aca_price_response_inputs(df)
+        p_ref = out["aca_take_up_reference_probability"].to_numpy(dtype=np.float64)
+        draw = out["aca_take_up_draw"].to_numpy(dtype=np.float64)
+        p_non = p_ref[n_take:]
+        assert p_non == pytest.approx(1.0 - 1e-4, rel=1e-7)
+        for dq in (-0.05, -0.3):
+            threshold = p_non - (1.0 - p_non) * np.expm1(dq)
+            enters = float((draw[n_take:] < threshold).mean())
+            # One float32 step is about 6e-4 of the non-takers' interval.
+            assert enters == pytest.approx(-np.expm1(dq), abs=2e-3), dq
+
+    def test_zero_weight_unanchored_takers_still_draw_below_p_ref(self) -> None:
+        # The anchored takers hold all the taker weight, so a = 1; the split
+        # stays below p_ref so the zero-weight unanchored takers still take up.
+        n = 12
+        takes = np.arange(n) < 9
+        df = pd.DataFrame(
+            {
+                "tax_unit_id": np.arange(1, n + 1, dtype=np.int64),
+                "state_fips": ["06"] * n,
+                "aca_fpl_band": ["100_150"] * n,
+                "is_aca_ptc_eligible": [True] * n,
+                "takes_up_aca_if_eligible": takes,
+                "takes_up_unsubsidized_aca_marketplace": [False] * n,
+                "reported_has_subsidized_marketplace_health_coverage_at_interview": (
+                    np.arange(n) < 6
+                ),
+                "reported_has_unsubsidized_marketplace_health_coverage_at_interview": (
+                    [False] * n
+                ),
+                "tax_unit_weight": [10.0] * 6 + [0.0] * 3 + [10.0] * 3,
+                "aca_unsubsidized_person_weight": [0.0] * n,
+                "stable_tax_unit_draw": np.linspace(0.05, 0.95, n),
+                "aca_fill_draw": np.linspace(0.05, 0.95, n),
+                "aca_ptc_slcsp": [6_000.0] * n,
+                "assigned_aca_ptc": [4_800.0] * n,
+                "aca_magi": [20_000.0] * n,
+                "aca_fpg": [15_060.0] * n,
+            }
+        )
+        out = derive_us_aca_price_response_inputs(df)
+        draw = out["aca_take_up_draw"].to_numpy(dtype=np.float32)
+        p_ref = out["aca_take_up_reference_probability"].to_numpy(dtype=np.float32)
+        assert np.array_equal(draw < p_ref, takes)
+        assert draw[:6].max() < draw[6:9].min()
+        # a = 1 puts the split one float32 step below p_ref, where the
+        # zero-weight unanchored takers sit.
+        assert np.array_equal(draw[6:9], np.nextafter(p_ref[6:9], np.float32(0.0)))
 
     def test_refuses_on_domain_unsubsidized_overlap(self) -> None:
         df = pd.DataFrame(

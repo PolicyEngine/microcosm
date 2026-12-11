@@ -477,6 +477,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # and reads back prepared household chunks unchanged and treats no
         # population.
         "local_materialize_pool.py",
+        # The worker plan, batch jobs and worker entry points of the ACS local
+        # release's pooled SSI and Medicaid take-up engine runs (tracker task
+        # 2.5 · 2); hands prepared household batches to workers and their
+        # values back unchanged, and treats no population.
+        "local_take_up_pool.py",
         # Names and loads the ACS local release's declared target
         # construction (us/local_target_construction.json, microcosm#1728);
         # reads no frame and treats no population.
@@ -551,6 +556,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "sipp_financial_assets.py",
         "sipp_tips.py",
         "sipp_vehicles.py",
+        # Reviewed held-out SNAP caseload composition diagnostic; no population
+        # treatment.
+        "snap_caseload_composition_holdout.py",
         "snap_discretionary_exemption.py",
         "snap_state_take_up.py",
         "snap_take_up.py",

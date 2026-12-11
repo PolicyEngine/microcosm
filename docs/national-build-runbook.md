@@ -355,11 +355,12 @@ them in.
 | --- | --- | --- |
 | OS | Linux or macOS | the driver uses GNU or BSD `stat` and `df -P` |
 | Tools | bash, git, openssl, pgrep, uv, CPython 3.14 | `UV_SYNC_PYTHON=3.14` |
-| Base stage | 80 GiB of free memory to start; memory cap 100 GiB; 6-hour wall-clock cap | `route_a.sh` base configuration |
-| Build stage | 50 GiB of free memory and 45 GiB of free disk to start; memory cap 110 GiB; 96-hour wall-clock cap | `route_a.sh` release configuration |
-| Dry run of the build's checks | the build stage's memory admission; about 35 minutes | `route_a.sh` dry-run configuration |
-| Probe | about 21 GiB at peak and 10 hours; memory cap 64 GiB | `route_a.sh` probe configuration |
-| Certification | the build stage's limits (`CERTIFY_WALL_SECONDS` sets its wall-clock cap) | `route_a.sh` certify configuration |
+| Memory | every stage is stopped when its processes' memory footprint passes the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of memory by default: 96 GiB on the 128 GiB build Mac). Only a stage that runs a pooled stage waits for free memory first: certification and the probe, for the post-export pool's main process and one worker as the pool planner plans them (12 GiB at 2,000-household batches with its interim figures) | `tools/route_a/supervise.py`, `tools/route_a/stage_memory.py` |
+| Base stage | 6-hour wall-clock cap | `route_a.sh` base configuration |
+| Build stage | 45 GiB of free disk to start; 96-hour wall-clock cap | `route_a.sh` release configuration |
+| Dry run of the build's checks | about 35 minutes | `route_a.sh` dry-run configuration |
+| Probe | about 21 GiB at peak and 10 hours | `route_a.sh` probe configuration |
+| Certification | 45 GiB of free disk to start; `CERTIFY_WALL_SECONDS` sets its wall-clock cap | `route_a.sh` certify configuration |
 | Disk | about 50 GiB for the base, plus the build's checkpoints | |
 
 Keep the run alive after logout: launchd on macOS, or tmux or a systemd user
