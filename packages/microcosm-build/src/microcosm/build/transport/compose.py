@@ -863,7 +863,7 @@ def shared_reference_profile_views() -> Iterator[None]:
 
     Resolving reference profiles copies, adjusts and re-validates every
     reference row, and one operation reads the same view many times (157
-    times in one activation check of the packaged NZ spec). Nothing in an
+    times in one activation check of a packaged country spec). Nothing in an
     operation edits its spec, so a view resolved once stays correct until the
     operation returns. A nested block reuses the outer block's views. A spec
     edited between two operations, or an edited copy, resolves again.
