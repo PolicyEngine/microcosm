@@ -655,6 +655,53 @@ def test_engine_prepass_reads_donor_then_acs_households() -> None:
     assert not final_ssi.all()
 
 
+def test_each_views_second_engine_call_sees_its_first_but_for_ssi_take_up() -> None:
+    """Both engine callables get the same view object for each view, and
+    between its two calls the stage changes only the ACS view's SSI take-up
+    cells. Pooled take-up runs (tracker task 2.5 · 2) rely on this: the
+    Medicaid run reuses the batch files its view's SSI run wrote, with the
+    SSI take-up cells as the view holds them when the Medicaid run starts."""
+
+    frame = _frame(n_donor=40, n_acs_households=600)
+    seen: list = []
+
+    def record(column: str):
+        def call(view: Frame) -> np.ndarray:
+            seen.append(
+                (view, {entity: view.table(entity).copy() for entity in view.entities})
+            )
+            return view.table("person")[column].to_numpy()
+
+        return call
+
+    ssi, medicaid = _targets(frame)
+    with_acs_local_ssi_medicaid_take_up(
+        frame,
+        seed=5,
+        ssi_band_targets=ssi,
+        medicaid_state_targets=medicaid,
+        uncapped_ssi=record(UNCAPPED),
+        medicaid_eligibility=record(ELIGIBLE),
+    )
+    assert len(seen) == 4
+    for first, second, changed in ((0, 1, ()), (2, 3, (SSI,))):
+        first_view, first_tables = seen[first]
+        second_view, second_tables = seen[second]
+        assert second_view is first_view
+        assert set(second_tables) == set(first_tables)
+        for entity, table in first_tables.items():
+            pd.testing.assert_frame_equal(
+                second_tables[entity].drop(
+                    columns=list(changed) if entity == "person" else []
+                ),
+                table.drop(columns=list(changed) if entity == "person" else []),
+            )
+            assert list(second_tables[entity].columns) == list(table.columns)
+            assert second_tables[entity].dtypes.equals(table.dtypes)
+    # The ACS view's SSI take-up cells are what changed.
+    assert not seen[3][1]["person"][SSI].equals(seen[2][1]["person"][SSI])
+
+
 def test_refuses_incomplete_donor_take_up_cells() -> None:
     frame = _frame(n_donor=40, n_acs_households=300)
     person = frame.table("person").copy()
