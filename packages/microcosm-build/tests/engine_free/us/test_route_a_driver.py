@@ -28,9 +28,9 @@ from test_support.paths import paths_for
 _TEST_PATHS = paths_for("microcosm-build")
 
 
-#: The release stage's supervisor configuration: its memory limit, then the
-#: free memory it waits for.
-_RELEASE_CONFIG = 'write_config release "$RELEASE_RSS_LIMIT_GIB" "$RELEASE_RAM_GIB"'
+#: The release stage's supervisor configuration: the free disk it waits for,
+#: then its wall time.
+_RELEASE_CONFIG = 'write_config release 45 "${RELEASE_WALL_SECONDS:-345600}"'
 #: The guard that refuses to keep an accepted build built with other settings.
 _RERUN_GUARD = (
     'if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && '
@@ -1449,7 +1449,7 @@ def test_the_stop_before_release_sits_after_the_release_config_and_before_its_ru
     # (exit 3, microcosm#1585 item 11), which certification can only ship as
     # evidence.
     run = source.index(
-        'run_stage release "0 $BUILT_FAILED_GATES_RC" "$RELEASE_RAM_GIB" 45'
+        'run_stage release "0 $BUILT_FAILED_GATES_RC" "Set PRUNE_BASE_CHECKPOINTS=1'
     )
     assert config < stop < run
 
@@ -1481,12 +1481,12 @@ def test_route_a_stops_after_the_build_and_certifies_only_when_asked() -> None:
     assert ': "${ROUTE_A_CERTIFY=0}"' in example
     # The certify stage runs the command certify_command builds, in the
     # release stage's environment.
-    assert (
-        "  certify_command\n"
-        '  write_config certify 110 "$RELEASE_RAM_GIB" 45 '
+    section = source[source.index("if ! stage_done certify; then\n") : certify]
+    assert section.index("  certify_command\n") < section.index(
+        "    write_config certify 45 "
         '"${CERTIFY_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- \\\n'
-        '    "${CERTIFY_ARGV[@]}"\n'
-    ) in source
+        '      "${CERTIFY_ARGV[@]}"\n'
+    )
 
 
 def _certify_argv(
@@ -1660,7 +1660,7 @@ def test_route_a_keeps_a_build_that_failed_its_release_gates() -> None:
 
     assert "US_BUILD_FAILED_RELEASE_GATES_EXIT = 3\n" in tool
     assert "BUILT_FAILED_GATES_RC=3\n" in source
-    assert 'result_accepted "$RUN/release-sup" "0 $BUILT_FAILED_GATES_RC"' in source
+    assert 'stage_kept release "0 $BUILT_FAILED_GATES_RC"' in source
     assert 'run_stage release "0 $BUILT_FAILED_GATES_RC"' in source
     assert "run_stage release 0 " not in source
     handoff = source.index('if [ "$ROUTE_A_CERTIFY" != 1 ]; then')
@@ -1929,13 +1929,13 @@ def test_the_release_gates_are_dry_run_before_the_release_starts() -> None:
     guard = source.index(
         'if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then'
     )
-    dry_run = source.index('( run_stage release-dry-run "0 2" "$RELEASE_RAM_GIB" 22 )')
+    dry_run = source.index('( run_stage release-dry-run "0 2" )')
     key = source.index('echo "$DRY_KEY" > "$RUN/release-dry-run.key"')
     stop = source.index(
         'if [ "$STOP_BEFORE_RELEASE" = 1 ] && ! stage_done release; then'
     )
     run = source.index(
-        'run_stage release "0 $BUILT_FAILED_GATES_RC" "$RELEASE_RAM_GIB" 45'
+        'run_stage release "0 $BUILT_FAILED_GATES_RC" "Set PRUNE_BASE_CHECKPOINTS=1'
     )
     # The settings key is recorded as the dry run starts, so a dry run an
     # earlier, stopped driver's supervisor finished carries the key of the
@@ -1978,8 +1978,6 @@ def _dry_run_left_by_a_stopped_driver(
         "PY": sys.executable,
         "RID": "populace-us-2024-x",
         "INPUTS_KEY": "inputs-1",
-        "RELEASE_RAM_GIB": "50",
-        "RELEASE_RSS_LIMIT_GIB": "110",
         "W": "/fixture/worktree",
         "BUILD_ENV": "{}",
         "RESOURCE_WAIT_HOURS": "12",
@@ -2122,7 +2120,7 @@ def test_a_build_rerun_with_other_settings_is_refused_until_rebuild() -> None:
     build without a word (review of #1681). Certification and the probe read
     the build, so they skip the check."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
-    rid = source.index('RID=$("$PY" -c \'import json,sys; a=json.load(')
+    rid = source.index("RID=$(accepted_release_id)")
     assert _RERUN_GUARD in source
     guard = source.index(_RERUN_GUARD)
     check = source.index('release_ran "${RELEASE_ARGV[@]}"')

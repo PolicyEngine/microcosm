@@ -62,7 +62,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again the
     # same way, and through microcosm.fit.qrf's attested bytes.
     assert first.spec_sha256 == (
-        '1df092848f3a1d591d8e6a41d3a594e8a9fe4783d2e669d472a08356124a2b55'
+        '474998aaa113b284c040e08662b97444abe5ce4c26aee3e26e2d813fe2f89292'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
