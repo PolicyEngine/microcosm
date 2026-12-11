@@ -135,6 +135,9 @@ targets, moves the solved ratios off their centres by a few points.
 Compensation of employees and gross operating surplus are report-only
 checks.
 
+In the checks below, cell A is step 1 on the paper's targets. Step T3 (legal
+status counts) comes in a later pull request.
+
 Tier 2 step 4 (opt-in, `--abs-check-dir`, `uk_runtime/firm_abs_check.py`,
 status "assumed", role "check") records the solved frame against the ONS
 Annual Business Survey 2024 (read before the build, used only after the
@@ -258,6 +261,23 @@ On a rule written before the run, T3 moved both O and P further from RTI pay.
 The check proposes a step on public headcount by industry (T4a), which would
 need ONS Public sector employment Table 2 (not held) or a rule on held sources
 only; adding it, and any download, are separate decisions.
+
+Tier 2 steps that did not pass. Each was pre-registered, and its code is not
+on this branch. Each closed pull request keeps its step's code and results.
+
+| Step | Pull request | What failed |
+| --- | --- | --- |
+| 2, VAT mix from the Supply and Use Tables | PolicyEngine/microcosm#1916 | Band accuracy, VAT by sector, the input-cost fit and the weight limit |
+| 3, BPE turnover coverage | PolicyEngine/microcosm#1917 | With the VAT mix on: turnover kept after the solve, VAT by sector and the weight limit |
+| 3b, VAT target specification | PolicyEngine/microcosm#1919 | Section A turnover, VAT by sector, the weight limit and, marginally, the ONS population score |
+| 3c, turnover first | PolicyEngine/microcosm#1956 | The count scores only |
+| 5, headcount coverage | PolicyEngine/microcosm#1958 | Firms with 250-499 employees: 1.24-1.27 of BPE, against a 10% limit |
+| T9, VAT mix level check | PolicyEngine/microcosm#1974 | Check P6 is recorded as failed, though it could not be evaluated: its exclusion rule left no band. The step ran under its fallback (F3) and did not meet its bar |
+| T9a, VAT registration by sector | PolicyEngine/microcosm#1980 | The ONS population score: 0.9963-0.9979, against 0.9985 |
+
+The VAT formula that the report tools score with was written in steps 2 and 3.
+Those lines are kept, word for word, in
+`uk_runtime/firm_vat_liability_formula.py` and `tools/uk_firm_report_helpers.py`.
 
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
