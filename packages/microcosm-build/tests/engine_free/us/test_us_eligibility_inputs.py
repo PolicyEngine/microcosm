@@ -19,6 +19,7 @@ from microcosm.build.us_runtime import (
     us_eligibility_inputs_summary,
     with_us_eligibility_inputs,
 )
+from microcosm.build.us_runtime.eligibility_inputs import _own_children_in_household
 from microcosm.build.us_runtime.puf_support import clone_us_frame_for_puf_support
 from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
 from microcosm.build.us_runtime.support_provenance import support_clone_index_column
@@ -401,6 +402,28 @@ class TestFrameIntegration:
 
         assert set(person.loc[parent, support_clone_index_column("person")]) == {0, 1}
         assert person.loc[parent, "own_children_in_household"].tolist() == [1.0, 1.0]
+
+    def test_a_recount_after_the_clone_keys_on_the_frame_household(self) -> None:
+        direct = with_us_eligibility_inputs(
+            _us_frame([{}, {"PEPAR1": 1, "A_AGE": 8}]),
+            seed=0,
+            time_period=TIME_PERIOD,
+        )
+        person = clone_us_frame_for_puf_support(direct).table("person")
+        parent = person["A_LINENO"].eq(1).to_numpy()
+
+        # The clone keeps its source's PH_SEQ and line numbers in a household
+        # of its own, so only the frame's household id separates the copies.
+        assert person.loc[parent, "PH_SEQ"].nunique() == 1
+        assert person.loc[parent, "person_household_id"].nunique() == 2
+        recount = _own_children_in_household(
+            person, household_column="person_household_id"
+        )
+        np.testing.assert_array_equal(
+            recount, person["own_children_in_household"].to_numpy()
+        )
+        by_ph_seq = _own_children_in_household(person, household_column="PH_SEQ")
+        np.testing.assert_array_equal(by_ph_seq[parent], [2.0, 2.0])
 
     def test_parent_ids_name_the_parent_row_person_id(self) -> None:
         frame = with_us_eligibility_inputs(
