@@ -56,10 +56,15 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # for the input runs' worker pool, moves it again through the seed protocol.
     # Calibration from stored target rows (the target_rows argument of
     # microcosm.calibrate.solve's entries) moves it again.
+    # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again through
+    # the seed protocol: each QRF seed site's rng_version names the installed
+    # scikit-learn.
+    # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again the
+    # same way, and through microcosm.fit.qrf's attested bytes.
     # Counting own children within person_household_id in scf_wealth and
     # scf_auto_loans moves it again through the seed protocol.
     assert first.spec_sha256 == (
-        '2e9be4bf03f9bc7c9f2f68659cfe0f35cfa252b0ecb8bc1a5e1ce7640401b72b'
+        "8f299f8a34fb8f01fd720727658ce2528392f2ca7c227c20fed6f8b5d138860f"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

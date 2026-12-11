@@ -388,9 +388,14 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # other_health_insurance moves it again through the seed protocol.
             # Calibration from stored target rows (target_rows on the
             # calibrate kernel's entries) moves it again.
+            # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again
+            # through the seed protocol: each QRF seed site's rng_version names
+            # the installed scikit-learn.
+            # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again
+            # the same way, and through microcosm.fit.qrf's attested bytes.
             # Counting own children within person_household_id in scf_wealth
             # and scf_auto_loans moves it again through the seed protocol.
-            "spec_sha256": 'cd5fb27ef4175bd2468a5379dd7234c3b74e5de9cc87a41ff2fce8d862fd5031',
+            "spec_sha256": "0ef99f7df6d018413d09d1adc2ee6b22c4a2b239926bb09386da4edbeeaf838a",
         },
     }
 
