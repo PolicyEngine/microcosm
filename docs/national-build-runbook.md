@@ -441,8 +441,12 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    Go on when the dry run passed, the base's report says `shippable`, and
    the dry run's report records both phases before the solve with every
    check of theirs evaluated (none `evidence_absent`); otherwise send the
-   evidence (below) to the release's owner and wait. The script in
-   [Reading the quick check](#reading-the-quick-check) applies these rules.
+   evidence (below) to the release's owner and wait. A failure an allow flag
+   waived still ships: the base's report records it `failed` and lists its
+   entry under `waivers`, so `shippable` beside a waiver is expected. The
+   driver passes the base no allow flag, so a base it builds lists none. The
+   script in [Reading the quick check](#reading-the-quick-check) applies
+   these rules.
 4. **Build** (about 7 to 9 hours): `bash tools/route_a/route_a.sh`. It keeps
    the accepted base, preflight and dry run, and runs calibration, the export
    and the build's checks. If a stage stops, `ROUTE_A_FAILED` in `RUN_ROOT`
@@ -481,9 +485,12 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
 
 Run this from the checkout at `COMMIT`. It
 prints `QUICK CHECK CLEAN` or `QUICK CHECK FOUND` with what it found. The base's
-battery report must be shippable and not blocked. The dry run's report is
-of a run that stops on purpose: `preflight` and `assembled` among its
-recorded phases, and no check of those two phases without an outcome.
+battery report must be shippable and not blocked. A failure an allow flag
+waived is recorded `failed`, listed under the report's `waivers`, and still
+ships, so the script prints each waived entry with its status and does not
+count it as a problem. The dry run's report is of a run that stops on
+purpose: `preflight` and `assembled` among its recorded phases, and no check
+of those two phases without an outcome.
 
 ```bash
 ( . tools/route_a/route_a.env && C=$(git -C "$MAIN" rev-parse "$COMMIT^{commit}") && cd "$RUN_ROOT/run-${C:0:12}" && "$PYTHON" - "$MAIN" "$C" <<'EOF'
@@ -509,6 +516,7 @@ if verdict not in ("returncode=0", "returncode=2"):
 base = read("base-out/gate_battery/us_base.gate_battery_report.json")
 if base and (base.get("shippable") is not True or base.get("blocked_at_phase") is not None):
     problems.append(f"base gate battery: not shippable (blocked at {base.get('blocked_at_phase')})")
+waived = base.get("waivers") or {}
 dry = read("release-dry-run.gate_battery/us_national.gate_battery_report.json")
 manifest = "packages/microcosm-build/src/microcosm/build/us/gates.json"
 shown = subprocess.run(["git", "-C", main, "show", f"{commit}:{manifest}"], capture_output=True, text=True, check=True)
@@ -520,6 +528,9 @@ unseen = [entry for entry, row in (dry.get("gates") or {}).items() if phase.get(
 if unseen:
     problems.append(f"dry run gate battery, not evaluated before the solve: {unseen}")
 print(f"dry run of the build's checks: {verdict}")
+for entry, flags in sorted(waived.items()):
+    status = base.get("gates", {}).get(entry, {}).get("status")
+    print(f"base gate battery: {entry} is {status}, waived by {' '.join(flags)}")
 if problems:
     print("QUICK CHECK FOUND:\n- " + "\n- ".join(problems))
     print("Send the evidence and wait for the release's owner before the build.")
