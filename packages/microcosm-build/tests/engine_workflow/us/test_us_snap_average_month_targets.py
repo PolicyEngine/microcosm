@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from microcosm.build.us_runtime.target_rows import household_values
 from test_support.microcosm_build.us_batched_target_materialization import (
     _load_builder_module,
     _real_engine_frame,
@@ -51,11 +52,15 @@ def test_month_mean_snap_household_count_averages_monthly_receipt(
         ),
     )
 
-    target_frame, _, compilation = builder._materialize_target_frame(frame, targets)
+    target_frame, rows, _, compilation = builder._materialize_target_frame_and_rows(
+        frame, targets
+    )
     assert compilation["dropped_target_names"] == []
     household = target_frame.table("household")
-    any_month = household["snap_units_any_month"].to_numpy()
-    average_month = household["snap_units_average_month"].to_numpy()
+    any_month = household_values(rows, "snap_units_any_month", household=household)
+    average_month = household_values(
+        rows, "snap_units_average_month", household=household
+    )
 
     monthly = _monthly_snap(builder, frame, "snap")
     expected = builder._collapse_group(
