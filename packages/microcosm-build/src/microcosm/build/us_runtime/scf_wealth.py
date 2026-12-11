@@ -172,6 +172,12 @@ US_SCF_WEALTH_STAGE_NAME = "scf_wealth"
 FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY = 0.5
 #: DataFrame ``attrs`` key carrying scalar diagnostics for the seeded blend.
 FINANCIAL_ASSET_BLEND_AUDIT_KEY = "sipp_scf_financial_asset_blend"
+#: Version of the blend audit record. Version 2: the SCF draw counts a head's
+#: own children within the frame's household rather than within ``PH_SEQ``,
+#: which repeats on the cloned frame (a PUF support clone shares its source's).
+#: A carried draw from an earlier version used the overcounted predictor, so it
+#: is redrawn. The audit covers the three asset leaves only.
+_FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION = 2
 
 #: The Federal Reserve SCF 2022 public summary extract (SAS/Stata ``.dta``
 #: inside a zip). The stage is fit on this fixed-vintage public file; the
@@ -1368,7 +1374,12 @@ def _household_head_predictor_table(person: pd.DataFrame) -> pd.DataFrame:
     features["is_married"] = (
         pd.to_numeric(person["A_MARITL"], errors="coerce").isin([1, 2, 3])
     ).to_numpy(dtype=np.float64)
-    features["own_children_in_household"] = _own_children_in_household(person)
+    # Keyed on the frame's household: this runs on the assembled, cloned
+    # frame, where PH_SEQ repeats (a support clone keeps its source's PH_SEQ
+    # and line numbers; pooled ASEC and ACS rows can share one).
+    features["own_children_in_household"] = _own_children_in_household(
+        person, household_column=_HOUSEHOLD_ID_COLUMN
+    )
     features["employment_income"] = np.maximum(
         pd.to_numeric(person["employment_income_before_lsr"], errors="coerce")
         .fillna(0.0)
@@ -1577,7 +1588,7 @@ def impute_us_sipp_scf_financial_assets(
     scf_count = int(np.count_nonzero(head_source_is_scf))
     sipp_count = household_count - scf_count
     result.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
-        "schema_version": 1,
+        "schema_version": _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION,
         "seed": int(seed),
         "time_period": int(time_period),
         "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
@@ -1709,7 +1720,7 @@ def _blend_audit_matches(
     audit = person.attrs.get(FINANCIAL_ASSET_BLEND_AUDIT_KEY)
     return (
         isinstance(audit, Mapping)
-        and audit.get("schema_version") == 1
+        and audit.get("schema_version") == _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION
         and audit.get("seed") == int(seed)
         and audit.get("time_period") == int(time_period)
         and audit.get("scf_probability") == FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY

@@ -447,7 +447,12 @@ def _recipient_household_predictor_table(frame: Frame) -> pd.DataFrame:
     per_person["is_married"] = (
         pd.to_numeric(person["A_MARITL"], errors="coerce").isin([1, 2]).astype(float)
     )
-    per_person["own_children_in_household"] = _own_children_in_household(person)
+    # Keyed on the frame's household: this runs on the assembled, cloned
+    # frame, where PH_SEQ repeats (a support clone keeps its source's PH_SEQ
+    # and line numbers; pooled ASEC and ACS rows can share one).
+    per_person["own_children_in_household"] = _own_children_in_household(
+        person, household_column=_HOUSEHOLD_ID_COLUMN
+    )
 
     income = pd.DataFrame(
         {

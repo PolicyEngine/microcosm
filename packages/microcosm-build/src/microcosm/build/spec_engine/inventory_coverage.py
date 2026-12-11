@@ -480,8 +480,11 @@ EXPECTED_HASHES = {
     # microcosm#1760's crosswalk for each source plan moves both again:
     # congressional_district_geography reads a district id of any plan's
     # prefix, as the 118th plan's district file needs; no draw changes.
-    "seed_map": "2d6b5258b1067e205b2f4b6720c3b0f944fbd55abd3ae2dc184e301756a729dc",
-    "seed_protocol": "3a41d8b3e3b922549f5d7e75478cc8ab205b2f4c5a495d3d98052195475c28e4",
+    # Counting a head's own children within person_household_id, not PH_SEQ,
+    # moves both again: scf_wealth's and scf_auto_loans' attested bytes change,
+    # and so do their draws for households whose PH_SEQ repeats.
+    "seed_map": "c3130141d2db83474c45654a01a3da4780d0c7605492922105ee812144a8b30c",
+    "seed_protocol": "31fa56cbee2598c3a8ca2540f706b0c469c799d1b0bf46a196eab18482476633",
     "source_manifest": "3a05b5a1e92de57e8cb53a419ccdc94e36ab05c4e2822c2908f1333d0e0ff801",
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
