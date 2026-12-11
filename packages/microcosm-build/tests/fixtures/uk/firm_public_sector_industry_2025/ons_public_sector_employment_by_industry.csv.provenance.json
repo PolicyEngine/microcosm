@@ -1,0 +1,169 @@
+{
+  "kind": "uk_firm_public_sector_employment_by_industry_fixture",
+  "schema_version": 1,
+  "period": "March 2025 quarter (the last quarter of tax year 2024-25)",
+  "accessed": "2026-12-08",
+  "extraction_date": "2026-12-09",
+  "method": "Read from the downloaded workbook by tools/extract_uk_firm_public_sector_table.py --industry (standard library reader, no openpyxl) after the T4a pre-registration was timestamped; none from memory. headcount_thousand is the cell as published (thousands of people, seasonally adjusted).",
+  "source": {
+    "publisher": "Office for National Statistics",
+    "dataset_title": "Public sector employment",
+    "landing_page": "https://www.ons.gov.uk/employmentandlabourmarket/peopleinwork/publicsectorpersonnel/datasets/publicsectoremploymentreferencetable",
+    "url": "https://www.ons.gov.uk/file?uri=/employmentandlabourmarket/peopleinwork/publicsectorpersonnel/datasets/publicsectoremploymentreferencetable/march2025/datasets8.xlsx",
+    "edition": "March 2025 edition: Public sector employment, UK: March 2025; Released on 10 June 2025",
+    "file": "datasets8.xlsx",
+    "size_bytes": 218985,
+    "sha256": "00f38ef61bd115ac0acc9a2351530feedd8e68f3982fd86e9a9f823311698cd2",
+    "sheets": [
+      "Table 1",
+      "Table 2"
+    ],
+    "row": "Mar 2025",
+    "series": {
+      "table_2": {
+        "construction": "G7ER",
+        "hm_forces": "G7EU",
+        "police": "G7EX",
+        "public_administration": "G7F2",
+        "education": "G7F5",
+        "nhs": "G7FG",
+        "other_health_and_social_work": "G7FJ",
+        "other_public_sector": "G7FM",
+        "total_public_sector": "G7AU"
+      },
+      "table_1": {
+        "central_government": "G6NQ",
+        "local_government": "G6NT",
+        "general_government": "G6NW",
+        "public_corporations": "G7AR",
+        "total_public_sector": "G7AU"
+      }
+    },
+    "survey": "Quarterly Public Sector Employment Survey",
+    "licence": "Open Government Licence v3.0"
+  },
+  "assumptions": {
+    "note": "Beyond the source; the T4a pre-registration's OS65 and OS66.",
+    "mapping": {
+      "construction": "other",
+      "hm_forces": "O",
+      "police": "O",
+      "public_administration": "O",
+      "education": "P",
+      "nhs": "Q",
+      "other_health_and_social_work": "Q",
+      "other_public_sector": "other"
+    },
+    "public_corporations": "assumed to hold no employment in Table 2's HM Forces, Police, Public administration, Education, National Health Service or Other health and social work columns; O, P and Q take Table 2's levels and other is the Table 1 pins' (G6NQ + G6NT) residual"
+  },
+  "checks": {
+    "E1": {
+      "values": {
+        "central_government": 4020,
+        "local_government": 1977
+      },
+      "expected": {
+        "central_government": 4020,
+        "local_government": 1977
+      },
+      "holds": true
+    },
+    "E2": {
+      "table_2_total": 6151,
+      "table_1_total": 6151,
+      "holds": true
+    },
+    "E3": {
+      "sum_of_components": 6149.0,
+      "gap": -2.0,
+      "limit": 61.51,
+      "holds": true
+    },
+    "E4": {
+      "general_government_plus_public_corporations": 6151,
+      "gap": 0,
+      "limit": 61.51,
+      "holds": true
+    },
+    "E5": {
+      "o_p_q": 5588.0,
+      "pins": 5997,
+      "holds": true
+    },
+    "E6": {
+      "construction_plus_other_public_sector": 561,
+      "public_corporations": 154,
+      "slack": 30.755,
+      "holds": true
+    },
+    "E7": {
+      "implied_general_government_other": 407,
+      "residual_other": 409.0,
+      "difference": -2.0,
+      "unexpected": false
+    }
+  },
+  "class_targets": {
+    "O": 1665000.0,
+    "P": 1658000.0,
+    "Q": 2265000.0,
+    "other": 409000.0
+  },
+  "memo_targets_os61_default": {
+    "O": 1623842.0881444137,
+    "P": 1617015.1244104733,
+    "Q": 2209010.408196455,
+    "other": 547132.3792486583
+  },
+  "table_2_notes": {
+    "3": "3. HM Forces series exclude locally engaged staff. The series also excludes mobilised reservists prior to 1996 as statistics are not available. Prior to June 2008, March = 1 March, June = 1 June,",
+    "4": "4. Police (England and Wales) are based on projections and subject to revision.",
+    "5": "5. Data for the NHS are subject to revisions.",
+    "6": "6. Includes Train Operating Companies operating under emergency measures agreements during the COVID-19 pandemic from June 2020.",
+    "7": "7. This series may not exactly equal the sum of the components because each component is independently seasonally adjusted."
+  },
+  "reclassification_notes": [
+    "Major reclassifications between the public and private sectors",
+    "In recent years the public and private sector employment series have been affected by a number of major reclassifications where bodies employing large numbers of people have moved between the public and private sectors. This table lists these major reclassifications along with the public sector employment series they affect.",
+    "Institutions | Time periods in the public sector | Sector (Tables 1 and 3) | Broad industry (Tables 2 and 4)",
+    "Bradford and Bingley | September 2008 to present | Public corporations | Other public sector",
+    "Direct Line Group | December 2008 to June 2013 | Public corporations | Other public sector",
+    "English further education colleges | 1993 to present | Central government | Education",
+    "English sixth form college corporations | 1993 to present | Local government (1993 to March 2012), Central government (June 2012 to present) | Education",
+    "Housing associations in England | September 2008 to September 2017 | Public corporations | Construction, other health and social work, other public sector",
+    "Housing associations in Northern Ireland | March 1999 to June 2020 | Public corporations | Construction, other health and social work, other public sector",
+    "Housing associations in Scotland | September 2001 to June 2018 | Public corporations | Construction, other health and social work, other public sector",
+    "Housing associations in Wales | March 1999 to March 2018 | Public corporations | Construction, other health and social work, other public sector",
+    "Lloyds Banking Group plc | December 2008 to December 2013 | Public corporations | Other public sector",
+    "Network Rail | December 2002 to present (except June 2003 to March 2004 when it is in the private sector) | Central government (June 2004 to present), public corporations (December 2002 to March 2003) | Other public sector",
+    "Northern Rock | December 2007 to December 2011 | Public corporations | Other public sector",
+    "Royal Bank of Scotland plc, NatWest Group | December 2008 to March 2024 | Public corporations | Other public sector",
+    "Royal Mail plc | Until September 2013 | Public corporations | Other public sector",
+    "Train operating companies in England and Scotland | June 2020 to present | Public corporations | Other public sector",
+    "Transport for Wales Rail Services | June 2020 to present | Public corporations | Other public sector",
+    "Welsh further education colleges | 1993 to December 2014 | Central government | Education",
+    "The series shown in Table 5 for UK public and private sector employment excluding the effects of major reclassifications (MFY7 and MFZ2) show all of the above mentioned bodies included in the private sector",
+    "and excluded from the public sector for all time periods. When using figures from this table, the latest estimate of the number of people employed in the public and private sectors should be taken from series",
+    "G7AU and G7K5 respectively. However, the quarterly and annual changes in employment shown in these series are affected by reclassifications. Figures from series MFY7 and MFZ2 should be used for",
+    "assessments of the recent underlying changes in public and private sector employment. The changes in employment shown in these series are measured on a consistent basis to remove the effect of",
+    "major reclassifications.",
+    "Likewise for regional public and private sector employment, the latest estimate of the number of people employed in the public and private sectors should be taken from Tables 6 and 7 respectively. Tables 6a",
+    "and 7a show changes in employment on a consistent basis to remove the effect of major reclassifications and can be used to assess the recent underlying changes in public and private sector employment."
+  ],
+  "tool": "tools/extract_uk_firm_public_sector_table.py",
+  "command": ".venv/bin/python -I tools/extract_uk_firm_public_sector_table.py --industry --xlsx <download>/datasets8.xlsx --access-date 2026-12-08",
+  "files": {
+    "ons_public_sector_employment_by_industry.csv": {
+      "sha256": "8642f900361649ed04799e8cfabae0739b85642a7471e29ee8f0c4db2c353467",
+      "bytes": 650,
+      "rows": 14,
+      "columns": [
+        "table",
+        "column",
+        "series_id",
+        "period",
+        "headcount_thousand"
+      ]
+    }
+  }
+}
