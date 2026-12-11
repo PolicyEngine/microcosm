@@ -13,8 +13,12 @@ import pytest
 
 import microcosm.build.us_runtime as us_runtime
 from microcosm.build.source_runtime import run_source_stage
-from microcosm.build.us_runtime.aca_take_up import classify_aca_fpl_band
+from microcosm.build.us_runtime.aca_take_up import (
+    classify_aca_fpl_band,
+    load_cms_aca_oep_2024_unsubsidized_state_targets,
+)
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
+    ACS_LOCAL_ACA_PRICE_RESPONSE_COLUMNS,
     ACS_LOCAL_ACA_STAGE,
     ACS_LOCAL_ACA_TAKE_UP_COLUMNS,
     ACS_LOCAL_ACA_TAKE_UP_GATE_NAME,
@@ -42,32 +46,40 @@ BRONZE = "cms_aca_bronze_aptc_consumers_by_state"
 COVERAGE = "has_marketplace_health_coverage_at_interview"
 #: The manifest stage's anchor column; staging writes none today.
 ANCHOR = "reported_has_subsidized_marketplace_health_coverage_at_interview"
-#: The donor stage's outputs that stay on the donor (microcosm#1985):
-#: unsubsidized take-up, on its own anchor, and the Option E1 inputs.
+#: From policyengine-us 2.180.7 (microcosm#1985) the stage also assigns
+#: unsubsidized Marketplace take-up, on its own anchor and count, and derives
+#: the Option E1 price-response inputs.
 UNSUBSIDIZED = "takes_up_unsubsidized_aca_marketplace"
 UNSUBSIDIZED_ANCHOR = (
     "reported_has_unsubsidized_marketplace_health_coverage_at_interview"
 )
-DONOR_ONLY_OUTPUTS = (
-    UNSUBSIDIZED,
-    "aca_take_up_draw",
-    "aca_take_up_reference_probability",
-    "aca_take_up_reference_net_premium_share",
-    "aca_take_up_reference_coshare",
-)
+UNSUBSIDIZED_TABLE = "cms_aca_unsubsidized_consumers_by_state"
+DRAW, P_REF, S_REF, F_REF = ACS_LOCAL_ACA_PRICE_RESPONSE_COLUMNS
+#: The engine defaults: no draw, so the stored flag stands.
+STATIC = {DRAW: -1.0, P_REF: 1.0, S_REF: 0.0, F_REF: 0.0}
 STATES = (6, 36, 48)
 #: Stub engine values ride the tax-unit table, so the pre-pass view carries
 #: them: eligibility, the credit before the filing gate, the SLCSP, the
-#: reported premium and the ACA MAGI as a fraction of the poverty line.
-STUB = ("stub_eligible", "stub_credit", "stub_slcsp", "stub_premium", "stub_magi")
+#: reported premium, the ACA MAGI as a fraction of the poverty line and
+#: whether the unit has Marketplace enrollees.
+STUB = (
+    "stub_eligible",
+    "stub_credit",
+    "stub_slcsp",
+    "stub_premium",
+    "stub_magi",
+    "stub_enrollee",
+)
 
 
 def _frame(*, n_donor: int = 300, n_acs: int = 1500, seed: int = 3) -> Frame:
     """Donor persons alone in their units; ACS households of two persons.
 
     Even ACS households file one return for both persons and odd ones two,
-    so a unit's draw key is its lowest ``SPORDER``. Donor units store both
-    ACA inputs; ACS units carry them missing.
+    so a unit's draw key is its lowest ``SPORDER``. Donor units store the
+    seven ACA inputs, as a national release on policyengine-us 2.180.7 does
+    (take-up True for every unsubsidized buyer); ACS units carry them
+    missing.
     """
 
     rng = np.random.default_rng(seed)
@@ -140,6 +152,24 @@ def _frame(*, n_donor: int = 300, n_acs: int = 1500, seed: int = 3) -> Frame:
         }
     )
     weights = rng.uniform(0.5, 2.0, len(households))
+    # Drawn last, so every earlier value is the same as before them.
+    units_table = tables["tax_unit"]
+    enrollee = rng.random(units) < 0.5
+    bought = ~eligible & enrollee & (rng.random(units) < 0.4)
+    units_table["stub_enrollee"] = enrollee
+    units_table[UNSUBSIDIZED] = pd.Series(bought, dtype=object).where(
+        donor_unit, np.nan
+    )
+    units_table[TAKE_UP] = pd.Series(stored | bought, dtype=object).where(
+        donor_unit, np.nan
+    )
+    for column, values in (
+        (DRAW, rng.uniform(0.0, 1.0, units)),
+        (P_REF, rng.uniform(0.0, 1.0, units)),
+        (S_REF, rng.uniform(0.0, 0.2, units)),
+        (F_REF, rng.uniform(0.0, 1.0, units)),
+    ):
+        units_table[column] = pd.Series(values).where(donor_unit, np.nan)
     return Frame(
         tables, US_SCHEMA, {"household": Weights(weights, WeightKind.CALIBRATED)}
     )
@@ -160,7 +190,8 @@ def _unit_values(frame: Frame, *, person_counts: bool = True):
     """The fiscal lane's tax-unit table, computed from the stub columns.
 
     The credit is the credit before the filing gate, as the fiscal lane
-    reads it (microcosm#1905), so the take-up flag does not change it.
+    reads it (microcosm#1905), so the take-up flag does not change it. The
+    unsubsidized pool is the units with Marketplace enrollees and no credit.
     """
 
     units = frame.table("tax_unit")
@@ -178,6 +209,14 @@ def _unit_values(frame: Frame, *, person_counts: bool = True):
     credit = np.where(eligible, units["stub_credit"].to_numpy(), 0.0)
     people = np.where(eligible, household_weight * size, 0.0)
     unit_weight = people if person_counts else household_weight
+    enrollee = units["stub_enrollee"].to_numpy(dtype=bool)
+    unsubsidized_weight = (
+        np.where(enrollee, household_weight * size, 0.0)
+        if person_counts
+        else household_weight
+    )
+    fpg = 15_060.0 + 5_380.0 * (size - 1)
+    magi = units["stub_magi"].to_numpy(dtype=np.float64)
     return pd.DataFrame(
         {
             "tax_unit_id": units["tax_unit_id"].to_numpy(),
@@ -189,19 +228,26 @@ def _unit_values(frame: Frame, *, person_counts: bool = True):
             "tax_unit_weight": unit_weight,
             "household_weight": household_weight,
             "is_aca_ptc_eligible": (unit_weight > 0) & (credit > 0),
+            "aca_unsubsidized_person_weight": unsubsidized_weight,
+            "is_aca_unsubsidized_eligible": (
+                enrollee & (unsubsidized_weight > 0) & ~(credit > 0)
+            ),
             "health_insurance_premiums_without_medicare_part_b": units[
                 "stub_premium"
             ].to_numpy(),
             "assigned_aca_ptc": credit,
             "weighted_assigned_aca_ptc": credit * household_weight,
             "slcsp": units["stub_slcsp"].to_numpy(),
-            "aca_magi_fraction": units["stub_magi"].to_numpy(dtype=np.float64),
+            "aca_ptc_slcsp": units["stub_slcsp"].to_numpy(),
+            "aca_magi": magi * fpg,
+            "aca_fpg": fpg,
+            "aca_magi_fraction": magi,
         }
     )
 
 
 def _stub(calls: list | None = None):
-    """The pre-pass callable: the stub table plus the fiscal lane's rate."""
+    """The pre-pass callable: the stub table plus the fiscal lane's rates."""
 
     def table(view: Frame, tables) -> pd.DataFrame:
         if calls is not None:
@@ -220,13 +266,31 @@ def _stub(calls: list | None = None):
             rates = (cms.set_index("state_fips")["target"] / weighted).fillna(0.0)
             rate = values["state_fips"].map(rates).fillna(0.0).clip(0.0, 1.0)
         values["aca_take_up_rate"] = rate
+        unsubsidized = tables.get(UNSUBSIDIZED_TABLE)
+        rate = pd.Series(0.0, index=values.index)
+        if unsubsidized is not None:
+            pool = values.loc[values["is_aca_unsubsidized_eligible"]]
+            weighted = pool.groupby("state_fips")[
+                "aca_unsubsidized_person_weight"
+            ].sum()
+            rates = (
+                (unsubsidized.set_index("state_fips")["target"] / weighted)
+                .replace([np.inf, -np.inf], np.nan)
+                .fillna(0.0)
+            )
+            rate = values["state_fips"].map(rates).fillna(0.0).clip(0.0, 1.0)
+        values["aca_unsubsidized_take_up_rate"] = rate
         return values
 
     return table
 
 
-def _sums(frame: Frame, *, acs: bool) -> dict[str, float]:
-    """Per state, the CMS people one set of rows delivers (ACS: at most)."""
+def _sums(frame: Frame, *, acs: bool, flag: str = TAKE_UP) -> dict[str, float]:
+    """Per state, the people one set of rows delivers (ACS: at most).
+
+    ``flag`` is the take-up flag: CMS recipients are eligible people, the
+    unsubsidized counts Marketplace enrollee people without a credit.
+    """
 
     units = frame.table("tax_unit")
     rows = units[spine_column("tax_unit")].eq(ACS_2024_1YR_SPINE).to_numpy()
@@ -235,15 +299,20 @@ def _sums(frame: Frame, *, acs: bool) -> dict[str, float]:
     flags = (
         np.ones(len(units), dtype=bool)
         if acs
-        else units[TAKE_UP]
+        else units[flag]
         .where(pd.Series(rows, index=units.index), False)
         .astype(bool)
         .to_numpy()
     )
     values = _unit_values(frame)
-    chosen = rows & flags & values["is_aca_ptc_eligible"].to_numpy()
+    domain, weight = (
+        ("is_aca_ptc_eligible", "tax_unit_weight")
+        if flag == TAKE_UP
+        else ("is_aca_unsubsidized_eligible", "aca_unsubsidized_person_weight")
+    )
+    chosen = rows & flags & values[domain].to_numpy()
     summed = (
-        pd.Series(np.where(chosen, values["tax_unit_weight"], 0.0))
+        pd.Series(np.where(chosen, values[weight], 0.0))
         .groupby(values["state_fips"].to_numpy())
         .sum()
     )
@@ -251,24 +320,38 @@ def _sums(frame: Frame, *, acs: bool) -> dict[str, float]:
 
 
 def _targets(
-    frame: Frame, *, fraction: float = 0.4, excess_state: str | None = None
+    frame: Frame,
+    *,
+    fraction: float = 0.4,
+    excess_state: str | None = None,
+    unsubsidized: float | None = None,
 ) -> dict[str, pd.DataFrame]:
     """The CMS count whose donor residual is ``fraction`` of the ACS capacity.
 
-    In ``excess_state`` the count sits below the donor contribution.
+    In ``excess_state`` the count sits below the donor contribution. With
+    ``unsubsidized``, also the unsubsidized count whose donor residual is
+    that fraction of the ACS capacity; without it, the stage reads the
+    pinned CMS asset.
     """
 
-    donor, capacity = _sums(frame, acs=False), _sums(frame, acs=True)
-    rows = []
-    for state in (f"{code:02d}" for code in STATES):
-        base = donor.get(state, 0.0)
-        target = (
-            0.5 * base
-            if state == excess_state
-            else base + fraction * capacity.get(state, 0.0)
-        )
-        rows.append({"state_fips": state, "target": target})
-    return {CMS: pd.DataFrame(rows)}
+    def table(flag: str, share: float, excess: str | None) -> pd.DataFrame:
+        donor = _sums(frame, acs=False, flag=flag)
+        capacity = _sums(frame, acs=True, flag=flag)
+        rows = []
+        for state in (f"{code:02d}" for code in STATES):
+            base = donor.get(state, 0.0)
+            target = (
+                0.5 * base
+                if state == excess
+                else base + share * capacity.get(state, 0.0)
+            )
+            rows.append({"state_fips": state, "target": target})
+        return pd.DataFrame(rows)
+
+    tables = {CMS: table(TAKE_UP, fraction, excess_state)}
+    if unsubsidized is not None:
+        tables[UNSUBSIDIZED_TABLE] = table(UNSUBSIDIZED, unsubsidized, None)
+    return tables
 
 
 def _assign(frame: Frame, tables=None, *, seed: int = 7, calls=None, **kwargs):
@@ -328,11 +411,16 @@ def test_the_cms_recipient_residual_binds_and_the_people_per_taker_are_reported(
     _, receipt = assigned
     assert receipt["binding_table"] == CMS
     assert receipt["tables"][CMS]["binds"] is True
+    assert receipt["unsubsidized_binding_table"] == UNSUBSIDIZED_TABLE
+    assert receipt["tables"][UNSUBSIDIZED_TABLE]["binds"] is True
     assert receipt["operations"] == [
         "aggregate_person_to_tax_unit",
         "prepare_aca_fpl_fill_draws",
         "assign_binary_from_rate",
         "calibrate_binary_assignment",
+        "assign_binary_from_rate",
+        "calibrate_binary_assignment",
+        "derive_aca_price_response_inputs",
         "compute_ratio",
         "support_clip",
         "calibrate_binary_assignment",
@@ -375,13 +463,19 @@ def test_only_missing_acs_cells_are_filled_and_donor_cells_are_kept(
         assert after.loc[acs, column].notna().all()
     flags = after.loc[acs, TAKE_UP].astype(bool)
     assert flags.any() and not flags.all()
-    assert receipt["take_up"]["filled_rows"] == int(acs.sum())
-    assert receipt["take_up"]["unfilled_acs_rows"] == 0
+    for key in ("take_up", "unsubsidized_take_up"):
+        assert receipt[key]["filled_rows"] == int(acs.sum())
+        assert receipt[key]["unfilled_acs_rows"] == 0
     assert receipt["plan_ratio"]["unfilled_acs_rows"] == 0
-    # Only units eligible with a positive credit take up.
-    values = _unit_values(result)
+    assert receipt["price_response"]["unfilled_acs_rows"] == 0
+    # Units with a positive credit take up the credit; every other taker is
+    # an unsubsidized buyer, which the derivation sets taking up.
+    values = _unit_values(result).loc[acs]
     eligible = values["is_aca_ptc_eligible"].to_numpy()
-    assert not (flags.to_numpy() & ~eligible[acs]).any()
+    pool = values["is_aca_unsubsidized_eligible"].to_numpy()
+    buyers = after.loc[acs, UNSUBSIDIZED].astype(bool).to_numpy()
+    assert buyers.any() and not (buyers & ~pool).any()
+    assert np.array_equal(flags.to_numpy() & ~eligible, buyers)
 
 
 def test_takers_get_the_clipped_premium_ratio_and_others_the_benchmark(
@@ -392,7 +486,12 @@ def test_takers_get_the_clipped_premium_ratio_and_others_the_benchmark(
     units = result.table("tax_unit").loc[acs]
     values = _unit_values(result)
     values = values.loc[acs]
-    takers = units[TAKE_UP].astype(bool).to_numpy()
+    # Credit takers; an unsubsidized buyer has no credit and the benchmark.
+    takers = (
+        units[TAKE_UP].astype(bool).to_numpy()
+        & values["is_aca_ptc_eligible"].to_numpy()
+    )
+    assert (units[TAKE_UP].astype(bool).to_numpy() & ~takers).any()
     expected = np.clip(
         (
             values["health_insurance_premiums_without_medicare_part_b"]
@@ -425,9 +524,16 @@ def test_the_prepass_reads_stored_donor_flags_then_acs_defaults(frame) -> None:
     # A missing cell reads the engine default, as the reviewed fill gave it
     # (the credit before the filing gate does not read it).
     assert acs_units[TAKE_UP].eq(True).all()
+    assert acs_units[UNSUBSIDIZED].eq(True).all()
     assert acs_units[RATIO].eq(1.0).all()
-    # And the ACS pass is given the residuals, which its rate reads.
-    assert acs_call["tables"][CMS]["target"].sum() < tables[CMS]["target"].sum()
+    for column, value in STATIC.items():
+        assert acs_units[column].eq(value).all(), column
+    # And the ACS pass is given the residuals, which its rates read.
+    for name in (CMS, UNSUBSIDIZED_TABLE):
+        assert (
+            acs_call["tables"][name]["target"].sum()
+            < donor_call["tables"][name]["target"].sum()
+        ), name
 
 
 def test_a_saturated_state_takes_up_every_eligible_unit(frame) -> None:
@@ -448,32 +554,60 @@ def test_a_saturated_state_takes_up_every_eligible_unit(frame) -> None:
 def test_stored_acs_cells_are_kept_true_as_an_anchor_false_out_of_the_stage(
     frame,
 ) -> None:
+    """A stored take-up True is an anchor and a stored False stays out of the
+    stage; a stored unsubsidized True is an anchor of that assignment and a
+    stored False keeps the unit out of it. Either stored flag keeps the
+    static price-response inputs, so the stored flag stands."""
+
     acs = _acs_units(frame)
     units = frame.table("tax_unit").copy()
     values = _unit_values(frame)
     eligible = values["is_aca_ptc_eligible"].to_numpy()
+    pool = values["is_aca_unsubsidized_eligible"].to_numpy()
     acs_eligible = np.flatnonzero(acs & eligible)
+    acs_pool = np.flatnonzero(acs & pool)
     anchor, excluded = acs_eligible[:5], acs_eligible[5:10]
+    buyer, non_buyer = acs_pool[:4], acs_pool[4:8]
     flags = units[TAKE_UP].astype(object)
     flags.iloc[anchor] = True
     flags.iloc[excluded] = False
     units[TAKE_UP] = flags
+    bought = units[UNSUBSIDIZED].astype(object)
+    bought.iloc[buyer] = True
+    bought.iloc[non_buyer] = False
+    units[UNSUBSIDIZED] = bought
     ratio = units[RATIO].astype(float)
     ratio.iloc[excluded] = 0.9
     units[RATIO] = ratio
     stored = _with_tax_unit(frame, units)
 
-    result, receipt = _assign(stored, _targets(frame, fraction=0.0))
+    result, receipt = _assign(stored, _targets(frame, fraction=0.0, unsubsidized=0.0))
 
     after = result.table("tax_unit")
     assert after[TAKE_UP].iloc[anchor].astype(bool).all()
     assert not after[TAKE_UP].iloc[excluded].astype(bool).any()
+    assert not after[UNSUBSIDIZED].iloc[excluded].astype(bool).any()
     assert after[RATIO].iloc[excluded].tolist() == [0.9] * 5
+    assert after[UNSUBSIDIZED].iloc[buyer].astype(bool).all()
+    assert not after[UNSUBSIDIZED].iloc[non_buyer].astype(bool).any()
+    # The stage takes up every kept unsubsidized anchor.
+    assert after[TAKE_UP].iloc[buyer].astype(bool).all()
     assert receipt["anchor"]["stored_true_tax_units"] == 5
+    assert receipt["unsubsidized_anchor"]["stored_true_tax_units"] == 4
     assert receipt["take_up"]["preserved_acs_rows"] == 10
     assert receipt["take_up"]["stored_false_rows_kept"] == 5
+    assert receipt["unsubsidized_take_up"]["preserved_acs_rows"] == 8
+    assert receipt["unsubsidized_take_up"]["stored_false_rows_kept"] == 4
     # Every residual is 0, so only the anchors take up.
-    assert int(after.loc[acs, TAKE_UP].astype(bool).sum()) == 5
+    assert int(after.loc[acs, TAKE_UP].astype(bool).sum()) == 5 + 4
+    static = np.concatenate([anchor, excluded, buyer, non_buyer])
+    for column, value in STATIC.items():
+        assert after[column].iloc[static].eq(value).all(), column
+    derived = np.setdiff1d(np.flatnonzero(acs), static)
+    assert receipt["price_response"]["static_rows"] == len(static)
+    assert receipt["price_response"]["derived_rows"] == len(derived)
+    draw = after[DRAW].to_numpy(dtype=np.float32)[derived]
+    assert (draw >= 0.0).all()
 
 
 def test_draws_key_on_the_acs_record_not_on_the_tax_unit_id(frame) -> None:
@@ -674,13 +808,22 @@ def test_a_bronze_table_calibrates_the_plan_ratio_after_the_clip(frame) -> None:
 def test_a_changed_donor_stage_is_refused(frame, monkeypatch) -> None:
     """A change to the donor's stage stops here until this stage follows it:
     an operation this stage does not run (the retired SOI joint step), a fill
-    draw on another FPL column, or a draw from another column."""
+    draw on another FPL column, a draw from another column, an output added
+    or gone, both take-up flags on one anchor, a derivation that reads
+    another flag, or another pinned asset."""
 
     stage = us_runtime.US_SOURCE_MANIFEST.stage_map()[ACS_LOCAL_ACA_STAGE]
     ops = stage.operations
     kinds = [operation.kind for operation in ops]
     prepare = kinds.index("prepare_aca_fpl_fill_draws")
     assign = kinds.index("assign_binary_from_rate")
+    unsubsidized = kinds.index("assign_binary_from_rate", assign + 1)
+    derive = kinds.index("derive_aca_price_response_inputs")
+    (asset,) = [
+        index
+        for index, operation in enumerate(ops)
+        if operation.parameters.get("targets_asset") is not None
+    ]
 
     def replaced(index: int, **parameters) -> tuple:
         operation = dataclasses.replace(
@@ -691,12 +834,25 @@ def test_a_changed_donor_stage_is_refused(frame, monkeypatch) -> None:
     joint = dataclasses.replace(
         ops[-1], kind="calibrate_binary_assignment_joint_targets"
     )
-    for operations in (
-        (*ops, joint),
-        replaced(prepare, fpl_column="fpl_fraction"),
-        replaced(assign, draw="another_draw"),
-    ):
-        changed = dataclasses.replace(stage, operations=tuple(operations))
+    changes = [
+        dataclasses.replace(stage, operations=tuple(operations))
+        for operations in (
+            (*ops, joint),
+            replaced(prepare, fpl_column="fpl_fraction"),
+            replaced(assign, draw="another_draw"),
+            replaced(unsubsidized, reported_true_anchor=ANCHOR),
+            replaced(derive, takes_up_unsubsidized="another_flag"),
+            replaced(asset, targets_asset="microcosm.build.us_runtime.data/x.json"),
+        )
+    ]
+    changes += [
+        dataclasses.replace(stage, outputs=outputs)
+        for outputs in (
+            (*stage.outputs, "aca_take_up_other"),
+            tuple(name for name in stage.outputs if name != DRAW),
+        )
+    ]
+    for changed in changes:
         monkeypatch.setattr(
             us_runtime,
             "US_SOURCE_MANIFEST",
@@ -706,156 +862,161 @@ def test_a_changed_donor_stage_is_refused(frame, monkeypatch) -> None:
             _assign(frame)
 
 
-def test_the_donor_only_steps_are_skipped_on_acs_rows(frame, assigned) -> None:
-    """microcosm#1985: the donor stage's unsubsidized take-up and Option E1
-    steps run on the donor only. The stage skips exactly those three steps,
-    keeps the subsidized anchor and the take-up flag's draw stream, and
-    leaves the donor-only columns to the registered fills."""
-
-    result, receipt = assigned
-    rows = receipt["donor_only_operations"]
-    assert [(row["kind"], row["output"]) for row in rows] == [
-        ("assign_binary_from_rate", UNSUBSIDIZED),
-        ("calibrate_binary_assignment", UNSUBSIDIZED),
-        ("derive_aca_price_response_inputs", ""),
-    ]
-    stage = us_runtime.US_SOURCE_MANIFEST.stage_map()[ACS_LOCAL_ACA_STAGE]
-    kinds = [operation.kind for operation in stage.operations]
-    assert all(kinds[row["index"]] == row["kind"] for row in rows)
-    assert len(receipt["operations"]) == len(kinds) - len(rows) == 7
-    assert receipt["draw_stream"] == f"aca:{TAKE_UP}"
-    assert receipt["anchor"]["column"] == ANCHOR
-    units = frame.table("tax_unit")
-    out = result.table("tax_unit")
-    for column in DONOR_ONLY_OUTPUTS:
-        if column in units:
-            pd.testing.assert_series_equal(
-                out[column].reset_index(drop=True),
-                units[column].reset_index(drop=True),
-            )
-        else:
-            assert column not in out, column
-
-
-def test_a_changed_donor_only_output_is_refused(frame, monkeypatch) -> None:
-    """The donor-only set is closed: a new donor output, or a donor-only one
-    gone, stops here until this stage is reviewed (microcosm#1985)."""
-
-    stage = us_runtime.US_SOURCE_MANIFEST.stage_map()[ACS_LOCAL_ACA_STAGE]
-    for outputs in (
-        (*stage.outputs, "aca_take_up_other"),
-        tuple(name for name in stage.outputs if name != "aca_take_up_draw"),
-    ):
-        changed = dataclasses.replace(stage, outputs=outputs)
-        monkeypatch.setattr(
-            us_runtime,
-            "US_SOURCE_MANIFEST",
-            SimpleNamespace(stage_map=lambda changed=changed: {stage.stage: changed}),
-        )
-        with pytest.raises(ValueError, match="review this stage"):
-            _assign(frame)
-
-
-def test_a_changed_donor_only_step_is_refused(frame, monkeypatch) -> None:
-    """The skipped steps are closed too, with the outputs and the kept steps
-    unchanged: the E1 derivation gone or doubled, the unsubsidized steps
-    reordered, the three moved together to another place among the kept steps,
-    or a skipped step naming another draw, anchor or take-up flag stops at the
-    donor-only check until this stage is reviewed (microcosm#1985)."""
-
-    stage = us_runtime.US_SOURCE_MANIFEST.stage_map()[ACS_LOCAL_ACA_STAGE]
-    ops = stage.operations
-    unsubsidized = [
-        index
-        for index, operation in enumerate(ops)
-        if UNSUBSIDIZED
-        in (
-            operation.parameters.get("output"),
-            operation.parameters.get("variable"),
-        )
-    ]
-    assign, calibrate = unsubsidized
-    (derive,) = [
-        index
-        for index, operation in enumerate(ops)
-        if operation.kind == "derive_aca_price_response_inputs"
-    ]
-
-    def replaced(index: int, **parameters) -> tuple:
-        operation = dataclasses.replace(
-            ops[index], parameters={**ops[index].parameters, **parameters}
-        )
-        return (*ops[:index], operation, *ops[index + 1 :])
-
-    swapped = list(ops)
-    swapped[assign], swapped[calibrate] = ops[calibrate], ops[assign]
-    skipped = (ops[assign], ops[calibrate], ops[derive])
-    kept = [
-        ops[index]
-        for index in range(len(ops))
-        if index not in {assign, calibrate, derive}
-    ]
-    (prepare,) = [
-        position
-        for position, operation in enumerate(kept)
-        if operation.kind == "prepare_aca_fpl_fill_draws"
-    ]
-    for operations in (
-        (*ops[:derive], *ops[derive + 1 :]),
-        (*ops, ops[derive]),
-        tuple(swapped),
-        (*kept[: prepare + 1], *skipped, *kept[prepare + 1 :]),
-        (*kept, *skipped),
-        replaced(assign, draw="another_draw"),
-        replaced(calibrate, preserve_true_anchor="another_anchor"),
-        replaced(derive, base_draw="aca_fill_draw"),
-        replaced(derive, fill_draw="stable_tax_unit_draw"),
-        replaced(derive, subsidized_anchor="another_anchor"),
-        replaced(derive, unsubsidized_anchor="another_anchor"),
-        replaced(derive, takes_up_subsidized="another_flag"),
-    ):
-        changed = dataclasses.replace(stage, operations=tuple(operations))
-        assert changed.outputs == stage.outputs
-        monkeypatch.setattr(
-            us_runtime,
-            "US_SOURCE_MANIFEST",
-            SimpleNamespace(stage_map=lambda changed=changed: {stage.stage: changed}),
-        )
-        with pytest.raises(ValueError, match="donor-only steps are"):
-            _assign(frame)
-
-
-def test_the_acs_person_table_never_reads_the_unsubsidized_anchor(
-    frame, monkeypatch
-) -> None:
-    """The skipped steps' anchor leaves the stage's person aggregation too
-    (microcosm#1985), so the ACS person table never fills it from the
-    deprecated coverage alias; the manifest stage itself is unchanged."""
+def test_the_donor_stage_runs_whole_on_the_acs_rows(frame, monkeypatch) -> None:
+    """microcosm#1985: the ACS units run the manifest stage itself, every
+    step, with both anchors and observed coverage on the stage's persons, so
+    each of its seven outputs is assigned as on the donor."""
 
     seen = []
 
     def spy(stage, *, tables, **kwargs):
-        seen.append((stage, tables["cps_person"].columns.tolist()))
+        seen.append((stage, tables))
         return run_source_stage(stage, tables=tables, **kwargs)
 
     monkeypatch.setattr(
         "microcosm.build.us_runtime.acs_local_aca_take_up.run_source_stage", spy
     )
-    _assign(frame)
-    ((stage, person_columns),) = seen
-    assert UNSUBSIDIZED_ANCHOR not in person_columns
-    (aggregation,) = [
-        operation
-        for operation in stage.operations
-        if operation.kind == "aggregate_person_to_tax_unit"
-    ]
-    assert UNSUBSIDIZED_ANCHOR not in aggregation.parameters["aggregates"]
-    assert ANCHOR in aggregation.parameters["aggregates"]
-    kinds = [operation.kind for operation in stage.operations]
-    assert "derive_aca_price_response_inputs" not in kinds
-    assert stage.outputs == ACS_LOCAL_ACA_TAKE_UP_COLUMNS
+    result, receipt = _assign(frame)
+    ((stage, tables),) = seen
     manifest = us_runtime.US_SOURCE_MANIFEST.stage_map()[ACS_LOCAL_ACA_STAGE]
-    assert UNSUBSIDIZED_ANCHOR in manifest.operations[0].parameters["aggregates"]
+    assert stage is manifest
+    assert tuple(stage.outputs) == ACS_LOCAL_ACA_TAKE_UP_COLUMNS
+    assert receipt["operations"] == [operation.kind for operation in stage.operations]
+    assert receipt["columns"] == list(ACS_LOCAL_ACA_TAKE_UP_COLUMNS)
+    assert receipt["draw_stream"] == f"aca:{TAKE_UP}"
+    assert {ANCHOR, UNSUBSIDIZED_ANCHOR, COVERAGE} <= set(tables["cps_person"])
+    # Every table the stage reads is a residual, so the handler never falls
+    # back on the national counts.
+    assert {CMS, UNSUBSIDIZED_TABLE} <= set(tables)
+    for name, entry in receipt["tables"].items():
+        residual = {row["state_fips"]: row["residual"] for row in entry["states"]}
+        given = tables[name].set_index("state_fips")["target"].to_dict()
+        assert given == pytest.approx(residual), name
+    acs = _acs_units(frame)
+    for column in ACS_LOCAL_ACA_TAKE_UP_COLUMNS:
+        assert result.table("tax_unit").loc[acs, column].notna().all(), column
+
+
+def test_unsubsidized_buyers_meet_their_residual_and_take_up(frame) -> None:
+    """Unsubsidized take-up binds to its residual count among the units with
+    Marketplace enrollees and no credit; the derivation sets every buyer
+    taking up, so full-price enrollment reaches the engine."""
+
+    tables = _targets(frame, unsubsidized=0.4)
+    result, receipt = _assign(frame, tables)
+    assert receipt["target_sources"][UNSUBSIDIZED_TABLE] == "given"
+    assert receipt["tables"][UNSUBSIDIZED_TABLE]["weight"] == (
+        "aca_unsubsidized_person_weight"
+    )
+    for row in receipt["tables"][UNSUBSIDIZED_TABLE]["states"]:
+        assert 0 < row["residual"] < row["acs_capacity"]
+        assert abs(row["acs_delivered"] - row["residual"]) < row["acs_max_unit_weight"]
+    acs = _acs_units(frame)
+    units = result.table("tax_unit").loc[acs]
+    values = _unit_values(result).loc[acs]
+    buyers = units[UNSUBSIDIZED].astype(bool).to_numpy()
+    pool = values["is_aca_unsubsidized_eligible"].to_numpy()
+    assert buyers.any() and not (buyers & ~pool).any()
+    assert units[TAKE_UP].astype(bool).to_numpy()[buyers].all()
+    assert (units[RATIO].to_numpy(dtype=float)[buyers] == 1.0).all()
+    entry = receipt["unsubsidized_take_up"]
+    assert entry["buyer_tax_units"] == int(buyers.sum())
+    assert entry["buyers_without_take_up"] == 0
+    assert receipt["take_up"]["set_by_unsubsidized_buyers"] == int(buyers.sum())
+    gate = acs_local_aca_take_up_signal_gate(result, receipt=receipt)
+    assert gate.passed, gate.failures
+    assert gate.details["unsubsidized_binding_table"] == UNSUBSIDIZED_TABLE
+    assert {row["status"] for row in gate.details["unsubsidized_binding_states"]} == {
+        "within_tolerance"
+    }
+
+
+def test_without_the_unsubsidized_table_its_pinned_counts_residual_is_passed(
+    frame,
+) -> None:
+    """The compiled registry holds no unsubsidized count, so the stage reads
+    the manifest step's pinned CMS asset, as the handler would, and passes
+    the stage what the donor rows leave of it: the handler alone would apply
+    the national counts to the ACS rows."""
+
+    calls: list = []
+    tables = _targets(frame)
+    assert UNSUBSIDIZED_TABLE not in tables
+    _, receipt = _assign(frame, tables, calls=calls)
+    assert receipt["target_sources"] == {
+        CMS: "given",
+        UNSUBSIDIZED_TABLE: (
+            "pinned_asset:microcosm.build.us_runtime.data/cms_aca_oep_2024_fpl_bands.json"
+        ),
+    }
+    pinned = load_cms_aca_oep_2024_unsubsidized_state_targets()
+    donor_call, acs_call = calls
+    pd.testing.assert_frame_equal(
+        donor_call["tables"][UNSUBSIDIZED_TABLE].reset_index(drop=True),
+        pinned.reset_index(drop=True),
+        check_dtype=False,
+    )
+    donor = _sums(frame, acs=False, flag=UNSUBSIDIZED)
+    residual = acs_call["tables"][UNSUBSIDIZED_TABLE].set_index("state_fips")["target"]
+    for state, target in zip(pinned["state_fips"], pinned["target"], strict=True):
+        assert residual[state] == pytest.approx(
+            max(target - donor.get(state, 0.0), 0.0)
+        )
+    rows = receipt["tables"][UNSUBSIDIZED_TABLE]["states"]
+    assert {row["state_fips"] for row in rows} == set(pinned["state_fips"])
+    assert receipt["tables"][UNSUBSIDIZED_TABLE]["source"].startswith("pinned_asset:")
+
+
+def test_the_price_response_draws_reproduce_the_flags_at_the_acs_rate(
+    frame, assigned
+) -> None:
+    """On every derived ACS unit the draw lies below the reference take-up
+    probability exactly for takers, in float32 as the engine compares them.
+    The reference probability is the staged ACS units' weighted take-up rate
+    in the unit's state and CMS FPL band (the band's rate over all states in
+    a cell of fewer than 10 rows), and the fixed base rate where there is no
+    credit."""
+
+    result, receipt = assigned
+    acs = _acs_units(frame)
+    units = result.table("tax_unit").loc[acs]
+    values = _unit_values(result).loc[acs].reset_index(drop=True)
+    take_up = units[TAKE_UP].astype(bool).to_numpy()
+    draw = units[DRAW].to_numpy(dtype=np.float32)
+    p_ref = units[P_REF].to_numpy(dtype=np.float32)
+    assert np.array_equal(draw < p_ref, take_up)
+    assert ((draw >= 0) & (draw < 1)).all()
+    for column in (P_REF, S_REF, F_REF):
+        cells = units[column].to_numpy(dtype=float)
+        assert ((cells >= 0) & (cells <= 1)).all(), column
+    entry = receipt["price_response"]
+    assert entry["derived_rows"] == entry["checked_rows"] == int(acs.sum())
+    assert entry["draws_not_reproducing_take_up"] == 0
+
+    on = values["is_aca_ptc_eligible"].to_numpy()
+    band = classify_aca_fpl_band(values["aca_magi_fraction"])
+    weight = values["tax_unit_weight"].to_numpy()
+    cells = pd.DataFrame(
+        {
+            "state": values["state_fips"].to_numpy(),
+            "band": band,
+            "weight": weight,
+            "taking": weight * take_up,
+        }
+    ).loc[on]
+    by_cell = cells.groupby(["state", "band"]).agg(
+        rows=("weight", "size"), weight=("weight", "sum"), taking=("taking", "sum")
+    )
+    by_band = cells.groupby("band")[["weight", "taking"]].sum()
+    expected = np.where(band == "lt_100", 0.02, 0.06)
+    for index in np.flatnonzero(on):
+        cell = by_cell.loc[(values["state_fips"].iloc[index], band[index])]
+        source = cell if cell["rows"] >= 10 else by_band.loc[band[index]]
+        expected[index] = source["taking"] / source["weight"]
+    expected = np.where(
+        take_up, np.maximum(expected, 1e-4), np.minimum(expected, 1 - 1e-4)
+    )
+    np.testing.assert_allclose(p_ref, expected.astype(np.float32), rtol=1e-6)
 
 
 def test_malformed_inputs_are_refused(frame) -> None:
@@ -877,16 +1038,23 @@ def test_malformed_inputs_are_refused(frame) -> None:
     )
     with pytest.raises(ValueError, match="SERIALNO"):
         _assign(unkeyed, tables)
-    units = frame.table("tax_unit").drop(columns=[TAKE_UP])
-    with pytest.raises(ValueError, match="universal take-up"):
+    for column in (TAKE_UP, UNSUBSIDIZED, DRAW):
+        units = frame.table("tax_unit").drop(columns=[column])
+        with pytest.raises(ValueError, match="universal take-up"):
+            _assign(_with_tax_unit(frame, units), tables)
+    # A stored ACS price-response cell outside its range.
+    units = frame.table("tax_unit").copy()
+    first = np.flatnonzero(_acs_units(frame))[0]
+    units.loc[units.index[first], P_REF] = 1.5
+    with pytest.raises(ValueError, match="invalid cells"):
         _assign(_with_tax_unit(frame, units), tables)
 
 
-def _with_reported_anchor(frame: Frame, units: set) -> Frame:
-    """The frame with the anchor column True for every member of ``units``."""
+def _with_reported_anchor(frame: Frame, units: set, column: str = ANCHOR) -> Frame:
+    """The frame with an anchor column True for every member of ``units``."""
 
     person = frame.table("person").copy()
-    person[ANCHOR] = person["person_tax_unit_id"].isin(units).to_numpy()
+    person[column] = person["person_tax_unit_id"].isin(units).to_numpy()
     return Frame(
         {
             entity: person if entity == "person" else frame.table(entity)
@@ -904,10 +1072,16 @@ def _eligible_acs_units(frame: Frame) -> np.ndarray:
     return frame.table("tax_unit")["tax_unit_id"].to_numpy()[acs & eligible]
 
 
-def _takers(result: Frame) -> set:
+def _takers(result: Frame, column: str = TAKE_UP) -> set:
+    """The ACS units taking up the credit (or, for unsubsidized take-up,
+    buying without it). An unsubsidized buyer also takes up, which the
+    credit's takers leave out."""
+
     units = result.table("tax_unit")
     acs = _acs_units(result)
-    flags = units.loc[acs, TAKE_UP].astype(bool).to_numpy()
+    flags = units.loc[acs, column].astype(bool).to_numpy()
+    if column == TAKE_UP:
+        flags = flags & _unit_values(result)["is_aca_ptc_eligible"].to_numpy()[acs]
     return set(units.loc[acs, "tax_unit_id"].to_numpy()[flags])
 
 
@@ -1022,7 +1196,55 @@ def test_anchors_above_a_residual_are_thinned_to_it(frame) -> None:
         "anchors_thinned"
     }
     assert gate.details["thinned_states"] == ["06", "36", "48"]
-    assert set(gate.details["anchor_excess_states"]) == {CMS}
+    assert gate.details["unsubsidized_thinned_states"] == []
+    # Each table's kept-anchor excess is reported, not failed.
+    assert set(gate.details["anchor_excess_states"]) == {CMS, UNSUBSIDIZED_TABLE}
+
+
+def test_unsubsidized_anchors_above_their_residual_are_thinned_on_their_own_stream(
+    frame,
+) -> None:
+    """The unsubsidized anchors are thinned to the unsubsidized residual, on
+    their own keep stream, and leave the subsidized anchors alone; kept ones
+    buy and take up (ruled 10 Dec 2026)."""
+
+    values = _unit_values(frame)
+    pool = _acs_units(frame) & values["is_aca_unsubsidized_eligible"].to_numpy()
+    every = set(frame.table("tax_unit")["tax_unit_id"].to_numpy()[pool])
+    staged = _with_reported_anchor(frame, every, UNSUBSIDIZED_ANCHOR)
+    _measured, first = _assign(staged, _targets(frame, fraction=0.0, unsubsidized=0.0))
+
+    result, receipt = _assign(staged, _as_tables(first, 0.5, key="acs_capacity"))
+
+    thinning = receipt["unsubsidized_anchor"]["thinning"]
+    assert thinning["stream"] == "acs_local_aca_unsubsidized_anchor_keep"
+    assert thinning["table"] == UNSUBSIDIZED_TABLE
+    assert thinning["weight"] == "aca_unsubsidized_person_weight"
+    assert thinning["thinned_states"] == ["06", "36", "48"]
+    for row in thinning["states"]:
+        assert row["keep_probability"] == pytest.approx(
+            row["residual"] / row["anchor_mass"]
+        )
+        assert 0 < row["thinned_rows"] < row["anchor_rows"]
+    assert receipt["anchor"]["reported_tax_units"] == 0
+    assert _thinning(receipt)["thinned_states"] == []
+    kept = receipt["unsubsidized_anchor"]["anchored_tax_units"]
+    assert kept + thinning["thinned_tax_units"] == len(every)
+    buyers = _takers(result, UNSUBSIDIZED)
+    assert buyers <= every
+    assert len(buyers) == kept + thinning["thinned_tax_units_taking_up"]
+    entry = receipt["unsubsidized_take_up"]
+    assert entry["anchored_buyer_tax_units"] == kept
+    assert entry["buyers_without_take_up"] == 0
+    gate = acs_local_aca_take_up_signal_gate(result, receipt=receipt)
+    assert gate.passed, gate.failures
+    assert gate.details["unsubsidized_thinned_states"] == ["06", "36", "48"]
+    assert {row["status"] for row in gate.details["unsubsidized_binding_states"]} == {
+        "anchors_thinned"
+    }
+    assert {row["status"] for row in gate.details["binding_states"]} == {
+        "within_tolerance"
+    }
 
 
 def test_a_thinned_state_delivers_its_residual_within_the_tolerance() -> None:
@@ -1129,11 +1351,13 @@ def test_thinning_leaves_donor_rows_and_stored_acs_true_alone(frame) -> None:
 #: ``frame_contents_sha256`` of the fixture's assigned and recorded results,
 #: measured before the stage stopped copying every table. The fixture's
 #: floats are rounded so the digests are the same on every platform.
+#: microcosm#2019 changes the stage's outputs, which moves both digests;
+#: main's code, which copies every table, gives the same values.
 _ACA_TAKE_UP_ASSIGNED_SHA256 = (
-    "03e8c80e8185c703ea42cde5ecbdc333edbacbd188ec08d5e55bd04e70d614b5"
+    "a55d9d2b0843c7ac10566b3f6094defea095ec7eb60e1cc7926b7662d615e1ad"
 )
 _ACA_TAKE_UP_RECORDED_SHA256 = (
-    "03e8c80e8185c703ea42cde5ecbdc333edbacbd188ec08d5e55bd04e70d614b5"
+    "a55d9d2b0843c7ac10566b3f6094defea095ec7eb60e1cc7926b7662d615e1ad"
 )
 
 
