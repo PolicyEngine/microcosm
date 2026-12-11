@@ -1,18 +1,20 @@
 """Target compilation in the shared worker pool (tracker task 2.3 · 1).
 
-``_materialize_target_frame`` with a ``target_compilation_workers`` request
-writes each household batch of the base frame once to its own file, then
-runs the base pass and every JCT reform pass the reform cache does not hold
-in spawned workers: one unit per base batch, one per eight consecutive
+``_materialize_target_frame_and_rows`` with a ``target_compilation_workers``
+request writes each household batch of the base frame once to its own file,
+then runs the base pass and every JCT reform pass the reform cache does not
+hold in spawned workers: one unit per base batch, one per eight consecutive
 batches of a reform (two in these tests, so that each reform has several),
 and the build process places each unit's values at its households'
 positions, in unit order. These tests run it on the compilation tests' fake
 engine, which each worker installs on the tool it loads
-(``test_support.microcosm_build.us_pooled_target_compilation``), and require:
+(``test_support.microcosm_build.us_pooled_target_compilation``), and
+require:
 
-- the target frame, the registry and the compilation record to be
-  byte-identical to the serial loop's, at one and at two workers, apart from
-  the record's ``target_compilation_workers`` block (run metadata);
+- the target frame, the target rows, the registry and the compilation
+  record to be byte-identical to the serial loop's, at one and at two
+  workers, apart from the record's ``target_compilation_workers`` block
+  (run metadata);
 - a refusal in a worker to be raised with the serial loop's class and
   message, the first one in unit order, and the batch files to be removed;
 - a worker that ran out of memory to have its unit run again;
@@ -20,6 +22,9 @@ engine, which each worker installs on the tool it loads
   follow one another, and to check the behavioral-response parameters where
   it builds them;
 - reform values the cache holds to run no unit;
+- the target values stored as sparse rows (tracker task 2.4 · 1) to be
+  the serial loop's, and the target frame to hold only the staged columns
+  (tracker task 2.4 · 4);
 - ``serial``, a machine with no room for one worker, and every caller that
   does not ask for the pool to compile in the build process, as before.
 """
@@ -36,6 +41,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from microcosm.build import stage_cost_model, stage_cost_readings
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.worker_pool import WorkerPoolReport, WorkerPoolSettings
 from test_support.microcosm_build.us_batched_target_materialization import (
     _AGGREGATE_PROBE_TARGETS,
@@ -62,6 +69,17 @@ VARIABLE = "MICROCOSM_BUILD_ENGINE_WORKERS"
 BATCH_SIZE = 1  # five batches of the five fixture households
 GIB = 2**30
 PLENTY_OF_FREE_MEMORY = 1024 * GIB
+#: A stage cost model with no entries: the planner plans these pools with
+#: their interim figures, so these tests do not change when a refresh records
+#: a pooled build in the packaged model.
+UNMEASURED_MODEL = read_stage_cost_model_document(
+    {
+        "kind": stage_cost_model.MODEL_KIND,
+        "schema_version": stage_cost_model.SCHEMA_VERSION,
+        "runs_kept": stage_cost_model.RUNS_KEPT,
+        "entries": [],
+    }
+)
 
 
 @pytest.fixture(scope="module")
@@ -85,6 +103,7 @@ def _clean_fake_environment(monkeypatch):
 
 
 def _pooling(builder, out: Path, setting: str, **overrides):
+    overrides.setdefault("model", UNMEASURED_MODEL)
     return builder._TargetCompilationPooling(
         out / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY,
         environment={VARIABLE: setting, **overrides.pop("environment", {})},
@@ -103,10 +122,9 @@ def _compile(
     cache_dir=None,
     reform_unit_batches=2,
     batch_size=BATCH_SIZE,
-    with_rows=False,
 ):
-    """``_materialize_target_frame``'s result, or with ``with_rows``
-    ``_materialize_target_frame_and_rows``'s, which adds the sparse rows."""
+    """``_materialize_target_frame_and_rows``'s result: the target frame, the
+    target rows, the registry and the compilation record."""
     monkeypatch.setenv(FAKE_OPTIONS, json.dumps(options or {}))
     _install_fake_engine(
         builder, monkeypatch, reform_specs=POOLED_REFORMS, **fake_options()
@@ -125,12 +143,7 @@ def _compile(
             },
         }
     )
-    materialize = (
-        builder._materialize_target_frame_and_rows
-        if with_rows
-        else builder._materialize_target_frame
-    )
-    return materialize(
+    return builder._materialize_target_frame_and_rows(
         _nested_frame(),
         targets,
         maximum_microsim_batch_size=batch_size,
@@ -139,14 +152,26 @@ def _compile(
     )
 
 
+def _row_contents(target_rows) -> dict[str, object]:
+    """The stored rows' names, household IDs and sparse matrix arrays."""
+    return {
+        "names": target_rows.names,
+        "household_ids": target_rows.household_ids,
+        "values": target_rows.matrix.data,
+        "indices": target_rows.matrix.indices,
+        "offsets": target_rows.matrix.indptr,
+    }
+
+
 def _outputs(compiled) -> dict[str, object]:
     """What a pooled and a serial compilation must agree on byte for byte."""
-    target_frame, registry, compilation = compiled
+    target_frame, target_rows, registry, compilation = compiled
     return {
         "tables": {
             entity: target_frame.table(entity) for entity in target_frame.entities
         },
         "weights": target_frame.weights_for("household").values,
+        "rows": _row_contents(target_rows),
         "registry": tuple(spec.name for spec in registry.specs),
         "compilation": {
             key: value
@@ -190,7 +215,8 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
             ),
         )
         monkeypatch.delenv(ENGINE_LOG)
-        records[workers] = compiled[2]["target_compilation_workers"]
+        records[workers] = compiled[3]["target_compilation_workers"]
+        assert records[workers]["plan"]["mode"] == "pooled"
         # The batch files, the leftover's too, are gone. (The test made the
         # parent directory for the leftover, so it stays.)
         assert not leftover.exists()
@@ -235,8 +261,9 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
         assert pool["worker_starts"] == workers
         assert pool["max_live_workers"] == workers
         assert pool["workers_stopped_over_cap"] == 0
-        # The plan reached telemetry before any unit ran.
-        assert reports[workers] == [plan]
+        # The plan reached telemetry before any unit ran, then the plan, the
+        # units and the pool's report once the pool had closed.
+        assert reports[workers] == [{"plan": plan}, record]
 
 
 def test_pooled_compilation_builds_the_serial_loop_s_sparse_rows(
@@ -245,12 +272,11 @@ def test_pooled_compilation_builds_the_serial_loop_s_sparse_rows(
     """Every household column written, base batch by base batch and then one
     per JCT reform, is a sparse row, and the rows are the serial loop's byte
     for byte also when the units run in the pool."""
-    _, serial_rows, _, _ = _compile(builder, monkeypatch, with_rows=True)
+    _, serial_rows, _, _ = _compile(builder, monkeypatch)
     _, pooled_rows, _, compilation = _compile(
         builder,
         monkeypatch,
         pooling=_pooling(builder, tmp_path / "out", "2"),
-        with_rows=True,
     )
     assert compilation["target_compilation_workers"]["plan"]["mode"] == "pooled"
     assert serial_rows.matrix.nnz > 0
@@ -338,10 +364,30 @@ def test_a_worker_that_ran_out_of_memory_has_its_unit_run_again(
     compiled = _compile(builder, monkeypatch, pooling=_pooling(builder, tmp_path, "1"))
     assert marker.exists()
     assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
-    pool = compiled[2]["target_compilation_workers"]["pool"]
+    pool = compiled[3]["target_compilation_workers"]["pool"]
     assert len(pool["failed_attempts"]) == 1
     assert "MemoryError" in pool["failed_attempts"][0]["cause"]
     assert pool["worker_starts"] == 2
+
+
+def test_pooled_compilation_adds_no_target_column_to_the_target_frame(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """In the pool as in the serial loop, target compilation keeps each
+    column it computes only as a target row (tracker task 2.4 · 4): the
+    target frame's household table holds only the staged columns, and the
+    base pass's columns and each reform are rows."""
+
+    staged_columns = tuple(_nested_frame().table("household").columns)
+    target_frame, target_rows, _, compilation = _compile(
+        builder, monkeypatch, pooling=_pooling(builder, tmp_path / "out", "2")
+    )
+    # The pool ran the five base units.
+    assert compilation["target_compilation_workers"]["units"]["base"] == 5
+    assert tuple(target_frame.table("household").columns) == staged_columns
+    reform_measures = tuple(spec.measure for spec in POOLED_REFORMS)
+    assert len(target_rows.names) > len(reform_measures)
+    assert target_rows.names[-len(reform_measures) :] == reform_measures
 
 
 def test_reform_values_the_cache_holds_run_no_unit(
@@ -352,7 +398,7 @@ def test_reform_values_the_cache_holds_run_no_unit(
     written = _compile(
         builder, monkeypatch, cache_dir=cache, pooling=_pooling(builder, tmp_path, "1")
     )
-    assert written[2]["target_materialization_cache"]["writes"] == 2
+    assert written[3]["target_materialization_cache"]["writes"] == 2
     # The serial loop reads what the pool wrote and compiles the same frame.
     from_cache = _outputs(_compile(builder, monkeypatch, cache_dir=cache))
     assert canonical_result_bytes(from_cache["tables"]) == canonical_result_bytes(
@@ -361,8 +407,8 @@ def test_reform_values_the_cache_holds_run_no_unit(
     hits = _compile(
         builder, monkeypatch, cache_dir=cache, pooling=_pooling(builder, tmp_path, "1")
     )
-    assert hits[2]["target_materialization_cache"]["hits"] == 2
-    record = hits[2]["target_compilation_workers"]
+    assert hits[3]["target_materialization_cache"]["hits"] == 2
+    record = hits[3]["target_compilation_workers"]
     assert record["units"] == {"base": 5, "reform": 0, "reform_unit_batches": 2}
     assert record["pool"]["units_completed"] == 5
 
@@ -380,12 +426,63 @@ def test_serial_compiles_in_the_build_process(builder, monkeypatch, tmp_path) ->
         pooling=_pooling(builder, tmp_path, "serial", report=reports.append),
     )
     assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
-    record = compiled[2]["target_compilation_workers"]
+    record = compiled[3]["target_compilation_workers"]
     assert record["plan"]["mode"] == "serial"
     assert record["units"] is None
     assert record["pool"] is None
-    assert reports == [record["plan"]]
+    assert reports == [{"plan": record["plan"]}]
     assert _batch_directories(tmp_path, builder) == []
+
+
+def test_the_build_s_sample_fraction_reaches_compilation_s_plan(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """A sample build plans its compilation from its fraction's cost model
+    entry (review round 2); a receipt of the whole base is no sample, as the
+    build's resource plan records it."""
+    assert builder._planning_sample_fraction(None) == 1.0
+    assert builder._planning_sample_fraction({"fraction": 0.05}) == 0.05
+    assert builder._planning_sample_fraction({"fraction": 1.0}) == 1.0
+    compiled = _compile(
+        builder,
+        monkeypatch,
+        pooling=_pooling(builder, tmp_path, "serial", sample_fraction=0.05),
+    )
+    plan = compiled[3]["target_compilation_workers"]["plan"]
+    assert plan["figures"]["sample_fraction"] == 0.05
+
+
+def test_compilation_s_plan_sets_aside_one_income_tax_column_per_requested_reform(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """The build process keeps the base household ``income_tax`` and each
+    requested JCT reform's until compilation ends, and 1 GiB for the target
+    rows (Anthony, 10 December 2026): the plan sets those aside, counted
+    from the reforms the targets request."""
+    households = 5
+    for targets, requested_reforms in (
+        (POOLED_TARGETS, 2),
+        (
+            tuple(
+                spec for spec in POOLED_TARGETS if spec.measure != "jct_second_credit"
+            ),
+            1,
+        ),
+    ):
+        compiled = _compile(
+            builder,
+            monkeypatch,
+            pooling=_pooling(builder, tmp_path, "serial"),
+            targets=targets,
+        )
+        plan = compiled[3]["target_compilation_workers"]["plan"]
+        assert plan["parent_at_start"]["reserved_bytes"] == {
+            "the base and JCT reform income_tax columns": (1 + requested_reforms)
+            * households
+            * 8,
+            "the target rows": 2**30,
+            "results waiting": 2**30,
+        }, requested_reforms
 
 
 def test_no_room_for_a_worker_compiles_in_the_build_process_and_says_why(
@@ -407,9 +504,9 @@ def test_no_room_for_a_worker_compiles_in_the_build_process_and_says_why(
             usable_cores=4,
         ),
     )
-    plan = compiled[2]["target_compilation_workers"]["plan"]
+    plan = compiled[3]["target_compilation_workers"]["plan"]
     assert plan["mode"] == "serial"
-    assert plan["chosen_by"] == "formula"
+    assert plan["chosen_by"] == "planner"
     assert "no room for one pool worker" in plan["reason"]
     assert f"Target compilation runs in this process: {plan['reason']}" in (
         capsys.readouterr().out
@@ -426,7 +523,7 @@ def test_a_caller_that_does_not_ask_for_the_pool_compiles_as_before(
     )
     monkeypatch.setenv(VARIABLE, "4")
     compiled = _compile(builder, monkeypatch)
-    assert "target_compilation_workers" not in compiled[2]
+    assert "target_compilation_workers" not in compiled[3]
 
 
 def test_the_pool_settings_add_only_the_lock_check_record(
@@ -479,7 +576,7 @@ def test_a_compilation_held_for_free_memory_gives_the_serial_loop_s_bytes(
     printed = capsys.readouterr().out
 
     assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
-    record = compiled[2]["target_compilation_workers"]
+    record = compiled[3]["target_compilation_workers"]
     assert record["plan"]["worker_peak_bytes"] == 6 * GIB
     pool = record["pool"]
     assert pool["units_completed"] == 11
@@ -523,7 +620,9 @@ def test_the_build_and_the_export_audit_ask_for_the_pool(
         calls.append(kwargs)
         raise RuntimeError("recorded")
 
-    monkeypatch.setattr(builder, "_materialize_target_frame", recording_materialize)
+    monkeypatch.setattr(
+        builder, "_materialize_target_frame_and_rows", recording_materialize
+    )
     monkeypatch.setattr(builder, "_load_frame", lambda path: "frame")
     request = builder._target_compilation_pooling(
         tmp_path, telemetry=None, stage="post_export_audit"
@@ -539,7 +638,7 @@ def test_the_build_and_the_export_audit_ask_for_the_pool(
     # rows' assembler from the frame's household IDs (tracker task 2.4 · 2).
     with pytest.raises(RuntimeError, match="recorded"):
         builder._load_or_materialize_target_frame(
-            _nested_frame(), (), target_compilation_workers=request
+            "frame", (), target_compilation_workers=request
         )
     assert [call["target_compilation_workers"] for call in calls] == [
         request,
@@ -563,17 +662,34 @@ def test_the_plan_reaches_the_build_s_telemetry_stage(
     request = builder._target_compilation_pooling(
         tmp_path, telemetry=Telemetry(), stage="target_compilation"
     )
-    record = {"mode": "pooled", "workers": 3}
-    request.report(record)
+    planned = {"plan": {"mode": "pooled", "workers": 3}}
+    finished = {**planned, "units": {"base": 5}, "pool": {"units_completed": 5}}
+    request.report(planned)
+    request.report(finished)
+    # The plan before any unit runs, then the plan, the units and the pool's
+    # report once the pool has closed, at compilation's stage, which is still
+    # the current stage, so the second event is progress within it; the
+    # stage cost model's reader reads the pool's report from it.
     assert events == [
         (
             "target_compilation",
             {
                 "message": "Planned target compilation's pool workers.",
-                "target_compilation_workers": record,
+                "target_compilation_workers": planned,
             },
-        )
+        ),
+        (
+            "target_compilation",
+            {
+                "message": "Target compilation's pool finished.",
+                "target_compilation_workers": finished,
+            },
+        ),
     ]
+    assert stage_cost_readings.TARGET_COMPILATION_DETAIL == (
+        "target_compilation_workers"
+    )
+    record = planned
 
     class BrokenTelemetry:
         def stage(self, stage, **details):
@@ -601,6 +717,22 @@ def test_a_value_that_is_not_a_setting_stops_the_build_at_its_request(
         builder._TargetCompilationPooling(tmp_path, environment={VARIABLE: "two"})
 
 
+def test_a_cost_model_that_cannot_be_read_stops_the_build_at_its_request(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """The pooled-stage planner plans target compilation's pools from the packaged stage
+    cost model; one that cannot be read stops the build as it makes its
+    requests, before its first stage."""
+    from microcosm.build.stage_cost_model import StageCostModelError
+
+    def unreadable_model():
+        raise StageCostModelError("the packaged stage cost model is not one")
+
+    monkeypatch.setattr(builder, "load_stage_cost_model", unreadable_model)
+    with pytest.raises(SystemExit, match="the packaged stage cost model is not one"):
+        builder._TargetCompilationPooling(tmp_path, environment={VARIABLE: "auto"})
+
+
 def test_targets_with_no_jct_reform_run_only_base_units(
     builder, monkeypatch, tmp_path
 ) -> None:
@@ -613,7 +745,7 @@ def test_targets_with_no_jct_reform_run_only_base_units(
         pooling=_pooling(builder, tmp_path, "1"),
     )
     assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
-    record = compiled[2]["target_compilation_workers"]
+    record = compiled[3]["target_compilation_workers"]
     assert record["units"] == {"base": 5, "reform": 0, "reform_unit_batches": 2}
     assert record["pool"]["units_completed"] == 5
 
@@ -700,7 +832,7 @@ def test_one_batch_of_every_household_matches_the_serial_loop(
         pooling=_pooling(builder, tmp_path, "2"),
     )
     assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
-    record = compiled[2]["target_compilation_workers"]
+    record = compiled[3]["target_compilation_workers"]
     assert record["units"] == {"base": 1, "reform": 2, "reform_unit_batches": 2}
     assert record["pool"]["units_completed"] == 3
     # The compilation made the parent directory for its batch files, and

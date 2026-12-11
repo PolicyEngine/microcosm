@@ -781,6 +781,40 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     ):
         assert fragment in staged["reason"], fragment
     assert "NEVER_DEFAULT_FILLED" in staged["treatment"]
+    # microcosm#1720: the tip, overtime and car-loan inputs the donor's own
+    # functions write on ACS rows; each is a never-default column on its
+    # own entity, and the Florida School Readiness double count, the
+    # car-loan share's basis on each kind of row, the race split on ACS rows
+    # and what cps_race's codes mean on each spine are stated.
+    for entity, columns in (
+        ("person", module.ACS_LOCAL_TIPS_COLUMNS),
+        ("person", module.ACS_LOCAL_OVERTIME_COLUMNS),
+        ("household", module.ACS_LOCAL_AUTO_LOANS_COLUMNS),
+    ):
+        assert set(columns) <= set(staged["columns"])
+        for column in columns:
+            assert (entity, column) in module.NEVER_DEFAULT_FILLED, column
+    for fragment in (
+        "impute_us_sipp_tips",
+        "impute_us_org_wages",
+        "derive_flsa_overtime_premium",
+        "impute_us_scf_auto_loans",
+        "qualified_auto_loan_interest_proxy",
+        "PRDTRACE and PRDTHSP from RAC1P and HISP",
+        "White, Black, Hispanic and Other",
+        "no tax or benefit formula reads race",
+        "3 every other race",
+        "American Indian or Alaska Native alone",
+        "Florida School Readiness",
+        "counts tips twice",
+        "known bias, understates",
+        "own design weights",
+        "donor rows keep the donor release's own share",
+        "start in tax year 2025",
+    ):
+        assert fragment in staged["reason"], fragment
+    for receipt in ("acs_local_tips", "acs_local_overtime", "acs_local_auto_loans"):
+        assert receipt in staged["treatment"], receipt
     # microcosm#1021: native ACS disability is a reviewed method; weeks worked
     # is staged only, and is_veteran is documented, not exported.
     work_disability = by_id["acs_work_disability_inputs"]
@@ -2262,11 +2296,11 @@ def test_materialize_refuses_a_pre_1020_staging_before_hashing_it(
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+        lambda *a, **k: module.AdminSurface([], [], {}),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -2637,11 +2671,11 @@ def test_materialize_refuses_a_pre_ssi_disability_staging_before_hashing_it(
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+        lambda *a, **k: module.AdminSurface([], [], {}),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -2855,11 +2889,11 @@ def test_materialize_refuses_a_pre_anchor_staging_before_hashing_it(
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+        lambda *a, **k: module.AdminSurface([], [], {}),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -3368,14 +3402,17 @@ def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
             }
         )
     )
+    compiled_registry = SimpleNamespace(specs=[])
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+        lambda *a, **k: module.AdminSurface(
+            [], [], {}, compiled_registry=compiled_registry
+        ),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -3383,30 +3420,32 @@ def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
         module, "_load_staging_frame", lambda path: touched.append(path)
     )
 
-    # microcosm#1720: one compile serves the SSI/Medicaid and ACA counts.
+    # microcosm#1720, #1760: the surface's compile serves the SSI/Medicaid and
+    # ACA counts, so the stage compiles the feed no second time.
     compiles = []
     monkeypatch.setattr(
         module,
         "_compiled_fiscal_registry",
-        lambda feed: compiles.append(feed) or (SimpleNamespace(specs=[]), []),
+        lambda *a, **k: compiles.append(a) or (SimpleNamespace(specs=[]), []),
     )
 
     def unavailable(feed, *, compiled):
-        assert compiled[0].specs == []
+        assert compiled == (compiled_registry, [])
         raise SystemExit(f"no SSA band counts in {Path(feed).name}")
 
     monkeypatch.setattr(module, "acs_local_ssi_medicaid_take_up_targets", unavailable)
     with pytest.raises(SystemExit, match="no SSA band counts in facts.jsonl"):
         module.do_materialize(args)
     assert touched == []
-    assert len(compiles) == 1
+    assert compiles == []
 
 
 def test_materialize_reads_the_aca_counts_from_the_same_compile(
     tmp_path, monkeypatch
 ) -> None:
     """microcosm#1720: a feed without the ACA tables stops materialize
-    before the staging H5 is hashed, and the feed is compiled once."""
+    before the staging H5 is hashed, and the feed is compiled once: the
+    admin surface's compile serves the counts (microcosm#1760)."""
 
     module = _load_tool_module()
     args = module._parse_args(_materialize_argv(tmp_path))
@@ -3422,34 +3461,38 @@ def test_materialize_reads_the_aca_counts_from_the_same_compile(
             }
         )
     )
+    compiled_registry = SimpleNamespace(specs=[])
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+        lambda *a, **k: module.AdminSurface(
+            [], [], {}, compiled_registry=compiled_registry
+        ),
     )
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
     monkeypatch.setattr(
         module, "_load_staging_frame", lambda path: touched.append(path)
     )
-    compiled = (SimpleNamespace(specs=[]), [])
     compiles = []
     monkeypatch.setattr(
         module,
         "_compiled_fiscal_registry",
-        lambda feed: compiles.append(feed) or compiled,
+        lambda *a, **k: compiles.append(a) or (SimpleNamespace(specs=[]), []),
     )
+    read = []
     monkeypatch.setattr(
         module,
         "acs_local_ssi_medicaid_take_up_targets",
-        lambda feed, *, compiled: {"compiled": compiled},
+        lambda feed, *, compiled: read.append(compiled) or {"compiled": compiled},
     )
     with pytest.raises(SystemExit, match="microcosm#1720.*cms_aca_aptc_recipients"):
         module.do_materialize(args)
     assert touched == []
-    assert len(compiles) == 1
+    assert compiles == []
+    assert read == [(compiled_registry, [])]
 
 
 def test_calibrate_refuses_a_checkpoint_without_the_ssi_medicaid_assignment(
@@ -3771,11 +3814,11 @@ def test_materialize_refuses_a_pre_1021_staging_before_hashing_it(
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+        lambda *a, **k: module.AdminSurface([], [], {}),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -4809,11 +4852,14 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     3,972-spec admin contract plus the 408 state AGI-band rows of
     microcosm#940 and, since the feed re-pin to Chronicle 13294b93
     (microcosm#1760), the Historic Table 2 state rows of charitable
-    contributions and the QBI deduction, less the 102 state premium tax
-    credit rows that the CMS 2024 rows supersede since microcosm#1720 (4,482
-    specs), built only from the Historic Table 2 state tables at state
-    geography; no mode keeps a state SOI premium tax credit row; ``totals``
-    holds no SOI spec; ``full`` adds the ``soi_fiscal_distribution`` specs to
+    contributions and the QBI deduction (4,584 specs), the filer count's 51
+    state rows (7 December 2026) and, since the SOI rows moved to tax year
+    2023, 102 state rows of the split top band of taxable interest (4,737
+    specs), less the 102 state premium tax credit rows that the CMS 2024 rows
+    supersede since microcosm#1720 (4,635 specs), built only from the
+    Historic Table 2 state tables at state geography; no mode keeps a state
+    SOI premium tax credit row; ``totals`` holds no SOI spec; ``full`` adds
+    the ``soi_fiscal_distribution`` specs to
     ``totals`` and contains ``state``.
 
     The pinned consumer-facts feed is a 164 MB public aggregate export that
@@ -4841,15 +4887,18 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # specs (4,459 with the 487 population marginals); Build O's 4,461 plus the
     # Vermont under-$1 taxable-interest pair the compiler now excludes. The
     # TY2023 state AGI bands (#940: 51 states x 4 bands x 2 measures, same
-    # record-set spec) add 408 SOI specs, and the re-pin 204 broad state rows
-    # (charitable and QBI, amount and returns, 51 states). Since microcosm#1720
-    # the CMS 2024 rows supersede the 102 state premium tax credit rows
-    # (TY2022, returns and amounts), as in the national build (d3800); the
-    # local families have no cms_aca yet (microcosm#1994).
+    # record-set spec) add 408 SOI specs, the re-pin 204 broad state rows
+    # (charitable and QBI, amount and returns, 51 states), and the filer
+    # count's state rows 51 more (7 December 2026). The band package of tax
+    # year 2023 splits the top band of taxable interest at $1 million: 102
+    # state rows more (8 December 2026). Since microcosm#1720 the CMS 2024
+    # rows supersede the 102 state premium tax credit rows (returns and
+    # amounts), as in the national build (d3800); the local families have no
+    # cms_aca yet (microcosm#1994).
     families_count = {}
     for spec in state_specs:
         families_count[spec.family] = families_count.get(spec.family, 0) + 1
-    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4329}
+    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4482}
     soi = [spec for spec in state_specs if spec.family == "irs_soi"]
     ptc_measures = {"premium_tax_credit_returns", "premium_tax_credit_amount"}
     for registry in (state_registry, totals_registry, full_registry):
@@ -4864,8 +4913,8 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
         key = spec.metadata["ledger_layout_record_set_spec_id"]
         record_sets[key] = record_sets.get(key, 0) + 1
     assert record_sets == {
-        "irs_soi.historic_table_2.state_broad_totals.v1": 2499,
-        "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1": 1320,
+        "irs_soi.historic_table_2.state_broad_totals.v1": 2550,
+        "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1": 1422,
         "irs_soi.historic_table_2.state_eitc.v1": 510,
     }
     assert {spec.metadata["ledger_geography_level"] for spec in soi} == {"state"}
@@ -4876,10 +4925,10 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # Table 2 premium-tax-credit rows, returns and amounts; since the CMS 2024
     # rows supersede those (microcosm#1720), `totals` keeps no SOI row
     # (microcosm#1994 decides what it keeps). `full` nests its district rows
-    # in the Historic Table 2 state row, as `state_cd` does: 25,208 SOI specs.
+    # in the Historic Table 2 state row, as `state_cd` does: 25,469 SOI specs.
     totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
     assert totals_soi == []
-    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_208
+    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_469
 
     assert not [
         spec
@@ -7753,7 +7802,7 @@ _REVIEWED_FILLS_RETIRED_SINCE_767312D60 = {
 
 
 def test_the_register_covers_every_remaining_reviewed_fill() -> None:
-    """Release 767312d60 default-filled 79 columns; the stack now fills 37 of
+    """Release 767312d60 default-filled 79 columns; the stack now fills 48 of
     them (NEVER_DEFAULT_FILLED), and every other one has a register entry,
     except one the reviewed engine no longer defines, as does each reviewed
     fill added since."""
@@ -7774,7 +7823,7 @@ def test_the_register_covers_every_remaining_reviewed_fill() -> None:
     assert len(released) == 79
     now_filled = released & set(module.NEVER_DEFAULT_FILLED)
     registered = {(entry["entity"], entry["column"]) for entry in document["entries"]}
-    # 37 are filled natively, 1 is retired and 41 are registered. The ACS
+    # 48 are filled natively, 1 is retired and 30 are registered. The ACS
     # vehicle count returned to a reviewed fill after the microcosm#1064 review
     # (VEH counts vehicles available, not owned): it left NEVER_DEFAULT_FILLED
     # and gained an entry together, so this still holds. microcosm#1720:
@@ -7782,8 +7831,9 @@ def test_the_register_covers_every_remaining_reviewed_fill() -> None:
     # attributes their self-employed health premiums, and draws their weeks
     # unemployed and three retirement deferrals, and their tax units'
     # voluntary filing; materialize draws the tax units' ACA take-up and
-    # plan ratio.
-    assert len(now_filled) == 37
+    # plan ratio. Staging also runs the donor's tip, ORG wage and overtime,
+    # and SCF car-loan functions on the ACS rows (eleven columns).
+    assert len(now_filled) == 48
     assert _REVIEWED_FILLS_RETIRED_SINCE_767312D60 <= released - now_filled
     assert (
         registered

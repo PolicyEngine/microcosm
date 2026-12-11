@@ -1,0 +1,399 @@
+"""Readers of the US target rows return what they returned from columns.
+
+Target compilation stores the values it computes as target rows only
+(decision 1.1 · 3). Each reader here runs on the fake engine of
+``test_support.microcosm_build.us_batched_target_materialization`` and is
+checked two ways: it receives the target rows, and its output equals, byte for
+byte, the output computed from the columns target compilation computed, which
+``_record_computed_columns`` records as it runs. Each check also runs with a NaN,
+an infinite value and a -0.0 in computed columns (``_with_non_finite_values``).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib.util
+import pickle
+import sys
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from microcosm.calibrate import TargetRegistry, score_targets
+from microcosm.frame import Frame
+from test_support.microcosm_build.us_batched_target_materialization import (
+    _REFORMS,
+    _TARGETS,
+    _TEST_PATHS,
+    _install_fake_engine,
+    _load_builder_module,
+    _nested_frame,
+    _record_computed_columns,
+    _spec,
+    _with_non_finite_values,
+)
+
+_VALUES = pytest.mark.parametrize(
+    "non_finite", [False, True], ids=["finite values", "NaN, infinite and -0.0"]
+)
+
+
+def _load_tool(name: str):
+    tools_path = str(_TEST_PATHS.repository / "tools")
+    if tools_path not in sys.path:
+        sys.path.insert(0, tools_path)
+    spec = importlib.util.spec_from_file_location(
+        name, _TEST_PATHS.repository / "tools" / f"{name}.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _score_bytes(result) -> bytes:
+    """Everything a score returns that a reader can see, as bytes."""
+
+    problem = result.problem
+    return pickle.dumps(
+        (
+            problem.matrix.data.tobytes(),
+            np.asarray(problem.matrix.indices, dtype=np.int64).tobytes(),
+            np.asarray(problem.matrix.indptr, dtype=np.int64).tobytes(),
+            problem.target_vector.tobytes(),
+            problem.names,
+            tuple((skipped.target.name, skipped.reason) for skipped in result.skipped),
+            np.asarray(result.weights).tobytes(),
+            np.asarray(result.initial_weights).tobytes(),
+            tuple(
+                (
+                    diagnostic.name,
+                    diagnostic.target,
+                    diagnostic.initial_estimate,
+                    diagnostic.final_estimate,
+                )
+                for diagnostic in result.diagnostics
+            ),
+            result.loss_trajectory.tobytes(),
+            result.closing_loss,
+            result.target_loss_weights.tobytes(),
+            result.target_loss_scales.tobytes(),
+            result.n_nonzero,
+            sorted(result.options.items()),
+        )
+    )
+
+
+def _install_engine_recording_columns(module, monkeypatch, *, non_finite: bool):
+    """The fake engine, with NaN, infinite and -0.0 values when ``non_finite``,
+    and a record of every column target compilation computes."""
+
+    _install_fake_engine(module, monkeypatch, reform_specs=_REFORMS)
+    if non_finite:
+        monkeypatch.setattr(
+            module,
+            "_base_simulation_household_columns",
+            _with_non_finite_values(module._base_simulation_household_columns),
+        )
+    return _record_computed_columns(module, monkeypatch)
+
+
+class _ScoreCalls:
+    """``score_targets``, keeping the frame, targets and arguments of each call."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[object, object, dict[str, object]]] = []
+
+    def __call__(self, frame, targets, **kwargs):
+        self.calls.append((frame, targets, kwargs))
+        return score_targets(frame, targets, **kwargs)
+
+
+def _passing_gate(*args, **kwargs):
+    return SimpleNamespace(passed=True, failures=(), details={})
+
+
+def _stub_scorer_inputs(release, monkeypatch, frame) -> None:
+    """The scorers' inputs: the fixture frame and targets, no ledger or files."""
+
+    monkeypatch.setattr(release, "_sha256", lambda path: "0" * 64)
+    monkeypatch.setattr(
+        release, "_assert_cd_vintage_support_matches", lambda h5, metadata: None
+    )
+    monkeypatch.setattr(
+        release,
+        "load_ledger_consumer_artifact",
+        lambda path: SimpleNamespace(facts=()),
+    )
+    monkeypatch.setattr(
+        release, "load_congressional_district_vintage_crosswalk", lambda path: None
+    )
+    monkeypatch.setattr(
+        release,
+        "compile_us_fiscal_target_registry",
+        lambda facts, **kwargs: TargetRegistry(list(_TARGETS), country="us"),
+    )
+    monkeypatch.setattr(release, "target_profile_coverage_gate", _passing_gate)
+    monkeypatch.setattr(release, "_load_frame", lambda path: frame)
+    monkeypatch.setattr(
+        release,
+        "_with_base_population_mass_repair",
+        lambda base_frame: (base_frame, {"mode": "fixture"}),
+    )
+    monkeypatch.setattr(release, "_base_population_scale_gate", _passing_gate)
+    monkeypatch.setattr(release, "_health_input_signal_gate", _passing_gate)
+
+
+def _assert_scored_as_the_columns(
+    score_calls: _ScoreCalls, result, computed, *, non_finite: bool
+):
+    """One score, from the target rows, equal to the score of the columns.
+
+    The targets whose columns hold a NaN or infinite value are skipped."""
+
+    ((target_frame, targets, kwargs),) = score_calls.calls
+    assert kwargs.get("target_rows") is not None
+    column_kwargs = {
+        name: value for name, value in kwargs.items() if name != "target_rows"
+    }
+    from_columns = score_targets(
+        computed.column_target_frame(target_frame), targets, **column_kwargs
+    )
+    assert bool(from_columns.skipped) == non_finite
+    assert _score_bytes(result) == _score_bytes(from_columns)
+
+
+@_VALUES
+@pytest.mark.parametrize("batch_size", [1, 3, 0])
+def test_fiscal_scorer_scores_the_target_rows_as_it_scored_the_columns(
+    monkeypatch, tmp_path, batch_size, non_finite
+) -> None:
+    scorer = _load_tool("score_us_fiscal_targets")
+    release = scorer.release
+    frame = _nested_frame()
+    computed = _install_engine_recording_columns(
+        release, monkeypatch, non_finite=non_finite
+    )
+    _stub_scorer_inputs(release, monkeypatch, frame)
+    score_calls = _ScoreCalls()
+    monkeypatch.setattr(scorer, "score_targets", score_calls)
+
+    result, _, compilation, _ = scorer.score_frame(
+        h5=tmp_path / "base.h5",
+        ledger_facts=tmp_path / "facts.jsonl",
+        congressional_district_vintage_crosswalk=tmp_path / "crosswalk.parquet",
+        maximum_microsim_batch_size=batch_size,
+    )
+
+    assert compilation["dropped_target_names"] == []
+    _assert_scored_as_the_columns(score_calls, result, computed, non_finite=non_finite)
+
+
+@_VALUES
+@pytest.mark.parametrize("batch_size", [1, 3, 0])
+def test_state_file_scorer_scores_the_target_rows_as_it_scored_the_columns(
+    monkeypatch, tmp_path, batch_size, non_finite
+) -> None:
+    fiscal_scorer = _load_tool("score_us_fiscal_targets")
+    state_scorer = _load_tool("score_us_state_files")
+    release = fiscal_scorer.release
+    frame = _nested_frame()
+    computed = _install_engine_recording_columns(
+        release, monkeypatch, non_finite=non_finite
+    )
+    _stub_scorer_inputs(release, monkeypatch, frame)
+    score_calls = _ScoreCalls()
+    monkeypatch.setattr(
+        state_scorer,
+        "_load_runtime",
+        lambda: (release, fiscal_scorer, score_calls, None),
+    )
+    monkeypatch.setattr(
+        state_scorer, "required_state_file_inventory", lambda directory: None
+    )
+    monkeypatch.setattr(
+        state_scorer, "assert_required_state_files_present", lambda inventory: None
+    )
+    monkeypatch.setattr(
+        state_scorer,
+        "_load_state_collection",
+        lambda directory, **kwargs: (frame, [], "0" * 64),
+    )
+
+    result, _, compilation, _ = state_scorer.score_state_files(
+        state_h5_dir=tmp_path,
+        ledger_facts=tmp_path / "facts.jsonl",
+        maximum_microsim_batch_size=batch_size,
+    )
+
+    assert compilation["dropped_target_names"] == []
+    _assert_scored_as_the_columns(score_calls, result, computed, non_finite=non_finite)
+
+
+def _calibration_result(final_estimates):
+    return SimpleNamespace(
+        diagnostics=tuple(
+            SimpleNamespace(name=name, final_estimate=value)
+            for name, value in final_estimates.items()
+        )
+    )
+
+
+class _ExportedValues:
+    """``_exported_target_values``, keeping what each call returns."""
+
+    def __init__(self, builder) -> None:
+        self.real = builder._exported_target_values
+        self.returned: list[tuple[float, ...]] = []
+
+    def __call__(self, *args, **kwargs):
+        values = self.real(*args, **kwargs)
+        self.returned.append(values)
+        return values
+
+
+@_VALUES
+@pytest.mark.parametrize("batch_size", [1, 3, 0])
+def test_export_audit_reads_the_target_rows_and_matches_the_columns_exactly(
+    monkeypatch, tmp_path, batch_size, non_finite
+) -> None:
+    """``--audit-export-targets`` materializes the exported file again and
+    compares each target's value with the calibration's final estimate. It
+    takes the values from the target rows, and they equal each target's
+    ``achieved_value`` on the computed columns. With no tolerance it accepts
+    those final estimates and refuses one estimate a single float step
+    away."""
+
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    computed = _install_engine_recording_columns(
+        builder, monkeypatch, non_finite=non_finite
+    )
+    materialize = builder._materialize_target_frame_and_rows
+    target_frame, _, registry, _ = materialize(
+        frame, _TARGETS, maximum_microsim_batch_size=batch_size
+    )
+    column_frame = computed.column_target_frame(target_frame)
+    weights = column_frame.weights_for("household").values
+    targets = tuple(registry.to_target_set())
+    exact = {
+        target.row_name: target.achieved_value(column_frame, weights)
+        for target in targets
+    }
+    materialize_calls = []
+
+    def counting_materialize(*args, **kwargs):
+        materialize_calls.append(kwargs["maximum_microsim_batch_size"])
+        return materialize(*args, **kwargs)
+
+    monkeypatch.setattr(
+        builder, "_materialize_target_frame_and_rows", counting_materialize
+    )
+    monkeypatch.setattr(builder, "_load_frame", lambda path: frame)
+    monkeypatch.setattr(builder, "POST_EXPORT_RELATIVE_TOLERANCE", 0.0)
+    monkeypatch.setattr(builder, "POST_EXPORT_ABSOLUTE_TOLERANCE", 0.0)
+    exported = _ExportedValues(builder)
+    monkeypatch.setattr(builder, "_exported_target_values", exported)
+
+    builder._assert_export_matches_calibration(
+        tmp_path / "candidate.h5",
+        _calibration_result(exact),
+        _TARGETS,
+        maximum_microsim_batch_size=batch_size,
+    )
+    assert materialize_calls == [batch_size]
+    (exported_values,) = exported.returned
+    np.testing.assert_array_equal(
+        np.asarray(exported_values), np.asarray(list(exact.values()))
+    )
+    assert np.isnan(exported_values).any() == non_finite
+
+    jct_name = next(name for name in exact if name.startswith("jct_mock_credit@"))
+    assert exact[jct_name] != 0.0
+    one_step_away = {**exact, jct_name: np.nextafter(exact[jct_name], np.inf)}
+    with pytest.raises(RuntimeError, match=rf"{jct_name} exported value"):
+        builder._assert_export_matches_calibration(
+            tmp_path / "candidate.h5",
+            _calibration_result(one_step_away),
+            _TARGETS,
+            maximum_microsim_batch_size=batch_size,
+        )
+
+
+def _with_staged_flag(frame) -> Frame:
+    """``frame`` with a staged 0/1 household column, ``fixture_flag``."""
+
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["household"] = tables["household"].assign(
+        fixture_flag=np.asarray([1, 0, 1, 1, 0], dtype=np.int64)
+    )
+    return Frame(tables, frame.schema, {"household": frame.weights_for("household")})
+
+
+_STAGED_MEASURE_AND_FILTER = dataclasses.replace(
+    _spec("household_input_of_flagged", "fixture", measure="household_input"),
+    filter="fixture_flag",
+)
+_ROW_MEASURE_WITH_A_STAGED_FILTER = dataclasses.replace(
+    _spec("flagged_agi_amount", "fixture", measure="agi_amount"),
+    filter="fixture_flag",
+)
+
+
+def test_export_audit_evaluates_targets_no_row_holds_on_the_staged_columns(
+    monkeypatch, tmp_path
+) -> None:
+    """Calibration compiles a target whose measure and filter are staged
+    columns from the target frame, so the export audit evaluates it there, as
+    ``achieved_value`` evaluated every target before. A target that reads a
+    stored row and has a filter is refused, as calibration refuses it."""
+
+    builder = _load_builder_module()
+    frame = _with_staged_flag(_nested_frame())
+    _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    computed = _record_computed_columns(builder, monkeypatch)
+    specs = (*_TARGETS, _STAGED_MEASURE_AND_FILTER)
+    target_frame, _, registry, _ = builder._materialize_target_frame_and_rows(
+        frame, specs, maximum_microsim_batch_size=2
+    )
+    column_frame = computed.column_target_frame(target_frame)
+    exact = {
+        target.row_name: target.achieved_value(
+            column_frame, column_frame.weights_for(target.entity).values
+        )
+        for target in registry.to_target_set()
+    }
+    staged_name = next(
+        name for name in exact if name.startswith("household_input_of_flagged")
+    )
+    assert exact[staged_name] != 0.0
+    monkeypatch.setattr(builder, "_load_frame", lambda path: frame)
+    monkeypatch.setattr(builder, "POST_EXPORT_RELATIVE_TOLERANCE", 0.0)
+    monkeypatch.setattr(builder, "POST_EXPORT_ABSOLUTE_TOLERANCE", 0.0)
+
+    try:
+        builder._assert_export_matches_calibration(
+            tmp_path / "candidate.h5",
+            _calibration_result(exact),
+            specs,
+            maximum_microsim_batch_size=2,
+        )
+    except ValueError as error:
+        pytest.fail(f"The export audit refused a target calibration compiles: {error}")
+    with pytest.raises(RuntimeError, match=rf"{staged_name} exported value"):
+        builder._assert_export_matches_calibration(
+            tmp_path / "candidate.h5",
+            _calibration_result(
+                {**exact, staged_name: np.nextafter(exact[staged_name], np.inf)}
+            ),
+            specs,
+            maximum_microsim_batch_size=2,
+        )
+    with pytest.raises(ValueError, match="flagged_agi_amount"):
+        builder._assert_export_matches_calibration(
+            tmp_path / "candidate.h5",
+            _calibration_result(exact),
+            (*specs, _ROW_MEASURE_WITH_A_STAGED_FILTER),
+            maximum_microsim_batch_size=2,
+        )

@@ -75,7 +75,6 @@ print("dummy release child finished")
                 "limits": {
                     "wall_seconds": 60,
                     "cpu_seconds": 10,
-                    "rss_bytes": 512 * 1024**2,
                     "output_bytes": 1024**2,
                     "log_bytes": 1024**2,
                     "disk_floor_bytes": 0,
