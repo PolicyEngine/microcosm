@@ -455,8 +455,14 @@ EXPECTED_HASHES = {
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    "seed_map": "950bd3f01de64d58aea5af15e6e061150168aba875c603dbc1e75756942c391a",
-    "seed_protocol": "f604628f1f2cea94ff9c2c27804f818ebffb80581c4966a97310ab9256e9d2db",
+    # microcosm#1760's feed re-pin moves both again: congressional_district_geography
+    # reads the district file's ty2022 record set and the District of Columbia's
+    # Census seat 98 as seat 00.
+    # microcosm#1760's crosswalk for each source plan moves both again:
+    # congressional_district_geography reads a district id of any plan's
+    # prefix, as the 118th plan's district file needs; no draw changes.
+    "seed_map": "18c927a37f150a30dfa20d6c821d96819b9161b1def0952531ce0d70dae956ef",
+    "seed_protocol": "96ef41711b68d4d32387ec4cb30cef515a5761b99317105ee47e29d537547f87",
     "source_manifest": "5faef4e012ac40fbf0c47a1567c215feffe2d7e6ffc4a86e015fe648dab377ae",
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

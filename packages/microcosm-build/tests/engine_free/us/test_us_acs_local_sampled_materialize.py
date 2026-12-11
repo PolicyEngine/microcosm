@@ -410,16 +410,27 @@ def _run_materialize(
             str(fraction),
         ]
     )
-    surface = module.AdminSurface(TargetRegistry(list(_SPECS), country="us"), [], {})
+    # The compile makes the population rows from the ladder (microcosm#1760,
+    # decision 4); the stand-in surface holds them.
     populations = {
         "state": {6: 3_000.0, 36: 3_000.0},
         "cd": {601: 3_000.0, 3601: 3_000.0},
     }
-    monkeypatch.setattr(module, "state_admin_surface", lambda *_a, **_k: surface)
-    monkeypatch.setattr(module, "ladder_population", lambda *_a, **_k: populations)
-    monkeypatch.setattr(
-        module, "require_one_label_per_geography", lambda *_a, **_k: None
+    population_specs = module.population_target_specs(
+        ["pop_state_06", "pop_state_36", "pop_cd_0601", "pop_cd_3601"],
+        [3_000.0] * 4,
     )
+    surface = module.AdminSurface(
+        TargetRegistry(list(_SPECS), country="us"),
+        [],
+        {},
+        compiled_registry=TargetRegistry(list(_SPECS), country="us"),
+        population_specs=population_specs,
+        populations=populations,
+    )
+    monkeypatch.setattr(module, "state_admin_surface", lambda *_a, **_k: surface)
+    monkeypatch.setattr(module, "population_ladder_input", lambda *_a, **_k: None)
+    monkeypatch.setattr(module, "require_one_label_per_geography", lambda *_a: None)
     # The staging summary's receipts of earlier staging steps are not what
     # these tests check.
     for check in (
@@ -488,7 +499,7 @@ def _run_materialize(
             compiled_specs=list(specs),
             matrix=sparse.csr_array(np.asarray(rows, dtype=np.float32)),
             chunk_stats=[],
-            carrier_check={},
+            district_split_check={},
         )
 
     monkeypatch.setattr(

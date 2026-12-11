@@ -830,6 +830,93 @@ def load_pinned_us_cd_plan_registry(path: str | Path) -> UsCdPlanRegistry:
     )
 
 
+def check_cd_plan_registry_plans_against_receipt(
+    registry: UsCdPlanRegistry,
+    plans: Iterable[str],
+    receipt: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Check that a registry carries the pinned registry's ``plans``.
+
+    The pinned artifact passes as it is. A registry that
+    ``tools/build_us_cd_plan_registry_artifact.py --plans`` builds for some
+    of the plans is another file, so its digest is not the pin. It passes for
+    ``plans`` when it has the receipt's blocks, population and population
+    source files, and for each plan the receipt's sources and summary: the
+    districts of each state, the smallest and the largest district, and,
+    when the registry holds the primary plan, the states that differ from
+    it. A plan is parsed from its source files only, so such a registry
+    holds the plans of the pinned one from the same Census files.
+
+    Args:
+        registry: The loaded registry.
+        plans: The plans the caller reads.
+        receipt: The build receipt to compare against; the packaged one by
+            default.
+
+    Returns:
+        What was compared, for the caller's own receipt.
+
+    Raises:
+        ValueError: With every difference, if the registry lacks a plan or
+            differs from the receipt.
+    """
+
+    receipt = packaged_us_cd_plan_registry_provenance() if receipt is None else receipt
+    wanted = sorted(set(plans))
+    missing = [plan for plan in wanted if plan not in registry.plans]
+    if missing:
+        raise ValueError(
+            f"The CD plan registry has no {missing} plan(s); it holds "
+            f"{list(registry.plan_ids)}."
+        )
+    if registry.sha256 == receipt["output_sha256"]:
+        return {
+            "pinned_sha256": receipt["output_sha256"],
+            "plans": wanted,
+            "basis": "the pinned artifact",
+        }
+    differences: list[str] = []
+    if len(registry) != receipt["blocks"]:
+        differences.append(f"{len(registry)} blocks, not {receipt['blocks']}")
+    if int(registry.population.sum()) != receipt["population"]:
+        differences.append(
+            f"population {int(registry.population.sum())}, not {receipt['population']}"
+        )
+    if (registry.metadata.get("population_source") or {}).get(
+        "source_files"
+    ) != receipt["population_source"]["source_files"]:
+        differences.append("population source files differ")
+    summary = summarize_cd_plan_registry(registry)["plans"]
+    for plan in wanted:
+        sources = {
+            key: value
+            for key, value in registry.plan_sources[plan].items()
+            if key not in {"districts", "blocks_outside_universe"}
+        }
+        if sources != receipt["plan_sources"].get(plan):
+            differences.append(f"{plan}: sources differ")
+        actual = dict(summary[plan])
+        expected = dict(receipt["plans"].get(plan) or {})
+        if PRIMARY_CD_PLAN not in registry.plans:
+            actual.pop("states_differing_from_primary", None)
+            expected.pop("states_differing_from_primary", None)
+        if actual != expected:
+            differences.append(f"{plan}: summary {actual} differs from {expected}")
+    if differences:
+        raise ValueError(
+            "The CD plan registry does not carry the pinned registry's plans "
+            f"{wanted}: " + "; ".join(differences) + "."
+        )
+    return {
+        "pinned_sha256": receipt["output_sha256"],
+        "plans": wanted,
+        "basis": (
+            "blocks, population, population source files, and each plan's "
+            "sources and summary equal the pinned receipt's"
+        ),
+    }
+
+
 def check_cd_plan_registry_against_block_ladder(
     registry: UsCdPlanRegistry,
     *,
@@ -1147,6 +1234,7 @@ __all__ = [
     "assignment_agreement",
     "cd_block_assignment",
     "check_cd_plan_registry_against_block_ladder",
+    "check_cd_plan_registry_plans_against_receipt",
     "concat_cd_block_assignments",
     "crosswalk_plan_to_2020_blocks",
     "expected_district_counts",

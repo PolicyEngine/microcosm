@@ -1141,18 +1141,33 @@ _LATER_REPIN_REPORTS: tuple[tuple[str, str, tuple[str, str, str] | None], ...] =
     # microcosm#1760: the re-pin to Chronicle 13294b93 (chronicle#451 and the
     # vintage review of chronicle#449) drops, restates and adds rows.
     (_CHANGES_ROWS, "experiments/us-feed-13294b93/anchor_rows.json", None),
-    # microcosm#1528: Census Vintage 2025 state population by age group
-    # added at the same Chronicle commit, 816 rows from the one census_pep
-    # package; nothing else.
+    # microcosm#1760: the re-pin to Chronicle e24e290e (chronicle#461) adds the
+    # Historic Table 2 US charitable rows and moves the record-set hash of the
+    # other US rows of that file.
+    (_CHANGES_ROWS, "experiments/us-feed-e24e290e/anchor_rows.json", None),
+    # microcosm#1760: the move of the SOI state, US and district rows to tax
+    # year 2023, at the same Chronicle commit, swaps the TY2022 rows of those
+    # files for their TY2023 rows.
+    (_CHANGES_ROWS, "experiments/us-feed-e24e290e-ty2023/anchor_rows.json", None),
+    # microcosm#1528: Census Vintage 2025 state population by age group, 816
+    # rows from the one census_pep package, added at the same Chronicle commit
+    # by the merge of the two scopes; nothing else. (On main the same rows
+    # joined the 13294b93 feed: experiments/us-feed-census-age-bands, a feed
+    # this chain no longer passes.)
     (
         _KEEPS_ROWS,
-        "experiments/us-feed-census-age-bands/compare.json",
+        "experiments/us-feed-e24e290e-census-age-bands/compare.json",
         (
-            "experiments/us-feed-census-age-bands/added_rows.json",
+            "experiments/us-feed-e24e290e-census-age-bands/added_rows.json",
             "census_pep",
             "census_pep.v2025.cy2024.state_resident_population_age_bands.",
         ),
     ),
+    # microcosm#1760: the re-pin to Chronicle 00151520 (chronicle#463, #472,
+    # #473) adds the Table 1.4 all-returns lines of tax years 2020 to 2023 and
+    # 54 fenced record sets of four other sources, and moves the record-set
+    # hash of the Table 1.4 rows.
+    (_CHANGES_ROWS, "experiments/us-feed-00151520/anchor_rows.json", None),
 )
 #: The row fields a re-pin that keeps rows may change: labels, and the
 #: record-set hash that covers the labels.
