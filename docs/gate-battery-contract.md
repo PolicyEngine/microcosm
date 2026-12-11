@@ -476,9 +476,15 @@ Most US entries are `stage_health` entries whose `check` names the gate,
 and `us_runtime/battery_bindings.py` binds each check to the gate function
 its site calls, looked up in the tool's own globals or the runtime module
 where the site runs, so a test that patches one reaches both verdicts. A
-threshold the gate takes as a keyword is routed from the entry; one it
-reads from a module constant is declared at today's value and pinned equal
-to it, so an entry whose constant moves fails closed until the two agree.
+threshold the gate takes as a keyword is routed from the entry. Once the
+national release decided, the module constants that no code outside the
+battery read went: their gates take those thresholds as keywords with no
+default, so the entry is the only source, and `us_declared_thresholds`
+gives an entry's thresholds to a caller outside the battery (a receipt
+script, a test). A constant that other code still reads (the pool and ACS
+local tools, the bundle contract, a stage's own helpers) is declared at its
+value and pinned equal to it, so an entry whose constant moves fails closed
+until the two agree.
 The other two scopes' switches, the verifier and head-to-head
 certification are the next steps.
 

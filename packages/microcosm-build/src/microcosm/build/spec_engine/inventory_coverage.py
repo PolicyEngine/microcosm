@@ -447,8 +447,11 @@ EXPECTED_HASHES = {
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    "seed_map": 'bfcbe05146e542c4ac002610fa13e5f02bedb3c170acf02bfadfee24be98e11a',
-    "seed_protocol": 'd462f32acb6feceec72d7336e4d376aefea3044b3bd77a565fc60c4487ba80a5',
+    # Taking the national gates' thresholds from us/gates.json alone, once the
+    # battery decided (microcosm#1585 item 11), moves both again: eight
+    # attested modules' bytes change; no draw does.
+    "seed_map": '05f684503e3c064c7cc0afa1242750e1b4beff2274b20074062af682434e5f7b',
+    "seed_protocol": '87344c549de67870532b2da1336b032f731b524c748fc90409d1e5726e8eca46',
     "source_manifest": '5faef4e012ac40fbf0c47a1567c215feffe2d7e6ffc4a86e015fe648dab377ae',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',

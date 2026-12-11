@@ -85,11 +85,6 @@ _FEMALE_SEX_CODE = 2
 _CHILDBEARING_AGE_RANGE = (15, 44)
 _PERSON_SOURCE_ID_COLUMN = "person_source_id"
 
-#: Weighted share of all persons flagged pregnant must land in this band.
-#: Expected ≈ rate (4.1%) x the female-15-44 share of the population
-#: (~19%) ≈ 0.8%; the band brackets that with room for weighting.
-_PREGNANT_SHARE_BAND = (0.002, 0.02)
-
 _PERSON_WEIGHT_COLUMN = "person_weight"
 
 _DERIVE_PREGNANCY_PARAMETER_KEYS = frozenset(
@@ -402,7 +397,9 @@ def with_us_pregnancy_inputs(frame: Frame, *, seed: int, time_period: int) -> Fr
     )
 
 
-def us_pregnancy_summary(frame: Frame) -> dict[str, object]:
+def us_pregnancy_summary(
+    frame: Frame, *, pregnant_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Weighted pregnancy-share summary for gates and release manifests."""
 
     person = frame.table("person")
@@ -414,13 +411,19 @@ def us_pregnancy_summary(frame: Frame) -> dict[str, object]:
     )
     return {
         "pregnant_share": pregnant_share,
-        "pregnant_share_band": list(_PREGNANT_SHARE_BAND),
+        "pregnant_share_band": list(pregnant_share_band),
         "unique_count": int(person[US_PREGNANCY_OUTPUT_COLUMN].dropna().nunique()),
         **_pregnancy_structural_counts(person),
     }
 
 
-def us_pregnancy_signal_gate(frame: Frame) -> GateResult:
+# The gate takes ``pregnant_share_band`` from its entry in us/gates.json.
+# Weighted share of all persons flagged pregnant must land in this band.
+# Expected ≈ rate (4.1%) x the female-15-44 share of the population
+# (~19%) ≈ 0.8%; the band brackets that with room for weighting.
+def us_pregnancy_signal_gate(
+    frame: Frame, *, pregnant_share_band: tuple[float, float]
+) -> GateResult:
     """Require the pregnancy surface to carry a plausible seeded share.
 
     Fails when the column is missing or constant, or when the weighted
@@ -439,7 +442,7 @@ def us_pregnancy_signal_gate(frame: Frame) -> GateResult:
 
     failures: list[str] = []
     try:
-        summary = us_pregnancy_summary(frame)
+        summary = us_pregnancy_summary(frame, pregnant_share_band=pregnant_share_band)
     except SourceRuntimeError as exc:
         return GateResult(
             name="pregnancy_signal",
@@ -453,7 +456,7 @@ def us_pregnancy_signal_gate(frame: Frame) -> GateResult:
             "value) — the pregnancy surface carries no signal."
         )
     share = float(summary["pregnant_share"])
-    low, high = _PREGNANT_SHARE_BAND
+    low, high = pregnant_share_band
     if not (low <= share <= high):
         failures.append(
             f"pregnant share {share:.4f} outside plausibility band [{low}, {high}]."

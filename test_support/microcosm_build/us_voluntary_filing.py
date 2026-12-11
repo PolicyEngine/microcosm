@@ -45,6 +45,15 @@ from microcosm.build.us_runtime.voluntary_filing import (
     with_us_voluntary_filing_input,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+
+# The battery calls these at the thresholds us/gates.json declares.
+us_voluntary_filing_signal_gate = at_declared_thresholds(
+    us_voluntary_filing_signal_gate, "us_national_voluntary_filing"
+)
+us_voluntary_filing_summary = at_declared_thresholds(
+    us_voluntary_filing_summary, "us_national_voluntary_filing"
+)
 
 _OUTPUT = US_VOLUNTARY_FILING_OUTPUT_COLUMNS[0]
 

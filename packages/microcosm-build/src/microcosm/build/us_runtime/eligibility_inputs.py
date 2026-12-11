@@ -229,26 +229,6 @@ US_ELIGIBILITY_INPUTS_REQUIRED_SOURCE_COLUMNS: tuple[str, ...] = (
 
 _SSI_DISABILITY_AGE_LIMIT = 65
 
-#: Weighted share of all persons flagged disabled must land in this band.
-#: The six-item ASEC difficulty battery yields ~10% of all persons
-#: (children included); the SSI alignment adds a fraction of a point.
-_DISABLED_SHARE_BAND = (0.05, 0.20)
-
-#: Weighted share of all persons enrolled full-time in college must land
-#: in this band (NCES: ~11M full-time postsecondary students ≈ 3-4% of
-#: the population).
-_FULL_TIME_STUDENT_SHARE_BAND = (0.01, 0.08)
-
-#: Weighted share of all persons with at least one own child in the
-#: household must land in this band (roughly a quarter of persons are
-#: parents of a co-resident child).
-_PARENT_SHARE_BAND = (0.12, 0.40)
-
-#: Weighted share of all persons with positive veterans' payments must
-#: land in this band (VA compensation/pension reaches ~2% of persons;
-#: the ASEC measures somewhat less).
-_VETERANS_BENEFITS_SHARE_BAND = (0.002, 0.04)
-
 _PERSON_WEIGHT_COLUMN = "person_weight"
 
 _DERIVE_ELIGIBILITY_INPUTS_PARAMETER_KEYS = frozenset()
@@ -722,7 +702,14 @@ def _count_identity_mismatches(person: pd.DataFrame) -> int:
     return int(((observed != expected) & (person_id != 0)).sum())
 
 
-def us_eligibility_inputs_summary(frame: Frame) -> dict[str, object]:
+def us_eligibility_inputs_summary(
+    frame: Frame,
+    *,
+    disabled_share_band: tuple[float, float],
+    full_time_student_share_band: tuple[float, float],
+    parent_share_band: tuple[float, float],
+    veterans_benefits_share_band: tuple[float, float],
+) -> dict[str, object]:
     """Weighted eligibility-share summary for gates and release manifests."""
 
     person = frame.table("person")
@@ -748,10 +735,10 @@ def us_eligibility_inputs_summary(frame: Frame) -> dict[str, object]:
         "full_time_college_student_share": _share(student),
         "parent_share": _share(children.to_numpy() > 0),
         "veterans_benefits_share": _share(veterans.to_numpy() > 0),
-        "disabled_share_band": list(_DISABLED_SHARE_BAND),
-        "full_time_student_share_band": list(_FULL_TIME_STUDENT_SHARE_BAND),
-        "parent_share_band": list(_PARENT_SHARE_BAND),
-        "veterans_benefits_share_band": list(_VETERANS_BENEFITS_SHARE_BAND),
+        "disabled_share_band": list(disabled_share_band),
+        "full_time_student_share_band": list(full_time_student_share_band),
+        "parent_share_band": list(parent_share_band),
+        "veterans_benefits_share_band": list(veterans_benefits_share_band),
         "unique_counts": unique_counts,
     }
     if all(
@@ -925,7 +912,35 @@ def _parent_id_invariant_failures(person: pd.DataFrame) -> list[str]:
     return failures
 
 
-def us_eligibility_inputs_signal_gate(frame: Frame) -> GateResult:
+# The gate takes ``disabled_share_band`` from its entry in us/gates.json.
+# Weighted share of all persons flagged disabled must land in this band.
+# The six-item ASEC difficulty battery yields ~10% of all persons
+# (children included); the SSI alignment adds a fraction of a point.
+#
+# The gate takes ``full_time_student_share_band`` from its entry in
+# us/gates.json.
+# Weighted share of all persons enrolled full-time in college must land
+# in this band (NCES: ~11M full-time postsecondary students ≈ 3-4% of
+# the population).
+#
+# The gate takes ``parent_share_band`` from its entry in us/gates.json.
+# Weighted share of all persons with at least one own child in the
+# household must land in this band (roughly a quarter of persons are
+# parents of a co-resident child).
+#
+# The gate takes ``veterans_benefits_share_band`` from its entry in
+# us/gates.json.
+# Weighted share of all persons with positive veterans' payments must
+# land in this band (VA compensation/pension reaches ~2% of persons;
+# the ASEC measures somewhat less).
+def us_eligibility_inputs_signal_gate(
+    frame: Frame,
+    *,
+    disabled_share_band: tuple[float, float],
+    full_time_student_share_band: tuple[float, float],
+    parent_share_band: tuple[float, float],
+    veterans_benefits_share_band: tuple[float, float],
+) -> GateResult:
     """Require the eligibility surface to carry plausible distributions.
 
     Fails when a column is missing or constant, or when the weighted
@@ -959,7 +974,13 @@ def us_eligibility_inputs_signal_gate(frame: Frame) -> GateResult:
             details={"missing": missing},
         )
 
-    summary = us_eligibility_inputs_summary(frame)
+    summary = us_eligibility_inputs_summary(
+        frame,
+        disabled_share_band=disabled_share_band,
+        full_time_student_share_band=full_time_student_share_band,
+        parent_share_band=parent_share_band,
+        veterans_benefits_share_band=veterans_benefits_share_band,
+    )
     for column, count in summary["unique_counts"].items():
         if column not in US_ELIGIBILITY_INPUTS_NONCONSTANT_PERSON_COLUMNS:
             continue

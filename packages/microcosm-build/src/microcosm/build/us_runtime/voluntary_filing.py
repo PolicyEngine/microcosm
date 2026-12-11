@@ -146,7 +146,6 @@ _DEFAULT_N_ESTIMATORS = 100
 #: The donor stage's forest size, which the ACS local lane reuses.
 SIPP_VOLUNTARY_FILING_N_ESTIMATORS = _DEFAULT_N_ESTIMATORS
 _TAX_UNIT_SOURCE_ID_COLUMN = "tax_unit_source_id"
-_TRUE_SHARE_BAND = (0.45, 0.95)
 _EXPECTED_READ_PARAMETERS: dict[str, object] = {
     "table": "sipp_person",
     "delimiter": "|",
@@ -966,7 +965,9 @@ def with_us_voluntary_filing_input(
     )
 
 
-def us_voluntary_filing_summary(frame: Frame) -> dict[str, object]:
+def us_voluntary_filing_summary(
+    frame: Frame, *, true_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Return weighted incidence, boolean validity, and clone diagnostics."""
 
     tax_unit = frame.table("tax_unit")
@@ -1048,7 +1049,7 @@ def us_voluntary_filing_summary(frame: Frame) -> dict[str, object]:
         "weighted_true_share": float(weights[true].sum()) / total_weight,
         "weighted_true_total": float(weights[true].sum()),
         "weighted_false_total": float(weights[boolean & ~true].sum()),
-        "true_share_band": list(_TRUE_SHARE_BAND),
+        "true_share_band": list(true_share_band),
         "unique_count": int(pd.Series(values[finite]).nunique()),
         "missing_or_nonfinite_count": int((~finite).sum()),
         "invalid_boolean_count": int((finite & ~boolean).sum()),
@@ -1059,7 +1060,9 @@ def us_voluntary_filing_summary(frame: Frame) -> dict[str, object]:
     }
 
 
-def us_voluntary_filing_signal_gate(frame: Frame) -> GateResult:
+def us_voluntary_filing_signal_gate(
+    frame: Frame, *, true_share_band: tuple[float, float]
+) -> GateResult:
     """Require nonconstant boolean signal and identical support clones."""
 
     tax_unit = frame.table("tax_unit")
@@ -1071,7 +1074,7 @@ def us_voluntary_filing_signal_gate(frame: Frame) -> GateResult:
             failures=(f"tax_unit column missing: {_OUTPUT!r}.",),
             details={"missing": [_OUTPUT]},
         )
-    summary = us_voluntary_filing_summary(frame)
+    summary = us_voluntary_filing_summary(frame, true_share_band=true_share_band)
     failures: list[str] = []
     if summary["missing_or_nonfinite_count"]:
         failures.append(

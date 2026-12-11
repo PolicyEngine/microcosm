@@ -799,7 +799,7 @@ def test_the_attainment_stage_gates_through_its_battery_entry(
     monkeypatch.setattr(
         release,
         "us_cps_educational_attainment_signal_gate",
-        lambda base_frame: GateResult(
+        lambda base_frame, **_thresholds: GateResult(
             name=_SPECS["cps_educational_attainment_signal"].legacy_name,
             passed=passed,
             failures=() if passed else ("stand-in failure.",),

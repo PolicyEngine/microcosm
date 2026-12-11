@@ -180,8 +180,6 @@ _PUF_IMPUTATION_PARAMETER_KEYS = frozenset(
         "weight",
     }
 )
-_PREVIOUS_YEAR_AVAILABLE_SHARE_BAND = (0.05, 0.50)
-_SELF_EMPLOYMENT_NONZERO_SHARE_BAND = (0.01, 0.25)
 _STACKED_SPINE_MANIFEST_METADATA_KEY = "us_stacked_spine_manifest"
 _PRODUCTION_STACKED_SPINE_MANIFEST_VERSION = 4
 
@@ -745,7 +743,12 @@ def with_us_prior_year_income_inputs(
     return _replace_person_table(frame, output)
 
 
-def us_prior_year_income_summary(frame: Frame) -> dict[str, object]:
+def us_prior_year_income_summary(
+    frame: Frame,
+    *,
+    previous_year_available_share_band: tuple[float, float],
+    self_employment_nonzero_share_band: tuple[float, float],
+) -> dict[str, object]:
     """Return weighted signal, signed mass, and support-channel diagnostics."""
 
     person = frame.table("person")
@@ -818,11 +821,11 @@ def us_prior_year_income_summary(frame: Frame) -> dict[str, object]:
         "weighted_population": total_weight,
         "previous_year_income_available_share": _share(availability),
         "previous_year_income_available_share_band": list(
-            _PREVIOUS_YEAR_AVAILABLE_SHARE_BAND
+            previous_year_available_share_band
         ),
         "self_employment_income_last_year_nonzero_share": _share(nonzero),
         "self_employment_income_last_year_nonzero_share_band": list(
-            _SELF_EMPLOYMENT_NONZERO_SHARE_BAND
+            self_employment_nonzero_share_band
         ),
         "self_employment_income_last_year_positive_rows": int(
             np.count_nonzero(self_employment > 0)
@@ -842,7 +845,12 @@ def us_prior_year_income_summary(frame: Frame) -> dict[str, object]:
     }
 
 
-def us_prior_year_income_signal_gate(frame: Frame) -> GateResult:
+def us_prior_year_income_signal_gate(
+    frame: Frame,
+    *,
+    previous_year_available_share_band: tuple[float, float],
+    self_employment_nonzero_share_band: tuple[float, float],
+) -> GateResult:
     """Fail closed on missing, default-only, or implausible prior-year inputs."""
 
     person = frame.table("person")
@@ -890,7 +898,11 @@ def us_prior_year_income_signal_gate(frame: Frame) -> GateResult:
         )
 
     match_survival_factor = _previous_year_availability_match_survival_factor(frame)
-    summary = us_prior_year_income_summary(frame)
+    summary = us_prior_year_income_summary(
+        frame,
+        previous_year_available_share_band=previous_year_available_share_band,
+        self_employment_nonzero_share_band=self_employment_nonzero_share_band,
+    )
     availability_band_key = "previous_year_income_available_share_band"
     if match_survival_factor != 1.0:
         authored_lower, authored_upper = summary[availability_band_key]

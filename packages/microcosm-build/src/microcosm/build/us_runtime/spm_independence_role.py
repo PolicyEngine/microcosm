@@ -131,15 +131,6 @@ _SPM_UNIT_TABLE = "spm_unit"
 _SPM_UNIT_ID = "spm_unit_id"
 _DERIVE_PARAMETER_KEYS = frozenset()
 
-#: Plausibility bands, measured on the three Build P vintages (income years
-#: 2022-2024; the 2023-2025 default pool measured 0.628 and 1.81 %): the role share
-#: among all persons (the SPM head plus spouses; 0.601-0.603 per vintage on the
-#: phase-2 base, 0.567 on Build P) and among 15-to-17-year-olds (1.49 %-1.73 %
-#: per vintage). See ``docs/us-spm-role-stage.md`` §2 and the committed
-#: receipts under ``experiments/``.
-_ROLE_SHARE_BAND = (0.40, 0.75)
-_MINOR_ROLE_SHARE_BAND = (0.003, 0.06)
-
 
 def us_declared_dataset_source_inputs(engine: Any | None = None) -> frozenset[str]:
     """Names no reviewed-null register may admit and no engine pass may default.
@@ -500,7 +491,12 @@ def _json_ready(value: Any) -> Any:
     return value
 
 
-def us_spm_independence_role_summary(frame: Frame) -> dict[str, object]:
+def us_spm_independence_role_summary(
+    frame: Frame,
+    *,
+    minor_role_share_band: tuple[float, float],
+    role_share_band: tuple[float, float],
+) -> dict[str, object]:
     """Return role shares, the composition verdict, and the recorded provenance."""
 
     person = frame.table("person")
@@ -517,11 +513,11 @@ def us_spm_independence_role_summary(frame: Frame) -> dict[str, object]:
         "role_share": (
             float(weights[role].sum()) / total_weight if total_weight else 0.0
         ),
-        "role_share_band": list(_ROLE_SHARE_BAND),
+        "role_share_band": list(role_share_band),
         "minor_role_share": (
             float(weights[role & minor].sum()) / minor_weight if minor_weight else 0.0
         ),
-        "minor_role_share_band": list(_MINOR_ROLE_SHARE_BAND),
+        "minor_role_share_band": list(minor_role_share_band),
         "persons_aged_15_to_17": int(minor.sum()),
         "independent_minor_persons": int((role & minor).sum()),
         "role_missing_values": int(person[NATIVE_SPM_ROLE].isna().sum()),
@@ -545,7 +541,20 @@ def us_spm_independence_role_summary(frame: Frame) -> dict[str, object]:
     }
 
 
-def us_spm_independence_role_signal_gate(frame: Frame) -> GateResult:
+# The gate takes ``role_share_band`` and ``minor_role_share_band`` from its
+# entry in us/gates.json.
+# Plausibility bands, measured on the three Build P vintages (income years
+# 2022-2024; the 2023-2025 default pool measured 0.628 and 1.81 %): the role share
+# among all persons (the SPM head plus spouses; 0.601-0.603 per vintage on the
+# phase-2 base, 0.567 on Build P) and among 15-to-17-year-olds (1.49 %-1.73 %
+# per vintage). See ``docs/us-spm-role-stage.md`` §2 and the committed
+# receipts under ``experiments/``.
+def us_spm_independence_role_signal_gate(
+    frame: Frame,
+    *,
+    minor_role_share_band: tuple[float, float],
+    role_share_band: tuple[float, float],
+) -> GateResult:
     """Require a source-delivered, non-degenerate role that classifies every unit."""
 
     person = frame.table("person")
@@ -567,7 +576,11 @@ def us_spm_independence_role_signal_gate(frame: Frame) -> GateResult:
             details={"role_dtype": str(person[NATIVE_SPM_ROLE].dtype)},
         )
 
-    summary = us_spm_independence_role_summary(frame)
+    summary = us_spm_independence_role_summary(
+        frame,
+        minor_role_share_band=minor_role_share_band,
+        role_share_band=role_share_band,
+    )
     failures: list[str] = []
     provenance = summary["derivation"]
     if provenance is None:

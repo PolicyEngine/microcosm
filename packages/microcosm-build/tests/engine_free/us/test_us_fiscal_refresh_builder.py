@@ -2682,7 +2682,7 @@ def test_scf_education_debt_stage_runs_its_gate_and_writes_its_fit(
     monkeypatch.setattr(
         builder,
         "us_scf_education_debt_signal_gate",
-        lambda base_frame: builder.GateResult(
+        lambda base_frame, **_thresholds: builder.GateResult(
             name="scf_education_debt_signal", passed=True
         ),
     )
@@ -2715,7 +2715,7 @@ def test_scf_education_debt_stage_runs_its_gate_and_writes_its_fit(
     monkeypatch.setattr(
         builder,
         "us_scf_education_debt_signal_gate",
-        lambda base_frame: builder.GateResult(
+        lambda base_frame, **_thresholds: builder.GateResult(
             name="scf_education_debt_signal",
             passed=False,
             failures=("constant column",),
@@ -8906,7 +8906,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         captured["weeks_unemployed_stage_source"] = asec_2023_source
         return frame
 
-    def fake_weeks_unemployed_signal_gate(frame):
+    def fake_weeks_unemployed_signal_gate(frame, **_thresholds):
         captured["source_stage_events"].append("weeks_gate")
         captured["weeks_unemployed_gate_called"] = True
         return builder.GateResult(
@@ -8990,14 +8990,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_qbi_inputs_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="qbi_inputs_signal",
             passed=True,
             details={"checked": True},
         ),
     )
 
-    def fake_farm_business_income_signal_gate(frame):
+    def fake_farm_business_income_signal_gate(frame, **_thresholds):
         captured["farm_business_income_gate_called"] = True
         return builder.GateResult(
             name="farm_business_income_signal",
@@ -9013,7 +9013,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_domestic_production_ald_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="domestic_production_ald_signal",
             passed=True,
             details={"checked": True},
@@ -9057,7 +9057,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ),
     )
 
-    def fake_educator_expense_signal_gate(frame):
+    def fake_educator_expense_signal_gate(frame, **_thresholds):
         captured["educator_expense_gate_called"] = True
         return builder.GateResult(
             name="educator_expense_signal",
@@ -9071,7 +9071,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_educator_expense_signal_gate,
     )
 
-    def fake_form_4952_election_signal_gate(frame):
+    def fake_form_4952_election_signal_gate(frame, **_thresholds):
         captured["form_4952_election_gate_called"] = True
         return builder.GateResult(
             name="form_4952_election_signal",
@@ -9085,7 +9085,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_form_4952_election_signal_gate,
     )
 
-    def fake_salt_refund_income_signal_gate(frame):
+    def fake_salt_refund_income_signal_gate(frame, **_thresholds):
         captured["salt_refund_income_gate_called"] = True
         return builder.GateResult(
             name="salt_refund_income_signal",
@@ -9099,7 +9099,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_salt_refund_income_signal_gate,
     )
 
-    def fake_capital_gain_details_signal_gate(frame):
+    def fake_capital_gain_details_signal_gate(frame, **_thresholds):
         captured["capital_gain_details_gate_called"] = True
         return builder.GateResult(
             name="capital_gain_details_signal",
@@ -9149,7 +9149,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_alimony_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="alimony_inputs_signal",
             passed=True,
             details={"checked": True},
@@ -9158,7 +9158,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_casualty_loss_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="casualty_loss_signal",
             passed=True,
             details={"checked": True},
@@ -9167,7 +9167,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_misc_itemized_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="misc_itemized_signal",
             passed=True,
             details={"checked": True},
@@ -9306,7 +9306,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_eligibility_inputs_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="eligibility_inputs_signal",
             passed=True,
             details={"checked": True},
@@ -9315,7 +9315,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_relationship_inputs_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="relationship_inputs_signal",
             passed=True,
             details={"checked": True},
@@ -9324,8 +9324,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     if terminal_mode == "spm_missing_pool":
         real_spm_gate = builder.us_spm_independence_role_signal_gate
 
-        def recording_spm_gate(frame):
-            gate = real_spm_gate(frame)
+        def recording_spm_gate(frame, **thresholds):
+            gate = real_spm_gate(frame, **thresholds)
             captured["spm_signal_gate"] = gate
             return gate
 
@@ -9336,7 +9336,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         monkeypatch.setattr(
             builder,
             "us_spm_independence_role_signal_gate",
-            lambda frame: builder.GateResult(
+            lambda frame, **_thresholds: builder.GateResult(
                 name="spm_independence_role_signal",
                 passed=True,
                 details={"checked": True},
@@ -9345,7 +9345,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_medicare_take_up_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="medicare_take_up_input_signal",
             passed=True,
             details={"checked": True},
@@ -9354,7 +9354,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_prior_year_income_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="prior_year_income_signal",
             passed=True,
             details={"checked": True},
@@ -9370,7 +9370,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ),
     )
 
-    def fake_retirement_distributions_signal_gate(frame):
+    def fake_retirement_distributions_signal_gate(frame, **_thresholds):
         missing = terminal_mode == "retirement"
         return builder.GateResult(
             name="retirement_distributions_signal",
@@ -9405,7 +9405,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_pregnancy_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="pregnancy_signal",
             passed=True,
             details={"checked": True},
@@ -9414,7 +9414,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_reported_coverage_vintage_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="reported_coverage_vintage_signal",
             passed=True,
             details={"checked": True},
@@ -9432,7 +9432,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_snap_discretionary_exemption_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="snap_discretionary_exemption_signal",
             passed=True,
             details={"checked": True},
@@ -9553,7 +9553,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_with_scf_wealth_inputs,
     )
 
-    def fake_scf_wealth_signal_gate(frame, *, require_sipp_blend=False):
+    def fake_scf_wealth_signal_gate(frame, *, require_sipp_blend=False, **_thresholds):
         captured["sipp_scf_wealth_blend_gate_required"] = require_sipp_blend
         return builder.GateResult(
             name="scf_wealth_signal",
@@ -9617,7 +9617,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         captured["sipp_vehicle_seed"] = seed
         return frame
 
-    def fake_sipp_vehicles_signal_gate(frame):
+    def fake_sipp_vehicles_signal_gate(frame, **_thresholds):
         captured["sipp_vehicle_gate_called"] = True
         return builder.GateResult(
             name="sipp_vehicles_signal",
@@ -9641,7 +9641,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         captured["ssi_disability_seed"] = seed
         return frame
 
-    def fake_ssi_disability_signal_gate(frame):
+    def fake_ssi_disability_signal_gate(frame, **_thresholds):
         captured["ssi_disability_gate_called"] = True
         return builder.GateResult(
             name="ssi_disability_criteria_signal",
@@ -9876,7 +9876,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         captured["voluntary_filing_seed"] = seed
         return frame
 
-    def fake_voluntary_filing_signal_gate(frame):
+    def fake_voluntary_filing_signal_gate(frame, **_thresholds):
         captured["voluntary_filing_gate_called"] = True
         return builder.GateResult(
             name="voluntary_filing_signal",

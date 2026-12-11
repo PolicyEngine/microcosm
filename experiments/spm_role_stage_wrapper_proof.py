@@ -243,6 +243,7 @@ def prove(mode: str, state: dict[str, str], source: dict[str, Any]) -> dict[str,
     import numpy as np
     from spm_role_stage_proof import _environment, _load_frame
 
+    from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
     from microcosm.build.us_runtime.spm_independence_role import (
         US_SPM_INDEPENDENCE_ROLE_PROVENANCE_KEY,
         us_spm_independence_role_signal_gate,
@@ -303,7 +304,9 @@ def prove(mode: str, state: dict[str, str], source: dict[str, Any]) -> dict[str,
     )
     wrapper_seconds = time.perf_counter() - checkpoint
     state["phase"] = "actual_stage_signal_gate"
-    gate = us_spm_independence_role_signal_gate(enriched)
+    gate = us_spm_independence_role_signal_gate(
+        enriched, **us_declared_thresholds("us_national_spm_independence_role")
+    )
     gate_details_sha256 = _json_digest(gate.details)
     _require(gate.passed, "actual_stage_signal_gate_failed")
     _require(

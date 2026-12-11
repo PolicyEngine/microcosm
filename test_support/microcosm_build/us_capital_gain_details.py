@@ -39,6 +39,12 @@ from microcosm.build.us_runtime.release_input_coverage import (
     load_release_input_coverage_manifest,
     us_release_reform_coverage_probes,
 )
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+
+# The battery calls these at the thresholds us/gates.json declares.
+us_capital_gain_details_signal_gate = at_declared_thresholds(
+    us_capital_gain_details_signal_gate, "us_national_capital_gain_details"
+)
 
 
 class _ResolvedWeights:

@@ -23,6 +23,12 @@ from microcosm.build.us_runtime.alimony import (
 from microcosm.build.us_runtime.puf_aggregate_records import (
     _reconcile_puf_alimony_from_sources,
 )
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+
+# The battery calls these at the thresholds us/gates.json declares.
+us_alimony_signal_gate = at_declared_thresholds(
+    us_alimony_signal_gate, "us_national_alimony"
+)
 
 
 class _ResolvedWeights:

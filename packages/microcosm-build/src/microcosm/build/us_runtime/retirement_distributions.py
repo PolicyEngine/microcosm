@@ -24,6 +24,7 @@ residual category.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from importlib.resources import files
 from typing import Any
 
@@ -145,19 +146,6 @@ _PUF_IMPUTATION_PARAMETER_KEYS = frozenset(
         "weight",
     }
 )
-
-# Weighted shares are intentionally broad but family-specific.  Their purpose
-# is to reject a missing/default surface while accommodating source-year and
-# L0-selection variation.  The pinned eCPS shares range from 0.00002 (Keogh) to
-# 0.0658 (regular IRA).
-_NONZERO_SHARE_BANDS: dict[str, tuple[float, float]] = {
-    "taxable_401k_distributions": (0.001, 0.20),
-    "taxable_403b_distributions": (0.00005, 0.05),
-    "tax_exempt_ira_distributions": (0.0001, 0.05),
-    "taxable_ira_distributions": (0.001, 0.25),
-    "keogh_distributions": (0.0000001, 0.005),
-    "taxable_sep_distributions": (0.00001, 0.05),
-}
 
 
 def us_retirement_distributions_stage_spec() -> SourceStageSpec:
@@ -686,7 +674,9 @@ def with_us_retirement_distribution_inputs(
     )
 
 
-def us_retirement_distributions_summary(frame: Frame) -> dict[str, object]:
+def us_retirement_distributions_summary(
+    frame: Frame, *, nonzero_share_bands: Mapping[str, tuple[float, float]]
+) -> dict[str, object]:
     """Return weighted signal and exact source-reconciliation diagnostics."""
 
     person = frame.table("person")
@@ -743,7 +733,7 @@ def us_retirement_distributions_summary(frame: Frame) -> dict[str, object]:
             for column, array in values.items()
         },
         "nonzero_share_bands": {
-            column: list(_NONZERO_SHARE_BANDS[column])
+            column: list(nonzero_share_bands[column])
             for column in US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS
         },
         "unique_counts": {
@@ -763,7 +753,14 @@ def us_retirement_distributions_summary(frame: Frame) -> dict[str, object]:
     }
 
 
-def us_retirement_distributions_signal_gate(frame: Frame) -> GateResult:
+# The gate takes ``nonzero_share_bands`` from its entry in us/gates.json.
+# Weighted shares are intentionally broad but family-specific.  Their purpose
+# is to reject a missing/default surface while accommodating source-year and
+# L0-selection variation.  The pinned eCPS shares range from 0.00002 (Keogh) to
+# 0.0658 (regular IRA).
+def us_retirement_distributions_signal_gate(
+    frame: Frame, *, nonzero_share_bands: Mapping[str, tuple[float, float]]
+) -> GateResult:
     """Require every measured account-type leaf to carry valid source signal."""
 
     person = frame.table("person")
@@ -780,7 +777,9 @@ def us_retirement_distributions_signal_gate(frame: Frame) -> GateResult:
             details={"missing": missing},
         )
 
-    summary = us_retirement_distributions_summary(frame)
+    summary = us_retirement_distributions_summary(
+        frame, nonzero_share_bands=nonzero_share_bands
+    )
     failures: list[str] = []
     for column in US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS:
         nonfinite = int(summary["nonfinite"][column])

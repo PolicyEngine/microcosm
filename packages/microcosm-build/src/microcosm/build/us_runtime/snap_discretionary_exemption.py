@@ -89,11 +89,6 @@ US_SNAP_DISCRETIONARY_EXEMPTION_REQUIRED_SOURCE_COLUMNS: tuple[str, ...] = ("A_A
 #: 18-54 band, so the seeded flag serves both regimes).
 _COVERED_AGE_RANGE = (18, 64)
 
-#: Weighted share of all persons flagged exempt must land in this band.
-#: Expected ≈ rate (8%) x the adult-18-64 share of the population
-#: (~60%) ≈ 4.8%; the band brackets that with room for weighting.
-_EXEMPT_SHARE_BAND = (0.015, 0.09)
-
 _PERSON_WEIGHT_COLUMN = "person_weight"
 
 _DERIVE_EXEMPTION_PARAMETER_KEYS = frozenset(
@@ -277,7 +272,9 @@ def with_us_snap_discretionary_exemption_inputs(
     )
 
 
-def us_snap_discretionary_exemption_summary(frame: Frame) -> dict[str, object]:
+def us_snap_discretionary_exemption_summary(
+    frame: Frame, *, exempt_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Weighted exempt-share summary for gates and release manifests."""
 
     person = frame.table("person")
@@ -291,14 +288,20 @@ def us_snap_discretionary_exemption_summary(frame: Frame) -> dict[str, object]:
     )
     return {
         "exempt_share": exempt_share,
-        "exempt_share_band": list(_EXEMPT_SHARE_BAND),
+        "exempt_share_band": list(exempt_share_band),
         "unique_count": int(
             person[US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN].dropna().nunique()
         ),
     }
 
 
-def us_snap_discretionary_exemption_signal_gate(frame: Frame) -> GateResult:
+# The gate takes ``exempt_share_band`` from its entry in us/gates.json.
+# Weighted share of all persons flagged exempt must land in this band.
+# Expected ≈ rate (8%) x the adult-18-64 share of the population
+# (~60%) ≈ 4.8%; the band brackets that with room for weighting.
+def us_snap_discretionary_exemption_signal_gate(
+    frame: Frame, *, exempt_share_band: tuple[float, float]
+) -> GateResult:
     """Require the exemption surface to carry a plausible seeded share.
 
     Fails when the column is missing or constant, or when the weighted
@@ -318,14 +321,16 @@ def us_snap_discretionary_exemption_signal_gate(frame: Frame) -> GateResult:
         )
 
     failures: list[str] = []
-    summary = us_snap_discretionary_exemption_summary(frame)
+    summary = us_snap_discretionary_exemption_summary(
+        frame, exempt_share_band=exempt_share_band
+    )
     if int(summary["unique_count"]) < 2:
         failures.append(
             f"{US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN}: constant column (one observed "
             "value) — the exemption surface carries no signal."
         )
     share = float(summary["exempt_share"])
-    low, high = _EXEMPT_SHARE_BAND
+    low, high = exempt_share_band
     if not (low <= share <= high):
         failures.append(
             f"exempt share {share:.4f} outside plausibility band [{low}, {high}]."

@@ -36,6 +36,15 @@ from microcosm.build.us_runtime.qbi_inputs import (
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from microcosm.frame.schema import EntitySchema
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+
+# The battery calls these at the thresholds us/gates.json declares.
+us_qbi_inputs_signal_gate = at_declared_thresholds(
+    us_qbi_inputs_signal_gate, "us_national_qbi_inputs"
+)
+us_qbi_inputs_summary = at_declared_thresholds(
+    us_qbi_inputs_summary, "us_national_qbi_inputs"
+)
 
 
 def _frame(person: pd.DataFrame) -> Frame:

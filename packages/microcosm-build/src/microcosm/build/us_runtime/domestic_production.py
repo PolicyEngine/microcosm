@@ -76,11 +76,6 @@ US_DOMESTIC_PRODUCTION_ALD_NONCONSTANT_TAX_UNIT_COLUMNS = (
     US_DOMESTIC_PRODUCTION_ALD_OUTPUT_COLUMNS
 )
 
-# The pinned full PUF donor has a 0.4808% weighted positive rate.  The lower
-# bound rejects an all-default export; the upper bound catches QRF smearing
-# while allowing sampling and support-channel composition differences.
-_DOMESTIC_PRODUCTION_ALD_POSITIVE_SHARE_BAND = (0.0001, 0.02)
-
 
 def us_domestic_production_ald_stage_spec() -> SourceStageSpec:
     """Load and validate the shared PUF tax-detail stage declaration."""
@@ -138,7 +133,9 @@ def derive_us_domestic_production_ald_from_puf(
     return result
 
 
-def us_domestic_production_ald_summary(frame: Frame) -> dict[str, object]:
+def us_domestic_production_ald_summary(
+    frame: Frame, *, domestic_production_ald_positive_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Return weighted signal and validity diagnostics for the tax-unit input."""
 
     tax_unit = frame.table("tax_unit")
@@ -157,7 +154,7 @@ def us_domestic_production_ald_summary(frame: Frame) -> dict[str, object]:
     )
     summary: dict[str, object] = {
         "positive_share": positive_share,
-        "positive_share_band": list(_DOMESTIC_PRODUCTION_ALD_POSITIVE_SHARE_BAND),
+        "positive_share_band": list(domestic_production_ald_positive_share_band),
         "unweighted_total": float(np.nansum(values)),
         "nonfinite": int(np.count_nonzero(~finite)),
         "negative": int(np.count_nonzero(finite & (values < 0.0))),
@@ -184,7 +181,14 @@ def us_domestic_production_ald_summary(frame: Frame) -> dict[str, object]:
     return summary
 
 
-def us_domestic_production_ald_signal_gate(frame: Frame) -> GateResult:
+# The gate takes ``domestic_production_ald_positive_share_band`` from its
+# entry in us/gates.json.
+# The pinned full PUF donor has a 0.4808% weighted positive rate.  The lower
+# bound rejects an all-default export; the upper bound catches QRF smearing
+# while allowing sampling and support-channel composition differences.
+def us_domestic_production_ald_signal_gate(
+    frame: Frame, *, domestic_production_ald_positive_share_band: tuple[float, float]
+) -> GateResult:
     """Require a finite, nonnegative, plausibly sparse tax-unit input."""
 
     tax_unit = frame.table("tax_unit")
@@ -201,7 +205,10 @@ def us_domestic_production_ald_signal_gate(frame: Frame) -> GateResult:
             details={"missing": missing},
         )
 
-    summary = us_domestic_production_ald_summary(frame)
+    summary = us_domestic_production_ald_summary(
+        frame,
+        domestic_production_ald_positive_share_band=domestic_production_ald_positive_share_band,
+    )
     failures: list[str] = []
     if summary["nonfinite"]:
         failures.append(

@@ -39,7 +39,16 @@ from microcosm.build.us_runtime.release_input_coverage import (
 )
 from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
 from test_support.paths import paths_for
+
+# The battery calls these at the thresholds us/gates.json declares.
+us_relationship_inputs_signal_gate = at_declared_thresholds(
+    us_relationship_inputs_signal_gate, "us_national_relationship_inputs"
+)
+us_relationship_inputs_summary = at_declared_thresholds(
+    us_relationship_inputs_summary, "us_national_relationship_inputs"
+)
 
 _TEST_PATHS = paths_for("microcosm-build")
 

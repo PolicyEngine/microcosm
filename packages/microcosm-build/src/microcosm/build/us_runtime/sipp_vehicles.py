@@ -154,7 +154,6 @@ _MAX_TRAIN_SAMPLES = 20_000
 _TRAINING_SAMPLE_SEED_NAME = "calibration_sipp_vehicle_training_sample"
 _OBSERVED_SIPP_STATUSES = frozenset((0, 1, 9))
 _OWNED_NONZERO_SHARE_BAND = (0.40, 0.99)
-_VALUE_NONZERO_SHARE_BAND = (0.25, 0.99)
 
 _REQUIRED_RECIPIENT_PERSON_COLUMNS: tuple[str, ...] = (
     "person_household_id",
@@ -900,7 +899,9 @@ def with_us_sipp_vehicle_inputs(
     )
 
 
-def us_sipp_vehicles_summary(frame: Frame) -> dict[str, object]:
+def us_sipp_vehicles_summary(
+    frame: Frame, *, value_nonzero_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Return weighted incidence, amount, type, and relation diagnostics."""
 
     household = frame.table("household")
@@ -956,12 +957,14 @@ def us_sipp_vehicles_summary(frame: Frame) -> dict[str, object]:
         ),
         "nonzero_share_bands": {
             "household_vehicles_owned": list(_OWNED_NONZERO_SHARE_BAND),
-            "household_vehicles_value": list(_VALUE_NONZERO_SHARE_BAND),
+            "household_vehicles_value": list(value_nonzero_share_band),
         },
     }
 
 
-def us_sipp_vehicles_signal_gate(frame: Frame) -> GateResult:
+def us_sipp_vehicles_signal_gate(
+    frame: Frame, *, value_nonzero_share_band: tuple[float, float]
+) -> GateResult:
     """Require finite, nonnegative, nonconstant household vehicle signal."""
 
     household = frame.table("household")
@@ -978,7 +981,9 @@ def us_sipp_vehicles_signal_gate(frame: Frame) -> GateResult:
             details={"missing": missing},
         )
 
-    summary = us_sipp_vehicles_summary(frame)
+    summary = us_sipp_vehicles_summary(
+        frame, value_nonzero_share_band=value_nonzero_share_band
+    )
     failures: list[str] = []
     for column in US_SIPP_VEHICLE_OUTPUT_COLUMNS:
         if summary["unique_counts"][column] < 2:

@@ -45,6 +45,7 @@ import pandas as pd
 from microcosm.build.ledger_targets import compile_ledger_target_references
 from microcosm.build.us_runtime import educational_attainment as ea
 from microcosm.build.us_runtime import fiscal_targets
+from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.units import US_SCHEMA
@@ -235,7 +236,9 @@ def main() -> None:
         frame.table("person")["source_year"].astype(int).unique(), archives
     )
     frame, record = ea.with_us_cps_educational_attainment(frame, sources=sources)
-    gate = ea.us_cps_educational_attainment_signal_gate(frame)
+    gate = ea.us_cps_educational_attainment_signal_gate(
+        frame, **us_declared_thresholds("us_national_cps_educational_attainment")
+    )
     person = frame.table("person")
     household = frame.table("household")
     weights = np.asarray(frame.weights_for("household").values, dtype=np.float64)

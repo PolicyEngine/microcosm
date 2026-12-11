@@ -356,7 +356,7 @@ def test_clone_availability_checks_all_assembled_clones_and_legacy_pairs() -> No
             }
         )
     )
-    assembled_summary = module.us_prior_year_income_summary(assembled)
+    assembled_summary = us_prior_year_income_summary(assembled)
     assert assembled_summary["clone_availability_mismatches"] == 1
     assembled_gate = us_prior_year_income_signal_gate(assembled)
     assert any("1 source person" in failure for failure in assembled_gate.failures)
@@ -375,7 +375,7 @@ def test_clone_availability_checks_all_assembled_clones_and_legacy_pairs() -> No
             }
         )
     )
-    legacy_summary = module.us_prior_year_income_summary(legacy)
+    legacy_summary = us_prior_year_income_summary(legacy)
     assert legacy_summary["clone_availability_mismatches"] == 0
 
 
@@ -395,7 +395,7 @@ def test_clone_availability_checks_the_historical_tail_copy() -> None:
     assert "person_spine_source_id" not in person
     assert person["person_support_clone_index"].tolist() == [0, 0, 0, 1, 1, 1, 2, 2]
 
-    agreeing = module.us_prior_year_income_summary(tailed)
+    agreeing = us_prior_year_income_summary(tailed)
     assert agreeing["clone_availability_mismatches"] == 0
 
     # The own-tail copy is a PUF-role row of its source person: under the old
@@ -405,7 +405,7 @@ def test_clone_availability_checks_the_historical_tail_copy() -> None:
     tail_of_source_one = clone_index.eq(2) & divergent_person["person_source_id"].eq(1)
     divergent_person.loc[tail_of_source_one, "previous_year_income_available"] = False
     divergent = module._replace_person_table(tailed, divergent_person)
-    summary = module.us_prior_year_income_summary(divergent)
+    summary = us_prior_year_income_summary(divergent)
     assert summary["clone_availability_mismatches"] == 1
     gate = us_prior_year_income_signal_gate(divergent)
     assert any("1 source person" in failure for failure in gate.failures)
@@ -425,7 +425,7 @@ def test_gate_refuses_assembled_frame_without_clone_indices() -> None:
         r"alongside 'person_spine_source_id'"
     )
     with pytest.raises(ValueError, match=pattern):
-        module.us_prior_year_income_summary(assembled)
+        us_prior_year_income_summary(assembled)
     with pytest.raises(ValueError, match=pattern):
         us_prior_year_income_signal_gate(assembled)
 
@@ -465,7 +465,7 @@ def test_gate_refuses_assembled_pair_without_complete_support_provenance(
     # the shared validator before any historical fallback can run.
     frame = _frame(_assembled_pair_person(**columns))
     with pytest.raises(ValueError, match="assembled support metadata requires"):
-        module.us_prior_year_income_summary(frame)
+        us_prior_year_income_summary(frame)
     with pytest.raises(ValueError, match="assembled support metadata requires"):
         us_prior_year_income_signal_gate(frame)
 
@@ -473,7 +473,7 @@ def test_gate_refuses_assembled_pair_without_complete_support_provenance(
 def test_assembled_frame_with_complete_provenance_groups_every_copy() -> None:
     # Complete assembled provenance: every copy of a source person joins one
     # group, whatever its physical channel, so the disagreement is counted.
-    summary = module.us_prior_year_income_summary(
+    summary = us_prior_year_income_summary(
         _frame(
             _assembled_pair_person(
                 person_support_channel=["asec", "acs", "asec", "acs"],
@@ -500,7 +500,7 @@ def test_prior_year_gate_refuses_assembled_missing_source_ids(
         person["person_source_id"] = pd.array([pd.NA, pd.NA, 20, 20], dtype="Int64")
     frame = _frame(person)
     for reader in (
-        module.us_prior_year_income_summary,
+        us_prior_year_income_summary,
         us_prior_year_income_signal_gate,
     ):
         with pytest.raises(
@@ -531,7 +531,7 @@ def test_clone_availability_compares_repeated_historical_clone_index() -> None:
     person.loc[tail, "previous_year_income_available"] = False
     duplicated = module._replace_person_table(tailed, person)
 
-    summary = module.us_prior_year_income_summary(duplicated)
+    summary = us_prior_year_income_summary(duplicated)
     assert summary["clone_availability_mismatches"] == 1
 
 

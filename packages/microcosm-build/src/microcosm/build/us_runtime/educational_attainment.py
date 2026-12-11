@@ -275,10 +275,6 @@ _SOURCE_YEAR = "source_year"
 _IDENTITY_COLUMNS = ("PH_SEQ", "P_SEQ", "A_LINENO", "A_AGE")
 _MEMBER_COLUMNS = (_JOIN_KEY, *_IDENTITY_COLUMNS, US_ASEC_ATTAINMENT_SOURCE_COLUMN)
 _EXAMPLES = 5
-#: Weighted shares of the population 25 and over the gate requires. ACS 2024
-#: S1501 nationally: about 10% below a diploma, 37% bachelor's or higher.
-_LESS_THAN_HIGH_SCHOOL_SHARE_BAND = (0.05, 0.16)
-_BACHELORS_OR_HIGHER_SHARE_BAND = (0.25, 0.45)
 
 
 def _refuse(message: str) -> None:
@@ -631,7 +627,12 @@ def attainment_target_person_indicator(
     return (in_band & in_class).astype(np.float64)
 
 
-def us_cps_educational_attainment_summary(frame: Frame) -> dict[str, object]:
+def us_cps_educational_attainment_summary(
+    frame: Frame,
+    *,
+    bachelors_or_higher_share_band: tuple[float, float],
+    less_than_high_school_share_band: tuple[float, float],
+) -> dict[str, object]:
     """Weighted class shares overall and for the population 25 and over."""
 
     person = frame.table("person")
@@ -671,14 +672,21 @@ def us_cps_educational_attainment_summary(frame: Frame) -> dict[str, object]:
     summary["bachelors_or_higher_share_25_plus"] = float(
         shares[BACHELORS_DEGREE] + shares[GRADUATE_OR_PROFESSIONAL_DEGREE]
     )
-    summary["less_than_high_school_share_band"] = list(
-        _LESS_THAN_HIGH_SCHOOL_SHARE_BAND
-    )
-    summary["bachelors_or_higher_share_band"] = list(_BACHELORS_OR_HIGHER_SHARE_BAND)
+    summary["less_than_high_school_share_band"] = list(less_than_high_school_share_band)
+    summary["bachelors_or_higher_share_band"] = list(bachelors_or_higher_share_band)
     return summary
 
 
-def us_cps_educational_attainment_signal_gate(frame: Frame) -> GateResult:
+# The gate takes ``less_than_high_school_share_band`` and
+# ``bachelors_or_higher_share_band`` from its entry in us/gates.json.
+# Weighted shares of the population 25 and over the gate requires. ACS 2024
+# S1501 nationally: about 10% below a diploma, 37% bachelor's or higher.
+def us_cps_educational_attainment_signal_gate(
+    frame: Frame,
+    *,
+    bachelors_or_higher_share_band: tuple[float, float],
+    less_than_high_school_share_band: tuple[float, float],
+) -> GateResult:
     """Require a complete, in-vocabulary, plausible attainment column."""
 
     person = frame.table("person")
@@ -691,7 +699,11 @@ def us_cps_educational_attainment_signal_gate(frame: Frame) -> GateResult:
             ),
             details={},
         )
-    summary = us_cps_educational_attainment_summary(frame)
+    summary = us_cps_educational_attainment_summary(
+        frame,
+        bachelors_or_higher_share_band=bachelors_or_higher_share_band,
+        less_than_high_school_share_band=less_than_high_school_share_band,
+    )
     failures: list[str] = []
     for key in ("unknown_values", "missing_values", "universe_disagreements"):
         count = int(summary.get(key, 0))

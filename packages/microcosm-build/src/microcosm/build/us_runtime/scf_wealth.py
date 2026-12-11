@@ -359,7 +359,6 @@ _SCF_RACECL5_TO_CPS_RACE: dict[int, int] = {1: 1, 2: 2, 3: 3, 4: 4, 5: 7}
 
 _DEFAULT_N_ESTIMATORS = 100
 _BANK_LOW_TAIL_THRESHOLD = 2_000.0
-_SCF_SOURCE_SHARE_BAND = (0.4, 0.6)
 
 #: The donor weight column name handed to the QRF DataFrame fit (kept
 #: distinct from every predictor/target name so it is never read as a
@@ -385,20 +384,6 @@ _SCF_SUMMARY_PREDICTOR_SOURCE_COLUMNS: tuple[str, ...] = (
 
 _PERSON_WEIGHT_COLUMN = "person_weight"
 _HOUSEHOLD_ID_COLUMN = "person_household_id"
-
-#: Weighted person-level nonzero-share plausibility bands. Centred on the
-#: pinned incumbent eCPS parity reference (bank 0.54, stock 0.16, bond 0.03)
-#: with generous width — the gate exists to catch an all-zero or constant
-#: surface, not to pin a point estimate.
-_BANK_NONZERO_SHARE_BAND = (0.25, 0.85)
-_STOCK_NONZERO_SHARE_BAND = (0.03, 0.40)
-_BOND_NONZERO_SHARE_BAND = (0.001, 0.12)
-#: Household net worth is nearly always nonzero and legitimately signed. The
-#: pinned eCPS nonzero share is 0.997241; the SHA-pinned SCF donor is 0.996678
-#: nonzero, 0.921249 positive, and 0.075429 negative by survey weight.
-_NET_WORTH_NONZERO_SHARE_BAND = (0.90, 1.0)
-_NET_WORTH_POSITIVE_SHARE_BAND = (0.75, 1.0)
-_NET_WORTH_NEGATIVE_SHARE_BAND = (0.001, 0.25)
 
 
 def us_scf_wealth_stage_spec() -> SourceStageSpec:
@@ -1818,7 +1803,16 @@ def with_us_scf_wealth_inputs(
     )
 
 
-def us_scf_wealth_summary(frame: Frame) -> dict[str, object]:
+def us_scf_wealth_summary(
+    frame: Frame,
+    *,
+    bank_nonzero_share_band: tuple[float, float],
+    bond_nonzero_share_band: tuple[float, float],
+    net_worth_negative_share_band: tuple[float, float],
+    net_worth_nonzero_share_band: tuple[float, float],
+    net_worth_positive_share_band: tuple[float, float],
+    stock_nonzero_share_band: tuple[float, float],
+) -> dict[str, object]:
     """Weighted financial-asset and net-worth diagnostics."""
 
     person = frame.table("person")
@@ -1882,9 +1876,9 @@ def us_scf_wealth_summary(frame: Frame) -> dict[str, object]:
         "bank_account_assets_mean_positive": _mean_positive("bank_account_assets")
         if "bank_account_assets" in person.columns
         else 0.0,
-        "bank_nonzero_share_band": list(_BANK_NONZERO_SHARE_BAND),
-        "stock_nonzero_share_band": list(_STOCK_NONZERO_SHARE_BAND),
-        "bond_nonzero_share_band": list(_BOND_NONZERO_SHARE_BAND),
+        "bank_nonzero_share_band": list(bank_nonzero_share_band),
+        "stock_nonzero_share_band": list(stock_nonzero_share_band),
+        "bond_nonzero_share_band": list(bond_nonzero_share_band),
         "unique_counts": unique_counts,
         "net_worth_unique_count": int(
             pd.to_numeric(household["net_worth"], errors="coerce").dropna().nunique()
@@ -1906,19 +1900,39 @@ def us_scf_wealth_summary(frame: Frame) -> dict[str, object]:
         )
         if len(net_worth) == len(household_weights)
         else 0.0,
-        "net_worth_nonzero_share_band": list(_NET_WORTH_NONZERO_SHARE_BAND),
-        "net_worth_positive_share_band": list(_NET_WORTH_POSITIVE_SHARE_BAND),
-        "net_worth_negative_share_band": list(_NET_WORTH_NEGATIVE_SHARE_BAND),
+        "net_worth_nonzero_share_band": list(net_worth_nonzero_share_band),
+        "net_worth_positive_share_band": list(net_worth_positive_share_band),
+        "net_worth_negative_share_band": list(net_worth_negative_share_band),
         "financial_asset_blend": (
             dict(blend_audit) if isinstance(blend_audit, Mapping) else None
         ),
     }
 
 
+# The gate takes ``bank_nonzero_share_band``, ``stock_nonzero_share_band`` and
+# ``bond_nonzero_share_band`` from its entry in us/gates.json.
+# Weighted person-level nonzero-share plausibility bands. Centred on the
+# pinned incumbent eCPS parity reference (bank 0.54, stock 0.16, bond 0.03)
+# with generous width — the gate exists to catch an all-zero or constant
+# surface, not to pin a point estimate.
+#
+# The gate takes ``net_worth_nonzero_share_band``,
+# ``net_worth_positive_share_band`` and ``net_worth_negative_share_band`` from
+# its entry in us/gates.json.
+# Household net worth is nearly always nonzero and legitimately signed. The
+# pinned eCPS nonzero share is 0.997241; the SHA-pinned SCF donor is 0.996678
+# nonzero, 0.921249 positive, and 0.075429 negative by survey weight.
 def us_scf_wealth_signal_gate(
     frame: Frame,
     *,
     require_sipp_blend: bool = False,
+    bank_nonzero_share_band: tuple[float, float],
+    bond_nonzero_share_band: tuple[float, float],
+    net_worth_negative_share_band: tuple[float, float],
+    net_worth_nonzero_share_band: tuple[float, float],
+    net_worth_positive_share_band: tuple[float, float],
+    scf_source_share_band: tuple[float, float],
+    stock_nonzero_share_band: tuple[float, float],
 ) -> GateResult:
     """Require financial assets and net worth to carry plausible distributions.
 
@@ -1953,7 +1967,15 @@ def us_scf_wealth_signal_gate(
             },
         )
 
-    summary = us_scf_wealth_summary(frame)
+    summary = us_scf_wealth_summary(
+        frame,
+        bank_nonzero_share_band=bank_nonzero_share_band,
+        bond_nonzero_share_band=bond_nonzero_share_band,
+        net_worth_negative_share_band=net_worth_negative_share_band,
+        net_worth_nonzero_share_band=net_worth_nonzero_share_band,
+        net_worth_positive_share_band=net_worth_positive_share_band,
+        stock_nonzero_share_band=stock_nonzero_share_band,
+    )
     failures: list[str] = []
     for column, count in summary["unique_counts"].items():
         if count < 2:
@@ -1962,9 +1984,9 @@ def us_scf_wealth_signal_gate(
                 "financial-asset surface carries no signal."
             )
     for share_key, band, label in (
-        ("bank_account_assets_nonzero_share", _BANK_NONZERO_SHARE_BAND, "bank"),
-        ("stock_assets_nonzero_share", _STOCK_NONZERO_SHARE_BAND, "stock"),
-        ("bond_assets_nonzero_share", _BOND_NONZERO_SHARE_BAND, "bond"),
+        ("bank_account_assets_nonzero_share", bank_nonzero_share_band, "bank"),
+        ("stock_assets_nonzero_share", stock_nonzero_share_band, "stock"),
+        ("bond_assets_nonzero_share", bond_nonzero_share_band, "bond"),
     ):
         share = float(summary[share_key])
         low, high = band
@@ -1982,17 +2004,17 @@ def us_scf_wealth_signal_gate(
     for share_key, band, label in (
         (
             "net_worth_nonzero_share",
-            _NET_WORTH_NONZERO_SHARE_BAND,
+            net_worth_nonzero_share_band,
             "nonzero",
         ),
         (
             "net_worth_positive_share",
-            _NET_WORTH_POSITIVE_SHARE_BAND,
+            net_worth_positive_share_band,
             "positive",
         ),
         (
             "net_worth_negative_share",
-            _NET_WORTH_NEGATIVE_SHARE_BAND,
+            net_worth_negative_share_band,
             "negative",
         ),
     ):
@@ -2045,7 +2067,7 @@ def us_scf_wealth_signal_gate(
             scf_share = (
                 float(scf_count / household_count) if household_count else float("nan")
             )
-            low, high = _SCF_SOURCE_SHARE_BAND
+            low, high = scf_source_share_band
             if not np.isfinite(scf_share) or not low <= scf_share <= high:
                 failures.append(
                     f"SCF household source share {scf_share:.3f} outside seeded "
