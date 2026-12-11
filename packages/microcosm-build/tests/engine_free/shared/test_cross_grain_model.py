@@ -8,7 +8,9 @@ operator, each off by default:
   the default refuses the pass;
 - ``expected_members`` refuses a leg of a target that does not hold exactly
   its declared members;
-- a bridge selector makes one bridge for each pair of targets.
+- a bridge selector makes one bridge for each pair of targets;
+- a target can be the higher side of several bridges and the lower side of
+  one: a chain of tiers, or two child sets under one parent, in one call.
 
 ``test_cross_grain_reference.py`` holds the default path to the operator as
 it stands on ``main``, bit for bit.
@@ -20,6 +22,8 @@ import math
 
 import pandas as pd
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
 from microcosm.build.cross_grain import (
     CrossGrainBridge,
@@ -428,3 +432,179 @@ def test_selected_bridges_run_on_the_operator() -> None:
     }
     assert values[("A1", "cd:agi")] == pytest.approx(51.0)
     assert values[("D1", "cd:qbid")] == 50.0
+
+
+# A chain of tiers, and two child sets under one parent (microcosm#1760). The
+# nation controls its states; each state controls its districts and its
+# counties, which do not nest in each other. One call must give what the
+# tiers give when each runs on the rows the tier above it left, and a child
+# set must never move its parent: a run that adds counties keeps every other
+# row.
+
+_TIER_SIGNATURES = {
+    target: _signature(target) for target in ("national", "state", "district", "county")
+}
+_NATION_TO_STATE = CrossGrainBridge(
+    "nation_vs_state", "one quantity", ("national",), "state"
+)
+_STATE_TO_COUNTY = CrossGrainBridge(
+    "state_vs_county", "one quantity", ("state",), "county"
+)
+
+
+def _tier_rule(states, bridges) -> CrossGrainRule:
+    return CrossGrainRule(
+        grain_precedence=("nation", "state", "district", "county"),
+        signature_fields=("concept", "filters"),
+        bridges=tuple(bridges),
+        leg_of_area=lambda area: area[0],
+        parent_geography_legs={
+            "N": tuple(states),
+            **{state: (state,) for state in states},
+        },
+        control_grains=("nation", "state"),
+    )
+
+
+def _tier_rows(national, states, districts, counties) -> pd.DataFrame:
+    rows = [] if national is None else [("nation", "N", "national", national)]
+    rows += [("state", state, "state", value) for state, value in states.items()]
+    rows += [
+        ("district", f"{state}{index}", "district", value)
+        for state, values in districts.items()
+        for index, value in enumerate(values, start=1)
+    ]
+    rows += [
+        ("county", f"{state}c{index}", "county", value)
+        for state, values in counties.items()
+        for index, value in enumerate(values, start=1)
+    ]
+    return pd.DataFrame(rows, columns=["grain", "geography_id", "target_id", "value"])
+
+
+def _values(frame: pd.DataFrame) -> dict[tuple[str, str], float]:
+    return {
+        (grain, area): float(value)
+        for grain, area, value in zip(
+            frame["grain"], frame["geography_id"], frame["value"], strict=True
+        )
+    }
+
+
+_TIER_VALUE = st.floats(
+    min_value=1.0, max_value=1e6, allow_nan=False, allow_infinity=False
+)
+
+
+@st.composite
+def _tiers(draw):
+    states = sorted(draw(st.sets(st.sampled_from(_STATES), min_size=1, max_size=4)))
+    children = st.lists(_TIER_VALUE, min_size=1, max_size=3)
+    return (
+        draw(_TIER_VALUE),
+        {state: draw(_TIER_VALUE) for state in states},
+        {state: draw(children) for state in states},
+        {state: draw(children) for state in states},
+    )
+
+
+@settings(max_examples=200, deadline=None)
+@given(tiers=_tiers(), with_counties=st.booleans(), band=st.booleans())
+# Two child sets under each state.
+@example(
+    tiers=(
+        300.0,
+        {"A": 100.0, "B": 150.0},
+        {"A": [30.0, 70.0], "B": [50.0, 50.0]},
+        {"A": [10.0, 90.0], "B": [100.0]},
+    ),
+    with_counties=True,
+    band=False,
+)
+# One state's districts are twice its total, far from the median factor: that
+# leg is unbound in the chain as it is in its own tier.
+@example(
+    tiers=(
+        500.0,
+        dict.fromkeys("ABCDE", 100.0),
+        {**{state: [50.0, 50.0] for state in "ABCD"}, "E": [25.0, 25.0]},
+        {state: [100.0] for state in "ABCDE"},
+    ),
+    with_counties=False,
+    band=True,
+)
+def test_one_call_is_the_tiers_run_top_down(tiers, with_counties, band) -> None:
+    national, states, districts, counties = tiers
+    counties = counties if with_counties else {}
+    names = tuple(states)
+    district_bridge = CrossGrainBridge(
+        "state_vs_district",
+        "one quantity",
+        ("state",),
+        "district",
+        **({**_MEDIAN_BAND, "out_of_bound": "unbind"} if band else {}),
+    )
+    child_bridges = ((districts, district_bridge), (counties, _STATE_TO_COUNTY))
+    bridges = (
+        _NATION_TO_STATE,
+        *(bridge for children, bridge in child_bridges if children),
+    )
+    one, _ = apply_cross_grain_reconciliation(
+        _tier_rows(national, states, districts, counties),
+        ("national", "state"),
+        _TIER_SIGNATURES,
+        _tier_rule(names, bridges),
+    )
+
+    top, _ = apply_cross_grain_reconciliation(
+        _tier_rows(national, states, {}, {}),
+        ("national", "state"),
+        _TIER_SIGNATURES,
+        _tier_rule(names, (_NATION_TO_STATE,)),
+    )
+    expected = _values(top)
+    scaled = {
+        area: value for (grain, area), value in expected.items() if grain == "state"
+    }
+    for children, bridge in child_bridges:
+        if not children:
+            continue
+        tier, _ = apply_cross_grain_reconciliation(
+            _tier_rows(
+                None,
+                scaled,
+                children if bridge is district_bridge else {},
+                children if bridge is _STATE_TO_COUNTY else {},
+            ),
+            ("state",),
+            _TIER_SIGNATURES,
+            _tier_rule(names, (bridge,)),
+        )
+        expected.update(_values(tier))
+    assert _values(one) == expected
+
+    if counties:
+        without, _ = apply_cross_grain_reconciliation(
+            _tier_rows(national, states, districts, {}),
+            ("national", "state"),
+            _TIER_SIGNATURES,
+            _tier_rule(names, bridges[:2]),
+        )
+        assert _values(without) == {
+            key: value for key, value in _values(one).items() if key[0] != "county"
+        }
+
+
+def test_a_target_under_two_controls_is_refused_in_a_chain() -> None:
+    """A chain lets a target be the higher side of many bridges, the lower of one."""
+
+    second_control = CrossGrainBridge(
+        "other_vs_state", "one quantity", ("other",), "state"
+    )
+    with pytest.raises(ValueError, match="matched by two bridges"):
+        apply_cross_grain_reconciliation(
+            _tier_rows(10.0, {"A": 5.0}, {"A": [5.0]}, {}),
+            ("national", "state"),
+            {**_TIER_SIGNATURES, "other": _signature("other")},
+            _tier_rule(("A",), (_NATION_TO_STATE, second_control)),
+        )
