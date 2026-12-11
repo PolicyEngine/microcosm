@@ -1,0 +1,1 @@
+The engine-free CI job runs on four pytest workers instead of two, the runner's four vCPUs (microcosm#2006). Engine-free tests that only read a packaged spec bundle now share one `load_bundle` per pytest process through `test_support.microcosm_build.packaged_bundles.packaged_bundle`, instead of each module loading the US bundle again (about a minute each on a runner).
