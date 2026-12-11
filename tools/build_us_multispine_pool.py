@@ -86,10 +86,17 @@ from microcosm.build.spec_engine import (
 from microcosm.build.spec_engine.battery_semantics import (
     project_battery_legacy_contract,
 )
+from microcosm.build.us_runtime.acs_bedrooms import (
+    acs_bedroom_contract_identity,
+    prepare_acs_bedroom_donor,
+)
 from microcosm.build.us_runtime.acs_income_universe import (
     acs_pums_earnings_universe_contract_identity,
 )
-from microcosm.build.us_runtime.acs_inputs import map_acs_native_inputs
+from microcosm.build.us_runtime.acs_inputs import (
+    AcsNativeInputResult,
+    map_acs_native_inputs,
+)
 from microcosm.build.us_runtime.acs_pums import (
     AcsPumsSource,
     build_acs_pums_unit_frame,
@@ -329,6 +336,8 @@ POOL_STAGE_CHECKPOINT_SCHEMA_VERSION = 1
 # 7: Stacked primary-PUF output universes are explicit. Earlier envelopes can
 #    contain nulls outside the PUF clone for an output declared over the whole
 #    pool and therefore cannot resume safely even when their bank is reusable.
+# 8: The pre-clone housing callback fills CPS bedrooms from the full mapped
+#    ACS-2024 donor. Earlier materializations lack this input and are stale.
 #
 # Bump this version whenever any producer above changes a stage output without
 # changing one of the explicit identity fields below. In particular, adding,
@@ -343,7 +352,7 @@ POOL_STAGE_CHECKPOINT_SCHEMA_VERSION = 1
 # normalizes that logical view in memory. Moving between those encodings does
 # not change a producer's scalar output and therefore does not advance this
 # ledger; changing string values or the canonical logical dtype policy does.
-POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION = 7
+POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION = 8
 
 _PRIMARY_QRF_N_ESTIMATORS = 100
 _ACS_TRANSFER_N_ESTIMATORS = 100
@@ -374,6 +383,7 @@ _STACKED_PIPELINE = "us-stacked-pool"
 _STACKED_CHECKPOINT_IDENTITY_ARTIFACT_KIND = (
     "populace_us_stacked_pool_checkpoint_identity"
 )
+# Version 14 binds the full ACS-2024 bedroom donor and pre-clone CPS draw.
 # Version 13 binds the portable authenticated primary-QRF worker identity.
 # Version 12 binds the post-assembly household geography assignment authority,
 # target vintage, algorithm, operator order, and seed.  Earlier checkpoints
@@ -382,7 +392,7 @@ _STACKED_CHECKPOINT_IDENTITY_ARTIFACT_KIND = (
 # Earlier checkpoints must rebuild rather than resume with a nullable
 # s_corp_income leaf. Version 10 bound the complete late-resource semantics and
 # corrected outer order (the primary PUF callback is nested inside the DAG).
-_STACKED_CHECKPOINT_MATERIALIZER_VERSION = 13
+_STACKED_CHECKPOINT_MATERIALIZER_VERSION = 14
 _STACKED_RELEASE_ID_PATTERN = re.compile(
     r"^populace-us-2024-stacked-f(?:001|004|010|025|100)-s[0-9]+-"
     r"asec[0-9]+-acs[0-9]+-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$"
@@ -522,6 +532,7 @@ class _LoadedInputs:
     asec: Frame
     acs: Frame
     acs_rent_donor: pd.DataFrame
+    acs_bedroom_donor: pd.DataFrame
     puf_donor: pd.DataFrame
     asec_raw_stage_checkpoint: Mapping[str, object]
     acs_build: Mapping[str, object]
@@ -1581,6 +1592,36 @@ def _validate_checkpoint_path_layout(
         )
 
 
+def _load_mapped_acs(
+    args: argparse.Namespace,
+    *,
+    acs_source_manifest: AcsSourceManifest,
+) -> tuple[AcsNativeInputResult, dict[str, object]]:
+    """Load the full verified ACS source, shared by fresh and resumed donors."""
+    acs_source = AcsPumsSource(
+        household_zip=args.acs_household_zip,
+        person_zip=args.acs_person_zip,
+        vintage=acs_source_manifest.vintage,
+    )
+    acs_frame, acs_build = build_acs_pums_unit_frame(acs_source)
+    mapped_acs = map_acs_native_inputs(acs_frame)
+    return mapped_acs, acs_build
+
+
+def _load_acs_bedroom_donor(
+    args: argparse.Namespace,
+    *,
+    acs_source_manifest: AcsSourceManifest,
+) -> pd.DataFrame:
+    """Rebuild the full donor on assembled resume, never from sampled rows."""
+    mapped_acs, _acs_build = _load_mapped_acs(
+        args, acs_source_manifest=acs_source_manifest
+    )
+    return prepare_acs_bedroom_donor(
+        mapped_acs.frame, vintage=acs_source_manifest.vintage
+    )
+
+
 def _load_inputs(
     args: argparse.Namespace,
     *,
@@ -1589,19 +1630,19 @@ def _load_inputs(
     asec, asec_raw_stage_checkpoint = load_asec_raw_stage_checkpoint(
         args.asec_raw_stage_h5
     )
-    acs_source = AcsPumsSource(
-        household_zip=args.acs_household_zip,
-        person_zip=args.acs_person_zip,
-        vintage=acs_source_manifest.vintage,
+    mapped_acs, acs_build = _load_mapped_acs(
+        args, acs_source_manifest=acs_source_manifest
     )
-    acs_frame, acs_build = build_acs_pums_unit_frame(acs_source)
-    mapped_acs = map_acs_native_inputs(acs_frame)
+    acs_bedroom_donor = prepare_acs_bedroom_donor(
+        mapped_acs.frame, vintage=acs_source_manifest.vintage
+    )
     acs_rent_donor = load_acs_2022_rent_donor(args.acs_rent_h5)
     puf_donor, donor_build = _load_puf_donor(args)
     return _LoadedInputs(
         asec=asec,
         acs=mapped_acs.frame,
         acs_rent_donor=acs_rent_donor,
+        acs_bedroom_donor=acs_bedroom_donor,
         puf_donor=puf_donor,
         asec_raw_stage_checkpoint=asec_raw_stage_checkpoint,
         acs_build=acs_build,
@@ -1724,6 +1765,7 @@ def _pool_checkpoint_base_identity(
             for role, pin in sorted(verified_inputs.items())
         },
         "pool_code": {
+            "acs_bedroom_contract": acs_bedroom_contract_identity(),
             "operator_order": list(POOL_OPERATOR_ORDER),
             "household_mass_shares": dict(POOL_HOUSEHOLD_MASS_SHARES),
             "pre_clone_source_operator_order": list(
@@ -1975,6 +2017,7 @@ def _stacked_checkpoint_base_identity(
         "geography_assignment": geography,
         "stacked_authority": stacked_spine_authority_receipt(),
         "pool_code": {
+            "acs_bedroom_contract": acs_bedroom_contract_identity(),
             "operator_order": list(_stacked_operator_order_for_contract(geography)),
             "pre_clone_source_operator_order": list(
                 POOL_PRE_CLONE_SOURCE_OPERATOR_ORDER
@@ -4469,6 +4512,7 @@ def build_multispine_pool(
     *,
     puf_donor: pd.DataFrame | None,
     acs_rent_donor: pd.DataFrame | None = None,
+    acs_bedroom_donor: pd.DataFrame | None = None,
     primary_qrf_checkpoint_dir: Path,
     acs_transfer_checkpoint_dir: Path | None = None,
     checkpoint_identity: Mapping[str, object] | None = None,
@@ -4556,6 +4600,11 @@ def build_multispine_pool(
                 return prepare_multispine_source_inputs_for_clone(
                     frame,
                     acs_rent_donor=acs_rent_donor,
+                    **(
+                        {"acs_bedroom_donor": acs_bedroom_donor}
+                        if acs_bedroom_donor is not None
+                        else {}
+                    ),
                 )
 
         else:
@@ -4827,6 +4876,7 @@ def build_stacked_pool(
     release_id: str,
     puf_donor: pd.DataFrame | None,
     acs_rent_donor: pd.DataFrame | None,
+    acs_bedroom_donor: pd.DataFrame | None = None,
     primary_qrf_checkpoint_dir: Path,
     acs_transfer_checkpoint_dir: Path,
     checkpoint_identity: Mapping[str, object],
@@ -4990,6 +5040,11 @@ def build_stacked_pool(
         prepared = prepare_multispine_source_inputs_for_clone(
             current,
             acs_rent_donor=acs_rent_donor,
+            **(
+                {"acs_bedroom_donor": acs_bedroom_donor}
+                if acs_bedroom_donor is not None
+                else {}
+            ),
         )
         validate_stacked_spine_frame(
             prepared.frame,
@@ -6355,6 +6410,7 @@ def _main_legacy(args: argparse.Namespace) -> int:
     asec: Frame | None = None
     acs: Frame | None = None
     acs_rent_donor: pd.DataFrame | None = None
+    acs_bedroom_donor: pd.DataFrame | None = None
     puf_donor: pd.DataFrame | None = None
     source_native_inputs: Mapping[str, Mapping[str, Mapping[str, Any]]] | None = None
     if resume is None:
@@ -6363,10 +6419,14 @@ def _main_legacy(args: argparse.Namespace) -> int:
         asec = loaded.asec
         acs = loaded.acs
         acs_rent_donor = loaded.acs_rent_donor
+        acs_bedroom_donor = loaded.acs_bedroom_donor
         puf_donor = loaded.puf_donor
         source_native_inputs = {"acs": loaded.acs_native_inputs}
     elif resume.stage == "assembled":
         acs_rent_donor = load_acs_2022_rent_donor(args.acs_rent_h5)
+        acs_bedroom_donor = _load_acs_bedroom_donor(
+            args, acs_source_manifest=acs_source_manifest
+        )
         puf_donor, _puf_build = _load_puf_donor(args)
         _validate_resumed_puf_donor(
             puf_donor,
@@ -6378,6 +6438,7 @@ def _main_legacy(args: argparse.Namespace) -> int:
         acs,
         puf_donor=puf_donor,
         acs_rent_donor=acs_rent_donor,
+        acs_bedroom_donor=acs_bedroom_donor,
         primary_qrf_checkpoint_dir=outputs.primary_qrf_checkpoint_dir,
         acs_transfer_checkpoint_dir=outputs.acs_transfer_checkpoint_dir,
         checkpoint_identity=checkpoint_store.base_identity,
@@ -6749,6 +6810,7 @@ def _main_stacked(args: argparse.Namespace) -> int:
         stack_receipt: Mapping[str, object] | None = None
         puf_donor: pd.DataFrame | None = None
         acs_rent_donor: pd.DataFrame | None = None
+        acs_bedroom_donor: pd.DataFrame | None = None
         geography_assignment_receipt: Mapping[str, object] | None = None
         if checkpoint_identity is not None:
             checkpoint_store = _PoolStageCheckpointStore(
@@ -6787,6 +6849,9 @@ def _main_stacked(args: argparse.Namespace) -> int:
                     )
                 if resume.stage == "assembled":
                     acs_rent_donor = load_acs_2022_rent_donor(args.acs_rent_h5)
+                    acs_bedroom_donor = _load_acs_bedroom_donor(
+                        args, acs_source_manifest=acs_source_manifest
+                    )
                     puf_donor, _puf_donor_build = _load_puf_donor(args)
                     _validate_resumed_puf_donor(
                         puf_donor,
@@ -6855,6 +6920,7 @@ def _main_stacked(args: argparse.Namespace) -> int:
             stack_receipt = stack.receipt
             puf_donor = loaded.puf_donor
             acs_rent_donor = loaded.acs_rent_donor
+            acs_bedroom_donor = loaded.acs_bedroom_donor
             checkpoint_identity = _stacked_checkpoint_base_identity(
                 verified_inputs,
                 stack_receipt=stack_receipt,
@@ -6899,6 +6965,7 @@ def _main_stacked(args: argparse.Namespace) -> int:
             release_id=state.build_id,
             puf_donor=puf_donor,
             acs_rent_donor=acs_rent_donor,
+            acs_bedroom_donor=acs_bedroom_donor,
             primary_qrf_checkpoint_dir=outputs.primary_qrf_checkpoint_dir,
             acs_transfer_checkpoint_dir=outputs.acs_transfer_checkpoint_dir,
             checkpoint_identity=checkpoint_store.base_identity,

@@ -279,6 +279,7 @@
     "derive_operator_order",
     "auxiliary_operations",
     "qbi_reconciliation",
+    "acs_bedroom_contract",
     "simulation_household_batch_size"
    ],
    "properties": {
@@ -296,8 +297,32 @@
        "const": "populace_us_stacked_pool_checkpoint_identity"
       },
       "schema_version": {"const": 1},
-      "materializer_version": {"const": 13},
+      "materializer_version": {"const": 14},
       "pipeline": {"const": "us-stacked-pool"}
+     }
+    },
+    "acs_bedroom_contract": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "schema_version",
+      "donor",
+      "predictors",
+      "rent_rank",
+      "classifier",
+      "draw",
+      "application",
+      "sha256"
+     ],
+     "properties": {
+      "schema_version": {"const": 1},
+      "donor": {"type": "object", "minProperties": 1},
+      "predictors": {"type": "object", "minProperties": 1},
+      "rent_rank": {"type": "object", "minProperties": 1},
+      "classifier": {"type": "object", "minProperties": 1},
+      "draw": {"type": "object", "minProperties": 1},
+      "application": {"type": "object", "minProperties": 1},
+      "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
      }
     },
     "stacked_operator_order": {"$ref": "#/$defs/operator_order"},

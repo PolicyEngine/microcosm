@@ -3,11 +3,15 @@
 The pool coordinator supplies the CPS evidence projection; this kernel does
 not infer eligibility from source or support-channel labels. An optional
 household mask restricts the entire cohort, including its rent ranks. Native
-bedroom cells are never replaced. Wiring, checkpoint invalidation and pool
-gates belong to the integration increment, not the shared rent stage.
+bedroom cells are never replaced. The pool coordinator owns wiring, checkpoint
+invalidation and completeness diagnostics; the shared rent stage is unchanged.
 """
 
 from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import asdict
 
 import numpy as np
 import pandas as pd
@@ -24,6 +28,7 @@ from microcosm.frame import US_SCHEMA, Frame
 
 __all__ = [
     "CPS_BEDROOM_DRAW_SALT",
+    "acs_bedroom_contract_identity",
     "prepare_acs_bedroom_donor",
     "with_cps_bedrooms",
     "within_state_rent_ranks",
@@ -39,6 +44,88 @@ _COMMON_PREDICTORS = (
 )
 _RENT_PREDICTORS = ("rent_rank", "rent_missing")
 _WEIGHT = "household_weight"
+
+
+def _bedroom_classifier(seed: int) -> CategoricalClassifier:
+    return CategoricalClassifier(
+        categorical_predictors=("state_fips", "tenure"),
+        boosted=BoostedClassifierSettings(early_stopping=False),
+        unseen_categories="ignore",
+        seed=seed,
+    )
+
+
+def acs_bedroom_contract_identity() -> dict[str, object]:
+    """Bind the pool donor and draw semantics without reading survey records.
+
+    The checkpoint's verified ACS household/person input pins identify the
+    donor bytes. This contract describes their interpretation and the fit;
+    the pool materializer ledger invalidates changes to producer kernels.
+    """
+    model = _bedroom_classifier(seed=0)
+    body = {
+        "schema_version": 1,
+        "donor": {
+            "vintage": ACS_2024_1YR_VINTAGE,
+            "verified_input_roles": ["acs_household", "acs_person"],
+            "preparation": "full_native_mapped_acs_before_pool_sampling",
+            "eligibility": "TYPEHUGQ=1; NP>0; finite WGTP>0; observed BDSP; FBDSP=0",
+            "weight": "raw_WGTP",
+            "support": "observed_integer_BDSP_0_through_99_without_topcode_collapse",
+            "fit_order": "SERIALNO",
+            "source_year": "every_eligible_member_2024_when_present",
+        },
+        "predictors": {
+            "common": list(_COMMON_PREDICTORS),
+            "renter_additions": list(_RENT_PREDICTORS),
+            "tenure": "owners_combined; renters_separate; no_cash_separate",
+            "children": "age_under_18",
+        },
+        "rent_rank": {
+            "formula": "(weight_below + weight_at_tie / 2) / observed_rent_weight",
+            "scope": "within_survey_and_state_entire_eligible_renter_cohort",
+            "acs_amount": "acs_monthly_contract_rent",
+            "cps_amount": "head_annual_pre_subsidy_rent",
+            "missing": "exclude_from_mass; rank=0.5; indicator=1",
+            "zero": "observed",
+            "negative_or_infinite": "refuse",
+        },
+        "classifier": {
+            "cohorts": ["nonrenters", "renters"],
+            "missing_cohort": "refuse",
+            "boosted_weight": model.boosted_weight,
+            "boosted": asdict(model.boosted),
+            "logit": asdict(model.logit),
+            "categorical_predictors": list(model.categorical_predictors),
+            "arcsinh_scales": dict(model.arcsinh_scales),
+            "unseen_categories": model.unseen_categories,
+        },
+        "draw": {
+            "method": "predict_from_uniforms",
+            "uniforms": "stable_identity_uniforms",
+            "stream": CPS_BEDROOM_DRAW_SALT,
+            "identity": "household_source_id_else_household_id; unique_integers",
+            "seed": "POOL_RANDOM_SEED",
+        },
+        "application": {
+            "order": "after_housing_tenure_and_rent_before_cloning",
+            "projection": "nonblank_PERIDNUM; merge_declared_outputs_by_entity_id",
+            "eligibility": (
+                "known_tenure; positive_integer_state; observed_nonnegative_ages; "
+                "observed_head_flags; exactly_one_head; finite_nonnegative_weight; "
+                "TYPEHUGQ_missing_or_1"
+            ),
+            "fill": "missing_CPS_bedrooms_only",
+            "preservation": "native_ACS_including_allocated_values_and_GQ_nulls",
+            "clones": "inherit_preclone_draw",
+        },
+    }
+    digest = hashlib.sha256(
+        json.dumps(
+            body, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode()
+    ).hexdigest()
+    return {**body, "sha256": digest}
 
 
 def _require(table: pd.DataFrame, columns: tuple[str, ...]) -> None:
@@ -349,12 +436,9 @@ def with_cps_bedrooms(
         if fit_rows.empty:
             raise ValueError("ACS bedroom donor lacks the requested tenure cohort.")
         predictors = [*_COMMON_PREDICTORS, *(_RENT_PREDICTORS if renter else ())]
-        fitted = CategoricalClassifier(
-            categorical_predictors=("state_fips", "tenure"),
-            boosted=BoostedClassifierSettings(early_stopping=False),
-            unseen_categories="ignore",
-            seed=seed,
-        ).fit(fit_rows, predictors=predictors, targets=["bedrooms"], weights=_WEIGHT)
+        fitted = _bedroom_classifier(seed).fit(
+            fit_rows, predictors=predictors, targets=["bedrooms"], weights=_WEIGHT
+        )
         predicted = fitted.predict_from_uniforms(
             features.loc[recipients], uniforms[recipients]
         )["bedrooms"].to_numpy()

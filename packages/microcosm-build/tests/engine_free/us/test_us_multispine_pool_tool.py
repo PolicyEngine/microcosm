@@ -531,6 +531,55 @@ def test_pool_checkpoint_identity_binds_late_producer_schedule(
     )
 
 
+@pytest.mark.parametrize("route", ["pool", "stacked"])
+@pytest.mark.parametrize(
+    "contract_part",
+    ["donor", "predictors", "rent_rank", "classifier", "draw", "application"],
+)
+def test_pool_checkpoint_identity_binds_bedroom_donor_and_operator_semantics(
+    pool_tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    route: str,
+    contract_part: str,
+) -> None:
+    verified = _verified_inputs_fixture(pool_tool, tmp_path / "pins")
+    monkeypatch.setattr(
+        pool_tool,
+        "pool_remaining_stage_input_manifest_receipt",
+        lambda: {"fixture": "remaining-stage manifest"},
+    )
+
+    def identity():
+        if route == "pool":
+            return pool_tool._pool_checkpoint_base_identity(
+                verified, policyengine_us_version="fixture"
+            )
+        return pool_tool._stacked_checkpoint_base_identity(
+            verified,
+            stack_receipt={"sample_fraction": 0.01, "sample_seed": 578},
+            sample_fraction=0.01,
+            sample_seed=578,
+            clone_attachment_fraction=1.0,
+            clone_attachment_seed=578,
+            policyengine_us_version="fixture",
+        )
+
+    current = identity()
+    contract = pool_tool.acs_bedroom_contract_identity()
+    assert current["pool_code"]["acs_bedroom_contract"] == contract
+    assert contract["donor"]["vintage"] == 2024
+    assert contract["donor"]["verified_input_roles"] == ["acs_household", "acs_person"]
+    assert contract["draw"]["stream"] == "cps_bedrooms_from_acs_2024"
+    assert contract["classifier"]["boosted"]["early_stopping"] is False
+    changed = copy.deepcopy(contract)
+    changed[contract_part]["fixture_semantics_change"] = True
+    monkeypatch.setattr(pool_tool, "acs_bedroom_contract_identity", lambda: changed)
+    assert pool_tool._pool_checkpoint_identity_sha256(
+        identity()
+    ) != pool_tool._pool_checkpoint_identity_sha256(current)
+
+
 def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -998,6 +1047,7 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert positional == (loaded.asec, loaded.acs)
     assert keywords["puf_donor"] is loaded.puf_donor
     assert keywords["acs_rent_donor"] is loaded.acs_rent_donor
+    assert keywords["acs_bedroom_donor"] is loaded.acs_bedroom_donor
     assert keywords["source_native_inputs"] == {"acs": loaded.acs_native_inputs}
     assert keywords["resume"] is None
     assert callable(keywords["checkpoint"])
@@ -1009,7 +1059,7 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     manifest = pool_tool._read_json_object(outputs.manifest)
     diagnostics = pool_tool._read_json_object(outputs.agreement_diagnostics)
     assert pool_tool.POOL_MANIFEST_SCHEMA_VERSION == 10
-    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 7
+    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 8
     assert manifest["schema_version"] == 4
     assert diagnostics["schema_version"] == 4
     assert "materializer_version" not in manifest["pool_h5"]
@@ -1692,6 +1742,120 @@ def test_pool_imputation_binds_and_publishes_acs_target_bank(
     )
     assert observed["transfer_target_bank"] is observed["bank"]
     assert result.receipt["acs_qrf_transfer"]["target_bank"] == bank_receipt
+
+
+def test_pool_loads_full_mapped_acs_bedroom_donor_on_fresh_and_resume_paths(
+    pool_tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    args = pool_tool._parser().parse_args(_stacked_main_argv(tmp_path))
+    source_manifest = pool_tool.load_acs_source_manifest()
+    raw = _many_household_source_frame(count=100)
+    mapped = _many_household_source_frame(count=100, measured_offset=1000.0)
+    donor = pd.DataFrame({"bedrooms": np.resize([0, 2, 99], 100)})
+    prepared_frames: list[Frame] = []
+
+    monkeypatch.setattr(
+        pool_tool, "load_asec_raw_stage_checkpoint", lambda _path: (_source_frame(), {})
+    )
+    monkeypatch.setattr(pool_tool, "AcsPumsSource", lambda **kwargs: object())
+    monkeypatch.setattr(
+        pool_tool, "build_acs_pums_unit_frame", lambda _source: (raw, {})
+    )
+    monkeypatch.setattr(
+        pool_tool,
+        "map_acs_native_inputs",
+        lambda frame: SimpleNamespace(frame=mapped, native_inputs={}),
+    )
+    monkeypatch.setattr(
+        pool_tool, "load_acs_2022_rent_donor", lambda _path: pd.DataFrame()
+    )
+    monkeypatch.setattr(
+        pool_tool, "_load_puf_donor", lambda _args: (pd.DataFrame(), {})
+    )
+
+    def prepare(frame, *, vintage=2024):
+        assert frame is mapped
+        assert vintage == 2024
+        assert frame.n("household") == 100
+        prepared_frames.append(frame)
+        return donor
+
+    monkeypatch.setattr(pool_tool, "prepare_acs_bedroom_donor", prepare)
+    fresh = pool_tool._load_inputs(args, acs_source_manifest=source_manifest)
+    resumed_donor = pool_tool._load_acs_bedroom_donor(
+        args, acs_source_manifest=source_manifest
+    )
+
+    assert fresh.acs is mapped
+    assert fresh.acs_bedroom_donor is donor
+    assert resumed_donor is donor
+    assert prepared_frames == [mapped, mapped]
+
+
+def test_stacked_main_carries_full_bedroom_donor_through_assembled_resume(
+    pool_tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        pool_tool,
+        "pool_remaining_stage_input_manifest_receipt",
+        lambda: {"fixture": "remaining-stage manifest"},
+    )
+    order, _ = _install_stacked_entrypoint_stubs(
+        pool_tool, monkeypatch, tmp_path, terminal="error"
+    )
+    real_load = pool_tool._load_inputs
+    real_resume_donor = pool_tool._load_acs_bedroom_donor
+    real_build = pool_tool.build_stacked_pool
+    loaded_donors: list[pd.DataFrame] = []
+    resumed_donors: list[pd.DataFrame] = []
+    build_calls: list[dict[str, object]] = []
+
+    def load(*args, **kwargs):
+        loaded = real_load(*args, **kwargs)
+        loaded_donors.append(loaded.acs_bedroom_donor)
+        return loaded
+
+    def resume_donor(*args, **kwargs):
+        donor = real_resume_donor(*args, **kwargs)
+        resumed_donors.append(donor)
+        return donor
+
+    def build(frame, **kwargs):
+        assert frame.n("household") == 2
+        assert len(kwargs["acs_bedroom_donor"]) == 100
+        build_calls.append(kwargs)
+        return real_build(frame, **kwargs)
+
+    monkeypatch.setattr(pool_tool, "_load_inputs", load)
+    monkeypatch.setattr(pool_tool, "_load_acs_bedroom_donor", resume_donor)
+    monkeypatch.setattr(pool_tool, "build_stacked_pool", build)
+    predecessor = None
+    for _ in range(2):
+        # The existing fixture stops at the PUF pass, after the assembled
+        # checkpoint has become durable and before any engine execution.
+        with pytest.raises(RuntimeError, match="fixture stacked error"):
+            pool_tool.main(_stacked_main_argv(tmp_path, predecessor=predecessor))
+        rows = [
+            load_logbook_row(path)
+            for path in (tmp_path / "logbook-spool").glob("*.json")
+        ]
+        predecessor = next(
+            row.row_digest for row in rows if row.prev_row_digest == predecessor
+        )
+
+    assert len(loaded_donors) == len(resumed_donors) == 1
+    assert len(build_calls) == 2
+    assert build_calls[0]["resume"] is None
+    assert build_calls[1]["resume"].stage == "assembled"
+    assert build_calls[0]["acs_bedroom_donor"] is loaded_donors[0]
+    assert build_calls[1]["acs_bedroom_donor"] is resumed_donors[0]
+    pd.testing.assert_frame_equal(loaded_donors[0], resumed_donors[0])
+    assert order.count("stack") == 1
+    assert order.count("prepare") == 2
 
 
 def test_production_pool_wires_source_preparation_into_clone_stage(
@@ -2783,7 +2947,7 @@ def test_tail_support_contract_identity_mutation_rebuilds_pool_checkpoints(
     assert changed_store.load_deepest() is None
 
 
-@pytest.mark.parametrize("legacy_version", (1, 2, 3, 4, 5, 6))
+@pytest.mark.parametrize("legacy_version", (1, 2, 3, 4, 5, 6, 7))
 def test_legacy_pool_materializer_artifacts_fail_closed_with_named_receipts(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -2816,9 +2980,9 @@ def test_legacy_pool_materializer_artifacts_fail_closed_with_named_receipts(
             assert manifest["identity"]["materializer_version"] == legacy_version
     capsys.readouterr()
 
-    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 7
+    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 8
     current_store = _checkpoint_fixture_store(pool_tool, checkpoint_root)
-    assert current_store.base_identity["materializer_version"] == 7
+    assert current_store.base_identity["materializer_version"] == 8
     assert current_store.load_deepest() is None
 
     output = capsys.readouterr().out

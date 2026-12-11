@@ -411,7 +411,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # compiled clauses of each local mode replace its built population
             # entry, and the ladder population's source text changes
             # (microcosm#1760, decision 4).
-            "spec_sha256": 'eac3e286a72270cfb35e7c39688654827ad8638a58d5e12437c2ddd035132a82',
+            "spec_sha256": "eac3e286a72270cfb35e7c39688654827ad8638a58d5e12437c2ddd035132a82",
         },
     }
 
@@ -918,7 +918,7 @@ def test_stacked_checkpoint_identity_binds_both_scale_controls_and_manifest(
         assert changed_store.load_deepest() is None
 
 
-def test_stacked_checkpoint_identity_binds_v13_semantic_contracts(
+def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -951,7 +951,7 @@ def test_stacked_checkpoint_identity_binds_v13_semantic_contracts(
 
     current = identity()
     pool_code = current["pool_code"]
-    assert current["materializer_version"] == 13
+    assert current["materializer_version"] == 14
     assert current["stacked_authority"]["version"] == 12
     assert current["geography_assignment"] == (
         pool_tool._stacked_geography_assignment_contract()
@@ -1179,7 +1179,7 @@ def test_stacked_checkpoint_identity_binds_v13_semantic_contracts(
         )
     )
 
-    assert current["materializer_version"] == stale_qrf["materializer_version"] == 13
+    assert current["materializer_version"] == stale_qrf["materializer_version"] == 14
     assert stale_qrf["pool_code"]["primary_qrf_checkpoint_schema_version"] == 5
     assert (
         pool_tool._discover_stacked_checkpoint_identity(
@@ -1227,7 +1227,7 @@ def test_stacked_checkpoint_identity_binds_v13_semantic_contracts(
     assert "checkpoint base identity is stale" in capsys.readouterr().out
 
 
-def test_pool_envelope_v7_preserves_stacked_bank_identity_but_rejects_v6(
+def test_pool_envelope_v8_preserves_stacked_bank_identity_but_rejects_v6(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -1281,7 +1281,7 @@ def test_pool_envelope_v7_preserves_stacked_bank_identity_but_rejects_v6(
         )
     capsys.readouterr()
 
-    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 7
+    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 8
     assert identity() == current_identity
     current_store = pool_tool._PoolStageCheckpointStore(
         checkpoint_root,
@@ -1292,7 +1292,7 @@ def test_pool_envelope_v7_preserves_stacked_bank_identity_but_rejects_v6(
     assert "unsupported binding" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("legacy_version", (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
+@pytest.mark.parametrize("legacy_version", (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13))
 def test_legacy_stacked_materializer_checkpoint_is_not_discovered(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -1346,7 +1346,7 @@ def test_legacy_stacked_materializer_checkpoint_is_not_discovered(
             )
         )
 
-    assert pool_tool._STACKED_CHECKPOINT_MATERIALIZER_VERSION == 13
+    assert pool_tool._STACKED_CHECKPOINT_MATERIALIZER_VERSION == 14
     assert (
         pool_tool._discover_stacked_checkpoint_identity(
             checkpoint_root,

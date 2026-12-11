@@ -188,6 +188,7 @@ def _overlap_person_table() -> pd.DataFrame:
 
 _EXPECTED_SOURCE_OPERATOR_WRAPPERS = {
     "with_us_hours_worked_inputs": "_with_gated_us_hours_worked_inputs",
+    "with_us_housing_inputs": "housing_inputs",
     "with_us_qbi_input_reconciliation": "reconcile_qbi_with_receipt",
 }
 
@@ -401,6 +402,32 @@ def _rent_donor() -> pd.DataFrame:
     return donor
 
 
+def _bedroom_donor() -> pd.DataFrame:
+    """Already prepared, synthetic renter support for the pool callback."""
+    return pd.DataFrame(
+        {
+            "SERIALNO": ["bedroom-1", "bedroom-2"],
+            "state_fips": [6, 36],
+            "tenure": [2, 2],
+            "household_size": [2, 2],
+            "children": [1, 1],
+            "head_age": [40, 41],
+            "rent_rank": [0.5, 0.5],
+            "rent_missing": [False, False],
+            "bedrooms": [2, 5],
+            "household_weight": [1.0, 1.0],
+        }
+    )
+
+
+def _bedroom_acs_source(native_bedrooms: int) -> Frame:
+    frame = _source_frame(offset=100.0)
+    frame.table("person")["PERIDNUM"] = ["", "   "]
+    frame.table("household")["bedrooms"] = [float(native_bedrooms), np.nan]
+    frame.table("household")["TYPEHUGQ"] = [1, 2]
+    return frame
+
+
 class _RowSensitiveRentFitted:
     def predict(self, test: pd.DataFrame, **_kwargs: object) -> pd.DataFrame:
         return pd.DataFrame(
@@ -560,6 +587,21 @@ def _operator_mapping_structure(
             )
             assert value.id == expected_kernel
             assert not calls
+            local_wrapper = next(
+                (
+                    node
+                    for node in function.body
+                    if isinstance(node, ast.FunctionDef) and node.name == value.id
+                ),
+                None,
+            )
+            if local_wrapper is not None:
+                calls = [
+                    node
+                    for node in ast.walk(local_wrapper)
+                    if isinstance(node, ast.Call)
+                ]
+                assert [call_name(call) for call in calls].count(operator_name) == 1
         else:
             assert isinstance(value, ast.Lambda)
             assert [call_name(call) for call in calls] == [operator_name]

@@ -19,6 +19,7 @@ from microcosm.build.spec_engine.legacy_adapter import (
     compile_to_legacy_payload,
     diff_legacy_payloads,
 )
+from microcosm.build.us_runtime.acs_bedrooms import acs_bedroom_contract_identity
 from microcosm.build.us_runtime.multispine_pool import POOL_HOUSEHOLD_MASS_SHARES
 from microcosm.build.us_runtime.stacked_battery_contract import (
     build_live_stacked_battery_contract,
@@ -136,6 +137,16 @@ def test_compiler_adapter_covers_all_named_legacy_surfaces(
         "take_up_contract",
         "take_up_contract_identity",
     }
+
+
+def test_compiler_adapter_binds_pool_bedroom_semantics(
+    legacy_payload: dict[str, object],
+) -> None:
+    identity = legacy_payload["stacked_checkpoint_static_components"]
+    assert identity["materializer_version"] == 14
+    assert identity["pool_code"]["acs_bedroom_contract"] == (
+        acs_bedroom_contract_identity()
+    )
 
 
 def test_compiled_gate_is_byte_identical_to_constants_era_payloads(

@@ -27,6 +27,7 @@ import pandas as pd
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.gates import GateResult
 from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
+from microcosm.build.us_runtime.acs_bedrooms import with_cps_bedrooms
 from microcosm.build.us_runtime.acs_income_universe import (
     ACS_PUMS_EARNINGS_UNIVERSE_PERSON_INPUTS,
 )
@@ -58,6 +59,7 @@ from microcosm.build.us_runtime.hours_worked import (
     with_us_hours_worked_inputs,
 )
 from microcosm.build.us_runtime.housing_inputs import (
+    _HOUSEHOLD_TENURE_CODES,
     US_HOUSING_ASSISTANCE_PUF_MAX_TRAIN_SAMPLES,
     US_HOUSING_ASSISTANCE_PUF_N_ESTIMATORS,
     impute_us_housing_assistance_to_puf_support,
@@ -673,6 +675,17 @@ _CPS_SOURCE_EVIDENCE_COLUMN = "PERIDNUM"
 _SOURCE_OPERATOR_FAMILIES: Mapping[str, str] = {
     name: contract.family for name, contract in POOL_OPERATOR_CONTRACTS.items()
 }
+# Pool-only output ownership: the shared family also defines release coverage.
+_POOL_SOURCE_OUTPUT_FAMILIES = {
+    **PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES,
+    "housing_inputs": {
+        **PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES["housing_inputs"],
+        "household": (
+            PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES["housing_inputs"]["household"]
+            | frozenset({"bedrooms"})
+        ),
+    },
+}
 _FORMULA_OWNED_SOURCE_OUTPUTS = FORMULA_OWNED_SOURCE_COLUMNS
 _POOL_NATIVE_COMPLETE_OUTPUTS: Mapping[str, frozenset[str]] = {
     "person": frozenset(
@@ -702,6 +715,8 @@ _POOL_NATIVE_COMPLETE_OUTPUTS: Mapping[str, frozenset[str]] = {
 #: already complete on both spines at ``stage='assembled'``.
 _POOL_PRE_CLONE_NATIVE_COMPLETE_OUTPUTS: Mapping[str, frozenset[str]] = {
     "person": frozenset({"is_unmarried_partner_of_household_head"}),
+    # Native ACS counts (including GQ absences) never enter a transfer fit.
+    "household": frozenset({"bedrooms"}),
 }
 _POOL_SIMULATION_PRESERVED_ENGINE_INPUTS: Mapping[
     tuple[str, str], tuple[str, str | None]
@@ -787,7 +802,7 @@ def pool_transfer_target_families() -> TargetFamilies:
     for operator_name in POOL_SOURCE_OPERATOR_ORDER:
         family = _SOURCE_OPERATOR_FAMILIES[operator_name]
         additions: dict[str, tuple[str, ...]] = {}
-        for entity, columns in PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES[family].items():
+        for entity, columns in _POOL_SOURCE_OUTPUT_FAMILIES[family].items():
             excluded = (
                 declared
                 | set(_POOL_NATIVE_COMPLETE_OUTPUTS.get(entity, ()))
@@ -818,7 +833,7 @@ def _partition_pool_transfer_target_families(
     pre_clone_outputs = {
         (entity, column)
         for operator_name in POOL_PRE_CLONE_SOURCE_OPERATOR_ORDER
-        for entity, columns in PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES[
+        for entity, columns in _POOL_SOURCE_OUTPUT_FAMILIES[
             POOL_OPERATOR_CONTRACTS[operator_name].family
         ].items()
         for column in columns
@@ -882,9 +897,7 @@ def pool_post_puf_puf_producer_target_families() -> TargetFamilies:
 
     puf_outputs = {
         (entity, target)
-        for entity, targets in PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES[
-            "primary_puf_qrf"
-        ].items()
+        for entity, targets in _POOL_SOURCE_OUTPUT_FAMILIES["primary_puf_qrf"].items()
         for target in targets
     }
     return _filter_target_families_by_outputs(
@@ -899,7 +912,7 @@ def pool_post_puf_source_producer_target_families() -> TargetFamilies:
     source_outputs = {
         (entity, target)
         for operator_name in POOL_POST_CLONE_SOURCE_OPERATOR_ORDER
-        for entity, targets in PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES[
+        for entity, targets in _POOL_SOURCE_OUTPUT_FAMILIES[
             POOL_OPERATOR_CONTRACTS[operator_name].family
         ].items()
         for target in targets
@@ -1810,6 +1823,7 @@ def prepare_multispine_source_inputs_for_clone(
     frame: Frame,
     *,
     acs_rent_donor: pd.DataFrame,
+    acs_bedroom_donor: pd.DataFrame | None = None,
 ) -> PoolStageOutput:
     """Prepare source-derived values whose grain would be corrupted by cloning.
 
@@ -1818,6 +1832,44 @@ def prepare_multispine_source_inputs_for_clone(
     support-role metadata removed. Physical cloning then copies the outputs,
     including the transient prior-year wage target needed by the later PUF QRF.
     """
+
+    def housing_inputs(current: Frame) -> Frame | PoolStageOutput:
+        housed = with_us_housing_inputs(
+            current,
+            seed=POOL_RANDOM_SEED,
+            time_period=POOL_TIME_PERIOD,
+            acs_rent_donor=acs_rent_donor,
+        )
+        if acs_bedroom_donor is None:
+            return housed
+        eligible = _pool_bedroom_household_mask(housed)
+        prepared = with_cps_bedrooms(
+            housed,
+            acs_bedroom_donor,
+            seed=POOL_RANDOM_SEED,
+            household_mask=eligible,
+        )
+        if "bedrooms" not in prepared.table("household"):
+            # An empty eligible cohort is a no-op, but the output merge still
+            # needs a declared nullable column for the excluded households.
+            tables = {entity: prepared.table(entity) for entity in prepared.entities}
+            tables.update({link: prepared.link(link) for link in prepared.links})
+            tables["household"] = tables["household"].assign(bedrooms=np.nan)
+            prepared = Frame(
+                tables,
+                prepared.schema,
+                {
+                    entity: prepared.weights_for(entity)
+                    for entity in prepared.weighted_entities
+                },
+                prepared.strata,
+                mass_log=prepared.mass_log,
+                metadata=prepared.metadata,
+            )
+        return PoolStageOutput(
+            prepared,
+            {"bedrooms": _pool_bedroom_diagnostics(housed, prepared, eligible)},
+        )
 
     operators: Mapping[str, SourceFrameOperator] = {
         "derive_us_cps_carried_inputs": derive_us_cps_carried_inputs,
@@ -1834,12 +1886,7 @@ def prepare_multispine_source_inputs_for_clone(
             seed=POOL_RANDOM_SEED,
             time_period=POOL_TIME_PERIOD,
         ),
-        "with_us_housing_inputs": lambda current: with_us_housing_inputs(
-            current,
-            seed=POOL_RANDOM_SEED,
-            time_period=POOL_TIME_PERIOD,
-            acs_rent_donor=acs_rent_donor,
-        ),
+        "with_us_housing_inputs": housing_inputs,
         "with_us_eligibility_inputs": lambda current: with_us_eligibility_inputs(
             current,
             seed=POOL_RANDOM_SEED,
@@ -1851,7 +1898,97 @@ def prepare_multispine_source_inputs_for_clone(
         phase=_PRE_CLONE_PHASE,
         operator_names=POOL_PRE_CLONE_SOURCE_OPERATOR_ORDER,
         operators=operators,
+        output_families=(
+            PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES
+            if acs_bedroom_donor is None
+            else _POOL_SOURCE_OUTPUT_FAMILIES
+        ),
     )
+
+
+def _pool_bedroom_household_mask(frame: Frame) -> np.ndarray:
+    """Limit the new draw to observed housing/classifier inputs on CPS rows.
+
+    The source chain has already projected nonblank CPS evidence and run the
+    existing housing operator. Incomplete demographic/tenure records do not
+    enter either the bedroom fit recipients or their rent-rank denominator.
+    Missing rent is supported by the classifier; malformed rent still fails
+    in its existing numerical validator.
+    """
+    household = frame.table("household")
+    person = frame.table("person")
+    ids = household["household_id"]
+    state = pd.to_numeric(household["state_fips"], errors="coerce").to_numpy(
+        dtype=float, na_value=np.nan
+    )
+    age = pd.to_numeric(person["age"], errors="coerce").to_numpy(
+        dtype=float, na_value=np.nan
+    )
+    member_observed = (
+        pd.Series(
+            np.isfinite(age)
+            & (age >= 0)
+            & person["is_household_head"].isin([True, False]),
+            index=person.index,
+        )
+        .groupby(person["person_household_id"])
+        .all()
+    )
+    heads = (
+        person["is_household_head"]
+        .eq(True)
+        .groupby(person["person_household_id"])
+        .sum()
+    )
+    weights = frame.weights_for("household").values
+    eligible = (
+        household["tenure_type"].isin(_HOUSEHOLD_TENURE_CODES).to_numpy()
+        & np.isfinite(state)
+        & (state >= 1)
+        & (state == np.floor(state))
+        & member_observed.reindex(ids, fill_value=False).to_numpy(dtype=bool)
+        & heads.reindex(ids, fill_value=0).eq(1).to_numpy()
+        & np.isfinite(weights)
+        & (weights >= 0)
+    )
+    if "TYPEHUGQ" in household:
+        eligible &= (
+            household["TYPEHUGQ"].isna() | household["TYPEHUGQ"].eq(1)
+        ).to_numpy(dtype=bool)
+    return eligible
+
+
+def _pool_bedroom_diagnostics(
+    before: Frame, after: Frame, eligible: np.ndarray
+) -> dict[str, object]:
+    """Pool-local completeness/support receipt, separate from the rent gate."""
+    original = before.table("household")
+    output = after.table("household").set_index("household_id")
+    if "bedrooms" not in output:
+        raise ValueError("Pool bedroom callback did not emit household.bedrooms.")
+    values = pd.to_numeric(
+        output["bedrooms"].reindex(original["household_id"]), errors="coerce"
+    ).to_numpy(dtype=float, na_value=np.nan)
+    measured = values[eligible]
+    complete = np.isfinite(measured)
+    valid = (
+        complete & (measured >= 0) & (measured <= 99) & (measured == np.floor(measured))
+    )
+    if not valid.all():
+        raise ValueError("Pool bedrooms must be complete integer counts from 0 to 99.")
+    was_missing = (
+        original["bedrooms"].isna().to_numpy()
+        if "bedrooms" in original
+        else np.ones(len(original), dtype=bool)
+    )
+    return {
+        "eligible_households": int(eligible.sum()),
+        "excluded_households": int((~eligible).sum()),
+        "drawn_households": int((eligible & was_missing).sum()),
+        "complete_households": int(complete.sum()),
+        "observed_support": sorted(set(measured.astype(int).tolist())),
+        "passed": True,
+    }
 
 
 def _with_gated_us_hours_worked_inputs(frame: Frame) -> PoolStageOutput:
