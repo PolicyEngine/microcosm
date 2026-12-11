@@ -185,7 +185,7 @@ Five statuses, one per declared entry per report:
 | `failed` | Evaluated and failed — including evaluator crashes, wrong-name results, and unattestable evidence, all failed closed. |
 | `evidence_absent` | Declared, but a required artifact, frame, or binding was missing; the gap is named. |
 | `not_applicable` | Declared with a reviewed reason not to run, or an `applies_when` entry whose condition is false on this run. Reported even if its phase never ran. |
-| `unreached` | Its phase never ran because an earlier phase blocked, or, in a phase evaluated stage by stage, an earlier stage of the same phase blocked before this entry's stage ran. Its reason then names the entry that blocked, and `blocked_at_phase` is that phase. An entry the run itself evaluated at its stage is never `unreached`. |
+| `unreached` | Its phase never ran because an earlier phase blocked, or, in a phase evaluated stage by stage, an earlier stage of the same phase blocked before this entry's stage ran. Its reason then names the entry that blocked, and `blocked_at_phase` is that phase. An entry whose stage ran, in the run itself or in another process whose outcomes the run carries, is never `unreached`. |
 
 `passed` and `not_applicable` are the only shippable statuses, with one
 exception: a `failed` entry the run waives ships when its gate measured the
@@ -258,14 +258,22 @@ in an earlier phase cannot record the gate as never reached; the outcome counts
 toward `shippable` only once its phase is recorded. `record_phase` refuses a
 phase that marks one of those entries `unreached` or carries another outcome
 for it. Outcomes are compared by content, so the same outcomes carried
-through a phase payload and back still record. These checks see only the
-run's own stages: for an entry the run did not evaluate, such as one in a
-phase carried in from another process, it has no outcome of its own to
-compare. The report can then be assembled at the end, from phases carried
-between stages or processes. Stage-assembled phases are for `GateBatteryRun`
-only for now. The transport kernel evaluates each phase in one batch, so
-there `unreached` still means only that an earlier phase blocked, and its
-report check refuses a phase that stopped part way.
+through a phase payload and back still record. A build whose stages run as
+separate processes carries each earlier process's outcomes into the run
+that goes on (`carry_outcomes`), which holds them as its own stages'
+outcomes, with the same refusals and the same place in the report: an
+entry another process measured keeps its status even when a later process
+stops the build in an earlier phase. The run refuses an outcome for an
+entry its manifest does not declare as it stands, for one it already holds
+or whose phase it has recorded, an `unreached` one, and one that disagrees
+with its conditions, and checks them all before it holds any. These checks
+see only the outcomes of stages: for an entry of a whole phase carried in
+from another process, the run has no outcome of its own to compare. The
+report can then be assembled at the end, from phases carried between stages
+or processes. Stage-assembled phases are for `GateBatteryRun` only for now.
+The transport kernel evaluates each phase in one batch, so there
+`unreached` still means only that an earlier phase blocked, and its report
+check refuses a phase that stopped part way.
 
 A posture that must keep going past failed gates, such as an evidence build
 or a dry run, runs every phase and never calls `enforce`. Every phase is
@@ -414,7 +422,9 @@ written when the base blocks or before it writes the base, and a run
 removes an earlier run's report when it starts. A checkpointed base saves
 each step's outcomes in `<checkpoint dir>/gate_battery/<step>.outcomes.json`
 before the step completes, and each later step loads them, so the step
-that blocks or `final_export` records every phase whole. A completed step
+that blocks or `final_export` records every phase whole. The step's run
+holds each loaded outcome as its own (`carry_outcomes`), so the report
+shows it with the status its step saved. A completed step
 whose outcomes are missing or unreadable leaves its entries
 `evidence_absent`, which stops a release candidate. The base reads no
 shadow switch.
@@ -501,7 +511,8 @@ enhanced FRS, through a closed registry of named identities with
    country evaluator), passed as `GateBatteryRun(..., registry=...)`. A build
    that gates stage by stage evaluates through the run
    (`run.evaluate_entries`), so its stages use the same registry and the run
-   keeps the outcome each one produced.
+   keeps the outcome each one produced. A build whose stages run as separate
+   processes carries each one's outcomes into the next (`run.carry_outcomes`).
    Unbound declared gates are named gaps, so a country can land its spec
    before its bindings.
 3. **Runtime artifacts**, under the canonical keys each selected gate's

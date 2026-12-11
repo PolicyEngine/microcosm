@@ -23,7 +23,11 @@ conditions and waivers. Moving an entry between ``release_blocking`` and
   processes saves each stage's outcomes (:meth:`USGateEnforcement.save_outcomes`)
   in the format a phase payload carries them in. Every later process loads
   them (:meth:`USGateEnforcement.load_outcomes`), so the one that stops or
-  finishes the build records each phase whole.
+  finishes the build records each phase whole. The run holds each loaded
+  outcome as its own stage's
+  (:meth:`~microcosm.build.gate_battery.GateBatteryRun.carry_outcomes`), so
+  the report shows it with the status its stage recorded, even when a later
+  process stops the build in an earlier phase.
 
 A phase is recorded once every applicable entry in it has an outcome. An
 applicable entry with none when its phase closes is ``evidence_absent``,
@@ -61,7 +65,6 @@ from microcosm.build.gate_battery import (
     GateOutcome,
     GatePhaseReport,
     GateStatus,
-    _check_conditional_outcome,
     _exemption,
     _outcome_record,
     assemble_phase_report,
@@ -145,7 +148,10 @@ class USGateEnforcement:
     has run and before anything the gates guard is written.
 
     Each entry is evaluated once on a run: here, or in an earlier stage
-    process whose outcomes this one loaded.
+    process whose outcomes this one loaded. The scope's
+    :class:`~microcosm.build.gate_battery.GateBatteryRun` holds both kinds
+    (``run.stage_outcomes``), and the phases are assembled from what it
+    holds.
 
     Args:
         gates: The scope's manifest (``us_scoped_gate_manifest``).
@@ -198,9 +204,8 @@ class USGateEnforcement:
             waivers=waivers,
         )
         self._lock = threading.RLock()
-        # Every outcome the run holds, by entry id: evaluated here or loaded.
-        self._outcomes: dict[str, GateOutcome] = {}
-        # The entries evaluated in this process, in order: what it saves.
+        # The entries evaluated in this process, in order: what it saves. The
+        # run holds their outcomes, and the loaded ones, in run.stage_outcomes.
         self._evaluated: list[str] = []
         # Processes that may have evaluated entries and whose outcomes did not
         # reach this one.
@@ -250,7 +255,7 @@ class USGateEnforcement:
         """The entry's outcome on this run, evaluated here or loaded."""
 
         with self._lock:
-            return self._outcomes.get(entry_id)
+            return self._run.stage_outcomes.get(entry_id)
 
     def clear_report(self) -> None:
         """Remove an earlier run's report at this run's path.
@@ -319,7 +324,7 @@ class USGateEnforcement:
                 "entry_ids must be a sequence of entry ids, not one string."
             )
         requested = tuple(entry_ids)
-        known = sorted(set(requested) & set(self._outcomes))
+        known = sorted(set(requested) & set(self._run.stage_outcomes))
         if known:
             raise ValueError(
                 f"{known} already have an outcome on this {self._scope!r} run, "
@@ -327,9 +332,7 @@ class USGateEnforcement:
                 "entry is evaluated once."
             )
         outcomes = self._run.evaluate_entries(requested, context)
-        for outcome in outcomes:
-            self._outcomes[outcome.entry.id] = outcome
-            self._evaluated.append(outcome.entry.id)
+        self._evaluated.extend(outcome.entry.id for outcome in outcomes)
         return outcomes
 
     # -- recording and blocking ---------------------------------------------
@@ -358,10 +361,11 @@ class USGateEnforcement:
         outcomes: list[GateOutcome] = []
         unreached: list[str] = []
         conditions = self._run.conditions
+        held = self._run.stage_outcomes
         for entry in self._gates.gates:
             if entry.phase != phase:
                 continue
-            outcome = self._outcomes.get(entry.id)
+            outcome = held.get(entry.id)
             if outcome is not None:
                 outcomes.append(outcome)
             elif _exemption(entry, conditions) is not None:
@@ -472,7 +476,7 @@ class USGateEnforcement:
                 "scope": self._scope,
                 "gates_manifest_sha256": self._run.gates_manifest_sha256,
                 "outcomes": [
-                    _outcome_record(self._outcomes[entry_id])
+                    _outcome_record(self._run.stage_outcomes[entry_id])
                     for entry_id in self._evaluated
                 ],
             }
@@ -481,12 +485,19 @@ class USGateEnforcement:
     def load_outcomes(self, path: Path | str) -> tuple[GateOutcome, ...]:
         """Add the outcomes an earlier stage process saved.
 
-        The whole file is checked before any outcome is added.
+        The file's form is checked here: its kind and schema, its scope and
+        manifest digest, each row rebuilding exactly, and no entry twice. The
+        run then holds the outcomes as its own stage's
+        (:meth:`~microcosm.build.gate_battery.GateBatteryRun.carry_outcomes`),
+        which checks what belongs to the run, so its report shows each one
+        with the status its stage recorded even if the build stops in an
+        earlier phase. The whole file is checked before any outcome is added.
 
         Raises:
             ValueError: The file cannot be read, is not this scope's saved
                 outcomes under this manifest, holds an outcome that does not
-                rebuild exactly, an unreached one, one for an entry that
+                rebuild exactly, an unreached one or one entry twice, or the
+                run refuses to carry its outcomes in: one for an entry that
                 already has an outcome or whose phase is recorded, or one
                 that disagrees with the run's conditions.
         """
@@ -524,32 +535,10 @@ class USGateEnforcement:
             repeated = sorted({entry_id for entry_id in ids if ids.count(entry_id) > 1})
             if repeated:
                 raise ValueError(f"{source} holds {repeated} more than once.")
-            known = sorted(set(ids) & set(self._outcomes))
-            if known:
-                raise ValueError(
-                    f"{source} holds {known}, which already have an outcome on "
-                    "this run."
-                )
-            recorded = sorted(
-                {
-                    outcome.entry.phase
-                    for outcome in loaded
-                    if outcome.entry.phase in self._run.phases_evaluated
-                }
-            )
-            if recorded:
-                raise ValueError(
-                    f"{source} holds outcomes of phase(s) {recorded}, which this "
-                    "run has already recorded."
-                )
-            conditions = self._run.conditions
-            for outcome in loaded:
-                _check_conditional_outcome(
-                    outcome, _exemption(outcome.entry, conditions)
-                )
-            for outcome in loaded:
-                self._outcomes[outcome.entry.id] = outcome
-            return loaded
+            try:
+                return self._run.carry_outcomes(loaded)
+            except ValueError as error:
+                raise ValueError(f"{source}: {error}") from error
 
     def _outcome_from_row(self, row: object, source: Path) -> GateOutcome:
         if not isinstance(row, Mapping):

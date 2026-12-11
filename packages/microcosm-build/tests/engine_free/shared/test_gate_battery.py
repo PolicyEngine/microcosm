@@ -1538,6 +1538,149 @@ class TestStageLevelEvaluation:
         run.record_phase(assemble_phase_report(manifest, "terminal", [passed]))
         assert run.report_payload()["shippable"] is True
 
+    def test_the_report_carries_an_outcome_another_process_produced(self, tmp_path):
+        # Review of #2023: a process that stopped the build in an earlier
+        # phase reported a gate an earlier process had measured as unreached,
+        # since the report read only the run's own stages.
+        manifest = _manifest(
+            [
+                _entry("pf_gate", gate="exported_nonzero", phase="preflight"),
+                _entry("t_gate", gate="exported_nonzero"),
+                _entry("t_pass", gate="support"),
+                _entry("t_later", gate="nonconstant_columns"),
+            ]
+        )
+        earlier = self._run(manifest, tmp_path, "earlier.json")
+        produced = earlier.evaluate_entries(["t_gate", "t_pass"], EvidenceContext())
+        assert [outcome.status for outcome in produced] == [
+            GateStatus.FAILED,
+            GateStatus.PASSED,
+        ]
+        run = self._run(manifest, tmp_path, "terminal_gates.json")
+        assert run.carry_outcomes(produced) == produced
+        assert dict(run.stage_outcomes) == {
+            outcome.entry.id: outcome for outcome in produced
+        }
+        # The run holds them as its own stages' outcomes, so neither is
+        # evaluated again.
+        with pytest.raises(ValueError, match=r"already evaluated \['t_gate'\];"):
+            run.evaluate_entries(["t_gate"], EvidenceContext())
+        run.run_phase("preflight", EvidenceContext())
+        with pytest.raises(GateBatteryBlockedError):
+            run.enforce("preflight", mode=BlockingMode.BLOCKS_ARTIFACT)
+        written = json.loads(run.report_path.read_text())
+        assert written == run.report_payload()
+        assert written["blocked_at_phase"] == "preflight"
+        assert written["phases_evaluated"] == ["preflight"]
+        # Their phase never ran here, and each keeps the status the earlier
+        # process measured: the failure is failed.
+        assert written["gates"]["t_gate"] == produced[0].to_payload()
+        assert written["gates"]["t_gate"]["status"] == "failed"
+        assert written["gates"]["t_pass"]["status"] == "passed"
+        # An entry no process evaluated is still unreached.
+        assert written["gates"]["t_later"]["status"] == "unreached"
+        assert written["shippable"] is False
+
+    def test_a_carried_outcome_must_reach_its_phase(self, tmp_path):
+        manifest = _manifest(
+            [
+                _entry("a_first", gate="support", phase="assembled"),
+                _entry("a_block", gate="exported_nonzero", phase="assembled"),
+                _entry("a_later", gate="nonconstant_columns", phase="assembled"),
+            ],
+            ["assembled"],
+        )
+        earlier = self._run(manifest, tmp_path, "earlier.json")
+        first = earlier.evaluate_entries(["a_first"], EvidenceContext())
+        run = self._run(manifest, tmp_path, "terminal_gates.json")
+        run.carry_outcomes(first)
+        # Nor may the batch evaluate its phase again.
+        with pytest.raises(
+            ValueError, match=r"already evaluated \['a_first'\] at their stages"
+        ):
+            run.run_phase("assembled", EvidenceContext())
+        stopping = run.evaluate_entries(["a_block"], EvidenceContext())
+        block = {"blocked_by": "a_block", "release_candidate": True}
+        dropped = assemble_phase_report(
+            manifest, "assembled", stopping, unreached=["a_first", "a_later"], **block
+        )
+        with pytest.raises(
+            ValueError, match=r"marks \['a_first'\] unreached, but this run evaluated"
+        ):
+            run.record_phase(dropped)
+        assert run.phases_evaluated == ()
+        run.record_phase(
+            assemble_phase_report(
+                manifest,
+                "assembled",
+                [*first, *stopping],
+                unreached=["a_later"],
+                **block,
+            )
+        )
+        assert run.blocked_at_phase == "assembled"
+        assert run.report_payload()["gates"]["a_first"]["status"] == "passed"
+
+    def test_carrying_refuses_what_the_run_cannot_hold(self, tmp_path):
+        manifest = _manifest(
+            [
+                _entry("pf_gate", gate="support", phase="preflight"),
+                _entry("t_gate", gate="exported_nonzero"),
+                _entry("t_pass", gate="support"),
+            ]
+        )
+        context = EvidenceContext()
+        source = self._run(manifest, tmp_path, "source.json")
+        failed, passed = source.evaluate_entries(["t_gate", "t_pass"], context)
+        (preflight,) = source.evaluate_entries(["pf_gate"], context)
+        (edited,) = evaluate_entries(
+            _manifest([_entry("t_gate", gate="exported_nonzero", notes="edited")]),
+            ["t_gate"],
+            context,
+            registry=self._registry(),
+        )
+        run = self._run(manifest, tmp_path, "terminal_gates.json")
+        for outcomes, message in (
+            ([edited], "does not resolve an entry"),
+            ([passed, failed, failed], r"\['t_gate'\] are carried in more than once"),
+            (
+                [passed, GateOutcome(entry=failed.entry, status=GateStatus.UNREACHED)],
+                r"\['t_gate'\] are unreached",
+            ),
+        ):
+            with pytest.raises(ValueError, match=message):
+                run.carry_outcomes(outcomes)
+        # Every outcome is checked before any is held.
+        assert dict(run.stage_outcomes) == {}
+        run.carry_outcomes([failed])
+        # Carrying an outcome in twice, or one for an entry this run
+        # evaluated itself, is refused.
+        with pytest.raises(ValueError, match=r"\['t_gate'\] already have an outcome"):
+            run.carry_outcomes([failed])
+        (own,) = run.evaluate_entries(["t_pass"], context)
+        with pytest.raises(ValueError, match=r"\['t_pass'\] already have an outcome"):
+            run.carry_outcomes([passed])
+        # A recorded phase takes no outcome from elsewhere.
+        run.run_phase("preflight", context)
+        with pytest.raises(ValueError, match="which this run has already recorded"):
+            run.carry_outcomes([preflight])
+        # Nor does a blocked run.
+        run.record_phase(assemble_phase_report(manifest, "terminal", [failed, own]))
+        with pytest.raises(GateBatteryBlockedError):
+            run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+        with pytest.raises(ValueError, match="blocked at phase 'terminal'"):
+            run.carry_outcomes([])
+        # An entry its run's phases do not cover is refused too.
+        terminal_only = scoped_gate_manifest(
+            manifest,
+            ("pf_gate", "t_gate", "t_pass"),
+            phases=("terminal",),
+            policy_suffix="terminal_only",
+        )
+        scoped = self._run(terminal_only, tmp_path, "scoped.json")
+        with pytest.raises(ValueError, match=r"'pf_gate' binds to phase 'preflight'"):
+            scoped.carry_outcomes([preflight])
+
 
 class TestRecordWithoutEnforce:
     """The keep-going posture: run every phase, never enforce (#1585 item 11).

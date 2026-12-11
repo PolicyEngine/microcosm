@@ -43,7 +43,10 @@ says whether they stop the build under its posture, and
 :class:`GatePhaseReport`, which :meth:`GateBatteryRun.record_phase` persists
 through the same write-then-block boundary. That keeps fail-fast, gives each
 gate its own stage's evidence, and lets the run's report be assembled at the end
-(microcosm#1585 item 11).
+(microcosm#1585 item 11). A build whose stages run as separate processes
+carries each earlier process's outcomes into the run that records the phases
+(:meth:`GateBatteryRun.carry_outcomes`), which then holds them as it holds the
+outcomes its own stages produced.
 
 The gate *comparisons* stay in :mod:`microcosm.build.gates` — pure functions
 from evidence to :class:`~microcosm.build.gates.GateResult`, shared across
@@ -1533,9 +1536,10 @@ class GateBatteryRun:
     then :meth:`enforce` (which blocks — or marks — strictly after
     persistence). Once a phase blocks, no later phase may run: the remaining
     entries stay ``unreached`` in the report, which is the truth, except any
-    this run had already evaluated at its stage, which keeps the outcome that
-    stage produced. A phase evaluated elsewhere — at its stages
-    (:meth:`evaluate_entries`), or in another process — is persisted with
+    whose stage had already run, in this run (:meth:`evaluate_entries`) or in
+    another process whose outcomes it carries (:meth:`carry_outcomes`), which
+    keeps the outcome that stage produced. A phase evaluated elsewhere — at
+    its stages, or in another process — is persisted with
     :meth:`record_phase` instead of :meth:`run_phase`.
 
     A posture that must keep going past failed gates (an evidence build, a
@@ -1617,11 +1621,12 @@ class GateBatteryRun:
         )
         self._phase_reports: dict[str, GatePhaseReport] = {}
         self._blocked_at_phase: str | None = None
-        # The outcome of each entry this run evaluated at its stage, by id.
-        # Each entry is evaluated once, and record_phase refuses a phase that
-        # marks one of them unreached or carries another outcome for it.
-        # Until its phase is recorded, the report carries it in place of
-        # unreached.
+        # The outcome of each entry evaluated at its stage, by id: by this run
+        # (evaluate_entries) or by another process whose outcomes it carries
+        # (carry_outcomes). Each entry is evaluated once, and record_phase
+        # refuses a phase that marks one of them unreached or carries another
+        # outcome for it. Until its phase is recorded, the report carries it
+        # in place of unreached.
         self._stage_outcomes: dict[str, GateOutcome] = {}
 
     @property
@@ -1665,6 +1670,14 @@ class GateBatteryRun:
     def phases_evaluated(self) -> tuple[str, ...]:
         return tuple(self._phase_reports)
 
+    @property
+    def stage_outcomes(self) -> Mapping[str, GateOutcome]:
+        """The outcome of each entry evaluated at its stage, by id: by this
+        run (:meth:`evaluate_entries`) or by another process whose outcomes it
+        carries (:meth:`carry_outcomes`)."""
+
+        return MappingProxyType(self._stage_outcomes)
+
     def phase_report(self, phase: str) -> GatePhaseReport:
         """The evaluated report for ``phase``; refuses a phase that has not run."""
 
@@ -1705,9 +1718,9 @@ class GateBatteryRun:
         Raises:
             ValueError: If a phase runs out of declared order, re-runs, or
                 runs after a block — each would make the persisted
-                ``unreached`` placeholders a lie — or if this run has already
-                evaluated one of its entries at a stage, which the batch
-                would evaluate again.
+                ``unreached`` placeholders a lie — or if this run holds a
+                stage's outcome for one of its entries, evaluated here or
+                carried in, which the batch would evaluate again.
         """
 
         if self._blocked_at_phase is not None:
@@ -1730,9 +1743,10 @@ class GateBatteryRun:
         )
         if staged:
             raise ValueError(
-                f"this run has already evaluated {staged} at their stages; "
-                f"assemble phase {phase!r} from their outcomes "
-                "(assemble_phase_report) and record it with record_phase."
+                f"this run has already evaluated {staged} at their stages, "
+                "here or in a process whose outcomes it carries; assemble "
+                f"phase {phase!r} from their outcomes (assemble_phase_report) "
+                "and record it with record_phase."
             )
         report = evaluate_phase(
             self._gates,
@@ -1761,13 +1775,17 @@ class GateBatteryRun:
         recorded. :meth:`record_phase` refuses a phase that marks one of
         these entries ``unreached`` or carries another outcome for it. The
         phase's report is assembled with :func:`assemble_phase_report`, under
-        this run's posture, and recorded with :meth:`record_phase`.
+        this run's posture, and recorded with :meth:`record_phase`. An entry
+        whose outcome the run carries from another process
+        (:meth:`carry_outcomes`) was evaluated there, so it is refused here
+        too.
 
         Raises:
             ValueError: If the battery has blocked, an entry belongs to a
-                phase already recorded, this run has already evaluated an
-                entry, or as :func:`evaluate_entries` raises. A refused call
-                evaluates none of its entries.
+                phase already recorded, this run already holds an entry's
+                outcome, evaluated here or carried in, or as
+                :func:`evaluate_entries` raises. A refused call evaluates none
+                of its entries.
         """
 
         if self._blocked_at_phase is not None:
@@ -1795,7 +1813,8 @@ class GateBatteryRun:
             if evaluated:
                 raise ValueError(
                     f"this run has already evaluated {evaluated}; each entry is "
-                    "evaluated once, and its phase records that outcome."
+                    "evaluated once, here or in a process whose outcomes the "
+                    "run carries, and its phase records that outcome."
                 )
         outcomes = evaluate_entries(
             self._gates,
@@ -1806,6 +1825,101 @@ class GateBatteryRun:
         )
         self._stage_outcomes.update((outcome.entry.id, outcome) for outcome in outcomes)
         return outcomes
+
+    def carry_outcomes(
+        self, outcomes: Iterable[GateOutcome]
+    ) -> tuple[GateOutcome, ...]:
+        """Hold outcomes another process evaluated at their stages.
+
+        A build whose stages run as separate processes carries each earlier
+        process's outcomes into the one that goes on: the US runtime reads
+        them from the file each stage process saves
+        (:meth:`~microcosm.build.us_runtime.gate_enforcement.USGateEnforcement.load_outcomes`).
+        The run then holds each as it holds an outcome its own stage
+        produced (:meth:`evaluate_entries`). It refuses to evaluate the entry
+        again or to batch its phase. :meth:`record_phase` refuses a phase that
+        marks the entry ``unreached`` or carries another outcome for it.
+        Until its phase is recorded, the report carries the outcome in place
+        of ``unreached``, so a later block in an earlier phase cannot record a
+        gate another process measured as never reached; it counts toward
+        ``shippable`` only once its phase is recorded.
+
+        Every outcome is checked before any is held. Where the outcomes come
+        from, such as a saved file's kind, scope and manifest digest, is the
+        caller's to check.
+
+        Returns:
+            The outcomes, in the order given.
+
+        Raises:
+            ValueError: If the battery has blocked; an outcome does not
+                resolve an entry this manifest declares, as it stands, or its
+                entry binds to a phase outside the declared order; an entry
+                is carried twice; the run already holds an outcome for an
+                entry, evaluated here or carried in; an entry's phase is
+                already recorded; an outcome is ``unreached``; or an
+                ``applies_when`` entry's outcome disagrees with the run's
+                conditions. A refused call holds none of the outcomes.
+        """
+
+        if self._blocked_at_phase is not None:
+            raise ValueError(
+                f"battery blocked at phase {self._blocked_at_phase!r}; no "
+                "outcome may be carried in."
+            )
+        carried = tuple(outcomes)
+        declared = {entry.id: entry for entry in self._gates.gates}
+        for outcome in carried:
+            entry = outcome.entry
+            if declared.get(entry.id) != entry:
+                raise ValueError(
+                    f"the outcome for {entry.id!r} does not resolve an entry "
+                    "this manifest declares, as it stands."
+                )
+            if entry.phase not in self._gates.phases:
+                raise ValueError(
+                    f"entry {entry.id!r} binds to phase {entry.phase!r}, which "
+                    f"is not in the declared order {list(self._gates.phases)}."
+                )
+        ids = [outcome.entry.id for outcome in carried]
+        repeated = sorted({entry_id for entry_id in ids if ids.count(entry_id) > 1})
+        if repeated:
+            raise ValueError(f"{repeated} are carried in more than once.")
+        held = sorted(set(ids) & set(self._stage_outcomes))
+        if held:
+            raise ValueError(
+                f"{held} already have an outcome on this run, evaluated here or "
+                "carried in; each entry is evaluated once."
+            )
+        recorded = sorted(
+            {
+                outcome.entry.phase
+                for outcome in carried
+                if outcome.entry.phase in self._phase_reports
+            }
+        )
+        if recorded:
+            raise ValueError(
+                f"outcomes of phase(s) {recorded}, which this run has already "
+                "recorded, cannot be carried in."
+            )
+        unreached = sorted(
+            outcome.entry.id
+            for outcome in carried
+            if outcome.status is GateStatus.UNREACHED
+        )
+        if unreached:
+            raise ValueError(
+                f"{unreached} are unreached; a process carries only the "
+                "outcomes its stages produced, and only the assembly marks "
+                "the entries a block left behind."
+            )
+        for outcome in carried:
+            _check_conditional_outcome(
+                outcome, _exemption(outcome.entry, self._conditions)
+            )
+        self._stage_outcomes.update((outcome.entry.id, outcome) for outcome in carried)
+        return carried
 
     def record_phase(self, report: GatePhaseReport) -> None:
         """Persist an evaluated or verified cached phase before enforcement.
@@ -1824,22 +1938,26 @@ class GateBatteryRun:
         marks as usual. A phase whose entries are all unreached, the record a
         graph keeps when an earlier phase blocked it, is recorded as before.
 
-        Each entry this run evaluated at a stage (:meth:`evaluate_entries`)
-        must reach the phase with the outcome its stage produced: a phase
-        that marks one ``unreached``, or carries another outcome for it, is
-        refused, so a stage can neither drop a gate it evaluated nor keep a
-        second evaluation in its place. Outcomes are compared by content
-        (:func:`_same_outcome`), so the same outcome carried through a phase
-        payload and back is accepted. The check covers only the entries this
-        run evaluated; for any other entry, such as one in a phase carried in
-        from another process, the run has no outcome of its own to compare.
+        Each entry this run holds a stage's outcome for, evaluated here
+        (:meth:`evaluate_entries`) or carried in from another process
+        (:meth:`carry_outcomes`), must reach the phase with that outcome: a
+        phase that marks one ``unreached``, or carries another outcome for
+        it, is refused, so a stage can neither drop a gate it evaluated nor
+        keep a second evaluation in its place. Outcomes are compared by
+        content (:func:`_same_outcome`), so the same outcome carried through a
+        phase payload and back is accepted. The check covers only the entries
+        whose stage outcome the run holds; for any other entry, such as one in
+        a whole phase carried in from another process
+        (:func:`gate_phase_report_from_payload`), the run has no outcome of
+        its own to compare.
 
         Raises:
             ValueError: If the battery has blocked, the phase is out of
                 order, its outcomes differ from the declared manifest, it
-                marks unreached or carries another outcome for an entry this
-                run evaluated, or it stopped part way but names a blocker
-                that does not block this run's posture, or nothing in it does.
+                marks unreached or carries another outcome for an entry whose
+                stage outcome this run holds, or it stopped part way but names
+                a blocker that does not block this run's posture, or nothing
+                in it does.
         """
         if self._blocked_at_phase is not None:
             raise ValueError(f"battery blocked at phase {self._blocked_at_phase!r}.")
@@ -1865,8 +1983,9 @@ class GateBatteryRun:
         if evaluated_unreached:
             raise ValueError(
                 f"phase {report.phase!r} marks {sorted(evaluated_unreached)} "
-                "unreached, but this run evaluated them at their stages; record "
-                "the outcomes those stages produced."
+                "unreached, but this run evaluated them at their stages, here "
+                "or in a process whose outcomes it carries; record the "
+                "outcomes those stages produced."
             )
         if replaced:
             raise ValueError(
@@ -1970,9 +2089,10 @@ class GateBatteryRun:
         for entry in self._gates.gates:
             outcome = evaluated.get(entry.id)
             if outcome is None:
-                # No recorded phase holds the entry. If this run's stage
-                # evaluated it, the report carries that outcome: its phase
-                # may still be recorded, or, after an earlier block, never.
+                # No recorded phase holds the entry. If its stage ran, in this
+                # run or in a process whose outcomes it carries, the report
+                # carries that outcome, with its status: its phase may still
+                # be recorded, or, after a block in an earlier phase, never.
                 outcome = self._stage_outcomes.get(entry.id)
             exemption = _exemption(entry, self._conditions)
             if outcome is not None:
