@@ -1,0 +1,1 @@
+Declare the state SNAP persons rows a subset of the national row in `us/cross_grain_declarations.json`, as the benefit and households rows are. Without it the target invariants (I2) refused every compile of the pinned feed, since the persons rows of #1843 had no control and no declared relation; the state rows sum to 0.9987 of the national row on that feed.
