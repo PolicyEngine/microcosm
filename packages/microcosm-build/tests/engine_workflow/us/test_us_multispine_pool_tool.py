@@ -411,9 +411,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # compiled clauses of each local mode replace its built population
             # entry, and the ladder population's source text changes
             # (microcosm#1760, decision 4).
-            # microcosm#1994's aca clause in the local target sets, and its
-            # removal of the totals mode, move it again.
-            "spec_sha256": 'cc1deb6bf7d6aee245f9e99d93aef94e68749ae378ea6beb4b90d7b96890f217',
+            "spec_sha256": '476bbed6a595c01c2c01bfa98c4de165df2794d11fab1a97092422f7119433c2',
         },
     }
 

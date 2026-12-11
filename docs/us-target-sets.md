@@ -386,7 +386,10 @@ with no level record. Each mode leaves out the compile's 2 US rows of
 `cms_aca` by level. The counts follow from the 51 rows of each CMS measure
 that the national pins hold; they and the registry versions were not
 measured on the pinned feed when the clause came in, so the versions are not
-pinned. `test_us_target_sets.py` pins the counts, and that each surface
+pinned. Like the tables above, they predate microcosm#1850: the `snap`
+clause keeps its 51 state SNAP persons rows in every mode, so on the current
+compile each surface has 51 rows more (5,502 compiled in `state`), which no
+run has measured yet. `test_us_target_sets.py` pins the counts, and that each surface
 without the 51 rows is the surface with the `age` clause, row for row
 (feed-gated), and an engine-free test runs the clause through the tool's own
 compile on 51 synthetic states.
