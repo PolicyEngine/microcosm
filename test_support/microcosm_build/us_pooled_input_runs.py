@@ -158,7 +158,12 @@ def stand_in_batch_functions(tool) -> dict[str, object]:
         return ids, _ids(batch_frame, "person") % 3 != 1
 
     def snap_eligibility_batch(
-        batch_frame, *, batch, batches, refuse_population_aggregates
+        batch_frame,
+        *,
+        batch,
+        batches,
+        refuse_population_aggregates,
+        benefit_month_share=False,
     ):
         ids = _stand_in_call(
             tool,
