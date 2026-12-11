@@ -413,7 +413,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # (microcosm#1760, decision 4).
             # microcosm#1994's aca clause in the local target sets, and its
             # removal of the totals mode, move it again.
-            "spec_sha256": '633c2d2712f75b8bc592cc9ccc7eb6e6e4a2d39386a50efbe6c1fe6ec7b9fecd',
+            "spec_sha256": 'cc1deb6bf7d6aee245f9e99d93aef94e68749ae378ea6beb4b90d7b96890f217',
         },
     }
 
