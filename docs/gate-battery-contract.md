@@ -329,17 +329,18 @@ The report and its attestation carry `conditions` when the manifest uses
 any, and `waivers` when one the run kept is in force. A report of a run
 with neither keeps its shape, and the schema versions stay 4 and 7.
 
-The UK release contract (`microcosm.data.contract`) reads both keys. It
-accepts them beside the report's and the attestation's schema fields and
-still refuses any other extra field. `conditions` must map non-empty names
-to booleans, and `waivers` must map entry ids among the report's gates to
-non-empty lists of non-empty flags or reasons. The attestation must restate
-each one the report carries. Where the contract recomputes shippability
-from the entries, a `failed` entry the run waives ships unless its details
-carry a key the battery writes when it fails a gate closed
-(`evaluation_error`, `evidence_error`, `returned_type`, `returned_gate`).
-The contract does not import the battery, so it keeps its own copy of those
-keys, and a build-shard test holds the copy equal to the battery's.
+The UK release contract (`microcosm.data.contract`) reads both keys. Its
+exact-k check accepts them beside the report's and the attestation's
+schema fields and still refuses any other extra field. Its exact-k and
+dense checks require `conditions` to map non-empty names to booleans,
+`waivers` to map entry ids among the report's gates to non-empty lists of
+non-empty flags or reasons, and the attestation to carry each key exactly
+as the report does. Where the contract recomputes shippability from the
+entries, a `failed` entry the run waives ships unless its details carry a
+key the battery writes when it fails a gate closed (`evaluation_error`,
+`evidence_error`, `returned_type`, `returned_gate`). The contract does not
+import the battery, so it keeps its own copy of those keys, and a
+build-shard test holds the copy equal to the battery's.
 
 ## The worked example
 
