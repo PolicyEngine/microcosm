@@ -481,19 +481,19 @@ corporations take a private gradient. All figures are post hoc and in-sample.
 Headcount matched to turnover (opt-in; post hoc). Tier 2 step T10p
 (`headcount_turnover_pairing`) re-deals headcount among in-frame private rows
 (statuses 1-4) after the weight solve, within each SIC division and legal
-status, so that headcount rises with turnover at a normal-score strength of
-0.955. Two uniforms keyed on the firm's id break ties and add the noise, so a
-row's draw does not depend on the sample. Counts are held by ONS and BPE size
-band, with each rounding miss carried to the next division; weights, turnover
-and VAT do not move. Everything the build computes from headcount is computed
-again. The second flag (`profit_net_of_rd_credit`) lowers the profit of each
-company with R&D by 20% of its R&D, and not below zero. HMRC states Corporation
-Tax liabilities before company tax credits, and the profit step inverts that
-total, but the rules count the credit as taxable income, so without the flag it
-is counted on top. Compare corporation tax with HMRC before the credit when the
-flag is on. Both were designed after trial figures were seen. The matching does
-not fix firms with 1,000 or more staff, because the frame's turnover stops at
-£50m.
+status, so that headcount rises with turnover, with some noise (strength 0.955).
+Two uniforms keyed on the firm's id break ties and add the noise, so a row's
+draw does not depend on the sample. The number of firms in each ONS and BPE size
+band moves by about one row's weight in tests on made-up data; total staff is
+not held. Weights, turnover and VAT do not move. Everything the build works out
+from headcount later uses the new headcount. The second flag
+(`profit_net_of_rd_credit`) lowers the profit of each company with R&D by 20% of
+its R&D, and not below zero. HMRC states Corporation Tax liabilities before
+company tax credits, and the profit step inverts that total, but the rules count
+the credit as taxable income, so without the flag it is counted on top. Compare
+corporation tax with HMRC before the credit, with or without the flag. Both were
+designed after trial figures were seen. The matching does not fix firms with
+1,000 or more staff, because the frame's turnover stops at £50m.
 
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.

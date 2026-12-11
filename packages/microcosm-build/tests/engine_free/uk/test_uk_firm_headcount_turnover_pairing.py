@@ -212,6 +212,69 @@ def test_rounding_keeps_the_running_miss_near_zero() -> None:
     assert miss == pytest.approx(-0.25)
 
 
+def _two_divisions(weight, employment) -> pd.DataFrame:
+    """The same companies in divisions 10 and 20, turnover rising down the rows."""
+
+    n = len(weight)
+    return pd.DataFrame(
+        {
+            "firm_id": np.arange(1, 2 * n + 1),
+            "sic_code": [10] * n + [20] * n,
+            "ons_legal_status": 1,
+            "annual_turnover_k": [*range(1, n + 1)] * 2,
+            "employment": employment * 2,
+            "firm_weight": weight * 2,
+            "in_frame": True,
+        }
+    )
+
+
+def test_the_count_miss_is_carried_to_the_next_division_in_ascending_order() -> None:
+    """Edge 4: target 4, boundaries 3 and 6. Division 10 takes 3 (miss -1);
+    division 20 then takes 6 (miss +1), not 3 again (miss -2)."""
+
+    frame = _two_divisions([3.0, 3.0, 4.0], [10, 10, 2])
+    new, record = _assign(frame, strength=1.0)
+    assert new.tolist() == [2, 10, 10, 2, 2, 10]
+    assert record["national_band_miss"]["1"]["<=4"] == pytest.approx(1.0)
+
+
+def test_the_rounding_miss_is_carried_to_the_next_division() -> None:
+    """The first firm's slice mean is 5.5 in both divisions: down, then up."""
+
+    new, _ = _assign(_two_divisions([2.0, 1.0], [6, 5]), strength=1.0)
+    assert new.tolist() == [5, 6, 6, 6]
+
+
+def test_the_order_is_the_pre_registered_score() -> None:
+    from statistics import NormalDist
+
+    from microcosm.build.stochastic_assignment import stable_identity_uniforms
+
+    frame = _random(7).assign(firm_weight=1.0)
+    new, _ = _assign(frame)
+    mine = _p(frame) & ((frame["ons_legal_status"] == 1) & (frame["sic_code"] == 10))
+    cell = frame[mine]
+    tie, u = (
+        stable_identity_uniforms(cell["firm_id"].to_numpy(), seed=42, salt=salt)
+        for salt in ("uk_firm_t10p_ties", "uk_firm_t10p_pairing")
+    )
+    rank = np.empty(len(cell))
+    rank[np.lexsort((tie, cell["annual_turnover_k"]))] = np.arange(len(cell))
+    phi = np.vectorize(NormalDist().inv_cdf)
+    z = 0.955 * phi((rank + 0.5) / len(cell)) + (1 - 0.955**2) ** 0.5 * phi(u)
+    assert new[cell.index][np.argsort(z)].tolist() == sorted(cell["employment"])
+
+
+def test_a_light_row_inside_one_headcount_takes_that_headcount() -> None:
+    """Definition 9, however small the row is beside its band."""
+
+    donors = np.array([1.0e6 + 0.1, 1.0e6 + 0.3, 1.0e6])
+    receivers = np.array([1.2e6, *[1e-5] * 50, donors.sum() - 1.2e6])
+    got = t10p._slice_means(np.array([10.0, 21.0, 30.0]), donors, receivers)
+    assert np.all(got[1:-1] == 21.0)
+
+
 def test_a_group_with_scattered_divisions_stops() -> None:
     with pytest.raises(UKFirmHeadcountTurnoverPairingStopError, match="no Table 12"):
         uk_firm_headcount_turnover_pairing_assignment(

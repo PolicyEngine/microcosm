@@ -34,9 +34,9 @@ division by legal status. Weights are the final weights.
    slice of it, rounded down or up to bring the running weighted rounding miss
    for that status and band nearer zero (ties: down).
 
-So band counts hold to about one row's weight and each cell's band averages
-hold up to rounding. Staff totals are not held: they move by the count miss
-times the average headcount. No weight, row, status, industry, turnover or
+In tests on made-up data, band counts hold to about one row's weight (not
+proved). Each cell's band averages hold up to rounding. Staff totals are not
+held: they move by the count miss times the average headcount. No weight, row, status, industry, turnover or
 input changes, and no row outside P changes.
 
 **Record fields** (``uk_firm_headcount_turnover_pairing``): the labels, the
@@ -74,7 +74,8 @@ UK_FIRM_HEADCOUNT_TURNOVER_PAIRING_LABELS = (
     "base includes a post hoc step (T5-ph, after T5's S3)",
     "does not fix the 1,000+ firms",
 )
-#: Rank correlation of headcount and turnover inside a cell (normal scores).
+#: Weight on the turnover score. The rank correlation that results is close to it,
+#: not equal.
 UK_FIRM_PAIRING_STRENGTH = 0.955
 UK_FIRM_PAIRING_TIE_SALT = "uk_firm_t10p_ties"
 UK_FIRM_PAIRING_SALT = "uk_firm_t10p_pairing"
@@ -178,7 +179,14 @@ def _slice_means(
     ]
     positive = width > 0
     mean = np.where(positive, np.diff(at) / np.where(positive, width, 1.0), point)
-    return np.clip(mean, values[0], values[-1])
+    # A slice's mean lies between the headcounts at its two ends, so a slice
+    # inside one headcount is exactly that headcount, however light the row.
+    end = values[
+        np.minimum(
+            np.searchsorted(donors[1:], receivers[1:], side="left"), len(values) - 1
+        )
+    ]
+    return np.clip(mean, point, np.maximum(point, end))
 
 
 def _round_running(

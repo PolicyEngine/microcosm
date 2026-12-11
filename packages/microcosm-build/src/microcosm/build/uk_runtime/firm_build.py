@@ -528,8 +528,8 @@ def build_uk_firm_dataset(
     in-frame private (statuses 1-4) firms to firms in the order of their
     turnover, with noise, inside each SIC division and legal status, after
     every headcount step and before the paybill. Band counts hold to about one
-    row's weight; staff totals do not hold exactly. Weights, rows, statuses
-    and turnover do not change. Every later consumer of headcount reads the
+    row's weight in tests; staff totals do not hold exactly. Weights, rows,
+    statuses and turnover do not change. Every later consumer of headcount reads the
     new employment. It cannot be combined with ``bpe_turnover``,
     ``bpe_section_tail``, ``bpe_large_headcount`` or ``headcount_coverage``.
     The receipt's ``uk_firm_headcount_turnover_pairing`` records it.

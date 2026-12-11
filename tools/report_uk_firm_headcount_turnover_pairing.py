@@ -472,6 +472,7 @@ def turnover_per_employee(
         "250-499": (250, 499, ("250 to 499",)),
         "500-999": (500, 999, ("500 to 999",)),
         "1000+": (1_000, math.inf, ("1000 or more",)),
+        "250+": (250, math.inf, ("250 to 499", "500 to 999", "1000 or more")),
     }
     for name, (low, high, rows) in bands.items():
         m = mine & (staff >= low) & (staff <= high)
@@ -946,16 +947,29 @@ def outcome(seeds: dict[str, dict[str, Any]]) -> dict[str, Any]:
         np.mean([s["figures"]["both"]["bad share, 1000+"] for s in seeds.values()])
     )
     low, high = MEAN_RANGES["bad share, 1000+"]
+    large = {
+        f"turnover per employee / BPE, {band}, three-seed mean ({name})": float(
+            np.mean(
+                [
+                    s["judged"]["turnover per employee"][name][band]["ratio"]
+                    for s in seeds.values()
+                ]
+            )
+        )
+        for band in ("250+", "1000+")
+        for name in ("ref", "step")
+    }
     return {
         "passes": not failed,
         "failed lines": failed,
         "bad share, 1000+, three-seed mean": mean,
         "bad share, 1000+, as expected": bool(low <= mean <= high),
+        **large,
     }
 
 
 def run_stage0(args: argparse.Namespace) -> int:
-    clean, commit, _ = t5.clean_tree()
+    clean, _, commit = t5.clean_tree()
     if not clean:
         raise StopError("the working tree is not clean.")
     state = code_state()
@@ -1034,7 +1048,7 @@ def build(seed: int, out: Path) -> None:
 
 def run_builds(args: argparse.Namespace) -> int:
     sealed = load_sealed(args)
-    clean, commit, _ = t5.clean_tree()
+    clean, _, commit = t5.clean_tree()
     if not clean or commit != sealed["commit"]:
         raise StopError("builds need a clean tree at the sealed commit.")
     provenance: dict[str, Any] = {"commit": commit, "builds": {}}
@@ -1175,6 +1189,9 @@ def run_report(args: argparse.Namespace) -> int:
     sealed = load_sealed(args)
     sources, t5ph = read_sources(), load_t5ph_taxes(args.t5ph_results)
     provenance = json.loads((args.builds_dir / "provenance.json").read_text())
+    clean, _, commit = t5.clean_tree()
+    if not clean or not commit == provenance["commit"] == sealed["commit"]:
+        raise StopError("the report needs a clean tree at the sealed, built commit.")
     state = code_state()
     out: dict[str, Any] = {
         "labels": list(LABELS),
@@ -1204,11 +1221,24 @@ def run_report(args: argparse.Namespace) -> int:
     else:
         check = policyengine_uk_check(out, args)
         out["P11"] = check
-        out["outcome"] = {
-            "judged": True,
-            **outcome(out["seeds"]),
-            "final": check["holds"],
-        }
+        waiting = [k for k, v in check["seeds"].items() if v.get("missing")]
+        if waiting:
+            out["outcome"] = {
+                "judged": False,
+                "waiting for": f"P11, the policyengine-uk check: seeds {waiting}",
+                "lines so far (not a verdict)": outcome(out["seeds"]),
+            }
+        elif not check["holds"]:
+            failed = [
+                f"seed {k}: P11 the policyengine-uk check"
+                for k, v in check["seeds"].items()
+                if not v["holds"]
+            ]
+            out["outcome"] = {"judged": False, "failed conditions": failed}
+            for s in out["seeds"].values():
+                s.pop("judged", None)
+        else:
+            out["outcome"] = {"judged": True, **outcome(out["seeds"])}
     path = args.builds_dir / "results.json"
     path.write_text(json.dumps(_jsonable(out), indent=1, allow_nan=False) + "\n")
     shutil.copyfile(path, args.notes / f"{STEM}-results.json")
@@ -1272,6 +1302,41 @@ def render(out: dict[str, Any], title: str) -> str:
         lines += ["", "## Unexpected", ""]
         for seed, s in seeds.items():
             lines.append(f"- Seed {seed}: {'; '.join(s['unexpected']) or 'none'}")
+            alone = s.get("unexpected without the repair")
+            if alone is not None:
+                lines.append(
+                    f"- Seed {seed}, without the repair: {'; '.join(alone) or 'none'}"
+                )
+        lines += ["", "## Beside the lines, not judged", ""]
+        lines.append(
+            "Corporation tax after the credit is not like for like with HMRC's figure."
+        )
+        for seed, s in seeds.items():
+            lines += ["", f"### Seed {seed}", ""]
+            for row in s["judged"]["lines"]:
+                if "before T5" in row:
+                    lines.append(
+                        f"- {row['line']}, before T5: {_number(row['before T5'])}"
+                    )
+            cells = s["judged"]["Table 12 cells"]
+            for name in (
+                "worst cell",
+                "largest miss (firms)",
+                "T3's yardstick (not judged): worst ratio",
+                "T3's yardstick (not judged): cells above 2",
+            ):
+                lines.append(f"- L3, {name}: {_number(cells[name])}")
+            weaker = s.get("L1 at strength 0.90 (report only)")
+            if weaker is not None:
+                shown = ", ".join(f"{b} {weaker[b]:.4f}" for b in L1_BANDS)
+                lines.append(f"- L1 at strength 0.90 (report only): {shown}")
+            for name, row in s["1000+ rows"].items():
+                shown = ", ".join(f"{k} {_number(v)}" for k, v in row.items())
+                lines.append(f"- 1000+ rows, {name}: {shown}")
+            for name in ("change by section", "change by region"):
+                for column, row in s[name].items():
+                    shown = ", ".join(f"{k} {v:+.2%}" for k, v in row.items())
+                    lines.append(f"- {name}, {column}: {shown}")
     return "\n".join(lines) + "\n"
 
 
