@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "engine": {
+    "package": "policyengine-uk",
+    "version": "2.180.0"
+  },
+  "basis": "policyengine-uk parameter levels at 1 January of each pinned FRS vintage's survey year, the dates the FRS year ager reads",
+  "written_by": "tools/pin_uk_uprating_engine_values.py",
+  "declaration": "frs_record_aging.json",
+  "instants": [
+    "2022-01-01",
+    "2023-01-01",
+    "2024-01-01"
+  ],
+  "values": {
+    "gov.economic_assumptions.indices.obr.average_earnings": {
+      "2022-01-01": 1.38414,
+      "2023-01-01": 1.47023,
+      "2024-01-01": 1.54521
+    },
+    "gov.economic_assumptions.indices.obr.per_capita.mixed_income": {
+      "2022-01-01": 1.0281,
+      "2023-01-01": 1.02173,
+      "2024-01-01": 1.05034
+    },
+    "gov.economic_assumptions.indices.obr.per_capita.gdp": {
+      "2022-01-01": 1.0997,
+      "2023-01-01": 1.1571,
+      "2024-01-01": 1.2035
+    },
+    "gov.economic_assumptions.indices.obr.per_capita.savings_income": {
+      "2022-01-01": 1.0,
+      "2023-01-01": 2.2681,
+      "2024-01-01": 3.03154
+    },
+    "gov.economic_assumptions.indices.obr.private_pension_index": {
+      "2022-01-01": 1.05315,
+      "2023-01-01": 1.10581,
+      "2024-01-01": 1.1611
+    },
+    "gov.economic_assumptions.indices.obr.mortgage_interest": {
+      "2022-01-01": 1.1462,
+      "2023-01-01": 1.74497,
+      "2024-01-01": 2.22135
+    },
+    "gov.economic_assumptions.indices.obr.lagged_average_earnings": {
+      "2022-01-01": 1.0,
+      "2023-01-01": 1.0614,
+      "2024-01-01": 1.12742
+    },
+    "gov.economic_assumptions.indices.obr.consumer_price_index": {
+      "2022-01-01": 1.41625,
+      "2023-01-01": 1.51964,
+      "2024-01-01": 1.55763
+    },
+    "gov.economic_assumptions.indices.september_cpi_uprating": {
+      "2022-01-01": 1.29323,
+      "2023-01-01": 1.42385,
+      "2024-01-01": 1.51925
+    },
+    "gov.economic_assumptions.indices.triple_lock": {
+      "2022-01-01": 1.3891713504481724,
+      "2023-01-01": 1.5294776568434378,
+      "2024-01-01": 1.65948325767513
+    },
+    "gov.economic_assumptions.indices.uc_standard_allowance": {
+      "2022-01-01": 1.29323,
+      "2023-01-01": 1.4238499999999998,
+      "2024-01-01": 1.51925
+    },
+    "gov.economic_assumptions.indices.obr.social_rent": {
+      "2022-01-01": 1.0,
+      "2023-01-01": 1.041,
+      "2024-01-01": 1.11595
+    },
+    "gov.economic_assumptions.indices.ons.private_rental_prices.UNITED_KINGDOM": {
+      "2022-01-01": 1.0,
+      "2023-01-01": 1.07382,
+      "2024-01-01": 1.16738
+    },
+    "gov.economic_assumptions.indices.ofwat.water_bills": {
+      "2022-01-01": 1.0,
+      "2023-01-01": 1.092,
+      "2024-01-01": 1.14005
+    },
+    "gov.economic_assumptions.indices.scottish_water.water_bills": {
+      "2022-01-01": 1.0,
+      "2023-01-01": 1.05,
+      "2024-01-01": 1.1424
+    },
+    "gov.economic_assumptions.indices.finance_ni.domestic_rates": {
+      "2022-01-01": 1.01989,
+      "2023-01-01": 1.08414,
+      "2024-01-01": 1.13737
+    },
+    "gov.dwp.winter_fuel_payment.amount.lower": {
+      "2022-01-01": 200.0,
+      "2023-01-01": 200.0,
+      "2024-01-01": 200.0
+    },
+    "gov.dwp.ssmg.rate": {
+      "2022-01-01": 500.0,
+      "2023-01-01": 500.0,
+      "2024-01-01": 500.0
+    }
+  }
+}

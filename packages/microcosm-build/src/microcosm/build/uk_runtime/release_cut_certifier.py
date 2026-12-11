@@ -459,6 +459,7 @@ def _verify_spine_package(
     from microcosm.build.uk_runtime.country_adapter import (
         uk_spine_definition_failures,
     )
+    from microcosm.build.uk_runtime.local_doctrine import UK_NATIONAL_FRS_YEARS
     from microcosm.build.uk_runtime.spine_build import (
         SPINE_SUPPORT_FLAGS,
         registered_atomic_support_payloads,
@@ -489,6 +490,17 @@ def _verify_spine_package(
             )
         ),
         *(f"its {failure}" for failure in uk_spine_package_pin_failures(sidecar)),
+        # The national line reads its recipe's FRS years; a sidecar that
+        # records none read the anchor alone (microcosm#1765).
+        *(
+            [
+                f"its FRS years {sidecar['frs_vintages']!r} are not the national "
+                f"recipe's {list(UK_NATIONAL_FRS_YEARS)}"
+            ]
+            if sidecar.get("frs_vintages") is not None
+            and sidecar.get("frs_vintages") != list(UK_NATIONAL_FRS_YEARS)
+            else []
+        ),
     ]
     if failures:
         raise SystemExit(
