@@ -418,19 +418,19 @@ A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
 scope owns the entries whose id starts with its name, checked
 closed-world.
 
-Two tools have switched: Route A's base
-(`tools/build_us_puf_support_base.py`, scope `us_base`) and the ACS local
-release (`tools/build_us_acs_local_release.py`, scope `us_local`). The
-battery **decides** their gates (`us_runtime/gate_enforcement.py`), and
-each keeps in its own code only the stops said below.
+Two tools have switched, and the battery **decides** their scopes' gates
+(`us_runtime/gate_enforcement.py`): Route A's base
+(`tools/build_us_puf_support_base.py`, `us_base`) and the ACS local release
+(`tools/build_us_acs_local_release.py`, `us_local`). Each gate site
+evaluates its entry through the scope's `GateBatteryRun` where the gate ran
+before, and a gate stops its tool where the battery's rule blocks: a
+`release_blocking` failure in every posture, and an entry without an
+outcome on a release candidate. Moving an entry to `diagnostic` in
+`us/gates.json` is then the whole switch for it. The paragraphs on each
+tool below name any stop it keeps in its own code beside the battery's.
 
-In the base, each gate site evaluates its entry
-through the scope's `GateBatteryRun` where the gate ran before, and a gate
-stops the base only where the battery's rule blocks: a `release_blocking`
-failure in every posture, and an entry without an outcome on a release
-candidate. A full base is a release candidate; a sample base
-(`--asec-max-households`) is not. Moving an entry to `diagnostic` in
-`us/gates.json` is then the whole switch for it. The geography ladder
+A full base is a release candidate; a sample base
+(`--asec-max-households`) is not. The geography ladder
 applies when the run assigns one (`block_ladder_artifact`) and the
 block-location check on `--location-rule block_v1` runs
 (`location_rule_block_v1`). Both are declared `waivable`, and the base
@@ -459,8 +459,7 @@ does not declare: the capital-gains tail transfer stops the base when it
 does not clear its declared five-times positive-mass target
 (`_capital_gains_tail_transfer_stage`).
 
-In the ACS local release, the battery decides each gate by the same
-rule. A full build is a release candidate; a sample build (a
+A full ACS local build is a release candidate; a sample build (a
 `--sample-fraction` below 1, or staging built with `--max-households`) is
 not. The block-location check applies on `block_v1` staging
 (`staging_location_rule_block_v1`, from the location rule the staging
@@ -499,8 +498,9 @@ to within 0.1%. The other, `consumer_ready`, stops it unless calibrate's
 export applied the engine-pass contract to the artifact and the QA probe
 loaded those bytes plain.
 
-For the other two scopes, `us_pool` and `us_national`, the battery still
-runs **in shadow**: each tool
+For the other two scopes, the multispine pool's (`us_pool`) and the
+national release's (`us_national`), the battery still runs **in shadow**:
+each tool
 still gates as it did, and beside each gate it evaluates the declared entry
 through its scope's `GateBatteryRun` on the same evidence, with the
 record-without-enforce posture, then compares the verdicts
