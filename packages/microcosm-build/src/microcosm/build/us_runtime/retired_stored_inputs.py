@@ -135,17 +135,7 @@ def with_live_stored_inputs(
         provenance["medicare_part_b_premiums"] = {"dropped": False}
     if changed is person:
         return LiveStoredInputsResult(frame, provenance)
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["person"] = changed
-    remedied = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
-    return LiveStoredInputsResult(remedied, provenance)
+    return LiveStoredInputsResult(frame.replace_tables(person=changed), provenance)
 
 
 def _live_wic(

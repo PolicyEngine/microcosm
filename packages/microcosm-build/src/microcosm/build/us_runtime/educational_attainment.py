@@ -551,14 +551,13 @@ def with_us_cps_educational_attainment(
         _refuse("US educational attainment requires the US schema.")
     person = frame.table("person")
     a_hga, classes, record = derive_cps_educational_attainment(person, sources)
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    out = tables["person"]
+    added_columns: dict[str, np.ndarray] = {}
     for column, values in (
         (US_ASEC_ATTAINMENT_SOURCE_COLUMN, a_hga),
         (US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN, classes),
     ):
-        if column in out.columns:
-            carried = out[column].to_numpy()
+        if column in person.columns:
+            carried = person[column].to_numpy()
             if column == US_ASEC_ATTAINMENT_SOURCE_COLUMN:
                 carried = _integer_codes(carried, label=f"carried {column}")
             if not np.array_equal(carried.astype(values.dtype), values):
@@ -568,16 +567,9 @@ def with_us_cps_educational_attainment(
                 )
             record.setdefault("columns_verified_equal", []).append(column)
             continue
-        out[column] = values
+        added_columns[column] = values
         record.setdefault("columns_added", []).append(column)
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    result = frame.with_columns("person", **added_columns)
     return result, record
 
 

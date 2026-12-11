@@ -85,7 +85,11 @@ from microcosm.build.source_runtime import (
     run_source_stage,
 )
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -350,7 +354,7 @@ def derive_us_immigration_status_from_manifest(
             f"{missing}."
         )
 
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     weights = pd.to_numeric(result[_PERSON_WEIGHT_COLUMN], errors="coerce")
     if weights.isna().any() or (weights < 0).any():
         raise SourceRuntimeError(
@@ -739,6 +743,7 @@ def _derive_immigration_status(
     return status
 
 
+@fragmentation_warnings_silenced()
 def with_us_immigration_inputs(
     frame: Frame,
     *,
@@ -782,7 +787,7 @@ def with_us_immigration_inputs(
             "immigration surface would silently default the missing column."
         )
 
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     output = run_source_stage(
         us_immigration_stage_spec(),
@@ -800,16 +805,12 @@ def with_us_immigration_inputs(
                 f"{column!r}."
             )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    for column in US_IMMIGRATION_OUTPUT_COLUMNS:
-        tables["person"][column] = aligned[column].to_numpy()
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "person",
+        **{
+            column: aligned[column].to_numpy()
+            for column in US_IMMIGRATION_OUTPUT_COLUMNS
+        },
     )
 
 

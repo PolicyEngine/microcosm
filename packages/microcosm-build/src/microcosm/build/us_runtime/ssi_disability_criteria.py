@@ -1142,16 +1142,7 @@ def with_us_ssi_disability_criteria(
         ):
             return frame
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"][_OUTPUT] = predicted.to_numpy(dtype=bool)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.with_columns("person", **{_OUTPUT: predicted.to_numpy(dtype=bool)})
 
 
 def us_ssi_disability_criteria_summary(frame: Frame) -> dict[str, object]:

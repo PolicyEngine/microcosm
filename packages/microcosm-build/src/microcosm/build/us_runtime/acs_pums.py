@@ -33,7 +33,14 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
-from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    WeightKind,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import assign_us_unit_structure
 
 __all__ = [
@@ -334,8 +341,8 @@ def build_acs_pums_unit_frame(
     """Construct the ACS 2024 1-year US entity frame."""
 
     tables, metadata = load_acs_pums_tables(source, chunksize=chunksize)
-    household = tables["household"].copy()
-    person = tables["person"].copy()
+    household = copy_for_pandas_writes(tables["household"])
+    person = copy_for_pandas_writes(tables["person"])
 
     serial_to_id = pd.Series(
         np.arange(1, len(household) + 1, dtype=np.int64),
@@ -692,11 +699,14 @@ def _household_weights(household: pd.DataFrame, person: pd.DataFrame) -> Weights
     return Weights(raw, WeightKind.DESIGN)
 
 
+@fragmentation_warnings_silenced()
 def _attach_household_source_columns(
     frame: Frame,
     source_household: pd.DataFrame,
 ) -> Frame:
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables = {
+        entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
+    }
     aliases = [
         alias
         for alias in _MICROUNIT_INCOME_ALIASES.values()
@@ -725,14 +735,7 @@ def _attach_household_source_columns(
     for column in _HOUSEHOLD_OPTIONAL:
         if column in source:
             household[column] = source[column].to_numpy()
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(**tables)
 
 
 def _required_integer(frame: pd.DataFrame, column: str) -> np.ndarray:

@@ -469,6 +469,10 @@ EXPECTED_HASHES = {
     # subclass and passes interpolation="linear" to predict. Imputed values
     # change by floating-point rounding, and wherever a leaf holds more rows
     # than its cap, by which rows the leaf keeps (zillow/quantile-forest#181).
+    # The US runtime stage functions building their results with
+    # Frame.with_columns and Frame.replace_tables, in place of copying every
+    # table, move both again: the attested us_runtime modules' bytes change; no
+    # draw, RNG rule or QRF target does, and the stage outputs are unchanged.
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
     # Calibration from stored target rows, a target_rows argument on solve's
@@ -480,8 +484,8 @@ EXPECTED_HASHES = {
     # microcosm#1760's crosswalk for each source plan moves both again:
     # congressional_district_geography reads a district id of any plan's
     # prefix, as the 118th plan's district file needs; no draw changes.
-    "seed_map": 'a54175150a469fedd78077da24c16cfe3e0fb70a235e794e25a600b8786d55a1',
-    "seed_protocol": '76a809559d2a1c891cd2a1af774e4ff35f80622fa2911913bd6b6d833dbdc0ba',
+    "seed_map": '2d6b5258b1067e205b2f4b6720c3b0f944fbd55abd3ae2dc184e301756a729dc',
+    "seed_protocol": '3a41d8b3e3b922549f5d7e75478cc8ab205b2f4c5a495d3d98052195475c28e4',
     "source_manifest": '3a05b5a1e92de57e8cb53a419ccdc94e36ab05c4e2822c2908f1333d0e0ff801',
     "take_up": 'a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

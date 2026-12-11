@@ -581,21 +581,11 @@ def with_us_scf_auto_loan_inputs(
         imputed["auto_loan_interest"].to_numpy(dtype=np.float64),
         frame.weights_for("household").values,
     )
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["household"]["auto_loan_balance"] = imputed["auto_loan_balance"].to_numpy(
-        dtype=np.float64
-    )
-    tables["household"]["auto_loan_interest"] = imputed["auto_loan_interest"].to_numpy(
-        dtype=np.float64
-    )
-    tables["household"]["qualified_passenger_vehicle_loan_interest"] = qualified
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "household",
+        auto_loan_balance=imputed["auto_loan_balance"].to_numpy(dtype=np.float64),
+        auto_loan_interest=imputed["auto_loan_interest"].to_numpy(dtype=np.float64),
+        qualified_passenger_vehicle_loan_interest=qualified,
     )
 
 
