@@ -193,6 +193,44 @@ fixed error, raising ESS cannot worsen a grade.
 These are report-only evidence grades;
 Kish ESS is not a county standard error or a guarantee of unbiased estimates.
 
+## New York City place shares (microcosm#1995)
+
+Add `ny_place_shares` to `--families` to split six New York Historic Table 2
+state targets sourced from tax year 2023 into New York City and the rest of
+the state. The family
+requires `--soi-mode state_county`, `soi` in `--families`, and the separate
+pinned DTF file at `--ny-place-share-facts` during materialization. The
+family is off by default. The County Files January builds need a measured
+run with this family before they can enable it.
+
+The shared cross-grain operator allocates each existing state target using
+tax year 2024 shares from the New York Department of Taxation and Finance
+(DTF), Personal Income Tax Filers Summary Dataset 2 for full-year residents.
+The state join uses geography ID `0400000US36`. The sources use different
+geography vintage labels. DTF bands on New York AGI and Historic Table 2
+bands on federal AGI, so the mapping is approximate.
+
+| Historic Table 2 federal AGI band | DTF New York AGI ranges |
+| --- | --- |
+| $200,000–$500,000 | $200,000–$249,999 plus $250,000–$499,999 |
+| $500,000–$1,000,000 | $500,000–$999,999 |
+| $1,000,000 and over | $1,000,000 and over |
+
+For each band, the city takes the five boroughs' sum divided by the
+published All Places total, separately for return count and federal AGI.
+The remainder includes DTF's Other Places and suppressed non-borough
+cells. New York AGI amounts are outside this target family, and taxable
+income remains available as an independent check.
+
+The two children are county-rung cells. Their `cross_grain_members` list
+contains the five borough FIPS codes (36005, 36047, 36061, 36081, 36085) or
+all other New York county codes from the ladder. The matrix splits the
+existing state rows using these lists, so it needs no additional engine
+columns. The two cells share a loss budget per band and measure in their
+own family. Both train and stay out of the county holdout draw and cap.
+`county_surface.json` records the shares and `run_identity.json` records
+the selected families and the DTF pin receipt when enabled.
+
 ## ACS county families (microcosm#922)
 
 A `state_county` run reads the ACS 2020-2024 5-year county tables from the

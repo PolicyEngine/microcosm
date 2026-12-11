@@ -55,6 +55,9 @@ US_CHRONICLE_FEED_RESOURCE = "chronicle_feed.json"
 US_CHRONICLE_FEED_SCOPE_RESOURCE = "chronicle_feed_scope.json"
 US_CHRONICLE_COUNTY_FACTS_RESOURCE = "chronicle_county_facts.json"
 US_CHRONICLE_COUNTY_FACTS_SCOPE_RESOURCE = "chronicle_county_facts_scope.json"
+US_CHRONICLE_NY_PLACE_SHARE_FACTS_SCOPE_RESOURCE = (
+    "chronicle_ny_place_share_facts_scope.json"
+)
 _FEED_SUBJECT = "US Chronicle feed"
 _COUNTY_FACTS_SUBJECT = "US Chronicle county facts"
 _HEX = "[0-9a-f]"
@@ -263,4 +266,22 @@ def load_us_chronicle_county_facts_pin() -> USChronicleFeed:
             f"{_COUNTY_FACTS_SUBJECT} must pin a bare facts file "
             "(manifest_sha256 and artifact_schema_version null)."
         )
+    return pin
+
+
+def load_us_chronicle_ny_place_share_facts_pin() -> USChronicleFeed:
+    """Load the separate bare facts pin for the New York DTF place shares."""
+
+    directory = files("microcosm.build.us")
+    scope = US_CHRONICLE_NY_PLACE_SHARE_FACTS_SCOPE_RESOURCE
+    subject = "US Chronicle New York place-share facts"
+    pin = _load_pin(
+        directory.joinpath("chronicle_ny_place_share_facts.json").read_bytes(),
+        scope="us_ny_place_share_facts",
+        scope_resource=scope,
+        scope_sha256=hashlib.sha256(directory.joinpath(scope).read_bytes()).hexdigest(),
+        subject=subject,
+    )
+    if not pin.is_bare_feed:
+        raise ValueError(f"{subject} must pin a bare facts file.")
     return pin

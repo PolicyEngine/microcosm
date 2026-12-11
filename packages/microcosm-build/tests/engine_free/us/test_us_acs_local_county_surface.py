@@ -17,8 +17,10 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
+from microcosm.build.us_runtime import ny_place_share_facts, target_nesting
 from microcosm.build.us_runtime.chronicle_feed import (
     load_us_chronicle_county_facts_pin,
+    load_us_chronicle_ny_place_share_facts_pin,
 )
 from microcosm.build.us_runtime.local_materialize_pool import (
     LOCAL_MATERIALIZE_WORKERS_VARIABLE,
@@ -824,6 +826,8 @@ def _materialize_county_fixture(
     county_column="planning_region",
     overlaps=None,
     state_matrix=None,
+    new_york=False,
+    place_facts_path=None,
 ):
     """Materialize a state_county fixture, with a fake engine.
 
@@ -840,6 +844,19 @@ def _materialize_county_fixture(
 
     module = _release()
     county = _county()
+    state = "36" if new_york else "01"
+    codes = list(range(36001, 36124, 2)) if new_york else [1001, 1003]
+    if new_york:
+        households = pd.DataFrame(
+            {
+                "household_id": np.arange(1, len(codes) + 1),
+                "state_fips": 36,
+                "county_fips": 99999,
+                "planning_region": codes,
+                "household_spine": "asec_puf",
+                "household_source_id": np.arange(1, len(codes) + 1),
+            }
+        )
     if households is None:
         ids = np.arange(1, 4)
         incomes = {
@@ -919,7 +936,7 @@ def _materialize_county_fixture(
             "--checkpoint-dir",
             str(tmp_path / "checkpoint"),
             "--families",
-            "soi",
+            "soi,ny_place_shares" if place_facts_path is not None else "soi",
             "--soi-mode",
             "state_county",
             "--geographies",
@@ -932,14 +949,26 @@ def _materialize_county_fixture(
             "0.01",
             "--county-holdout-fraction",
             "0.5",
+            *(
+                ["--ny-place-share-facts", str(place_facts_path)]
+                if place_facts_path is not None
+                else []
+            ),
         ]
     )
-    parents = [_state_spec(), _state_spec("adjusted_gross_income", 1000.0)]
+    parents = [
+        _state_spec(state=state),
+        _state_spec("adjusted_gross_income", 1000.0, state=state),
+    ]
+    if new_york:
+        parents.extend(_ny_band_parents())
     surface = module.AdminSurface(TargetRegistry(parents, country="us"), [], {})
     populations = {
-        "state": {1: 200.0},
-        "county": {1001: 80.0, 1003: 120.0},
-        "cd": {101: 200.0},
+        "state": {int(state): 200.0},
+        "county": dict(zip(codes, (80.0, 120.0), strict=True))
+        if not new_york
+        else dict.fromkeys(codes, 200 / len(codes)),
+        "cd": {int(state) * 100 + 1: 200.0},
     }
     monkeypatch.setattr(module, "state_admin_surface", lambda *_a, **_k: surface)
     monkeypatch.setattr(module, "ladder_population", lambda *_a, **_k: populations)
@@ -1017,7 +1046,11 @@ def _materialize_county_fixture(
             np.asarray(
                 state_matrix
                 if state_matrix is not None
-                else [[1] * len(ids), [10] * len(ids)],
+                else [
+                    [1 if spec.metadata["source_measure_id"] == "return_count" else 10]
+                    * len(ids)
+                    for spec in parents
+                ],
                 np.float32,
             )
         ),
@@ -1045,10 +1078,10 @@ def _materialize_county_fixture(
     # The SOI rows plus every ACS county table, in the pinned row shape;
     # B01003 spans its two record sets and 01003 has no B19013 median.
     acs_rows = _production()._acs_rows(
-        ["01001", "01003"],
+        [f"{code:05d}" for code in codes],
         values=acs_values,
-        without_median=["01003"],
-        b01003_group_1=["01003"],
+        without_median=[f"{codes[-1]:05d}"],
+        b01003_group_1=[f"{codes[-1]:05d}"],
     )
 
     def fake_county_facts(path, **_kwargs):
@@ -1057,7 +1090,10 @@ def _materialize_county_fixture(
             *(
                 _fact(code, measure, value)
                 for measure in ("return_count", "adjusted_gross_income")
-                for code, value in (("01001", 1.0), ("01003", 3.0))
+                for code, value in (
+                    (f"{code:05d}", 1.0 if index == 0 else 3.0)
+                    for index, code in enumerate(codes)
+                )
             ),
             *acs_rows,
         )
@@ -1700,6 +1736,228 @@ def test_a_pinned_county_facts_run_parses(tmp_path) -> None:
     )
     assert args.county_facts == tmp_path / "county.jsonl"
     assert args.county_facts_sha256 == _pinned_sha()
+
+
+_NYC = (36005, 36047, 36061, 36081, 36085)
+
+
+def _ny_band_parents(parent_value=1000.0):
+    return [
+        dataclasses.replace(
+            _state_spec(
+                measure,
+                parent_value,
+                state="36",
+                ledger_geography_id="0400000US36",
+                ledger_geography_vintage="2020_census",
+                source_period="2023",
+                requires_state_agi_band_rebase="true",
+                agi_lower_bound=str(lower),
+                agi_upper_bound=str(upper),
+            ),
+            name=f"ht2_ny_{lower}_{measure}",
+            measure=f"ht2_ny_{lower}_{measure}",
+        )
+        for lower, upper in (
+            (200_000.0, 500_000.0),
+            (500_000.0, 1_000_000.0),
+            (1_000_000.0, math.inf),
+        )
+        for measure in ("return_count", "adjusted_gross_income")
+    ]
+
+
+def _ny_dtf_facts(borough_value=10, rest_value=50):
+    for band_index, band in enumerate(
+        (
+            "200000_to_249999",
+            "250000_to_499999",
+            "500000_to_999999",
+            "1000000_and_over",
+        ),
+        1,
+    ):
+        for measure, scale in (
+            ("return_count", 1),
+            ("federal_adjusted_gross_income", 500_000),
+            ("federal_amount_of_ny_adjusted_gross_income", 600_000),
+            ("taxable_income", 400_000),
+        ):
+            for area, value in (
+                ("0400000US36", 5 * borough_value + rest_value + band_index),
+                *((f"0500000US{code}", borough_value) for code in _NYC),
+                ("0500000US36001", rest_value),
+            ):
+                yield {
+                    "schema_version": "chronicle.consumer_fact.v5",
+                    "geography": {
+                        "id": area,
+                        "level": "state" if area == "0400000US36" else "county",
+                        "vintage": "2024",
+                    },
+                    "layout": {
+                        "record_set_id": "ny_dtf.ty2024.pit_summary_dataset_2."
+                        f"full_year_resident.{band}"
+                    },
+                    "period": {"type": "tax_year", "value": 2024},
+                    "observed_measure": {"source_measure_id": measure},
+                    "value": value * scale,
+                }
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("missing borough", "Missing New York DTF county fact.*36005"),
+        ("duplicate borough", "Duplicate New York DTF fact.*36005"),
+        ("negative borough", "nonnegative integer"),
+        ("suppressed borough", "cannot be suppressed"),
+        ("missing state", "Missing New York DTF state fact"),
+        ("zero share", r"must be in \(0, 1\)"),
+        ("whole share", r"must be in \(0, 1\)"),
+        ("above one", r"must be in \(0, 1\)"),
+        ("missing parent", "has no state parent"),
+    ],
+)
+def test_ny_place_shares_refuse_an_incomplete_or_invalid_block(case, message):
+    parents = _ny_band_parents()
+    facts = list(_ny_dtf_facts())
+    if case == "missing borough":
+        del facts[1]
+    elif case == "duplicate borough":
+        facts.append(facts[1])
+    elif case == "negative borough":
+        facts[1]["value"] = -1
+    elif case == "suppressed borough":
+        facts[1]["value_type"] = "suppressed"
+    elif case == "missing state":
+        del facts[0]
+    elif case == "zero share":
+        for fact in facts:
+            if fact["geography"]["id"] in {f"0500000US{code}" for code in _NYC}:
+                fact["value"] = 0
+    elif case in {"whole share", "above one"}:
+        for fact in facts:
+            if fact["geography"]["id"] == "0400000US36":
+                fact["value"] = 50 if case == "whole share" else 49
+    elif case == "missing parent":
+        parents.pop()
+    with pytest.raises(ValueError, match=message):
+        target_nesting.ny_place_share_surface(
+            parents, facts, dict.fromkeys(range(36001, 36124, 2), 100.0)
+        )
+
+
+@pytest.mark.parametrize("failure", ["SHA-256", "rows"])
+def test_ny_place_facts_must_match_their_pin(tmp_path, failure):
+    pin = load_us_chronicle_ny_place_share_facts_pin()
+    payload = b"invalid JSON\n"
+    path = tmp_path / "ny-dtf.jsonl"
+    path.write_bytes(payload)
+    if failure == "rows":
+        pin = dataclasses.replace(pin, facts_sha256=hashlib.sha256(payload).hexdigest())
+    with pytest.raises(ValueError, match=failure):
+        ny_place_share_facts.load_ny_place_share_facts(path, pin=pin)
+
+
+@pytest.mark.parametrize(
+    ("families", "mode", "supply_path", "message"),
+    [
+        ("soi,ny_place_shares", "state", True, "requires --soi-mode state_county"),
+        ("ny_place_shares", "state_county", True, "soi in --families"),
+        ("soi", "state_county", True, "needs ny_place_shares in --families"),
+        ("soi,ny_place_shares", "state_county", False, "needs --ny-place-share-facts"),
+    ],
+)
+def test_ny_place_facts_arguments(
+    tmp_path, capsys, families, mode, supply_path, message
+):
+    extra = ["--families", families]
+    if supply_path:
+        extra += ["--ny-place-share-facts", str(tmp_path / "ny-dtf.jsonl")]
+    with pytest.raises(SystemExit):
+        _release()._parse_args(_county_argv(tmp_path, *extra, soi_mode=mode))
+    assert message in capsys.readouterr().err
+
+
+def test_ny_place_shares_reach_the_checkpoint_and_keep_existing_rows(
+    monkeypatch, tmp_path
+):
+    off, on = tmp_path / "off", tmp_path / "on"
+    off.mkdir()
+    on.mkdir()
+    path = tmp_path / "ny-dtf.jsonl"
+    facts = list(_ny_dtf_facts())
+    data = b"".join(json.dumps(row).encode() + b"\n" for row in facts)
+    path.write_bytes(data)
+    pin = dataclasses.replace(
+        load_us_chronicle_ny_place_share_facts_pin(),
+        facts_sha256=hashlib.sha256(data).hexdigest(),
+        fact_row_count=len(facts),
+    )
+    reads = []
+
+    def load_pin():
+        reads.append(pin)
+        return pin
+
+    monkeypatch.setattr(
+        ny_place_share_facts, "load_us_chronicle_ny_place_share_facts_pin", load_pin
+    )
+    results = []
+    for directory, place_facts_path in ((off, None), (on, path)):
+        run = _materialize_county_fixture(
+            monkeypatch, directory, new_york=True, place_facts_path=place_facts_path
+        )
+        checkpoint = run.args.checkpoint_dir
+        identity = json.loads((checkpoint / "run_identity.json").read_text())
+        _, _, registry, roles, matrix = run.module.load_checkpoint_surface(
+            checkpoint, identity
+        )
+        results.append((identity, registry, roles, matrix))
+    (
+        (previous, old_registry, old_roles, old_matrix),
+        (identity, registry, roles, matrix),
+    ) = results
+    assert reads == [pin]
+    assert "ny_place_share_facts" not in previous and "families" not in previous
+    assert identity["families"] == ["soi", "ny_place_shares"]
+    assert identity["ny_place_share_facts"]["facts_sha256"] == pin.facts_sha256
+    assert identity["ny_place_share_facts"]["path"] == str(path)
+    assert identity["county_holdout"] == previous["county_holdout"]
+    assert identity["county_holdout"]["held_unit_cap"]["max_held_units"] == 1
+    assert identity["county_holdout"]["held_units"] == 1
+    assert identity["county_holdout"]["held_unit_cap"]["returned_unit_keys"]
+    keep = [
+        index for index, row in enumerate(roles) if row["family"] != "ny_place_shares"
+    ]
+    assert [roles[index] for index in keep] == old_roles
+    assert [registry.specs[index] for index in keep] == list(old_registry.specs)
+    np.testing.assert_array_equal(matrix[keep].toarray(), old_matrix.toarray())
+    children = [row for row in roles if row["family"] == "ny_place_shares"]
+    assert len(children) == 12
+    assert {row["role"] for row in children} == {"train"}
+    assert {row["holdout_unit"] for row in children} == {None}
+    assert {row["source_measure_id"] for row in children} == {
+        "return_count",
+        "adjusted_gross_income",
+    }
+    specs = [spec for spec in registry.specs if spec.family == "ny_place_shares"]
+    mapping = run.county.loss_row_mapping(registry.specs)
+    assert [mapping.value_basis(spec) for spec in specs] == [
+        "count",
+        "count",
+        "amount",
+        "amount",
+    ] * 3
+    keys = [mapping.concept_budget_key(spec) for spec in specs]
+    assert len(set(keys)) == 6
+    assert keys[::2] == keys[1::2]
+    assert all(key[3] == "ny_place_shares" for key in keys)
+    weights = run.county.target_loss_weights(registry.specs, {})
+    boosted = run.county.target_loss_weights(registry.specs, {"ny_place_shares": 2.0})
+    ratio = boosted / weights
+    assert np.delete(ratio, keep) == pytest.approx(2 * ratio[keep[0]])
 
 
 def _v5_soi_row(county, measure, value):

@@ -20,6 +20,7 @@ import hashlib
 import importlib.util
 import os
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -250,8 +251,7 @@ def test_the_products_and_modes_are_the_tools_options(
 def test_every_local_mode_declares_the_families_option_clauses(
     local_tool, tmp_path: Path
 ) -> None:
-    """``--families`` turns the local clauses on by id. Its default names all
-    but ``ssa``, SSA's state SSI rows, which a run asks for (microcosm#1973)."""
+    """``--families`` turns local clauses on by id, including explicit opt-ins."""
 
     args = local_tool._parse_args(
         [
@@ -271,7 +271,8 @@ def test_every_local_mode_declares_the_families_option_clauses(
     assert args.geographies == "state,cd"
     for mode in local_tool.SOI_MODES:
         declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
-        assert declaration.clause_ids == (*args.families.split(","), "ssa"), mode
+        opt_ins = ("ssa", "ny_place_shares") if mode == "state_county" else ("ssa",)
+        assert declaration.clause_ids == (*args.families.split(","), *opt_ins), mode
         population = declaration.built_rows("population")
         assert population.option == "--geographies"
         assert set(args.geographies.split(",")) <= set(population.levels), mode
@@ -358,6 +359,9 @@ def test_the_declared_names_are_the_ones_the_code_uses(local_tool) -> None:
     assert county.built_rows("acs_households").family == (
         local_tool.county_surface.ACS_HOUSEHOLDS_FAMILY
     )
+    place_shares = county.built_rows("ny_place_share_cells")
+    assert place_shares.option == "--families"
+    assert dict(place_shares.levels) == {"ny_place_shares": "county"}
     for product in declarations.products.values():
         for declaration in product.modes.values():
             for clause in declaration.compiled:
@@ -438,6 +442,40 @@ def _row(name: str, family: str, **metadata):
     from types import SimpleNamespace
 
     return SimpleNamespace(name=name, family=family, metadata=metadata)
+
+
+def test_county_compiled_selection_is_identical_with_ny_place_shares_off(local_tool):
+    mode = "state_county"
+    declared = us_target_set_declaration(LOCAL_PRODUCT, mode)
+    previous = replace(
+        declared,
+        compiled=tuple(
+            clause
+            for clause in declared.compiled
+            if clause.clause_id != "ny_place_shares"
+        ),
+        built=tuple(
+            entry
+            for entry in declared.built
+            if entry.built_id != "ny_place_share_cells"
+        ),
+    )
+    rows = (
+        _row("snap", "usda_snap", ledger_geography_level="state", state_fips="36"),
+        _row(
+            "soi",
+            "irs_soi",
+            ledger_geography_level="state",
+            state_fips="36",
+            ledger_layout_record_set_spec_id="irs_soi.historic_table_2.state_agi.v1",
+        ),
+        _row("left-out-soi", "irs_soi", ledger_geography_level="country"),
+    )
+    families = local_tool.DEFAULT_FAMILIES.split(",")
+    before = select_target_set(previous, rows, clause_ids=families)
+    after = select_target_set(declared, rows, clause_ids=families)
+    assert before.specs == after.specs == rows[:2]
+    assert before.left_out_by_level == after.left_out_by_level
 
 
 def test_the_level_check_of_the_compile_takes_the_four_us_levels() -> None:

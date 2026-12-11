@@ -1017,6 +1017,8 @@ def state_admin_surface(
             f"--families names {unknown}, which no clause of --soi-mode "
             f"{soi_mode} has; the clauses are {list(declaration.clause_ids)}."
         )
+    if county_surface.NY_PLACE_SHARES_FAMILY in families and "soi" not in families:
+        raise ValueError("ny_place_shares requires soi in --families.")
 
     crosswalk_path = default_congressional_district_vintage_crosswalk_path()
     crosswalk = load_congressional_district_vintage_crosswalk(crosswalk_path)
@@ -5782,13 +5784,16 @@ def do_calibrate(args) -> None:
             "measures or the targets before shipping."
         )
     caps_receipt = target_loss_caps_receipt(solver_loss, result)
+    families = (
+        ",".join(identity["families"]) if "families" in identity else args.families
+    )
     summary = {
         "run_identity_sha256": stamp,
         "solver_settings": settings,
         "weights_sha256": _weights_digest(result.weights),
         "households": n_households,
         "n_targets": result.problem.n_targets,
-        "families": args.families,
+        "families": families,
         "geographies": identity.get("geographies", args.geographies),
         "soi_mode": identity.get("soi_mode"),
         "matrix_format": result.options["matrix_format"],
@@ -5860,7 +5865,7 @@ def do_calibrate(args) -> None:
         target_registry=registry,
         build={
             "dataset_role": "non_default_local_area",
-            "families": args.families,
+            "families": families,
             "geographies": identity.get("geographies", args.geographies),
             "soi_mode": identity.get("soi_mode"),
             "epochs": args.epochs,
@@ -11267,7 +11272,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             f"{AGE_FAMILY} (Census Vintage 2025 state age groups, with state "
             "population targets at the same estimates' totals; microcosm#1528) "
             "by default, and ssa (SSA's state SSI rows; microcosm#1973) when "
-            "asked for."
+            "asked for. ny_place_shares adds New York DTF place shares with "
+            "state_county and soi (microcosm#1995)."
         ),
     )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")

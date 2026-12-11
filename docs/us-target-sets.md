@@ -250,6 +250,18 @@ few candidates under 18. The clause is in every local mode because
 the rows as the national ones are: recipients as counts, payments as
 amounts, each state row its own concept budget.
 
+### New York City place shares
+
+`ny_place_shares` is an opt-in clause and built family in local mode
+`state_county`. It requires `soi` in `--families` and a separate pinned
+`--ny-place-share-facts` file at materialization. It adds twelve county-rung
+rows, two cells for each combination of three New York Historic Table 2
+AGI bands and two measures (return count and federal AGI). The existing
+state rows control the children. The band mapping is approximate because
+DTF uses New York AGI to group returns and Historic Table 2 uses federal
+AGI. The family has its own loss budgets and stays out of the county
+holdout draw. See [ACS local county calibration rung](us-acs-local-county-rung.md).
+
 ## A typed resource of the spec bundle
 
 `spec/target_sets.yaml` is a typed resource of the country's spec bundle: kind

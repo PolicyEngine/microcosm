@@ -53,6 +53,7 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     COUNTY_POPULATION,
     COUNTY_SOI,
     DISTRICT_SOI,
+    NY_PLACE_SHARES,
     load_us_cross_grain_declarations,
     us_bridge_selector,
     us_county_soi_nesting,
@@ -60,6 +61,8 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     us_district_soi_nesting,
     us_pass_grains,
 )
+from microcosm.build.us_runtime.geography_ladder import US_NYC_COUNTY_FIPS
+from microcosm.build.us_runtime.ny_place_share_facts import NY_PLACE_SHARES_FAMILY
 
 #: The file a materialize stage writes the operator's receipts to.
 NESTING_RECEIPTS_FILENAME = "target_nesting.json"
@@ -1390,6 +1393,252 @@ def county_soi_surface(
     }
     return NestedSurface(
         specs=tuple(specs), receipt=receipt, operator_receipt=operator_receipt
+    )
+
+
+# ---------------------------------------------------------------------------
+# New York Historic Table 2 to county groups (microcosm#1995)
+# ---------------------------------------------------------------------------
+
+_NY_STATE_GEOID = "0400000US36"
+_DTF_RECORD_SET_PREFIX = "ny_dtf.ty2024.pit_summary_dataset_2.full_year_resident."
+_NY_AGI_BANDS = {
+    (200_000.0, 500_000.0): ("200000_to_249999", "250000_to_499999"),
+    (500_000.0, 1_000_000.0): ("500000_to_999999",),
+    (1_000_000.0, math.inf): ("1000000_and_over",),
+}
+
+
+def _ny_dtf_place_values(facts, measures):
+    """Index the DTF state and borough cells needed to make the shares."""
+
+    areas = {
+        _NY_STATE_GEOID: "state",
+        **{f"{COUNTY_PREFIX}{county}": "county" for county in US_NYC_COUNTY_FIPS},
+    }
+    record_sets = {
+        _DTF_RECORD_SET_PREFIX + band
+        for bands in _NY_AGI_BANDS.values()
+        for band in bands
+    }
+    values = {}
+    for fact in facts:
+        geography = fact["geography"]
+        area = geography["id"]
+        record_set = fact["layout"]["record_set_id"]
+        measure = fact["observed_measure"]["source_measure_id"]
+        if (
+            area not in areas
+            or record_set not in record_sets
+            or measure not in measures
+        ):
+            continue
+        key = (record_set, measure, area)
+        if geography["level"] != areas[area]:
+            raise ValueError(f"New York DTF fact has an invalid geography for {key}.")
+        if key in values:
+            raise ValueError(f"Duplicate New York DTF fact for {key}.")
+        value = fact.get("value")
+        if (
+            type(value) is not int
+            or value < 0
+            or fact.get("value_type") == "suppressed"
+        ):
+            raise ValueError(
+                f"New York DTF fact for {key} requires a nonnegative integer "
+                "value and cannot be suppressed."
+            )
+        values[key] = value
+    for record_set in sorted(record_sets):
+        for measure in sorted(measures):
+            for area in areas:
+                if (record_set, measure, area) not in values:
+                    raise ValueError(
+                        f"Missing New York DTF {areas[area]} fact for "
+                        f"{record_set}, {measure}, {area} (missing or suppressed)."
+                    )
+    return values
+
+
+def ny_place_share_surface(state_specs, facts, county_populations) -> NestedSurface:
+    """Split the six bound New York HT2 rows using DTF's All Places shares."""
+
+    from microcosm.calibrate import HierarchyGeography, HierarchyNode
+
+    state_level, county_level = us_pass_grains(NY_PLACE_SHARES)
+    selector = us_bridge_selector(NY_PLACE_SHARES)
+    measures = selector.paired_values["source_measure_id"]
+    values = _ny_dtf_place_values(facts, set(measures.values()))
+    city = {int(county) for county in US_NYC_COUNTY_FIPS}
+    counties = {code for code in county_populations if code // 1000 == 36}
+    if len(counties) != 62 or not city < counties:
+        raise ValueError(
+            "New York place shares require the ladder's 62 counties, including all five boroughs."
+        )
+    cells = (
+        ("nyc", "New York City", city),
+        ("rest_of_ny", "Rest of New York State", counties - city),
+    )
+
+    parents = {}
+    for spec in state_specs:
+        metadata = spec.metadata
+        measure = metadata.get("source_measure_id")
+        if (
+            spec.family != "irs_soi"
+            or metadata.get("ledger_geography_level") != state_level
+            or metadata.get("ledger_geography_id") != _NY_STATE_GEOID
+            or metadata.get("requires_state_agi_band_rebase") != "true"
+            or measure not in measures
+        ):
+            continue
+        band = (float(metadata["agi_lower_bound"]), float(metadata["agi_upper_bound"]))
+        if band[0] < 200_000:
+            continue
+        key = (band, measure)
+        if band not in _NY_AGI_BANDS:
+            raise ValueError(f"No New York DTF band matches Historic Table 2 {band}.")
+        if key in parents:
+            raise ValueError(
+                f"Duplicate New York Historic Table 2 state parent for {key}."
+            )
+        parents[key] = spec
+
+    state_area = geography_id(state_level, _NY_STATE_GEOID)
+    areas = tuple(geography_id(county_level, code) for code, _, _ in cells)
+    expected, targets, blocks = {}, {}, []
+    rows = []
+    for band, dtf_bands in _NY_AGI_BANDS.items():
+        record_sets = [_DTF_RECORD_SET_PREFIX + part for part in dtf_bands]
+        for measure, dtf_measure in measures.items():
+            parent = parents.get((band, measure))
+            if parent is None:
+                raise ValueError(
+                    f"New York Historic Table 2 band {band} has no state parent "
+                    f"for {measure}."
+                )
+            total = sum(
+                values[record_set, dtf_measure, _NY_STATE_GEOID]
+                for record_set in record_sets
+            )
+            city_value = sum(
+                values[record_set, dtf_measure, f"{COUNTY_PREFIX}{county}"]
+                for record_set in record_sets
+                for county in US_NYC_COUNTY_FIPS
+            )
+            if not 0 < city_value < total:
+                raise ValueError(
+                    f"New York DTF NYC share for {band}, {dtf_measure} must be "
+                    f"in (0, 1), got {city_value} / {total}."
+                )
+            lower_id = f"ny_dtf|{parent.name}"
+            attributes = {
+                "geography_id": _NY_STATE_GEOID,
+                "agi_lower_bound": str(band[0]),
+            }
+            targets[parent.name] = {
+                **attributes,
+                "source": "state_surface",
+                "grain": state_level,
+                "source_measure_id": measure,
+            }
+            targets[lower_id] = {
+                **attributes,
+                "source": "ny_dtf",
+                "grain": county_level,
+                "source_measure_id": dtf_measure,
+            }
+            expected[lower_id] = {state_area: frozenset(areas)}
+            rows.append(
+                SurfaceRow(state_level, state_area, parent.name, float(parent.value))
+            )
+            raw_values = (city_value, total - city_value)
+            start = len(rows)
+            for area, raw in zip(areas, raw_values, strict=True):
+                rows.append(SurfaceRow(county_level, area, lower_id, float(raw)))
+            blocks.append((parent, dtf_measure, record_sets, total, raw_values, start))
+
+    bridges, unpaired = expand_bridge_selectors([selector], targets)
+    refuse_unpaired(NY_PLACE_SHARES, unpaired)
+    outcomes, operator_receipt = run_pass(
+        NY_PLACE_SHARES,
+        rows,
+        bound_higher_targets=[parent.name for parent in parents.values()],
+        legs=dict.fromkeys(areas, state_area),
+        bridges=bridges,
+        expected_members=expected,
+    )
+    specs, receipts = [], []
+    for parent, measure, record_sets, total, raw_values, start in blocks:
+        children = []
+        for (code, label, members), raw, outcome in zip(
+            cells, raw_values, outcomes[start : start + len(cells)], strict=True
+        ):
+            if outcome.status != controls.RECONCILED:
+                raise ValueError(
+                    f"The operator did not reconcile {label} under {parent.name}."
+                )
+            name = f"{code}__{parent.name}"
+            geoid = f"ny_dtf:{code}"
+            metadata = {
+                **parent.metadata,
+                "ledger_geography_level": county_level,
+                "ledger_geography_id": geoid,
+                "ledger_geography_vintage": "2024",
+                "county_label": label,
+                **cross_grain_metadata(
+                    value_before=raw,
+                    factor=outcome.factor,
+                    control=outcome.control,
+                    parent=parent.name,
+                    members=sorted(map(str, members)),
+                ),
+            }
+            hierarchy = parent.hierarchy
+            if hierarchy is not None:
+                hierarchy = replace(
+                    hierarchy,
+                    geography=HierarchyGeography(geoid, label, county_level),
+                    target=HierarchyNode(name, f"{hierarchy.target.label}, {label}"),
+                )
+            specs.append(
+                replace(
+                    parent,
+                    name=name,
+                    measure=name,
+                    value=outcome.value,
+                    se=None,
+                    family=NY_PLACE_SHARES_FAMILY,
+                    metadata=metadata,
+                    hierarchy=hierarchy,
+                    source=f"{parent.source}; NY DTF 2024 place share",
+                )
+            )
+            children.append(
+                {
+                    "name": name,
+                    "share": raw / total,
+                    "source_value": raw,
+                    "target": outcome.value,
+                }
+            )
+        receipts.append(
+            {
+                "parent": parent.name,
+                "dtf_record_sets": record_sets,
+                "dtf_measure": measure,
+                "dtf_all_places": total,
+                "children": children,
+            }
+        )
+    return NestedSurface(
+        tuple(specs),
+        {
+            "family": NY_PLACE_SHARES_FAMILY,
+            "county_targets": len(specs),
+            "blocks": receipts,
+        },
+        operator_receipt,
     )
 
 

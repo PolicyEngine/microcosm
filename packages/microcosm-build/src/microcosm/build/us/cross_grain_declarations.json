@@ -77,6 +77,31 @@
         "adjusted_gross_income"
       ],
       "reason": "The broad state row that exists on the state surface (all returns, no AGI class, no filing status) is the control. County SOI facts supply shares, never a second state level. Return count and adjusted gross income must have a state row in every state. The bound is the district bridge's: the state row and the county file differ by a gap that every state shares (the aging of an amount), which the median across states takes out, and a state whose factor is outside the bound around that median is one where the two publications disagree, so its county rows are unbound and its state row stays. On the pinned county facts the factors are within 0.998 to 1.052 of the median (adjusted gross income) and 0.9997 to 1.0005 (return count), so no leg is unbound (microcosm#1760, decision 6, ruled 27 Nov 2026)."
+    },
+    {
+      "bridge_id": "historic_table_2_ny_vs_dtf_places",
+      "family": "ny_place_shares",
+      "concept": "irs_soi",
+      "higher": {
+        "source": "state_surface",
+        "grain": "state"
+      },
+      "lower": {
+        "source": "ny_dtf",
+        "grain": "county"
+      },
+      "pair_on": [
+        "geography_id",
+        "source_measure_id",
+        "agi_lower_bound"
+      ],
+      "paired_values": {
+        "source_measure_id": {
+          "return_count": "return_count",
+          "adjusted_gross_income": "federal_adjusted_gross_income"
+        }
+      },
+      "reason": "The compiled New York Historic Table 2 AGI band is the control. NY DTF full-year resident facts give the NYC share from the sum of the five boroughs over All Places. The rest of New York receives the complement, including Other Places and suppressed non-borough cells in the source denominator. DTF bands on New York AGI, while Historic Table 2 uses federal AGI, so the match is approximate. The bridge has no factor bound because the levels cover different universes and periods. Only the shares transfer (microcosm#1995)."
     }
   ],
   "derived_controls": [
