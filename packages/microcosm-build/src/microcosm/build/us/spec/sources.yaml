@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 43965f930f793ef123dcf2dde4dc7da6f7fef43d37fdc0cb826a038074bece63
+  sha256: ef64cf407777caeac299cdeb4d2d839f149f19e24d640a83b38451fedf7bed57
 stage_manifest:
   version: 1
   country: us
@@ -1021,6 +1021,7 @@ stages:
     - SSUID
     - PNUM
     - MONTHCODE
+    - ERESIDENCEID
     - WPFINWGT
     - TAGE
     - ESEX
@@ -1034,6 +1035,7 @@ stages:
     - TINC_STMF
     - TINC_BOND
     - TINC_RENT
+    - RSNAP_YRYN
     - TJB1_MSUM
     - TJB2_MSUM
     - TJB3_MSUM
@@ -1189,6 +1191,7 @@ stages:
     - count_under_18
     - count_under_6
     - household_size
+    - snap_reported
     predictor_mapping:
       employment_income: 12 * sum(TJB1_MSUM..TJB7_MSUM)
       interest_income: 12 * (TINC_BANK + TINC_BOND)
@@ -1203,6 +1206,7 @@ stages:
       count_under_18: household count(TAGE < 18)
       count_under_6: household count(TAGE < 6)
       household_size: household count(PNUM)
+      snap_reported: December household (SSUID, ERESIDENCEID) any(RSNAP_YRYN == 1)
     targets:
       bank_account_assets: TVAL_BANK
       stock_assets: TVAL_STMF
