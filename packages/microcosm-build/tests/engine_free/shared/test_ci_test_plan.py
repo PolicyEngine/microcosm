@@ -10,6 +10,7 @@ import shlex
 import string
 import subprocess
 import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -401,8 +402,9 @@ def test_plan_refuses_tests_in_a_job_the_selection_may_leave_out(
 
 
 def test_this_file_holds_the_tests_of_what_ci_runs() -> None:
-    """``verify`` keeps this file in ``engine-free``. This keeps the tests of
-    ``require-results`` in this file, where that job runs them."""
+    """``verify`` keeps this file in ``engine-free``, in the shard whose legs
+    the main ruleset names. This keeps the tests of ``require-results`` and of
+    the workflow's shards in this file, where those legs run them."""
 
     for name in (
         "test_require_results_fails_a_failed_run_when_ci_runs_it_as_a_script",
@@ -410,38 +412,62 @@ def test_this_file_holds_the_tests_of_what_ci_runs() -> None:
         "test_require_results_hears_from_every_job_the_workflow_declares",
         "test_aggregate_passes_exactly_when_every_job_passed_or_was_left_out",
         "test_aggregate_rule_holds_for_every_combination_of_results",
+        "test_workflow_refuses_shards_the_plan_does_not_run",
+        "test_a_shard_is_listed_only_when_the_shards_run_each_file_once",
     ):
         assert callable(globals().get(name)), name
 
 
+#: The checks the ``main`` ruleset names. GitHub holds a pull request until
+#: each has reported, so each must run on every pull request.
+_RULESET_CHECKS = {
+    "ci",
+    "engine-free (3.13, 1)",
+    "engine-free (3.14, 1)",
+    "installed-emitter",
+    "lint",
+    "select-countries",
+    "wheels",
+}
+
+
 def test_the_workflow_reports_the_checks_the_main_ruleset_names() -> None:
     """The ``main`` ruleset names checks that run on every pull request, and a
-    matrix leg's name holds its value. A job the selection decides, or one
-    that runs after merge only, is not one of them. When a job this test
-    names changes, change the ruleset too."""
+    matrix leg's name holds its values in the matrix's order. A job the
+    selection decides, or one that runs after merge only, is not one of them.
+    Of a sharded job's legs, the ruleset names the ones that run this file, for
+    the reason the plan's comment on ``ci`` gives, and leaves the other legs
+    to ``ci``. When a check this test names changes, change the ruleset too."""
 
     jobs = yaml.safe_load(ci_test_plan.WORKFLOW.read_text(encoding="utf-8"))["jobs"]
-    checks: set[str] = set()
+    reported: set[str] = set()
     for name, job in jobs.items():
         if ci_test_plan.selection_condition(name) is not None:
             continue
         matrix = job.get("strategy", {}).get("matrix")
         if matrix is None:
-            checks.add(name)
+            reported.add(name)
         else:
-            assert len(matrix) == 1, f"{name}: name its checks here and in the ruleset"
-            (legs,) = matrix.values()
-            checks.update(f"{name} ({leg})" for leg in legs)
+            reported.update(
+                f"{name} ({', '.join(map(str, leg))})"
+                for leg in itertools.product(*matrix.values())
+            )
+    versions = jobs[ci_test_plan.PLAN_TESTS_JOB]["strategy"]["matrix"]["python-version"]
+    shards = range(1, ci_test_plan.SHARD_COUNTS[ci_test_plan.PLAN_TESTS_JOB] + 1)
 
-    assert checks == {
-        "ci",
-        "engine-free (3.13)",
-        "engine-free (3.14)",
-        "installed-emitter",
-        "lint",
-        "select-countries",
-        "wheels",
-    }, "the main ruleset names these checks: change it with the job that reports them"
+    assert _RULESET_CHECKS <= reported, (
+        "the main ruleset names these checks: change it with the job that reports them"
+    )
+    assert {
+        f"{ci_test_plan.PLAN_TESTS_JOB} ({version}, {ci_test_plan.PLAN_TESTS_SHARD})"
+        for version in versions
+    } <= _RULESET_CHECKS
+    assert reported - _RULESET_CHECKS == {
+        f"engine-free ({version}, {shard})"
+        for version in versions
+        for shard in shards
+        if shard != ci_test_plan.PLAN_TESTS_SHARD
+    }
 
 
 def test_lint_verifies_the_plan_and_the_repository_workflow() -> None:
@@ -479,16 +505,25 @@ jobs:
   engine-free:
     steps:
       - run: pytest
+    strategy:
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
   engine-us:
     needs: select-countries
     if: needs['select-countries'].outputs.run_us == 'true'
     steps:
       - run: pytest
+    strategy:
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
   engine-uk:
     needs: [select-countries]
     if: needs['select-countries'].outputs.run_uk == 'true'
     steps:
       - run: pytest
+    strategy:
+      matrix:
+        shard: [1, 2, 3]
   engine-uk-after-merge:
     if: github.event_name == 'push'
     steps:
@@ -1000,12 +1035,14 @@ def test_workflow_rejects_a_job_whose_failure_could_pass_ci(
         (_AFTER_MERGE_IF, _AFTER_MERGE_IF + "    needs: [select-countries, lint]\n"),
         # Keys and steps a job may carry.
         (
-            "  engine-free:\n    steps:\n",
+            "  engine-free:\n    steps:\n      - run: pytest\n    strategy:\n"
+            "      matrix:\n        shard: [1, 2, 3, 4, 5, 6]\n",
             "  engine-free:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"
             "    permissions:\n      contents: read\n"
             "    env:\n      NO: a\n      YES: b\n    strategy:\n"
             "      fail-fast: false\n      matrix:\n"
-            '        python-version: ["3.13", "3.14"]\n    steps:\n',
+            '        python-version: ["3.13", "3.14"]\n'
+            "        shard: [1, 2, 3, 4, 5, 6]\n    steps:\n      - run: pytest\n",
         ),
         (
             "      - run: build\n",
@@ -1180,6 +1217,8 @@ def test_load_workflow_reads_what_a_yaml_parser_reads() -> None:
 _VALID = yaml.safe_load(_AGGREGATE_WORKFLOW)["jobs"]
 _JOB_NAMES = (*_VALID, "deploy")
 _COUNTRY = {"engine-us": "us", "engine-uk": "uk", "integration-uk": "uk"}
+#: The jobs split into shards, with their shard counts.
+_SHARDS = {"engine-free": 6, "engine-us": 8, "engine-uk": 3}
 #: The jobs that run on a push to main only, and the ``if`` that says so.
 _AFTER_MERGE = {"engine-uk-after-merge": "github.event_name == 'push'"}
 _IFS = st.sampled_from(
@@ -1333,6 +1372,16 @@ def _lets_ci_speak(jobs: dict[str, dict[str, object]]) -> bool:
             return False
         if name in _COUNTRY and "select-countries" not in _needed(job):
             return False
+        if name in _SHARDS:
+            strategy = job.get("strategy")
+            matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+            shards = matrix.get("shard") if isinstance(matrix, dict) else None
+            if not isinstance(shards, list) or not all(
+                type(shard) is int for shard in shards
+            ):
+                return False
+            if shards != list(range(1, _SHARDS[name] + 1)):
+                return False
         if any(
             _COUNTRY.get(needed, _COUNTRY.get(name)) != _COUNTRY.get(name)
             for needed in _needed(job)
@@ -1914,7 +1963,8 @@ def test_require_results_reads_the_needs_context_for_the_real_workflow(
     monkeypatch.setenv("NEEDS", json.dumps(needs))
 
     assert ci_test_plan.main(["require-results"]) == 0
-    assert "engine-uk=skipped" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "engine-uk=skipped" in out
 
     needs["lint"]["result"] = "skipped"
     needs["engine-us"]["result"] = "skipped"
@@ -2417,3 +2467,383 @@ def test_description_is_generated_from_the_registry() -> None:
     for name, spec in ci_test_plan.TEST_GROUPS.items():
         assert name in description
         assert "/".join(spec.directory) in description
+
+
+# Shards: the plan splits engine-free, engine-us and engine-uk across legs.
+
+
+@pytest.mark.parametrize("job", sorted(ci_test_plan.SHARD_COUNTS))
+def test_each_file_of_a_sharded_job_goes_to_exactly_one_shard(job: str) -> None:
+    shards = ci_test_plan.shard_assignment(job)
+    assigned = [path for shard in shards for path in shard]
+
+    assert len(shards) == ci_test_plan.SHARD_COUNTS[job]
+    assert sorted(assigned) == sorted(ci_test_plan.selected_files_for_job(job))
+    assert len(assigned) == len(set(assigned))
+    assert all(shard and list(shard) == sorted(shard) for shard in shards)
+    assert ci_test_plan.shard_assignment(job) == shards
+
+
+def test_the_plan_tests_run_in_the_shard_the_ruleset_names() -> None:
+    shards = ci_test_plan.shard_assignment(ci_test_plan.PLAN_TESTS_JOB)
+
+    assert (
+        ci_test_plan.ROOT / ci_test_plan.PLAN_TESTS
+        in (shards[ci_test_plan.PLAN_TESTS_SHARD - 1])
+    )
+    assert Path(__file__).resolve() == ci_test_plan.ROOT / ci_test_plan.PLAN_TESTS
+
+
+@pytest.mark.parametrize("job", ["engine-us", "engine-uk"])
+def test_shards_of_measured_files_differ_by_less_than_the_largest_file(
+    monkeypatch: pytest.MonkeyPatch, job: str
+) -> None:
+    """Each file goes to the shard with the fewest seconds so far, so after
+    each placement no shard holds more than another plus the file placed.
+
+    The bound holds for the files the table records. A test file added since
+    the table was last recorded counts as the median file, so this test splits
+    only the recorded files."""
+
+    recorded = ci_test_plan.file_seconds()
+    files = tuple(
+        path
+        for path in ci_test_plan.selected_files_for_job(job)
+        if ci_test_plan.repository_path(path) in recorded
+    )
+    assert len(files) > ci_test_plan.SHARD_COUNTS[job]
+    monkeypatch.setattr(
+        ci_test_plan, "selected_files_for_job", lambda planned_job: files
+    )
+    loads = [
+        sum(recorded[ci_test_plan.repository_path(path)] for path in shard)
+        for shard in ci_test_plan.shard_assignment(job)
+    ]
+
+    assert max(loads) - min(loads) <= max(
+        recorded[ci_test_plan.repository_path(path)] for path in files
+    )
+
+
+def _small_plan(
+    monkeypatch: pytest.MonkeyPatch, seconds: dict[str, float], count: int = 2
+) -> list[Path]:
+    """Make ``engine-uk`` four files of which ``seconds`` records some."""
+
+    files = [
+        ci_test_plan.ROOT / f"packages/example/tests/engine/uk/test_{name}.py"
+        for name in "abcd"
+    ]
+    monkeypatch.setattr(ci_test_plan, "SHARD_COUNTS", {"engine-uk": count})
+    monkeypatch.setattr(
+        ci_test_plan, "selected_files_for_job", lambda job: tuple(files)
+    )
+    monkeypatch.setattr(
+        ci_test_plan,
+        "file_seconds",
+        lambda: {
+            f"packages/example/tests/engine/uk/test_{name}.py": value
+            for name, value in seconds.items()
+        },
+    )
+    return files
+
+
+def test_an_unmeasured_file_counts_as_the_median_measured_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """a (10 s) and b (4 s) are measured, so c and d count 7 s each. Most
+    first, to the lighter shard: a to 1; c to 2; d to 2 (7 < 10); b to 1."""
+
+    a, b, c, d = _small_plan(monkeypatch, {"a": 10.0, "b": 4.0})
+
+    assert ci_test_plan.shard_assignment("engine-uk") == ((a, b), (c, d))
+
+
+def test_with_nothing_measured_each_file_counts_the_same(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a, b, c, d = _small_plan(monkeypatch, {}, count=3)
+
+    assert ci_test_plan.shard_assignment("engine-uk") == ((a, d), (b,), (c,))
+
+
+@pytest.mark.parametrize(
+    ("job", "shard", "message"),
+    [
+        ("engine-uk", 0, "engine-uk: shard must be from 1 to 3, not 0"),
+        ("engine-uk", 4, "engine-uk: shard must be from 1 to 3, not 4"),
+        ("integration-uk", 1, "integration-uk: the plan doesn't split this job"),
+    ],
+)
+def test_listing_a_shard_the_plan_does_not_have_is_refused(
+    job: str, shard: int, message: str
+) -> None:
+    with pytest.raises(SystemExit) as refused:
+        ci_test_plan.main(["list-job", job, "--shard", str(shard)])
+
+    assert str(refused.value).startswith(message)
+
+
+def test_list_job_prints_one_shard_s_files(capsys: pytest.CaptureFixture[str]) -> None:
+    assert ci_test_plan.main(["list-job", "engine-uk", "--shard", "2"]) == 0
+
+    assert capsys.readouterr().out.splitlines() == [
+        ci_test_plan.repository_path(path)
+        for path in ci_test_plan.shard_assignment("engine-uk")[1]
+    ]
+
+
+def _leave_out_a_file(shards: list[list[Path]]) -> Path:
+    return shards[0].pop(0)
+
+
+def _run_a_file_in_two_shards(shards: list[list[Path]]) -> Path:
+    shards[1].append(shards[0][0])
+    return shards[0][0]
+
+
+def _run_a_file_the_job_does_not_list(shards: list[list[Path]]) -> Path:
+    stranger = ci_test_plan.ROOT / "packages/example/tests/engine/uk/test_other.py"
+    shards[0].append(stranger)
+    return stranger
+
+
+@pytest.mark.parametrize(
+    ("break_the_split", "message"),
+    [
+        (_leave_out_a_file, "no shard runs {path}"),
+        (_run_a_file_in_two_shards, "2 shards run {path}"),
+        (
+            _run_a_file_the_job_does_not_list,
+            "a shard runs {path}, which the job does not list",
+        ),
+    ],
+)
+def test_a_shard_is_listed_only_when_the_shards_run_each_file_once(
+    monkeypatch: pytest.MonkeyPatch,
+    break_the_split: Callable[[list[list[Path]]], Path],
+    message: str,
+) -> None:
+    """Each leg checks the whole split before it lists its own files, as
+    policyengine-us's ``check_plan`` does, so a split that leaves out or
+    repeats a file fails every leg, including shard 3, which these cases leave
+    alone. ``verify`` reports the same error."""
+
+    shards = [list(shard) for shard in ci_test_plan.shard_assignment("engine-uk")]
+    path = break_the_split(shards)
+    monkeypatch.setattr(
+        ci_test_plan,
+        "shard_assignment",
+        lambda job: tuple(tuple(shard) for shard in shards),
+    )
+    error = message.format(path=ci_test_plan.repository_path(path))
+
+    with pytest.raises(SystemExit) as refused:
+        ci_test_plan.main(["list-job", "engine-uk", "--shard", "3"])
+
+    assert str(refused.value) == (
+        f"engine-uk: the shards do not run each of its files once:\n  {error}"
+    )
+    assert f"engine-uk: {error}" in ci_test_plan.shard_errors()
+
+
+@pytest.mark.parametrize(
+    ("counts", "plan_tests_shard", "expected"),
+    [
+        ({"engine-uk": 1}, 1, ("engine-uk: a sharded job needs at least 2 shards",)),
+        (
+            {"no-such-job": 2},
+            1,
+            ("no-such-job: the plan shards a job that runs no test group",),
+        ),
+        (
+            {"installed-emitter": 3},
+            1,
+            (
+                "installed-emitter: shard 3 holds no test file, so split the job "
+                "into fewer shards",
+            ),
+        ),
+        (
+            {"engine-free": 6},
+            7,
+            ("engine-free: PLAN_TESTS_SHARD must be from 1 to 6",),
+        ),
+    ],
+)
+def test_verify_refuses_shards_the_plan_cannot_run(
+    monkeypatch: pytest.MonkeyPatch,
+    counts: dict[str, int],
+    plan_tests_shard: int,
+    expected: tuple[str, ...],
+) -> None:
+    monkeypatch.setattr(ci_test_plan, "SHARD_COUNTS", counts)
+    monkeypatch.setattr(ci_test_plan, "PLAN_TESTS_SHARD", plan_tests_shard)
+
+    assert ci_test_plan.shard_errors() == expected
+    with pytest.raises(SystemExit) as refused:
+        ci_test_plan.verify()
+    assert expected[0] in str(refused.value)
+
+
+def test_the_repository_plan_has_no_shard_errors() -> None:
+    assert ci_test_plan.shard_errors() == ()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        "[]",
+        '{"a.py": -1}',
+        '{"a.py": "1"}',
+        '{"a.py": true}',
+        '{"a.py": NaN}',
+        '{"a.py": Infinity}',
+    ],
+)
+def test_a_malformed_file_seconds_table_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str
+) -> None:
+    table = tmp_path / "tools" / "ci_test_file_seconds.json"
+    table.parent.mkdir()
+    table.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(ci_test_plan, "ROOT", tmp_path)
+    monkeypatch.setattr(ci_test_plan, "FILE_SECONDS_PATH", table)
+
+    with pytest.raises(SystemExit) as refused:
+        ci_test_plan.file_seconds()
+
+    assert str(refused.value).startswith("tools/ci_test_file_seconds.json: ")
+
+
+_MATRIX_SIX = "        shard: [1, 2, 3, 4, 5, 6]\n"
+_US_STRATEGY = "    strategy:\n      matrix:\n        shard: [1, 2, 3, 4, 5, 6, 7, 8]\n"
+_FREE_MATRIX_ERROR = (
+    "engine-free: strategy.matrix.shard must list 1 to 6, the shards the plan "
+    "splits its files into"
+)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        (_MATRIX_SIX, "        shard: [1, 2, 3, 4, 5]\n", (_FREE_MATRIX_ERROR,)),
+        (_MATRIX_SIX, "        shard: [1, 2, 3, 4, 5, 6, 7]\n", (_FREE_MATRIX_ERROR,)),
+        (
+            _MATRIX_SIX,
+            '        shard: ["1", "2", "3", "4", "5", "6"]\n',
+            (_FREE_MATRIX_ERROR,),
+        ),
+        (_MATRIX_SIX, "        shard: [true, 2, 3, 4, 5, 6]\n", (_FREE_MATRIX_ERROR,)),
+        (_MATRIX_SIX, "        shard: 6\n", (_FREE_MATRIX_ERROR,)),
+        (
+            _US_STRATEGY,
+            "",
+            (
+                "engine-us: strategy.matrix.shard must list 1 to 8, the shards the "
+                "plan splits its files into",
+            ),
+        ),
+    ],
+)
+def test_workflow_refuses_shards_the_plan_does_not_run(
+    old: str, new: str, expected: tuple[str, ...]
+) -> None:
+    assert _document_errors(_edited(old, new)) == expected
+
+
+def _junit_report(cases: Sequence[tuple[str, str, float]]) -> str:
+    """A JUnit XML report laid out as pytest's ``--junitxml`` writes one, with
+    a ``testcase`` for each class name, test name and seconds."""
+
+    testcases = "".join(
+        f'<testcase classname="{classname}" name="{name}" time="{seconds}" />'
+        for classname, name, seconds in cases
+    )
+    return (
+        '<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests">'
+        f'<testsuite name="pytest" tests="{len(cases)}">{testcases}</testsuite>'
+        "</testsuites>"
+    )
+
+
+def _dotted(path: str) -> str:
+    return path.removesuffix(".py").replace("/", ".")
+
+
+def test_record_file_seconds_keeps_the_larger_version_and_drops_gone_files(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    measured, kept, skipped = ci_test_plan.shard_assignment("engine-uk")[0][:3]
+    measured_path = ci_test_plan.repository_path(measured)
+    kept_path = ci_test_plan.repository_path(kept)
+    skipped_path = ci_test_plan.repository_path(skipped)
+    gone_path = "packages/example/tests/engine/uk/test_gone.py"
+    table = tmp_path / "ci_test_file_seconds.json"
+    table.write_text(
+        json.dumps({measured_path: 50.0, kept_path: 9.0, gone_path: 3.0}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ci_test_plan, "FILE_SECONDS_PATH", table)
+    reports = tmp_path / "reports"
+    for version, seconds in (("3.13", 1.0), ("3.14", 1.5)):
+        leg = reports / ci_test_plan.shard_artifact_name("engine-uk", 1, version)
+        leg.mkdir(parents=True)
+        cases = [
+            (_dotted(measured_path), "test_one", seconds),
+            (f"{_dotted(measured_path)}.TestGroup", "test_two[1]", seconds),
+            # A module pytest skipped as it imported it: no class name, and
+            # the module's dotted path as the name.
+            ("", _dotted(skipped_path), 0.0),
+            (_dotted(gone_path), "test_one", 7.0),
+        ]
+        (leg / "engine-uk.xml").write_text(_junit_report(cases), encoding="utf-8")
+    # The US timing artifact sits beside the legs' artifacts.
+    (reports / "engine-us-timings-3.13-1").mkdir()
+    (reports / "engine-us-timings-3.13-1" / "engine-us-timings.json").write_text("{}")
+
+    assert ci_test_plan.main(["record-file-seconds", str(reports)]) == 0
+
+    assert json.loads(table.read_text(encoding="utf-8")) == {
+        kept_path: 9.0,
+        measured_path: 3.0,
+        skipped_path: 0.0,
+    }
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "left out 2 test cases of files not in this checkout"
+    )
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not xml",
+        '<testsuites><testsuite><testcase classname="a" name="t" time="soon" />'
+        "</testsuite></testsuites>",
+    ],
+)
+def test_record_file_seconds_names_a_report_it_cannot_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str
+) -> None:
+    table = tmp_path / "ci_test_file_seconds.json"
+    table.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(ci_test_plan, "FILE_SECONDS_PATH", table)
+    leg = tmp_path / ci_test_plan.shard_artifact_name("engine-uk", 1, "3.13")
+    leg.mkdir()
+    (leg / "engine-uk.xml").write_text(content, encoding="utf-8")
+
+    with pytest.raises(SystemExit) as refused:
+        ci_test_plan.main(["record-file-seconds", str(tmp_path)])
+
+    assert str(refused.value).startswith(f"{leg / 'engine-uk.xml'}: ")
+    assert table.read_text(encoding="utf-8") == "{}"
+
+
+def test_the_file_seconds_table_records_only_files_in_the_checkout() -> None:
+    present = {ci_test_plan.repository_path(path) for path in ci_test_plan.test_files()}
+
+    assert set(ci_test_plan.file_seconds()) <= present

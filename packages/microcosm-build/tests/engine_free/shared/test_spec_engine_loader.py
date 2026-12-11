@@ -61,8 +61,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # scikit-learn.
     # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again the
     # same way, and through microcosm.fit.qrf's attested bytes.
+    # Counting own children within person_household_id in scf_wealth and
+    # scf_auto_loans moves it again through the seed protocol.
     assert first.spec_sha256 == (
-        '017be79f43bd4c871f671758ee526942c101adeba47c7b49ee06e4592df0f31b'
+        '094186e824023ccaedfc86743890cbc62f0892a9dd8be7172e6e5805b6cafbf0'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
