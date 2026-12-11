@@ -133,6 +133,7 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "compute_ratio",
         "declare_income_reference_offset",
         "derive",
+        "derive_aca_price_response_inputs",
         "derive_adult_care_inputs",
         "derive_annual_income_spells",
         "derive_childcare_inputs",
