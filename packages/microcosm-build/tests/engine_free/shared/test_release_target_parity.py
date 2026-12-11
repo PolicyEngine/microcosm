@@ -326,14 +326,16 @@ class TestShippedManifest:
         # filing-season and state_2023 IRS SOI families bind no target since.
         # 30 until the re-pin to Chronicle 00151520 (microcosm#1760), where
         # irs_soi.table_4_3 binds no target beside Table 1.4.
-        assert len(manifest.compiled_families) == 29
+        # 29, plus the two FNS persons families (microcosm#1843).
+        assert len(manifest.compiled_families) == 31
         # 53, plus the 11 ed_fsa families of the 41b2fb2b feed (microcosm#1074),
         # plus those two IRS SOI families and census_pep.v2025, the state age
         # rows (microcosm#1528). At the re-pin to Chronicle 00151520,
         # irs_soi.table_4_3 and the four fenced families of chronicle#472 and
         # chronicle#473 join, and the two us-data families whose source the
         # feed now carries (wic.national_summary, hud.housing_assistance) leave.
-        assert len(manifest.reviewed_exclusions) == 70
+        # 70, less the two FNS persons families now compiled (microcosm#1843).
+        assert len(manifest.reviewed_exclusions) == 68
 
     def test_wired_nipa_and_liheap_families_are_compiled(self) -> None:
         manifest = load_target_parity_manifest()
