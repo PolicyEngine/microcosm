@@ -135,6 +135,19 @@ uv run --no-sync python tools/build_us_acs_multispine_base.py \
   --hours-under15-policy us_hours_under15_zero_completion_v1
 ```
 
+The district build (microcosm#1730) runs this command with `--acs-share 0.8`
+(microcosm#1727). The County Files use 0.5, as written. R2 records the share
+without checking it, so for the district build, check it when R1 ends, before
+step 2. The check exits 1 unless the summary records 0.8:
+
+```bash
+uv run --no-sync python -c '
+import json, sys
+share = json.load(open(sys.argv[1]))["orchestration"]["acs_share"]
+sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sys.argv[2]}")
+' "$RUN/acs_multispine_staging.summary.json" 0.8
+```
+
 - `--location-rule legacy` keeps each donor's own `block_v1` tract, district,
   county and 2023 county. The ACS rows get the PUMA ladder's counties, as in
   the proof of concept. The summary records the donor's rule
