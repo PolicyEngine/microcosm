@@ -465,9 +465,11 @@ def test_a_donor_without_a_column_or_the_asec_role_is_refused() -> None:
 # The result is built without copying the transferred frame's tables (2.2 · 5).
 
 #: ``frame_contents_sha256`` of the pass's result on the fixture, measured
-#: before the pass stopped copying every table.
+#: before the pass stopped copying every table. Changes merged into main
+#: after it was first measured change the fixture's earlier steps, which
+#: moves it; main's code, which copies every table, gives the same value.
 _WEEKS_DEFERRALS_RESULT_SHA256 = (
-    "0863255703c8c0079629c63615ac8ed8dffe795a5599744a979d2564de6563ec"
+    "ffdf8e7d201db0774824d4eadd17fe2474fae6a32da86dd0740fa651cb097ce2"
 )
 
 
