@@ -19,7 +19,7 @@ authorities (an upgraded CA store, a hash-pinned pip, uv 0.13.4 and a certifi
 floor) before it downloads anything else.
 
 Processing UK Data Service microdata on Modal needs the data owners' OK
-before first use (``docs/uk-cut-anyone.md``). The volume keeps UKDS inputs
+before first use (``docs/national-build-runbook.md``). The volume keeps UKDS inputs
 and outputs, and anyone in the Modal workspace can read it.
 
 Plan only (plain Python; contacts no Modal service and sends nothing)::

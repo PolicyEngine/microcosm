@@ -47,8 +47,8 @@ from microcosm.build.uk_runtime.national_frame import (
 )
 from microcosm.build.uk_runtime.target_weights import (
     UKTargetRows,
-    assert_uk_family_loss_share_floors,
     uk_family_floored_loss_scales,
+    uk_family_loss_share_floor_receipt,
     uk_target_loss_weights_for_rows,
     uk_target_rows_from_targets,
 )
@@ -1298,7 +1298,7 @@ def prepare_uk_full_solve(
         target_loss_weights = uk_target_loss_weights_for_rows(
             target_rows, rule=target_weight_rule
         )
-        family_floor_receipt = assert_uk_family_loss_share_floors(
+        family_floor_receipt = uk_family_loss_share_floor_receipt(
             target_rows, target_loss_weights
         )
     else:

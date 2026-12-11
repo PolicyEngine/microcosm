@@ -144,8 +144,8 @@ def _driver_base_argv(
     commands = "\n".join(
         [
             "",
-            # The driver's write_config takes eight settings and '--', then argv.
-            "write_config() { shift 9; printf '%s\\0' \"$@\"; }",
+            # The driver's write_config takes six settings and '--', then argv.
+            "write_config() { shift 7; printf '%s\\0' \"$@\"; }",
             f"PY={plan_lib.IMAGE_VENV}/bin/python",
             f"W={plan_lib.IMAGE_REPO_ROOT}",
             f"BASE_CKPT={state}/{plan_lib.PUF_SUPPORT_BASE_CHECKPOINTS}",

@@ -275,8 +275,15 @@ def run_acceptance(
     expected_households: int | None = None,
     expected_pool: int | None = None,
     expected_epochs: int | None = None,
+    expected_clones: int | None = None,
 ) -> dict[str, Any]:
-    """Evaluate the mechanical acceptance contract recorded by one run."""
+    """Evaluate the mechanical acceptance contract recorded by one run.
+
+    The run's clone count is held to ``expected_clones`` or, by default, to
+    the doctrine K the run recorded (``parameters.doctrine.clone_count``), so
+    a run of either recipe evaluates: 15 clones on one FRS year, or 4 on the
+    three pooled years since microcosm#1765.
+    """
 
     manifest = run.manifest
     parameters = _mapping(manifest.get("parameters"))
@@ -342,7 +349,17 @@ def run_acceptance(
         pool,
         expected_pool,
     )
-    add("n_clones", parameters.get("n_clones") == 15, parameters.get("n_clones"), 15)
+    clones_expected = (
+        expected_clones
+        if expected_clones is not None
+        else _mapping(parameters.get("doctrine")).get("clone_count")
+    )
+    add(
+        "n_clones",
+        clones_expected is not None and parameters.get("n_clones") == clones_expected,
+        parameters.get("n_clones"),
+        clones_expected,
+    )
     epochs = parameters.get("epochs")
     epoch_values = {
         "epochs": epochs,

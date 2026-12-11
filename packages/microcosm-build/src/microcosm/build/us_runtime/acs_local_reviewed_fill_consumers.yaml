@@ -173,16 +173,6 @@ entries:
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
   - entity: person
-    column: cps_race
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: >-
-      CPS race code. Read only by race, a demographic label no means-tested program
-      reads (ACS RAC1P could fill it natively).
-    consumers: []
-    notes: []
-  - entity: person
     column: detailed_occupation_recode
     fill_value: "0"
     spines: [acs_2024_1yr]
@@ -301,68 +291,6 @@ entries:
       the same rows.
     consumers: []
     notes: []
-  - entity: person
-    column: fsla_overtime_premium
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: >-
-      FLSA overtime premium, which the ACS does not separate from WAGP. Read by the
-      federal overtime deduction (tax years 2025-2028, P.L. 119-21) and Georgia's
-      overtime exclusion.
-    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
-    notes:
-      - programs: [ctc]
-        verdict: known_bias
-        direction: overstates
-        note: >-
-          No effect for 2024. From tax year 2025 the missing overtime deduction leaves
-          ACS taxable income and tax too high, which leaves more room for the
-          nonrefundable CTC, so the CTC is weakly overstated where tax liability limits
-          it.
-      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid,
-          state_benefits, wic]
-        verdict: harmless
-        note: >-
-          A below-the-line deduction leaves AGI and MAGI unchanged. Reached only through
-          the tax-liability chain: nonrefundable credits ahead of the CTC, then
-          refundable_ctc, eligible_for_refundable_credits and tax_unit_is_filer, which
-          Medicaid's non-filer rules and the PTC's filing condition read, and programs
-          that read Medicaid enrollment. A change in tax liability moves the refundable
-          CTC to or from zero only for a unit with positive income tax, which is already
-          required to file, so the filer flag and everything past it do not change.
-          County general assistance subtracts income tax or payroll withholding from
-          earnings (Santa Clara, Marin, Los Angeles), but its applicants owe almost
-          none.
-      - programs: [head_start, school_meals, snap]
-        verdict: harmless
-        note: >-
-          Reached only through the filer flag, which a change in tax liability cannot
-          flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
-      - programs: [eitc, housing_assistance, tanf]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and the behavioral responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-      - programs: [ssi]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and/or the contributed COLA means test
-          (social_security_cola_means_test_withheld), which is False unless
-          gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
-          responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
   - entity: person
     column: has_american_opportunity_credit_1098_t_or_exception
     fill_value: "False"
@@ -486,14 +414,6 @@ entries:
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
   - entity: person
-    column: hourly_wage
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: "No policyengine-us 2.145.3 variable reads it."
-    consumers: []
-    notes: []
-  - entity: person
     column: is_enrolled_at_least_half_time_for_american_opportunity_credit
     fill_value: "False"
     spines: [acs_2024_1yr]
@@ -555,16 +475,6 @@ entries:
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
   - entity: person
-    column: is_hispanic
-    fill_value: "False"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: >-
-      Read only by race, a demographic label no means-tested program reads (ACS HISP
-      could fill it natively).
-    consumers: []
-    notes: []
-  - entity: person
     column: is_income_based_repayment_new_borrower
     fill_value: "False"
     spines: [acs_2024_1yr]
@@ -576,30 +486,6 @@ entries:
       the reviewed default 0 on the same rows.
     consumers: []
     notes: []
-  - entity: person
-    column: is_paid_hourly
-    fill_value: "False"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: >-
-      Read by is_eligible_for_fsla_overtime, which reaches no means-tested program, and
-      by Georgia's overtime exclusion (ga_qualified_overtime_exclusion), which reaches
-      means-tested programs only through household_net_income and the behavioral
-      responses.
-    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
-    notes:
-      - programs: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-          housing_assistance, lifeline, medicaid, school_meals, snap, ssi,
-          state_benefits, tanf, wic]
-        verdict: harmless
-        note: >-
-          Reached only through the behavioral responses
-          (labor_supply_behavioral_response and capital_gains_behavioral_response, which
-          read household_net_income, and the labor-supply elasticities they gate), which
-          return 0 before reading anything in an engine pass without a reform, as every
-          release pass is; inert.
   - entity: person
     column: is_pursuing_credential_for_american_opportunity_credit
     fill_value: "False"
@@ -661,14 +547,6 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
-  - entity: person
-    column: is_union_member_or_covered
-    fill_value: "False"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: "No policyengine-us 2.145.3 variable reads it."
-    consumers: []
-    notes: []
   - entity: person
     column: other_health_insurance_premiums
     fill_value: "0"
@@ -1011,104 +889,6 @@ entries:
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
   - entity: person
-    column: tip_income
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: >-
-      Tips, which ACS WAGP already includes and does not separate. Read by the federal
-      tip deduction (tax years 2025-2028, P.L. 119-21), Florida School Readiness income
-      (from October 2025), Georgia's cash tip exclusion, Hawaii's tip deduction and
-      Washington's long-term care wage base.
-    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
-    notes:
-      - programs: [ctc]
-        verdict: known_bias
-        direction: overstates
-        note: >-
-          No effect for 2024. From tax year 2025 the missing tip deduction leaves ACS
-          taxable income and tax too high, which leaves more room for the nonrefundable
-          CTC, so the CTC is weakly overstated where tax liability limits it.
-      - programs: [aca_ptc, chip, general_assistance, head_start, housing_assistance,
-          lifeline, medicaid, school_meals, snap, state_benefits, tanf, wic]
-        verdict: harmless
-        note: >-
-          Florida School Readiness counts employment_income and tip_income, and ACS WAGP
-          already includes tips, so 0 avoids counting them twice. The tip deduction is
-          below the line, so AGI and MAGI are unchanged. Reached only through the
-          tax-liability chain: nonrefundable credits ahead of the CTC, then
-          refundable_ctc, eligible_for_refundable_credits and tax_unit_is_filer, which
-          Medicaid's non-filer rules and the PTC's filing condition read, and programs
-          that read Medicaid enrollment. A change in tax liability moves the refundable
-          CTC to or from zero only for a unit with positive income tax, which is already
-          required to file, so the filer flag and everything past it do not change.
-          County general assistance subtracts income tax or payroll withholding from
-          earnings (Santa Clara, Marin, Los Angeles), but its applicants owe almost
-          none.
-      - programs: [eitc]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and the behavioral responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-      - programs: [ssi]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and/or the contributed COLA means test
-          (social_security_cola_means_test_withheld), which is False unless
-          gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
-          responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-  - entity: person
-    column: treasury_tipped_occupation_code
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS person"
-    summary: >-
-      Treasury tipped-occupation code for the tip deduction (tax years 2025-2028); ACS
-      OCCP is not mapped to it.
-    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
-    notes:
-      - programs: [aca_ptc, chip, ctc, general_assistance, head_start, lifeline,
-          medicaid, school_meals, snap, state_benefits, wic]
-        verdict: harmless
-        note: >-
-          Inert while tip_income is the reviewed default 0 on the same rows: without
-          tips the federal tip deduction, Georgia's cash tip exclusion and Hawaii's tip
-          deduction are zero whatever the occupation. Revisit if tip_income is filled.
-      - programs: [eitc, housing_assistance, tanf]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and the behavioral responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-      - programs: [ssi]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and/or the contributed COLA means test
-          (social_security_cola_means_test_withheld), which is False unless
-          gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
-          responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-  - entity: person
     column: weeks_worked
     fill_value: "0"
     spines: [acs_2024_1yr]
@@ -1151,26 +931,6 @@ entries:
           other year, or, for SSI, the contributed COLA means test
           (social_security_cola_means_test_withheld), which is False unless
           gov.contrib.ssa.benefit_levers.cola.means_test.enabled; inert.
-  - entity: household
-    column: auto_loan_balance
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS household"
-    summary: >-
-      No policyengine-us 2.145.3 variable reads it; the auto loan interest deduction
-      reads qualified_passenger_vehicle_loan_interest.
-    consumers: []
-    notes: []
-  - entity: household
-    column: auto_loan_interest
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS household"
-    summary: >-
-      No policyengine-us 2.145.3 variable reads it; the auto loan interest deduction
-      reads qualified_passenger_vehicle_loan_interest.
-    consumers: []
-    notes: []
   - entity: household
     column: block_geoid
     fill_value: "''"
@@ -1458,67 +1218,6 @@ entries:
           Marin general relief subtracts withholding estimated from income tax before
           credits, and policyengine-us has no official California locality rates, so the
           location cannot change local sales tax there.
-      - programs: [eitc, housing_assistance, tanf]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and the behavioral responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-      - programs: [ssi]
-        verdict: harmless
-        note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
-          (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and/or the contributed COLA means test
-          (social_security_cola_means_test_withheld), which is False unless
-          gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
-          responses (labor_supply_behavioral_response and
-          capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
-  - entity: household
-    column: qualified_passenger_vehicle_loan_interest
-    fill_value: "0"
-    spines: [acs_2024_1yr]
-    rows: "every ACS household"
-    summary: >-
-      Interest on a qualified passenger vehicle loan for the auto loan interest
-      deduction (tax years 2025-2028, P.L. 119-21); the ACS has no item.
-    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
-    notes:
-      - programs: [ctc]
-        verdict: known_bias
-        direction: overstates
-        note: >-
-          No effect for 2024. From tax year 2025 the missing auto loan interest
-          deduction leaves ACS taxable income and tax too high, which leaves more room
-          for the nonrefundable CTC, so the CTC is weakly overstated where tax liability
-          limits it.
-      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid,
-          state_benefits, wic]
-        verdict: harmless
-        note: >-
-          A below-the-line deduction leaves AGI and MAGI unchanged. Reached only through
-          the tax-liability chain: nonrefundable credits ahead of the CTC, then
-          refundable_ctc, eligible_for_refundable_credits and tax_unit_is_filer, which
-          Medicaid's non-filer rules and the PTC's filing condition read, and programs
-          that read Medicaid enrollment. A change in tax liability moves the refundable
-          CTC to or from zero only for a unit with positive income tax, which is already
-          required to file, so the filer flag and everything past it do not change.
-          County general assistance subtracts income tax or payroll withholding from
-          earnings (Santa Clara, Marin, Los Angeles), but its applicants owe almost
-          none.
-      - programs: [head_start, school_meals, snap]
-        verdict: harmless
-        note: >-
-          Reached only through the filer flag, which a change in tax liability cannot
-          flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-

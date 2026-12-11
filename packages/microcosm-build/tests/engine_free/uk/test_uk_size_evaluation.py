@@ -441,6 +441,7 @@ def _write_run_dir(
         "identity": {"spine": {}, "ledger": {}, "runtime": {}},
         "parameters": {
             "n_clones": 15,
+            "doctrine": {"clone_count": 15},
             "seed": 2025,
             "epochs": 10,
             "engine_blocks": 1,
@@ -962,6 +963,33 @@ def test_run_acceptance_statuses_and_bad_digest(tmp_path: Path) -> None:
         )["status"]
         == "not_applicable"
     )
+
+
+def test_run_acceptance_holds_the_clones_to_the_runs_own_recipe(
+    tmp_path: Path,
+) -> None:
+    """A run's clone count is held to the doctrine K it recorded, so a run of
+    the one-year recipe (15) and one of the pooled recipe (4, microcosm#1765)
+    both evaluate; a run whose K is not its recorded doctrine's fails, and a
+    caller may assert another K."""
+    path = _write_run_dir(tmp_path, "candidate", size_run=True)
+    manifest_path = path / "rowwise_candidate_manifest.json"
+
+    def clones_check(n_clones: int, doctrine: int | None, **kwargs) -> dict:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["parameters"]["n_clones"] = n_clones
+        manifest["parameters"]["doctrine"] = (
+            {} if doctrine is None else {"clone_count": doctrine}
+        )
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        result = run_acceptance(load_run(path, label="candidate"), **kwargs)
+        return next(row for row in result["checks"] if row["id"] == "n_clones")
+
+    assert clones_check(15, 15)["status"] == "pass"
+    assert clones_check(4, 4)["status"] == "pass"
+    assert clones_check(4, 15)["status"] == "fail"
+    assert clones_check(4, None)["status"] == "fail"
+    assert clones_check(4, 15, expected_clones=4)["status"] == "pass"
 
 
 def test_footprint_parsing_and_null_fallback(tmp_path: Path) -> None:

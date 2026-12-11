@@ -20,9 +20,9 @@ import pickle
 import numpy as np
 import pandas as pd
 import pytest
+from quantile_forest import RandomForestQuantileRegressor
 
 from microcosm.fit import RegimeGatedQRF
-from microcosm.fit import qrf as qrf_module
 from microcosm.fit.qrf import _QUANTILE_GRID, Regime, _fit_forest, _Forest
 
 PREDICT_WORKERS_ENV = "POPULACE_FIT_PREDICT_WORKERS"
@@ -67,8 +67,11 @@ def _grid(forest: _Forest, features: np.ndarray) -> np.ndarray:
 
 
 def _library_grid(forest: _Forest, features: np.ndarray) -> np.ndarray:
+    """The library's grid, read by linear interpolation as the draw reads it."""
     return np.asarray(
-        forest.model.predict(features, quantiles=list(_QUANTILE_GRID))
+        forest.model.predict(
+            features, quantiles=list(_QUANTILE_GRID), interpolation="linear"
+        )
     ).reshape(len(features), len(_QUANTILE_GRID))
 
 
@@ -80,13 +83,13 @@ def _without_shortcut(monkeypatch: pytest.MonkeyPatch) -> None:
 def _count_library_calls(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """Record the row count of every library query."""
     rows: list[int] = []
-    library_predict = qrf_module._InPlaceLeafQRF.predict
+    library_predict = RandomForestQuantileRegressor.predict
 
     def predict(self, X, *args, **kwargs):  # noqa: N803
         rows.append(len(X))
         return library_predict(self, X, *args, **kwargs)
 
-    monkeypatch.setattr(qrf_module._InPlaceLeafQRF, "predict", predict)
+    monkeypatch.setattr(RandomForestQuantileRegressor, "predict", predict)
     return rows
 
 
@@ -130,12 +133,9 @@ def test_single_value_forest_is_never_queried(monkeypatch: pytest.MonkeyPatch) -
     """The slow query does not run, including after a pickle round trip."""
     forest = _forest(np.ones(DONOR_ROWS))
     # Each tree is one leaf of every training row: what makes the query slow.
-    assert np.asarray(forest.model.forest_.y_train_leaves).shape == (
-        TREES,
-        1,
-        1,
-        DONOR_ROWS,
-    )
+    leaf_offsets = np.asarray(forest.model.forest_.leaf_offsets)
+    assert leaf_offsets.shape == (TREES, 2)
+    assert np.diff(leaf_offsets, axis=1).ravel().tolist() == [DONOR_ROWS] * TREES
     queried = _count_library_calls(monkeypatch)
     recipients = _recipients()
     quantiles = np.linspace(0.0, 1.0, RECIPIENT_ROWS)
