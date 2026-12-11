@@ -9,7 +9,14 @@ import json
 import sys
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -17,9 +24,11 @@ from typing import Any
 from tools.ci_test_plan import (
     ROOT,
     US_RUNNER_JOB,
+    expected_file_seconds,
     reporting_groups_for_job,
     selected_files,
     selected_files_for_job,
+    selected_files_for_shard,
 )
 from tools.pytest_timing import TIMING_PREFIX
 
@@ -321,25 +330,31 @@ def render_markdown(payload: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _category_files(category: str) -> tuple[Path, ...]:
-    """Return the files of the group that reports ``category``, or none."""
+def _category_files(category: str, listed: Collection[Path]) -> tuple[Path, ...]:
+    """Return the files of the group that reports ``category`` that are in
+    ``listed``, or none."""
 
     group = CATEGORY_GROUPS.get(category)
-    return () if group is None else selected_files(group)
+    if group is None:
+        return ()
+    return tuple(path for path in selected_files(group) if path in listed)
 
 
 def _shown(path: Path) -> Path:
     return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
 
 
-def task_file_errors(tasks: Iterable[TaskSpec]) -> tuple[str, ...]:
+def task_file_errors(
+    tasks: Iterable[TaskSpec], listed: Sequence[Path] | None = None
+) -> tuple[str, ...]:
     """Return an error for each file the tasks don't run as the plan lists it.
 
-    The tasks must hold each file the plan lists for ``US_RUNNER_JOB`` once,
-    and no other file.
+    The tasks must hold each file of ``listed`` once, and no other file.
+    ``listed`` defaults to every file the plan lists for ``US_RUNNER_JOB``.
     """
 
-    listed = selected_files_for_job(US_RUNNER_JOB)
+    if listed is None:
+        listed = selected_files_for_job(US_RUNNER_JOB)
     held = Counter(path for task in tasks for path in task.paths)
     errors = [f"{_shown(path)}: no task runs it" for path in listed if path not in held]
     errors.extend(
@@ -358,16 +373,24 @@ def task_file_errors(tasks: Iterable[TaskSpec]) -> tuple[str, ...]:
 
 
 def build_tasks(
-    *, contract_batch_size: int, scenario_batch_size: int
+    *, contract_batch_size: int, scenario_batch_size: int, shard: int | None = None
 ) -> tuple[tuple[TaskSpec, ...], tuple[TaskSpec, ...]]:
     """Build light batches and isolated workflow process specifications.
 
-    Refuse, before any task runs, unless the tasks hold each file the plan
-    lists for ``US_RUNNER_JOB`` exactly once and no other file.
+    With ``shard``, the tasks run that shard's files only
+    (``ci_test_plan.selected_files_for_shard``). Refuse, before any task runs,
+    unless the tasks hold each file the plan lists for ``US_RUNNER_JOB``, or
+    for that shard of it, exactly once and no other file.
     """
 
-    contract_batches = batched(_category_files("contract"), contract_batch_size)
-    scenario_batches = batched(_category_files("scenario"), scenario_batch_size)
+    listed = (
+        selected_files_for_job(US_RUNNER_JOB)
+        if shard is None
+        else selected_files_for_shard(US_RUNNER_JOB, shard)
+    )
+    scope = US_RUNNER_JOB if shard is None else f"shard {shard} of {US_RUNNER_JOB}"
+    contract_batches = batched(_category_files("contract", listed), contract_batch_size)
+    scenario_batches = batched(_category_files("scenario", listed), scenario_batch_size)
     by_category = {
         "contract": tuple(
             TaskSpec("contract", index, paths)
@@ -386,21 +409,27 @@ def build_tasks(
                 light.append(tasks[index])
     workflows = tuple(
         TaskSpec("workflow", index, (path,))
-        for index, path in enumerate(_category_files("workflow"))
+        for index, path in enumerate(_category_files("workflow", listed))
     )
-    errors = task_file_errors((*light, *workflows))
+    errors = task_file_errors((*light, *workflows), listed)
     if errors:
         raise SystemExit(
             "the US runner refuses to start, because its tasks must run each "
-            f"file the plan lists for {US_RUNNER_JOB} exactly once. `python3 "
+            f"file the plan lists for {scope} exactly once. `python3 "
             "tools/ci_test_plan.py verify` names each group the runner never "
             "runs. Files:\n  " + "\n  ".join(errors)
         )
     return tuple(light), workflows
 
 
-async def run_task(spec: TaskSpec, *, suite_started: float) -> TaskResult:
-    """Run one batch, stream output, and collect timing records."""
+async def run_task(
+    spec: TaskSpec, *, suite_started: float, report_directory: Path | None = None
+) -> TaskResult:
+    """Run one batch, stream output, and collect timing records.
+
+    With ``report_directory``, pytest writes the task's JUnit XML report there
+    (``--junitxml``), named after the task's label.
+    """
 
     label = f"[{spec.label}]"
     print(
@@ -415,6 +444,11 @@ async def run_task(spec: TaskSpec, *, suite_started: float) -> TaskResult:
         "pytest",
         *(str(path) for path in spec.paths),
         *PYTEST_ARGUMENTS,
+        *(
+            ()
+            if report_directory is None
+            else (f"--junitxml={report_directory / f'{spec.label}.xml'}",)
+        ),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
@@ -500,26 +534,62 @@ async def run_bounded(
     return tuple(results)
 
 
+def scheduled_tasks(
+    light: Sequence[TaskSpec],
+    workflows: Sequence[TaskSpec],
+    expected_seconds: Mapping[Path, float],
+) -> tuple[TaskSpec, ...]:
+    """Return every task in the order the runner starts them.
+
+    A task's expected seconds are the sum of its files' ``expected_seconds``,
+    and the longest goes first, so the two process slots finish close
+    together instead of one waiting while the other runs a long workflow file
+    alone. Tasks expected to take equal time keep the order ``build_tasks``
+    gives, light tasks before workflow files.
+    """
+
+    tasks = (*light, *workflows)
+    ranked = sorted(
+        enumerate(tasks),
+        key=lambda item: (
+            -sum(expected_seconds[path] for path in item[1].paths),
+            item[0],
+        ),
+    )
+    return tuple(task for _position, task in ranked)
+
+
 async def run_suite(
-    light: Sequence[TaskSpec], workflows: Sequence[TaskSpec]
+    tasks: Sequence[TaskSpec],
+    report_directory: Path | None = None,
 ) -> tuple[tuple[TaskResult, ...], float]:
-    """Run light work and fresh-process workflows two at a time."""
+    """Run the tasks in the order given, two processes at a time.
+
+    Light batches and fresh-process workflow files share the two slots. After
+    a task fails no further task starts.
+    """
 
     suite_started = time.monotonic()
 
     async def run_one(spec: TaskSpec) -> TaskResult:
-        return await run_task(spec, suite_started=suite_started)
+        return await run_task(
+            spec, suite_started=suite_started, report_directory=report_directory
+        )
 
-    results = list(await run_bounded(light, max_processes=2, run_one=run_one))
-    if all(result.returncode == 0 for result in results):
-        results.extend(await run_bounded(workflows, max_processes=2, run_one=run_one))
-    return tuple(results), time.monotonic() - suite_started
+    results = await run_bounded(tasks, max_processes=2, run_one=run_one)
+    return results, time.monotonic() - suite_started
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--contract-batch-size", type=int, default=10)
     parser.add_argument("--scenario-batch-size", type=int, default=8)
+    parser.add_argument("--shard", type=int, help="run only this shard's files, from 1")
+    parser.add_argument(
+        "--test-reports",
+        type=Path,
+        help="directory for each task's JUnit XML report (pytest's --junitxml)",
+    )
     parser.add_argument("--json-report", type=Path)
     parser.add_argument("--markdown-report", type=Path)
     return parser.parse_args(argv)
@@ -530,12 +600,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     light, workflows = build_tasks(
         contract_batch_size=args.contract_batch_size,
         scenario_batch_size=args.scenario_batch_size,
+        shard=args.shard,
     )
+    tasks = scheduled_tasks(light, workflows, expected_file_seconds(US_RUNNER_JOB))
     try:
-        results, wall_seconds = asyncio.run(run_suite(light, workflows))
+        results, wall_seconds = asyncio.run(run_suite(tasks, args.test_reports))
     except KeyboardInterrupt:
         return 130
-    planned_count = len(light) + len(workflows)
+    planned_count = len(tasks)
     exit_code = (
         1
         if (

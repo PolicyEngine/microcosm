@@ -295,6 +295,7 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     US_PERSON_REFERENCE_ID_COLUMNS,
 )
+from microcosm.build.us_runtime.take_up_contract import check_us_engine_abi_lock
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 from microcosm.frame.units import US_SCHEMA
@@ -6017,4 +6018,7 @@ def _sha256(path: Path) -> str:
 
 
 if __name__ == "__main__":
+    # A step process refuses to start when the policyengine-us lock file or the
+    # installed policyengine-us differs from the record of its parent's check.
+    check_us_engine_abi_lock()
     main()

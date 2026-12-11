@@ -187,6 +187,19 @@ def _us_frame(**person_extra: object) -> Frame:
                     "takes_up_aca_if_eligible": np.asarray(
                         [False, True, False], dtype=bool
                     ),
+                    "takes_up_unsubsidized_aca_marketplace": np.asarray(
+                        [False, False, True], dtype=bool
+                    ),
+                    "aca_take_up_draw": np.asarray([0.75, 0.25, 0.03], dtype="float32"),
+                    "aca_take_up_reference_probability": np.asarray(
+                        [0.40, 0.60, 0.06], dtype="float32"
+                    ),
+                    "aca_take_up_reference_net_premium_share": np.asarray(
+                        [0.05, 0.02, 0.12], dtype="float32"
+                    ),
+                    "aca_take_up_reference_coshare": np.asarray(
+                        [0.35, 0.15, 1.0], dtype="float32"
+                    ),
                     "selected_marketplace_plan_benchmark_ratio": np.asarray(
                         [1.0, 0.8, 1.2], dtype="float64"
                     ),

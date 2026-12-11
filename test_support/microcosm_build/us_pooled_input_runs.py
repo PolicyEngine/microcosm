@@ -202,10 +202,15 @@ def stand_in_batch_functions(tool) -> dict[str, object]:
                 "tax_unit_weight": values * 1.5,
                 "household_weight": values * 2.0,
                 "is_aca_ptc_eligible": (values % 20) == 0,
+                "aca_unsubsidized_person_weight": values * 2.5,
+                "is_aca_unsubsidized_eligible": (values % 20) == 10,
                 "health_insurance_premiums_without_medicare_part_b": values * 3.0,
                 "assigned_aca_ptc": values * 4.0,
                 "weighted_assigned_aca_ptc": values * 5.0,
                 "slcsp": values * 6.0,
+                "aca_ptc_slcsp": values * 6.5,
+                "aca_magi": values * 8.0,
+                "aca_fpg": values * 9.0,
                 "aca_magi_fraction": values * 7.0,
             }
         )
