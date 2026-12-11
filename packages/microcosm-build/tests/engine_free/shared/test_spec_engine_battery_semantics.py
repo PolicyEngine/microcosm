@@ -8,7 +8,7 @@ from dataclasses import fields, is_dataclass
 
 import pytest
 
-from microcosm.build.spec_engine import ResourceKind, load_bundle
+from microcosm.build.spec_engine import ResourceKind
 from microcosm.build.spec_engine.battery_semantics import (
     derive_battery_registry_views,
     project_battery_authority_components,
@@ -25,6 +25,7 @@ from microcosm.build.us_runtime.stacked_spine import (
     CANONICAL_STACKED_DECLARED_SURFACE,
     stacked_spine_authority_receipt,
 )
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from tools.us_bundle_generation.contracts import build_battery_contract
 
 
@@ -42,7 +43,7 @@ def _json_ready(value: object) -> object:
 
 @pytest.fixture(scope="module")
 def battery() -> dict[str, object]:
-    value = load_bundle("us").domain(ResourceKind.BATTERY).to_wire()
+    value = packaged_bundle("us").domain(ResourceKind.BATTERY).to_wire()
     assert isinstance(value, dict)
     return value
 

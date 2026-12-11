@@ -30,6 +30,7 @@ from microcosm.build.spec_engine.model import (
     freeze_json,
 )
 from microcosm.build.spec_engine.yaml12 import load_yaml12
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -37,7 +38,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 
 @pytest.fixture(scope="module")
 def resolved_us() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")
