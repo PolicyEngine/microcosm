@@ -55,6 +55,7 @@ _HOUSEHOLD_REQUIRED = (
     "NP",
     "ADJHSG",
     "TEN",
+    "BDSP",
     "RNTP",
     "GRNTP",
     "TAXAMT",
@@ -68,11 +69,16 @@ _HOUSEHOLD_STATE_COLUMNS = ("ST", "STATE")
 # availability, never as the owned count (microcosm#1022,
 # acs_local_vehicles_head_start). Neither is a transfer predictor. Like the optional person columns below, an absent column
 # stays absent and a Census blank stays missing.
-_HOUSEHOLD_OPTIONAL: tuple[str, ...] = ("FS", "VEH")
+# FBDSP is retained only as raw allocation evidence for a later bedrooms
+# donor classifier; it does not change the native BDSP mapping.
+_HOUSEHOLD_OPTIONAL: tuple[str, ...] = ("FS", "VEH", "FBDSP")
 _HOUSEHOLD_FRAME_COLUMNS = (
     "NP",
     "ADJHSG",
     "TEN",
+    # 2024 PUMS data dictionary: 0..99 bedrooms (top-coded), blank for GQ.
+    # https://www2.census.gov/programs-surveys/acs/tech_docs/pums/data_dict/PUMS_Data_Dictionary_2024.pdf
+    "BDSP",
     "RNTP",
     "GRNTP",
     "TAXAMT",
