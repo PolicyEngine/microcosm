@@ -22,9 +22,9 @@ from microcosm.build.spec_engine.inventory_coverage import (
     build_inventory_coverage,
 )
 from microcosm.build.spec_engine.legacy_adapter import compile_to_legacy_payload
-from microcosm.build.spec_engine.loader import load_bundle
 from microcosm.build.spec_engine.model import ResolvedSpec, ResourceKind, freeze_json
 from microcosm.build.us_runtime import worker_identity as worker_identity_module
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
 EXPECTED_CHECKS = {
     "acs_group_predictors_exact",
@@ -123,7 +123,7 @@ EXPECTED_COUNTS = {
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
-    "resolved_references": 345,
+    "resolved_references": 351,
     "seed_owner_bindings": 111,
     "seed_owner_rows": 54,
     "seed_sites": 52,
@@ -133,11 +133,11 @@ EXPECTED_COUNTS = {
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 19,
     "stacked_checkpoint_static_components": 10,
-    "tail_control_fields": 923,
-    "take_up_pipeline_steps": 32,
-    "take_up_programs": 21,
+    "tail_control_fields": 939,
+    "take_up_pipeline_steps": 37,
+    "take_up_programs": 24,
     "typed_artifacts": 84,
-    "typed_columns": 181,
+    "typed_columns": 182,
     "typed_entities": 8,
     "typed_scopes": 7,
 }
@@ -145,7 +145,7 @@ EXPECTED_COUNTS = {
 
 @pytest.fixture(scope="module")
 def resolved_us() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")

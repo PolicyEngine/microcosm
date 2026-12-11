@@ -907,13 +907,22 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     aca = by_id["acs_local_aca_take_up"]
     assert aca["status"] == "reviewed_modeling_decision"
     assert aca["calibration_blocker"] is False
-    assert aca["columns"] == [
-        "takes_up_aca_if_eligible",
-        "selected_marketplace_plan_benchmark_ratio",
-    ]
+    assert aca["columns"] == list(_ACA)
     for fragment in (
         "aca_marketplace_inputs",
         "floored at zero",
+        # microcosm#1985: the whole stage on ACS rows, the unsubsidized
+        # residual of the pinned counts and its own anchor (ruled 10 Dec
+        # 2026), and the price-response inputs.
+        "run whole on them",
+        "QHP minus APTC",
+        "pinned asset",
+        "reported_has_unsubsidized_marketplace_health_coverage_at_interview",
+        "acs_local_aca_unsubsidized_anchor_keep",
+        "ruled 10 Dec 2026",
+        "every unsubsidized buyer",
+        "weighted take-up rate in its state and CMS FPL band",
+        "static price-response inputs",
         # microcosm#1905: the donor's FPL-band fill draw and CMS binding;
         # R2's solve fits no state ACA row until microcosm#1994.
         "microcosm#1905",
@@ -944,9 +953,17 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "microcosm#168",
         "FPL-band mix",
         "digest",
+        "unsubsidized buyers",
+        "reproduces its flag",
     ):
         assert fragment in aca["treatment"], fragment
-    for stale in ("joint step", "closest to the residual average", "return count"):
+    for stale in (
+        "joint step",
+        "closest to the residual average",
+        "return count",
+        "run on the donor only",
+        "registered fills",
+    ):
         assert stale not in aca["reason"], stale
     assert "EITC take-up is the take-up contract's seeded draw" in defaults
     assert "WIC take-up the national generator's draw" in defaults
@@ -1018,7 +1035,7 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         f"{len(register_entries)} entries",
         f"policyengine-us {_REVIEWED_ENGINE}",
         "spm_unit.spm_unit_energy_subsidy (liheap)",
-        "household.household_vehicles_owned (general_assistance)",
+        "household.household_vehicles_owned (general_assistance, snap)",
     ):
         assert fragment in register["reason"], fragment
     assert "acs_local_reviewed_fill_consumers" in register["treatment"]
@@ -2298,9 +2315,9 @@ def test_materialize_refuses_a_pre_1020_staging_before_hashing_it(
         "state_admin_surface",
         lambda *a, **k: module.AdminSurface([], [], {}),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -2673,9 +2690,9 @@ def test_materialize_refuses_a_pre_ssi_disability_staging_before_hashing_it(
         "state_admin_surface",
         lambda *a, **k: module.AdminSurface([], [], {}),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -2891,9 +2908,9 @@ def test_materialize_refuses_a_pre_anchor_staging_before_hashing_it(
         "state_admin_surface",
         lambda *a, **k: module.AdminSurface([], [], {}),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -3034,11 +3051,28 @@ def test_reviewed_null_fill_refuses_to_default_fill_ssi_medicaid_take_up(
     assert person[column].isna().sum() == 2
 
 
-_ACA = ("takes_up_aca_if_eligible", "selected_marketplace_plan_benchmark_ratio")
+_ACA = (
+    "takes_up_aca_if_eligible",
+    "takes_up_unsubsidized_aca_marketplace",
+    "selected_marketplace_plan_benchmark_ratio",
+    "aca_take_up_draw",
+    "aca_take_up_reference_probability",
+    "aca_take_up_reference_net_premium_share",
+    "aca_take_up_reference_coshare",
+)
+
+
+#: Their policyengine-us defaults: universal take-up, the benchmark plan and
+#: no price response (a draw of -1.0).
+_ACA_ENGINE_DEFAULTS = dict(
+    zip(_ACA, (True, True, 1.0, -1.0, 1.0, 0.0, 0.0), strict=True)
+)
 
 
 def test_aca_inputs_are_never_default_filled() -> None:
-    """microcosm#1720: True is universal take-up, 1.0 the benchmark plan."""
+    """microcosm#1720: True is universal take-up, 1.0 the benchmark plan,
+    and from policyengine-us 2.180.7 (microcosm#1985) True is universal
+    full-price take-up and a draw of -1.0 no price response."""
 
     module = _load_tool_module()
     assert module.ACS_LOCAL_ACA_TAKE_UP_COLUMNS == _ACA
@@ -3047,6 +3081,11 @@ def test_aca_inputs_are_never_default_filled() -> None:
         assert ("tax_unit", column) in module.NEVER_DEFAULT_FILLED
         assert "microcosm#1720" in reason
         assert "ACA take-up stage first" in reason
+    # The pre-passes read every one at its engine default until the stage
+    # assigns it.
+    assert module._PREPASS_PENDING_COLUMNS == tuple(
+        ("tax_unit", column) for column in _ACA
+    )
 
 
 @pytest.mark.parametrize("column", _ACA)
@@ -3103,8 +3142,8 @@ def test_the_prepass_reads_pending_aca_cells_at_the_engine_default(
     assert acs.any() and not acs.all()
     system = SimpleNamespace(
         variables={
-            _ACA[0]: SimpleNamespace(default_value=True, value_type=bool),
-            _ACA[1]: SimpleNamespace(default_value=1.0, value_type=float),
+            column: SimpleNamespace(default_value=value, value_type=type(value))
+            for column, value in _ACA_ENGINE_DEFAULTS.items()
         }
     )
     seen = []
@@ -3119,15 +3158,16 @@ def test_the_prepass_reads_pending_aca_cells_at_the_engine_default(
     module._prepass_view_contract(view, summary_path=tmp_path / "s.json", system=system)
 
     (filled,) = seen
-    assert filled[_ACA[0]].dtype == bool
-    assert filled.loc[acs, _ACA[0]].all()
-    assert (filled.loc[acs, _ACA[1]] == 1.0).all()
-    # Stored donor cells are untouched.
-    assert (
-        filled.loc[~acs, _ACA[0]].tolist()
-        == stored.loc[~acs, _ACA[0]].astype(bool).tolist()
-    )
-    assert filled.loc[~acs, _ACA[1]].tolist() == stored.loc[~acs, _ACA[1]].tolist()
+    for column, value in _ACA_ENGINE_DEFAULTS.items():
+        kind = type(value)
+        if kind is bool:
+            assert filled[column].dtype == bool, column
+        assert (filled.loc[acs, column] == value).all(), column
+        # Stored donor cells are untouched.
+        assert (
+            filled.loc[~acs, column].tolist()
+            == stored.loc[~acs, column].astype(kind).tolist()
+        ), column
 
 
 def test_the_prepass_builds_no_engine_system_without_a_pending_cell(
@@ -3143,8 +3183,8 @@ def test_the_prepass_builds_no_engine_system_without_a_pending_cell(
     frame = fixtures._frame(n_donor=10, n_acs=20)
     view = frame.select(np.ones(frame.n("person"), dtype=bool))
     tax_unit = view.table("tax_unit")
-    tax_unit[_ACA[0]] = np.zeros(len(tax_unit), dtype=bool)
-    tax_unit[_ACA[1]] = np.ones(len(tax_unit), dtype=np.float64)
+    for column, value in _ACA_ENGINE_DEFAULTS.items():
+        tax_unit[column] = np.full(len(tax_unit), value, dtype=type(value))
     assert not module._prepass_pending_nulls(view)
     seen = []
 
@@ -3304,12 +3344,24 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(monkeypatch) -> None:
     receipt = {
         "engine_prepass": {},
         "take_up": {"column": "takes_up_aca_if_eligible", "filled_rows": 3},
+        "unsubsidized_take_up": {
+            "column": "takes_up_unsubsidized_aca_marketplace",
+            "filled_rows": 3,
+            "weighted_buyer_share_of_eligible": 0.1,
+            "anchor_share_of_buyers": None,
+        },
         "plan_ratio": {
             "column": "selected_marketplace_plan_benchmark_ratio",
             "filled_rows": 3,
         },
+        "price_response": {
+            "derived_rows": 2,
+            "static_rows": 1,
+            "draws_not_reproducing_take_up": 0,
+        },
     }
     receipt["take_up"]["weighted_take_up_share_of_eligible"] = 0.4
+    receipt["take_up"]["anchor_share_of_takers"] = None
     monkeypatch.setattr(
         module,
         "with_acs_local_aca_take_up",
@@ -3380,6 +3432,22 @@ def test_the_recorded_aca_assignment_file_round_trips(tmp_path) -> None:
         module._with_recorded_aca_take_up(
             frame, {**receipt, "assigned_sha256": "0" * 64}, path
         )
+    # A file recorded before policyengine-us 2.180.7 holds two columns.
+    older = tmp_path / "older.npz"
+    with np.load(path, allow_pickle=False) as recorded:
+        np.savez(
+            older,
+            **{
+                column: recorded[column]
+                for column in (
+                    "tax_unit_id",
+                    "takes_up_aca_if_eligible",
+                    "selected_marketplace_plan_benchmark_ratio",
+                )
+            },
+        )
+    with pytest.raises(SystemExit, match="Re-run --stage materialize"):
+        module._with_recorded_aca_take_up(frame, receipt, older)
 
 
 def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
@@ -3402,14 +3470,17 @@ def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
             }
         )
     )
+    compiled_registry = SimpleNamespace(specs=[])
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: module.AdminSurface([], [], {}),
+        lambda *a, **k: module.AdminSurface(
+            [], [], {}, compiled_registry=compiled_registry
+        ),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -3417,30 +3488,32 @@ def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
         module, "_load_staging_frame", lambda path: touched.append(path)
     )
 
-    # microcosm#1720: one compile serves the SSI/Medicaid and ACA counts.
+    # microcosm#1720, #1760: the surface's compile serves the SSI/Medicaid and
+    # ACA counts, so the stage compiles the feed no second time.
     compiles = []
     monkeypatch.setattr(
         module,
         "_compiled_fiscal_registry",
-        lambda feed: compiles.append(feed) or (SimpleNamespace(specs=[]), []),
+        lambda *a, **k: compiles.append(a) or (SimpleNamespace(specs=[]), []),
     )
 
     def unavailable(feed, *, compiled):
-        assert compiled[0].specs == []
+        assert compiled == (compiled_registry, [])
         raise SystemExit(f"no SSA band counts in {Path(feed).name}")
 
     monkeypatch.setattr(module, "acs_local_ssi_medicaid_take_up_targets", unavailable)
     with pytest.raises(SystemExit, match="no SSA band counts in facts.jsonl"):
         module.do_materialize(args)
     assert touched == []
-    assert len(compiles) == 1
+    assert compiles == []
 
 
 def test_materialize_reads_the_aca_counts_from_the_same_compile(
     tmp_path, monkeypatch
 ) -> None:
     """microcosm#1720: a feed without the ACA tables stops materialize
-    before the staging H5 is hashed, and the feed is compiled once."""
+    before the staging H5 is hashed, and the feed is compiled once: the
+    admin surface's compile serves the counts (microcosm#1760)."""
 
     module = _load_tool_module()
     args = module._parse_args(_materialize_argv(tmp_path))
@@ -3456,34 +3529,38 @@ def test_materialize_reads_the_aca_counts_from_the_same_compile(
             }
         )
     )
+    compiled_registry = SimpleNamespace(specs=[])
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: module.AdminSurface([], [], {}),
+        lambda *a, **k: module.AdminSurface(
+            [], [], {}, compiled_registry=compiled_registry
+        ),
     )
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
     monkeypatch.setattr(
         module, "_load_staging_frame", lambda path: touched.append(path)
     )
-    compiled = (SimpleNamespace(specs=[]), [])
     compiles = []
     monkeypatch.setattr(
         module,
         "_compiled_fiscal_registry",
-        lambda feed: compiles.append(feed) or compiled,
+        lambda *a, **k: compiles.append(a) or (SimpleNamespace(specs=[]), []),
     )
+    read = []
     monkeypatch.setattr(
         module,
         "acs_local_ssi_medicaid_take_up_targets",
-        lambda feed, *, compiled: {"compiled": compiled},
+        lambda feed, *, compiled: read.append(compiled) or {"compiled": compiled},
     )
     with pytest.raises(SystemExit, match="microcosm#1720.*cms_aca_aptc_recipients"):
         module.do_materialize(args)
     assert touched == []
-    assert len(compiles) == 1
+    assert compiles == []
+    assert read == [(compiled_registry, [])]
 
 
 def test_calibrate_refuses_a_checkpoint_without_the_ssi_medicaid_assignment(
@@ -3807,9 +3884,9 @@ def test_materialize_refuses_a_pre_1021_staging_before_hashing_it(
         "state_admin_surface",
         lambda *a, **k: module.AdminSurface([], [], {}),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -4843,11 +4920,14 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     3,972-spec admin contract plus the 408 state AGI-band rows of
     microcosm#940 and, since the feed re-pin to Chronicle 13294b93
     (microcosm#1760), the Historic Table 2 state rows of charitable
-    contributions and the QBI deduction, less the 102 state premium tax
-    credit rows that the CMS 2024 rows supersede since microcosm#1720 (4,482
-    specs), built only from the Historic Table 2 state tables at state
-    geography; no mode keeps a state SOI premium tax credit row; ``totals``
-    holds no SOI spec; ``full`` adds the ``soi_fiscal_distribution`` specs to
+    contributions and the QBI deduction (4,584 specs), the filer count's 51
+    state rows (7 December 2026) and, since the SOI rows moved to tax year
+    2023, 102 state rows of the split top band of taxable interest (4,737
+    specs), less the 102 state premium tax credit rows that the CMS 2024 rows
+    supersede since microcosm#1720 (4,635 specs), built only from the
+    Historic Table 2 state tables at state geography; no mode keeps a state
+    SOI premium tax credit row; ``totals`` holds no SOI spec; ``full`` adds
+    the ``soi_fiscal_distribution`` specs to
     ``totals`` and contains ``state``.
 
     The pinned consumer-facts feed is a 164 MB public aggregate export that
@@ -4875,15 +4955,18 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # specs (4,459 with the 487 population marginals); Build O's 4,461 plus the
     # Vermont under-$1 taxable-interest pair the compiler now excludes. The
     # TY2023 state AGI bands (#940: 51 states x 4 bands x 2 measures, same
-    # record-set spec) add 408 SOI specs, and the re-pin 204 broad state rows
-    # (charitable and QBI, amount and returns, 51 states). Since microcosm#1720
-    # the CMS 2024 rows supersede the 102 state premium tax credit rows
-    # (TY2022, returns and amounts), as in the national build (d3800); the
-    # local families have no cms_aca yet (microcosm#1994).
+    # record-set spec) add 408 SOI specs, the re-pin 204 broad state rows
+    # (charitable and QBI, amount and returns, 51 states), and the filer
+    # count's state rows 51 more (7 December 2026). The band package of tax
+    # year 2023 splits the top band of taxable interest at $1 million: 102
+    # state rows more (8 December 2026). Since microcosm#1720 the CMS 2024
+    # rows supersede the 102 state premium tax credit rows (returns and
+    # amounts), as in the national build (d3800); the local families have no
+    # cms_aca yet (microcosm#1994).
     families_count = {}
     for spec in state_specs:
         families_count[spec.family] = families_count.get(spec.family, 0) + 1
-    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4329}
+    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4482}
     soi = [spec for spec in state_specs if spec.family == "irs_soi"]
     ptc_measures = {"premium_tax_credit_returns", "premium_tax_credit_amount"}
     for registry in (state_registry, totals_registry, full_registry):
@@ -4898,8 +4981,8 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
         key = spec.metadata["ledger_layout_record_set_spec_id"]
         record_sets[key] = record_sets.get(key, 0) + 1
     assert record_sets == {
-        "irs_soi.historic_table_2.state_broad_totals.v1": 2499,
-        "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1": 1320,
+        "irs_soi.historic_table_2.state_broad_totals.v1": 2550,
+        "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1": 1422,
         "irs_soi.historic_table_2.state_eitc.v1": 510,
     }
     assert {spec.metadata["ledger_geography_level"] for spec in soi} == {"state"}
@@ -4910,10 +4993,10 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # Table 2 premium-tax-credit rows, returns and amounts; since the CMS 2024
     # rows supersede those (microcosm#1720), `totals` keeps no SOI row
     # (microcosm#1994 decides what it keeps). `full` nests its district rows
-    # in the Historic Table 2 state row, as `state_cd` does: 25,208 SOI specs.
+    # in the Historic Table 2 state row, as `state_cd` does: 25,469 SOI specs.
     totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
     assert totals_soi == []
-    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_208
+    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_469
 
     assert not [
         spec
@@ -7780,6 +7863,10 @@ _REVIEWED_FILLS_ADDED_SINCE_767312D60 = {
     ("person", "home_equity"),
     ("household", "household_business_assets_equity"),
     ("household", "household_other_real_estate_equity"),
+    # The tax-unit inputs policyengine-us 2.180.7 adds (microcosm#1985),
+    # unsubsidized Marketplace take-up and the four price-response inputs,
+    # are no reviewed fill: the ACS ACA stage assigns them at materialize
+    # (NEVER_DEFAULT_FILLED).
 }
 #: Reviewed fills of release 767312d60 whose column the reviewed engine no longer
 #: defines, so their entries left the register: policyengine-us 2.145.3 removed
@@ -7916,12 +8003,14 @@ def test_do_finalize_grades_the_registered_fills_of_both_engine_passes(
         "mixed"
     )
     # Group-quarters residents who pay for shelter lose SNAP's shelter
-    # deduction at 0 rent (microcosm#1071 review); weeks unemployed, the
-    # earlier example here, left the register when staging began to draw them
-    # (microcosm#1720).
+    # deduction at 0 rent (microcosm#1071 review), but from policyengine-us
+    # 2.180.7 SNAP counts county general relief and Illinois AABD, whose
+    # shelter allowance reads the rent, so SNAP is mixed (microcosm#1985);
+    # weeks unemployed, the earlier example here, left the register when
+    # staging began to draw them (microcosm#1720).
     known = detail["known_bias"]["person.pre_subsidy_rent"]
     assert (known["snap"], known["medicaid"], known["aca_ptc"]) == (
-        "understates",
+        "mixed",
         "understates",
         "mixed",
     )
@@ -8059,8 +8148,11 @@ def test_package_ships_the_register_and_records_its_digest(tmp_path, monkeypatch
     assert record["sha256"] == reviewed_fill_register_sha256(document)
     assert record["entries"] == len(document["entries"])
     assert record["reviewed_against"] == {"policyengine_us": _REVIEWED_ENGINE}
+    # From policyengine-us 2.180.7 SNAP counts county general relief, so the
+    # owned count reaches SNAP through general assistance too (microcosm#1985).
     assert record["known_bias"]["household.household_vehicles_owned"] == [
-        "general_assistance"
+        "general_assistance",
+        "snap",
     ]
     gate = json.loads((release_dir / "gate_summary.json").read_text())["gates"][
         "acs_local_reviewed_fill_consumers"
@@ -8070,7 +8162,10 @@ def test_package_ships_the_register_and_records_its_digest(tmp_path, monkeypatch
     assert gate["artifact_sha256"] == result["root_artifact"]["sha256"]
     assert gate["detail"]["register_sha256"] == record["sha256"]
     assert gate["detail"]["known_bias"] == {
-        "household.household_vehicles_owned": {"general_assistance": "overstates"}
+        "household.household_vehicles_owned": {
+            "general_assistance": "overstates",
+            "snap": "understates",
+        }
     }
 
 

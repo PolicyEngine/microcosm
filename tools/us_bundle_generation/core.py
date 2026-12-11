@@ -304,7 +304,8 @@ def _congressional_district_vintage_crosswalk_provenance() -> dict[str, Any]:
 
     from microcosm.build.us_runtime.congressional_district_vintage import (
         CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
-        load_default_congressional_district_vintage_crosswalk,
+        load_congressional_district_vintage_crosswalk,
+        packaged_congressional_district_vintage_crosswalk_path,
     )
 
     payload = _json_package_resource(
@@ -337,7 +338,11 @@ def _congressional_district_vintage_crosswalk_provenance() -> dict[str, Any]:
 
     # This validates the supported assignment input's columns, district rosters,
     # weights, and population-conservation contract in addition to its byte pin.
-    load_default_congressional_district_vintage_crosswalk()
+    # The location draw reads the 117th crosswalk, whatever the compile's
+    # default plan.
+    load_congressional_district_vintage_crosswalk(
+        packaged_congressional_district_vintage_crosswalk_path("117th_congress")
+    )
     return {**payload, "byte_size": len(raw)}
 
 
@@ -1215,9 +1220,11 @@ def build_catalogs() -> dict[str, Any]:
     # 179 on policyengine-us 2.145.3: four take-up inputs joined and the two
     # tax-unit mortgage interest legs left (policyengine-us#9605); 181 adds
     # taxable_public_pension_income and tax_exempt_public_pension_income
-    # (microcosm#1068).
-    if len(seen) != 181:
-        raise ValueError(f"Closed US catalog must contain 181 keys, got {len(seen)}.")
+    # (microcosm#1068); 182 adds takes_up_unsubsidized_aca_marketplace on
+    # policyengine-us 2.180.7 (the two new state formula-owned flags are
+    # model_simulated and never enter the pool input surface).
+    if len(seen) != 182:
+        raise ValueError(f"Closed US catalog must contain 182 keys, got {len(seen)}.")
     # Every numeric column's unit comes from the engine index or the reviewed
     # table above, so the catalog declares no metadata waivers.
     return {"columns": sorted(columns, key=lambda row: str(row["key"]))}

@@ -22,7 +22,6 @@ from microcosm.build.spec_engine import (
     ResourceKind,
     SpecResolutionError,
     SpecValidationError,
-    load_bundle,
     load_schema_registry,
 )
 from microcosm.build.spec_engine.model import thaw_json
@@ -34,6 +33,7 @@ from microcosm.build.spec_engine.seeds import (
 )
 from microcosm.build.spec_engine.yaml12 import load_yaml12_file
 from microcosm.build.us_runtime.take_up_contract import take_up_contract_identity
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.paths import paths_for
 from tools.us_bundle_generation.contracts import derive_battery_registry_views
 from tools.us_bundle_generation.core import (
@@ -203,13 +203,13 @@ EXPECTED_RUNGS = [
 
 LEGACY_COMPATIBILITY_SHA256 = {
     "source_stages.json": (
-        'b6a5dac5472024015507a48481904ca2849e93ddec74b154b32339871eb24052'
+        '43965f930f793ef123dcf2dde4dc7da6f7fef43d37fdc0cb826a038074bece63'
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
     ),
     "take_up_contract.json": (
-        "d9e63334b57cb1a1f46c868b5649bf40ebab2da9c83745bb71f21f1b75f46eda"
+        "eb9e00354e878ce3d22f405f85a55be374642562543dc0197ea8e168b9085a15"
     ),
 }
 
@@ -221,7 +221,7 @@ def _prime_worker_identity(prime_primary_qrf_worker_identity: None) -> None:
 
 @pytest.fixture(scope="module")
 def resolved_us_spec() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")

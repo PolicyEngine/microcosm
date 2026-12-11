@@ -8,7 +8,7 @@ from dataclasses import fields, is_dataclass
 
 import pytest
 
-from microcosm.build.spec_engine import ResolvedSpec, load_bundle
+from microcosm.build.spec_engine import ResolvedSpec
 from microcosm.build.spec_engine.battery_semantics import (
     project_battery_legacy_contract,
 )
@@ -38,6 +38,7 @@ from microcosm.build.us_runtime.us_late_overlap_ownership import (
 from microcosm.build.us_runtime.us_late_producer_registry import (
     us_late_producer_schedule_receipt,
 )
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -63,7 +64,7 @@ def _json_ready(value: object) -> object:
 
 @pytest.fixture(scope="module")
 def resolved_us_spec() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")
@@ -198,14 +199,14 @@ def test_adapter_preserves_generation_zero_identity_components(
     imputation = legacy_payload["imputation"]
     assert isinstance(imputation, dict)
     assert legacy_payload["stacked_authority_receipt"]["sha256"] == (
-        '7c8d3cd358e4e3a990c8051d34ecbfec0be67f9f66ddd07225ef68ad5f31467a'
+        "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8"
     )
     assert imputation["late_producer_schedule_receipt"]["schedule_sha256"] == (
-        '35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708'
+        "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708"
     )
     assert imputation["overlap_ownership"]["sha256"] == (
         "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356"
     )
     assert legacy_payload["take_up_contract_identity"]["resource_sha256"] == (
-        "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c"
+        "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab"
     )

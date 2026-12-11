@@ -954,8 +954,9 @@ def test__given_cpu_reading_fails__then_stage_runs_and_record_has_no_cpu_figures
     monkeypatch.setattr(stage_profile, "_read_cpu_times", read_cpu_times)
     stage_ran = False
 
-    # When
-    with profile_stage("no_cpu", tmp_path, sample_interval_seconds=0.001):
+    # When: no background sample, which would read the procfs stand-in's
+    # 4096 if the stage took longer than the sampling interval.
+    with profile_stage("no_cpu", tmp_path, sample_interval_seconds=60.0):
         stage_ran = True
 
     # Then

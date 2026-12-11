@@ -117,14 +117,21 @@ from microcosm.build.household_pass_reuse import (
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.pool_planner import (
     POST_EXPORT_SCORING,
+    TARGET_COMPILATION,
     PooledStagePlan,
     PoolPlanError,
     plan_pooled_stages_from_environment,
+    requested_workers,
 )
 from microcosm.build.resource_plan import BatchSize, SampleSize
 from microcosm.build.resource_plan import resource_plan as run_resource_plan
 from microcosm.build.run_outcome import classify_failure
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
+from microcosm.build.stage_cost_model import (
+    StageCostModel,
+    StageCostModelError,
+    load_stage_cost_model,
+)
 from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.staging_storage import confirm_and_report_final_commit
 from microcosm.build.staging_v2 import (
@@ -146,6 +153,7 @@ from microcosm.build.us_runtime import (
     CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR,
     CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
     ORG_2024_DONOR_CONTENT_SHA256,
+    PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES,
     SCF_2025_FULL_EXTRACT,
     SCF_2025_SUMMARY_EXTRACT,
     SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256,
@@ -157,6 +165,8 @@ from microcosm.build.us_runtime import (
     SIPP_VEHICLE_SOURCE_COLUMNS,
     SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
     SOI_VARIABLE_MAP,
+    US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
+    US_ACA_UNSUBSIDIZED_TARGET_TABLE,
     US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
     US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS,
     US_FISCAL_TARGET_SUPPORT_EXCLUSIONS,
@@ -187,14 +197,17 @@ from microcosm.build.us_runtime import (
     fetch_sipp_2023_tip_donor,
     hard_target_package_aliases,
     load_asec_2023_weeks_unemployed_source,
+    load_cms_aca_oep_2024_unsubsidized_state_targets,
     load_congressional_district_vintage_crosswalk,
     load_org_2024_donor,
     load_scf_2022_auto_loan_donor,
     load_scf_2022_financial_asset_donor,
     load_scf_2025_education_debt_donor,
     load_sipp_2023_tip_donor,
+    packaged_congressional_district_vintage_crosswalk_path,
     read_sipp_december_person_rows,
     reported_subsidized_marketplace_coverage_at_interview,
+    reported_unsubsidized_marketplace_coverage_at_interview,
     ssi_take_up_prior_basis_from_artifact,
     ssi_take_up_prior_basis_from_diagnostics,
     us_aca_fpl_fill_propensity,
@@ -318,10 +331,6 @@ from microcosm.build.us_runtime.block_location import (
     POPULACE_LOCATION_CLONES_ATTR,
     POPULACE_LOCATION_RULE_ATTR,
     POPULACE_LOCATION_SEED_ATTR,
-)
-from microcosm.build.us_runtime.build_engine_workers import (
-    BuildEngineWorkersError,
-    requested_build_engine_workers,
 )
 from microcosm.build.us_runtime.certification_comparison import (
     US_CERTIFICATION_COMPARISON_DIRECTORY,
@@ -453,7 +462,6 @@ from microcosm.build.us_runtime.input_run_pool import (
     SNAP_ELIGIBILITY_RUN,
     InputRunUnit,
     InputRunUnitResult,
-    InputRunWorkerPlan,
     plan_input_run_workers,
 )
 from microcosm.build.us_runtime.l0_refit_export import (
@@ -576,6 +584,11 @@ from microcosm.build.us_runtime.scf_wealth import (
     _integral_ids,
     require_pinned_scf_2022_summary_extract,
 )
+from microcosm.build.us_runtime.snap_caseload_composition_holdout import (
+    snap_caseload_composition_holdout_from_sim,
+    snap_caseload_composition_holdout_unavailable,
+    write_snap_caseload_composition_holdout,
+)
 from microcosm.build.us_runtime.ssi_social_security_holdout import (
     ssi_social_security_holdout_from_sim,
     ssi_social_security_holdout_unavailable,
@@ -591,7 +604,6 @@ from microcosm.build.us_runtime.target_compilation_pool import (
     REFORM_UNIT_BATCHES,
     TargetCompilationUnit,
     TargetCompilationUnitResult,
-    TargetCompilationWorkerPlan,
     WorkerFailure,
     WorkerTracebackError,
     plan_target_compilation_workers,
@@ -1000,12 +1012,11 @@ DIRECT_ACTIVE_ALIASES = (
     "soi-table-2-5-eitc-agi-children-2023",
     "soi-filing-season-week47-2024-eitc-total",
     "soi-table-4-3",
-    "soi-state-2022",
-    "soi-historic-table-2",
-    "soi-historic-table-2-state-agi-2022",
+    "soi-state-2023",
+    "soi-historic-table-2-2023",
     "soi-historic-table-2-state-agi-2023",
-    "soi-historic-table-2-state-broad-2022",
-    "soi-historic-table-2-state-eitc-2022",
+    "soi-historic-table-2-state-broad-2023",
+    "soi-historic-table-2-state-eitc-2023",
     "soi-w2-statistics-2020",
     "ssa-annual-statistical-supplement-2025",
     "usda-snap-fy69-to-current",
@@ -1026,7 +1037,7 @@ REVIEWED_EXCLUDED_ALIASES = (
     "cms-nhe-historical-service-source",
     "hhs-acf-liheap-fy2023-national-profile",
     "hhs-acf-liheap-fy2024-national-profile",
-    "soi-congressional-district-2022",
+    "soi-congressional-district-2023",
     "ssa-ssi-table-7b1-2024",
 )
 
@@ -1175,9 +1186,16 @@ def _env_default(name: str, default: str) -> str:
 
 
 US_ACA_MARKETPLACE_STAGE = "aca_marketplace_inputs"
-US_ACA_SOURCE_OUTPUT_COLUMNS = US_HEALTH_INPUT_NONCONSTANT_COLUMNS
+US_ACA_SOURCE_OUTPUT_COLUMNS = (
+    *US_HEALTH_INPUT_NONCONSTANT_COLUMNS,
+    "takes_up_unsubsidized_aca_marketplace",
+    *US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
+)
 US_ACA_REPORTED_SUBSIDIZED_ANCHOR = (
     "reported_has_subsidized_marketplace_health_coverage_at_interview"
+)
+US_ACA_REPORTED_UNSUBSIDIZED_ANCHOR = (
+    "reported_has_unsubsidized_marketplace_health_coverage_at_interview"
 )
 US_ACA_REPORTED_MARKETPLACE_COVERAGE = "has_marketplace_health_coverage_at_interview"
 #: The SCF education-debt fit table (microcosm#1073), in the release
@@ -4775,9 +4793,19 @@ def _assert_cd_vintage_support_matches(
     )
     actual_target = support_provenance.get(CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR)
     failures: list[str] = []
-    if actual_sha256 != expected_sha256:
+    # The support's households and the compile's targets share the current
+    # plan. Their crosswalks may come from different plans: the location draw
+    # reads the packaged 117th crosswalk, and the compile reads the crosswalk
+    # of the district file's plan. So the support carries the release's
+    # crosswalk or a packaged one, onto the current plan.
+    packaged_sha256 = {
+        _sha256(packaged_congressional_district_vintage_crosswalk_path(plan))
+        for plan in PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES
+    }
+    if actual_sha256 not in {expected_sha256, *packaged_sha256}:
         failures.append(
-            f"crosswalk sha256 {actual_sha256!r} != expected {expected_sha256!r}"
+            f"crosswalk sha256 {actual_sha256!r} is neither the release's "
+            f"{expected_sha256!r} nor a packaged one {sorted(packaged_sha256)}"
         )
     if actual_target != CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE:
         failures.append(
@@ -5210,20 +5238,49 @@ def _with_state_take_up_rates(
     source = target_tables.get(US_ACA_APTC_TARGET_TABLE)
     if source is None or source.empty:
         result["aca_take_up_rate"] = 0.0
-        return result
+    else:
+        eligible = result["is_aca_ptc_eligible"].fillna(False).astype(bool)
+        weighted_eligible = (
+            result.loc[eligible]
+            .groupby("state_fips")["tax_unit_weight"]
+            .sum()
+            .astype(float)
+        )
+        targets = source.groupby("state_fips")["target"].sum().astype(float)
+        rates = (
+            (targets / weighted_eligible).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        )
+        result["aca_take_up_rate"] = (
+            result["state_fips"].map(rates).fillna(0.0).clip(lower=0.0, upper=1.0)
+        )
 
-    eligible = result["is_aca_ptc_eligible"].fillna(False).astype(bool)
-    weighted_eligible = (
-        result.loc[eligible]
-        .groupby("state_fips")["tax_unit_weight"]
-        .sum()
-        .astype(float)
-    )
-    targets = source.groupby("state_fips")["target"].sum().astype(float)
-    rates = (targets / weighted_eligible).replace([np.inf, -np.inf], np.nan).fillna(0.0)
-    result["aca_take_up_rate"] = (
-        result["state_fips"].map(rates).fillna(0.0).clip(lower=0.0, upper=1.0)
-    )
+    unsub_source = target_tables.get(US_ACA_UNSUBSIDIZED_TARGET_TABLE)
+    if (
+        unsub_source is None
+        or unsub_source.empty
+        or "is_aca_unsubsidized_eligible" not in result.columns
+        or "aca_unsubsidized_person_weight" not in result.columns
+    ):
+        result["aca_unsubsidized_take_up_rate"] = 0.0
+    else:
+        unsub_eligible = (
+            result["is_aca_unsubsidized_eligible"].fillna(False).astype(bool)
+        )
+        weighted_unsub_eligible = (
+            result.loc[unsub_eligible]
+            .groupby("state_fips")["aca_unsubsidized_person_weight"]
+            .sum()
+            .astype(float)
+        )
+        unsub_targets = unsub_source.groupby("state_fips")["target"].sum().astype(float)
+        unsub_rates = (
+            (unsub_targets / weighted_unsub_eligible)
+            .replace([np.inf, -np.inf], np.nan)
+            .fillna(0.0)
+        )
+        result["aca_unsubsidized_take_up_rate"] = (
+            result["state_fips"].map(unsub_rates).fillna(0.0).clip(lower=0.0, upper=1.0)
+        )
     return result
 
 
@@ -5300,6 +5357,10 @@ def _aca_source_person_table(frame: Frame) -> pd.DataFrame:
         person[US_ACA_REPORTED_SUBSIDIZED_ANCHOR] = (
             reported_subsidized_marketplace_coverage_at_interview(person)
         )
+    if US_ACA_REPORTED_UNSUBSIDIZED_ANCHOR not in person:
+        person[US_ACA_REPORTED_UNSUBSIDIZED_ANCHOR] = (
+            reported_unsubsidized_marketplace_coverage_at_interview(person)
+        )
     return person
 
 
@@ -5356,9 +5417,34 @@ def _aca_source_tax_unit_table_from_simulation(
         tax_unit["is_aca_ptc_eligible"] = (
             tax_unit["tax_unit_weight"] > 0
         ) & has_potential_ptc
+        enrollee_people = (
+            _calculate_array(
+                simulation,
+                "is_aca_marketplace_enrollee",
+                map_to="person",
+            )
+            > 0
+        )
+        tax_unit["aca_unsubsidized_person_weight"] = _tax_unit_person_count_weights(
+            frame,
+            person_filter=enrollee_people,
+        )
+        tax_unit["is_aca_unsubsidized_eligible"] = (
+            tax_unit["aca_unsubsidized_person_weight"] > 0
+        ) & (~has_potential_ptc)
     else:
         tax_unit["tax_unit_weight"] = household_weights
         tax_unit["is_aca_ptc_eligible"] = is_aca_ptc_eligible & has_potential_ptc
+        enrollee_tu = (
+            _calculate_array(
+                simulation,
+                "is_aca_marketplace_enrollee",
+                map_to="tax_unit",
+            )
+            > 0
+        )
+        tax_unit["aca_unsubsidized_person_weight"] = household_weights
+        tax_unit["is_aca_unsubsidized_eligible"] = enrollee_tu & (~has_potential_ptc)
     tax_unit["household_weight"] = household_weights
     tax_unit["health_insurance_premiums_without_medicare_part_b"] = _calculate_array(
         simulation,
@@ -5368,6 +5454,13 @@ def _aca_source_tax_unit_table_from_simulation(
     tax_unit["assigned_aca_ptc"] = potential_aca_ptc
     tax_unit["weighted_assigned_aca_ptc"] = potential_aca_ptc * household_weights
     tax_unit["slcsp"] = _calculate_array(simulation, "slcsp", map_to="tax_unit")
+    tax_unit["aca_ptc_slcsp"] = _calculate_array(
+        simulation,
+        "aca_ptc_slcsp",
+        map_to="tax_unit",
+    )
+    tax_unit["aca_magi"] = _calculate_array(simulation, "aca_magi", map_to="tax_unit")
+    tax_unit["aca_fpg"] = _calculate_array(simulation, "aca_fpg", map_to="tax_unit")
     tax_unit["aca_magi_fraction"] = _calculate_array(
         simulation,
         "aca_magi_fraction",
@@ -5427,6 +5520,42 @@ def _input_run_batch_function(run: str) -> Callable[..., Any]:
     return globals()[_INPUT_RUN_BATCH_FUNCTIONS[run]]
 
 
+def _build_engine_pooling_settings(
+    environment: Mapping[str, str], model: StageCostModel | None
+) -> StageCostModel:
+    """Check ``MICROCOSM_BUILD_ENGINE_WORKERS`` in ``environment``, which
+    target compilation and the input runs share, and return ``model``, or
+    the packaged stage cost model the pooled-stage planner plans their pools
+    from; a setting that is not one, or a model that cannot be read, stops
+    the command here, so a build stops before its first stage rather than at
+    a pooled stage."""
+    try:
+        requested_workers(
+            TARGET_COMPILATION,
+            environment.get(TARGET_COMPILATION.workers_setting, ""),
+        )
+    except PoolPlanError as error:
+        raise SystemExit(str(error)) from None
+    if model is not None:
+        return model
+    try:
+        return load_stage_cost_model()
+    except StageCostModelError as error:
+        raise SystemExit(str(error)) from None
+
+
+def _planning_sample_fraction(sample: Mapping[str, object] | None) -> float:
+    """The sample fraction the pooled-stage planner reads the stage cost
+    model at for this build's pools: a sample build's receipt fraction, or
+    1.0 for a full-size build and for a receipt of the whole base, as the
+    build's resource plan records it (:func:`_release_resource_plan`), so a
+    plan reads the entries the stage cost model's reader fills from builds
+    like it (review round 2 of tracker task 2.6 · 5)."""
+    if sample is None or float(sample["fraction"]) >= 1:
+        return 1.0
+    return float(sample["fraction"])
+
+
 def _input_run_batch_file_label(run: str) -> str:
     """How a run names itself in a refused batch file's message."""
     return f"The {INPUT_RUN_LABELS[run]} run"
@@ -5437,11 +5566,13 @@ class _InputRunPooling:
 
     The release build passes one to each run (:func:`_input_run_pooling`);
     every other caller passes none and runs the batches in its own process.
-    With a request, each run plans its workers from ``environment``
-    (``MICROCOSM_BUILD_ENGINE_WORKERS``, ``MICROCOSM_MEMORY_BUDGET``,
-    ``MICROCOSM_MAX_CORES``) and this process's footprint when it starts,
-    prints the plan, hands it to ``report`` (or nowhere, when ``None``) with
-    the record's name, and keeps the plan and its pool's report in
+    With a request, each run's pool is planned by the pooled-stage planner
+    from ``environment`` (``MICROCOSM_BUILD_ENGINE_WORKERS``,
+    ``MICROCOSM_MEMORY_BUDGET``, ``MICROCOSM_MAX_CORES``), ``model`` (the
+    stage cost model, the packaged one when ``None``, read at the build's
+    ``sample_fraction``) and this process's footprint when the run starts;
+    the run prints the plan, hands it to ``report`` (or nowhere, when
+    ``None``) with the record's name, and keeps the plan and its pool's report in
     ``records`` under that name: the run's name, with ``_after_calibration``
     added for :meth:`after_calibration`'s reruns. Its batch files go in a
     directory of its own inside ``batch_parent``.
@@ -5450,9 +5581,10 @@ class _InputRunPooling:
     worker with the release tool it loaded, before the worker is built;
     tests install their stand-ins with it. ``total_memory_bytes`` and
     ``usable_cores`` replace the machine's readings, for tests. A
-    ``MICROCOSM_BUILD_ENGINE_WORKERS`` that is not a setting stops the command
-    here, so a build stops before its first stage rather than at a run. (A
-    plain class, for the reason :class:`_ReleaseDryRun` gives.)
+    ``MICROCOSM_BUILD_ENGINE_WORKERS`` that is not a setting, or a cost model
+    that cannot be read, stops the command here, so a build stops before its
+    first stage rather than at a run. (A plain class, for the reason
+    :class:`_ReleaseDryRun` gives.)
     """
 
     def __init__(
@@ -5466,11 +5598,11 @@ class _InputRunPooling:
         usable_cores: int | None = None,
         records: dict[str, dict[str, object]] | None = None,
         record_suffix: str = "",
+        model: StageCostModel | None = None,
+        sample_fraction: float = 1.0,
     ) -> None:
-        try:
-            requested_build_engine_workers(environment)
-        except BuildEngineWorkersError as error:
-            raise SystemExit(str(error)) from None
+        self.model = _build_engine_pooling_settings(environment, model)
+        self.sample_fraction = float(sample_fraction)
         self.batch_parent = Path(batch_parent)
         self.environment = environment
         self.worker_setup = worker_setup
@@ -5493,12 +5625,17 @@ class _InputRunPooling:
             usable_cores=self.usable_cores,
             records=self.records,
             record_suffix=_AFTER_CALIBRATION,
+            model=self.model,
+            sample_fraction=self.sample_fraction,
         )
 
 
-def _input_run_pooling(release_root: Path, *, telemetry) -> _InputRunPooling:
+def _input_run_pooling(
+    release_root: Path, *, telemetry, sample_fraction: float = 1.0
+) -> _InputRunPooling:
     """The release build's request to run its input runs in the pool, with
-    the batch files under the build's ``--out`` (``release_root``). Each
+    the batch files under the build's ``--out`` (``release_root``), planned
+    at the build's ``sample_fraction`` (:func:`_planning_sample_fraction`). Each
     run's plan reaches ``telemetry`` at the run's stage
     (:data:`_INPUT_RUN_TELEMETRY_STAGES`) as its details, and a pooled run's
     plan and pool report again once its pool has closed (the run's stage is
@@ -5531,6 +5668,7 @@ def _input_run_pooling(release_root: Path, *, telemetry) -> _InputRunPooling:
         Path(release_root) / US_INPUT_RUN_BATCH_DIRECTORY,
         environment=os.environ,
         report=report,
+        sample_fraction=sample_fraction,
     )
 
 
@@ -5539,21 +5677,26 @@ def _plan_input_run(
     *,
     run: str,
     plan: HouseholdBatchPlan,
-) -> InputRunWorkerPlan:
-    """The run's worker plan, from this process's memory footprint now;
-    printed and reported (as ``{"plan": ...}``) before any batch runs."""
+) -> PooledStagePlan:
+    """The run's worker plan, from the pooled-stage planner and this
+    process's memory footprint now; printed and reported (as
+    ``{"plan": ...}``) before any batch runs. A rerun after calibration plans
+    as its run."""
     try:
         worker_plan = plan_input_run_workers(
+            run,
             input_run_workers.environment,
             footprint_bytes=process_memory_bytes(os.getpid()),
             batches=len(plan.batches),
             maximum_batch_size=max(len(positions) for positions in plan.batches),
             total_memory_bytes=input_run_workers.total_memory_bytes,
             usable_cores=input_run_workers.usable_cores,
+            model=input_run_workers.model,
+            sample_fraction=input_run_workers.sample_fraction,
         )
-    except BuildEngineWorkersError as error:
+    except PoolPlanError as error:
         raise SystemExit(str(error)) from None
-    print(worker_plan.describe(run), flush=True)
+    print(worker_plan.describe(), flush=True)
     if input_run_workers.report is not None:
         input_run_workers.report(
             run + input_run_workers.record_suffix, {"plan": worker_plan.record()}
@@ -5653,7 +5796,7 @@ def _run_input_batches_in_pool(
     *,
     run: str,
     input_run_workers: _InputRunPooling,
-    worker_plan: InputRunWorkerPlan,
+    worker_plan: PooledStagePlan,
     arguments: Mapping[str, Any],
 ) -> WorkerPoolReport:
     """Run the run's batches in one pool of its own and place their results.
@@ -5823,10 +5966,15 @@ _ACA_SOURCE_FILL_COLUMNS = (
     "tax_unit_weight",
     "household_weight",
     "is_aca_ptc_eligible",
+    "aca_unsubsidized_person_weight",
+    "is_aca_unsubsidized_eligible",
     "health_insurance_premiums_without_medicare_part_b",
     "assigned_aca_ptc",
     "weighted_assigned_aca_ptc",
     "slcsp",
+    "aca_ptc_slcsp",
+    "aca_magi",
+    "aca_fpg",
     "aca_magi_fraction",
 )
 
@@ -5919,10 +6067,15 @@ def _aca_source_tax_unit_table_batched(
     tax_unit["tax_unit_weight"] = 0.0
     tax_unit["household_weight"] = frame.weights_for("household").values[positions]
     tax_unit["is_aca_ptc_eligible"] = False
+    tax_unit["aca_unsubsidized_person_weight"] = 0.0
+    tax_unit["is_aca_unsubsidized_eligible"] = False
     tax_unit["health_insurance_premiums_without_medicare_part_b"] = 0.0
     tax_unit["assigned_aca_ptc"] = 0.0
     tax_unit["weighted_assigned_aca_ptc"] = 0.0
     tax_unit["slcsp"] = 0.0
+    tax_unit["aca_ptc_slcsp"] = 0.0
+    tax_unit["aca_magi"] = 0.0
+    tax_unit["aca_fpg"] = 0.0
     tax_unit["aca_magi_fraction"] = np.nan
 
     tax_unit_positions = pd.Series(
@@ -6013,6 +6166,13 @@ def _with_aca_marketplace_source_outputs(
             "The Marketplace enrollment target is observed person coverage and "
             "must not be used as a simulated PTC take-up fallback."
         )
+    if US_ACA_UNSUBSIDIZED_TARGET_TABLE not in target_tables:
+        target_tables = {
+            **target_tables,
+            US_ACA_UNSUBSIDIZED_TARGET_TABLE: (
+                load_cms_aca_oep_2024_unsubsidized_state_targets()
+            ),
+        }
     stage = US_SOURCE_MANIFEST.stage_map()[US_ACA_MARKETPLACE_STAGE]
     stop_after = (
         None
@@ -6089,8 +6249,12 @@ def _with_aca_marketplace_source_outputs(
             "ACA source runtime output does not cover every tax_unit_id in the "
             "release frame."
         )
+    price_response_columns = frozenset(US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS)
     for column in US_ACA_SOURCE_OUTPUT_COLUMNS:
-        tax_unit[column] = aligned[column].to_numpy()
+        values = aligned[column].to_numpy()
+        if column in price_response_columns:
+            values = values.astype(np.float32)
+        tax_unit[column] = values
 
     tables_out = {entity: frame.table(entity).copy() for entity in frame.entities}
     tables_out["tax_unit"] = tax_unit
@@ -6765,10 +6929,17 @@ def _snap_eligibility_batch(
     batch: int,
     batches: int,
     refuse_population_aggregates: bool,
+    benefit_month_share: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """One household batch of the SNAP eligibility run: the batch's SPM-unit
-    IDs and their ``is_snap_eligible``, from a fresh batch engine that
-    ``checked_batch_engine`` checks and releases."""
+    IDs and their ``is_snap_eligible`` (with ``benefit_month_share``, their
+    share of the year's months with a positive ``snap_if_takes_up``), from a
+    fresh batch engine that ``checked_batch_engine`` checks and releases."""
+    unit_values = (
+        _snap_benefit_month_share_values
+        if benefit_month_share
+        else _snap_december_eligibility_values
+    )
     batch_simulation = _input_batch_engine(batch_frame)
     with checked_batch_engine(
         batch_simulation,
@@ -6778,10 +6949,7 @@ def _snap_eligibility_batch(
         work=_SNAP_ELIGIBILITY_PASS,
         remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
     ):
-        eligible = (
-            _calculate_array(batch_simulation, "is_snap_eligible", map_to="spm_unit")
-            > 0
-        )
+        eligible = unit_values(batch_simulation)
     return batch_frame.table("spm_unit")["spm_unit_id"].to_numpy(), eligible
 
 
@@ -6791,18 +6959,33 @@ def _snap_spm_unit_eligibility(
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     refuse_population_aggregates: bool | None = None,
+    benefit_month_share: bool = False,
     input_run_workers: _InputRunPooling | None = None,
 ) -> np.ndarray:
     """Engine-computed SPM-unit ``is_snap_eligible``, batched like Medicaid.
 
+    With ``benefit_month_share`` it returns each unit's share of the year's
+    twelve months with a positive ``snap_if_takes_up`` instead, the basis the
+    SNAP take-up stage counts units on (microcosm#1713). policyengine-core
+    answers a year request for the monthly ``is_snap_eligible`` with its
+    December value, so the flag misses units eligible only earlier in the
+    year and counts a unit eligible from October as a whole household.
+
     ``input_run_workers`` runs the batches in the shared worker pool when the
     operator's setting and the machine allow (:func:`_run_input_batches`).
     """
+    unit_values = (
+        _snap_benefit_month_share_values
+        if benefit_month_share
+        else _snap_december_eligibility_values
+    )
     if simulation is not None:
-        return _calculate_array(simulation, "is_snap_eligible", map_to="spm_unit") > 0
+        return unit_values(simulation)
 
     spm_unit_ids = frame.table("spm_unit")["spm_unit_id"].to_numpy()
-    eligibility = np.zeros(len(spm_unit_ids), dtype=bool)
+    eligibility = np.zeros(
+        len(spm_unit_ids), dtype=np.float64 if benefit_month_share else bool
+    )
     unit_positions = pd.Series(
         np.arange(len(spm_unit_ids), dtype=np.int64), index=spm_unit_ids
     )
@@ -6840,8 +7023,33 @@ def _snap_spm_unit_eligibility(
         place,
         run=SNAP_ELIGIBILITY_RUN,
         input_run_workers=input_run_workers,
+        benefit_month_share=benefit_month_share,
     )
     return eligibility
+
+
+def _snap_december_eligibility_values(simulation) -> np.ndarray:
+    return _calculate_array(simulation, "is_snap_eligible", map_to="spm_unit") > 0
+
+
+def _snap_benefit_month_share_values(simulation) -> np.ndarray:
+    positive_months = None
+    for month in range(1, 13):
+        positive = (
+            np.asarray(
+                simulation.calculate(
+                    "snap_if_takes_up", f"{PERIOD}-{month:02d}", map_to="spm_unit"
+                ),
+                dtype=np.float64,
+            )
+            > 0
+        )
+        positive_months = (
+            positive.astype(np.float64)
+            if positive_months is None
+            else positive_months + positive
+        )
+    return positive_months / 12.0
 
 
 def _with_snap_state_take_up_outputs(
@@ -6864,18 +7072,23 @@ def _with_snap_state_take_up_outputs(
             "SNAP state take-up requires FNS state household caseload targets "
             "(snap_households); none were compiled from the ledger facts."
         )
-    eligibility = _snap_spm_unit_eligibility(
+    # Count units by the months they would receive (microcosm#1713): the
+    # stage's domain is a unit with any such month, and it weighs each unit by
+    # its share of the year, matching the FNS average month.
+    benefit_month_share = _snap_spm_unit_eligibility(
         frame,
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
+        benefit_month_share=True,
         input_run_workers=input_run_workers,
     )
     return with_us_snap_state_take_up(
         frame,
-        is_snap_eligible=eligibility,
+        is_snap_eligible=benefit_month_share > 0,
         state_fips=_spm_unit_state_fips(frame),
         state_targets=target_table,
         seed=seed,
+        benefit_month_share=benefit_month_share,
     )
 
 
@@ -6956,9 +7169,13 @@ def _dataset_from_frame(
 
 
 def _calculate_array(
-    simulation, variable: str, *, map_to: str | None = None
+    simulation,
+    variable: str,
+    *,
+    map_to: str | None = None,
+    period: int | str = PERIOD,
 ) -> np.ndarray:
-    kwargs: dict[str, Any] = {"period": PERIOD}
+    kwargs: dict[str, Any] = {"period": period}
     if map_to is not None:
         kwargs["map_to"] = map_to
     return np.asarray(simulation.calculate(variable, **kwargs))
@@ -7064,7 +7281,10 @@ PostExportKey = tuple[str, int, str | None]
 #: ``medicaid_slcsp_state_average_cost_index`` and
 #: ``medicaid_slcsp_state_denominator`` sum person weights by state
 #: (``sum_by_state``) and feed ``medicaid_cost_if_enrolled``, and through it
-#: ``medicaid_cost``, ``medicaid`` and ``household_health_benefits``; the two
+#: ``medicaid_cost``, ``medicaid`` and ``household_health_benefits``. From
+#: 2.180.7, ``medicaid_cost_if_enrolled`` reads
+#: ``medicaid_slcsp_relative_cost_index`` instead, which sums person weights
+#: by state and cost cell (``sum_by_state_and_group``). The two
 #: income deciles are weighted ranks over every household or SPM unit. Batched
 #: target materialization and the input-stage passes (through
 #: ``household_batches.refuse_batch_population_aggregates``) and multi-batch
@@ -7091,7 +7311,9 @@ TARGET_POPULATION_AGGREGATE_REMEDY = (
 
 #: policyengine-us formulas whose value reads the engine's ``baseline`` branch,
 #: which a batch reform engine does not have. ``medicaid_slcsp_state_denominator``
-#: holds a reform at the baseline's denominator; the others reach
+#: holds a reform at the baseline's denominator, and from policyengine-us
+#: 2.180.7 ``medicaid_slcsp_relative_cost_index`` returns the baseline's
+#: index on a reform branch; the others reach
 #: ``get_behavioral_response_measurements``, which measures a reform against
 #: ``get_branch("baseline")`` and would measure it against itself here. A reform
 #: pass refuses an engine that computed any of them, whatever its batch count;
@@ -7100,6 +7322,7 @@ TARGET_POPULATION_AGGREGATE_REMEDY = (
 #: Pinned in ``test_us_post_export_scoring.py``.
 POST_EXPORT_BASELINE_BRANCH_READERS = (
     "income_elasticity_lsr",
+    "medicaid_slcsp_relative_cost_index",
     "medicaid_slcsp_state_denominator",
     "relative_capital_gains_mtr_change",
     "relative_income_change",
@@ -7107,14 +7330,18 @@ POST_EXPORT_BASELINE_BRANCH_READERS = (
     "substitution_elasticity_lsr",
 )
 
-#: The other two formulas that read ``simulation.baseline``, and the parameter
-#: subtree each response is computed from. Without a baseline branch both
-#: return 0; with one they return 0 at zero elasticities. Every reform pass, and
-#: each JCT reform of target compilation
-#: (``_refuse_reform_moving_behavioral_responses``), requires these parameters
-#: to remain at their baseline values before it builds a batch engine.
+#: The other formulas that read ``simulation.baseline``, and the parameter
+#: subtree each response is computed from. Without a baseline branch each
+#: returns 0; with one it returns 0 at baseline parameter values (zero
+#: elasticities / zero employee share). Every reform pass, and each JCT reform
+#: of target compilation (``_refuse_reform_moving_behavioral_responses``),
+#: requires these parameters to remain at their baseline values before it
+#: builds a batch engine.
 POST_EXPORT_BEHAVIORAL_RESPONSE_PARAMETERS = {
     "capital_gains_behavioral_response": "gov.simulation.capital_gains_responses",
+    "employer_payroll_tax_fixed_employer_cost_change": (
+        "gov.simulation.employer_payroll_tax_incidence"
+    ),
     "labor_supply_behavioral_response": "gov.simulation.labor_supply_responses",
 }
 
@@ -7837,6 +8064,15 @@ def _medicare_irmaa_holdout_consumer(simulate) -> dict[str, Any]:
         return medicare_irmaa_holdout_unavailable(error, period=PERIOD)
 
 
+def _snap_caseload_composition_holdout_consumer(simulate) -> dict[str, Any]:
+    try:
+        return snap_caseload_composition_holdout_from_sim(simulate(None), period=PERIOD)
+    except Exception as error:
+        # As for the SSI holdout: an optional diagnostic adds no failure to
+        # plan discovery when its inputs are unavailable (microcosm#647).
+        return snap_caseload_composition_holdout_unavailable(error, period=PERIOD)
+
+
 def _reform_validation_consumer(
     *, result, release_id: str
 ) -> Callable[[Callable[[Any], Any] | None], dict[str, Any]]:
@@ -7869,6 +8105,9 @@ def _post_export_holdout_consumers() -> dict[
     return {
         "ssi_social_security_holdout": _ssi_social_security_holdout_consumer,
         "medicare_irmaa_holdout": _medicare_irmaa_holdout_consumer,
+        "snap_caseload_composition_holdout": (
+            _snap_caseload_composition_holdout_consumer
+        ),
     }
 
 
@@ -9849,8 +10088,8 @@ def _print_pool_hold(work: str, hold: MemoryHold) -> None:
     """One line, naming ``work``, when a pool starts holding new units for
     lack of free memory, and one when it stops: post-export scoring's, target
     compilation's and each input run's pool, and the local-area release's
-    materialize pool (``tools/build_us_acs_local_release.py``), through
-    ``report_hold``."""
+    materialize pool and SSI and Medicaid take-up runs
+    (``tools/build_us_acs_local_release.py``), through ``report_hold``."""
 
     def gibibytes(count: int) -> str:
         return f"{count / 1024**3:.2f} GiB"
@@ -10149,6 +10388,7 @@ def _household_values(
     map_to: str | None = None,
     filter_variable: str | None = None,
     less_than: float | None = None,
+    period: int | str = PERIOD,
 ) -> np.ndarray:
     entity = _variable_entity(system, variable)
     if entity is None:
@@ -10156,10 +10396,12 @@ def _household_values(
     if map_to is not None:
         entity = map_to
     if entity == "household":
-        values = _calculate_array(simulation, variable, map_to=map_to)
+        values = _calculate_array(simulation, variable, map_to=map_to, period=period)
         filter_values = None
         if filter_variable is not None:
-            filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+            filter_values = _calculate_array(
+                simulation, filter_variable, map_to=map_to, period=period
+            )
         if less_than is not None:
             indicator = values < less_than
             if filter_values is not None:
@@ -10168,10 +10410,12 @@ def _household_values(
         if filter_values is not None:
             values = np.where(filter_values > 0, values, 0)
         return (values > 0).astype(np.float64) if positive_indicator else values
-    raw = _calculate_array(simulation, variable, map_to=map_to)
+    raw = _calculate_array(simulation, variable, map_to=map_to, period=period)
     filter_values = None
     if filter_variable is not None:
-        filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+        filter_values = _calculate_array(
+            simulation, filter_variable, map_to=map_to, period=period
+        )
     if less_than is not None:
         indicator = raw < less_than
         if filter_values is not None:
@@ -10224,6 +10468,30 @@ def _less_than_from_metadata(metadata: Mapping[str, str]) -> float | None:
     return float(threshold)
 
 
+def _indicator_month_mean_from_metadata(metadata: Mapping[str, str]) -> bool:
+    """Whether a count target averages its indicator over the year's months.
+
+    ``indicator_months: mean`` counts a unit by the share of the year's
+    months in which the indicator holds, the way FNS counts an average-month
+    caseload (microcosm#1713). Only count modes take it: the mean over
+    months of an amount is not the annual amount.
+    """
+    months = metadata.get("indicator_months")
+    if months is None:
+        return False
+    if months != "mean":
+        raise ValueError(f"indicator_months must be 'mean'; got {months!r}.")
+    if metadata.get("measure_mode", "sum") not in {
+        "indicator_sum",
+        "less_than_indicator_sum",
+    }:
+        raise ValueError(
+            "indicator_months applies only to indicator_sum and "
+            "less_than_indicator_sum targets."
+        )
+    return True
+
+
 def _combined_household_values(
     *,
     frame: Frame,
@@ -10235,6 +10503,7 @@ def _combined_household_values(
     map_to: str | None = None,
     filter_variable: str | None = None,
     less_than: float | None = None,
+    period: int | str = PERIOD,
 ) -> np.ndarray:
     if len(variables) == 1:
         return _household_values(
@@ -10247,6 +10516,7 @@ def _combined_household_values(
             map_to=map_to,
             filter_variable=filter_variable,
             less_than=less_than,
+            period=period,
         )
 
     entities = tuple(_variable_entity(system, variable) for variable in variables)
@@ -10265,7 +10535,8 @@ def _combined_household_values(
 
     raw_arrays = tuple(
         np.asarray(
-            _calculate_array(simulation, variable, map_to=map_to), dtype=np.float64
+            _calculate_array(simulation, variable, map_to=map_to, period=period),
+            dtype=np.float64,
         )
         for variable in variables
     )
@@ -10279,11 +10550,15 @@ def _combined_household_values(
     if less_than is not None:
         raw = raw < less_than
         if filter_variable is not None:
-            filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+            filter_values = _calculate_array(
+                simulation, filter_variable, map_to=map_to, period=period
+            )
             raw &= filter_values > 0
         raw = raw.astype(np.float64)
     elif filter_variable is not None:
-        filter_values = _calculate_array(simulation, filter_variable, map_to=map_to)
+        filter_values = _calculate_array(
+            simulation, filter_variable, map_to=map_to, period=period
+        )
         raw = np.where(filter_values > 0, raw, 0)
 
     entity = map_to or entities[0]
@@ -10822,12 +11097,14 @@ def _base_simulation_household_columns(
         map_to = spec.metadata.get("indicator_map_to")
         filter_variable = spec.metadata.get("indicator_filter_variable")
         less_than = _less_than_from_metadata(spec.metadata)
+        month_mean = _indicator_month_mean_from_metadata(spec.metadata)
         cache_key = (
             base_variables,
             mode,
             map_to or "",
             filter_variable or "",
             "" if less_than is None else str(less_than),
+            month_mean,
         )
         if cache_key not in direct_value_cache:
             variables_to_check = (
@@ -10836,16 +11113,31 @@ def _base_simulation_household_columns(
             )
             if any(variable not in system.variables for variable in variables_to_check):
                 continue
-            direct_value_cache[cache_key] = _combined_household_values(
-                frame=frame,
-                simulation=simulation,
-                system=system,
-                variables=base_variables,
-                tax_unit_positions=tax_unit_positions,
-                positive_indicator=mode == "indicator_sum",
-                map_to=map_to,
-                filter_variable=filter_variable,
-                less_than=less_than,
+            periods: tuple[int | str, ...] = (
+                tuple(f"{PERIOD}-{month:02d}" for month in range(1, 13))
+                if month_mean
+                else (PERIOD,)
+            )
+            # A month-mean indicator is the average over the year's months of
+            # the indicator at each month (microcosm#1713); the household
+            # collapse is linear, so averaging collapsed months is exact.
+            direct_value_cache[cache_key] = np.mean(
+                [
+                    _combined_household_values(
+                        frame=frame,
+                        simulation=simulation,
+                        system=system,
+                        variables=base_variables,
+                        tax_unit_positions=tax_unit_positions,
+                        positive_indicator=mode == "indicator_sum",
+                        map_to=map_to,
+                        filter_variable=filter_variable,
+                        less_than=less_than,
+                        period=period,
+                    )
+                    for period in periods
+                ],
+                axis=0,
             )
         values = direct_value_cache[cache_key]
         state_fips = spec.metadata.get("state_fips")
@@ -11037,8 +11329,9 @@ def _refuse_batch_baseline_branch_readers(
 
     The engine has no ``baseline`` branch (see ``_reform_household_income_tax``),
     so these formulas compute from the reform where an engine given
-    ``reform=`` reads the baseline: the Medicaid state denominator from the
-    reform's own enrollment, and the behavioral-response measurements against
+    ``reform=`` reads the baseline: the Medicaid cost index (the state
+    denominator, and from policyengine-us 2.180.7 the relative cost index) from
+    the reform's own enrollment, and the behavioral-response measurements against
     the reform itself. ``record_engine_branches`` must be active, so that
     branches a formula created and then deleted are read too. The base frame
     holds no formula-owned column (``_assert_no_formula_owned_columns``), so
@@ -11364,20 +11657,24 @@ class _TargetCompilationPooling:
     The release build and its export audit pass one to
     :func:`_materialize_target_frame_and_rows` (:func:`_target_compilation_pooling`);
     every other caller passes none and compiles in its own process. With a
-    request, compilation plans its workers from ``environment``
-    (``MICROCOSM_BUILD_ENGINE_WORKERS``, ``MICROCOSM_MEMORY_BUDGET``,
-    ``MICROCOSM_MAX_CORES``) when it starts, prints the plan, hands its
-    record to ``report`` (or nowhere, when ``None``), and writes its batch
-    files in a directory of its own inside ``batch_parent``.
+    request, the pooled-stage planner plans compilation's pool when it
+    starts, from ``environment`` (``MICROCOSM_BUILD_ENGINE_WORKERS``,
+    ``MICROCOSM_MEMORY_BUDGET``, ``MICROCOSM_MAX_CORES``), ``model`` (the
+    stage cost model, the packaged one when ``None``, read at the build's
+    ``sample_fraction``) and this process's footprint then; compilation
+    prints the plan, hands ``{"plan": ...}`` to ``report`` (or nowhere, when ``None``) before any unit runs, and, when
+    the pool ran, ``{"plan", "units", "pool"}`` once it has closed; and it
+    writes its batch files in a directory of its own inside
+    ``batch_parent``.
 
     ``worker_setup``, an importable function or ``None``, is called in each
     worker with the release tool it loaded, before the worker's state is
     built; tests install their fake engine with it. ``total_memory_bytes``
     and ``usable_cores`` replace the machine's readings, for tests. A
-    ``MICROCOSM_BUILD_ENGINE_WORKERS`` that is not a setting stops the
-    command here, so a build stops before its first stage rather than at
-    compilation. (A plain class, for the reason :class:`_ReleaseDryRun`
-    gives.)
+    ``MICROCOSM_BUILD_ENGINE_WORKERS`` that is not a setting, or a cost model
+    that cannot be read, stops the command here, so a build stops before its
+    first stage rather than at compilation. (A plain class, for the reason
+    :class:`_ReleaseDryRun` gives.)
     """
 
     def __init__(
@@ -11389,11 +11686,11 @@ class _TargetCompilationPooling:
         report: Callable[[dict[str, object]], None] | None = None,
         total_memory_bytes: int | None = None,
         usable_cores: int | None = None,
+        model: StageCostModel | None = None,
+        sample_fraction: float = 1.0,
     ) -> None:
-        try:
-            requested_build_engine_workers(environment)
-        except BuildEngineWorkersError as error:
-            raise SystemExit(str(error)) from None
+        self.model = _build_engine_pooling_settings(environment, model)
+        self.sample_fraction = float(sample_fraction)
         self.batch_parent = Path(batch_parent)
         self.environment = environment
         self.worker_setup = worker_setup
@@ -11403,21 +11700,31 @@ class _TargetCompilationPooling:
 
 
 def _target_compilation_pooling(
-    release_root: Path, *, telemetry, stage: str
+    release_root: Path, *, telemetry, stage: str, sample_fraction: float = 1.0
 ) -> _TargetCompilationPooling:
     """The release build's request to compile in the pool, with its batch
-    files under the build's ``--out`` (``release_root``). The plan's record
-    reaches ``telemetry``'s ``stage`` as its details; a telemetry failure is
-    printed as a warning and the compilation goes on."""
+    files under the build's ``--out`` (``release_root``), planned at the
+    build's ``sample_fraction`` (:func:`_planning_sample_fraction`). The plan's record
+    reaches ``telemetry``'s ``stage`` as its details, and, when the pool ran,
+    the plan, the units and the pool's report again once the pool has closed
+    (the stage is still the current one, so that is progress within it, from
+    which the stage cost model's reader reads the pool's figures); a
+    telemetry failure is printed as a warning and the compilation goes
+    on."""
 
     report = None
     if telemetry is not None:
 
         def report(record: dict[str, object]) -> None:
+            message = (
+                "Planned target compilation's pool workers."
+                if record.get("pool") is None
+                else "Target compilation's pool finished."
+            )
             try:
                 telemetry.stage(
                     stage,
-                    message="Planned target compilation's pool workers.",
+                    message=message,
                     target_compilation_workers=record,
                 )
             except Exception as error:
@@ -11431,6 +11738,7 @@ def _target_compilation_pooling(
         Path(release_root) / US_TARGET_COMPILATION_BATCH_DIRECTORY,
         environment=os.environ,
         report=report,
+        sample_fraction=sample_fraction,
     )
 
 
@@ -11439,25 +11747,32 @@ def _plan_target_compilation(
     *,
     target_specs: tuple[TargetSpec, ...],
     n_households: int,
+    jct_reforms: int,
     maximum_microsim_batch_size: int | None,
-) -> TargetCompilationWorkerPlan:
-    """The worker plan for this compilation, from this process's memory
-    footprint now; printed and reported before any unit runs."""
+) -> PooledStagePlan:
+    """The worker plan for this compilation, from the pooled-stage planner
+    and this process's memory footprint now, with the household
+    ``income_tax`` of the ``jct_reforms`` requested JCT reforms this process
+    keeps until compilation ends; printed and reported (as
+    ``{"plan": ...}``) before any unit runs."""
     try:
         plan = plan_target_compilation_workers(
             pooling.environment,
             footprint_bytes=process_memory_bytes(os.getpid()),
             targets=len(target_specs),
             households=n_households,
+            jct_reforms=jct_reforms,
             maximum_batch_size=maximum_microsim_batch_size,
             total_memory_bytes=pooling.total_memory_bytes,
             usable_cores=pooling.usable_cores,
+            model=pooling.model,
+            sample_fraction=pooling.sample_fraction,
         )
-    except BuildEngineWorkersError as error:
+    except PoolPlanError as error:
         raise SystemExit(str(error)) from None
     print(plan.describe(), flush=True)
     if pooling.report is not None:
-        pooling.report(plan.record())
+        pooling.report({"plan": plan.record()})
     return plan
 
 
@@ -11650,7 +11965,7 @@ def _compile_targets_in_pool(
     target_specs: tuple[TargetSpec, ...],
     *,
     pooling: _TargetCompilationPooling,
-    plan: TargetCompilationWorkerPlan,
+    plan: PooledStagePlan,
     maximum_microsim_batch_size: int | None,
     refuse_population_aggregates: bool | None,
     reforms: Sequence[SimpleTaxExpenditureReform],
@@ -11984,6 +12299,7 @@ def _materialize_target_frame_and_rows(
             target_compilation_workers,
             target_specs=target_specs,
             n_households=n_households,
+            jct_reforms=len(requested_reforms),
             maximum_microsim_batch_size=maximum_microsim_batch_size,
         )
     )
@@ -12054,6 +12370,10 @@ def _materialize_target_frame_and_rows(
             target_rows=target_rows,
             whole_columns=(_JCT_BASELINE_INCOME_TAX_COLUMN,),
         )
+        if target_compilation_workers.report is not None:
+            # The pool has closed: its figures for the stage cost model's
+            # reader (tracker task 2.6 · 5).
+            target_compilation_workers.report({"plan": plan.record(), **pool_record})
         base_income_tax_household = np.asarray(
             whole_columns.pop(_JCT_BASELINE_INCOME_TAX_COLUMN), dtype=np.float64
         )
@@ -14542,20 +14862,13 @@ def _select_target_surface(
     drops every spec ``is_congressional_district_target`` classifies as
     congressional-district (CD geography rows and rows sourced from the SOI
     CD file, whatever their geography), which leaves the country and state
-    rows of every family. It also drops the rows that a known gap of
-    ``us/cross_grain_declarations.json`` holds out of the national solve
-    (microcosm#1760); the receipt counts them apart, and only when there are
-    any. The target-parity and profile-coverage gates run on the full compiled
-    surface before this selection, so a dropped family is still proven
-    compiled.
+    rows of every family. The target-parity and profile-coverage gates run on
+    the full compiled surface before this selection, so a dropped family is
+    still proven compiled.
     """
 
-    from microcosm.build.us_runtime.fiscal_targets import (
-        us_target_is_held_out_known_gap,
-    )
     from microcosm.build.us_runtime.target_sets import (
         CONGRESSIONAL_DISTRICT_PREDICATE,
-        HELD_OUT_KNOWN_GAP_PREDICATE,
         NATIONAL_PRODUCT,
         us_target_set_declaration,
     )
@@ -14571,43 +14884,33 @@ def _select_target_surface(
         specs,
         predicates={
             CONGRESSIONAL_DISTRICT_PREDICATE: _target_is_congressional_district,
-            HELD_OUT_KNOWN_GAP_PREDICATE: us_target_is_held_out_known_gap,
         },
     ).specs
     if not kept:
         raise ValueError(f"Target surface {mode!r} keeps no targets.")
     kept_ids = {id(spec) for spec in kept}
     dropped = [spec for spec in specs if id(spec) not in kept_ids]
-    # Each dropped row is counted by the exclusion that names it, a district
-    # row first. A dropped row that neither names is refused, so the receipt
-    # stays exact if the mode gains a clause that drops other rows.
+    # Each dropped row is counted by the exclusion that names it. A dropped row
+    # that it does not name is refused, so the receipt stays exact if the mode
+    # gains a clause that drops other rows.
     districts = [spec for spec in dropped if _target_is_congressional_district(spec)]
-    held_out = [
-        spec
-        for spec in dropped
-        if not _target_is_congressional_district(spec)
-        and us_target_is_held_out_known_gap(spec)
-    ]
-    unnamed = len(dropped) - len(districts) - len(held_out)
+    unnamed = len(dropped) - len(districts)
     if unnamed:
         raise ValueError(
-            f"Target surface {mode!r} dropped {unnamed} target(s) that neither "
-            "of its exclusions names."
+            f"Target surface {mode!r} dropped {unnamed} target(s) that its "
+            "exclusion does not name."
         )
     return kept, {
         "mode": mode,
         "compiled_targets": len(specs),
         "calibrated_targets": len(kept),
         "dropped_congressional_district_targets": len(districts),
-        # Present only when a known gap holds rows out, so the receipt of a
-        # surface with none is unchanged.
-        **({"held_out_known_gap_targets": len(held_out)} if held_out else {}),
     }
 
 
 CONGRESSIONAL_DISTRICT_SOURCE_ALIASES = (
     "census-acs-s0101-congressional-district-age-2024",
-    "soi-congressional-district-2022",
+    "soi-congressional-district-2023",
 )
 
 
@@ -16191,6 +16494,41 @@ def _write_medicare_irmaa_holdout(
     )
 
 
+def _write_snap_caseload_composition_holdout(
+    *,
+    release_dir: Path,
+    dataset_path: Path,
+    release_id: str,
+    post_export_scorer: _HouseholdBatchedPostExportScorer | None = None,
+    baseline_plan: Sequence[PostExportKey] | None = None,
+    maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+) -> None:
+    """Report held-out SNAP composition and take-up; never refuses a release."""
+    try:
+        payload = _score_post_export_consumer(
+            "snap_caseload_composition_holdout",
+            _snap_caseload_composition_holdout_consumer,
+            dataset_path=dataset_path,
+            post_export_scorer=post_export_scorer,
+            baseline_plan=baseline_plan,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+        )
+        payload["release_id"] = release_id
+    except (HouseholdBatchFileError, WorkerPoolError):
+        # The scored file's integrity, or the worker pool's failure to score
+        # it, not a measurement: it stops certification.
+        raise
+    except Exception as error:
+        # Reporting is observational, including an unavailable measurement.
+        # It must not introduce a new release refusal or calibration target.
+        payload = snap_caseload_composition_holdout_unavailable(
+            error, period=PERIOD, release_id=release_id
+        )
+    write_snap_caseload_composition_holdout(
+        payload, release_dir / "us_snap_caseload_composition_holdout.json"
+    )
+
+
 def _write_population_structure_holdout(
     *, release_dir: Path, dataset_path: Path, release_id: str
 ) -> None:
@@ -16904,6 +17242,20 @@ def _build_manifests(
                     )
                 }
                 if (release_dir / "us_medicare_irmaa_holdout.json").exists()
+                else {}
+            ),
+            **(
+                {
+                    "us_snap_caseload_composition_holdout": _artifact_entry(
+                        "us_snap_caseload_composition_holdout.json",
+                        _sha256(
+                            release_dir / "us_snap_caseload_composition_holdout.json"
+                        ),
+                        kind="diagnostics",
+                        revision=release_id,
+                    )
+                }
+                if (release_dir / "us_snap_caseload_composition_holdout.json").exists()
                 else {}
             ),
             **(
@@ -17758,6 +18110,9 @@ US_STAGING_RESULT_FILES: Mapping[str, _StagedResultFile] = {
         "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
     ),
     "us_population_structure_holdout": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_snap_caseload_composition_holdout": _StagedResultFile(
         "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
     ),
     "us_snap_state_take_up": _StagedResultFile(
@@ -19649,6 +20004,7 @@ US_CERTIFICATION_OUTPUT_FILES = (
     "demographics.json",
     "us_ssi_social_security_holdout.json",
     "us_medicare_irmaa_holdout.json",
+    "us_snap_caseload_composition_holdout.json",
     "us_population_structure_holdout.json",
     "us_source_coverage.json",
     "us_take_up_participation.json",
@@ -21692,13 +22048,23 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # run creates nothing under --out, and it stops before target compilation
     # and the reruns, so its input runs get no request and run in this
     # process, as before.
+    # A sample build plans these pools from its fraction's cost model entries.
+    pooling_sample_fraction = _planning_sample_fraction(args.sample)
     target_compilation_pooling = _target_compilation_pooling(
-        release_root, telemetry=telemetry, stage="target_compilation"
+        release_root,
+        telemetry=telemetry,
+        stage="target_compilation",
+        sample_fraction=pooling_sample_fraction,
     )
     export_audit_pooling = _target_compilation_pooling(
-        release_root, telemetry=telemetry, stage="post_export_audit"
+        release_root,
+        telemetry=telemetry,
+        stage="post_export_audit",
+        sample_fraction=pooling_sample_fraction,
     )
-    input_run_pooling = _input_run_pooling(release_root, telemetry=telemetry)
+    input_run_pooling = _input_run_pooling(
+        release_root, telemetry=telemetry, sample_fraction=pooling_sample_fraction
+    )
     first_input_run_request = None if dry_run is not None else input_run_pooling
     if telemetry is not None:
         telemetry.stage(
@@ -26039,6 +26405,24 @@ def _certify_us_build(
             telemetry.attach_artifact(
                 "us_medicare_irmaa_holdout",
                 release_dir / "us_medicare_irmaa_holdout.json",
+            )
+            telemetry.stage(
+                "snap_caseload_composition_holdout",
+                message="Writing held-out SNAP caseload composition and take-up.",
+            )
+        _write_snap_caseload_composition_holdout(
+            release_dir=release_dir,
+            dataset_path=dataset_path,
+            release_id=release_id,
+            post_export_scorer=post_export_scorer,
+            baseline_plan=post_export_scoring_plan.baseline_plan(
+                "snap_caseload_composition_holdout"
+            ),
+        )
+        if telemetry is not None:
+            telemetry.attach_artifact(
+                "us_snap_caseload_composition_holdout",
+                release_dir / "us_snap_caseload_composition_holdout.json",
             )
         # Every post-export engine stage has run; remove the scorer's batch files.
         # The manifest must pin the bytes those stages scored, and both manifests
