@@ -124,12 +124,13 @@ A **binding** connects an allowlisted gate name to evidence extraction
 and evaluation: it declares `required_artifacts` and `requires_frame`
 (both may depend on the entry's parameters), runs the gate, and
 optionally produces an evidence payload whose canonical sha256 lands in
-the report (`evidence_sha256` per entry; unattestable evidence downgrades
-a pass to a failure). The shared `DEFAULT_REGISTRY` binds gates whose
-evidence already travels as plain data; a country passes `registry=` to
-add or override bindings. A declared gate with no binding in the active
-registry is a named `evidence_absent` gap — an incomplete registry cannot
-manufacture a pass.
+the report (`evidence_sha256` per entry). Unattestable evidence fails the
+entry closed: a pass becomes a failure, and a failure keeps its own
+failures and details and records `evidence_error` beside them. The shared
+`DEFAULT_REGISTRY` binds gates whose evidence already travels as plain
+data; a country passes `registry=` to add or override bindings. A declared
+gate with no binding in the active registry is a named `evidence_absent`
+gap — an incomplete registry cannot manufacture a pass.
 
 Two binding classes are shared. `FunctionBinding` routes declared parameters
 into a pure gate function's keyword arguments. `EvaluatorBinding` hands a
@@ -211,8 +212,8 @@ Blocking is a two-axis decision at each phase boundary:
 - A waived entry (the run's `waivers`) does not block on a failure its
   gate measured. A failure the battery failed closed still blocks: the
   evaluator raised, returned no `GateResult` or one under another name, or
-  the evidence of a passing gate could not be attested. A waiver never
-  excuses absent evidence.
+  the gate's evidence could not be attested, whether it passed or failed.
+  A waiver never excuses absent evidence.
 
 The battery run (`GateBatteryRun`) executes phases in declared order:
 `run_phase` evaluates the batch and persists the full report atomically
@@ -321,17 +322,33 @@ A build may also continue past a named gate on purpose, as with an allow
 flag. The entry is declared `waivable`, and the run names the entries it
 waives with the flags or reasons that waive them:
 `GateBatteryRun(waivers={"xx_input_mass": ["--allow-input-mass-drift"]})`.
-The run refuses an entry that is not declared waivable. It passes its
-waivers to `blocking_outcomes` (`waived`), `enforce` and `record_phase`;
-its own `blocking_outcomes(outcomes)` applies them, with its posture, to the
+The run refuses an entry that is not declared waivable. A waiver of an
+entry that does not apply on the run, because its condition is false,
+would excuse nothing: the run checks it like any other, then drops it, so
+it neither acts nor appears in the report. The run passes its waivers to
+`blocking_outcomes` (`waived`), `enforce` and `record_phase`; its own
+`blocking_outcomes(outcomes)` applies them, with its posture, to the
 outcomes of a stage. A waived failure stays `failed` in the report, with
 the waiver beside it, and it does not keep the report from shipping, as an
 allow flag lets a build go on today. A failure the battery failed closed,
 and absent evidence, still block, and the report does not ship.
 
 The report and its attestation carry `conditions` when the manifest uses
-any, and `waivers` when one is in force. A report of a run with neither
-keeps its shape.
+any, and `waivers` when one the run kept is in force. A report of a run
+with neither keeps its shape, and the schema versions stay 4 and 7.
+
+The UK release contract (`microcosm.data.contract`) reads both keys. Its
+exact-k check accepts them beside the report's and the attestation's
+schema fields and still refuses any other extra field. Its exact-k and
+dense checks require `conditions` to map non-empty names to booleans,
+`waivers` to map entry ids among the report's gates to non-empty lists of
+non-empty flags or reasons, and the attestation to carry each key exactly
+as the report does. Where the contract recomputes shippability from the
+entries, a `failed` entry the run waives ships unless its details carry a
+key the battery writes when it fails a gate closed (`evaluation_error`,
+`evidence_error`, `returned_type`, `returned_gate`). The contract does not
+import the battery, so it keeps its own copy of those keys, and a
+build-shard test holds the copy equal to the battery's.
 
 ## The worked example
 

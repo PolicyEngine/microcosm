@@ -622,9 +622,12 @@ class GateOutcome:
 
 #: Detail keys only the battery's fail-closed paths write on a failed result:
 #: the evaluator raised (:func:`_evaluate_gate`), returned something other
-#: than a ``GateResult`` or a result under another name, or the evidence of a
-#: passing gate could not be attested (:func:`_resolve_entry`). A result
-#: carrying one is a gate that could not measure, not a measured failure.
+#: than a ``GateResult`` or a result under another name, or the gate's
+#: evidence could not be attested, whether the gate passed or failed
+#: (:func:`_resolve_entry`). A result carrying one is a gate that could not
+#: measure, or whose measurement cannot be attested, not a measured failure.
+#: The UK release contract, which does not import this shard, mirrors the set
+#: as ``microcosm.data.contract._UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS``.
 _FAIL_CLOSED_DETAIL_KEYS = frozenset(
     {"evaluation_error", "evidence_error", "returned_type", "returned_gate"}
 )
@@ -944,7 +947,9 @@ def _run_waivers(
     """A run's waivers, checked against ``gates``, sorted by entry id.
 
     Each names an entry the manifest declares ``waivable``, with at least one
-    flag or reason, each a non-empty string.
+    flag or reason, each a non-empty string. The check does not depend on the
+    run's conditions: :class:`GateBatteryRun` checks every waiver, then drops
+    those whose entry does not apply on the run.
 
     Raises:
         TypeError: If ``waivers`` is not a mapping of entry ids to sequences
@@ -1072,6 +1077,12 @@ def _resolve_entry(
         if payload is not None:
             evidence_sha256 = _canonical_sha256(payload)
     except Exception as exc:  # noqa: BLE001 - unattestable evidence fails closed
+        evidence_error = {
+            "evidence_error": {
+                "type": type(exc).__name__,
+                "message": str(exc),
+            }
+        }
         if result.passed:
             result = GateResult(
                 name=entry.gate,
@@ -1080,12 +1091,23 @@ def _resolve_entry(
                     "Gate passed but its evidence could not be attested: "
                     f"{type(exc).__name__}: {exc}",
                 ),
-                details={
-                    "evidence_error": {
-                        "type": type(exc).__name__,
-                        "message": str(exc),
-                    }
-                },
+                details=evidence_error,
+            )
+        else:
+            # A failed gate keeps its own failures and details and says its
+            # evidence was never attested too. Without the mark, a waiver
+            # would excuse the failure as one its gate measured
+            # (_measured_failure), and the report would ship without an
+            # evidence_sha256 line for it or anything saying why.
+            result = GateResult(
+                name=entry.gate,
+                passed=False,
+                failures=(
+                    *result.failures,
+                    "Gate failed and its evidence could not be attested: "
+                    f"{type(exc).__name__}: {exc}",
+                ),
+                details={**dict(result.details), **evidence_error},
             )
     return GateOutcome(
         entry=entry,
@@ -1574,8 +1596,11 @@ class GateBatteryRun:
             neither blocks (:func:`blocking_outcomes`) nor keeps the report
             from shipping, as an allow flag lets a build go on today. A
             failure the battery failed closed, and absent evidence, are not
-            waived. Carried in the report and its attestation when any is in
-            force.
+            waived. A waiver of an entry that does not apply on this run
+            (its ``applies_when`` condition is false) is checked like any
+            other and then dropped, since it would excuse nothing: the run
+            neither applies nor records it. Carried in the report and its
+            attestation when any is in force.
     """
 
     def __init__(
@@ -1598,7 +1623,15 @@ class GateBatteryRun:
         self._synthetic_smoke = bool(synthetic_smoke)
         validate_gate_parameters(gates, registry)
         self._conditions = run_conditions(gates, conditions)
-        self._waivers = _run_waivers(gates, waivers)
+        # Every waiver is checked, then only those whose entry applies on this
+        # run are kept: a waiver of an entry the run's conditions exempt
+        # excuses nothing, so it neither acts nor enters the report's record.
+        declared = {entry.id: entry for entry in gates.gates}
+        self._waivers = {
+            entry_id: flags
+            for entry_id, flags in _run_waivers(gates, waivers).items()
+            if _exemption(declared[entry_id], self._conditions) is None
+        }
         evidence = dict(release_evidence or {})
         for key, value in evidence.items():
             if not isinstance(key, str) or not key.strip():
@@ -1645,7 +1678,8 @@ class GateBatteryRun:
 
     @property
     def waivers(self) -> Mapping[str, tuple[str, ...]]:
-        """The waived entries, each with the flags or reasons that waive it."""
+        """The waived entries that apply on this run, each with the flags or
+        reasons that waive it."""
 
         return MappingProxyType(self._waivers)
 
@@ -2204,7 +2238,9 @@ class GateBatteryRun:
         """The run's conditions and waivers, as the report and its attestation
         carry them: each key only when its manifest uses conditions or a
         waiver is in force, so a report of a run with neither keeps the shape
-        it had before they existed."""
+        it had before they existed. A waiver of an entry that does not apply
+        on the run was dropped when the run was made, so it is not recorded,
+        and a run whose waivers were all dropped carries no ``waivers``."""
 
         uses_conditions = any(
             entry.applies_when is not None for entry in self._gates.gates

@@ -1256,12 +1256,15 @@ _GATE_BATTERY_ATTESTED_FIELDS = (
     "release_evidence",
     "evidence_sha256",
 )
+#: The run policy a body carries only when the run used it; the attestation
+#: restates each one the body carries.
+_GATE_BATTERY_RUN_POLICY_FIELDS = ("conditions", "waivers")
 
 
 def _refresh_gate_battery_attestation(payload: dict) -> None:
     """Rebuild the schema-4 attestation from the body, as the producer does:
-    a copy of the attested body fields and the SHA-256 of the gate
-    outcomes, with no signature fields."""
+    a copy of the attested body fields, of the run policy the body carries,
+    and the SHA-256 of the gate outcomes, with no signature fields."""
 
     payload["attestation"] = {
         "schema_version": UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION,
@@ -1269,6 +1272,11 @@ def _refresh_gate_battery_attestation(payload: dict) -> None:
         **{
             field: copy.deepcopy(payload[field])
             for field in _GATE_BATTERY_ATTESTED_FIELDS
+        },
+        **{
+            field: copy.deepcopy(payload[field])
+            for field in _GATE_BATTERY_RUN_POLICY_FIELDS
+            if field in payload
         },
         "gate_outcomes_sha256": _canonical_sha256(payload["gates"]),
     }
@@ -5384,6 +5392,189 @@ def test_exact_k_uk_gate_battery_recomputes_shippability(tmp_path: Path) -> None
 
     failures = _battery_failures(directory)
     assert "release-blocking with status 'failed'" in failures
+
+
+def _fail_weight_ratio_as_measured(payload: dict, **details: object) -> None:
+    """Fail ``uk_weight_ratio`` with failure text, keeping its details (plus
+    ``details``), so only its status can refuse it."""
+
+    entry = payload["gates"]["uk_weight_ratio"]
+    entry["status"] = "failed"
+    entry["failures"] = ["seeded ratio failure"]
+    entry["details"].update(details)
+
+
+def _assert_validates(directory: Path) -> None:
+    try:
+        validate_release_dir(directory)
+    except ReleaseContractError as error:
+        pytest.fail("\n".join(error.failures))
+
+
+def test_exact_k_uk_gate_battery_accepts_the_run_conditions_and_waivers(
+    tmp_path: Path,
+) -> None:
+    # A run records its conditions and waivers in the body and again in the
+    # attestation; schemas 4 and 7 are unchanged.
+    directory, payload = _write_battery_release(tmp_path)
+    payload["conditions"] = {"exact_k": True}
+    payload["waivers"] = {"uk_weight_ratio": ["--allow-weight-ratio"]}
+    _rewrite_battery_report(directory, payload)
+
+    written = json.loads((directory / UK_TERMINAL_GATE_REPORT_FILE).read_text())
+    assert written["attestation"]["conditions"] == {"exact_k": True}
+    assert written["attestation"]["waivers"] == {
+        "uk_weight_ratio": ["--allow-weight-ratio"]
+    }
+    _assert_validates(directory)
+
+
+def test_exact_k_uk_gate_battery_ships_a_waived_failure_its_gate_measured(
+    tmp_path: Path,
+) -> None:
+    waived, payload = _write_battery_release(tmp_path / "waived")
+    _fail_weight_ratio_as_measured(payload)
+    payload["waivers"] = {"uk_weight_ratio": ["--allow-weight-ratio"]}
+    _rewrite_battery_report(waived, payload)
+
+    _assert_validates(waived)
+
+    # The same failure without the waiver does not ship, as before; nor
+    # does one whose waiver names another entry.
+    for name, waivers in (
+        ("unwaived", None),
+        ("waives_another", {"uk_weight_ess": ["--allow-weight-ess"]}),
+    ):
+        directory, payload = _write_battery_release(tmp_path / name)
+        _fail_weight_ratio_as_measured(payload)
+        if waivers is not None:
+            payload["waivers"] = waivers
+        _rewrite_battery_report(directory, payload)
+
+        failures = _battery_failures(directory)
+        assert (
+            "gates['uk_weight_ratio'] is release-blocking with status 'failed'; "
+            "the release cannot ship it." in failures
+        )
+
+
+@pytest.mark.parametrize(
+    "key", ["evaluation_error", "evidence_error", "returned_type", "returned_gate"]
+)
+def test_exact_k_uk_gate_battery_refuses_a_waived_failure_the_battery_failed_closed(
+    tmp_path: Path, key: str
+) -> None:
+    # A waiver excuses a failure its gate measured, not a gate that could not
+    # measure or whose evidence could not be attested.
+    directory, payload = _write_battery_release(tmp_path)
+    _fail_weight_ratio_as_measured(payload, **{key: {"type": "RuntimeError"}})
+    payload["waivers"] = {"uk_weight_ratio": ["--allow-weight-ratio"]}
+    _rewrite_battery_report(directory, payload)
+
+    failures = _battery_failures(directory)
+    assert "is release-blocking with status 'failed'" in failures
+    assert f"the battery failed it closed (['{key}'])" in failures
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("conditions", ["exact_k"], "conditions must map non-empty condition"),
+        ("conditions", {"exact_k": "yes"}, "conditions must map non-empty condition"),
+        ("conditions", {"exact_k": 1}, "conditions must map non-empty condition"),
+        ("conditions", {" ": True}, "conditions must map non-empty condition"),
+        ("waivers", ["uk_weight_ratio"], "waivers must be an object keyed by entry"),
+        (
+            "waivers",
+            {"uk_unknown": ["--allow-x"]},
+            "waivers['uk_unknown'] names an entry the report's gates lack",
+        ),
+        ("waivers", {"uk_weight_ratio": []}, "must be a non-empty list of non-empty"),
+        (
+            "waivers",
+            {"uk_weight_ratio": "--allow-x"},
+            "must be a non-empty list of non-empty",
+        ),
+        (
+            "waivers",
+            {"uk_weight_ratio": ["--allow-x", " "]},
+            "must be a non-empty list of non-empty",
+        ),
+    ],
+)
+def test_exact_k_uk_gate_battery_refuses_a_malformed_run_policy(
+    tmp_path: Path, field: str, value: object, message: str
+) -> None:
+    # The attestation restates the same value, so only the shape refuses it.
+    directory, payload = _write_battery_release(tmp_path)
+    payload[field] = value
+    _rewrite_battery_report(directory, payload)
+
+    assert message in _battery_failures(directory)
+
+
+def test_exact_k_uk_gate_battery_honours_only_a_well_formed_waiver(
+    tmp_path: Path,
+) -> None:
+    directory, payload = _write_battery_release(tmp_path)
+    _fail_weight_ratio_as_measured(payload)
+    payload["waivers"] = {"uk_weight_ratio": [" "]}
+    _rewrite_battery_report(directory, payload)
+
+    failures = _battery_failures(directory)
+    assert "must be a non-empty list of non-empty flags or reasons" in failures
+    assert "is release-blocking with status 'failed'" in failures
+
+
+@pytest.mark.parametrize(
+    ("body", "attestation", "field"),
+    [
+        ({"waivers": {"uk_weight_ratio": ["--allow-x"]}}, {}, "waivers"),
+        (
+            {"waivers": {"uk_weight_ratio": ["--allow-x"]}},
+            {"waivers": {"uk_weight_ratio": ["--allow-y"]}},
+            "waivers",
+        ),
+        ({}, {"conditions": {"exact_k": False}}, "conditions"),
+        (
+            {"conditions": {"exact_k": False}},
+            {"conditions": {"exact_k": True}},
+            "conditions",
+        ),
+    ],
+)
+def test_exact_k_uk_gate_battery_refuses_a_run_policy_the_attestation_does_not_restate(
+    tmp_path: Path, body: dict, attestation: dict, field: str
+) -> None:
+    directory, payload = _write_battery_release(tmp_path)
+    payload.update(body)
+    _refresh_gate_battery_attestation(payload)
+    for key in _GATE_BATTERY_RUN_POLICY_FIELDS:
+        payload["attestation"].pop(key, None)
+    payload["attestation"].update(attestation)
+    _write_terminal_and_refresh_manifest_hashes(directory, payload)
+
+    assert f"attestation.{field} must equal the report body's {field}" in (
+        _battery_failures(directory)
+    )
+
+
+@pytest.mark.parametrize("record", ["report", "attestation"])
+def test_exact_k_uk_gate_battery_refuses_any_other_extra_field(
+    tmp_path: Path, record: str
+) -> None:
+    # Only the run policy may ride beside the schema's fields.
+    directory, payload = _write_battery_release(tmp_path)
+    if record == "report":
+        payload["notes"] = "hand-added"
+        _rewrite_battery_report(directory, payload)
+        expected = "terminal_gates.json (schema 4) must contain exactly"
+    else:
+        payload["attestation"]["notes"] = "hand-added"
+        _write_terminal_and_refresh_manifest_hashes(directory, payload)
+        expected = "terminal_gates.json attestation must contain exactly"
+
+    assert expected in _battery_failures(directory)
 
 
 def test_exact_k_uk_gate_battery_status_checks_cover_diagnostic_entries(
