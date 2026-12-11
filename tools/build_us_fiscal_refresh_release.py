@@ -8946,6 +8946,27 @@ US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS: dict[str, str] = {
         "so the entry is re-decided on that build's receipts, the farm-entry "
         "pattern."
     ),
+    "long_term_capital_gains_before_response": (
+        "Untargeted dimension measured against an incidental reference, the "
+        "short_term_capital_gains class above (microcosm#574), re-decided for "
+        "the long-term leg on microcosm#1928. The compiled register carries NO "
+        "long- or short-term-specific target (zero such rows among the 6,232 "
+        "compiled targets of #1928's 100,000-household cut); only the "
+        "combined surface is pinned. policyengine-us capital_gains adds the "
+        "two legs, and CBO's 2024 net capital gain ($1,290.9B) pins that sum "
+        "to within 0.01% on that run, while SOI Table 1.4 net capital gain "
+        "(TY2023, aged $1,270.9B@2024) lands at +5.3%. The reference h5 "
+        "carries $864.398B of long-term mass, about two-thirds of either "
+        "level, so the +/-50% band's upper edge ($1,296.6B) sits at the "
+        "pinned sum: the long-term leg passes only while the signed short-"
+        "term leg, excluded above as unpinned, stays above about -$5.7B. The "
+        "check would re-impose on the short-term leg the constraint #574 "
+        "lifted. The dense build 12693b9db certified at +45.7%; #1928's "
+        "100,000-household cut exports $1,357.4B, +57.0%. This exclusion "
+        "RE-ADJUDICATES with the short-term entry, when SOI Publication 1304 "
+        "Table 1.4A (the Schedule-D sales-of-capital-assets table) short- and "
+        "long-term gain/loss legs land as Ledger targets."
+    ),
     "estate_income": (
         "Identified by SOI Table 1.4 estate/trust net income (income leg "
         "$47.892B + loss leg $4.899B, TY2023; CBO-aged net ~$46.74B@2024). "

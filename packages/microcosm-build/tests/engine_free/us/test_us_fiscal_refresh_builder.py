@@ -15635,14 +15635,32 @@ def test_short_term_parity_exclusion_is_reviewed_and_scoped() -> None:
     signed dimension measured against the incumbent's incidental $118B —
     the #432/#433 rental_income class, called in advance by the preflight.
     The entry must exist with the adjudication and its lift condition, and
-    the combined-CG surface (which IS pinned) must not be excluded."""
+    the combined-CG surface (which IS pinned) must not be excluded. The
+    long-term input column has had its own entry since microcosm#1928
+    (test_long_term_parity_exclusion_is_reviewed_and_scoped)."""
     builder = _load_builder_module()
     register = builder.US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
     assert "short_term_capital_gains" in register
     reason = register["short_term_capital_gains"]
     assert "#432" in reason or "rental_income class" in reason
     assert "RE-ADJUDICATES" in reason and "Table 1.4A" in reason
-    assert "long_term_capital_gains_before_response" not in register
+    assert "capital_gains" not in register
+    assert "long_term_capital_gains" not in register
+
+
+def test_long_term_parity_exclusion_is_reviewed_and_scoped() -> None:
+    """microcosm#1928: long_term_capital_gains_before_response is untargeted
+    too. CBO's net capital gain pins the sum of the two legs, and the band
+    around the incumbent's incidental $864B tops out at that sum, so the
+    check would constrain the unpinned short-term leg that #574 exempted.
+    The entry carries that adjudication and the short-term entry's lift
+    condition, and the combined surface stays checked."""
+    builder = _load_builder_module()
+    register = builder.US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
+    reason = register["long_term_capital_gains_before_response"]
+    assert "#574" in reason and "#1928" in reason
+    assert "RE-ADJUDICATES" in reason and "Table 1.4A" in reason
+    assert "short_term_capital_gains" in register
     assert "capital_gains" not in register
     assert "long_term_capital_gains" not in register
 
