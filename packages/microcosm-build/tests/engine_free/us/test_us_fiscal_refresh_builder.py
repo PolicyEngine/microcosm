@@ -12254,13 +12254,18 @@ def test_aca_source_runtime_refreshes_degenerate_release_inputs(monkeypatch) -> 
     values = {
         "is_aca_ptc_eligible": np.asarray([1.0, 1.0]),
         "is_aca_ptc_eligible:person": np.asarray([1.0, 1.0, 1.0]),
+        "is_aca_marketplace_enrollee": np.asarray([1.0, 0.0]),
+        "is_aca_marketplace_enrollee:person": np.asarray([1.0, 1.0, 0.0]),
         "health_insurance_premiums_without_medicare_part_b": np.asarray(
             [400.0, 1200.0]
         ),
         "assigned_aca_ptc": np.asarray([0.0, 0.0]),
         "aca_ptc_before_filing_gate": np.asarray([100.0, 0.0]),
         "aca_magi_fraction": np.asarray([1.25, 2.0]),
+        "aca_magi": np.asarray([25_000.0, 30_000.0]),
+        "aca_fpg": np.asarray([20_000.0, 15_000.0]),
         "slcsp": np.asarray([1000.0, 1000.0]),
+        "aca_ptc_slcsp": np.asarray([1000.0, 1000.0]),
     }
 
     def fake_calculate_array(simulation, variable, *, map_to=None):
@@ -12451,12 +12456,17 @@ def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
     values = {
         "is_aca_ptc_eligible": np.asarray([1.0, 1.0, 1.0, 0.0]),
         "is_aca_ptc_eligible:person": np.asarray([1.0, 1.0, 1.0, 0.0]),
+        "is_aca_marketplace_enrollee": np.asarray([1.0, 1.0, 1.0, 0.0]),
+        "is_aca_marketplace_enrollee:person": np.asarray([1.0, 1.0, 1.0, 0.0]),
         "health_insurance_premiums_without_medicare_part_b": np.asarray(
             [400.0, 500.0, 600.0, 700.0]
         ),
         "aca_ptc_before_filing_gate": np.asarray([100.0, 150.0, 200.0, 0.0]),
         "aca_magi_fraction": np.asarray([1.5, 1.5, 1.5, 1.5]),
+        "aca_magi": np.asarray([22_500.0, 22_500.0, 22_500.0, 22_500.0]),
+        "aca_fpg": np.asarray([15_000.0, 15_000.0, 15_000.0, 15_000.0]),
         "slcsp": np.asarray([1000.0, 1000.0, 1000.0, 1000.0]),
+        "aca_ptc_slcsp": np.asarray([1000.0, 1000.0, 1000.0, 1000.0]),
     }
 
     def fake_calculate_array(simulation, variable, *, map_to=None):
@@ -12612,17 +12622,25 @@ def test_aca_source_runtime_applies_cms_fpl_propensity_and_diagnostics(
     tax_values = {
         10: {
             "is_aca_ptc_eligible": 1.0,
+            "is_aca_marketplace_enrollee": 1.0,
             "aca_ptc_before_filing_gate": 6000.0,
             "aca_magi_fraction": 1.25,
+            "aca_magi": 18_750.0,
+            "aca_fpg": 15_000.0,
             "health_insurance_premiums_without_medicare_part_b": 100.0,
             "slcsp": 6000.0,
+            "aca_ptc_slcsp": 6000.0,
         },
         20: {
             "is_aca_ptc_eligible": 1.0,
+            "is_aca_marketplace_enrollee": 1.0,
             "aca_ptc_before_filing_gate": 1500.0,
             "aca_magi_fraction": 4.50,
+            "aca_magi": 67_500.0,
+            "aca_fpg": 15_000.0,
             "health_insurance_premiums_without_medicare_part_b": 4000.0,
             "slcsp": 6000.0,
+            "aca_ptc_slcsp": 6000.0,
         },
     }
 
@@ -12743,24 +12761,36 @@ def test_aca_source_tax_unit_table_batches_policyengine_inputs(monkeypatch) -> N
     tax_values = {
         10: {
             "is_aca_ptc_eligible": 1.0,
+            "is_aca_marketplace_enrollee": 1.0,
             "aca_ptc_before_filing_gate": 100.0,
             "aca_magi_fraction": 1.25,
+            "aca_magi": 25_000.0,
+            "aca_fpg": 20_000.0,
             "health_insurance_premiums_without_medicare_part_b": 400.0,
             "slcsp": 1000.0,
+            "aca_ptc_slcsp": 1000.0,
         },
         20: {
             "is_aca_ptc_eligible": 0.0,
+            "is_aca_marketplace_enrollee": 1.0,
             "aca_ptc_before_filing_gate": 200.0,
             "aca_magi_fraction": 2.25,
+            "aca_magi": 33_750.0,
+            "aca_fpg": 15_000.0,
             "health_insurance_premiums_without_medicare_part_b": 500.0,
             "slcsp": 1100.0,
+            "aca_ptc_slcsp": 1100.0,
         },
         30: {
             "is_aca_ptc_eligible": 1.0,
+            "is_aca_marketplace_enrollee": 0.0,
             "aca_ptc_before_filing_gate": 300.0,
             "aca_magi_fraction": 3.25,
+            "aca_magi": 48_750.0,
+            "aca_fpg": 15_000.0,
             "health_insurance_premiums_without_medicare_part_b": 600.0,
             "slcsp": 1200.0,
+            "aca_ptc_slcsp": 1200.0,
         },
     }
     person_eligible = {1: 1.0, 2: 1.0, 3: 1.0, 4: 0.0}
@@ -12906,6 +12936,17 @@ def test_aca_source_runtime_uses_bronze_targets_when_available(
             {
                 "tax_unit_id": [10, 20],
                 "takes_up_aca_if_eligible": [True, False],
+                "takes_up_unsubsidized_aca_marketplace": [False, False],
+                "aca_take_up_draw": np.asarray([0.2, 0.8], dtype="float32"),
+                "aca_take_up_reference_probability": np.asarray(
+                    [0.5, 0.5], dtype="float32"
+                ),
+                "aca_take_up_reference_net_premium_share": np.asarray(
+                    [0.04, 0.08], dtype="float32"
+                ),
+                "aca_take_up_reference_coshare": np.asarray(
+                    [0.2, 0.5], dtype="float32"
+                ),
                 "selected_marketplace_plan_benchmark_ratio": [0.8, 1.0],
             }
         )

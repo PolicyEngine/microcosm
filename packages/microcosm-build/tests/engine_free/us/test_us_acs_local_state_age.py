@@ -653,7 +653,14 @@ def _materialize_parse_args(module, tmp_path, *extra):
 def test_the_default_families_bind_the_state_age_groups(tmp_path) -> None:
     module = _tool()
     args = _materialize_parse_args(module, tmp_path)
-    assert args.families.split(",") == ["snap", "medicaid", "soi", module.AGE_FAMILY]
+    # microcosm#1994 appended the aca family after age.
+    assert args.families.split(",") == [
+        "snap",
+        "medicaid",
+        "soi",
+        module.AGE_FAMILY,
+        module.ACA_FAMILY,
+    ]
 
 
 @pytest.mark.parametrize(

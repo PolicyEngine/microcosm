@@ -137,26 +137,30 @@ PINNED_REGISTERS = {
 #: two Table 4.3 rows) and five more pairs (in place of five Historic Table 2
 #: US rows). No count moves; the state, band and district rows of the seven
 #: quantities take the level of their Table 1.4 rows.
+#: Measured again for the FNS average monthly SNAP persons of microcosm#1850
+#: (27,339 and 27,469 before): its 51 state rows and its US row join under
+#: each flag set, tied by the subset relation that
+#: ``us/cross_grain_declarations.json`` declares for them.
 PINNED_COMPILES = {
     "unaged": (
-        27_339,
-        "e506d08d8920",
-        "2450f6b921dae798f45da339735c216d5ae3492cba9779680616bd5b4573a8bc",
+        27_391,
+        "bfc86126fedc",
+        "714e6edf5124b7b809b3bf133cd67346a3d8c22dff5322d51953e5225587c9b8",
     ),
     "aged": (
-        27_339,
-        "19d72d790039",
-        "a2e55d73df2e410ecdfe65e4a56581a0f6f64088d56835f883873828e7c7bacf",
+        27_391,
+        "7a4bd9527fef",
+        "882ecd86b0c83fe4615eae1e476fa88965c0240e198d2901ea5146ad7f545a7b",
     ),
     "unaged_student_loans": (
-        27_469,
-        "8704655fdfd8",
-        "3c83965df6fd076c3991b786c9dc4b437c9285c45060e7b464260ea4fe4a273f",
+        27_521,
+        "ad38d31cc271",
+        "227190bd1a7adbf5d0ccae2455c0702c36768426ebf312198dba6c0a7c6a0308",
     ),
     "aged_student_loans": (
-        27_469,
-        "e706910ae1fc",
-        "8f5f8170aba4ad3d6279883e380f450a79af70cca9561cf9e15db3a271e52110",
+        27_521,
+        "5aba4f18012f",
+        "36857a954d6dc798ac2708bbe3cf57c93fd6a451b8b0ae1ecefc6d3b129ea632",
     ),
 }
 COMPILE_FLAGS = {

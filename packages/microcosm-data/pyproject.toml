@@ -30,7 +30,7 @@ microcosm-diagnostics = { workspace = true }
 # load time, so this floor loads only releases certified for it. Cap below 3
 # to guard the next breaking dataset-schema major.
 # microcosm#1086 (option 2): each side keeps its own policyengine-core pin.
-us = ["policyengine-us>=2.145.3,<3", "policyengine-core==3.36.1"]
+us = ["policyengine-us>=2.180.7,<3", "policyengine-core==3.43.0"]
 # The UK artifact lives in a PRIVATE repo (UK Data Service licence): loads
 # require an authenticated HF token with access. The loader surfaces the
 # 401 with that explanation rather than retrying.

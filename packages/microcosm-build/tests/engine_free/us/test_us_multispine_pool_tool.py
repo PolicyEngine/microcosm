@@ -1058,7 +1058,10 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # microcosm#1068 moves checkpoint identity metadata again (public
         # pension leaves in early gap-fill, primary PUF QRF, and pool engine
         # contracts); pool_h5 and agreement remain unchanged.
-        "manifest": "9e40967c58d1a3f5eeaa0817d0c9053ffa4e3afbde949ed1b989c6c3e79f3e97",
+        # policyengine-us 2.180.7 lock + PR MC1 (unsubsidized ACA take-up)
+        # re-derives the pool engine contracts; pool_h5 and agreement remain
+        # unchanged.
+        "manifest": "50bdd697061f2f0189e0d9c078e02462ca02cff0dd5d320e88f56e0f6fb1221a",
     }
 
 
