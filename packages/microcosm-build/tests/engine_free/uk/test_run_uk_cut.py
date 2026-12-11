@@ -437,6 +437,28 @@ def test_the_printed_promotion_makes_the_published_build_current(tmp_path):
     assert args.promote
 
 
+def _promote_line(text: str) -> str:
+    """The one line of ``text`` that gives the promote command, stripped."""
+
+    (line,) = [line for line in text.splitlines() if "promote:" in line]
+    return line.strip()
+
+
+def test_next_steps_text_names_py_certify_build(tmp_path):
+    """After a build, the runner names policyengine.py's own certification
+    command, run from a policyengine.py checkout, and no Microcosm tool."""
+
+    paths = _paths(tmp_path)
+    text = cut.next_steps_text(paths, ASSEMBLED_BUILD)
+
+    assert (
+        "python scripts/bundle.py certify-build --country uk "
+        f"--national-build {ASSEMBLED_BUILD} --local-area-build <local-area build>"
+    ) in text
+    assert "from a policyengine.py checkout" in text
+    assert _promote_line(text) == f"promote: {cut.promote_command(paths)}"
+    assert "tools/certify_uk" not in text
+
 def _releases_json(tmp_path: Path, builds: Mapping[str, bool]) -> Path:
     """A ``releases.json`` listing ``builds`` (name: withdrawn) of the release."""
 
