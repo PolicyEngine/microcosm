@@ -209,6 +209,26 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--pay-by-size-dir",
+        type=Path,
+        default=None,
+        help=(
+            "directory with ashe_weekly_pay_by_employer_size.csv: scale each "
+            "non-public row's paybill by its ASHE 2011-2015 size band "
+            "relativity, holding each pay-level group's non-public paybill "
+            "(tier 2 step T5; opt-in; needs --paybill-dir)"
+        ),
+    )
+    parser.add_argument(
+        "--pay-by-size-post-hoc",
+        action="store_true",
+        help=(
+            "read the pay-by-size fixture with its window stability check (E4) "
+            "as a report, not a stop (T5-ph, post hoc, after the pre-registered "
+            "T5's stop S3; needs --pay-by-size-dir)"
+        ),
+    )
+    parser.add_argument(
         "--abs-check-dir",
         type=Path,
         help=(
@@ -324,6 +344,8 @@ def main(argv: list[str] | None = None) -> int:
         rti_section_dir=args.rti_section_dir,
         tax_totals_dir=args.tax_totals_dir,
         public_headcount_by_industry_dir=args.public_headcount_by_industry_dir,
+        pay_by_size_dir=args.pay_by_size_dir,
+        pay_by_size_post_hoc=args.pay_by_size_post_hoc,
     )
     receipt = built["receipt"]
     print(

@@ -105,6 +105,10 @@ from microcosm.build.uk_runtime.firm_headcount import (
 from microcosm.build.uk_runtime.firm_legal_status_counts import (
     relabel_uk_firm_legal_status_counts,
 )
+from microcosm.build.uk_runtime.firm_pay_by_size import (
+    apply_uk_firm_pay_by_size,
+    read_uk_firm_pay_by_size_source,
+)
 from microcosm.build.uk_runtime.firm_pay_distribution import (
     UK_FIRM_PAY_DISTRIBUTION_METHOD,
     UK_FIRM_PAY_DISTRIBUTION_STATUS,
@@ -327,6 +331,8 @@ def build_uk_firm_dataset(
     rti_section_dir: str | Path | None = None,
     tax_totals_dir: str | Path | None = None,
     public_headcount_by_industry_dir: str | Path | None = None,
+    pay_by_size_dir: str | Path | None = None,
+    pay_by_size_post_hoc: bool = False,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -429,6 +435,19 @@ def build_uk_firm_dataset(
     ``uk_firm_public_headcount_by_industry`` records the fit; the one-factor
     record ``uk_firm_public_sector`` is unchanged. Only T3's reference
     recipe plus this flag has been built at fit size.
+    ``pay_by_size_dir`` (needs ``paybill_dir``; tier 2 step T5,
+    ``firm_pay_by_size.py``; opt-in) holds ASHE 2003-2015 mean weekly pay by
+    employer size band (``tests/fixtures/uk/firm_pay_by_size_2015``). Right
+    after the section-mean paybill is assigned, each non-public row with
+    employees (statuses 1-4 and 7) has its paybill multiplied by its size
+    band's 2011-2015 relativity, renormalised within its pay-level group so
+    the group's non-public weighted paybill is unchanged. Statuses 5 and 6
+    are untouched; no row, weight, status or headcount changes. The
+    receipt's ``uk_firm_pay_by_size`` records the factors; ``uk_firm_paybill``
+    still describes the section-mean paybill before them.
+    ``pay_by_size_post_hoc`` (needs ``pay_by_size_dir``; T5-ph, post hoc,
+    after the pre-registered T5's stop S3) reads the fixture with E4 as a
+    report rather than a stop; the receipt and the record say so.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
@@ -459,6 +478,7 @@ def build_uk_firm_dataset(
         ("rti_section_dir", rti_section_dir),
         ("tax_totals_dir", tax_totals_dir),
         ("public_headcount_by_industry_dir", public_headcount_by_industry_dir),
+        ("pay_by_size_dir", pay_by_size_dir),
     ):
         if directory is not None and config.data_vintage != "2024-25":
             raise ValueError(
@@ -469,6 +489,10 @@ def build_uk_firm_dataset(
         raise ValueError("pay_distribution_dir needs paybill_dir.")
     if public_headcount_by_industry_dir is not None and public_sector_dir is None:
         raise ValueError("public_headcount_by_industry_dir needs public_sector_dir.")
+    if pay_by_size_dir is not None and paybill_dir is None:
+        raise ValueError("pay_by_size_dir needs paybill_dir.")
+    if pay_by_size_post_hoc and pay_by_size_dir is None:
+        raise ValueError("pay_by_size_post_hoc needs pay_by_size_dir.")
     if paye_rti_check:
         check_uk_firm_paye_rti_check(
             paybill_anchor_dir=paybill_anchor_dir, attributes_dir=attributes_dir
@@ -535,6 +559,11 @@ def build_uk_firm_dataset(
         public_industry_source = read_uk_firm_public_industry_source(
             public_headcount_by_industry_dir,
             read_uk_firm_public_sector_source(public_sector_dir),
+        )
+    pay_by_size_source = None
+    if pay_by_size_dir is not None:
+        pay_by_size_source = read_uk_firm_pay_by_size_source(
+            pay_by_size_dir, post_hoc_t5ph=pay_by_size_post_hoc
         )
     sut_source = None
     if sut_input_ratio:
@@ -619,6 +648,11 @@ def build_uk_firm_dataset(
         paybill_source = read_uk_firm_paybill_source(paybill_dir)
         firms = firms.assign(
             firm_paybill=assign_uk_firm_paybill(pay_rows, paybill_source)
+        )
+    pay_by_size_record = None
+    if pay_by_size_source is not None:
+        firms, pay_by_size_record = apply_uk_firm_pay_by_size(
+            firms, pay_rows, paybill_source, pay_by_size_source
         )
     pay_distribution_source = None
     if pay_distribution_dir is not None:
@@ -1032,6 +1066,14 @@ def build_uk_firm_dataset(
             public_industry_source.file: public_industry_source.sha256
         }
         receipt["uk_firm_public_headcount_by_industry"] = public_industry_record
+    if pay_by_size_record is not None:
+        receipt["config"]["pay_by_size"] = True
+        if pay_by_size_post_hoc:
+            receipt["config"]["pay_by_size_post_hoc"] = True
+        receipt["inputs"]["pay_by_size"] = {
+            pay_by_size_source.file: pay_by_size_source.sha256
+        }
+        receipt["uk_firm_pay_by_size"] = pay_by_size_record
     if sut_source is not None:
         receipt["inputs"]["sut_industry"] = dict(sut_source.sha256)
         solved = result.firms
