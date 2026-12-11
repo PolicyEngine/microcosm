@@ -12387,6 +12387,10 @@
       "candidate_order",
       "draw",
       "propensity",
+      "region_share_resource",
+      "region_share_period",
+      "region_share",
+      "sex_age_share",
       "tape_preparation",
       "tape_preparation_seed",
       "seed",
@@ -12455,6 +12459,18 @@
        "type": "string"
       },
       "propensity": {
+       "type": "string"
+      },
+      "region_share_resource": {
+       "type": "string"
+      },
+      "region_share_period": {
+       "type": "integer"
+      },
+      "region_share": {
+       "type": "string"
+      },
+      "sex_age_share": {
        "type": "string"
       },
       "tape_preparation": {

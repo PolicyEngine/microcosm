@@ -1,90 +1,90 @@
 {
   "expense_landlords_by_type": {
-    "legal_management_and_professional_fees": 67.81449346944132,
-    "non_residential_finance_costs": 67.81449346944132,
-    "other_allowable_expenses": 67.81449346944132,
-    "rent_rates_and_insurance": 67.81449346944132,
-    "repairs_and_maintenance": 67.81449346944132,
-    "residential_finance_costs": 67.81449346944132,
-    "services_including_wages": 67.81449346944132
+    "legal_management_and_professional_fees": 87.73108903121961,
+    "non_residential_finance_costs": 87.73108903121961,
+    "other_allowable_expenses": 87.73108903121961,
+    "rent_rates_and_insurance": 87.73108903121961,
+    "repairs_and_maintenance": 87.73108903121961,
+    "residential_finance_costs": 87.73108903121961,
+    "services_including_wages": 87.73108903121961
   },
   "expenses": {
-    "all": 34208.562908361826,
-    "individual": 33866.47727927821,
-    "partnership": 342.08562908361637
+    "all": 43473.41353959277,
+    "individual": 43038.679404196846,
+    "partnership": 434.7341353959273
   },
   "expenses_by_type": {
-    "legal_management_and_professional_fees": 4095.1833582384224,
-    "non_residential_finance_costs": 1309.2773717444957,
-    "other_allowable_expenses": 4508.639370368263,
-    "rent_rates_and_insurance": 3750.6366814635553,
-    "repairs_and_maintenance": 6310.1262803625705,
-    "residential_finance_costs": 12620.252560725141,
-    "services_including_wages": 1614.4472854593782
+    "legal_management_and_professional_fees": 5204.299289919595,
+    "non_residential_finance_costs": 1663.874532594486,
+    "other_allowable_expenses": 5729.7333528441695,
+    "rent_rates_and_insurance": 4766.437570815784,
+    "repairs_and_maintenance": 8019.124627015531,
+    "residential_finance_costs": 16038.249254031061,
+    "services_including_wages": 2051.6949123721483
   },
   "landlords": {
-    "all": 135.62898693888263,
-    "individual": 134.2726970694938,
-    "partnership": 1.3562898693888314
+    "all": 175.46217806243922,
+    "individual": 173.70755628181482,
+    "partnership": 1.7546217806244044
   },
   "receipts": {
-    "all": 54733.700653378924,
-    "individual": 54186.36364684514,
-    "partnership": 547.3370065337876
+    "all": 69557.46166334844,
+    "individual": 68861.88704671495,
+    "partnership": 695.5746166334866
   },
   "receipts_bands": [
     {
-      "landlords": 61.22141771546785,
+      "landlords": 79.20167759762882,
       "lower_bound": 0,
       "upper_bound": 10000
     },
     {
-      "landlords": 40.50032248869412,
+      "landlords": 52.3949559492006,
       "lower_bound": 10000,
       "upper_bound": 20000
     },
     {
-      "landlords": 15.5408214200803,
+      "landlords": 20.10504123632116,
       "lower_bound": 20000,
       "upper_bound": 30000
     },
     {
-      "landlords": 7.064009736400138,
+      "landlords": 9.13865510741871,
       "lower_bound": 30000,
       "upper_bound": 40000
     },
     {
-      "landlords": 3.7674718594134067,
+      "landlords": 4.873949390623311,
       "lower_bound": 40000,
       "upper_bound": 50000
     },
     {
-      "landlords": 2.354669912133379,
+      "landlords": 3.04621836913957,
       "lower_bound": 50000,
       "upper_bound": 60000
     },
     {
-      "landlords": 1.4128019472800273,
+      "landlords": 1.827731021483742,
       "lower_bound": 60000,
       "upper_bound": 70000
     },
     {
-      "landlords": 0.9418679648533517,
+      "landlords": 1.2184873476558278,
       "lower_bound": 70000,
       "upper_bound": 80000
     },
     {
-      "landlords": 0.47093398242667583,
+      "landlords": 0.6092436738279139,
       "lower_bound": 80000,
       "upper_bound": 90000
     },
     {
-      "landlords": 0.47093398242667583,
+      "landlords": 0.6092436738279139,
       "lower_bound": 90000,
       "upper_bound": 100000
     },
     {
-      "landlords": 1.8837359297067033,
+      "landlords": 2.4369746953116556,
       "lower_bound": 100000,
       "upper_bound": null
     }

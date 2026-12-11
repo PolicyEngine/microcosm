@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.source_manifest import SourceStageSpec
@@ -54,6 +56,7 @@ from microcosm.build.uk_runtime.spi_band_donors import (
     SPI_INCOME_BAND_MINIMUM_DONORS,
     UKSPIIncomeBandDonorStageTransform,
     _assert_band_donor_stage_parameters,
+    _candidate_propensity,
     age_band_lower_bound,
     income_band_lower_bound,
     load_hmrc_itl_band_taxpayers,
@@ -62,6 +65,8 @@ from microcosm.build.uk_runtime.spi_band_donors import (
     spi_income_band_donor_propensity,
     spi_income_band_donor_seats,
     spi_income_band_propensity,
+    spi_income_band_region_shares,
+    spi_income_band_sex_age_shares,
     stack_spi_income_band_donors,
 )
 from microcosm.build.uk_runtime.spi_income import (
@@ -82,6 +87,7 @@ from microcosm.build.uk_runtime.spi_support import (
     support_clone_index_column,
 )
 from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
+from microcosm.calibrate.geography_constants import UK_REGION_TIER_ENUM
 from microcosm.frame import WeightKind, engine_tables
 from test_support.microcosm_build.uk_clone_first_frames import (
     IdTables,
@@ -330,18 +336,247 @@ def test_income_band_lower_bound_maps_edges_and_open_top() -> None:
     ]
 
 
-def test_propensity_table_is_fact_weighted_band_share_per_cell() -> None:
+def _published_rows(counts: list[int], means: list[float]) -> list[dict[str, object]]:
+    """Invented Table 3.11 rows: each region-tier area's taxpayers and total
+    income from GBP 200,000, in the vendored rows' shape."""
+
+    rows: list[dict[str, object]] = []
+    for code, taxpayers, mean in zip(UK_REGION_TIER_ENUM, counts, means, strict=True):
+        rows.append(
+            {
+                "geography": {"id": code},
+                "measure_id": "total_income_count",
+                "value": float(taxpayers),
+            }
+        )
+        rows.append(
+            {
+                "geography": {"id": code},
+                "measure_id": "total_income_amount",
+                "value": float(taxpayers) * float(mean),
+            }
+        )
+    return rows
+
+
+_AREAS = len(UK_REGION_TIER_ENUM)
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    counts=st.lists(
+        st.integers(min_value=1_000, max_value=200_000),
+        min_size=_AREAS,
+        max_size=_AREAS,
+    ),
+    means=st.lists(
+        st.floats(min_value=210_000.0, max_value=2_000_000.0),
+        min_size=_AREAS,
+        max_size=_AREAS,
+    ),
+)
+def test_region_shares_follow_each_areas_pareto_tail(
+    counts: list[int], means: list[float]
+) -> None:
+    """Invented Table 3.11 rows only. For any areas' taxpayers and means:
+
+    - each band's shares are non-negative and sum to one;
+    - an area whose published mean is the higher has the heavier tail, so its
+      share of a band over another area's never falls from one band to the
+      next (a Pareto family is ordered by likelihood ratio);
+    - areas of one mean share every band as they share the taxpayers.
+    """
+
+    shares = spi_income_band_region_shares(
+        _published_rows(counts, means), lower_bounds=BANDS
+    ).pivot(index="region", columns="band", values="region_share")
+    assert list(shares.columns) == list(BANDS)
+    assert set(shares.index) == set(UK_REGION_TIER_ENUM.values())
+    assert (shares.to_numpy() >= 0.0).all()
+    np.testing.assert_allclose(shares.sum(axis=0).to_numpy(), 1.0, rtol=1e-12)
+    region_mean = dict(zip(UK_REGION_TIER_ENUM.values(), means, strict=True))
+    for heavier in shares.index:
+        for lighter in shares.index:
+            if region_mean[heavier] < region_mean[lighter]:
+                continue
+            ratio = (shares.loc[heavier] / shares.loc[lighter]).to_numpy()
+            assert (np.diff(ratio) >= -1e-9 * ratio[1:]).all()
+    flat = spi_income_band_region_shares(
+        _published_rows(counts, [means[0]] * _AREAS), lower_bounds=BANDS
+    ).pivot(index="region", columns="band", values="region_share")
+    count_share = pd.Series(
+        np.asarray(counts, dtype=float) / sum(counts),
+        index=list(UK_REGION_TIER_ENUM.values()),
+    )
+    for band in BANDS:
+        np.testing.assert_allclose(
+            flat[band].to_numpy(),
+            count_share.loc[flat.index].to_numpy(),
+            rtol=1e-9,
+        )
+
+
+def test_region_shares_refuse_rows_that_cannot_fit_a_tail() -> None:
+    counts, means = [10_000] * _AREAS, [400_000.0] * _AREAS
+    rows = _published_rows(counts, means)
+    # A mean at the threshold has no Pareto tail.
+    at_threshold = _published_rows(counts, [400_000.0] * (_AREAS - 1) + [200_000.0])
+    with pytest.raises(ValueError, match="must exceed GBP 200,000"):
+        spi_income_band_region_shares(at_threshold, lower_bounds=BANDS)
+    # An area left out, or one outside the twelve, is refused.
+    with pytest.raises(ValueError, match="exactly one taxpayer count"):
+        spi_income_band_region_shares(rows[2:], lower_bounds=BANDS)
+    with pytest.raises(ValueError, match="region-tier areas"):
+        spi_income_band_region_shares(
+            [*rows, {**rows[0], "geography": {"id": "K02000001"}}],
+            lower_bounds=BANDS,
+        )
+    # A band below the published range cannot be placed from it.
+    with pytest.raises(ValueError, match="at or above the Table 3.11 range"):
+        spi_income_band_region_shares(rows, lower_bounds=(100_000, *BANDS))
+
+
+def test_the_packaged_region_shares_are_table_3_11s() -> None:
+    shares = spi_income_band_region_shares(lower_bounds=BANDS).pivot(
+        index="region", columns="band", values="region_share"
+    )
+    np.testing.assert_allclose(shares.sum(axis=0).to_numpy(), 1.0, rtol=1e-12)
+    # London's published mean in the range is the highest, so its share
+    # rises band by band; Wales's is the lowest, so its share falls.
+    assert shares.loc["LONDON"].is_monotonic_increasing
+    assert shares.loc["WALES"].is_monotonic_decreasing
+    assert shares.loc["LONDON", 2_000_000] > 0.5
+
+
+def test_the_target_table_is_the_region_share_times_the_sex_and_age_share() -> None:
     donor = prepare_spi_donor_table(_raw_tape(), seed=1)
     table = spi_income_band_propensity(donor, lower_bounds=BANDS)
+    regions = spi_income_band_region_shares(lower_bounds=BANDS)
+    sex_age = spi_income_band_sex_age_shares(donor, lower_bounds=BANDS)
     assert set(table["band"]) == set(BANDS)
-    assert (table["propensity"] > 0.0).all() and (table["propensity"] <= 1.0).all()
-    cell = table.loc[(table["region"] == "LONDON") & (table["gender"] == "MALE")]
-    grouped = cell.groupby("age_band")["propensity"].sum()
-    assert (grouped <= 1.0 + 1e-12).all()
+    assert (table["target_share"] > 0.0).all()
+    for band in BANDS:
+        rows = table.loc[table["band"] == band]
+        # A band's target shares sum to one: over sex and age band to the
+        # published region share, over the regions to the tape's sex and age
+        # band share. Every region-tier area takes a share, though the tape's
+        # records sit in two regions.
+        assert rows["target_share"].sum() == pytest.approx(1.0)
+        assert set(rows["region"]) == set(UK_REGION_TIER_ENUM.values())
+        published = regions.loc[regions["band"] == band].set_index("region")
+        by_region = rows.groupby("region")["target_share"].sum()
+        np.testing.assert_allclose(
+            by_region.to_numpy(),
+            published.loc[by_region.index, "region_share"].to_numpy(),
+            rtol=1e-12,
+        )
+        tape = sex_age.loc[sex_age["band"] == band].set_index(["gender", "age_band"])
+        by_cell = rows.groupby(["gender", "age_band"])["target_share"].sum()
+        np.testing.assert_allclose(
+            by_cell.to_numpy(),
+            tape.loc[by_cell.index, "sex_age_share"].to_numpy(),
+            rtol=1e-12,
+        )
     # A tape with no record in a reserved band refuses.
     thin = donor.loc[donor["total_income"] < 2_000_000]
     with pytest.raises(ValueError, match="no record with total income from 2000000"):
         spi_income_band_propensity(thin, lower_bounds=BANDS)
+
+
+@settings(max_examples=200, deadline=None)
+@given(data=st.data())
+def test_each_clones_cell_draws_its_target_share_and_by_weight_within(data) -> None:
+    """Invented candidates and target shares only. For any of them:
+
+    - in each geographic clone, the rates (household weight x propensity) of a
+      cell's candidates sum to the cell's target share when the cell carries
+      candidate weight, and are zero in a cell the table gives no share;
+    - within a cell of a clone, the rates follow household weight;
+    - a clone's rates do not move when its weights are scaled, so clone 0 of
+      a K-clone spine, at 1/K of the weight, rates as a one-clone spine does.
+    """
+
+    n = data.draw(st.integers(min_value=1, max_value=40))
+
+    def column(values):
+        return data.draw(st.lists(st.sampled_from(values), min_size=n, max_size=n))
+
+    candidates = pd.DataFrame(
+        {
+            "region": column(("LONDON", "WALES")),
+            "gender": column(("MALE", "FEMALE")),
+            "age_band": column((25, 45)),
+        }
+    )
+    clones = np.asarray(column((0, 1, 2)), dtype=np.int64)
+    weights = np.asarray(column((0.0, 0.5, 1.0, 3.0)), dtype=float)
+    table = pd.DataFrame(
+        [
+            {
+                "region": region,
+                "gender": gender,
+                "age_band": age_band,
+                "band": 200_000,
+                "target_share": data.draw(st.sampled_from((0.0, 0.05, 0.2))),
+            }
+            for region in ("LONDON", "WALES")
+            for gender in ("MALE", "FEMALE")
+            for age_band in (25, 45)
+        ]
+    )
+
+    def rates(candidate_weights: np.ndarray) -> np.ndarray:
+        return candidate_weights * _candidate_propensity(
+            candidates,
+            table,
+            band=200_000,
+            weights=candidate_weights,
+            clones=clones,
+        )
+
+    rate = rates(weights)
+    target = table.set_index(["region", "gender", "age_band"])["target_share"]
+    keys = list(zip(clones, *(candidates[c] for c in target.index.names), strict=True))
+    for key in set(keys):
+        members = np.asarray([k == key for k in keys])
+        cell_weight = weights[members].sum()
+        share = float(target.loc[key[1:]])
+        if cell_weight > 0.0:
+            assert rate[members].sum() == pytest.approx(share, rel=1e-12)
+            np.testing.assert_allclose(
+                rate[members], share * weights[members] / cell_weight, rtol=1e-12
+            )
+        else:
+            assert (rate[members] == 0.0).all()
+    scaled = rates(np.where(clones == 0, weights / 3.0, weights))
+    np.testing.assert_allclose(scaled, rate, rtol=1e-12)
+
+
+def test_a_top_band_of_composites_without_a_region_is_seated_by_published_shares() -> (
+    None
+):
+    """The SN 9638 user guide publishes the very largest incomes as composite
+    records, whose region and age are -1 (microcosm#1879). On a toy tape whose
+    top band holds only such records, the tape's own regions would open no
+    cell in that band. Table 3.11's region shares and the tape's sex and age
+    shares open the band in every region and seat it."""
+
+    raw = _raw_tape()
+    top = raw["PAY"] >= 2_000_000.0
+    raw.loc[top, ["AGERANGE", "GORCODE", "MAINSRCE", "SEINC_NUM", "SPA"]] = -1.0
+    table = spi_income_band_donor_propensity(raw, age_model=_age_model())
+    top_rows = table.loc[table["band"] == 2_000_000]
+    assert set(top_rows["region"]) == set(UK_REGION_TIER_ENUM.values())
+    result = _stack_small(_support_frame(200), propensity=table)
+    household = result.frame.table("household")
+    donors = household.loc[household[HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR]]
+    assert (donors[SPI_INCOME_BAND_DONOR_LOWER_BOUND_COLUMN] == 2_000_000).sum() == 3
+    published = spi_income_band_region_shares(lower_bounds=BANDS)
+    evidence = result.evidence()
+    for band in BANDS:
+        expected = published.loc[published["band"] == band].set_index("region")
+        targets = evidence["band_region_targets"][str(band)]
+        assert targets == pytest.approx(expected["region_share"].to_dict())
 
 
 def test_plan_keeps_every_donor_at_or_below_the_maximum_weight() -> None:
@@ -585,7 +820,7 @@ def test_dependants_aged_16_to_19_are_never_carriers() -> None:
     propensity = _propensity()
     teen_band = int(age_band_lower_bound(np.asarray([17.0]))[0])
     favoured = (
-        propensity.assign(age_band=teen_band, propensity=1.0)
+        propensity.assign(age_band=teen_band, target_share=1.0)
         .drop_duplicates(["region", "gender", "age_band", "band"])
         .reset_index(drop=True)
     )
@@ -1265,15 +1500,18 @@ _SMALL_GATE_PARAMETERS = {
 #: compare within the pinned environment only (``content_identity``). Re-pinned
 #: for microcosm#1879: the SPI support stage's mass-record reason names the
 #: 2023-24 tape, and with the 2022-23 wording the frames give the previous
-#: pins, so no value or weight moved.
+#: pins, so no value or weight moved. The output identities re-pinned again
+#: for microcosm#1879's placement: a candidate's propensity is its cell's
+#: target share over the cell's candidate weight in its clone, so the seats
+#: moved; the inputs did not.
 _ONE_CLONE_STAGE_17_INPUT_IDENTITIES = {
     200: "8e23955d78fa127d4266a1289e081bffa7e1ab0e1acb3a2d0306483eaaf60e63",
     60: "349b0c74e20a0e6faa3afb673fb17e5c5a61c3926e315886f6f6f979212c7465",
 }
 _ONE_CLONE_STAGE_17_IDENTITIES = {
-    "full_seating": "70ebe73d1e57325292cd42487df847aaca7e1514e6155e76e9d14b71c714e5f0",
-    "capped_seating": "2749e441f115573536262e9d004f7e62845b22bba318a255958e0d03f579eb08",
-    "scaled_mass": "70c436e72a1d6bd4c52d8c067748630167f63b32093c69ffc7cc5940a5778104",
+    "full_seating": "0bb6ebf66f6658e62b02a862190ac2711293b32e45df9cffc37e1e9ae15696c0",
+    "capped_seating": "fd6b2e9f478a4c0200f1797099712b8a9c6acbd032a7a5a209e84a96a648f5df",
+    "scaled_mass": "d6cbf106e27cb61a758cd652ae85332cd53f4abb09019feb824602bc6c4eadc1",
 }
 
 
@@ -1700,7 +1938,7 @@ def test_the_receipt_counts_source_households_at_the_disclosure_floor() -> None:
     rows = {row["lower_bound"]: row for row in evidence["bands"]}
     for band in sorted(BANDS, reverse=True):
         positive = propensity.loc[
-            (propensity["band"] == band) & (propensity["propensity"] > 0.0)
+            (propensity["band"] == band) & (propensity["target_share"] > 0.0)
         ]
         open_cells = set(
             zip(
@@ -1752,6 +1990,8 @@ def test_the_receipt_counts_source_households_at_the_disclosure_floor() -> None:
         "taxpayer_count_period",
         "propensity",
         "propensity_cells",
+        "region_share_resource",
+        "band_region_targets",
         "bands",
         "funding",
         "carrier_region_counts",
@@ -1835,16 +2075,18 @@ def test_the_receipt_counts_source_households_at_the_disclosure_floor() -> None:
             assert row[key] == exact[key]
 
 
-def _one_top_band_candidate(person, household) -> pd.DataFrame:
-    """Household 1's claimant aged 70, alone in the one cell the top band opens.
+def _one_top_band_candidate(
+    person, household, *, household_id: int = 1
+) -> pd.DataFrame:
+    """A household's claimant aged 70, alone in the one cell the top band opens.
 
     Changes ``person`` in place and returns the propensity table.
     """
 
-    elder = person["person_household_id"].eq(1) & person["is_uc_claimant"]
+    elder = person["person_household_id"].eq(household_id) & person["is_uc_claimant"]
     person.loc[elder, "age"] = 70
     cell = (
-        household.set_index("household_id").loc[1, "region"],
+        household.set_index("household_id").loc[household_id, "region"],
         str(person.loc[elder, "gender"].iloc[0]),
         int(age_band_lower_bound(np.asarray([70.0]))[0]),
     )
@@ -1859,9 +2101,7 @@ def _one_top_band_candidate(person, household) -> pd.DataFrame:
                         "gender": cell[1],
                         "age_band": cell[2],
                         "band": 2_000_000,
-                        "band_weight": 1.0,
-                        "cell_weight": 1.0,
-                        "propensity": 1.0,
+                        "target_share": 1.0,
                     }
                 ]
             ),
@@ -1952,7 +2192,7 @@ def test_the_receipt_counts_source_households_at_any_clone_count(monkeypatch) ->
     evidence = many.evidence()
 
     # then the carriers per region are counted in source households over
-    # every clone: SOUTH_EAST's carrier rows rest on fewer than three.
+    # every clone.
     out = many.frame.table("household").set_index("household_id")
     person = many.frame.table("person")
     carriers = out.loc[
@@ -1962,8 +2202,29 @@ def test_the_receipt_counts_source_households_at_any_clone_count(monkeypatch) ->
     assert evidence["carrier_region_counts"] == {
         str(region): rounded_count(int(count)) for region, count in by_region.items()
     }
-    assert int(carriers["region"].eq("SOUTH_EAST").sum()) >= 3
-    assert evidence["carrier_region_counts"]["SOUTH_EAST"] == UK_WITHHELD
+    # A region whose carrier rows rest on fewer than three source households
+    # is withheld, however many rows its clones carry. With SOUTH_EAST open
+    # only in the top band's one cell, that of household 3's claimant aged 70,
+    # each clone seats that household: three rows on one source household.
+    person, benunit, household = _raw_support_tables(60)
+    lone = _one_top_band_candidate(person, household, household_id=3)
+    lone = lone.loc[(lone["region"] != "SOUTH_EAST") | (lone["band"] == 2_000_000)]
+    lone_result = stack_spi_income_band_donors(
+        _clone_first_support_frame(60, 3, tables=(person, benunit, household)),
+        propensity=lone,
+        **_PUBLISHED,
+    )
+    lone_out = lone_result.frame.table("household").set_index("household_id")
+    lone_person = lone_result.frame.table("person")
+    lone_carriers = lone_out.loc[
+        lone_person.loc[
+            lone_person[PERSON_IS_SPI_INCOME_BAND_CARRIER], "person_household_id"
+        ]
+    ]
+    south_east = lone_carriers.loc[lone_carriers["region"].eq("SOUTH_EAST")]
+    assert len(south_east) == 3
+    assert south_east["source_household_id"].nunique() == 1
+    assert lone_result.evidence()["carrier_region_counts"]["SOUTH_EAST"] == UK_WITHHELD
     # Each band's eligible households are clone 0's, which one clone counts
     # alike, so the per-band counts are the same at every clone count.
     assert [row["eligible_households"] for row in evidence["bands"]] == [
@@ -1994,7 +2255,7 @@ def test_the_receipt_counts_source_households_at_any_clone_count(monkeypatch) ->
     pooled_more = False
     for band in sorted(BANDS, reverse=True):
         positive = propensity.loc[
-            (propensity["band"] == band) & (propensity["propensity"] > 0.0)
+            (propensity["band"] == band) & (propensity["target_share"] > 0.0)
         ]
         open_cells = set(
             zip(
@@ -2670,17 +2931,18 @@ def _no_data_digit(message: str) -> bool:
 
 
 def _capped_pair_frame(*, last_adult_claims: bool):
-    """81 households, whose last adult is a claimant or not.
+    """72 households, whose last adult is a claimant or not.
 
     The published plan's capped seating cuts its seats from the eligible
     households, so the frame whose last adult claims seats one more donor
-    in its first band: 81 and 80 eligible households sit either side of a
-    whole seat.
+    in its first band: 72 and 71 eligible households sit either side of a
+    whole seat, and the extra donor leaves every region's rounded carrier
+    count where it was.
     """
 
-    person, benunit, household = _raw_support_tables(81)
+    person, benunit, household = _raw_support_tables(72)
     if not last_adult_claims:
-        last = person["person_household_id"].eq(81) & person["is_uc_claimant"]
+        last = person["person_household_id"].eq(72) & person["is_uc_claimant"]
         person.loc[last, "is_uc_claimant"] = False
     return _spi_support_frame(person, benunit, household, expected_spi_households=10)
 

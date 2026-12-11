@@ -217,9 +217,24 @@ Table 2.5 total-income band from £200,000: 200k-500k, 500k-1m, 1m-2m and 2m
 and over. Each is a whole FRS household copied at clone index 2, flagged
 `household_is_spi_income_band_donor` with its band in
 `spi_income_band_donor_lower_bound`, with one carrier adult
-(`person_is_spi_income_band_carrier`) drawn without replacement by the SPI
-2023-24 tape's FACT-weighted propensity for the band given region, sex and
-age band. The copy starts at the build tax year's published band taxpayers
+(`person_is_spi_income_band_carrier`) drawn without replacement. Each band's
+carriers are placed by region as HMRC places the band's taxpayers and by sex
+and age band as the tape does (microcosm#1879). The tape cannot place them by
+region: it publishes its very largest incomes as composite records, whose
+region and age are -1. SPI 2023-24 Table 3.11 publishes each region-tier
+area's taxpayers and total income from £200,000 and no finer split, so each
+area's tail is taken as Pareto with the area's published mean (index
+m / (m - 200,000)), and a region's share of a band is its tail's taxpayers in
+the band over the twelve areas' sum (vendored as
+`uk/hmrc_spi_table_3_11_regional_top_range_rows.json`). On those shares London
+holds 37% of the 200k-500k band's carriers and 56% of the 2m-and-over band's,
+and Wales and Northern Ireland together 3% and 0.4%. The tape gives each
+band's national FACT-weighted split by sex and age band, composites at their
+drawn ages. A cell's target share (region share times sex and age band share)
+is divided by the candidates' household weight in the cell within the
+geographic clone, so each cell is seated in proportion to its target share,
+and within a cell each candidate by its household weight. The copy starts at
+the build tax year's published band taxpayers
 over 120 (359k/120 = 2,992 for 200k-500k on the 2024-25 projection, 61k/120
 = 508, 20k/120 = 167 and 10k/120 = 83), mass added and receipted as the CGT
 band donors' is. The income stage's `resample_band_donor_leaves` operation
@@ -233,8 +248,8 @@ The bands and the reserved weights are the calibration year's (Table 2.5
 counts for the build tax year), so membership is asserted on the uprated
 amount: the operation refuses any carrier whose realised total lands outside
 its band and receipts `carriers_outside_band` per band (zero by construction).
-The propensity that seats carriers by region, sex and age reads the tape's
-published bands; the pools that give them their amounts read the uprated ones.
+The shares that seat carriers by region, sex and age read the published
+bands; the pools that give them their amounts read the uprated ones.
 Composite records stay in the pools as published. Non-carrier adults in donor
 households keep the ordinary forest draw; stage 2 refills their FRS-only
 inputs as for every synthetic row. The stage-health gate

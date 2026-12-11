@@ -9,10 +9,24 @@ puts ten thousand taxpayers and over twenty billion pounds of liabilities
 there. This stage reserves rows for every Table 2.5 band from GBP 200,000 the
 way the retired ``cgt_band_donors`` stage reserved rows for the HMRC gain
 bands (``cgt_support_split`` replaced it in microcosm#1045): whole FRS
-households copied into the SPI channel, one carrier adult each, drawn by the
-tape's own propensity for the band given region, sex and age. The income stage
-then gives each carrier a band-conditional draw from the tape
+households copied into the SPI channel, one carrier adult each. The income
+stage then gives each carrier a band-conditional draw from the tape
 (PolicyEngine/chronicle#280 lane).
+
+Each band's carriers are placed by region as HMRC's Table 3.11 places the
+band's taxpayers, and by sex and age band as the tape's records in the band
+are (microcosm#1879). The tape cannot place them by region: it publishes its
+very largest incomes as composite records, whose designatory variables, region
+and age among them, are -1 (SN 9638 user guide). Table 3.11 publishes each
+region-tier area's taxpayers and total income from GBP 200,000 and no finer
+split, so each area's incomes above the threshold are taken as a Pareto tail
+with the area's published mean, and a region's share of a band is its tail's
+taxpayers in the band over the twelve areas' sum. The tape gives each band's
+national split by sex and age band, composites at their drawn ages. A cell's
+target share of a band, the region's share times the sex and age band's, is
+divided by the candidates' household weight in the cell, so each cell is
+seated in proportion to its target share whatever the frame holds there, and
+within a cell each candidate in proportion to its household's weight.
 
 The donors are a support channel, not created mass (microcosm#1063). Each band
 seats enough donors that none weighs more than a declared maximum, at equal
@@ -68,6 +82,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     source_household_ids,
 )
 from microcosm.build.uk_runtime.spi_income import (
+    SPI_DONOR_INCOME_YEAR,
     SPI_DONOR_VINTAGE,
     SPI_MINIMUM_RECIPIENT_AGE,
     SPI_RECIPIENT_ROLE_COLUMN,
@@ -98,6 +113,7 @@ from microcosm.build.uk_runtime.support_channel_names import (
     SPI_INCOME_BAND_DONOR_LOWER_BOUND_COLUMN,
     SPI_INCOME_BAND_FULL_SEATING,
 )
+from microcosm.calibrate.geography_constants import UK_REGION_TIER_ENUM
 from microcosm.frame import Frame, MassChangeRecord, WeightKind, engine_tables
 
 UK_SPI_INCOME_BAND_DONORS_STAGE_NAME = "spi_income_band_donors"
@@ -157,8 +173,29 @@ SPI_INCOME_BAND_TAXPAYER_PERIOD = "build_period_tax_year"
 SPI_INCOME_BAND_DONOR_CANDIDATES = (
     "raw FRS base channel claimants and partners (is_uc_claimant) aged 16 and over"
 )
+#: Where each band's carriers are placed (microcosm#1879): Table 3.11 of the
+#: tape's tax year, the open top range of total income for each region-tier
+#: area, gives the regions; the tape gives the sex and age bands.
+SPI_INCOME_BAND_REGION_RESOURCE = "hmrc_spi_table_3_11_regional_top_range_rows.json"
+SPI_INCOME_BAND_REGION_PERIOD = SPI_DONOR_INCOME_YEAR
+SPI_INCOME_BAND_REGION_THRESHOLD = 200_000
+SPI_INCOME_BAND_REGION_COUNT_MEASURE = "total_income_count"
+SPI_INCOME_BAND_REGION_AMOUNT_MEASURE = "total_income_amount"
+SPI_INCOME_BAND_REGION_SHARE = (
+    "each region-tier area's Table 3.11 taxpayers N and total income Y from "
+    "GBP 200,000; a Pareto tail from 200,000 with index a = m / (m - 200,000), "
+    "m = Y / N; the area's band taxpayers N x ((200,000 / lower) ** a - "
+    "(200,000 / upper) ** a), the open band without the upper term; a region's "
+    "share is its band taxpayers over the twelve areas' sum"
+)
+SPI_INCOME_BAND_SEX_AGE_SHARE = (
+    f"SPI {SPI_DONOR_VINTAGE} FACT-weighted national share of the band by sex and "
+    "age band, composites at their drawn ages; a record without a sex is left out"
+)
 SPI_INCOME_BAND_DONOR_PROPENSITY = (
-    f"SPI {SPI_DONOR_VINTAGE} FACT-weighted band share by region, sex and age band"
+    "target share of the band in the candidate's region, sex and age band (the "
+    "region's share x the sex and age band's share) over the candidates' "
+    "household weight in that cell within the candidate's geographic clone"
 )
 SPI_INCOME_BAND_DONOR_COUNT_RULE = (
     "max(minimum_donors_per_band, ceil(published band taxpayers / "
@@ -295,6 +332,9 @@ class UKSPIIncomeBandDonorResult:
     taxpayer_period: int
     carrier_region_counts: Mapping[str, int | str]
     propensity_cells: int
+    # Each band's target share by region, from published Table 3.11 shares:
+    # what each band's carriers are placed by, beside where they landed.
+    band_region_targets: Mapping[str, Mapping[str, float]]
     clone_count: int
     funding_strata: tuple[str, ...]
 
@@ -329,6 +369,10 @@ class UKSPIIncomeBandDonorResult:
             "taxpayer_count_period": self.taxpayer_period,
             "propensity": SPI_INCOME_BAND_DONOR_PROPENSITY,
             "propensity_cells": self.propensity_cells,
+            "region_share_resource": SPI_INCOME_BAND_REGION_RESOURCE,
+            "band_region_targets": {
+                band: dict(shares) for band, shares in self.band_region_targets.items()
+            },
             "bands": [_band_receipt(row, full=full) for row in self.band_rows],
             "funding": [_funding_receipt(row) for row in self.funding_rows],
             "carrier_region_counts": dict(self.carrier_region_counts),
@@ -502,26 +546,146 @@ def load_hmrc_itl_band_taxpayers(
     return taxpayers
 
 
-def spi_income_band_propensity(
+#: The propensity table's columns: one row per band and cell (region, sex, age
+#: band) with a positive target share.
+SPI_INCOME_BAND_TARGET_COLUMNS: tuple[str, ...] = (
+    "region",
+    "gender",
+    "age_band",
+    "band",
+    "region_share",
+    "sex_age_share",
+    "target_share",
+)
+_SPI_BAND_SEXES = ("MALE", "FEMALE")
+
+
+def _band_intervals(lower_bounds: Sequence[int]) -> list[tuple[int, int | None]]:
+    """Each band as ``(lower, upper)``, the top band open (``upper`` None)."""
+
+    bounds = sorted(int(lower) for lower in lower_bounds)
+    if not bounds or len(set(bounds)) != len(bounds):
+        raise ValueError("SPI income band lower bounds must be distinct and given.")
+    return [
+        (lower, bounds[position + 1] if position + 1 < len(bounds) else None)
+        for position, lower in enumerate(bounds)
+    ]
+
+
+def spi_income_band_region_shares(
+    rows: Sequence[Mapping[str, object]] | None = None,
+    *,
+    lower_bounds: Sequence[int] = SPI_INCOME_BAND_DONOR_LOWER_BOUNDS,
+) -> pd.DataFrame:
+    """Each region's share of each reserved band's taxpayers, from Table 3.11.
+
+    ``rows`` are Table 3.11 rows of the tape's tax year: each region-tier
+    area's taxpayers and total income from GBP 200,000, read from the packaged
+    resource when not given. Table 3.11 splits the range no further, so each
+    area's incomes above the threshold are taken as a Pareto tail with the
+    area's published mean ``m``: its index is ``m / (m - 200,000)``, and its
+    taxpayers in a band ``[lower, upper)`` are its taxpayers in the range
+    times ``(200,000 / lower) ** index - (200,000 / upper) ** index``, the open
+    top band without the second term. A region's share of a band is its
+    taxpayers in the band over the twelve areas' sum. The shares only place a
+    band's carriers; Table 2.5 sets the band's mass.
+    """
+
+    if rows is None:
+        rows = vendored_rows(
+            SPI_INCOME_BAND_REGION_RESOURCE,
+            period_type="tax_year",
+            period_value=SPI_INCOME_BAND_REGION_PERIOD,
+        )
+    threshold = float(SPI_INCOME_BAND_REGION_THRESHOLD)
+    intervals = _band_intervals(lower_bounds)
+    if intervals[0][0] < threshold:
+        raise ValueError(
+            "SPI income band region shares need every band at or above the "
+            "Table 3.11 range from GBP 200,000."
+        )
+    measures = (
+        SPI_INCOME_BAND_REGION_COUNT_MEASURE,
+        SPI_INCOME_BAND_REGION_AMOUNT_MEASURE,
+    )
+    values: dict[tuple[str, str], list[float]] = {}
+    for row in rows:
+        geography = row.get("geography")
+        code = str(geography.get("id")) if isinstance(geography, Mapping) else ""
+        measure = str(row.get("measure_id"))
+        if code not in UK_REGION_TIER_ENUM or measure not in measures:
+            raise ValueError(
+                f"{SPI_INCOME_BAND_REGION_RESOURCE} rows must be the twelve "
+                f"region-tier areas' {' and '.join(measures)}; got {measure!r} "
+                f"for {code!r}."
+            )
+        values.setdefault((code, measure), []).append(float(row["value"]))  # type: ignore[arg-type]
+    tails: dict[str, tuple[float, float]] = {}
+    for code, region in UK_REGION_TIER_ENUM.items():
+        count, amount = (values.get((code, measure), []) for measure in measures)
+        if len(count) != 1 or len(amount) != 1:
+            raise ValueError(
+                f"{SPI_INCOME_BAND_REGION_RESOURCE} must carry exactly one "
+                f"taxpayer count and one total income for {code}."
+            )
+        taxpayers, income = count[0], amount[0]
+        if not (math.isfinite(taxpayers) and math.isfinite(income)) or not (
+            taxpayers > 0.0
+        ):
+            raise ValueError(
+                f"Table 3.11 taxpayers from GBP 200,000 in {code} must be positive."
+            )
+        mean = income / taxpayers
+        if not mean > threshold:
+            raise ValueError(
+                f"Table 3.11 mean income from GBP 200,000 in {code} must exceed "
+                "GBP 200,000 for a Pareto tail."
+            )
+        tails[region] = (taxpayers, mean / (mean - threshold))
+    shares: list[dict[str, object]] = []
+    for lower, upper in intervals:
+        band_taxpayers = {
+            region: taxpayers
+            * (
+                (threshold / lower) ** index
+                - (0.0 if upper is None else (threshold / upper) ** index)
+            )
+            for region, (taxpayers, index) in tails.items()
+        }
+        total = math.fsum(band_taxpayers.values())
+        if not total > 0.0:
+            raise ValueError(f"Table 3.11 places no taxpayer in the band from {lower}.")
+        shares.extend(
+            {
+                "region": region,
+                "band": lower,
+                "region_share": band_taxpayers[region] / total,
+            }
+            for region in sorted(band_taxpayers)
+        )
+    return pd.DataFrame(shares, columns=["region", "band", "region_share"])
+
+
+def spi_income_band_sex_age_shares(
     donor: pd.DataFrame,
     *,
     lower_bounds: Sequence[int] = SPI_INCOME_BAND_DONOR_LOWER_BOUNDS,
 ) -> pd.DataFrame:
-    """FACT-weighted share of each reserved band by region, sex and age band.
+    """The tape's national FACT-weighted share of each band by sex and age band.
 
     ``donor`` is the prepared tape (:func:`prepare_spi_donor_table`): ``age``
-    drawn within the published range, ``gender``, ``region``, ``FACT`` and
-    ``total_income`` (TEI + TII as published). One row per occupied cell and
-    band; a cell with no tape mass for a band has propensity zero.
+    drawn within the published range (a composite's from the population),
+    ``gender``, ``FACT`` and ``total_income`` (TEI + TII as published). Every
+    record in the band counts, whatever its region; a record without a sex is
+    left out and the band's other shares renormalised.
     """
 
-    required = ("age", "gender", "region", "FACT", "total_income")
+    required = ("age", "gender", "FACT", "total_income")
     missing = sorted(set(required) - set(donor.columns))
     if missing:
-        raise ValueError(f"SPI band propensity needs donor columns {missing}.")
+        raise ValueError(f"SPI band shares need donor columns {missing}.")
     frame = pd.DataFrame(
         {
-            "region": donor["region"].astype(str).to_numpy(),
             "gender": donor["gender"].astype(str).to_numpy(),
             "age_band": age_band_lower_bound(donor["age"].to_numpy(dtype=float)),
             "band": income_band_lower_bound(
@@ -531,47 +695,90 @@ def spi_income_band_propensity(
             "weight": donor["FACT"].to_numpy(dtype=float),
         }
     )
-    cell_weight = frame.groupby(["region", "gender", "age_band"], sort=True)[
-        "weight"
-    ].sum()
-    band_weight = (
-        frame.loc[frame["band"] > 0.0]
-        .groupby(["region", "gender", "age_band", "band"], sort=True)["weight"]
-        .sum()
-    )
-    rows: list[dict[str, object]] = []
-    for (region, gender, age_band, band), weight in band_weight.items():
-        cell = float(cell_weight.loc[(region, gender, age_band)])
-        rows.append(
-            {
-                "region": region,
-                "gender": gender,
-                "age_band": int(age_band),
-                "band": int(band),
-                "band_weight": float(weight),
-                "cell_weight": cell,
-                "propensity": float(weight) / cell,
-            }
-        )
-    result = pd.DataFrame(
-        rows,
-        columns=[
-            "region",
-            "gender",
-            "age_band",
-            "band",
-            "band_weight",
-            "cell_weight",
-            "propensity",
-        ],
-    )
+    shares: list[dict[str, object]] = []
     for lower in lower_bounds:
-        if not (result["band"] == int(lower)).any():
+        in_band = frame["band"] == int(lower)
+        if not in_band.any():
             raise ValueError(
                 f"The SPI donor tape carries no record with total income from "
                 f"{lower}; the band cannot be reserved."
             )
-    return result
+        weight = (
+            frame.loc[in_band & frame["gender"].isin(_SPI_BAND_SEXES)]
+            .groupby(["gender", "age_band"], sort=True)["weight"]
+            .sum()
+        )
+        weight = weight.loc[weight > 0.0]
+        total = math.fsum(weight.to_numpy(dtype=float))
+        if not total > 0.0:
+            raise ValueError(
+                "The SPI donor tape carries no record with a sex and total "
+                f"income from {lower}; the band cannot be placed."
+            )
+        shares.extend(
+            {
+                "gender": str(gender),
+                "age_band": int(age_band),
+                "band": int(lower),
+                "sex_age_share": float(value) / total,
+            }
+            for (gender, age_band), value in weight.items()
+        )
+    return pd.DataFrame(shares, columns=["gender", "age_band", "band", "sex_age_share"])
+
+
+def spi_income_band_propensity(
+    donor: pd.DataFrame,
+    *,
+    lower_bounds: Sequence[int] = SPI_INCOME_BAND_DONOR_LOWER_BOUNDS,
+    region_shares: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """The propensity table: each band's target share by region, sex and age band.
+
+    A cell's target share of a band is the region's share of the band
+    (:func:`spi_income_band_region_shares`, Table 3.11, read from the packaged
+    resource when not given) times the tape's national share of the band in
+    the cell's sex and age band (:func:`spi_income_band_sex_age_shares`), so a
+    band's target shares sum to one. One row per band and cell with a
+    positive target share. The table reads published shares and the tape,
+    never the frame: the stage divides a cell's target share by the
+    candidates' household weight in the cell (``_candidate_propensity``).
+    """
+
+    if region_shares is None:
+        region_shares = spi_income_band_region_shares(lower_bounds=lower_bounds)
+    missing = sorted({"region", "band", "region_share"} - set(region_shares.columns))
+    if missing:
+        raise ValueError(f"SPI income band region shares need columns {missing}.")
+    regions = pd.DataFrame(
+        {
+            "region": region_shares["region"].astype(str).to_numpy(),
+            "band": region_shares["band"].astype(int).to_numpy(),
+            "region_share": region_shares["region_share"].to_numpy(dtype=float),
+        }
+    )
+    share = regions["region_share"].to_numpy(dtype=float)
+    if not np.isfinite(share).all() or (share < 0.0).any():
+        raise ValueError(
+            "SPI income band region shares must be finite and non-negative."
+        )
+    if regions.duplicated(["region", "band"]).any():
+        raise ValueError("SPI income band region shares repeat a region within a band.")
+    table = spi_income_band_sex_age_shares(donor, lower_bounds=lower_bounds).merge(
+        regions.loc[regions["region_share"] > 0.0], on="band", how="inner"
+    )
+    table["target_share"] = table["region_share"] * table["sex_age_share"]
+    for lower in lower_bounds:
+        if not (table["band"] == int(lower)).any():
+            raise ValueError(
+                "SPI income band region shares place no region in the band "
+                f"from {lower}."
+            )
+    return (
+        table.loc[:, list(SPI_INCOME_BAND_TARGET_COLUMNS)]
+        .sort_values(["band", "region", "gender", "age_band"], kind="stable")
+        .reset_index(drop=True)
+    )
 
 
 def spi_income_band_donor_propensity(
@@ -579,8 +786,9 @@ def spi_income_band_donor_propensity(
     *,
     age_model: SPIDonorAgeModel,
     tape_seed: int = SPI_INCOME_BAND_DONOR_TAPE_SEED,
+    region_shares: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """The stage's propensity table from the raw tape.
+    """The stage's propensity table from the raw tape and Table 3.11.
 
     One preparation for the stage and for the identity receipt that reruns
     it: the income stage's seed and age draw, then the band shares.
@@ -588,7 +796,9 @@ def spi_income_band_donor_propensity(
 
     donor = prepare_spi_donor_table(raw, seed=tape_seed, age_model=age_model)
     return spi_income_band_propensity(
-        donor, lower_bounds=SPI_INCOME_BAND_DONOR_LOWER_BOUNDS
+        donor,
+        lower_bounds=SPI_INCOME_BAND_DONOR_LOWER_BOUNDS,
+        region_shares=region_shares,
     )
 
 
@@ -597,17 +807,66 @@ def _candidate_propensity(
     propensity: pd.DataFrame,
     *,
     band: int,
+    weights: np.ndarray,
+    clones: np.ndarray,
 ) -> np.ndarray:
+    """Each candidate's propensity for the band.
+
+    Its cell's target share of the band over the candidates' household weight
+    in the cell (region, sex, age band) within its geographic clone. A clone's
+    rates in a cell then sum to the cell's target share, so the walk seats
+    each cell in proportion to its target share and, within a cell, each
+    candidate in proportion to its household's weight. A cell without
+    candidate weight takes no seat.
+    """
+
+    cell_columns = ["region", "gender", "age_band"]
+    missing = sorted({*cell_columns, "band", "target_share"} - set(propensity.columns))
+    if missing:
+        raise ValueError(f"The SPI band propensity table needs columns {missing}.")
     table = propensity.loc[propensity["band"] == int(band)]
-    lookup = table.set_index(["region", "gender", "age_band"])["propensity"]
-    keys = pd.MultiIndex.from_arrays(
-        [
-            candidates["region"].astype(str),
-            candidates["gender"].astype(str),
-            candidates["age_band"].astype(int),
-        ]
+    if table.duplicated(cell_columns).any():
+        raise ValueError("The SPI band propensity table repeats a cell within a band.")
+    target = table["target_share"].to_numpy(dtype=float)
+    if not np.isfinite(target).all() or (target < 0.0).any():
+        raise ValueError("SPI band target shares must be finite and non-negative.")
+    lookup = table.set_index(cell_columns)["target_share"]
+    cells = [
+        candidates["region"].astype(str).to_numpy(),
+        candidates["gender"].astype(str).to_numpy(),
+        candidates["age_band"].astype(int).to_numpy(),
+    ]
+    share = (
+        lookup.reindex(pd.MultiIndex.from_arrays(cells))
+        .fillna(0.0)
+        .to_numpy(dtype=float)
     )
-    return lookup.reindex(keys).fillna(0.0).to_numpy(dtype=float)
+    cell_weight = (
+        pd.Series(np.asarray(weights, dtype=float))
+        .groupby([np.asarray(clones), *cells], sort=False)
+        .transform("sum")
+        .to_numpy(dtype=float)
+    )
+    result = np.zeros(len(candidates), dtype=float)
+    weighted = cell_weight > 0.0
+    result[weighted] = share[weighted] / cell_weight[weighted]
+    return result
+
+
+def _band_region_targets(
+    propensity: pd.DataFrame, bands: Sequence[int]
+) -> dict[str, dict[str, float]]:
+    """Each band's target share by region, as the receipt gives it."""
+
+    totals = propensity.groupby(["band", "region"], sort=True)["target_share"].sum()
+    return {
+        str(int(band)): {
+            str(region): float(value)
+            for (row_band, region), value in totals.items()
+            if int(row_band) == int(band)
+        }
+        for band in bands
+    }
 
 
 def stack_spi_income_band_donors(
@@ -629,10 +888,14 @@ def stack_spi_income_band_donors(
 
     Carriers are claimants and partners of the raw FRS base channel aged 16
     and over, seated without replacement with probability proportional to
-    their household's weight times the tape's propensity for the band given
-    their region, sex and age band, so the donors' composition follows the
-    population's rather than the sample's; a household is seated at most once
-    across bands, the highest band first. Every copy carries the support
+    their household's weight times their propensity for the band: the target
+    share of their region, sex and age band (``propensity``, published region
+    shares times the tape's sex and age band shares) over the candidates'
+    household weight in that cell in their geographic clone. So each cell is
+    seated in proportion to its target share, whatever the frame holds there,
+    and within a cell by household weight rather than by the sample; a
+    household is seated at most once across bands, the highest band first.
+    Every copy carries the support
     channel's lineage columns at clone index 2, the synthetic flag (so the
     income stage draws for it), the donor flag, its band and one carrier flag,
     and starts at its band's equal weight. The mass the donors carry leaves the
@@ -749,10 +1012,18 @@ def stack_spi_income_band_donors(
     ]
 
     # Rate of seating by weight x propensity for each band; a candidate with a
-    # zero rate for every band can never be seated and is not eligible.
+    # zero rate for every band can never be seated and is not eligible. The
+    # propensity divides by the cell's weight within each clone, so a clone's
+    # rates in a cell sum to the cell's target share.
     rates: dict[int, np.ndarray] = {}
     for band in bands:
-        probabilities = _candidate_propensity(candidates, propensity, band=band)
+        probabilities = _candidate_propensity(
+            candidates,
+            propensity,
+            band=band,
+            weights=candidate_weights,
+            clones=candidate_clones,
+        )
         if not np.isfinite(probabilities).all() or (probabilities < 0.0).any():
             raise ValueError("SPI band propensities must be finite and non-negative.")
         rates[band] = candidate_weights * probabilities
@@ -1090,6 +1361,7 @@ def stack_spi_income_band_donors(
             for region in sorted(set(carrier_region_labels))
         },
         propensity_cells=int(len(propensity)),
+        band_region_targets=_band_region_targets(propensity, bands),
         clone_count=clone_count,
         funding_strata=(
             *SPI_INCOME_BAND_FUNDING_STRATA,
@@ -1396,6 +1668,10 @@ def spi_income_band_donor_operation_parameters(
             "candidate_order": "person_id ascending breaks equal draw keys",
             "draw": SPI_INCOME_BAND_DONOR_DRAW,
             "propensity": SPI_INCOME_BAND_DONOR_PROPENSITY,
+            "region_share_resource": SPI_INCOME_BAND_REGION_RESOURCE,
+            "region_share_period": SPI_INCOME_BAND_REGION_PERIOD,
+            "region_share": SPI_INCOME_BAND_REGION_SHARE,
+            "sex_age_share": SPI_INCOME_BAND_SEX_AGE_SHARE,
             "tape_preparation": SPI_INCOME_BAND_DONOR_TAPE_PREPARATION,
             "tape_preparation_seed": SPI_INCOME_BAND_DONOR_TAPE_SEED,
             "seed": seed,
@@ -1468,6 +1744,8 @@ __all__ = [
     "SPI_INCOME_BAND_MAXIMUM_DONOR_WEIGHT",
     "SPI_INCOME_BAND_MAXIMUM_REALLOCATION_SHARE",
     "SPI_INCOME_BAND_MINIMUM_DONORS",
+    "SPI_INCOME_BAND_REGION_RESOURCE",
+    "SPI_INCOME_BAND_TARGET_COLUMNS",
     "UKSPIIncomeBandDonorResult",
     "UKSPIIncomeBandDonorStageTransform",
     "UK_SPI_INCOME_BAND_DONORS_STAGE_NAME",
@@ -1479,5 +1757,7 @@ __all__ = [
     "spi_income_band_donor_propensity",
     "spi_income_band_donor_seats",
     "spi_income_band_propensity",
+    "spi_income_band_region_shares",
+    "spi_income_band_sex_age_shares",
     "stack_spi_income_band_donors",
 ]

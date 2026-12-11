@@ -2614,10 +2614,11 @@ def _band_donor_funding_factors(
 def _band_donor_seating_inputs(
     frame, spi_tab: Path | None
 ) -> tuple[pd.DataFrame | None, dict[int, float] | None]:
-    """The tape's band propensities and the build year's Table 2.5 taxpayers.
+    """The stage's band target table and the build year's Table 2.5 taxpayers.
 
-    Built exactly as the stage builds them, from the verified licensed tape;
-    ``(None, None)`` without one.
+    Built exactly as the stage builds them, from the verified licensed tape
+    and the packaged Table 3.11 region shares; ``(None, None)`` without a
+    tape.
     """
 
     from microcosm.build.uk_runtime.spi_band_donors import (

@@ -669,7 +669,9 @@ _STAGE_HELPER_MODULES = {
         stochastic_assignment,
     ),
     # The band donors read HMRC's ITL band taxpayers as vendored facts and the
-    # donors' age model through spi_income (microcosm#931).
+    # donors' age model through spi_income (microcosm#931), and share each
+    # band's carriers over the region-tier areas geography_constants names
+    # (microcosm#1879).
     "spi_income_band_donors": (
         support_channel_names,
         float_tolerance,
@@ -677,6 +679,7 @@ _STAGE_HELPER_MODULES = {
         copy_id_table,
         *_FEED_FACT_MODULES,
         frs_take_up,
+        geography_constants,
         spi_income,
         frame_materialize,
         stochastic_assignment,

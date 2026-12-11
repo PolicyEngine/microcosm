@@ -1,0 +1,1166 @@
+{
+  "schema_version": 1,
+  "country": "uk",
+  "kind": "uk_vendored_ledger_facts",
+  "resource": "hmrc_spi_table_3_11_regional_top_range_rows.json",
+  "purpose": "HMRC Survey of Personal Incomes 2023-24, Table 3.11 (income and tax by sex, region and country): the open top range of total income, GBP 200,000 and over, for all taxpayers in each of the twelve region-tier areas (England's nine regions, Wales, Scotland and Northern Ireland), for taxpayers and total income. Consumed by the SPI income band donors (uk_runtime.spi_band_donors, microcosm#1879), which place each reserved band's donors across the regions by the share of the band each area's Pareto tail above GBP 200,000 holds, the tail's index set by the area's published mean income in the range.",
+  "consumers": [
+    "uk_runtime.spi_band_donors"
+  ],
+  "planned_consumers": [],
+  "policy": "Rows are copied verbatim from the pinned Chronicle consumer feed named in source_fact_feed; every value is a publisher-stated fact. Consumers declare their own arithmetic on these rows and never edit this file by hand: regenerate it with tools/vendor_uk_ledger_facts.py.",
+  "generator": {
+    "tool": "tools/vendor_uk_ledger_facts.py",
+    "version": 1
+  },
+  "source_fact_feed": {
+    "source_repo": "PolicyEngine/chronicle",
+    "source_commit": "e4d46c93112f69da0c9cea5ce89a43bd8adf0cf9",
+    "build": "build-bundle --suite uk -> build-consumer-artifact",
+    "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
+    "fact_row_count": 2160837,
+    "facts_sha256": "7a6a83b0396cce0662f7eadd1db343a6ab8793d2b74814c6bfcbc6ebe12f9297",
+    "manifest_sha256": "7488dbf86b546eafeacb2b560aeb09ca894353e7f25ee55efad614d62b660397"
+  },
+  "selections": [
+    {
+      "label": "spi_2023_24_table_3_11_region_tier_200000_and_over_rows",
+      "selector": {
+        "source_name": "hmrc",
+        "source_measure_id": [
+          "total_income_count",
+          "total_income_amount"
+        ],
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "geography_id": [
+          "E12000001",
+          "E12000002",
+          "E12000003",
+          "E12000004",
+          "E12000005",
+          "E12000006",
+          "E12000007",
+          "E12000008",
+          "E12000009",
+          "W92000004",
+          "S92000003",
+          "N92000002"
+        ],
+        "dimension_values": {
+          "sex": "all",
+          "total_income_lower_bound": 200000
+        },
+        "period_type": "tax_year"
+      },
+      "row_count": 24
+    }
+  ],
+  "row_count": 24,
+  "rows": [
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_6b01a6c75fefd457d7301511",
+      "semantic_fact_key": "ledger_semantic_fact_v2_f7739b5a402c67e5c5421809",
+      "source_record_id": "hmrc.spi_2324.table_3_11.north_east_all_band_200000_plus.total_income_amount",
+      "concept": "hmrc.spi_table_3_11_total_income_amount",
+      "measure_id": "total_income_amount",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000001",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "north_east_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 1570000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_7b85cdb0a8e535496124f754",
+      "semantic_fact_key": "ledger_semantic_fact_v2_dce2d315e88d7490d7999cdf",
+      "source_record_id": "hmrc.spi_2324.table_3_11.north_west_all_band_200000_plus.total_income_amount",
+      "concept": "hmrc.spi_table_3_11_total_income_amount",
+      "measure_id": "total_income_amount",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000002",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "north_west_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 8750000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_54a433e469f34f13755ac571",
+      "semantic_fact_key": "ledger_semantic_fact_v2_0615d5c1b747705893b3a22c",
+      "source_record_id": "hmrc.spi_2324.table_3_11.yorkshire_and_the_humber_all_band_200000_plus.total_income_amount",
+      "concept": "hmrc.spi_table_3_11_total_income_amount",
+      "measure_id": "total_income_amount",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000003",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "yorkshire_and_the_humber_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 5150000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_152018fd8cb712d420628a1f",
+      "semantic_fact_key": "ledger_semantic_fact_v2_3f70b50ead0b70682d74aec4",
+      "source_record_id": "hmrc.spi_2324.table_3_11.east_midlands_all_band_200000_plus.total_income_amount",
+      "concept": "hmrc.spi_table_3_11_total_income_amount",
+      "measure_id": "total_income_amount",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000004",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "east_midlands_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 5420000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_4dd9220de98f56cd64d5bf68",
+      "semantic_fact_key": "ledger_semantic_fact_v2_22743266a855a20f1524c9f4",
+      "source_record_id": "hmrc.spi_2324.table_3_11.west_midlands_all_band_200000_plus.total_income_amount",
+      "concept": "hmrc.spi_table_3_11_total_income_amount",
+      "measure_id": "total_income_amount",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000005",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "west_midlands_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 6530000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_70173748ad13d94d55310041",
+      "semantic_fact_key": "ledger_semantic_fact_v2_04601db09bc4eff882328602",
+      "source_record_id": "hmrc.spi_2324.table_3_11.east_of_england_all_band_200000_plus.total_income_amount",
+      "concept": "hmrc.spi_table_3_11_total_income_amount",
+      "measure_id": "total_income_amount",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000006",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "east_of_england_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 19400000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_924e506cf544190561041ef0",
+      "semantic_fact_key": "ledger_semantic_fact_v2_a9d8e63e0cfeed14cee62bdb",
+      "source_record_id": "hmrc.spi_2324.table_3_11.london_all_band_200000_plus.total_income_amount",
+      "concept": "hmrc.spi_table_3_11_total_income_amount",
+      "measure_id": "total_income_amount",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000007",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "london_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 88100000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_e2f3a41a7aa72e540d3060e1",
+      "semantic_fact_key": "ledger_semantic_fact_v2_2db6ffd1a6e2b10afd139a35",
+      "source_record_id": "hmrc.spi_2324.table_3_11.south_east_all_band_200000_plus.total_income_amount",
+      "concept": "hmrc.spi_table_3_11_total_income_amount",
+      "measure_id": "total_income_amount",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000008",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "south_east_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 39800000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_7fbc35a6c3a42fda36cca9e1",
+      "semantic_fact_key": "ledger_semantic_fact_v2_588e3194b358cbb1b9e017d5",
+      "source_record_id": "hmrc.spi_2324.table_3_11.south_west_all_band_200000_plus.total_income_amount",
+      "concept": "hmrc.spi_table_3_11_total_income_amount",
+      "measure_id": "total_income_amount",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000009",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "south_west_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 9030000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_09715a55979e1357b119b01c",
+      "semantic_fact_key": "ledger_semantic_fact_v2_323566d82ec061127220d834",
+      "source_record_id": "hmrc.spi_2324.table_3_11.northern_ireland_all_band_200000_plus.total_income_amount",
+      "concept": "hmrc.spi_table_3_11_total_income_amount",
+      "measure_id": "total_income_amount",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "N92000002",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "northern_ireland_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 1390000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_351e65add0d74b0dd1a9b0db",
+      "semantic_fact_key": "ledger_semantic_fact_v2_894da5b70ec7c358a19285dc",
+      "source_record_id": "hmrc.spi_2324.table_3_11.scotland_all_band_200000_plus.total_income_amount",
+      "concept": "hmrc.spi_table_3_11_total_income_amount",
+      "measure_id": "total_income_amount",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "S92000003",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "scotland_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 7120000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_51f05e7d7e0a1747f76cac74",
+      "semantic_fact_key": "ledger_semantic_fact_v2_c69f02bc3f23bcd424fc2cca",
+      "source_record_id": "hmrc.spi_2324.table_3_11.wales_all_band_200000_plus.total_income_amount",
+      "concept": "hmrc.spi_table_3_11_total_income_amount",
+      "measure_id": "total_income_amount",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "W92000004",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "wales_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 1670000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_2ca12cbc7dcfb1300af82699",
+      "semantic_fact_key": "ledger_semantic_fact_v2_09ba2fb7df78626c2557eb35",
+      "source_record_id": "hmrc.spi_2324.table_3_11.north_east_all_band_200000_plus.total_income_count",
+      "concept": "hmrc.spi_table_3_11_total_income_count",
+      "measure_id": "total_income_count",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000001",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "north_east_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 4000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_8553f12f7e4ae856d0877288",
+      "semantic_fact_key": "ledger_semantic_fact_v2_447cb208c794f432d7a10249",
+      "source_record_id": "hmrc.spi_2324.table_3_11.north_west_all_band_200000_plus.total_income_count",
+      "concept": "hmrc.spi_table_3_11_total_income_count",
+      "measure_id": "total_income_count",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000002",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "north_west_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 19000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_a15f9a49dfb826a7720287ea",
+      "semantic_fact_key": "ledger_semantic_fact_v2_216d13183f0993ce1ec4c35f",
+      "source_record_id": "hmrc.spi_2324.table_3_11.yorkshire_and_the_humber_all_band_200000_plus.total_income_count",
+      "concept": "hmrc.spi_table_3_11_total_income_count",
+      "measure_id": "total_income_count",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000003",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "yorkshire_and_the_humber_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 13000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_33bca25982649de9c4ae0a2f",
+      "semantic_fact_key": "ledger_semantic_fact_v2_5ab8b6b631067863c3b03315",
+      "source_record_id": "hmrc.spi_2324.table_3_11.east_midlands_all_band_200000_plus.total_income_count",
+      "concept": "hmrc.spi_table_3_11_total_income_count",
+      "measure_id": "total_income_count",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000004",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "east_midlands_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 13000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_ebc77ba417b69d0f808252db",
+      "semantic_fact_key": "ledger_semantic_fact_v2_a5411f1d80b4a1e91c2c506a",
+      "source_record_id": "hmrc.spi_2324.table_3_11.west_midlands_all_band_200000_plus.total_income_count",
+      "concept": "hmrc.spi_table_3_11_total_income_count",
+      "measure_id": "total_income_count",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000005",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "west_midlands_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 16000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_5497fe4bf17461b2249c5ad6",
+      "semantic_fact_key": "ledger_semantic_fact_v2_43e1a4d7c1856768e9662a9c",
+      "source_record_id": "hmrc.spi_2324.table_3_11.east_of_england_all_band_200000_plus.total_income_count",
+      "concept": "hmrc.spi_table_3_11_total_income_count",
+      "measure_id": "total_income_count",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000006",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "east_of_england_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 45000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_39019e3a878fe0d2467df829",
+      "semantic_fact_key": "ledger_semantic_fact_v2_e2d82913d5d8fab41c44bc97",
+      "source_record_id": "hmrc.spi_2324.table_3_11.london_all_band_200000_plus.total_income_count",
+      "concept": "hmrc.spi_table_3_11_total_income_count",
+      "measure_id": "total_income_count",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000007",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "london_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 150000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_99bf8d63baf6f0e6ff7b5560",
+      "semantic_fact_key": "ledger_semantic_fact_v2_07e12ac18ca703da039a0bc5",
+      "source_record_id": "hmrc.spi_2324.table_3_11.south_east_all_band_200000_plus.total_income_count",
+      "concept": "hmrc.spi_table_3_11_total_income_count",
+      "measure_id": "total_income_count",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000008",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "south_east_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 85000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_df7cfec088906987770101d1",
+      "semantic_fact_key": "ledger_semantic_fact_v2_239058fe33b10a46830de126",
+      "source_record_id": "hmrc.spi_2324.table_3_11.south_west_all_band_200000_plus.total_income_count",
+      "concept": "hmrc.spi_table_3_11_total_income_count",
+      "measure_id": "total_income_count",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "E12000009",
+        "level": "region",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "south_west_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 20000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_38cced9dd5cf5e3c0bc123f7",
+      "semantic_fact_key": "ledger_semantic_fact_v2_7ef97d5ff8f19f3c74ba6d2e",
+      "source_record_id": "hmrc.spi_2324.table_3_11.northern_ireland_all_band_200000_plus.total_income_count",
+      "concept": "hmrc.spi_table_3_11_total_income_count",
+      "measure_id": "total_income_count",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "N92000002",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "northern_ireland_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 4000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_ba66d68050941797f3ff47d0",
+      "semantic_fact_key": "ledger_semantic_fact_v2_c44a9d9db09d0f224ddf4248",
+      "source_record_id": "hmrc.spi_2324.table_3_11.scotland_all_band_200000_plus.total_income_count",
+      "concept": "hmrc.spi_table_3_11_total_income_count",
+      "measure_id": "total_income_count",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "S92000003",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "scotland_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 16000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_a17e56d3ccf1fc97c5d00551",
+      "semantic_fact_key": "ledger_semantic_fact_v2_5a9c7e3818bf8bc6edfb452c",
+      "source_record_id": "hmrc.spi_2324.table_3_11.wales_all_band_200000_plus.total_income_count",
+      "concept": "hmrc.spi_table_3_11_total_income_count",
+      "measure_id": "total_income_count",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "W92000004",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": null,
+        "end_date": null,
+        "basis": null
+      },
+      "layout": {
+        "record_set_id": "hmrc.spi_2324.table_3_11",
+        "groupby_dimension": "hmrc.total_income_band_by_sex",
+        "groupby_value_id": "wales_all_band_200000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "sex": "all",
+        "total_income_lower_bound": 200000
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "source_file": "Collated_Tables_3_1_to_3_11_2324.ods",
+        "source_sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+        "vintage": "spi_2023_24",
+        "raw_r2_key": "raw/hmrc/hmrc-spi-income-bands-2023-24/2024/ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e/Collated_Tables_3_1_to_3_11_2324.ods"
+      },
+      "value": 5000
+    }
+  ]
+}

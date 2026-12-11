@@ -2966,7 +2966,7 @@ stages:
   - household_source_id
   notes: "Stacks the SPI support channel as a keyed Bernoulli share (microcosm#931): a household is copied when its uniform, keyed on its own household id under the stage's seed and salt, falls below min(1, 10,000 times the sample fraction over the distinct source households entering the stage). Each household's uniform depends on its own id and the stage's seed and salt alone, and whether it is copied also on that probability. The denominator counts a source once however many geographic clones carry it, so every clone draws at the same probability on its own ids, and each clone's copy count is binomial with mean min(10,000 times the sample fraction, its source households). A stage-local declaration gates the zero-weight synthetic households at the share of the household rows entering the stage plus the repo's four-sigma binomial band. The stage then allocates prior mass with exact national conservation within each region, and within each geographic clone where the frame carries household_clone_index, split by whether the household has a member at or over State Pension age (the engine's at the build instant): the SPI channel takes 50 percent of the stratum mass of households without one and pension_age_share of those with one. A stratum with base mass and no SPI copy refuses the stage at every clone count: a geographic clone's stratum that the share left without a copy is never given its base mass back, which would leave that clone short of its SPI share, so it refuses as a one-clone spine's stratum would (microcosm#931). The channel's households are drawn unweighted with one weight per stratum, and their adults carry incomes drawn from the SPI tape, mostly taxpayers' on the 2022-23 tape, so a region-only allocation gave the channel more pension-age mass than the FRS design gives pension-age households (microcosm#1069). The 2023-24 tape adds a supplementary sample of State Pension recipients, most of them not taxpayers (microcosm#1879)."
 - stage: spi_income_band_donors
-  survey: Survey of Personal Incomes Public Use Tape 2023-24 and HMRC Income Tax liabilities statistics July 2026 Table 2.5
+  survey: Survey of Personal Incomes Public Use Tape 2023-24, HMRC Income Tax liabilities statistics July 2026 Table 2.5 and SPI 2023-24 Table 3.11
   source: Reserved SPI support households for the HMRC Table 2.5 total-income bands from GBP 200,000, stacked at the published band taxpayer count over the donors per band (PolicyEngine/chronicle#280 lane).
   grain: household
   artifacts:
@@ -2990,6 +2990,11 @@ stages:
     resource: hmrc_itl_taxpayer_counts.json
     format: json
     runtime_sha256_required: true
+  - role: band_region_counts
+    kind: public_aggregate_reference
+    resource: hmrc_spi_table_3_11_regional_top_range_rows.json
+    format: json
+    runtime_sha256_required: true
   operations:
   - kind: stack_income_band_donor_households
     taxpayer_count_resource: hmrc_itl_taxpayer_counts.json
@@ -3008,7 +3013,11 @@ stages:
     candidate_population: raw FRS base channel claimants and partners (is_uc_claimant) aged 16 and over
     candidate_order: person_id ascending breaks equal draw keys
     draw: 'weighted_without_replacement_identity_keyed within each geographic clone (a spine without household_clone_index is one clone): Efraimidis-Spirakis keys log(u) / (household weight x propensity) on stable_identity_uniforms(person_id, seed, salt:band); the largest keys are seated, one carrier per household, the highest band first'
-    propensity: SPI 2023-24 FACT-weighted band share by region, sex and age band
+    propensity: 'target share of the band in the candidate''s region, sex and age band (the region''s share x the sex and age band''s share) over the candidates'' household weight in that cell within the candidate''s geographic clone'
+    region_share_resource: hmrc_spi_table_3_11_regional_top_range_rows.json
+    region_share_period: 2023
+    region_share: 'each region-tier area''s Table 3.11 taxpayers N and total income Y from GBP 200,000; a Pareto tail from 200,000 with index a = m / (m - 200,000), m = Y / N; the area''s band taxpayers N x ((200,000 / lower) ** a - (200,000 / upper) ** a), the open band without the upper term; a region''s share is its band taxpayers over the twelve areas'' sum'
+    sex_age_share: 'SPI 2023-24 FACT-weighted national share of the band by sex and age band, composites at their drawn ages; a record without a sex is left out'
     tape_preparation: 'as hmrc_spi_income_spine prepares the tape: its stage-1 seed and draw_spi_donor_ages_by_population'
     tape_preparation_seed: 42
     seed: 3
@@ -3047,7 +3056,7 @@ stages:
   - household_source_id
   nonnegative_outputs:
   - spi_income_band_donor_lower_bound
-  notes: Reserves SPI-channel households for every Table 2.5 band from GBP 200,000 so the top of the income distribution has support before calibration. A band seats enough donors that none starts above the maximum weight and never fewer than the minimum, at equal weights of the build tax year's published taxpayers over the band's count. Carriers are FRS adults seated by identity-keyed draws on household weight times the tape's own band propensity given region, sex and age band; their households are copied whole at clone index 2 with the synthetic flag. The mass the donors carry is taken in proportion from the households of each donor's region, so the national total and every region's mass are unchanged (microcosm#1063). On a clone-first spine each geographic clone seats its own donors by the same walk, and every clone takes the same seats, sized against the eligible households counted in distinct source households. Each donor weighs its band's weight over the clone count, and each clone's regions fund their own donors at the clone's own mass scale, the smallest its own regions allow, so a clone is funded as a one-clone spine funds it (microcosm#1815); a spine without household_clone_index is one clone (microcosm#931). The income stage gives every carrier a band-conditional draw from the tape (resample_band_donor_leaves).
+  notes: Reserves SPI-channel households for every Table 2.5 band from GBP 200,000 so the top of the income distribution has support before calibration. A band seats enough donors that none starts above the maximum weight and never fewer than the minimum, at equal weights of the build tax year's published taxpayers over the band's count. Carriers are FRS adults seated by identity-keyed draws on household weight times their cell's target share of the band over the candidates' household weight in the cell; a cell's target share is the band's region share from Table 3.11 (a Pareto tail fitted to each region-tier area's published taxpayers and income from GBP 200,000) times the tape's national share of the band by sex and age band, since the tape's composite records carry no region (microcosm#1879); their households are copied whole at clone index 2 with the synthetic flag. The mass the donors carry is taken in proportion from the households of each donor's region, so the national total and every region's mass are unchanged (microcosm#1063). On a clone-first spine each geographic clone seats its own donors by the same walk, and every clone takes the same seats, sized against the eligible households counted in distinct source households. Each donor weighs its band's weight over the clone count, and each clone's regions fund their own donors at the clone's own mass scale, the smallest its own regions allow, so a clone is funded as a one-clone spine funds it (microcosm#1815); a spine without household_clone_index is one clone (microcosm#931). The income stage gives every carrier a band-conditional draw from the tape (resample_band_donor_leaves).
 - stage: hmrc_spi_income_spine
   survey: Survey of Personal Incomes Public Use Tape 2023-24 and HMRC Personal Incomes Tables 3.6/3.7 2023-24
   source: https://assets.publishing.service.gov.uk/media/69f1f12d2fae53a03709682f/Collated_Tables_3_1_to_3_11_2324.ods

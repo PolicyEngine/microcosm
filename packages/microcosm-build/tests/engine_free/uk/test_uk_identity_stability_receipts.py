@@ -4024,9 +4024,7 @@ def _e4_propensity() -> pd.DataFrame:
                 "gender": gender,
                 "age_band": lower,
                 "band": band,
-                "band_weight": 1.0,
-                "cell_weight": 10.0,
-                "propensity": 0.1,
+                "target_share": 0.1,
             }
             for region in _E4_REGIONS
             for gender in ("MALE", "FEMALE")
