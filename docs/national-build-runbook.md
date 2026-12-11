@@ -9,7 +9,7 @@ countries:
 | --- | --- | --- | --- |
 | 1. The build and its checks | Builds the dataset, then certifies it: runs every data check and writes the certification record and the release directory | the country's builder, then `tools/certify_build.py <build folder>` | Microcosm |
 | 2. Upload and promotion | Checks the release directory against the release contract, runs a basic simulation, hands the build to the emitter, and later makes it the release's current build | `microcosm-publish-release-build`, and `microcosm-promote-release-build` | Microcosm and the emitter |
-| 3. .py's certification | Pins a published build in policyengine.py's bundle | policyengine.py's `certify-data` (for the UK, through `tools/certify_uk_cut_in_policyengine_py.py`) | policyengine.py |
+| 3. .py's certification | Pins a published build in policyengine.py's bundle | policyengine.py's `scripts/bundle.py certify-build`, from a policyengine.py checkout | policyengine.py |
 
 Step 1 runs every data check. For a build it certified, step 2 checks only
 that the files are complete and unchanged and that the build loads and
@@ -793,69 +793,28 @@ not be current to be pinned: the certificate pins one build, read from its
 folder at the Hugging Face commit that published it
 (`hf://dataset/<repository>@<commit>/releases/<release>/<build>/release_manifest.json`).
 
-**US.** Run policyengine.py's `certify-data` from a policyengine.py checkout,
-as policyengine.py's own docs describe. Microcosm has no helper for it.
-
-**UK.** `tools/certify_uk_cut_in_policyengine_py.py` does the mechanical part
-on a new branch from policyengine.py's `main`:
+Both countries are certified the same way, with policyengine.py's
+`scripts/bundle.py certify-build`, run from a policyengine.py checkout. It
+checks each build not made with the target model version against that
+version, certifies the national build with its regional route through
+`certify-data`, regenerates everything derived from the bundle and, with
+`--push --open-pr`, opens a draft pull request; it never merges or
+releases:
 
 ```bash
-uv run --no-sync python tools/certify_uk_cut_in_policyengine_py.py \
-  --national-build uk-frs-calibration-attempt-<ts>-<id> \
-  (--dense-build <local-area build> | --keep-regional-release | --area-coded-national-uri <uri> | --drop-regional-release) \
-  --pepy-repo <your clone of PolicyEngine/policyengine.py> \
-  [--national-data-commit <commit>] [--dense-data-commit <commit>] \
-  [--max-load1 <load>] [--min-free-gb <GB>] [--push --open-pr]
+python scripts/bundle.py certify-build --country <us|uk> \
+  --national-build <national build> \
+  --local-area-build <local-area build> \
+  --push --open-pr
 ```
 
-Builds are named as `releases.json` names them: the national build in
-`microcosm-uk-2024-25-national` and the local-area build in
-`microcosm-uk-2024-25-dense`. Each build is certified from its folder at the
-commit that published it, which the script asks the Hub for: the last commit
-of the build's `release_manifest.json` on `main`, since a build folder never
-changes. To pin another commit that holds the folder, such as the `commit`
-that `microcosm-publish-release-build` printed, pass `--national-data-commit`
-or `--dense-data-commit`: a full 40-character commit in `main`'s history.
-`--keep-regional-release` reads the local-area build at the folder and commit
-the current bundle pins. `--resume-worktree` continues an earlier attempt's
-worktree, and refuses one whose modified bundle pins another national commit
-or routes regions elsewhere than this run would (including nowhere), because
-the first attempt's rewrite already moved the constants to its own builds.
-The policyengine.py base (`--base-ref`) must read
-builds in their own folders (`read_build_folder`, policyengine.py#683); a base
-without it refuses before anything is downloaded.
-
-Each heavy step first checks the host: 55 GB of free disk by default
-(`--min-free-gb`), and no load limit unless `--max-load1` sets one.
-
-Before writing anything, it refuses:
-
-- a build another writer is already certifying: an open pull request that
-  names the build, or any open pull request or branch whose name contains
-  `certify-uk-<id>`. If it cannot read either listing, it refuses;
-- a build that `releases.json` at `main`, downloaded afresh, does not list or
-  has withdrawn;
-- a manifest that names another release or build;
-- a local-area build made with another policyengine-uk, naming the routes
-  ([UK local-area builds](#uk-local-area-builds)), and a kept local-area
-  release in `populace-uk-private` that is not a build in its own folder.
-
-Then it runs, in order: `certify-data` at the national build's own model,
-with each build's folder manifest at its commit (the certificate follows the
-bundle's shared core pin, `core_binding: bundle_pin`; `--core-version` binds
-it to one core instead); `uv lock` and `release_lock.py`;
-`generate --include-tros`; policyengine.py's certified-constant rewrite plus
-the local-area build's name and commit; the household snapshots;
-`check --published-spm --include-tros --strict-tros`; the Universal Credit
-floor; and the tests. It commits, and pushes and opens a draft pull request
-only when asked. The pull request body lists what needs a person: the
-Universal Credit floor acceptance, any dataset overlays certification
-dropped, warnings and failing tests.
-
-The commit and the pull request body credit only the git identity that
-commits. An agent session adds its own credit with
-`--co-author "Claude Opus 5.5 <noreply@anthropic.com>"` (repeatable) and
-`--pr-body-footer "🤖 Generated with [Claude Code](https://claude.com/claude-code)"`.
+Builds are named as `releases.json` names them. For a new model release
+you usually run nothing: policyengine.py's scheduled workflow checks each
+country's newest model release twice a week and opens the pull request
+itself. The other regional routes and every option are in policyengine.py's
+[Certifying a build](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#certifying-a-build),
+[Regional routes](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#regional-routes) and
+[Microcosm certification runbook](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/runbooks/microcosm-certification.md).
 
 ## UK local-area builds
 
@@ -945,16 +904,14 @@ before a local-area build on that version exists. There are four routes:
    model, skipping stored columns the model no longer defines; inputs added
    since take their defaults in area runs, and the mismatch record lists
    them. National figures are unaffected, but an area breakdown of a reform
-   that works through any of those inputs would be wrong. Pass
-   `--accept-regional-model-mismatch "<who accepted it and why>"`,
-   `--audited-by "<who ran the audit>"` (it appears in policyengine.py's
-   public bundle) and at least one `--regional-limitation "<text>"` to
-   `tools/certify_uk_cut_in_policyengine_py.py`. It then downloads every
-   local-area H5 from the build's folder at its commit, checks its SHA-256,
-   runs policyengine.py's `scripts/audit_regional_input_surface.py` in the
-   certification worktree, and refuses evidence that is not relative to the
-   build (schema 2) or that drops a stored column. There is no override for
-   a dropped column. The audit and `certify-data` need `uv` and PyPI.
+   that works through any of those inputs would be wrong. `certify-build`
+   checks the local-area build against the model version first, so a
+   recorded mismatch is needed only when that check can't be run. The audit,
+   and the `certify-data` options that record the mismatch, are in
+   policyengine.py's
+   [An older local-area build, on an accepted mismatch](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#an-older-local-area-build-on-an-accepted-mismatch).
+   Certification refuses any stored column the target model drops; there
+   is no override.
 3. **Drop routing.** The simulation service then cannot serve the UK
    default's constituency and local-authority runs.
 4. **An enhanced-FRS release that claims the version.** This needs a new

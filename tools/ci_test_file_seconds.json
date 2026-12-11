@@ -255,7 +255,6 @@
   "packages/microcosm-build/tests/engine_free/shared/test_transport_weight_quality.py": 1.5,
   "packages/microcosm-build/tests/engine_free/shared/test_weighted_quantiles.py": 0.8,
   "packages/microcosm-build/tests/engine_free/shared/test_worker_pool.py": 140.4,
-  "packages/microcosm-build/tests/engine_free/uk/test_certify_uk_cut_in_policyengine_py.py": 2.8,
   "packages/microcosm-build/tests/engine_free/uk/test_modal_rebuild_uk_chronicle_artifact.py": 0.0,
   "packages/microcosm-build/tests/engine_free/uk/test_resolve_uk_reference.py": 0.1,
   "packages/microcosm-build/tests/engine_free/uk/test_run_uk_cut.py": 6.1,
