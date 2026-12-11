@@ -1,9 +1,23 @@
 # Survey-to-survey backcast: registration (draft)
 
 This document registers the test that gates any change to the default
-future-year projection method. It is a draft for review. Nothing it describes
-has run, and no run starts until the review, the pass rule and the compute are
-approved (see "Before any run").
+future-year projection method. It is a draft for review. The scored run, the
+one that scores methods for the gate, has not run, and it starts only after
+the review, the pass rule and the compute are approved (see "Before the scored
+run"). No score has been set against a tolerance or a pass rule; neither
+exists yet. Two checking runs on 2026-12-11 used the pinned files for income
+years 2022, 2023 and 2025:
+
+- The reader run read each file once with `read_asec_year_frame`, refused
+  none, measured the inputs and actuals for 2022 → 2025 and 2022 → 2023, and
+  projected each pair with uniform growth per capita to compare its factors
+  with step 0b's. It scored nothing.
+- Step 0b (microcosm#1949) scored both candidates, static aging and uniform
+  growth per capita, on 2022 → 2025, this registration's pair for the other
+  rows, and on 2022 → 2023, to check the harness's floating-point scores
+  against exact arithmetic. Of the scores, it reported only the gaps between
+  the two; the largest was 1.78e-15. The scores themselves stay in that run's
+  record and are not published.
 
 The test projects one CPS ASEC income year to a later one with each candidate
 method and scores each projection against the later year, measured the same
@@ -106,7 +120,7 @@ years. This needs the replicate-weight files pinned beside the two income
 years. The variance formula, the multiple of the standard error and the file
 pins are fixed in the registration review; no tolerance value is set here.
 
-## Pass rule (proposed; Max approves it before any run)
+## Pass rule (proposed; Max approves it before the scored run)
 
 A candidate replaces the default only if it beats the default on the
 registered Social Security count and average rows, by more than the
@@ -114,7 +128,7 @@ tolerance. The known-wrong control must miss at least one of those rows by
 more than its tolerance; if it does not, the test has no power and the change
 stops.
 
-## Before any run
+## Before the scored run
 
 1. Pin income year 2018 (ASEC 2019) the way the other years are pinned,
    with its pension source amounts (`PEN_VAL1`, `PEN_VAL2`): main pins
@@ -125,7 +139,8 @@ stops.
 3. Review this registration (an independent reviewer), then fix the
    tolerance rule.
 4. Max approves the pass rule.
-5. Compute is authorized; the run is a backcast and runs nowhere until then.
+5. Compute is authorized; the scored run is a backcast and runs nowhere until
+   then.
 
 ## Limits
 

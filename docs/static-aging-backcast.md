@@ -700,12 +700,13 @@ The planned gate:
   error.
 
 Not built yet: the registered statistic, tolerances and negative-control
-check, a rate metric, and a scored run. The reader for one CPS ASEC year
-(`read_asec_year_frame` in `us_runtime/survey_backcast.py`) and the inputs
-and actuals it measures are built and tested on synthetic files only; no
-real CPS ASEC file has been read here. The harness reports mean and maximum absolute log growth error by
-metric, per method and on common rows; the registration chooses among them
-before any run.
+check, a rate metric, and the scored run that gates a method. The reader for
+one CPS ASEC year (`read_asec_year_frame` in `us_runtime/survey_backcast.py`)
+and the inputs and actuals it measures are tested on synthetic files. Two
+checking runs also read the pinned files for income years 2022, 2023 and 2025
+and refused none; the registration's opening says what each did. The harness
+reports mean and maximum absolute log growth error by metric, per method and
+on common rows; the registration chooses among them before the scored run.
 
 ## Older Microcosm bases
 
