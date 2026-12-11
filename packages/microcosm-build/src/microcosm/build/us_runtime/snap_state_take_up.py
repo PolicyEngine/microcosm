@@ -31,13 +31,15 @@ one value for the year, so a unit counts toward a state's average month in
 proportion to the months it would receive a benefit (microcosm#1713). The
 builder passes ``benefit_month_share``, the share of the year's twelve months
 with a positive ``snap_if_takes_up``. A unit with no such month is outside
-the domain, and the rate prior, the count calibration and the diagnostics
-all weigh a unit by its weight times its share (``snap_month_weight``).
-Without it, the share is the December eligibility flag, the stage's earlier
-basis: a unit eligible in December counted as a whole household, and a unit
-eligible only earlier in the year kept its drawn flag outside the count. Persons targets are deliberately absent: the
-real SNAP assistance unit is often a subset of the SPM unit, so a person
-count over taker-unit members overcounts FNS participants by roughly half.
+the domain, and the rate prior, the count calibration and the diagnostics all
+weigh a unit by its weight times its share (``snap_month_weight``). Without
+it, the share is the December eligibility flag, the stage's earlier basis: a
+unit eligible in December counted as a whole household, and a unit eligible
+only earlier in the year kept its drawn flag outside the count. The stage
+fills to household counts only. FNS average monthly persons is a
+weight-calibration target (``snap_persons``, microcosm#1843) over the
+SNAP-unit members of these units, so it moves weight between taker units
+rather than choosing them.
 
 **Fill order by liquid assets** (microcosm#1712 part 2). Where the builder
 passes ``fill_propensity``, each unit's stable draw is divided by its

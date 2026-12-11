@@ -937,6 +937,7 @@
             "SSUID",
             "PNUM",
             "MONTHCODE",
+            "ERESIDENCEID",
             "WPFINWGT",
             "TAGE",
             "ESEX",
@@ -950,6 +951,7 @@
             "TINC_STMF",
             "TINC_BOND",
             "TINC_RENT",
+            "RSNAP_YRYN",
             "TJB1_MSUM",
             "TJB2_MSUM",
             "TJB3_MSUM",
@@ -1134,7 +1136,8 @@
             "is_married",
             "count_under_18",
             "count_under_6",
-            "household_size"
+            "household_size",
+            "snap_reported"
           ],
           "predictor_mapping": {
             "employment_income": "12 * sum(TJB1_MSUM..TJB7_MSUM)",
@@ -1149,7 +1152,8 @@
             "is_married": "EMS == 1",
             "count_under_18": "household count(TAGE < 18)",
             "count_under_6": "household count(TAGE < 6)",
-            "household_size": "household count(PNUM)"
+            "household_size": "household count(PNUM)",
+            "snap_reported": "December household (SSUID, ERESIDENCEID) any(RSNAP_YRYN == 1)"
           },
           "targets": {
             "bank_account_assets": "TVAL_BANK",
@@ -2333,7 +2337,7 @@
       "outputs": [
         "takes_up_snap_if_eligible"
       ],
-      "notes": "Anchored count-calibration to FNS state caseloads (microcosm #372), following the medicaid_take_up pattern at SPM-unit grain. Reported recipients always take up; the fill draws at an in-build state rate (FNS average-monthly household count over weighted modeled-eligible units, an assignment prior, never cited as provenance) and is greedily calibrated to the FNS FY2024 state counts among eligible non-anchored units. Caseload semantics are fiscal-year average-monthly stocks - the same rows the snap_households weight-calibration targets compile from, so the seed and the calibration objective agree. The flag is one value for the year, so each unit counts by its weight times the share of the year's months with a positive snap_if_takes_up (snap_month_weight, microcosm #1713); units with no such month are outside the domain. CPS receipt underreporting is strongly state-dependent, so the national snap_take_up fill leaves the worst-underreporting states short of taker households no reweighting can recover. The assign operation deliberately carries no eligibility mask: off-domain units keep a draw-based propensity so eligibility-expanding reforms do not inherit a hard-coded zero response. The fill draw is the stable draw divided by a relative take-up propensity for the unit's household liquid-asset band (snap_fill_draw, microcosm #1712 part 2), measured in-build from the 2023 SIPP December households under 200% of poverty in the states whose BBCE has no asset test, as receipt in each asset band over the receipt expected at its households' income-band rates; it is an assignment order, never cited as a sourced rate, and the counts calibrated to are unchanged. States whose FNS count meets or exceeds modeled eligible weight saturate (all eligible units take up) and are recorded as saturated in diagnostics, not failed. Persons caseloads are deliberately untargeted: the SNAP assistance unit is often a subset of the SPM unit, so member counts overcount FNS participants by roughly half."
+      "notes": "Anchored count-calibration to FNS state caseloads (microcosm #372), following the medicaid_take_up pattern at SPM-unit grain. Reported recipients always take up; the fill draws at an in-build state rate (FNS average-monthly household count over weighted modeled-eligible units, an assignment prior, never cited as provenance) and is greedily calibrated to the FNS FY2024 state counts among eligible non-anchored units. Caseload semantics are fiscal-year average-monthly stocks - the same rows the snap_households weight-calibration targets compile from, so the seed and the calibration objective agree. The flag is one value for the year, so each unit counts by its weight times the share of the year's months with a positive snap_if_takes_up (snap_month_weight, microcosm #1713); units with no such month are outside the domain. CPS receipt underreporting is strongly state-dependent, so the national snap_take_up fill leaves the worst-underreporting states short of taker households no reweighting can recover. The assign operation deliberately carries no eligibility mask: off-domain units keep a draw-based propensity so eligibility-expanding reforms do not inherit a hard-coded zero response. The fill draw is the stable draw divided by a relative take-up propensity for the unit's household liquid-asset band (snap_fill_draw, microcosm #1712 part 2), measured in-build from the 2023 SIPP December households under 200% of poverty in the states whose BBCE has no asset test, as receipt in each asset band over the receipt expected at its households' income-band rates; it is an assignment order, never cited as a sourced rate, and the counts calibrated to are unchanged. States whose FNS count meets or exceeds modeled eligible weight saturate (all eligible units take up) and are recorded as saturated in diagnostics, not failed. The stage fills to household counts only; FNS average monthly persons is a weight-calibration target (snap_persons, microcosm #1843) over the SNAP-unit members of these units, so it moves weight between taker units rather than choosing them."
     },
     {
       "stage": "relationship_inputs",
