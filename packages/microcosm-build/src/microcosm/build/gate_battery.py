@@ -623,6 +623,8 @@ class GateOutcome:
 #: evidence could not be attested, whether the gate passed or failed
 #: (:func:`_resolve_entry`). A result carrying one is a gate that could not
 #: measure, or whose measurement cannot be attested, not a measured failure.
+#: The UK release contract, which does not import this shard, mirrors the set
+#: as ``microcosm.data.contract._UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS``.
 _FAIL_CLOSED_DETAIL_KEYS = frozenset(
     {"evaluation_error", "evidence_error", "returned_type", "returned_gate"}
 )
