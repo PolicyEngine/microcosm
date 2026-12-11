@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.gates import EXPLICIT_KIND, FitWeightRecord
+from microcosm.build.logit_level import logit_level
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import (
     integer_record_keys,
@@ -110,6 +111,10 @@ from microcosm.build.uk_runtime.support_clip import (
     UKSupportClipReceipt,
     UKSupportClipResult,
     support_clip_to_donor_with_receipt,
+)
+from microcosm.build.uk_runtime.take_up_contract import (
+    UKTakeUpContract,
+    load_uk_take_up_contract,
 )
 from microcosm.frame import Frame
 from microcosm.frame.rules import assert_rules_engine_country
@@ -615,15 +620,31 @@ UK_LCFS_PETROL_SHARE = "petrol_share_of_road_fuel"
 #: Guarantee prepayment discount, July 2023 to March 2024
 #: (PolicyEngine/policyengine-uk#2098; microcosm#1110, uk-data#539).
 UK_LCFS_PREPAYMENT_METER_COLUMN = "uses_energy_prepayment_meter"
-IMPUTE_PREPAYMENT_METER_KIND = "impute_prepayment_meter"
-#: What a household last put on a prepayment key or meter (LCF questions
-#: ELECMETER, GASMETER and GEMETER, asked only of households that pay by
-#: prepayment meter): b1751 electricity, b1701 gas, b233 a combined gas and
-#: electricity meter, and the diary's slot-meter lines c45114 (electricity)
-#: and c45214 (gas). A household with any of them positive prepays; one with
-#: none pays by account or direct debit, or did not say (microcosm#1110).
-UK_LCFS_PREPAYMENT_CODES = ("b1751", "b1701", "b233", "c45114", "c45214")
-UK_LCFS_PREPAYMENT_RULE = "key_or_meter_payment_positive"
+#: The declared step that draws a household flag from the LCFS (microcosm#1110,
+#: made general in microcosm#2040). The donor's flag is set where any of the
+#: step's declared LCF codes is positive; a weighted regime-gated QRF on the
+#: stage's predictors, and on any extra ones the step declares, fits it, and
+#: each recipient's flag takes uniforms keyed on its household id.
+IMPUTE_LCFS_FLAG_KIND = "impute_lcfs_flag"
+UK_LCFS_FLAG_RULE = "any_code_positive"
+#: The one extra predictor a flag step may declare (microcosm#2040): the age
+#: of the household's oldest member, from the LCF person file's a005p and the
+#: frame's person ages, in bands that start at each declared edge (band 0 is
+#: below the first edge).
+UK_LCFS_OLDEST_PERSON_AGE_BAND = "oldest_person_age_band"
+UK_LCFS_OLDEST_PERSON_AGE = "oldest_person_age"
+UK_LCFS_PERSON_AGE_CODE = "a005p"
+#: The TV licence step's level (microcosm#2040): the gate's probabilities of
+#: paying for a licence move by one logit shift, so that the paid licences are
+#: the BBC's holding share of all households less the free licences, and the
+#: households without a licence split into those that need none and those
+#: that evade at the BBC's shares.
+UK_TV_LICENCE_LEVEL_RULE = "bbc_licence_holding"
+#: The engine inputs the TV licence step writes. policyengine-uk reads
+#: household_owns_tv as whether the household needs a licence (watches or
+#: records live TV or uses BBC iPlayer: tv_licence_required) and
+#: would_evade_tv_licence_fee as whether it evades the fee.
+UK_TV_LICENCE_INPUT_COLUMNS = ("household_owns_tv", "would_evade_tv_licence_fee")
 #: Each vehicle is zero-emission at the licensed-car share; the rate is one
 #: minus that share (microcosm#1278).
 UK_LCFS_ICE_SHARE_RULE = "per_car_zero_emission_share"
@@ -708,16 +729,22 @@ UK_LCFS_DEFAULT_SUPPORT_CLIP_EXEMPT = frozenset(
 #: which policyengine-uk#1896 deprecates (uk-data#486, microcosm#1095).
 UK_LCFS_HOUSEHOLD_COUNT_ADULT_AGE = 18
 UK_LCFS_HOUSEHOLD_COUNT_PREDICTORS = ("household_adult_count", "household_child_count")
+#: The engine's share of the year a household's free TV licence covers: someone
+#: aged 75 or over on Pension Credit. The licence step does not draw these
+#: households (microcosm#2040).
+UK_TV_LICENCE_FREE_SHARE_VARIABLE = "tv_licence_free_licence_share"
 #: The engine variables the stage materializes on the recipient: the four
 #: QRF income predictors and the HBAI deductions that, added back to the HBAI
 #: net income, give the recipient's gross income. That only bands the NEED
 #: energy rake, on the concept the donor bands on (LCFS p344p; microcosm#1164).
+#: Last, the free TV licence share the licence step reads (microcosm#2040).
 UK_LCFS_CONSUMPTION_ENGINE_PREDICTORS = (
     "employment_income",
     "self_employment_income",
     "private_pension_income",
     UK_HBAI_NET_INCOME_VARIABLE,
     *UK_HBAI_GROSS_INCOME_DEDUCTIONS,
+    UK_TV_LICENCE_FREE_SHARE_VARIABLE,
 )
 UK_LCFS_CONSUMPTION_PREDICTORS = (
     "household_adult_count",
@@ -893,6 +920,7 @@ UK_LCFS_CONSUMPTION_OUTPUT_COLUMNS = (
     *UK_LCFS_CONSUMPTION_TARGET_COLUMNS,
     "has_fuel_consumption",
     UK_LCFS_PREPAYMENT_METER_COLUMN,
+    *UK_TV_LICENCE_INPUT_COLUMNS,
     *UK_LCFS_ENERGY_KWH_OUTPUTS,
     *UK_LCFS_EXCISE_DECLARED_OUTPUTS,
 )
@@ -957,7 +985,8 @@ class UKLCFSConsumptionResult:
     support_clip: UKSupportClipReceipt
     donor_uprating: Mapping[str, Any] | None = None
     fuel_flag: Mapping[str, Any] | None = None
-    prepayment_meter: Mapping[str, Any] | None = None
+    #: Each declared flag step's receipt, by the flag it draws (microcosm#2040).
+    flags: Mapping[str, Mapping[str, Any]] | None = None
     donor_energy_split: Mapping[str, Any] | None = None
     bus_pricing: Mapping[str, Any] | None = None
     energy_pricing: Mapping[str, Any] | None = None
@@ -985,8 +1014,8 @@ class UKLCFSConsumptionResult:
             evidence["donor_uprating"] = dict(self.donor_uprating)
         if self.fuel_flag is not None:
             evidence["has_fuel_consumption"] = dict(self.fuel_flag)
-        if self.prepayment_meter is not None:
-            evidence[UK_LCFS_PREPAYMENT_METER_COLUMN] = dict(self.prepayment_meter)
+        for output, receipt in (self.flags or {}).items():
+            evidence[output] = dict(receipt)
         if self.donor_energy_split is not None:
             evidence[UK_LCFS_ENERGY_SPLIT_RECEIPT] = dict(self.donor_energy_split)
         if self.bus_pricing is not None:
@@ -1046,6 +1075,9 @@ class UKLCFSConsumptionStageTransform:
     nts_vehicle_tab_path: str | Path | None = None
     nts_household: pd.DataFrame | None = None
     nts_vehicle: pd.DataFrame | None = None
+    #: The take-up contract a levelled flag reads its rates from; the checked-in
+    #: one when none is given (microcosm#2040).
+    contract: UKTakeUpContract | None = None
     last_fit_weight_records: tuple[FitWeightRecord, ...] | None = field(
         default=None,
         init=False,
@@ -1105,6 +1137,7 @@ class UKLCFSConsumptionStageTransform:
         uprating_factors, uprating_receipt = lcfs_donor_uprating(self.stage)
         energy = lcfs_energy_pricing(self.stage)
         shares = lcfs_donor_shares(self.stage)
+        flag_steps = lcfs_flag_operations(self.stage)
         donor = clean_lcfs_consumption_table(
             lcfs_person,
             lcfs_household,
@@ -1112,6 +1145,7 @@ class UKLCFSConsumptionStageTransform:
             energy=energy,
             donor_rake_iterations=_donor_energy_rake_iterations(self.stage),
             shares=shares,
+            flags=flag_steps,
         )
         require_refused_unmapped_codes(self.stage)
         donor, donor_floor_receipt = floor_negative_donor_consumption(
@@ -1179,12 +1213,20 @@ class UKLCFSConsumptionStageTransform:
         household_draws, shares_outside = clip_excise_shares(
             clip_result.clipped, shares, sources=sources
         )
-        prepayment = lcfs_prepayment_meter(
-            self.stage,
+        flag_draws = lcfs_flags(
+            flag_steps,
             donor=donor,
-            recipient=recipient,
+            recipient=(
+                recipient.assign(
+                    **{UK_LCFS_OLDEST_PERSON_AGE: frame_oldest_person_age(frame)}
+                )
+                if declares_oldest_person_age(flag_steps)
+                else recipient
+            ),
             household_ids=frame.table("household")["household_id"].to_numpy(),
             weights=weights,
+            contract=self.contract,
+            sources=sources,
         )
         # The draw's own parts that later steps re-level, for the recomposed
         # totals (microcosm#1113).
@@ -1335,8 +1377,9 @@ class UKLCFSConsumptionStageTransform:
         household["has_fuel_consumption"] = recipient["has_fuel_consumption"].to_numpy(
             dtype=bool
         )
-        if prepayment is not None:
-            household[UK_LCFS_PREPAYMENT_METER_COLUMN] = prepayment.flags
+        for draw in flag_draws:
+            for column, values in draw.columns.items():
+                household[column] = values
         if energy_kwh is not None:
             for column in UK_LCFS_ENERGY_KWH_OUTPUTS:
                 household[column] = energy_kwh[column].to_numpy(dtype=float)
@@ -1369,7 +1412,7 @@ class UKLCFSConsumptionStageTransform:
         self.last_fit_weight_records = (
             *imputation.fit_weight_records,
             *incidence.fit_weight_records,
-            *(() if prepayment is None else prepayment.fit_weight_records),
+            *(record for draw in flag_draws for record in draw.fit_weight_records),
             *(() if gas_payers is None else gas_payers.fit_weight_records),
             *(() if gambling is None else gambling.fit_weight_records),
         )
@@ -1378,7 +1421,7 @@ class UKLCFSConsumptionStageTransform:
             support_clip=clip_result.receipt,
             donor_uprating=uprating_receipt,
             fuel_flag=fuel_flag_receipt,
-            prepayment_meter=None if prepayment is None else prepayment.receipt,
+            flags={draw.output: draw.receipt for draw in flag_draws} or None,
             donor_energy_split=donor.attrs.get(UK_LCFS_ENERGY_SPLIT_RECEIPT),
             bus_pricing=bus_pricing_receipt,
             energy_pricing=None if energy is None else energy.receipt,
@@ -1397,11 +1440,13 @@ class UKLCFSConsumptionStageTransform:
             decile_fit=decile_receipt,
             gate_outcomes={
                 **incidence.receipt.get(UK_GATE_OUTCOMES_EVIDENCE, {}),
-                **(
-                    {}
-                    if prepayment is None
-                    else prepayment.receipt.get(UK_GATE_OUTCOMES_EVIDENCE, {})
-                ),
+                **{
+                    key: outcome
+                    for draw in flag_draws
+                    for key, outcome in draw.receipt.get(
+                        UK_GATE_OUTCOMES_EVIDENCE, {}
+                    ).items()
+                },
             },
         )
         return result
@@ -2779,106 +2824,259 @@ def redraw_zero_road_fuel(
     return RoadFuelIncidence(redrawn, receipt, records)
 
 
-def prepayment_meter_from_lcfs(household: pd.DataFrame) -> np.ndarray:
-    """1.0 where the LCFS household pays energy through a prepayment meter.
+def lcfs_flag_from_codes(household: pd.DataFrame, codes: Sequence[str]) -> np.ndarray:
+    """1.0 where any of ``codes`` is positive on the LCFS household.
 
-    The rule is ``UK_LCFS_PREPAYMENT_RULE`` (microcosm#1110, the field reading
-    of uk-data#539): any key or meter payment positive. Electricity-only
-    prepayment counts; a household with no meter payment does not, whether it
-    pays by account (b175/b170, b489/b490 net of rebates) or did not answer.
+    This is the ``any_code_positive`` rule. The prepayment meter's codes are
+    what a household last put on a prepayment key or meter (LCF questions
+    ELECMETER, GASMETER and GEMETER: b1751, b1701 and b233) and the diary's
+    slot-meter lines c45114 and c45214, so a household that prepays any fuel
+    counts and one that pays by account or did not answer does not
+    (microcosm#1110, the field reading of uk-data#539). The licence's one
+    code, b181, counts a household that paid a licence fee (microcosm#2040).
     """
 
-    _require_columns(household, UK_LCFS_PREPAYMENT_CODES)
-    prepays = np.zeros(len(household), dtype=bool)
-    for code in UK_LCFS_PREPAYMENT_CODES:
-        prepays |= _numeric(household[code]).to_numpy(dtype=float) > 0.0
-    return prepays.astype(float)
+    _require_columns(household, tuple(codes))
+    flagged = np.zeros(len(household), dtype=bool)
+    for code in codes:
+        flagged |= _numeric(household[code]).to_numpy(dtype=float) > 0.0
+    return flagged.astype(float)
+
+
+def lcfs_oldest_person_age(person: pd.DataFrame, household: pd.DataFrame) -> np.ndarray:
+    """The age of each LCFS household's oldest member (a005p), in household order."""
+
+    _require_columns(person, ("case", UK_LCFS_PERSON_AGE_CODE))
+    age = pd.to_numeric(person[UK_LCFS_PERSON_AGE_CODE], errors="raise")
+    oldest = age.groupby(person["case"].to_numpy()).max()
+    values = household["case"].map(oldest).to_numpy(dtype=float)
+    if not bool(np.isfinite(values).all()):
+        raise ValueError(
+            f"Every LCFS household needs a member with an age "
+            f"({UK_LCFS_PERSON_AGE_CODE})."
+        )
+    return values
+
+
+def frame_oldest_person_age(frame: Frame) -> np.ndarray:
+    """The age of each frame household's oldest member, in household order."""
+
+    person = frame.table("person")
+    household = frame.table("household")
+    age = pd.to_numeric(person["age"], errors="raise")
+    oldest = age.groupby(person["person_household_id"].to_numpy()).max()
+    values = oldest.reindex(household["household_id"].to_numpy()).to_numpy(dtype=float)
+    if not bool(np.isfinite(values).all()):
+        raise ValueError("Every frame household needs a member with an age.")
+    return values
+
+
+def oldest_person_age_band(
+    ages: Sequence[float] | np.ndarray, edges: Sequence[float]
+) -> np.ndarray:
+    """Each household's band: how many of the rising ``edges`` its oldest age reaches."""
+
+    return np.searchsorted(
+        np.asarray(edges, dtype=float), np.asarray(ages, dtype=float), side="right"
+    ).astype(float)
 
 
 @dataclass(frozen=True)
-class PrepaymentMeterDraw:
-    """The recipient prepayment flags, their receipt and fit record."""
+class LCFSFlagStep:
+    """One declared ``impute_lcfs_flag`` step, checked (microcosm#2040)."""
 
-    flags: np.ndarray
+    output: str
+    codes: tuple[str, ...]
+    seed: int
+    salt: str
+    n_estimators: int
+    gate_calibration: str
+    #: Each extra predictor's band edges, as declared.
+    extra_predictors: Mapping[str, tuple[float, ...]]
+    level: Mapping[str, Any] | None = None
+
+
+def lcfs_flag_step(parameters: Mapping[str, Any]) -> LCFSFlagStep:
+    """Check one declared ``impute_lcfs_flag`` step's parameters."""
+
+    kind = IMPUTE_LCFS_FLAG_KIND
+    output = parameters.get("output")
+    if not isinstance(output, str) or not output:
+        raise ValueError(f"{kind} needs a declared output.")
+    codes = tuple(str(code) for code in parameters.get("codes") or ())
+    if not codes or len(set(codes)) != len(codes):
+        raise ValueError(
+            f"{kind} {output!r} needs distinct LCF codes, not {list(codes)}."
+        )
+    rule = parameters.get("rule")
+    if rule != UK_LCFS_FLAG_RULE:
+        raise ValueError(f"unsupported {kind} rule {rule!r}.")
+    seed = parameters.get("seed")
+    n_estimators = parameters.get("n_estimators")
+    if any(
+        not isinstance(value, int) or isinstance(value, bool)
+        for value in (seed, n_estimators)
+    ):
+        raise ValueError(f"{kind} {output!r} needs integer seed and trees.")
+    salt = parameters.get("salt")
+    if not isinstance(salt, str) or not salt:
+        raise ValueError(f"{kind} {output!r} needs a declared salt.")
+    extra: dict[str, tuple[float, ...]] = {}
+    for name, edges in dict(parameters.get("extra_predictors") or {}).items():
+        if name != UK_LCFS_OLDEST_PERSON_AGE_BAND:
+            raise ValueError(f"unsupported {kind} extra predictor {name!r}.")
+        declared = tuple(edges)
+        if (
+            not declared
+            or any(
+                not isinstance(edge, int | float) or isinstance(edge, bool)
+                for edge in declared
+            )
+            or not bool(np.all(np.diff(np.asarray(declared, dtype=float)) > 0))
+        ):
+            raise ValueError(
+                f"{kind} {output!r} needs rising {name} edges, not {list(declared)}."
+            )
+        extra[name] = declared
+    level = parameters.get("level")
+    if level is not None and not isinstance(level, Mapping):
+        raise ValueError(f"{kind} {output!r} level must be a mapping.")
+    return LCFSFlagStep(
+        output=output,
+        codes=codes,
+        seed=int(seed),
+        salt=salt,
+        n_estimators=int(n_estimators),
+        gate_calibration=str(
+            parameters.get("gate_calibration", UK_DEFAULT_GATE_CALIBRATION)
+        ),
+        extra_predictors=MappingProxyType(extra),
+        level=None if level is None else MappingProxyType(dict(level)),
+    )
+
+
+def lcfs_flag_operations(stage: SourceStageSpec) -> tuple[LCFSFlagStep, ...]:
+    """The stage's declared ``impute_lcfs_flag`` steps, checked, in declared order.
+
+    Two steps never share an output or a salt, so no flag overwrites another
+    and no two flags draw on the same uniforms.
+    """
+
+    steps = tuple(
+        lcfs_flag_step(operation.parameters)
+        for operation in stage.operations
+        if operation.kind == IMPUTE_LCFS_FLAG_KIND
+    )
+    for name, values in (
+        ("output", [step.output for step in steps]),
+        ("salt", [step.salt for step in steps]),
+    ):
+        if len(set(values)) != len(values):
+            raise ValueError(
+                f"The {IMPUTE_LCFS_FLAG_KIND} steps repeat a {name}: {values}."
+            )
+    return steps
+
+
+def declares_oldest_person_age(steps: Sequence[LCFSFlagStep]) -> bool:
+    """Whether a flag step predicts on the oldest member's age band."""
+
+    return any(
+        UK_LCFS_OLDEST_PERSON_AGE_BAND in step.extra_predictors for step in steps
+    )
+
+
+@dataclass(frozen=True)
+class LCFSFlagDraw:
+    """One flag step's stored columns, receipt and fit record."""
+
+    output: str
+    columns: Mapping[str, np.ndarray]
     receipt: Mapping[str, Any]
     fit_weight_records: tuple[FitWeightRecord, ...]
 
 
-def prepayment_meter_operation(stage: SourceStageSpec) -> Mapping[str, Any] | None:
-    """The stage's declared ``impute_prepayment_meter`` parameters, if any."""
-
-    for operation in stage.operations:
-        if operation.kind == IMPUTE_PREPAYMENT_METER_KIND:
-            return {"kind": operation.kind, **operation.parameters}
-    return None
-
-
-def impute_prepayment_meter(
+def impute_lcfs_flag(
+    step: LCFSFlagStep | Mapping[str, Any],
     *,
     donor: pd.DataFrame,
     recipient: pd.DataFrame,
     household_ids: np.ndarray,
     weights: Sequence[float],
-    parameters: Mapping[str, Any],
-) -> PrepaymentMeterDraw:
-    """Draw ``uses_energy_prepayment_meter`` from the LCFS donor (microcosm#1110).
+    contract: UKTakeUpContract | None = None,
+    sources: np.ndarray | None = None,
+) -> LCFSFlagDraw:
+    """Draw one declared household flag from the LCFS donor.
 
     A weighted regime-gated QRF on the stage's predictors (household counts,
-    region, incomes, tenure, accommodation, vehicles) fits the donor's
-    prepayment flag; each recipient's draw takes uniforms keyed on its household
-    id, so the flag does not depend on row order and no other draw moves. The
-    flag is the regime the draw lands in: prepaying or not.
+    region, incomes, tenure, accommodation, vehicles) and the step's extra
+    ones fits the donor's flag (microcosm#1110). Each recipient's draw takes
+    uniforms keyed on its household id, so the flag does not depend on row
+    order and no other draw moves. Without a ``level`` the flag is the regime
+    the draw lands in, and the stage stores it as the step's output. With the
+    licence's level, the gate's probabilities are levelled first and the
+    stage stores the two engine inputs instead (:func:`level_tv_licence`,
+    microcosm#2040).
     """
 
     from microcosm.fit.qrf import RegimeGatedQRF
 
-    if parameters.get("output") != UK_LCFS_PREPAYMENT_METER_COLUMN:
-        raise ValueError(
-            f"{IMPUTE_PREPAYMENT_METER_KIND} must write "
-            f"{UK_LCFS_PREPAYMENT_METER_COLUMN!r}."
-        )
-    codes = tuple(str(code) for code in parameters.get("codes", ()))
-    if codes != UK_LCFS_PREPAYMENT_CODES:
-        raise ValueError(
-            f"{IMPUTE_PREPAYMENT_METER_KIND} must read {UK_LCFS_PREPAYMENT_CODES}, "
-            f"not {codes}."
-        )
-    rule = str(parameters.get("rule") or "")
-    if rule != UK_LCFS_PREPAYMENT_RULE:
-        raise ValueError(f"unsupported {IMPUTE_PREPAYMENT_METER_KIND} rule {rule!r}.")
-    seed = parameters.get("seed")
-    n_estimators = parameters.get("n_estimators")
-    salt = parameters.get("salt")
-    if not isinstance(seed, int) or not isinstance(n_estimators, int):
-        raise ValueError(
-            f"{IMPUTE_PREPAYMENT_METER_KIND} needs integer seed and trees."
-        )
-    if not isinstance(salt, str) or not salt:
-        raise ValueError(f"{IMPUTE_PREPAYMENT_METER_KIND} needs a declared salt.")
+    if not isinstance(step, LCFSFlagStep):
+        step = lcfs_flag_step(step)
+    target = step.output
     donor_encoded, recipient_encoded, predictors = _encode_consumption_predictors(
         donor, recipient
     )
-    target = UK_LCFS_PREPAYMENT_METER_COLUMN
+    for name, edges in step.extra_predictors.items():
+        donor_encoded[name] = oldest_person_age_band(
+            donor[UK_LCFS_OLDEST_PERSON_AGE].to_numpy(dtype=float), edges
+        )
+        recipient_encoded[name] = oldest_person_age_band(
+            recipient[UK_LCFS_OLDEST_PERSON_AGE].to_numpy(dtype=float), edges
+        )
+    predictors = (*predictors, *step.extra_predictors)
     train = donor_encoded[[*predictors, "household_weight"]].reset_index(drop=True)
     donor_flag = donor[target].to_numpy(dtype=float)
     train[target] = donor_flag
-    gate_calibration = str(
-        parameters.get("gate_calibration", UK_DEFAULT_GATE_CALIBRATION)
-    )
     fitted = RegimeGatedQRF(
-        n_estimators=n_estimators, seed=seed, gate_calibration=gate_calibration
+        n_estimators=step.n_estimators,
+        seed=step.seed,
+        gate_calibration=step.gate_calibration,
     ).fit(train, list(predictors), [target], weights="household_weight")
     ids = np.asarray(household_ids)
-    drawn = fitted.predict_from_uniforms(
-        recipient_encoded[list(predictors)].reset_index(drop=True),
-        quantiles={target: stable_identity_uniforms(ids, seed=seed, salt=salt)},
-        sign_uniforms={
-            target: stable_identity_uniforms(ids, seed=seed, salt=f"{salt}:sign")
-        },
-    )
-    flags = drawn[target].to_numpy(dtype=float) > 0.5
-    donor_weight = donor["household_weight"].to_numpy(dtype=float)
+    features = recipient_encoded[list(predictors)].reset_index(drop=True)
     weight = np.asarray(weights, dtype=float)
+    level_receipt: Mapping[str, Any] | None = None
+    if step.level is None:
+        drawn = fitted.predict_from_uniforms(
+            features,
+            quantiles={
+                target: stable_identity_uniforms(ids, seed=step.seed, salt=step.salt)
+            },
+            sign_uniforms={
+                target: stable_identity_uniforms(
+                    ids, seed=step.seed, salt=f"{step.salt}:sign"
+                )
+            },
+        )
+        flags = drawn[target].to_numpy(dtype=float) > 0.5
+        columns: Mapping[str, np.ndarray] = {target: flags}
+    else:
+        licence = level_tv_licence(
+            fitted.positive_probability(features, target),
+            level=step.level,
+            recipient=recipient,
+            ids=ids,
+            weights=weight,
+            seed=step.seed,
+            salt=step.salt,
+            contract=contract if contract is not None else load_uk_take_up_contract(),
+            sources=sources,
+        )
+        flags = licence.holds
+        columns = licence.columns
+        level_receipt = licence.receipt
+    donor_weight = donor["household_weight"].to_numpy(dtype=float)
     regions = recipient["region"].astype(str).to_numpy()
     great_britain = regions != "NORTHERN_IRELAND"
 
@@ -2886,14 +3084,14 @@ def impute_prepayment_meter(
         total = float(mass.sum())
         return float(np.dot(mass, values)) / total if total > 0 else None
 
-    receipt = {
-        "operation": IMPUTE_PREPAYMENT_METER_KIND,
+    receipt: dict[str, Any] = {
+        "operation": IMPUTE_LCFS_FLAG_KIND,
         "output": target,
-        "codes": list(codes),
-        "rule": rule,
-        "seed": seed,
-        "salt": salt,
-        "n_estimators": n_estimators,
+        "codes": list(step.codes),
+        "rule": UK_LCFS_FLAG_RULE,
+        "seed": step.seed,
+        "salt": step.salt,
+        "n_estimators": step.n_estimators,
         "regime": str(fitted.regimes()[target]),
         "donor_share": share(donor_flag, donor_weight),
         "recipient_share": share(flags.astype(float), weight),
@@ -2904,37 +3102,242 @@ def impute_prepayment_meter(
             weight[great_britain & flags].sum()
         ),
     }
-    if gate_calibration != UK_DEFAULT_GATE_CALIBRATION:
-        receipt["gate_calibration"] = gate_calibration
+    if step.extra_predictors:
+        receipt["extra_predictors"] = {
+            name: list(edges) for name, edges in step.extra_predictors.items()
+        }
+    if level_receipt is not None:
+        receipt["level"] = dict(level_receipt)
+    if step.gate_calibration != UK_DEFAULT_GATE_CALIBRATION:
+        receipt["gate_calibration"] = step.gate_calibration
         receipt[UK_GATE_OUTCOMES_EVIDENCE] = gate_outcomes(
             UK_LCFS_CONSUMPTION_FIT_NAME, fitted
         )
     records = (
         FitWeightRecord(f"{UK_LCFS_CONSUMPTION_FIT_NAME}:{target}", fitted.weight_kind),
     )
-    return PrepaymentMeterDraw(flags, receipt, records)
+    return LCFSFlagDraw(target, MappingProxyType(dict(columns)), receipt, records)
 
 
-def lcfs_prepayment_meter(
-    stage: SourceStageSpec,
+def lcfs_flags(
+    steps: Sequence[LCFSFlagStep],
     *,
     donor: pd.DataFrame,
     recipient: pd.DataFrame,
     household_ids: np.ndarray,
     weights: Sequence[float],
-) -> PrepaymentMeterDraw | None:
-    """Apply the declared ``impute_prepayment_meter`` step (none if undeclared)."""
+    contract: UKTakeUpContract | None = None,
+    sources: np.ndarray | None = None,
+) -> tuple[LCFSFlagDraw, ...]:
+    """Draw each declared flag step in order; each writes its own stage outputs."""
 
-    parameters = prepayment_meter_operation(stage)
-    if parameters is None:
-        return None
-    return impute_prepayment_meter(
-        donor=donor,
-        recipient=recipient,
-        household_ids=household_ids,
-        weights=weights,
-        parameters=parameters,
+    draws = tuple(
+        impute_lcfs_flag(
+            step,
+            donor=donor,
+            recipient=recipient,
+            household_ids=household_ids,
+            weights=weights,
+            contract=contract,
+            sources=sources,
+        )
+        for step in steps
     )
+    written = [column for draw in draws for column in draw.columns]
+    undeclared = sorted(set(written) - set(UK_LCFS_CONSUMPTION_OUTPUT_COLUMNS))
+    if undeclared:
+        raise ValueError(
+            f"The {IMPUTE_LCFS_FLAG_KIND} steps write {undeclared}, which are not "
+            "the stage's output columns."
+        )
+    if len(set(written)) != len(written):
+        raise ValueError(
+            f"The {IMPUTE_LCFS_FLAG_KIND} steps write one column twice: {written}."
+        )
+    return draws
+
+
+@dataclass(frozen=True)
+class TVLicenceLevel:
+    """The licence holders, the engine inputs and the level's receipt."""
+
+    holds: np.ndarray
+    columns: Mapping[str, np.ndarray]
+    receipt: Mapping[str, Any]
+
+
+def level_tv_licence(
+    probability: Sequence[float] | np.ndarray,
+    *,
+    level: Mapping[str, Any],
+    recipient: pd.DataFrame,
+    ids: np.ndarray,
+    weights: Sequence[float] | np.ndarray,
+    seed: int,
+    salt: str,
+    contract: UKTakeUpContract,
+    sources: np.ndarray | None = None,
+) -> TVLicenceLevel:
+    """Level the licence gate to the BBC and set the engine's licence inputs.
+
+    ``probability`` is the gate's chance that each household pays for a
+    licence (microcosm#2040). A household with a free licence (the engine's
+    free-licence share positive: someone aged 75 or over on Pension Credit)
+    holds one and is not drawn. The others' probabilities move by one logit
+    shift (:func:`~microcosm.build.logit_level.logit_level`), so that the paid
+    licences are the BBC's holding share of all households (the share that
+    needs a licence, less the share that evades) less the free licences. A
+    household holds a licence where its sign uniform reaches one less its
+    levelled probability, as the gate's own draw places it.
+
+    A household without a licence needs none (no TV for the engine) where a
+    second uniform keyed on its id falls below the share of all households
+    that need none over the share without a licence; otherwise it evades. So
+    both shares of all households are the BBC's in expectation. Holders own a
+    TV and do not evade.
+    """
+
+    rule = level.get("rule")
+    if rule != UK_TV_LICENCE_LEVEL_RULE:
+        raise ValueError(f"unsupported TV licence level rule {rule!r}.")
+    keys = (
+        "free_licence",
+        "required_rate_key",
+        "evasion_rate_key",
+        "owns_tv",
+        "evades",
+    )
+    names = {key: level.get(key) for key in keys}
+    missing = [
+        key for key, name in names.items() if not isinstance(name, str) or not name
+    ]
+    if missing:
+        raise ValueError(f"The TV licence level needs declared {missing}.")
+    if names["owns_tv"] == names["evades"]:
+        raise ValueError("The TV licence level writes two different inputs.")
+    free_variable = str(names["free_licence"])
+    if free_variable not in recipient:
+        raise ValueError(
+            f"The TV licence level reads {free_variable!r}, which the stage does "
+            "not materialize."
+        )
+    required = float(contract.rate(str(names["required_rate_key"])))
+    evasion = float(contract.rate(str(names["evasion_rate_key"])))
+    if not (0.0 < required <= 1.0 and 0.0 <= evasion < 1.0):
+        raise ValueError(
+            f"The TV licence rates must be shares: required {required}, "
+            f"evasion {evasion}."
+        )
+    holding = required * (1.0 - evasion)
+    if not holding < 1.0:
+        raise ValueError("The BBC holding share leaves no household without a licence.")
+    p = np.asarray(probability, dtype=float)
+    weight = np.asarray(weights, dtype=float)
+    free_share = pd.to_numeric(recipient[free_variable], errors="raise").to_numpy(
+        dtype=float
+    )
+    if not bool(
+        np.all(np.isfinite(free_share) & (free_share >= 0) & (free_share <= 1))
+    ):
+        raise ValueError(f"{free_variable} must be a share of the year.")
+    free = free_share > 0.0
+    households = float(weight.sum())
+    if not households > 0:
+        raise ValueError("The TV licence level needs household weight.")
+    paid_target = holding * households - float(weight[free].sum())
+    try:
+        levelled = logit_level(p[~free], weight[~free], paid_target)
+    except ValueError as error:
+        raise ValueError(
+            f"The TV licence gate cannot be levelled to the BBC's paid licences: "
+            f"{error}"
+        ) from error
+    levelled_probability = np.ones(len(p), dtype=float)
+    levelled_probability[~free] = levelled.probabilities
+    sign = stable_identity_uniforms(ids, seed=seed, salt=f"{salt}:sign")
+    holds = free | (sign >= 1.0 - levelled_probability)
+    split = stable_identity_uniforms(ids, seed=seed, salt=f"{salt}:no_licence_needed")
+    needs_none = ~holds & (split < (1.0 - required) / (1.0 - holding))
+    evading = ~holds & ~needs_none
+    carriers = np.arange(len(weight)) if sources is None else np.asarray(sources)
+
+    def share_of_all(mask: np.ndarray) -> float:
+        return float(weight[mask].sum()) / households
+
+    free_licence_share = small_cell_share(
+        share_of_all(free), distinct_count(carriers, free, weight)
+    )
+    # The paid target is the published holding share less the free-licence
+    # share, so it is withheld with that share: the one would give back the
+    # other by difference.
+    free_withheld = free_licence_share == UK_WITHHELD
+    receipt = {
+        "rule": rule,
+        "required_rate_key": names["required_rate_key"],
+        "required_rate": required,
+        "evasion_rate_key": names["evasion_rate_key"],
+        "evasion_rate": evasion,
+        "holding_share": holding,
+        "free_licence": free_variable,
+        "free_licence_share": free_licence_share,
+        "paid_target_share": (
+            UK_WITHHELD if free_withheld else paid_target / households
+        ),
+        "gate_paid_share": float(np.dot(weight[~free], p[~free])) / households,
+        "logit_shift": levelled.shift,
+        "levelled_paid_share": (
+            UK_WITHHELD if free_withheld else levelled.total / households
+        ),
+        "holder_share": share_of_all(holds),
+        "no_licence_share": share_of_all(needs_none),
+        "evasion_share": share_of_all(evading),
+        "holder_share_by_income_decile": holder_share_by_income_decile(
+            holds, recipient, weights=weight, carriers=carriers
+        ),
+    }
+    columns = {
+        str(names["owns_tv"]): ~needs_none,
+        str(names["evades"]): evading,
+    }
+    return TVLicenceLevel(holds, MappingProxyType(columns), receipt)
+
+
+def holder_share_by_income_decile(
+    holds: np.ndarray,
+    recipient: pd.DataFrame,
+    *,
+    weights: np.ndarray,
+    carriers: np.ndarray,
+) -> dict[str, float | str | None]:
+    """The flagged households' share of each income decile's households.
+
+    The deciles rank households by HBAI net income over the modified OECD
+    scale, each at its weight, as the stage's decile fit does. A decile whose
+    households, flagged households or other households one or two source
+    households carry is withheld.
+    """
+
+    tenths = income_tenths(
+        _numeric(recipient["hbai_household_net_income"]).to_numpy(dtype=float),
+        _modified_oecd_scale(recipient),
+        weights,
+    )
+    shares: dict[str, float | str | None] = {}
+    for decile in range(1, 11):
+        members = tenths == decile
+        mass = float(weights[members].sum())
+        counts = (
+            distinct_count(carriers, members, weights),
+            distinct_count(carriers, members & holds, weights),
+            distinct_count(carriers, members & ~holds, weights),
+        )
+        if not mass > 0:
+            shares[str(decile)] = None
+        elif any(0 < count < UK_DISCLOSURE_FLOOR for count in counts):
+            shares[str(decile)] = UK_WITHHELD
+        else:
+            shares[str(decile)] = float(weights[members & holds].sum()) / mass
+    return shares
 
 
 def lcfs_road_fuel_incidence(
@@ -5578,6 +5981,7 @@ def clean_lcfs_consumption_table(
     energy: LCFSEnergyPricing | None = None,
     donor_rake_iterations: int = 1,
     shares: Mapping[str, tuple[str, tuple[str, ...], tuple[str, ...]]] | None = None,
+    flags: Sequence[LCFSFlagStep] = (),
 ) -> pd.DataFrame:
     """Return the LCFS donor table with annualized consumption variables.
 
@@ -5594,6 +5998,9 @@ def clean_lcfs_consumption_table(
     ``shares`` (the derive step's declared excise shares, microcosm#1359) adds
     each share as a donor column for the draw, from the diary lines before
     any of this, and its receipt under ``donor.attrs``.
+    ``flags`` (the declared ``impute_lcfs_flag`` steps, microcosm#2040) adds
+    each step's flag as a donor column, and the age of the household's oldest
+    member where a step predicts on its band.
     """
 
     person = _lowercase(lcfs_person)
@@ -5620,7 +6027,17 @@ def clean_lcfs_consumption_table(
     )
     household = derive_energy_from_lcfs(household)
     energy_split = donor_energy_split_receipt(household)
-    household[UK_LCFS_PREPAYMENT_METER_COLUMN] = prepayment_meter_from_lcfs(household)
+    flag_columns = [step.output for step in flags]
+    for step in flags:
+        if step.output in household:
+            raise ValueError(
+                f"The {IMPUTE_LCFS_FLAG_KIND} output {step.output!r} names a "
+                "column the LCFS donor already has."
+            )
+        household[step.output] = lcfs_flag_from_codes(household, step.codes)
+    if declares_oldest_person_age(flags):
+        household[UK_LCFS_OLDEST_PERSON_AGE] = lcfs_oldest_person_age(person, household)
+        flag_columns.append(UK_LCFS_OLDEST_PERSON_AGE)
     shares = dict(shares or {})
     share_columns, share_receipt = donor_excise_shares(household, shares)
     for name in shares:
@@ -5670,7 +6087,7 @@ def clean_lcfs_consumption_table(
             *UK_LCFS_CONSUMPTION_PREDICTORS,
             *UK_LCFS_CONSUMPTION_TARGET_COLUMNS,
             *shares,
-            UK_LCFS_PREPAYMENT_METER_COLUMN,
+            *flag_columns,
             "household_gross_income",
             "household_weight",
         ]

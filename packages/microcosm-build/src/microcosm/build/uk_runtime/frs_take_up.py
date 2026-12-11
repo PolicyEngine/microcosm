@@ -168,7 +168,11 @@ UK_UC_CHILDCARE_RATE_KEYS = {
 # (microcosm#1063). would_claim_uc is redrawn after the SPI chain by
 # ``uc_take_up`` by award band and family type against DWP's caseloads; its
 # stage gate measures it, so it is no longer one share of the age population
-# (microcosm#1334).
+# (microcosm#1334). household_owns_tv and would_evade_tv_licence_fee are
+# ``lcfs_consumption``'s: the diary's licence payments levelled to the BBC's
+# holding share, with the evaders a share of the households that need a
+# licence, not of all. Its receipt records their shares, a diagnostic, so
+# the signal gate does not measure them (microcosm#2040).
 UK_TAKE_UP_SIGNAL_OUTPUTS = (
     ("benunit", "would_claim_tfc", "tax_free_childcare"),
     ("benunit", "would_claim_extended_childcare", "extended_childcare"),
@@ -178,8 +182,6 @@ UK_TAKE_UP_SIGNAL_OUTPUTS = (
     ("person", UK_UNDER_TWO_USAGE_OUTPUT, UK_UNDER_TWO_USAGE_SIGNAL_KEY),
     ("person", "would_claim_marriage_allowance", "marriage_allowance"),
     ("person", "would_claim_scp", "scp"),
-    ("household", "household_owns_tv", "tv_ownership_rate"),
-    ("household", "would_evade_tv_licence_fee", "tv_licence_evasion_rate"),
     (
         "household",
         "main_residential_property_purchased_is_first_home",
@@ -196,7 +198,7 @@ def take_up_signal_outputs(columns: Iterable[str]) -> tuple[tuple[str, str, str]
     calibration (María's ruling of 2026-10-29, microcosm#1095): ``frs_take_up``
     draws the childcare flags and the under-2 usage, ``frs_person_draws`` the
     Marriage Allowance and Scottish Child Payment flags, and
-    ``frs_household_draws`` the TV and property flags.
+    ``frs_household_draws`` the property flags.
     """
 
     names = set(columns)

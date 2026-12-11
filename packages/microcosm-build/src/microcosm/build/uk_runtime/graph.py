@@ -1228,8 +1228,6 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         *_cells(
             "household",
             (
-                "household_owns_tv",
-                "would_evade_tv_licence_fee",
                 "main_residential_property_purchased_is_first_home",
                 "property_purchased",
             ),
@@ -1349,6 +1347,12 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         ),
         _Cell("household", "has_fuel_consumption", "bool"),
         _Cell("household", "uses_energy_prepayment_meter", "bool"),
+        # The TV licence inputs the levelled LCFS flag writes (microcosm#2040).
+        *_cells(
+            "household",
+            ("household_owns_tv", "would_evade_tv_licence_fee"),
+            "bool",
+        ),
         # The annual kWh the stored spend is priced from, for the energy
         # dashboards; no policyengine-uk input reads them.
         *_cells("household", ("electricity_kwh", "gas_kwh")),

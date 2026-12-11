@@ -939,9 +939,9 @@ class TestE3ManifestLockstep:
             "assign_period_constant",
             "assign_binary_from_rate",
         ]
+        # The first-home and property-purchase flags; the TV licence inputs
+        # are lcfs_consumption's (microcosm#2040).
         assert [op.kind for op in stages["frs_household_draws"].operations] == [
-            "assign_binary_from_rate",
-            "assign_binary_from_rate",
             "assign_binary_from_rate",
             "assign_binary_from_rate",
             # The stored Warm Home Discount receipt draw (microcosm#1815).
@@ -995,7 +995,8 @@ class TestE3ManifestLockstep:
             "materialize_rules_engine_predictors",
             "draw_budget_and_mix",
             "support_clip",
-            "impute_prepayment_meter",
+            "impute_lcfs_flag",
+            "impute_lcfs_flag",
             "iterative_proportional_fit",
             "price_domestic_energy",
             "price_bus_journeys",
@@ -1239,6 +1240,8 @@ class TestE3ManifestLockstep:
             *UK_LCFS_CONSUMPTION_TARGET_COLUMNS,
             "has_fuel_consumption",
             "uses_energy_prepayment_meter",
+            "household_owns_tv",
+            "would_evade_tv_licence_fee",
             "electricity_kwh",
             "gas_kwh",
             *UK_LCFS_EXCISE_DECLARED_OUTPUTS,
@@ -1301,11 +1304,19 @@ class TestE3ManifestLockstep:
             "extended_childcare_age_1_usage",
             "marriage_allowance",
             "apprentice_stock_19_to_24",
-            "tv_ownership_rate",
-            "tv_licence_evasion_rate",
             "first_time_buyer_rate",
             "property_purchase_rate",
         ]
+        # The TV licence rates level the LCFS licence flag instead of drawing
+        # two independent flags here (microcosm#2040).
+        assert [
+            (
+                op.parameters["level"]["required_rate_key"],
+                op.parameters["level"]["evasion_rate_key"],
+            )
+            for op in stages["lcfs_consumption"].operations
+            if op.kind == "impute_lcfs_flag" and "level" in op.parameters
+        ] == [("tv_licence_required_rate", "tv_licence_evasion_rate")]
         scp_bands = stages["frs_person_draws"].operations[1].parameters["bands"]
         assert [band["rate_key"] for band in scp_bands] == [
             "scp_under_6",
@@ -1407,8 +1418,9 @@ class TestE3ManifestLockstep:
             "price_domestic_energy": 0,
             # The road-fuel incidence redraw (microcosm#1113).
             "redraw_zero_road_fuel": 0,
-            # The prepayment-meter flag (microcosm#1110).
-            "impute_prepayment_meter": 0,
+            # The prepayment-meter and TV licence flags (microcosm#1110,
+            # microcosm#2040).
+            "impute_lcfs_flag": 0,
             # The gambling participation top-up (microcosm#1359).
             "top_up_gambling_participation": 0,
             # The vehicle excise duty inputs' car draws (microcosm#1095 B3).

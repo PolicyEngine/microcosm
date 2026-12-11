@@ -1220,13 +1220,11 @@
         "check": "take_up_signal",
         "maximum_share_deviation": 0.05,
         "outputs": [
-          "household.household_owns_tv",
-          "household.would_evade_tv_licence_fee",
           "household.main_residential_property_purchased_is_first_home",
           "household.property_purchased"
         ]
       },
-      "notes": "Stage-time take-up signal gate (María's ruling of 2026-10-29, microcosm#1095): the four flags frs_household_draws draws (TV ownership, TV licence evasion, the first-home flag and the main-residence purchase flag) are measured where they are drawn, at the stage's household weights before calibration, against their contract targets within the terminal gate's bounds (0.05). Calibration's drift cannot move them here, so a failure is a draw defect. The bounds are the terminal gate's until a spine build's receipt measures the stage-time deviations. The receipt withholds a share or target whose population rests on fewer than three source households (UKDS disclosure control), which the gate flags unchecked rather than failing (María's ruling of 2026-10-26), as the terminal gate still measures it at the calibrated weights; a synthetic smoke build records a failure without blocking on it (population_fact_check)."
+      "notes": "Stage-time take-up signal gate (María's ruling of 2026-10-29, microcosm#1095): the two flags frs_household_draws draws (the first-home flag and the main-residence purchase flag) are measured where they are drawn, at the stage's household weights before calibration, against their contract targets within the terminal gate's bounds (0.05). Calibration's drift cannot move them here, so a failure is a draw defect. The bounds are the terminal gate's until a spine build's receipt measures the stage-time deviations. The receipt withholds a share or target whose population rests on fewer than three source households (UKDS disclosure control), which the gate flags unchecked rather than failing (María's ruling of 2026-10-26), as the terminal gate still measures it at the calibrated weights; a synthetic smoke build records a failure without blocking on it (population_fact_check). The TV licence inputs are lcfs_consumption's since microcosm#2040, levelled to the BBC; that stage's receipt records their shares as a diagnostic."
     },
     {
       "id": "uk_stage_childcare_copy_take_up_signal",

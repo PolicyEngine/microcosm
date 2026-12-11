@@ -16356,7 +16356,7 @@
      ],
      "properties": {
       "kind": {
-       "const": "impute_prepayment_meter"
+       "const": "impute_lcfs_flag"
       },
       "output": {
        "type": "string"
@@ -16386,6 +16386,52 @@
         "in_sample",
         "cross_fitted"
        ]
+      },
+      "extra_predictors": {
+       "type": "object",
+       "additionalProperties": false,
+       "minProperties": 1,
+       "properties": {
+        "oldest_person_age_band": {
+         "type": "array",
+         "minItems": 1,
+         "items": {
+          "type": "number"
+         }
+        }
+       }
+      },
+      "level": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "rule",
+        "free_licence",
+        "required_rate_key",
+        "evasion_rate_key",
+        "owns_tv",
+        "evades"
+       ],
+       "properties": {
+        "rule": {
+         "type": "string"
+        },
+        "free_licence": {
+         "type": "string"
+        },
+        "required_rate_key": {
+         "type": "string"
+        },
+        "evasion_rate_key": {
+         "type": "string"
+        },
+        "owns_tv": {
+         "type": "string"
+        },
+        "evades": {
+         "type": "string"
+        }
+       }
       }
      }
     },

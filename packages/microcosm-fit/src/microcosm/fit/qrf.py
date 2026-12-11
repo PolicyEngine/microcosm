@@ -3432,6 +3432,65 @@ class FittedRegimeGatedQRF:
             augmented[target] = drawn
         return out
 
+    def positive_probability(
+        self, frame_or_df: Frame | pd.DataFrame, target: str
+    ) -> np.ndarray:
+        """The probability that ``target`` is drawn positive, one per input row.
+
+        For a gated target this is the sign gate's probability of the positive
+        class at the row's features, the probability
+        :meth:`predict_from_uniforms` draws that class with: a row is drawn
+        positive where its sign uniform is at or above the gate's probability
+        of the classes below it, one minus this value up to rounding. A target
+        fitted positive-only has probability one; a negative-only or
+        degenerate-zero target, or a gate with no positive class, has zero.
+
+        A caller that must meet a level the donor does not give can shift
+        these probabilities and draw against them at its own uniforms. A later
+        target in the chain reads the earlier targets' values from the input,
+        as :meth:`conditional_uniforms` does. No model RNG is consumed and the
+        fitted forests remain reusable.
+
+        Raises:
+            ValueError: If ``target`` is not fitted, or the input lacks a
+                predictor or an earlier target's column.
+            RuntimeError: If the target's forests were released.
+        """
+        if target not in self._target_models:
+            raise ValueError(f"unknown target {target!r}.")
+        model = self._target_models[target]
+        if model is _RELEASED:
+            raise RuntimeError(
+                "This target's fitted forests were released; refit to read its gate."
+            )
+        features = self._predictor_frame(frame_or_df)
+        rows = len(features)
+        if model.regime == Regime.POSITIVE_ONLY:
+            return np.ones(rows, dtype=np.float64)
+        if model.gate is None:
+            return np.zeros(rows, dtype=np.float64)
+        earlier = self.targets[: self.targets.index(target)]
+        if earlier:
+            table = (
+                frame_or_df.table(self.entity)
+                if isinstance(frame_or_df, Frame)
+                else frame_or_df
+            )
+            missing = [name for name in earlier if name not in table.columns]
+            if missing:
+                raise ValueError(
+                    f"positive_probability input is missing the earlier chain "
+                    f"target column(s) {missing} that {target!r} conditions on."
+                )
+            for name in earlier:
+                features[name] = table[name].to_numpy(dtype=np.float64)
+        classes = np.asarray(model.gate.classes_)
+        if 1 not in classes:
+            return np.zeros(rows, dtype=np.float64)
+        x = features.loc[:, list(model.columns)].to_numpy(dtype=np.float64)
+        positive = int(np.flatnonzero(classes == 1)[0])
+        return np.asarray(_gate_proba(model.gate, x)[:, positive], dtype=np.float64)
+
     def _predictor_frame(self, frame_or_df: Frame | pd.DataFrame) -> pd.DataFrame:
         """Extract the predictor columns from a Frame or DataFrame input."""
         if isinstance(frame_or_df, Frame):

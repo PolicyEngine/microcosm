@@ -410,8 +410,10 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # population rows' move into the compile moves it again: three
             # compiled clauses of each local mode replace its built population
             # entry, and the ladder population's source text changes
-            # (microcosm#1760, decision 4).
-            "spec_sha256": 'eac3e286a72270cfb35e7c39688654827ad8638a58d5e12437c2ddd035132a82',
+            # (microcosm#1760, decision 4). microcosm#2040's
+            # positive_probability in microcosm.fit.qrf moves it again through
+            # the module's attested bytes; no draw changes.
+            "spec_sha256": 'cd9b89b16a27dbb9af43ae8d410bfbe8833d268a7cdfe634e50ed8bd33d52902',
         },
     }
 
