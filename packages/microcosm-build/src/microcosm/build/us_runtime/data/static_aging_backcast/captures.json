@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "static_aging_backcast_source_captures",
-  "note": "Unmodified bytes of public US government publications, fetched 2026-12-07 (America/New_York) for the static-aging backcast scorecard. Each value the scorecard uses is parsed from these bytes at run time; the digest is checked before every parse. CBO publishes its baseline tables as PDFs; each is committed with its pdftotext -layout rendering, the file the parser reads, and both digests are checked.",
+  "note": "Unmodified bytes of public US government publications, each fetched on its entry's retrieved date (America/New_York) for the static-aging backcast scorecard. Each value the scorecard uses is parsed from these bytes at run time; the digest is checked before every parse. CBO publishes its baseline tables as PDFs; each is committed with its pdftotext -layout rendering, the file the parser reads, and both digests are checked.",
   "captures": {
     "nc-est2025-agesex-res.csv": {
       "publisher": "U.S. Census Bureau",

@@ -47,6 +47,18 @@ toward the pass rule. `survey_backcast.REGISTERED_PAIRS` holds these pairs.
 | Retirement, disability, survivors and dependents | count, amount, average | **held out under every method: the test** |
 | Beneficiaries, all types | count | held out |
 
+The four rows by type are constructed estimates, and mutually exclusive. The
+ASEC holds one Social Security amount per person (`SS_VAL`) and up to two
+reasons (`RESNSS1`, `RESNSS2`). The carried inputs give the whole amount, and
+the one recipient, to a single type, in this order: retirement (reason 1),
+disability (2), survivors (3 or 5), dependents (4, 6 or 7). A person with an
+amount and neither of those reasons counts as retirement at 62 or over and as
+disability under 62 (`_fill_social_security_leaves` in `cps_carried.py`). A
+person who reports retirement and survivors, say, counts once, as
+retirement, with the whole amount. So the four types sum to the all-types
+amount, and each row measures this construction, not SSA's own
+classification.
+
 Every type column follows the one Social Security total, so uniform growth
 per capita and static aging both predict each type's amount at the total's
 growth: the amounts by type are the same under the two, and only the counts
@@ -125,6 +137,10 @@ stops.
   is fitted to the same survey it is scored against, which is the point: the
   test asks how well each method moves the base's composition, given true
   margins.
+- The reader's four refusals (id storage, the household weight's range,
+  carried columns already in the pooled frame, and a filter column of NumPy
+  variable-width strings) have run on no 2018 file: the 2018 pin must pass
+  them before the Social Security pair runs.
 - The synthetic tests (`test_us_survey_backcast.py`) show the pattern on two
   made-up years in which people 63 and over gain weight: static aging
   recovers recipient growth, and per-capita uniform growth does not.

@@ -562,9 +562,13 @@ Notes:
   publishes December beneficiaries and average benefits by type. Its Table
   5.A1.1 (retired workers by single age) is captured for the engine-free G
   test (`docs/static-aging-social-security-rows.md`); no backcast row reads
-  the supplement, and the snapshot stands in for its by-type totals. That
-  the two agree is inferred, not checked. SOI covers wages only; another
-  Table 1.4 measure needs a quantity and a frame column for it.
+  the supplement, and the snapshot stands in for its by-type totals. One
+  test checks that the two agree for retired workers in December 2024: the
+  count at the snapshot's published precision (thousands) and the average
+  benefit exactly (`test_table_5a11_reads_all_retired_workers_by_single_age`).
+  For every other type and month, that they agree is inferred, not checked.
+  SOI covers wages only; another Table 1.4 measure needs a quantity and a
+  frame column for it.
 - The Chronicle SOI facts are not committed captures: the run reads the
   pinned feed file and checks its digest.
 

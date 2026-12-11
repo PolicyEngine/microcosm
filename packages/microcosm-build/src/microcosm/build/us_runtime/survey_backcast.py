@@ -51,7 +51,11 @@ from microcosm.build.us_runtime.asec_pool import (
     build_pooled_asec_unit_frame,
     load_asec_h5_tables,
 )
-from microcosm.build.us_runtime.cps_carried import derive_us_cps_carried_inputs
+from microcosm.build.us_runtime.cps_carried import (
+    CPS_CARRIED_PERSON_INPUTS,
+    CPS_CARRIED_SPM_UNIT_INPUTS,
+    derive_us_cps_carried_inputs,
+)
 from microcosm.build.us_runtime.static_aging_backcast import (
     AGE_CELL_COLUMN,
     SOCIAL_SECURITY_COLUMNS,
@@ -201,6 +205,11 @@ def read_asec_year_frame(
     and the pooling receipt travel beside it in the returned
     :class:`SurveyYear`.
 
+    The survey reader stores each raw household weight w as w ×
+    ``ASEC_WEIGHT_SCALE`` (the float nearest 0.01), times a pool scale that
+    is exactly 1 for one year, rounded once. That is within 1.19 parts in
+    2**53 of w/100. The frame stores that weight.
+
     Args:
         path: A processed CPS ASEC H5 (``census_cps_<income year>.h5``) with
             ``person`` and ``household`` tables.
@@ -256,6 +265,7 @@ def read_asec_year_frame(
         tax_unit_mode=mode,
     )
     _require_unchanged(file, digest)
+    _require_no_carried_columns(frame)
     frame = derive_us_cps_carried_inputs(
         frame,
         public_assistance_type_source=public_assistance_type_source,
@@ -347,8 +357,10 @@ def _is_code(value: object, allowed: set[int]) -> bool:
 #: column, what each value must be, whole, least value), beside ``A_AGE`` and
 #: ``A_SEX`` (:data:`_RAW_CODES`). Unit construction joins persons to
 #: households by ``PH_SEQ`` and ``H_SEQ``, through float64 when their types
-#: differ, so both must be whole numbers of at most 2**53, where that join is
-#: exact. It reads the
+#: differ, so each must be stored as NumPy ``int64``, ``uint64`` or
+#: ``float64`` (:data:`_ID_DTYPES`) and hold whole numbers of at most 2**53:
+#: those three types hold every such id exactly and match it in every
+#: pairing. It reads the
 #: household weight as ``pd.to_numeric(errors="coerce")`` filled with 0 and
 #: the state code as int64; in every file its marital units read the line
 #: and spouse codes through float64, a missing or negative one as 0, and its
@@ -387,6 +399,15 @@ _RAW_RELATIONSHIP_NUMBERS = (
 )
 #: The largest whole code a float64 holds with every smaller one.
 _LARGEST_CODE = 2**53
+#: The NumPy types a household or person id column may be stored as.
+_ID_DTYPES = (np.dtype(np.int64), np.dtype(np.uint64), np.dtype(np.float64))
+#: The least positive raw household weight the reader takes, 100·2**-1022:
+#: the reader scales each weight by the float nearest 0.01, and this is the
+#: least raw weight whose scaled weight is a normal float.
+_LEAST_RAW_WEIGHT = Fraction(100, 2**1022)
+#: The largest raw household weight the reader takes, which keeps the pool's
+#: person-weight total finite.
+_MOST_RAW_WEIGHT = 2**53
 
 
 def _require_raw_columns(tables: Mapping[str, pd.DataFrame]) -> None:
@@ -409,10 +430,28 @@ def _require_raw_columns(tables: Mapping[str, pd.DataFrame]) -> None:
     integer id's text. The household ``H_SEQ`` must hold no missing or repeated
     value: unit construction keeps the first household row of a repeated id
     (its weight and state) and gives every person of both households that
-    weight, and matches a missing id to a missing one. Each column is
-    refused on its own, naming examples."""
+    weight, and matches a missing id to a missing one. ``H_SEQ`` and
+    ``PH_SEQ`` must be stored as NumPy ``int64``, ``uint64`` or ``float64``;
+    any other storage (an object, categorical or pandas extension column, a
+    narrower integer or float, a long double) is refused by name before any
+    value is read. A household weight ``HSUP_WGT`` must be 0, or from
+    100·2**-1022 to 2**53, compared exactly: below that, its scaled weight
+    would not be a normal float; above it, the pool's weight total could
+    leave a float's range. Each column is refused on its own, naming
+    examples."""
     person = tables["person"]
     household = tables["household"]
+    for table, column in (("household", "H_SEQ"), ("person", "PH_SEQ")):
+        if column not in tables[table].columns:
+            continue  # Refused below as absent.
+        dtype = tables[table][column].dtype
+        if not (isinstance(dtype, np.dtype) and dtype in _ID_DTYPES):
+            raise BackcastInputError(
+                f"The survey file's {table} {column} is stored as {dtype}; the "
+                "reader takes ids stored as NumPy int64, uint64 or float64, "
+                "which hold every whole id up to 2**53 exactly and match in "
+                "every pairing."
+            )
     if "H_SEQ" in household.columns:
         ids = household["H_SEQ"]
         missing = np.flatnonzero(np.asarray(ids.isna(), dtype=bool))
@@ -445,6 +484,7 @@ def _require_raw_columns(tables: Mapping[str, pd.DataFrame]) -> None:
                 f"{'value that is' if len(bad) == 1 else 'values that are'} "
                 f"missing or not {meaning}, held exactly, for example {examples}."
             )
+    _require_weight_range(_column_values(household["HSUP_WGT"]))
     if "PERIDNUM" in person.columns:
         values = _column_values(person["PERIDNUM"])
         if values.dtype.kind in "iu":
@@ -470,6 +510,69 @@ def _require_raw_columns(tables: Mapping[str, pd.DataFrame]) -> None:
                 "missing or neither text nor an integer, for example "
                 f"{examples}; unit construction reads each as text."
             )
+
+
+def _require_weight_range(values: np.ndarray) -> None:
+    """Refuse a raw household weight above 0 and below 100·2**-1022, or
+    above 2**53, comparing exact values. Each value is already a number a
+    float holds exactly (:func:`_require_raw_columns`)."""
+    kind = values.dtype.kind
+    if kind in "iu":
+        # A whole weight above 0 is at least 1, far above the least one.
+        bad = values > _MOST_RAW_WEIGHT
+    elif kind == "f" and values.dtype.itemsize <= 8:
+        # NumPy float64 scalars, so a narrower float compares as float64,
+        # exactly; both bounds are floats.
+        least = np.float64(_LEAST_RAW_WEIGHT)
+        most = np.float64(_MOST_RAW_WEIGHT)
+        bad = ((values > 0) & (values < least)) | (values > most)
+    else:
+        # Object columns and long doubles, value by value, as fractions.
+        bad = np.array(
+            [
+                0 < exact < _LEAST_RAW_WEIGHT or exact > _MOST_RAW_WEIGHT
+                for exact in (_exact(value) for value in values)
+            ],
+            dtype=bool,
+        )
+    found = np.flatnonzero(bad)
+    if len(found):
+        examples = ", ".join(_shown(value) for value in values[found[:3]])
+        raise BackcastInputError(
+            f"The survey file's household HSUP_WGT has {len(found)} "
+            f"{'value that is' if len(found) == 1 else 'values that are'} above "
+            "0 and below 100 * 2**-1022, or above 2**53, for example "
+            f"{examples}: the reader scales each weight by the float nearest "
+            "0.01, so a smaller positive weight would not scale to a normal "
+            "float, and it takes a weight of at most 2**53, which keeps the "
+            "pool's weight total finite."
+        )
+
+
+def _require_no_carried_columns(frame: Frame) -> None:
+    """Refuse a pooled frame that already holds a column the carried inputs
+    derive (:data:`~microcosm.build.us_runtime.cps_carried.CPS_CARRIED_PERSON_INPUTS`
+    on persons, :data:`~microcosm.build.us_runtime.cps_carried.CPS_CARRIED_SPM_UNIT_INPUTS`
+    on SPM units). The carried inputs keep a column they find, so a pooled
+    column of that name would stand in for the value they derive. Names are
+    compared as the carried inputs compare them, by membership in the
+    table's columns, and every one found is named."""
+    held = [
+        f"{entity} {name}"
+        for entity, names in (
+            ("person", CPS_CARRIED_PERSON_INPUTS),
+            ("spm_unit", CPS_CARRIED_SPM_UNIT_INPUTS),
+        )
+        for name in sorted(names)
+        if name in frame.table(entity).columns
+    ]
+    if held:
+        raise BackcastInputError(
+            f"The pooled survey frame already holds {len(held)} "
+            f"{'column' if len(held) == 1 else 'columns'} the carried inputs "
+            f"derive: {', '.join(held)}. The carried inputs keep a column they "
+            "find, so each would stand in for the value they derive."
+        )
 
 
 def _raw_numbers_ok(values: np.ndarray, *, whole: bool, least: int) -> np.ndarray:

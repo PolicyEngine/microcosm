@@ -10,6 +10,7 @@ wrong method, does not. Nothing here reads a real ASEC file.
 from __future__ import annotations
 
 import math
+import sys
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -745,14 +746,16 @@ def test_a_repeated_or_missing_household_id_is_refused():
 
 
 @pytest.mark.skipif(
-    np.dtype(np.longdouble).itemsize <= 8,
-    reason="long double is float64 on this platform",
+    sys.platform != "linux", reason="long double is wider than float64 on Linux"
 )
 def test_a_long_double_the_reader_would_round_is_refused():
     """Round-22 pre-review P1 (Linux): a long double weight or amount passed
     the finite and nonnegative check and was rounded to float64 by its
     reader. Such a column is read value by value: a value float64 holds
-    passes, one it does not is refused."""
+    passes, one it does not is refused. It skips only off Linux, and on
+    Linux it first asserts that a long double is wider than float64, so it
+    cannot skip there silently."""
+    assert np.finfo(np.longdouble).nmant > 52
     tables = _raw_tables()
     tables["household"]["HSUP_WGT"] = np.array([1.5, 0.0], dtype=np.longdouble)
     sb._require_raw_columns(tables)
@@ -840,3 +843,131 @@ def test_two_years_must_hold_the_same_age_and_sex_cells(tmp_path, frames):
     target = sb.read_asec_year_frame(path, TARGET)
     with pytest.raises(BackcastInputError, match="hold different age-by-sex cells"):
         sb.survey_backcast_inputs(frames[0], target)
+
+
+@pytest.mark.parametrize("kind", ["int64", "uint64", "float64"])
+def test_ids_stored_as_int64_uint64_or_float64_pass(kind):
+    """Round 22b (Sol r22): household and person ids are read as the file
+    stores them only as NumPy int64, uint64 or float64, which hold every
+    whole id up to 2**53 exactly and match in every pairing."""
+    tables = _raw_tables()
+    tables["household"]["H_SEQ"] = np.array([1, 2], dtype=kind)
+    tables["person"]["PH_SEQ"] = np.array([1, 2], dtype=kind)
+    sb._require_raw_columns(tables)
+
+
+@pytest.mark.parametrize("table", ["household", "person"])
+@pytest.mark.parametrize(
+    "storage",
+    ["int32", "uint32", "float32", "object", "category", "Int64"],
+)
+def test_ids_stored_any_other_way_are_refused_by_name(table, storage):
+    """Round 22b (Sol r22): a float16 id rounded 2049 to 2048 and joined a
+    person to the wrong household. Any id storage but int64, uint64 and
+    float64 is refused by name, naming the column and its type: narrower
+    integers and floats, an object column of Python ints, a categorical and
+    a pandas extension type."""
+    tables = _raw_tables()
+    column = "H_SEQ" if table == "household" else "PH_SEQ"
+    if storage == "object":
+        tables[table][column] = pd.Series([1, 2], dtype=object)
+        assert all(type(value) is int for value in tables[table][column])
+    else:
+        tables[table][column] = tables[table][column].astype(storage)
+    with pytest.raises(
+        BackcastInputError,
+        match=f"The survey file's {table} {column} is stored as "
+        f"{tables[table][column].dtype}",
+    ):
+        sb._require_raw_columns(tables)
+
+
+LEAST_WEIGHT = 100 * 2.0**-1022
+
+
+@pytest.mark.parametrize("weight", [0.0, LEAST_WEIGHT, 2.0**53])
+def test_household_weights_at_their_bounds_pass(weight):
+    """Round 22b (Sol r22): 0, 100·2**-1022 (the least raw weight whose
+    scaled weight is a normal float) and 2**53 pass, as float64 and as a
+    Python float in an object column."""
+    assert LEAST_WEIGHT * 0.01 >= 2.0**-1022
+    for storage in ("float64", "object"):
+        tables = _raw_tables()
+        tables["household"]["HSUP_WGT"] = pd.Series([weight, 100.0], dtype=storage)
+        sb._require_raw_columns(tables)
+
+
+@pytest.mark.parametrize(
+    "weight",
+    [
+        2.0**-1074,
+        float(np.nextafter(LEAST_WEIGHT, 0.0)),
+        float(np.nextafter(2.0**53, math.inf)),
+    ],
+    ids=["least-subnormal", "below-least", "above-2-53"],
+)
+def test_household_weights_past_their_bounds_are_refused(weight):
+    """Round 22b (Sol r22): a raw weight above 0 and below 100·2**-1022
+    scaled to a subnormal float, and a weight past 2**53 is past the cap;
+    each is refused by name, as float64 and as a Python float in an object
+    column."""
+    assert float(np.nextafter(LEAST_WEIGHT, 0.0)) * 0.01 < 2.0**-1022
+    for storage in ("float64", "object"):
+        tables = _raw_tables()
+        tables["household"]["HSUP_WGT"] = pd.Series([weight, 100.0], dtype=storage)
+        if storage == "object":
+            assert type(tables["household"]["HSUP_WGT"][0]) is float
+        with pytest.raises(
+            BackcastInputError,
+            match=r"household HSUP_WGT has 1 value that is above 0 and below "
+            r"100 \* 2\*\*-1022, or above 2\*\*53",
+        ):
+            sb._require_raw_columns(tables)
+
+
+def test_a_long_double_weight_is_compared_exactly():
+    """Round 22b: a long double weight is compared with the bounds by its
+    exact value, where long doubles are wider than float64."""
+    if np.finfo(np.longdouble).nmant <= 52:
+        pytest.skip("long double is float64 on this platform")
+    tables = _raw_tables()
+    tables["household"]["HSUP_WGT"] = np.array(
+        [np.longdouble(2.0**-1074), 0.0], dtype=np.longdouble
+    )
+    with pytest.raises(BackcastInputError, match="HSUP_WGT has 1 value that is above"):
+        sb._require_raw_columns(tables)
+    tables["household"]["HSUP_WGT"] = np.array(
+        [np.longdouble(LEAST_WEIGHT), 0.0], dtype=np.longdouble
+    )
+    sb._require_raw_columns(tables)
+
+
+def test_an_unrelated_extra_person_column_passes(tmp_path):
+    """Round 22b (Sol r22): a raw person column the carried inputs do not
+    derive passes through unit construction and is read as given."""
+    path = tmp_path / "census_cps_2018.h5"
+    _write_asec(path, old_weight=1.0, growth=1.0)
+    person = pd.read_hdf(path, "person")
+    person["EXTRA_CODE"] = 1
+    _rewrite(path, person=person)
+    survey = sb.read_asec_year_frame(path, BASE)
+    assert "EXTRA_CODE" in survey.frame.person.columns
+
+
+@pytest.mark.parametrize("column", ["age", "is_female", "social_security_retirement"])
+def test_a_pooled_column_the_carried_inputs_derive_is_refused(tmp_path, column):
+    """Round 22b (Sol r22): the carried inputs keep a column they find, so a
+    raw person column named for a carried input stood in for the value they
+    derive (a social_security_retirement of 0 hid every retirement payment).
+    The pooled frame is checked just before the carried inputs run, and
+    every such column is named."""
+    path = tmp_path / "census_cps_2018.h5"
+    _write_asec(path, old_weight=1.0, growth=1.0)
+    person = pd.read_hdf(path, "person")
+    person[column] = 0
+    _rewrite(path, person=person)
+    with pytest.raises(
+        BackcastInputError,
+        match=f"already holds 1 column the carried inputs derive: person {column}\\.",
+    ):
+        sb.read_asec_year_frame(path, BASE)
