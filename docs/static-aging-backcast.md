@@ -450,8 +450,10 @@ range is refused by name, as before:
 - in uniform growth, a weight scaled past a float's range or below its normal
   range, or a weight total past its range.
 
-An infinite base or observed level is refused, and an infinite prediction is
-unscored.
+An infinite level that a growth reads is refused on a base frame or an actual,
+and unscored (NaN) on a prediction. A measured average's growth reads its
+amount and count, so a measured average outside a float's range still has its
+growth scored.
 
 **In scope for review:**
 - a measurement that differs from this description;

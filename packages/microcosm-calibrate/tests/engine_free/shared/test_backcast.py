@@ -8444,6 +8444,45 @@ def test_a_method_called_on_its_own_refuses_a_growth_below_the_normal_range():
         uniform_growth().project(frame, BASE, TARGET, per_person)
 
 
+@pytest.mark.parametrize("unread", [True, np.True_, "3", None])
+@pytest.mark.parametrize("year", [BASE, TARGET])
+@pytest.mark.parametrize(
+    "method",
+    [
+        uniform_growth(),
+        uniform_growth(per_capita=False),
+        static_aging_method(epochs=5),
+    ],
+    ids=["uniform_per_capita", "uniform_aggregate", "static_aging"],
+)
+def test_a_method_called_on_its_own_names_an_unreadable_series_level(
+    unread, year, method
+):
+    """Sol r22b P2: a method called on its own, given a mapped series whose
+    stored level the harness could not read as a number (a boolean, a NumPy
+    boolean, a string, None), stopped with a bare TypeError from the series'
+    own float conversion, where backcast() refuses it by name. Each method now
+    refuses it by series and year before reading it."""
+    codes = np.array([0], dtype=np.int64)
+    frame = _cell_frame(codes, [1.0], benefit=[1.0])
+    levels = {BASE: 3.0, TARGET: 11.0}
+    levels[year] = unread
+    inputs = _cell_inputs(
+        [0],
+        [1],
+        [1],
+        series=SeriesProjection(totals={"payments": levels}),
+        column_series={"benefit": "payments"},
+        series_ids={"payments": SYNTHETIC},
+    )
+    with pytest.raises(
+        BackcastInputError,
+        match=re.escape(f"series 'payments' in {year} is ")
+        + ".*not a real number a float can hold",
+    ):
+        method.project(frame, BASE, TARGET, inputs)
+
+
 def test_static_aging_refuses_a_total_factor_computed_below_the_normal_range():
     """Round-22 ruling 2 (Sol r21's second P0). Two households of weight 0.5
     paid 2**-1074 each: static aging summed each weight times payment to 0

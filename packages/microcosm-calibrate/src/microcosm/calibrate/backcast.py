@@ -214,8 +214,10 @@ range is refused by name, as before:
 * in uniform growth, a weight scaled past a float's range or below its normal
   range, or a weight total past its range.
 
-An infinite base or observed level is refused, and an infinite prediction is
-unscored.
+An infinite level that a growth reads is refused on a base frame or an actual,
+and unscored (NaN) on a prediction. A measured average's growth reads its
+amount and count, so a measured average outside a float's range still has its
+growth scored.
 
 **In scope for review:**
 
@@ -1429,8 +1431,21 @@ def _require_full_growths(
     each column's factor (as the factor itself for a column mapped to an
     index), and below a float's normal range the growth may have rounded by
     more than a score can read; a method called on its own checks it here,
-    as uniform growth checks its own ratios."""
+    as uniform growth checks its own ratios. A stored level the harness could
+    not read as a number (an :class:`_Unread`: a boolean, a string, None) is
+    refused here by series and year, as ``require_years`` refuses it on a
+    run, before the series reads it as a float."""
     for series_name in dict.fromkeys(inputs.column_series.values()):
+        table = inputs.series.totals.get(series_name) or inputs.series.indices.get(
+            series_name
+        )
+        for year in (base_year, target_year):
+            if table is not None and year in table and not _is_number(table[year]):
+                raise BackcastInputError(
+                    f"Method {method!r}: series {series_name!r} in {year} is "
+                    f"{_shown(table[year])}, not a real number a float can hold "
+                    f"{_NOT_A_NUMBER}."
+                )
         try:
             base = inputs.series.value(series_name, base_year)
             target = inputs.series.value(series_name, target_year)
