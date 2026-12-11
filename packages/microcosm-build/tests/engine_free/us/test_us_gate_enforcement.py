@@ -471,6 +471,43 @@ def test_a_later_process_loads_each_saved_outcome_exactly(tmp_path) -> None:
     ]
 
 
+def test_a_carried_outcome_keeps_its_status_when_a_later_process_stops_earlier(
+    tmp_path,
+) -> None:
+    # Review of #2023: a process that loaded outcomes of a later phase, then
+    # stopped the build in an earlier one, reported them unreached, though the
+    # process that saved them had measured them.
+    first = _battery(tmp_path / "first")
+    first.evaluate(["t_first"], _frame(t_first=False))
+    first.evaluate(["z_ladder"], _frame())
+    path = stage_outcomes_path(tmp_path / "checkpoints", "first_step")
+    first.save_outcomes(path)
+
+    second = _battery(tmp_path / "second")
+    loaded = second.load_outcomes(path)
+    # The scope's run holds them, and the runtime reads them from it.
+    for outcome in loaded:
+        assert second.run.stage_outcomes[outcome.entry.id] is outcome
+        assert second.outcome(outcome.entry.id) is outcome
+    with pytest.raises(GateBatteryBlockedError) as blocked:
+        second.gate(["a_first"], _frame(a_first=False))
+    assert blocked.value.phase == "assembled"
+    report = _report(second)
+    assert report["blocked_at_phase"] == "assembled"
+    assert report["phases_evaluated"] == ["assembled"]
+    assert report["shippable"] is False
+    statuses = _statuses(report)
+    assert statuses["a_first"] == "failed"
+    assert statuses["a_second"] == "unreached"
+    # Measured by the first process, each keeps the status it saved: the
+    # failure is failed, with its gate's failure line.
+    assert statuses["t_first"] == "failed"
+    assert report["gates"]["t_first"]["failures"] == ["t_first failed"]
+    assert statuses["z_ladder"] == "passed"
+    # The entries no process evaluated are unreached.
+    assert statuses["t_second"] == statuses["z_report"] == "unreached"
+
+
 def test_a_carried_absent_outcome_still_blocks_a_release_candidate(tmp_path) -> None:
     first = _battery(tmp_path / "first")
     # Evaluated without its frame: the gate cannot run, and says so.
@@ -567,6 +604,11 @@ def test_saved_outcomes_never_replace_or_follow_this_runs_own(tmp_path) -> None:
     recorded.close_phase("assembled")
     with pytest.raises(ValueError, match="already recorded"):
         recorded.load_outcomes(path)
+    # Nor are the same outcomes loaded twice.
+    twice = _battery(tmp_path / "twice", waivers={"z_ladder": (_ALLOW,)})
+    twice.load_outcomes(path)
+    with pytest.raises(ValueError, match="already have an outcome"):
+        twice.load_outcomes(path)
 
 
 def test_saved_outcomes_must_agree_with_the_runs_conditions(tmp_path) -> None:

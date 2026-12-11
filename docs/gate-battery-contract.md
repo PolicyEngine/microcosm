@@ -124,12 +124,13 @@ A **binding** connects an allowlisted gate name to evidence extraction
 and evaluation: it declares `required_artifacts` and `requires_frame`
 (both may depend on the entry's parameters), runs the gate, and
 optionally produces an evidence payload whose canonical sha256 lands in
-the report (`evidence_sha256` per entry; unattestable evidence downgrades
-a pass to a failure). The shared `DEFAULT_REGISTRY` binds gates whose
-evidence already travels as plain data; a country passes `registry=` to
-add or override bindings. A declared gate with no binding in the active
-registry is a named `evidence_absent` gap — an incomplete registry cannot
-manufacture a pass.
+the report (`evidence_sha256` per entry). Unattestable evidence fails the
+entry closed: a pass becomes a failure, and a failure keeps its own
+failures and details and records `evidence_error` beside them. The shared
+`DEFAULT_REGISTRY` binds gates whose evidence already travels as plain
+data; a country passes `registry=` to add or override bindings. A declared
+gate with no binding in the active registry is a named `evidence_absent`
+gap — an incomplete registry cannot manufacture a pass.
 
 Two binding classes are shared. `FunctionBinding` routes declared parameters
 into a pure gate function's keyword arguments. `EvaluatorBinding` hands a
@@ -185,7 +186,7 @@ Five statuses, one per declared entry per report:
 | `failed` | Evaluated and failed — including evaluator crashes, wrong-name results, and unattestable evidence, all failed closed. |
 | `evidence_absent` | Declared, but a required artifact, frame, or binding was missing; the gap is named. |
 | `not_applicable` | Declared with a reviewed reason not to run, or an `applies_when` entry whose condition is false on this run. Reported even if its phase never ran. |
-| `unreached` | Its phase never ran because an earlier phase blocked, or, in a phase evaluated stage by stage, an earlier stage of the same phase blocked before this entry's stage ran. Its reason then names the entry that blocked, and `blocked_at_phase` is that phase. An entry the run itself evaluated at its stage is never `unreached`. |
+| `unreached` | Its phase never ran because an earlier phase blocked, or, in a phase evaluated stage by stage, an earlier stage of the same phase blocked before this entry's stage ran. Its reason then names the entry that blocked, and `blocked_at_phase` is that phase. An entry whose stage ran, in the run itself or in another process whose outcomes the run carries, is never `unreached`. |
 
 `passed` and `not_applicable` are the only shippable statuses, with one
 exception: a `failed` entry the run waives ships when its gate measured the
@@ -211,8 +212,8 @@ Blocking is a two-axis decision at each phase boundary:
 - A waived entry (the run's `waivers`) does not block on a failure its
   gate measured. A failure the battery failed closed still blocks: the
   evaluator raised, returned no `GateResult` or one under another name, or
-  the evidence of a passing gate could not be attested. A waiver never
-  excuses absent evidence.
+  the gate's evidence could not be attested, whether it passed or failed.
+  A waiver never excuses absent evidence.
 
 The battery run (`GateBatteryRun`) executes phases in declared order:
 `run_phase` evaluates the batch and persists the full report atomically
@@ -258,14 +259,22 @@ in an earlier phase cannot record the gate as never reached; the outcome counts
 toward `shippable` only once its phase is recorded. `record_phase` refuses a
 phase that marks one of those entries `unreached` or carries another outcome
 for it. Outcomes are compared by content, so the same outcomes carried
-through a phase payload and back still record. These checks see only the
-run's own stages: for an entry the run did not evaluate, such as one in a
-phase carried in from another process, it has no outcome of its own to
-compare. The report can then be assembled at the end, from phases carried
-between stages or processes. Stage-assembled phases are for `GateBatteryRun`
-only for now. The transport kernel evaluates each phase in one batch, so
-there `unreached` still means only that an earlier phase blocked, and its
-report check refuses a phase that stopped part way.
+through a phase payload and back still record. A build whose stages run as
+separate processes carries each earlier process's outcomes into the run
+that goes on (`carry_outcomes`), which holds them as its own stages'
+outcomes, with the same refusals and the same place in the report: an
+entry another process measured keeps its status even when a later process
+stops the build in an earlier phase. The run refuses an outcome for an
+entry its manifest does not declare as it stands, for one it already holds
+or whose phase it has recorded, an `unreached` one, and one that disagrees
+with its conditions, and checks them all before it holds any. These checks
+see only the outcomes of stages: for an entry of a whole phase carried in
+from another process, the run has no outcome of its own to compare. The
+report can then be assembled at the end, from phases carried between stages
+or processes. Stage-assembled phases are for `GateBatteryRun` only for now.
+The transport kernel evaluates each phase in one batch, so there
+`unreached` still means only that an earlier phase blocked, and its report
+check refuses a phase that stopped part way.
 
 A posture that must keep going past failed gates, such as an evidence build
 or a dry run, runs every phase and never calls `enforce`. Every phase is
@@ -313,17 +322,33 @@ A build may also continue past a named gate on purpose, as with an allow
 flag. The entry is declared `waivable`, and the run names the entries it
 waives with the flags or reasons that waive them:
 `GateBatteryRun(waivers={"xx_input_mass": ["--allow-input-mass-drift"]})`.
-The run refuses an entry that is not declared waivable. It passes its
-waivers to `blocking_outcomes` (`waived`), `enforce` and `record_phase`;
-its own `blocking_outcomes(outcomes)` applies them, with its posture, to the
+The run refuses an entry that is not declared waivable. A waiver of an
+entry that does not apply on the run, because its condition is false,
+would excuse nothing: the run checks it like any other, then drops it, so
+it neither acts nor appears in the report. The run passes its waivers to
+`blocking_outcomes` (`waived`), `enforce` and `record_phase`; its own
+`blocking_outcomes(outcomes)` applies them, with its posture, to the
 outcomes of a stage. A waived failure stays `failed` in the report, with
 the waiver beside it, and it does not keep the report from shipping, as an
 allow flag lets a build go on today. A failure the battery failed closed,
 and absent evidence, still block, and the report does not ship.
 
 The report and its attestation carry `conditions` when the manifest uses
-any, and `waivers` when one is in force. A report of a run with neither
-keeps its shape.
+any, and `waivers` when one the run kept is in force. A report of a run
+with neither keeps its shape, and the schema versions stay 4 and 7.
+
+The UK release contract (`microcosm.data.contract`) reads both keys. Its
+exact-k check accepts them beside the report's and the attestation's
+schema fields and still refuses any other extra field. Its exact-k and
+dense checks require `conditions` to map non-empty names to booleans,
+`waivers` to map entry ids among the report's gates to non-empty lists of
+non-empty flags or reasons, and the attestation to carry each key exactly
+as the report does. Where the contract recomputes shippability from the
+entries, a `failed` entry the run waives ships unless its details carry a
+key the battery writes when it fails a gate closed (`evaluation_error`,
+`evidence_error`, `returned_type`, `returned_gate`). The contract does not
+import the battery, so it keeps its own copy of those keys, and a
+build-shard test holds the copy equal to the battery's.
 
 ## The worked example
 
@@ -393,10 +418,11 @@ A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
 scope owns the entries whose id starts with its name, checked
 closed-world.
 
-Route A's base has switched: the battery **decides** the `us_base` gates
+One tool has switched: Route A's base (`tools/build_us_puf_support_base.py`),
+whose `us_base` gates the battery **decides**
 (`us_runtime/gate_enforcement.py`). Each gate site evaluates its entry
-through the scope's `GateBatteryRun` where the gate ran before, and the
-base stops only where the battery's rule blocks: a `release_blocking`
+through the scope's `GateBatteryRun` where the gate ran before, and a gate
+stops the base only where the battery's rule blocks: a `release_blocking`
 failure in every posture, and an entry without an outcome on a release
 candidate. A full base is a release candidate; a sample base
 (`--asec-max-households`) is not. Moving an entry to `diagnostic` in
@@ -414,10 +440,20 @@ written when the base blocks or before it writes the base, and a run
 removes an earlier run's report when it starts. A checkpointed base saves
 each step's outcomes in `<checkpoint dir>/gate_battery/<step>.outcomes.json`
 before the step completes, and each later step loads them, so the step
-that blocks or `final_export` records every phase whole. A completed step
+that blocks or `final_export` records every phase whole. The step's run
+holds each loaded outcome as its own (`carry_outcomes`), so the report
+shows it with the status its step saved. A completed step
 whose outcomes are missing or unreadable leaves its entries
 `evidence_absent`, which stops a release candidate. The base reads no
 shadow switch.
+
+The base keeps no stop of its own for a gate: every gate it runs stops it
+only through the battery, at its site. Its other refusals stop it as
+before, such as an input whose digest does not match or a stage's own
+contract, and one of them checks a measured result that `us/gates.json`
+does not declare: the capital-gains tail transfer stops the base when it
+does not clear its declared five-times positive-mass target
+(`_capital_gains_tail_transfer_stage`).
 
 The ACS local release has switched too: the battery decides the
 `us_local` gates of `tools/build_us_acs_local_release.py`, by the same
@@ -530,7 +566,8 @@ enhanced FRS, through a closed registry of named identities with
    country evaluator), passed as `GateBatteryRun(..., registry=...)`. A build
    that gates stage by stage evaluates through the run
    (`run.evaluate_entries`), so its stages use the same registry and the run
-   keeps the outcome each one produced.
+   keeps the outcome each one produced. A build whose stages run as separate
+   processes carries each one's outcomes into the next (`run.carry_outcomes`).
    Unbound declared gates are named gaps, so a country can land its spec
    before its bindings.
 3. **Runtime artifacts**, under the canonical keys each selected gate's
