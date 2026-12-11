@@ -619,9 +619,10 @@ class GateOutcome:
 
 #: Detail keys only the battery's fail-closed paths write on a failed result:
 #: the evaluator raised (:func:`_evaluate_gate`), returned something other
-#: than a ``GateResult`` or a result under another name, or the evidence of a
-#: passing gate could not be attested (:func:`_resolve_entry`). A result
-#: carrying one is a gate that could not measure, not a measured failure.
+#: than a ``GateResult`` or a result under another name, or the gate's
+#: evidence could not be attested, whether the gate passed or failed
+#: (:func:`_resolve_entry`). A result carrying one is a gate that could not
+#: measure, or whose measurement cannot be attested, not a measured failure.
 _FAIL_CLOSED_DETAIL_KEYS = frozenset(
     {"evaluation_error", "evidence_error", "returned_type", "returned_gate"}
 )
@@ -1069,6 +1070,12 @@ def _resolve_entry(
         if payload is not None:
             evidence_sha256 = _canonical_sha256(payload)
     except Exception as exc:  # noqa: BLE001 - unattestable evidence fails closed
+        evidence_error = {
+            "evidence_error": {
+                "type": type(exc).__name__,
+                "message": str(exc),
+            }
+        }
         if result.passed:
             result = GateResult(
                 name=entry.gate,
@@ -1077,12 +1084,23 @@ def _resolve_entry(
                     "Gate passed but its evidence could not be attested: "
                     f"{type(exc).__name__}: {exc}",
                 ),
-                details={
-                    "evidence_error": {
-                        "type": type(exc).__name__,
-                        "message": str(exc),
-                    }
-                },
+                details=evidence_error,
+            )
+        else:
+            # A failed gate keeps its own failures and details and says its
+            # evidence was never attested too. Without the mark, a waiver
+            # would excuse the failure as one its gate measured
+            # (_measured_failure), and the report would ship without an
+            # evidence_sha256 line for it or anything saying why.
+            result = GateResult(
+                name=entry.gate,
+                passed=False,
+                failures=(
+                    *result.failures,
+                    "Gate failed and its evidence could not be attested: "
+                    f"{type(exc).__name__}: {exc}",
+                ),
+                details={**dict(result.details), **evidence_error},
             )
     return GateOutcome(
         entry=entry,

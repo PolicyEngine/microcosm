@@ -124,12 +124,13 @@ A **binding** connects an allowlisted gate name to evidence extraction
 and evaluation: it declares `required_artifacts` and `requires_frame`
 (both may depend on the entry's parameters), runs the gate, and
 optionally produces an evidence payload whose canonical sha256 lands in
-the report (`evidence_sha256` per entry; unattestable evidence downgrades
-a pass to a failure). The shared `DEFAULT_REGISTRY` binds gates whose
-evidence already travels as plain data; a country passes `registry=` to
-add or override bindings. A declared gate with no binding in the active
-registry is a named `evidence_absent` gap — an incomplete registry cannot
-manufacture a pass.
+the report (`evidence_sha256` per entry). Unattestable evidence fails the
+entry closed: a pass becomes a failure, and a failure keeps its own
+failures and details and records `evidence_error` beside them. The shared
+`DEFAULT_REGISTRY` binds gates whose evidence already travels as plain
+data; a country passes `registry=` to add or override bindings. A declared
+gate with no binding in the active registry is a named `evidence_absent`
+gap — an incomplete registry cannot manufacture a pass.
 
 Two binding classes are shared. `FunctionBinding` routes declared parameters
 into a pure gate function's keyword arguments. `EvaluatorBinding` hands a
@@ -211,8 +212,8 @@ Blocking is a two-axis decision at each phase boundary:
 - A waived entry (the run's `waivers`) does not block on a failure its
   gate measured. A failure the battery failed closed still blocks: the
   evaluator raised, returned no `GateResult` or one under another name, or
-  the evidence of a passing gate could not be attested. A waiver never
-  excuses absent evidence.
+  the gate's evidence could not be attested, whether it passed or failed.
+  A waiver never excuses absent evidence.
 
 The battery run (`GateBatteryRun`) executes phases in declared order:
 `run_phase` evaluates the batch and persists the full report atomically
