@@ -427,8 +427,8 @@ async def run_task(
 ) -> TaskResult:
     """Run one batch, stream output, and collect timing records.
 
-    With ``report_directory``, pytest writes the task's test report there
-    (``--shard-report``), named after the task's label.
+    With ``report_directory``, pytest writes the task's JUnit XML report there
+    (``--junitxml``), named after the task's label.
     """
 
     label = f"[{spec.label}]"
@@ -447,7 +447,7 @@ async def run_task(
         *(
             ()
             if report_directory is None
-            else ("--shard-report", str(report_directory / f"{spec.label}.json"))
+            else (f"--junitxml={report_directory / f'{spec.label}.xml'}",)
         ),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
@@ -588,7 +588,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--test-reports",
         type=Path,
-        help="directory for each task's test report (pytest's --shard-report)",
+        help="directory for each task's JUnit XML report (pytest's --junitxml)",
     )
     parser.add_argument("--json-report", type=Path)
     parser.add_argument("--markdown-report", type=Path)

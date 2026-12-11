@@ -17,6 +17,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ROOT / "packages"
@@ -158,26 +159,16 @@ US_RUNNER_CATEGORIES = ("contract", "scenario", "workflow")
 # runs the files that ``list-job <job> --shard <i>`` prints, and
 # ``shard_assignment`` decides which files those are.
 SHARD_COUNTS = {"engine-free": 6, "engine-us": 8, "engine-uk": 3}
-# For each sharded job, the job that checks its legs' test reports. It runs
-# after every leg passed, and fails unless each file the plan lists for the job
-# ran, or pytest skipped it whole while collecting it, in exactly one shard of
-# each Python version and every test those legs collected finished.
-SHARD_CHECK_JOBS = {f"{job}-shards": job for job in SHARD_COUNTS}
 # The shard that runs PLAN_TESTS. The main ruleset names that shard's legs of
 # PLAN_TESTS_JOB, for the reason the comment on AGGREGATE_JOB gives.
 PLAN_TESTS_SHARD = 1
 # The seconds each test file took in CI, by repository path. The assignment
 # balances these; ``record-file-seconds`` rewrites the table from a run's
-# reports.
+# JUnit XML reports.
 FILE_SECONDS_PATH = ROOT / "tools" / "ci_test_file_seconds.json"
-# The directory a leg's pytest processes write their reports to (pytest's
-# ``--shard-report``), the directory the check job downloads every leg's
-# reports to, and the version of the reports' layout.
-SHARD_REPORT_DIRECTORY = "test-reports"
-SHARD_REPORTS_DOWNLOAD = "shard-reports"
-SHARD_REPORT_SCHEMA_VERSION = 1
-# Errors ``check-shards`` prints before it gives the count of the rest.
-SHOWN_ERRORS_LIMIT = 60
+# The directory each leg's pytest processes write their JUnit XML reports to
+# (pytest's ``--junitxml``), which the leg uploads for ``record-file-seconds``.
+TEST_REPORT_DIRECTORY = "test-reports"
 # GitHub lists at most this many files of one pull request.
 LISTED_FILES_LIMIT = 3000
 
@@ -197,28 +188,18 @@ def plan_jobs() -> tuple[str, ...]:
     """Return every workflow job the plan declares, except the aggregate job."""
 
     return tuple(
-        name
-        for name in (*WORKFLOW_INFRASTRUCTURE_JOBS, *JOBS, *SHARD_CHECK_JOBS)
-        if name != AGGREGATE_JOB
+        name for name in (*WORKFLOW_INFRASTRUCTURE_JOBS, *JOBS) if name != AGGREGATE_JOB
     )
-
-
-def _tested_job(job: object) -> object:
-    """Return the job whose tests ``job`` runs: the sharded job that a shard
-    check job checks, or ``job`` itself."""
-
-    return SHARD_CHECK_JOBS.get(job, job) if isinstance(job, str) else job
 
 
 def after_merge_job(job: object) -> bool:
     """Say whether one job runs on pushes to ``main`` only, after merge.
 
     It does when it runs test groups and every one of them is marked
-    ``after_merge``, or when it checks the shards of such a job. ``verify``
-    refuses a job whose groups disagree.
+    ``after_merge``. ``verify`` refuses a job whose groups disagree.
     """
 
-    specs = [spec for spec in TEST_GROUPS.values() if spec.job == _tested_job(job)]
+    specs = [spec for spec in TEST_GROUPS.values() if spec.job == job]
     return bool(specs) and all(spec.after_merge for spec in specs)
 
 
@@ -240,13 +221,12 @@ def selection_output(job: object) -> str | None:
     A job whose every test group needs the same country's engine runs only
     when ``select-countries`` reports that country, unless it runs after
     merge: a push to ``main`` selects every country, so no output decides it.
-    The job that checks a sharded job's shards runs when that job does. Every
-    other job always runs, and this returns ``None`` for both.
+    Every other job always runs, and this returns ``None`` for both.
     """
 
     if after_merge_job(job):
         return None
-    specs = [spec for spec in TEST_GROUPS.values() if spec.job == _tested_job(job)]
+    specs = [spec for spec in TEST_GROUPS.values() if spec.job == job]
     countries = {spec.country for spec in specs}
     if len(countries) == 1 and all(spec.engine_module for spec in specs):
         return f"run_{countries.pop()}"
@@ -495,22 +475,6 @@ def _sharded_job_errors(name: str, job: Mapping[object, object]) -> list[str]:
     return []
 
 
-def _shard_check_job_errors(
-    name: str, needs: Sequence[str], steps: Sequence[Mapping[object, object]]
-) -> list[str]:
-    """Return errors unless a shard check job waits for every leg of its
-    sharded job and runs the check of their reports."""
-
-    job = SHARD_CHECK_JOBS[name]
-    command = shard_check_command(job)
-    errors: list[str] = []
-    if job not in needs:
-        errors.append(f"{name}: needs must list {job}, whose reports it checks")
-    if not any(step.get("run") == command for step in steps):
-        errors.append(f"{name}: a step must run `{command}` on one line")
-    return errors
-
-
 def _selection_job_errors(
     job: Mapping[object, object], steps: Sequence[Mapping[object, object]]
 ) -> list[str]:
@@ -548,9 +512,8 @@ def workflow_document_errors(document: object) -> tuple[str, ...]:
     ``name``. ``ci`` runs whatever the other jobs report, needs each of them,
     and does nothing but hand their results to ``require-results``. The
     selection job publishes the outputs its ``plan`` step writes. A sharded
-    job's matrix runs each of its shards, and the job that checks its shards
-    needs it and runs ``check-shards`` on their reports. Two more
-    rules keep a run from failing for no fault of its
+    job's matrix runs each of its shards. Two more rules keep a run from
+    failing for no fault of its
     pull request. Each other job carries the ``if`` the plan gives it, and
     needs ``select-countries`` when that ``if`` reads its outputs; an
     after-merge job's ``if`` reads the event alone. A job needs only jobs that
@@ -624,8 +587,6 @@ def workflow_document_errors(document: object) -> tuple[str, ...]:
             errors.extend(_selection_job_errors(job, steps))
         if name in SHARD_COUNTS:
             errors.extend(_sharded_job_errors(name, job))
-        if name in SHARD_CHECK_JOBS:
-            errors.extend(_shard_check_job_errors(name, needs, steps))
         condition, output = selection_condition(name), selection_output(name)
         if condition is None and "if" in job:
             errors.append(
@@ -944,15 +905,53 @@ def shard_assignment(job: str) -> tuple[tuple[Path, ...], ...]:
     return tuple(tuple(sorted(shard)) for shard in shards)
 
 
+def shard_assignment_errors(
+    job: str, shards: Sequence[Sequence[Path]]
+) -> tuple[str, ...]:
+    """Return an error for each of ``job``'s files that ``shards`` leave out
+    or hold more than once, and for each file they hold that the job does not
+    run."""
+
+    wanted = set(selected_files_for_job(job))
+    held = Counter(path for shard in shards for path in shard)
+    return (
+        *(
+            f"no shard runs {repository_path(path)}"
+            for path in sorted(wanted - set(held))
+        ),
+        *(
+            f"{times} shards run {repository_path(path)}"
+            for path, times in sorted(held.items())
+            if times > 1
+        ),
+        *(
+            f"a shard runs {repository_path(path)}, which the job does not list"
+            for path in sorted(set(held) - wanted)
+        ),
+    )
+
+
 def selected_files_for_shard(job: str, shard: int) -> tuple[Path, ...]:
-    """Return the files one shard of a sharded job runs."""
+    """Return the files one shard of a sharded job runs.
+
+    Refuse unless the shards together run each of the job's files exactly once
+    (``shard_assignment_errors``), so each leg checks the whole split before
+    it runs its part.
+    """
 
     count = SHARD_COUNTS.get(job)
     if count is None:
         raise SystemExit(f"{job}: the plan doesn't split this job into shards")
     if not 1 <= shard <= count:
         raise SystemExit(f"{job}: shard must be from 1 to {count}, not {shard}")
-    files = shard_assignment(job)[shard - 1]
+    shards = shard_assignment(job)
+    errors = shard_assignment_errors(job, shards)
+    if errors:
+        raise SystemExit(
+            f"{job}: the shards do not run each of its files once:\n  "
+            + "\n  ".join(errors)
+        )
+    files = shards[shard - 1]
     if not files:
         raise SystemExit(f"{job}: shard {shard} has no test files")
     return files
@@ -977,18 +976,15 @@ def shard_errors() -> tuple[str, ...]:
                 errors.append(str(error))
                 continue
             errors.extend(
+                f"{job}: {error}" for error in shard_assignment_errors(job, shards)
+            )
+            errors.extend(
                 f"{job}: shard {index} holds no test file, so split the job "
                 "into fewer shards"
                 for index, files in enumerate(shards, start=1)
                 if not files
             )
     return tuple(errors)
-
-
-def shard_check_command(job: str) -> str:
-    """Return the one command the job that checks ``job``'s shards must run."""
-
-    return f"python3 tools/ci_test_plan.py check-shards {job} {SHARD_REPORTS_DOWNLOAD}"
 
 
 def shard_artifact_name(job: str, shard: object, python_version: object) -> str:
@@ -1000,251 +996,76 @@ def shard_artifact_name(job: str, shard: object, python_version: object) -> str:
 _SHARD_ARTIFACT = re.compile(
     r"(?P<job>.+)-shard-(?P<shard>[0-9]+)-python-(?P<python>[0-9]+\.[0-9]+)"
 )
-# One leg's reports, by Python version and shard: each report's file and its
-# parsed contents.
-ShardReports = dict[tuple[str, int], list[tuple[Path, Mapping[str, Any]]]]
 
 
-def _shard_report_problem(report: object) -> str | None:
-    """Say how a parsed report breaks the layout ``--shard-report`` writes, or
-    return ``None`` when it follows it."""
+def junit_test_file(classname: str, name: str, files: Collection[str]) -> str | None:
+    """Return the test file of one ``testcase`` that pytest's ``--junitxml``
+    wrote, from its ``classname`` and ``name``.
 
-    if not isinstance(report, Mapping):
-        return "a report must hold a JSON object"
-    if report.get("schema_version") != SHARD_REPORT_SCHEMA_VERSION:
-        return f"schema_version must be {SHARD_REPORT_SCHEMA_VERSION}"
-    if not isinstance(report.get("python_version"), str):
-        return "python_version must be a string"
-    collected = report.get("collected")
-    if not isinstance(collected, list) or not all(
-        isinstance(node, str) for node in collected
-    ):
-        return "collected must list node IDs"
-    tests = report.get("tests")
-    if not isinstance(tests, Mapping) or not all(
-        isinstance(node, str)
-        and isinstance(entry, Mapping)
-        and isinstance(entry.get("phases"), Mapping)
-        and all(
-            isinstance(phase, str) and isinstance(outcome, str)
-            for phase, outcome in entry["phases"].items()
-        )
-        and type(entry.get("seconds")) in (int, float)
-        for node, entry in tests.items()
-    ):
-        return "tests must map node IDs to their phases' outcomes and seconds"
-    skipped = report.get("skipped_at_collection")
-    if not isinstance(skipped, list) or not all(
-        isinstance(node, str) for node in skipped
-    ):
-        return "skipped_at_collection must list node IDs"
+    For a test, pytest writes its node ID's path with dots for slashes and
+    without ``.py``, followed by any class names, as the class name. For a
+    module it skipped or failed to import, the class name is empty and the
+    name is the module's dotted path. The file is the longest leading part of
+    that dotted path that names one of ``files``. Return ``None`` when no part
+    does.
+    """
+
+    parts = (classname or name).split(".")
+    for end in range(len(parts), 0, -1):
+        candidate = "/".join(parts[:end]) + ".py"
+        if candidate in files:
+            return candidate
     return None
 
 
-def read_shard_reports(job: str, directory: Path) -> tuple[ShardReports, list[str]]:
-    """Read every leg's reports of ``job`` below ``directory``.
+def record_file_seconds(directory: Path) -> None:
+    """Rewrite ``FILE_SECONDS_PATH`` from the JUnit XML reports below
+    ``directory``.
 
-    ``actions/download-artifact`` puts each artifact it downloads by pattern
-    in a directory named after it, which ``shard_artifact_name`` gives. Return
-    the reports by Python version and shard, and an error for each report that
-    does not load or does not follow the layout.
+    ``gh run download`` puts each artifact in a directory named after it,
+    which ``shard_artifact_name`` gives. pytest's ``--junitxml`` writes one
+    ``testcase`` per test, whose ``time`` is the seconds its setup, call and
+    teardown took together, and one for each module it skipped or failed to
+    import. A file's seconds are the sum of its test cases' seconds in one
+    Python version's legs, the larger where both versions ran it. Files the
+    reports leave out keep their recorded seconds, files no longer in the
+    checkout lose theirs, and test cases of a file not in the checkout are
+    left out.
     """
 
-    reports: ShardReports = {}
-    errors: list[str] = []
+    present = {repository_path(path) for path in test_files()}
+    by_version: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    left_out = 0
     for leg in sorted(directory.iterdir()) if directory.is_dir() else ():
         match = _SHARD_ARTIFACT.fullmatch(leg.name)
-        if not leg.is_dir() or match is None or match["job"] != job:
+        if not leg.is_dir() or match is None or match["job"] not in SHARD_COUNTS:
             continue
-        key = (match["python"], int(match["shard"]))
-        reports.setdefault(key, [])
-        for path in sorted(leg.rglob("*.json")):
+        for report in sorted(leg.rglob("*.xml")):
             try:
-                report = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as error:
-                errors.append(f"{path}: {error}")
-                continue
-            problem = _shard_report_problem(report)
-            if problem is not None:
-                errors.append(f"{path}: {problem}")
-                continue
-            reports[key].append((path, report))
-    return reports, errors
-
-
-def _test_file(node: str) -> str:
-    return node.split("::", 1)[0]
-
-
-def shard_check_errors(job: str, reports: ShardReports) -> tuple[str, ...]:
-    """Return errors unless the reports show each test of ``job`` ran once.
-
-    For each Python version that sent a report, each of the plan's shards must
-    have sent one, and their reports must name only that version. Within one
-    shard, pytest collected each test once and every test it collected
-    finished (its teardown ran) without failing, and no test has results that
-    were not collected. Across the shards of a version, each file the plan
-    lists for ``job`` ran in exactly the shard the plan assigns it to. A file
-    pytest skipped whole while collecting it, such as a module that calls
-    ``pytest.importorskip`` for a package the job does not install, counts as
-    run in the shard that skipped it, and one shard skipped it once.
-    """
-
-    count = SHARD_COUNTS[job]
-    assigned = {
-        repository_path(path): index
-        for index, shard in enumerate(shard_assignment(job), start=1)
-        for path in shard
-    }
-    versions = sorted({version for version, _ in reports})
-    if not versions:
-        return (f"{job}: no leg sent a test report",)
-    errors = [
-        f"{job}: python {version} shard {shard} is not one of the plan's {count} shards"
-        for version, shard in sorted(reports)
-        if not 1 <= shard <= count
-    ]
-    for version in versions:
-        ran_in: dict[str, set[int]] = defaultdict(set)
-        for shard in range(1, count + 1):
-            leg = f"python {version} shard {shard}"
-            legs_reports = reports.get((version, shard), [])
-            if not legs_reports:
-                errors.append(f"{leg}: sent no test report")
-                continue
-            collected = Counter(
-                node for _, report in legs_reports for node in report["collected"]
-            )
-            skipped = Counter(
-                node
-                for _, report in legs_reports
-                for node in report["skipped_at_collection"]
-            )
-            for node, times in skipped.items():
-                ran_in[_test_file(node)].add(shard)
-                if times > 1:
-                    errors.append(
-                        f"{leg}: pytest skipped {node} at collection {times} times"
-                    )
-            phases: dict[str, Mapping[str, str]] = {}
-            for path, report in legs_reports:
-                if report["python_version"] != version:
-                    errors.append(
-                        f"{path}: written by python {report['python_version']}, "
-                        f"in the leg of python {version}"
-                    )
-                for node, entry in report["tests"].items():
-                    if node in phases:
-                        errors.append(f"{leg}: {node} ran in two pytest processes")
-                    phases[node] = entry["phases"]
-            for node, times in collected.items():
-                ran_in[_test_file(node)].add(shard)
-                outcomes = phases.get(node, {})
-                if times > 1:
-                    errors.append(f"{leg}: pytest collected {node} {times} times")
-                if "teardown" not in outcomes:
-                    errors.append(f"{leg}: {node} did not finish")
-                elif "failed" in outcomes.values():
-                    errors.append(f"{leg}: {node} failed")
-            errors.extend(
-                f"{leg}: {node} has results, but pytest did not collect it"
-                for node in phases
-                if node not in collected
-            )
-        for test_file, shards in sorted(ran_in.items()):
-            planned = assigned.get(test_file)
-            if planned is None:
-                errors.append(
-                    f"python {version}: {test_file} ran, and the plan doesn't "
-                    f"list it for {job}"
+                cases = list(ElementTree.parse(report).getroot().iter("testcase"))
+                seconds = [float(case.get("time") or 0) for case in cases]
+            except (OSError, ValueError, ElementTree.ParseError) as error:
+                raise SystemExit(f"{report}: {error}") from error
+            for case, case_seconds in zip(cases, seconds, strict=True):
+                test_file = junit_test_file(
+                    case.get("classname", ""), case.get("name", ""), present
                 )
-            elif shards != {planned}:
-                errors.append(
-                    f"python {version}: {test_file} ran in shard "
-                    f"{', '.join(map(str, sorted(shards)))}, and the plan "
-                    f"assigns it to shard {planned}"
-                )
-        errors.extend(
-            f"python {version}: no test of {test_file} ran, and the plan assigns "
-            f"it to shard {planned}"
-            for test_file, planned in assigned.items()
-            if test_file not in ran_in
-        )
-    return tuple(errors)
-
-
-def check_shards(job: str, directory: Path) -> None:
-    """Fail unless the legs' reports below ``directory`` show each test of
-    ``job`` ran once in each Python version (``shard_check_errors``)."""
-
-    reports, errors = read_shard_reports(job, directory)
-    for (version, shard), legs_reports in sorted(reports.items()):
-        tests = {
-            node: entry
-            for _, report in legs_reports
-            for node, entry in report["tests"].items()
-        }
-        skipped = {
-            _test_file(node)
-            for _, report in legs_reports
-            for node in report["skipped_at_collection"]
-        }
-        files = {_test_file(node) for node in tests} | skipped
-        seconds = sum(entry["seconds"] for entry in tests.values())
-        print(
-            f"python {version} shard {shard}: {len(files)} files "
-            f"({len(skipped)} skipped at collection), {len(tests)} tests, "
-            f"{seconds / 60:.1f} minutes in tests",
-            flush=True,
-        )
-    errors.extend(shard_check_errors(job, reports))
-    if errors:
-        shown = errors[:SHOWN_ERRORS_LIMIT]
-        if len(errors) > len(shown):
-            shown.append(f"and {len(errors) - len(shown)} more")
-        raise SystemExit(
-            f"{job}: the shards did not run each test once:\n  " + "\n  ".join(shown)
-        )
-    print("shards=ok", flush=True)
-
-
-def record_file_seconds(directory: Path) -> None:
-    """Rewrite ``FILE_SECONDS_PATH`` from the shard reports below ``directory``.
-
-    A file's seconds are the sum of its tests' seconds in one Python version's
-    legs, the larger where both versions ran it. Files the reports leave out
-    keep their recorded seconds, and files no longer in the checkout lose
-    theirs.
-    """
-
+                if test_file is None:
+                    left_out += 1
+                else:
+                    by_version[match["python"]][test_file] += case_seconds
     measured: dict[str, float] = {}
-    for job in SHARD_COUNTS:
-        reports, errors = read_shard_reports(job, directory)
-        if errors:
-            raise SystemExit("unreadable shard reports:\n  " + "\n  ".join(errors))
-        by_version: dict[str, dict[str, float]] = defaultdict(
-            lambda: defaultdict(float)
-        )
-        for (version, _), legs_reports in reports.items():
-            for _, report in legs_reports:
-                for node, entry in report["tests"].items():
-                    by_version[version][_test_file(node)] += entry["seconds"]
-        for files in by_version.values():
-            for test_file, seconds in files.items():
-                measured[test_file] = max(measured.get(test_file, 0.0), seconds)
+    for files in by_version.values():
+        for test_file, seconds in files.items():
+            measured[test_file] = max(measured.get(test_file, 0.0), seconds)
     if not measured:
-        raise SystemExit(f"no shard reports below {directory}")
-    present = {repository_path(path) for path in test_files()}
+        raise SystemExit(
+            f"no JUnit XML test cases of the checkout's files below {directory}"
+        )
     table = {
         path: seconds for path, seconds in file_seconds().items() if path in present
     }
-    table.update(
-        {
-            path: round(seconds, 1)
-            for path, seconds in measured.items()
-            if path in present
-        }
-    )
+    table.update({path: round(seconds, 1) for path, seconds in measured.items()})
     FILE_SECONDS_PATH.write_text(
         json.dumps(table, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
@@ -1252,6 +1073,8 @@ def record_file_seconds(directory: Path) -> None:
         f"recorded the seconds of {len(measured)} files in "
         f"{_shown_path(FILE_SECONDS_PATH)}"
     )
+    if left_out:
+        print(f"left out {left_out} test cases of files not in this checkout")
 
 
 def describe() -> str:
@@ -1572,9 +1395,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     commands.add_parser("select-countries")
     commands.add_parser("require-results")
-    check_parser = commands.add_parser("check-shards")
-    check_parser.add_argument("job", choices=tuple(SHARD_COUNTS))
-    check_parser.add_argument("directory", type=Path)
     record_parser = commands.add_parser("record-file-seconds")
     record_parser.add_argument("directory", type=Path)
     args = parser.parse_args(argv)
@@ -1600,8 +1420,6 @@ def main(argv: list[str] | None = None) -> int:
         write_country_selection()
     elif args.command == "require-results":
         require_results()
-    elif args.command == "check-shards":
-        check_shards(args.job, args.directory)
     elif args.command == "record-file-seconds":
         record_file_seconds(args.directory)
     return 0

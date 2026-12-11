@@ -197,7 +197,6 @@
   "packages/microcosm-build/tests/engine_free/shared/test_residual_land.py": 3.1,
   "packages/microcosm-build/tests/engine_free/shared/test_resource_plan.py": 0.3,
   "packages/microcosm-build/tests/engine_free/shared/test_run_engine_test_categories.py": 8.3,
-  "packages/microcosm-build/tests/engine_free/shared/test_shard_report.py": 2.6,
   "packages/microcosm-build/tests/engine_free/shared/test_source_lineage.py": 2.9,
   "packages/microcosm-build/tests/engine_free/shared/test_source_runtime.py": 0.1,
   "packages/microcosm-build/tests/engine_free/shared/test_spec_engine_battery_semantics.py": 24.3,

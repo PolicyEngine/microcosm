@@ -10,7 +10,7 @@ import shlex
 import string
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -162,7 +162,6 @@ def test_workflow_jobs_match_registered_test_and_infrastructure_jobs() -> None:
     assert set(ci_test_plan.load_workflow(source)["jobs"]) == {
         *ci_test_plan.JOBS,
         *ci_test_plan.WORKFLOW_INFRASTRUCTURE_JOBS,
-        *ci_test_plan.SHARD_CHECK_JOBS,
     }
 
 
@@ -206,11 +205,8 @@ def test_the_selection_decides_only_the_country_engine_jobs() -> None:
         "select-countries": None,
         "lint": None,
         "engine-free": None,
-        "engine-free-shards": None,
         "engine-us": "run_us",
-        "engine-us-shards": "run_us",
         "engine-uk": "run_uk",
-        "engine-uk-shards": "run_uk",
         # A push to main selects every country, so the selection decides
         # nothing for a job that runs only then.
         "engine-uk-after-merge": None,
@@ -407,8 +403,8 @@ def test_plan_refuses_tests_in_a_job_the_selection_may_leave_out(
 
 def test_this_file_holds_the_tests_of_what_ci_runs() -> None:
     """``verify`` keeps this file in ``engine-free``, in the shard whose legs
-    the main ruleset names. This keeps the tests of ``require-results`` and
-    ``check-shards`` in this file, where those legs run them."""
+    the main ruleset names. This keeps the tests of ``require-results`` and of
+    the workflow's shards in this file, where those legs run them."""
 
     for name in (
         "test_require_results_fails_a_failed_run_when_ci_runs_it_as_a_script",
@@ -416,9 +412,8 @@ def test_this_file_holds_the_tests_of_what_ci_runs() -> None:
         "test_require_results_hears_from_every_job_the_workflow_declares",
         "test_aggregate_passes_exactly_when_every_job_passed_or_was_left_out",
         "test_aggregate_rule_holds_for_every_combination_of_results",
-        "test_shard_check_passes_exactly_when_each_test_ran_once",
-        "test_check_shards_passes_and_fails_when_ci_runs_it_as_a_script",
-        "test_workflow_refuses_shards_the_plan_does_not_run_or_check",
+        "test_workflow_refuses_shards_the_plan_does_not_run",
+        "test_a_shard_is_listed_only_when_the_shards_run_each_file_once",
     ):
         assert callable(globals().get(name)), name
 
@@ -442,8 +437,7 @@ def test_the_workflow_reports_the_checks_the_main_ruleset_names() -> None:
     selection decides, or one that runs after merge only, is not one of them.
     Of a sharded job's legs, the ruleset names the ones that run this file, for
     the reason the plan's comment on ``ci`` gives, and leaves the other legs
-    and the shard check job to ``ci``. When a check this test names changes,
-    change the ruleset too."""
+    to ``ci``. When a check this test names changes, change the ruleset too."""
 
     jobs = yaml.safe_load(ci_test_plan.WORKFLOW.read_text(encoding="utf-8"))["jobs"]
     reported: set[str] = set()
@@ -469,13 +463,10 @@ def test_the_workflow_reports_the_checks_the_main_ruleset_names() -> None:
         for version in versions
     } <= _RULESET_CHECKS
     assert reported - _RULESET_CHECKS == {
-        "engine-free-shards",
-        *(
-            f"engine-free ({version}, {shard})"
-            for version in versions
-            for shard in shards
-            if shard != ci_test_plan.PLAN_TESTS_SHARD
-        ),
+        f"engine-free ({version}, {shard})"
+        for version in versions
+        for shard in shards
+        if shard != ci_test_plan.PLAN_TESTS_SHARD
     }
 
 
@@ -517,10 +508,6 @@ jobs:
     strategy:
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
-  engine-free-shards:
-    needs: engine-free
-    steps:
-      - run: python3 tools/ci_test_plan.py check-shards engine-free shard-reports
   engine-us:
     needs: select-countries
     if: needs['select-countries'].outputs.run_us == 'true'
@@ -529,13 +516,6 @@ jobs:
     strategy:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
-  # Each shard check job quotes its `if`, which YAML reads as the same string,
-  # so the edits below find its job's `if` once.
-  engine-us-shards:
-    needs: [select-countries, engine-us]
-    if: "needs['select-countries'].outputs.run_us == 'true'"
-    steps:
-      - run: python3 tools/ci_test_plan.py check-shards engine-us shard-reports
   engine-uk:
     needs: [select-countries]
     if: needs['select-countries'].outputs.run_uk == 'true'
@@ -544,11 +524,6 @@ jobs:
     strategy:
       matrix:
         shard: [1, 2, 3]
-  engine-uk-shards:
-    needs: [select-countries, engine-uk]
-    if: "needs['select-countries'].outputs.run_uk == 'true'"
-    steps:
-      - run: python3 tools/ci_test_plan.py check-shards engine-uk shard-reports
   engine-uk-after-merge:
     if: github.event_name == 'push'
     steps:
@@ -571,11 +546,8 @@ jobs:
       - select-countries
       - lint
       - engine-free
-      - engine-free-shards
       - engine-us
-      - engine-us-shards
       - engine-uk
-      - engine-uk-shards
       - engine-uk-after-merge
       - integration-uk
       - wheels
@@ -1244,17 +1216,9 @@ def test_load_workflow_reads_what_a_yaml_parser_reads() -> None:
 
 _VALID = yaml.safe_load(_AGGREGATE_WORKFLOW)["jobs"]
 _JOB_NAMES = (*_VALID, "deploy")
-_COUNTRY = {
-    "engine-us": "us",
-    "engine-us-shards": "us",
-    "engine-uk": "uk",
-    "engine-uk-shards": "uk",
-    "integration-uk": "uk",
-}
-#: The jobs split into shards, with their shard counts, and the jobs that
-#: check their shards' reports.
+_COUNTRY = {"engine-us": "us", "engine-uk": "uk", "integration-uk": "uk"}
+#: The jobs split into shards, with their shard counts.
 _SHARDS = {"engine-free": 6, "engine-us": 8, "engine-uk": 3}
-_SHARD_CHECKS = {f"{job}-shards": job for job in _SHARDS}
 #: The jobs that run on a push to main only, and the ``if`` that says so.
 _AFTER_MERGE = {"engine-uk-after-merge": "github.event_name == 'push'"}
 _IFS = st.sampled_from(
@@ -1417,15 +1381,6 @@ def _lets_ci_speak(jobs: dict[str, dict[str, object]]) -> bool:
             ):
                 return False
             if shards != list(range(1, _SHARDS[name] + 1)):
-                return False
-        if name in _SHARD_CHECKS:
-            sharded = _SHARD_CHECKS[name]
-            check = (
-                f"python3 tools/ci_test_plan.py check-shards {sharded} shard-reports"
-            )
-            if sharded not in _needed(job):
-                return False
-            if check not in [step.get("run") for step in steps]:
                 return False
         if any(
             _COUNTRY.get(needed, _COUNTRY.get(name)) != _COUNTRY.get(name)
@@ -1997,7 +1952,6 @@ def _passing_needs() -> dict[str, dict[str, object]]:
     }
     needs["select-countries"]["outputs"] = {"run_us": "true", "run_uk": "false"}
     needs["engine-uk"]["result"] = "skipped"
-    needs["engine-uk-shards"]["result"] = "skipped"
     needs["integration-uk"]["result"] = "skipped"
     return needs
 
@@ -2011,7 +1965,6 @@ def test_require_results_reads_the_needs_context_for_the_real_workflow(
     assert ci_test_plan.main(["require-results"]) == 0
     out = capsys.readouterr().out
     assert "engine-uk=skipped" in out
-    assert "engine-uk-shards=skipped" in out
 
     needs["lint"]["result"] = "skipped"
     needs["engine-us"]["result"] = "skipped"
@@ -2641,6 +2594,60 @@ def test_list_job_prints_one_shard_s_files(capsys: pytest.CaptureFixture[str]) -
     ]
 
 
+def _leave_out_a_file(shards: list[list[Path]]) -> Path:
+    return shards[0].pop(0)
+
+
+def _run_a_file_in_two_shards(shards: list[list[Path]]) -> Path:
+    shards[1].append(shards[0][0])
+    return shards[0][0]
+
+
+def _run_a_file_the_job_does_not_list(shards: list[list[Path]]) -> Path:
+    stranger = ci_test_plan.ROOT / "packages/example/tests/engine/uk/test_other.py"
+    shards[0].append(stranger)
+    return stranger
+
+
+@pytest.mark.parametrize(
+    ("break_the_split", "message"),
+    [
+        (_leave_out_a_file, "no shard runs {path}"),
+        (_run_a_file_in_two_shards, "2 shards run {path}"),
+        (
+            _run_a_file_the_job_does_not_list,
+            "a shard runs {path}, which the job does not list",
+        ),
+    ],
+)
+def test_a_shard_is_listed_only_when_the_shards_run_each_file_once(
+    monkeypatch: pytest.MonkeyPatch,
+    break_the_split: Callable[[list[list[Path]]], Path],
+    message: str,
+) -> None:
+    """Each leg checks the whole split before it lists its own files, as
+    policyengine-us's ``check_plan`` does, so a split that leaves out or
+    repeats a file fails every leg, including shard 3, which these cases leave
+    alone. ``verify`` reports the same error."""
+
+    shards = [list(shard) for shard in ci_test_plan.shard_assignment("engine-uk")]
+    path = break_the_split(shards)
+    monkeypatch.setattr(
+        ci_test_plan,
+        "shard_assignment",
+        lambda job: tuple(tuple(shard) for shard in shards),
+    )
+    error = message.format(path=ci_test_plan.repository_path(path))
+
+    with pytest.raises(SystemExit) as refused:
+        ci_test_plan.main(["list-job", "engine-uk", "--shard", "3"])
+
+    assert str(refused.value) == (
+        f"engine-uk: the shards do not run each of its files once:\n  {error}"
+    )
+    assert f"engine-uk: {error}" in ci_test_plan.shard_errors()
+
+
 @pytest.mark.parametrize(
     ("counts", "plan_tests_shard", "expected"),
     [
@@ -2713,13 +2720,6 @@ def test_a_malformed_file_seconds_table_is_refused(
 
 _MATRIX_SIX = "        shard: [1, 2, 3, 4, 5, 6]\n"
 _US_STRATEGY = "    strategy:\n      matrix:\n        shard: [1, 2, 3, 4, 5, 6, 7, 8]\n"
-_FREE_CHECK = (
-    "      - run: python3 tools/ci_test_plan.py check-shards engine-free "
-    "shard-reports\n"
-)
-_UK_CHECK = (
-    "      - run: python3 tools/ci_test_plan.py check-shards engine-uk shard-reports\n"
-)
 _FREE_MATRIX_ERROR = (
     "engine-free: strategy.matrix.shard must list 1 to 6, the shards the plan "
     "splits its files into"
@@ -2746,428 +2746,101 @@ _FREE_MATRIX_ERROR = (
                 "plan splits its files into",
             ),
         ),
-        (
-            "    needs: engine-free\n",
-            "    needs: lint\n",
-            (
-                "engine-free-shards: needs must list engine-free, whose reports it checks",
-            ),
-        ),
-        (
-            _FREE_CHECK,
-            _FREE_CHECK.replace("\n", " || true\n"),
-            (
-                "engine-free-shards: a step must run `python3 tools/ci_test_plan.py "
-                "check-shards engine-free shard-reports` on one line",
-            ),
-        ),
-        (
-            _UK_CHECK,
-            _UK_CHECK.replace("engine-uk", "engine-us"),
-            (
-                "engine-uk-shards: a step must run `python3 tools/ci_test_plan.py "
-                "check-shards engine-uk shard-reports` on one line",
-            ),
-        ),
-        # A check job runs exactly when the job whose shards it checks runs.
-        (
-            "    if: \"needs['select-countries'].outputs.run_us == 'true'\"\n",
-            "",
-            (
-                "engine-us-shards: `if` must read "
-                "needs['select-countries'].outputs.run_us == 'true'",
-            ),
-        ),
-        (
-            "  engine-free-shards:\n    needs: engine-free\n    steps:\n" + _FREE_CHECK,
-            "",
-            (
-                "engine-free-shards: the workflow lacks this job of the test plan",
-                "ci: needs lists engine-free-shards, which the workflow does not "
-                "declare",
-            ),
-        ),
     ],
 )
-def test_workflow_refuses_shards_the_plan_does_not_run_or_check(
+def test_workflow_refuses_shards_the_plan_does_not_run(
     old: str, new: str, expected: tuple[str, ...]
 ) -> None:
     assert _document_errors(_edited(old, new)) == expected
 
 
-def _passed(node: str, seconds: float = 1.0) -> dict[str, object]:
-    return {
-        "phases": {"setup": "passed", "call": "passed", "teardown": "passed"},
-        "seconds": seconds,
-    }
+def _junit_report(cases: Sequence[tuple[str, str, float]]) -> str:
+    """A JUnit XML report laid out as pytest's ``--junitxml`` writes one, with
+    a ``testcase`` for each class name, test name and seconds."""
 
-
-def _report(version: str, nodes: list[str]) -> dict[str, object]:
-    return {
-        "schema_version": ci_test_plan.SHARD_REPORT_SCHEMA_VERSION,
-        "python_version": version,
-        "collected": list(nodes),
-        "tests": {node: _passed(node) for node in nodes},
-        "skipped_at_collection": [],
-    }
-
-
-def _complete_reports(job: str = "engine-uk") -> ci_test_plan.ShardReports:
-    """Reports in which one test of each file of ``job`` passed, in the shard
-    the plan assigns the file to, in each Python version."""
-
-    reports: ci_test_plan.ShardReports = {}
-    for version in ("3.13", "3.14"):
-        for shard, files in enumerate(ci_test_plan.shard_assignment(job), start=1):
-            nodes = [
-                f"{ci_test_plan.repository_path(path)}::test_one" for path in files
-            ]
-            reports[(version, shard)] = [
-                (Path(f"{version}-{shard}.json"), _report(version, nodes))
-            ]
-    return reports
-
-
-def _first_node(reports: ci_test_plan.ShardReports, version: str, shard: int) -> str:
-    return reports[(version, shard)][0][1]["collected"][0]
-
-
-def _drop_a_leg(reports: ci_test_plan.ShardReports) -> None:
-    del reports[("3.14", 2)]
-
-
-def _move_a_file(reports: ci_test_plan.ShardReports) -> None:
-    node = _first_node(reports, "3.13", 1)
-    first, second = reports[("3.13", 1)][0][1], reports[("3.13", 2)][0][1]
-    first["collected"].remove(node)
-    second["collected"].append(node)
-    second["tests"][node] = first["tests"].pop(node)
-
-
-def _run_a_file_twice(reports: ci_test_plan.ShardReports) -> None:
-    node = _first_node(reports, "3.13", 1)
-    second = reports[("3.13", 2)][0][1]
-    second["collected"].append(node)
-    second["tests"][node] = _passed(node)
-
-
-def _leave_a_test_unfinished(reports: ci_test_plan.ShardReports) -> None:
-    node = _first_node(reports, "3.14", 3)
-    del reports[("3.14", 3)][0][1]["tests"][node]["phases"]["teardown"]
-
-
-def _fail_a_test(reports: ci_test_plan.ShardReports) -> None:
-    node = _first_node(reports, "3.13", 2)
-    reports[("3.13", 2)][0][1]["tests"][node]["phases"]["call"] = "failed"
-
-
-def _report_an_uncollected_test(reports: ci_test_plan.ShardReports) -> None:
-    node = _first_node(reports, "3.13", 1)
-    reports[("3.13", 1)][0][1]["tests"][f"{node}_extra"] = _passed(node)
-
-
-def _collect_a_test_in_two_processes(reports: ci_test_plan.ShardReports) -> None:
-    node = _first_node(reports, "3.13", 1)
-    reports[("3.13", 1)].append((Path("3.13-1-again.json"), _report("3.13", [node])))
-
-
-def _write_in_another_version(reports: ci_test_plan.ShardReports) -> None:
-    reports[("3.13", 3)][0][1]["python_version"] = "3.14"
-
-
-def _add_a_shard(reports: ci_test_plan.ShardReports) -> None:
-    reports[("3.13", 4)] = [(Path("3.13-4.json"), _report("3.13", []))]
-
-
-def _run_a_file_of_another_job(reports: ci_test_plan.ShardReports) -> None:
-    other = ci_test_plan.repository_path(ci_test_plan.ROOT / ci_test_plan.PLAN_TESTS)
-    node = f"{other}::test_one"
-    reports[("3.13", 1)][0][1]["collected"].append(node)
-    reports[("3.13", 1)][0][1]["tests"][node] = _passed(node)
-
-
-def _skip_a_file_at_collection(
-    reports: ci_test_plan.ShardReports, *, version: str = "3.13", shard: int = 1
-) -> None:
-    """Report the first file of shard 1 as pytest reports a module that skips
-    itself while it is collected: no test of it collected or run, and its node
-    ID among the skipped collectors of the leg that ran it."""
-
-    node = _first_node(reports, "3.13", 1)
-    first = reports[("3.13", 1)][0][1]
-    first["collected"].remove(node)
-    del first["tests"][node]
-    reports[(version, shard)][0][1]["skipped_at_collection"].append(node.split("::")[0])
-
-
-def _skip_a_file_at_collection_in_another_shard(
-    reports: ci_test_plan.ShardReports,
-) -> None:
-    _skip_a_file_at_collection(reports, shard=2)
-
-
-def _skip_a_file_at_collection_in_two_processes(
-    reports: ci_test_plan.ShardReports,
-) -> None:
-    _skip_a_file_at_collection(reports)
-    skipped = reports[("3.13", 1)][0][1]["skipped_at_collection"]
-    again = _report("3.13", [])
-    again["skipped_at_collection"] = list(skipped)
-    reports[("3.13", 1)].append((Path("3.13-1-again.json"), again))
-
-
-def _skip_and_xfail_tests(reports: ci_test_plan.ShardReports) -> None:
-    skipped, expected_failure = reports[("3.13", 1)][0][1]["collected"][:2]
-    tests = reports[("3.13", 1)][0][1]["tests"]
-    tests[skipped]["phases"] = {"setup": "skipped", "teardown": "passed"}
-    tests[expected_failure]["phases"]["call"] = "skipped"
-
-
-@pytest.mark.parametrize(
-    ("change", "expected"),
-    [
-        (lambda reports: None, ()),
-        (_skip_and_xfail_tests, ()),
-        (_skip_a_file_at_collection, ()),
-        (
-            _skip_a_file_at_collection_in_another_shard,
-            (
-                "python 3.13: {node31} ran in shard 2, and the plan assigns it to shard 1",
-            ),
-        ),
-        (
-            _skip_a_file_at_collection_in_two_processes,
-            ("python 3.13 shard 1: pytest skipped {node31} at collection 2 times",),
-        ),
-        (_drop_a_leg, ("python 3.14 shard 2: sent no test report",)),
-        (
-            _move_a_file,
-            (
-                "python 3.13: {node31} ran in shard 2, and the plan assigns it to shard 1",
-            ),
-        ),
-        (
-            _run_a_file_twice,
-            (
-                "python 3.13: {node31} ran in shard 1, 2, and the plan assigns it to shard 1",
-            ),
-        ),
-        (
-            _leave_a_test_unfinished,
-            ("python 3.14 shard 3: {node43}::test_one did not finish",),
-        ),
-        (_fail_a_test, ("python 3.13 shard 2: {node32}::test_one failed",)),
-        (
-            _report_an_uncollected_test,
-            (
-                "python 3.13 shard 1: {node31}::test_one_extra has results, but pytest did not collect it",
-            ),
-        ),
-        (
-            _collect_a_test_in_two_processes,
-            (
-                "python 3.13 shard 1: {node31}::test_one ran in two pytest processes",
-                "python 3.13 shard 1: pytest collected {node31}::test_one 2 times",
-            ),
-        ),
-        (
-            _write_in_another_version,
-            ("3.13-3.json: written by python 3.14, in the leg of python 3.13",),
-        ),
-        (
-            _add_a_shard,
-            ("engine-uk: python 3.13 shard 4 is not one of the plan's 3 shards",),
-        ),
-        (
-            _run_a_file_of_another_job,
-            (
-                f"python 3.13: {ci_test_plan.PLAN_TESTS} ran, and the plan doesn't list it for engine-uk",
-            ),
-        ),
-    ],
-)
-def test_shard_check_passes_exactly_when_each_test_ran_once(
-    change: Callable[[ci_test_plan.ShardReports], None], expected: tuple[str, ...]
-) -> None:
-    """Each case changes complete reports in one way and names what the check
-    must report. A dropped leg also leaves each of its files unrun."""
-
-    reports = _complete_reports()
-    first_files = {
-        f"node{version[-1]}{shard}": _first_node(reports, version, shard).split("::")[0]
-        for version, shard in reports
-    }
-    change(reports)
-
-    errors = ci_test_plan.shard_check_errors("engine-uk", reports)
-
-    wanted = [message.format(**first_files) for message in expected]
-    assert [error for error in errors if error in wanted] == wanted, errors
-    if change is _drop_a_leg:
-        unrun = ci_test_plan.shard_assignment("engine-uk")[1]
-        assert errors[1:] == tuple(
-            f"python 3.14: no test of {ci_test_plan.repository_path(path)} ran, "
-            "and the plan assigns it to shard 2"
-            for path in unrun
-        )
-    else:
-        assert len(errors) == len(wanted), errors
-
-
-def test_the_shard_check_refuses_when_no_leg_sent_a_report() -> None:
-    assert ci_test_plan.shard_check_errors("engine-uk", {}) == (
-        "engine-uk: no leg sent a test report",
+    testcases = "".join(
+        f'<testcase classname="{classname}" name="{name}" time="{seconds}" />'
+        for classname, name, seconds in cases
+    )
+    return (
+        '<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests">'
+        f'<testsuite name="pytest" tests="{len(cases)}">{testcases}</testsuite>'
+        "</testsuites>"
     )
 
 
-def _write_reports(
-    directory: Path, job: str, reports: ci_test_plan.ShardReports
-) -> None:
-    """Lay the reports out as ``actions/download-artifact`` does: each leg's
-    artifact in a directory named after it."""
-
-    for (version, shard), legs_reports in reports.items():
-        leg = directory / ci_test_plan.shard_artifact_name(job, shard, version)
-        leg.mkdir(parents=True, exist_ok=True)
-        for path, report in legs_reports:
-            (leg / path.name).write_text(json.dumps(report), encoding="utf-8")
-
-
-def test_reports_read_back_as_written_and_other_artifacts_are_left_out(
-    tmp_path: Path,
-) -> None:
-    reports = _complete_reports()
-    _write_reports(tmp_path, "engine-uk", reports)
-    # The US timing artifact and another job's reports sit beside them.
-    (tmp_path / "engine-us-timings-3.13-1").mkdir()
-    (tmp_path / "engine-us-timings-3.13-1" / "engine-us-timings.json").write_text("{}")
-    _write_reports(
-        tmp_path,
-        "engine-uk-after-merge",
-        {("3.13", 1): [(Path("x.json"), _report("3.13", []))]},
-    )
-
-    read, errors = ci_test_plan.read_shard_reports("engine-uk", tmp_path)
-
-    assert errors == []
-    assert {key: [report for _, report in value] for key, value in read.items()} == {
-        key: [report for _, report in value] for key, value in reports.items()
-    }
-
-
-@pytest.mark.parametrize(
-    ("content", "problem"),
-    [
-        ("not json", "Expecting value"),
-        ("[]", "a report must hold a JSON object"),
-        ('{"schema_version": 2}', "schema_version must be 1"),
-        (
-            '{"schema_version": 1, "python_version": "3.13", "collected": [1], "tests": {}}',
-            "collected must list node IDs",
-        ),
-        (
-            '{"schema_version": 1, "python_version": "3.13", "collected": [], '
-            '"tests": {"a.py::t": {"phases": {}, "seconds": "1"}}}',
-            "tests must map node IDs to their phases' outcomes and seconds",
-        ),
-        (
-            '{"schema_version": 1, "python_version": "3.13", "collected": [], '
-            '"tests": {}}',
-            "skipped_at_collection must list node IDs",
-        ),
-        (
-            '{"schema_version": 1, "python_version": "3.13", "collected": [], '
-            '"tests": {}, "skipped_at_collection": [1]}',
-            "skipped_at_collection must list node IDs",
-        ),
-    ],
-)
-def test_a_report_that_breaks_the_layout_is_named(
-    tmp_path: Path, content: str, problem: str
-) -> None:
-    leg = tmp_path / ci_test_plan.shard_artifact_name("engine-uk", 1, "3.13")
-    leg.mkdir()
-    (leg / "engine-uk.json").write_text(content, encoding="utf-8")
-
-    read, errors = ci_test_plan.read_shard_reports("engine-uk", tmp_path)
-
-    assert read == {("3.13", 1): []}
-    assert len(errors) == 1 and errors[0].startswith(f"{leg / 'engine-uk.json'}: ")
-    assert problem in errors[0]
-
-
-def test_check_shards_passes_and_fails_when_ci_runs_it_as_a_script(
-    tmp_path: Path,
-) -> None:
-    """The shard check jobs run the plan on the runner's bare ``python3``."""
-
-    reports = _complete_reports()
-    _write_reports(tmp_path, "engine-uk", reports)
-
-    passed = _run_script("check-shards", "engine-uk", str(tmp_path))
-
-    assert passed.returncode == 0, passed.stderr
-    lines = passed.stdout.splitlines()
-    assert lines[-1] == "shards=ok"
-    assert lines[0].startswith("python 3.13 shard 1: ")
-
-    _fail_a_test(reports)
-    _write_reports(tmp_path, "engine-uk", reports)
-    failed = _run_script("check-shards", "engine-uk", str(tmp_path))
-
-    assert failed.returncode == 1
-    assert failed.stderr.startswith("engine-uk: the shards did not run each test once:")
-
-
-def test_check_shards_shows_a_limited_number_of_errors(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    reports = _complete_reports("engine-free")
-    del reports[("3.13", 2)]
-    _write_reports(tmp_path, "engine-free", reports)
-
-    with pytest.raises(SystemExit) as refused:
-        ci_test_plan.main(["check-shards", "engine-free", str(tmp_path)])
-
-    lines = str(refused.value).splitlines()
-    unrun = len(ci_test_plan.shard_assignment("engine-free")[1])
-    assert len(lines) == 1 + ci_test_plan.SHOWN_ERRORS_LIMIT + 1
-    assert lines[-1] == f"  and {1 + unrun - ci_test_plan.SHOWN_ERRORS_LIMIT} more"
+def _dotted(path: str) -> str:
+    return path.removesuffix(".py").replace("/", ".")
 
 
 def test_record_file_seconds_keeps_the_larger_version_and_drops_gone_files(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    measured, kept = ci_test_plan.shard_assignment("engine-uk")[0][:2]
+    measured, kept, skipped = ci_test_plan.shard_assignment("engine-uk")[0][:3]
     measured_path = ci_test_plan.repository_path(measured)
     kept_path = ci_test_plan.repository_path(kept)
+    skipped_path = ci_test_plan.repository_path(skipped)
+    gone_path = "packages/example/tests/engine/uk/test_gone.py"
     table = tmp_path / "ci_test_file_seconds.json"
     table.write_text(
-        json.dumps(
-            {
-                measured_path: 50.0,
-                kept_path: 9.0,
-                "packages/example/tests/engine/uk/test_gone.py": 3.0,
-            }
-        ),
+        json.dumps({measured_path: 50.0, kept_path: 9.0, gone_path: 3.0}),
         encoding="utf-8",
     )
     monkeypatch.setattr(ci_test_plan, "FILE_SECONDS_PATH", table)
-    reports: ci_test_plan.ShardReports = {}
+    reports = tmp_path / "reports"
     for version, seconds in (("3.13", 1.0), ("3.14", 1.5)):
-        nodes = [f"{measured_path}::test_one", f"{measured_path}::test_two"]
-        report = _report(version, nodes)
-        for node in nodes:
-            report["tests"][node]["seconds"] = seconds
-        reports[(version, 1)] = [(Path("engine-uk.json"), report)]
-    _write_reports(tmp_path / "reports", "engine-uk", reports)
+        leg = reports / ci_test_plan.shard_artifact_name("engine-uk", 1, version)
+        leg.mkdir(parents=True)
+        cases = [
+            (_dotted(measured_path), "test_one", seconds),
+            (f"{_dotted(measured_path)}.TestGroup", "test_two[1]", seconds),
+            # A module pytest skipped as it imported it: no class name, and
+            # the module's dotted path as the name.
+            ("", _dotted(skipped_path), 0.0),
+            (_dotted(gone_path), "test_one", 7.0),
+        ]
+        (leg / "engine-uk.xml").write_text(_junit_report(cases), encoding="utf-8")
+    # The US timing artifact sits beside the legs' artifacts.
+    (reports / "engine-us-timings-3.13-1").mkdir()
+    (reports / "engine-us-timings-3.13-1" / "engine-us-timings.json").write_text("{}")
 
-    assert ci_test_plan.main(["record-file-seconds", str(tmp_path / "reports")]) == 0
+    assert ci_test_plan.main(["record-file-seconds", str(reports)]) == 0
 
     assert json.loads(table.read_text(encoding="utf-8")) == {
         kept_path: 9.0,
         measured_path: 3.0,
+        skipped_path: 0.0,
     }
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "left out 2 test cases of files not in this checkout"
+    )
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not xml",
+        '<testsuites><testsuite><testcase classname="a" name="t" time="soon" />'
+        "</testsuite></testsuites>",
+    ],
+)
+def test_record_file_seconds_names_a_report_it_cannot_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str
+) -> None:
+    table = tmp_path / "ci_test_file_seconds.json"
+    table.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(ci_test_plan, "FILE_SECONDS_PATH", table)
+    leg = tmp_path / ci_test_plan.shard_artifact_name("engine-uk", 1, "3.13")
+    leg.mkdir()
+    (leg / "engine-uk.xml").write_text(content, encoding="utf-8")
+
+    with pytest.raises(SystemExit) as refused:
+        ci_test_plan.main(["record-file-seconds", str(tmp_path)])
+
+    assert str(refused.value).startswith(f"{leg / 'engine-uk.xml'}: ")
+    assert table.read_text(encoding="utf-8") == "{}"
 
 
 def test_the_file_seconds_table_records_only_files_in_the_checkout() -> None:

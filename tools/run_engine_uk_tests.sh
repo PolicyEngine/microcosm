@@ -17,4 +17,4 @@ while IFS= read -r file; do files+=("$file"); done <<< "$listing"
 # configured memory limit.
 /usr/bin/time -v uv run --no-sync pytest "${files[@]}" \
   -v --tb=short --maxfail=1 --durations=25 -p no:cacheprovider \
-  --shard-report "test-reports/$job.json"
+  --junitxml="test-reports/$job.xml"

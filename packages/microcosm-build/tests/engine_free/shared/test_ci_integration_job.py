@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fnmatch
 import os
 import re
 import shutil
@@ -169,7 +168,7 @@ def test_workflow_uses_one_country_selector_only_for_country_jobs() -> None:
         "\n  lint:\n", maxsplit=1
     )[0]
     engine_free = workflow.split("\n  engine-free:\n", maxsplit=1)[1].split(
-        "\n  engine-free-shards:\n", maxsplit=1
+        "\n  engine-us:\n", maxsplit=1
     )[0]
     engine_us = workflow.split("\n  engine-us:\n", maxsplit=1)[1].split(
         "\n  engine-uk:\n", maxsplit=1
@@ -251,27 +250,17 @@ def test_agent_entrypoints_share_one_provider_neutral_guide() -> None:
     assert "Codex" not in guide
 
 
-def test_each_shard_uploads_the_reports_its_check_job_reads() -> None:
+def test_each_shard_uploads_the_junit_reports_record_file_seconds_reads() -> None:
     """Each leg of a sharded job passes its shard to its runner script, which
-    has pytest write test reports below the plan's report directory. The leg
-    uploads that directory, even when a test failed, under the name
-    ``check-shards`` reads, and the check job downloads every leg's artifact,
-    and no other artifact, into the directory it checks."""
+    has pytest write JUnit XML reports below the plan's report directory. The
+    leg uploads that directory, even when a test failed, under the artifact
+    name ``record-file-seconds`` reads, and no other artifact of the run has a
+    name of that form."""
 
     jobs = yaml.safe_load(_TEST_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
-    report_artifacts = {
-        ci_test_plan.shard_artifact_name(job, shard, version)
-        for job, count in ci_test_plan.SHARD_COUNTS.items()
-        for shard in range(1, count + 1)
-        for version in ("3.13", "3.14")
-    }
-    other_artifacts = {
-        f"engine-us-timings-{version}-{shard}"
-        for version in ("3.13", "3.14")
-        for shard in range(1, ci_test_plan.SHARD_COUNTS["engine-us"] + 1)
-    }
-
-    for check_job, job in ci_test_plan.SHARD_CHECK_JOBS.items():
+    directory = ci_test_plan.TEST_REPORT_DIRECTORY
+    uploaded_names = []
+    for job in ci_test_plan.SHARD_COUNTS:
         steps = jobs[job]["steps"]
         runs = [
             step["run"] for step in steps if "tools/run_engine_" in step.get("run", "")
@@ -281,12 +270,7 @@ def test_each_shard_uploads_the_reports_its_check_job_reads() -> None:
             for step in steps
             if step.get("uses", "").startswith("actions/upload-artifact@")
             and step.get("if") == "always()"
-            and step["with"].get("path") == f"{ci_test_plan.SHARD_REPORT_DIRECTORY}/"
-        ]
-        (download,) = [
-            step["with"]
-            for step in jobs[check_job]["steps"]
-            if step.get("uses", "").startswith("actions/download-artifact@")
+            and step["with"].get("path") == f"{directory}/"
         ]
 
         assert len(runs) == 1 and runs[0].endswith(" ${{ matrix.shard }}"), job
@@ -295,25 +279,30 @@ def test_each_shard_uploads_the_reports_its_check_job_reads() -> None:
                 job, "${{ matrix.shard }}", "${{ matrix.python-version }}"
             )
         ]
-        assert download == {
-            "pattern": f"{job}-shard-*",
-            "path": ci_test_plan.SHARD_REPORTS_DOWNLOAD,
-        }
-        assert {
-            name
-            for name in report_artifacts | other_artifacts
-            if fnmatch.fnmatchcase(name, download["pattern"])
-        } == {name for name in report_artifacts if name.startswith(f"{job}-shard-")}
+    for job in jobs.values():
+        uploaded_names.extend(
+            step["with"]["name"]
+            for step in job.get("steps", ())
+            if step.get("uses", "").startswith("actions/upload-artifact@")
+        )
+    report_names = [
+        name for name in uploaded_names if "-shard-" in name and "-python-" in name
+    ]
+    assert sorted(report_names) == sorted(
+        ci_test_plan.shard_artifact_name(
+            job, "${{ matrix.shard }}", "${{ matrix.python-version }}"
+        )
+        for job in ci_test_plan.SHARD_COUNTS
+    )
 
     scripts = {
         "engine-free": _ENGINE_FREE_SCRIPT.read_text(encoding="utf-8"),
         "engine-us": _ENGINE_US_SCRIPT.read_text(encoding="utf-8"),
         "engine-uk": _ENGINE_UK_SCRIPT.read_text(encoding="utf-8"),
     }
-    directory = ci_test_plan.SHARD_REPORT_DIRECTORY
-    assert f"--shard-report {directory}/engine-free.json" in scripts["engine-free"]
+    assert f"--junitxml={directory}/engine-free.xml" in scripts["engine-free"]
     assert f"--test-reports {directory}" in scripts["engine-us"]
-    assert f'--shard-report "{directory}/$job.json"' in scripts["engine-uk"]
+    assert f'--junitxml="{directory}/$job.xml"' in scripts["engine-uk"]
 
 
 def _run_with_stand_in_uv(
@@ -368,20 +357,20 @@ def _run_with_stand_in_uv(
             _ENGINE_FREE_SCRIPT,
             ("2",),
             "list-job engine-free --shard 2",
-            "--shard-report test-reports/engine-free.json",
+            "--junitxml=test-reports/engine-free.xml",
         ),
         (_ENGINE_FREE_SCRIPT, (), "list-job engine-free", None),
         (
             _ENGINE_UK_SCRIPT,
             ("engine-uk", "3"),
             "list-job engine-uk --shard 3",
-            "--shard-report test-reports/engine-uk.json",
+            "--junitxml=test-reports/engine-uk.xml",
         ),
         (
             _ENGINE_UK_SCRIPT,
             ("engine-uk-after-merge",),
             "list-job engine-uk-after-merge",
-            "--shard-report test-reports/engine-uk-after-merge.json",
+            "--junitxml=test-reports/engine-uk-after-merge.xml",
         ),
     ],
 )

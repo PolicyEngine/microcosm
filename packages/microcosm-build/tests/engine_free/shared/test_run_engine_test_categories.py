@@ -613,7 +613,7 @@ def test_the_us_engine_script_exits_with_its_runner_status(
     shard = "".join(f" --shard {argument}" for argument in arguments)
     assert [call for call in calls if runner in call] == [
         f"run --no-sync python {runner}{shard} "
-        f"--test-reports {ci_test_plan.SHARD_REPORT_DIRECTORY} "
+        f"--test-reports {ci_test_plan.TEST_REPORT_DIRECTORY} "
         "--json-report engine-us-timings.json "
         "--markdown-report engine-us-timings.md"
     ]
@@ -667,7 +667,7 @@ class _FinishedProcess:
 
 
 @pytest.mark.parametrize("report_directory", [None, Path("test-reports")])
-def test_each_task_writes_its_test_report_when_asked(
+def test_each_task_writes_its_junit_report_when_asked(
     monkeypatch: pytest.MonkeyPatch, report_directory: Path | None
 ) -> None:
     started: list[tuple[str, ...]] = []
@@ -687,7 +687,7 @@ def test_each_task_writes_its_test_report_when_asked(
     expected = (
         ()
         if report_directory is None
-        else ("--shard-report", str(report_directory / "contract-2.json"))
+        else (f"--junitxml={report_directory / 'contract-2.xml'}",)
     )
     assert arguments[-len(runner.PYTEST_ARGUMENTS) - len(expected) :] == (
         *runner.PYTEST_ARGUMENTS,

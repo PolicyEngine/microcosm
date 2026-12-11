@@ -73,9 +73,7 @@ or `uv sync --all-packages --all-extras`. To keep both countries set up, point
 
 PR CI (`.github/workflows/test.yml`) has `lint`, `engine-free`, `engine-us`,
 `engine-uk`, `integration-uk`, `wheels`, and `installed-emitter` jobs, plus the
-`select-countries` orchestration job, a job that checks the test reports of
-each sharded job (`engine-free-shards`, `engine-us-shards` and
-`engine-uk-shards`) and the `ci` job. The same workflow's
+`select-countries` orchestration job and the `ci` job. The same workflow's
 `engine-uk-after-merge` job runs on pushes to `main` only, after merge.
 
 `ci` gives the `main` ruleset one check that covers the country jobs. It fails
@@ -86,8 +84,7 @@ reports under its unexpanded name, so a ruleset cannot require `engine-us` or
 `engine-uk` by name. The ruleset also names `lint`, `wheels`,
 `select-countries` and `installed-emitter`, and the two legs of `engine-free`
 shard 1, `engine-free (3.13, 1)` and `engine-free (3.14, 1)`, which run the
-plan's own tests. It leaves the other `engine-free` shards and
-`engine-free-shards` to `ci`. When `engine-free`'s matrix changes, change the
+plan's own tests. It leaves the other `engine-free` shards to `ci`. When `engine-free`'s matrix changes, change the
 ruleset too, because a leg's check name holds its Python version and shard.
 
 The workflow runs on a pull request only when it targets `main`. Retargeting a
@@ -118,9 +115,7 @@ and refuses:
   `needs` context;
 - a `select-countries` job that doesn't publish the outputs its `plan` step
   writes;
-- a sharded job whose matrix `shard` list is not 1 to its shard count, and a
-  shard check job that doesn't need its sharded job or has no step that runs
-  `check-shards` on that job's reports;
+- a sharded job whose matrix `shard` list is not 1 to its shard count;
 - `continue-on-error` on any job or step, a step `if` other than `always()`,
   `success()` or `!cancelled()`, and a job-level `name`;
 - a workflow `defaults` other than `run: shell: bash`, a job-level `defaults`
@@ -128,7 +123,7 @@ and refuses:
   `bash -eo pipefail`, so a pipe cannot hide a failed command.
 
 The plan's tests in `test_ci_test_plan.py` run the same checks and test the
-code `ci` and the shard check jobs run. The ruleset reads `engine-free`'s
+code `ci` runs. The ruleset reads `engine-free`'s
 shard 1 legs without `ci`, so those tests stay in that job, where the split
 always puts them in shard 1, and `tools/ci_test_plan.py verify` refuses a plan
 that moves them out. After editing the workflow, run
@@ -153,25 +148,24 @@ to one shard: files go in order of their recorded seconds, the most first, each
 to the shard whose files have the fewest seconds so far. The seconds come from
 `tools/ci_test_file_seconds.json`, and a file the table lacks counts as its
 job's median recorded file, or as one second when the table records none of the
-job's files. `test_ci_test_plan.py` always goes to shard 1. Each leg's runner
-passes pytest `--shard-report` (`test_support.shard_report`, which the root
-`conftest.py` registers), which writes below `test-reports/` the tests that
-pytest process collected, how each test's setup, call and teardown ended, and
-the modules pytest skipped whole while collecting them (a module that calls
-`pytest.skip(..., allow_module_level=True)` or `pytest.importorskip`).
-The leg uploads that directory, even when a test failed. The job's shard check
-job runs after every leg passed: it downloads every leg's reports and runs
-`python3 tools/ci_test_plan.py check-shards <job> shard-reports`, which fails
-unless, for each Python version, every shard sent a report, each file the plan
-lists for the job ran, or was skipped whole while pytest collected it, in the
-shard the plan assigns it to and in no other, and
-every test a shard collected finished there without failing. To refresh the
-table from a run's reports:
+job's files. `test_ci_test_plan.py` always goes to shard 1. Before it lists a
+shard's files, `list-job` refuses unless the shards together run each of the
+job's files exactly once and no other file (`shard_assignment_errors`, which
+`verify` also runs), so every leg checks the whole split, as policyengine-us's
+`check_plan` does. No job reads the legs' results beyond their pass or fail:
+`ci` fails unless every leg passed, and each leg's pytest exit code covers its
+tests. Each leg's runner passes pytest `--junitxml`, which writes below
+`test-reports/` each test's seconds, and the leg uploads that directory, even
+when a test failed. To refresh the table from a run's reports:
 
 ```bash
 gh run download <run id> --pattern '*-shard-*-python-*' --dir shard-reports
 python3 tools/ci_test_plan.py record-file-seconds shard-reports
 ```
+
+`record-file-seconds` finds each test case's file from the class name pytest
+writes, the node ID's path with dots for slashes, as policyengine-us's
+`file_of` does.
 
 Each ordinary behavioral job has a Python 3.13/3.14 matrix and reports the 25
 slowest tests. The engine-free job installs no country extra, runs every

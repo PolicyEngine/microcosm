@@ -14,4 +14,4 @@ while IFS= read -r file; do files+=("$file"); done <<< "$listing"
 /usr/bin/time -v uv run --no-sync pytest "${files[@]}" \
   -n 4 --dist loadfile -v --tb=short --maxfail=1 \
   --durations=25 -p no:cacheprovider --freeze-objects-between-files \
-  --shard-report test-reports/engine-free.json
+  --junitxml=test-reports/engine-free.xml
