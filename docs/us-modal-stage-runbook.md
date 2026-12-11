@@ -566,13 +566,14 @@ lists, which do not include these two.
   The pooled-stage planner (`microcosm.build.pool_planner`, tracker task
   2.6 · 2) sizes the post-export scoring pool within it, and (tracker task
   2.6 · 5) the target compilation pool and the input runs' pools, each when
-  it starts. The ACS local-area release's materialize pool is sized within
-  it by its own formula (`plan_local_materialize_workers`).
+  it starts. The ACS local-area release's materialize pool and its SSI and
+  Medicaid take-up runs are sized within it by their own formulas
+  (`plan_local_materialize_workers`, `plan_local_take_up_workers`).
 - `--max-cores N`: the most threads any library may use, and the most cores the
-  pooled-stage planner and the local-area materialize pool's formula plan for
-  (N − 1 workers at most, and at least one; a count set in
-  `MICROCOSM_POST_EXPORT_WORKERS`, `MICROCOSM_BUILD_ENGINE_WORKERS`,
-  `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`,
+  pooled-stage planner, the local-area materialize pool's formula and the
+  local-area SSI and Medicaid take-up runs' formula plan for (N − 1 workers at
+  most, and at least one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`,
+  `MICROCOSM_BUILD_ENGINE_WORKERS`, `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`,
   `POPULACE_FIT_N_JOBS` or `POPULACE_FIT_PREDICT_WORKERS` is not lowered to
   N). The thread count becomes
   the smaller of N and `MICROCOSM_THREADS` or the release default; a variable
