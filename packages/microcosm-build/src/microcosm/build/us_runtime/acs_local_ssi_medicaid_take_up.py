@@ -23,10 +23,17 @@ missing ACS cells; donor-spine values and any stored ACS value are kept.
   simulations and their household batching). The stage calls them first on
   the donor households, to measure what the donor rows already deliver, then
   on the ACS households. In the ACS view a missing take-up cell reads
-  ``True``, neither variable depends on its own flag, and the Medicaid pass
-  sees the SSI flags just assigned, because SSI receipt is a Medicaid
-  eligibility category (``is_ssi_recipient_for_medicaid``), exactly as the
-  fiscal lane assigns SSI before Medicaid.
+  ``True``, and the Medicaid pass sees the SSI flags just assigned, because
+  SSI receipt is a Medicaid eligibility category
+  (``is_ssi_recipient_for_medicaid``), exactly as the fiscal lane assigns SSI
+  before Medicaid. From policyengine-us 2.180.7 ``is_medicaid_eligible``
+  reads the children's Medicaid take-up: the adult group's child-coverage
+  test (42 CFR 435.119(c)) counts a child's ``medicaid_enrolled``. The
+  pre-pass can therefore count a caretaker as eligible only through a child
+  whose cell reads ``True`` there; if the stage then assigns that child no
+  take-up and the child has no other listed coverage, the final pass finds
+  the caretaker ineligible (reviewed limitation
+  ``acs_local_ssi_medicaid_take_up``, unmeasured, microcosm#2035).
 - **Residual targets.** The donor H5's flags were drawn against the full SSA
   and CMS counts, and pool assembly then scaled every donor weight by
   ``1 - acs_share``. The donor rows therefore already deliver part of each
@@ -829,8 +836,10 @@ def with_acs_local_ssi_medicaid_take_up(
 
     # Engine pre-pass over the ACS households only. ``select`` gives the view
     # its own DataFrame objects, so columns assigned here stay on it: its
-    # missing take-up cells read True, as the engine default would, and
-    # neither variable reads its flag.
+    # missing take-up cells read True, as the engine default would. From
+    # policyengine-us 2.180.7 is_medicaid_eligible reads the children's
+    # Medicaid flags through the adult group's child-coverage test, so this
+    # pass can count a caretaker the final pass drops (module docstring).
     view = frame.select(acs)
     view_person = view.table("person")
     if not np.array_equal(view_person["person_id"].to_numpy(), person_ids):

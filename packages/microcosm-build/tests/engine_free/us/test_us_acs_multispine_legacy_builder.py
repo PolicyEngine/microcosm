@@ -3049,12 +3049,14 @@ def test_staging_h5_round_trips_a_complete_boolean_spm_role(tmp_path: Path) -> N
 
 #: Digests measured before the base H5 load stopped copying its tables:
 #: ``frame_contents_sha256`` of the loaded frame, and ``h5_datasets_sha256``
-#: of the staging H5 written from it.
+#: of the staging H5 written from it. microcosm#1924 writes the staging H5 in
+#: row ranges, in a layout that stores each column once, which moves the
+#: second digest; main's code with the copying load gives the same value.
 _LOADED_BASE_FRAME_SHA256 = (
     "c3dcb8157f663722553c275cbdff58ddd3bb66b3d53e4a20be8e261532af78d1"
 )
 _REWRITTEN_BASE_H5_SHA256 = (
-    "28f25b6c6d65a439303e4b1174386895fbe0b8d2bc97b645cb4394eb69b28c18"
+    "540b84fe23c91a58aa93dd76f444538800feed3ea4e4fc951c7ad8d82a13b81a"
 )
 
 

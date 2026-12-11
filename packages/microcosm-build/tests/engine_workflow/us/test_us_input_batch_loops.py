@@ -13,6 +13,7 @@ next one is built, also when a batch fails. Run in the shared worker pool
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from test_support.microcosm_build.us_input_batch_loops import (
@@ -20,6 +21,7 @@ from test_support.microcosm_build.us_input_batch_loops import (
     POPULATION_AGGREGATE_PROBE_VARIABLE,
     PROBE_FAILURE_MESSAGE,
     BatchEngineRecorder,
+    aca_target_tables,
     assert_same_bytes,
     engine_released,
     input_loop_identity_frame,
@@ -65,15 +67,22 @@ def test_input_loop_writes_mains_bytes_and_releases_each_batch_engine(
         for name, values in loop.engine_value_arrays(expected).items():
             assert len(set(np.asarray(values).tolist())) > 1, (loop.name, name)
         if loop.name == "aca_source_inputs":
-            # PR #1905 (d3800) adds ``aca_magi_fraction`` to the ACA batch pass
-            # for CMS 2024 OEP FPL-band propensity; the frozen main baseline
-            # omits it. Verify exact byte equality on every original baseline
-            # column, then verify full-table byte equality (including
-            # ``aca_magi_fraction``) across 1-batch vs 3-batch execution below.
+            # PR #1905 (d3800) adds ``aca_magi_fraction`` and PR MC1 adds the
+            # unsubsidized ACA & Option E1 reference inputs to the ACA batch
+            # pass; the frozen main baseline omits them. Verify exact byte
+            # equality on every original baseline column, then verify
+            # full-table byte equality across 1-batch vs 3-batch execution.
             extra_columns = [
                 col for col in actual.columns if col not in expected.columns
             ]
-            assert extra_columns == ["aca_magi_fraction"]
+            assert extra_columns == [
+                "aca_unsubsidized_person_weight",
+                "is_aca_unsubsidized_eligible",
+                "aca_ptc_slcsp",
+                "aca_magi",
+                "aca_fpg",
+                "aca_magi_fraction",
+            ]
             assert_same_bytes(
                 actual[list(expected.columns)],
                 expected,
@@ -129,6 +138,40 @@ def test_input_loop_writes_mains_bytes_and_releases_each_batch_engine(
             dtype=bool,
         )
         full_actual = outputs_by_batch_size[None]
+        # The one-engine table, column by column: a column the batches drop
+        # (one missing from _ACA_SOURCE_FILL_COLUMNS) keeps its starting value
+        # in every batched run and fails here (microcosm#1985).
+        one_engine = builder._aca_source_tax_unit_table(
+            frame, aca_target_tables(builder), simulation=direct_sim
+        )
+        assert sorted(one_engine.columns) == sorted(full_actual.columns)
+        for batch_size, batched in outputs_by_batch_size.items():
+            # The batched table starts each column as float64 or bool and keeps
+            # that dtype; the engine's float32 values widen to it exactly.
+            pd.testing.assert_frame_equal(
+                batched,
+                one_engine[list(batched.columns)].astype(batched.dtypes.to_dict()),
+                check_exact=True,
+                obj=f"aca_source_inputs vs one engine, batch size {batch_size}",
+            )
+        # Each batch-filled column moves off the value the batched table starts
+        # from, so a dropped column cannot match by chance.
+        starting_values = {
+            "tax_unit_weight": 0.0,
+            "is_aca_ptc_eligible": False,
+            "aca_unsubsidized_person_weight": 0.0,
+            "is_aca_unsubsidized_eligible": False,
+            "health_insurance_premiums_without_medicare_part_b": 0.0,
+            "assigned_aca_ptc": 0.0,
+            "weighted_assigned_aca_ptc": 0.0,
+            "slcsp": 0.0,
+            "aca_ptc_slcsp": 0.0,
+            "aca_magi": 0.0,
+            "aca_fpg": 0.0,
+        }
+        for column, start in starting_values.items():
+            assert (one_engine[column].to_numpy() != start).any(), column
+        assert np.isfinite(one_engine["aca_magi_fraction"].to_numpy()).any()
         np.testing.assert_allclose(
             full_actual["assigned_aca_ptc"].to_numpy(dtype=np.float64),
             np.where(np.isfinite(direct_ptc) & (direct_ptc > 0), direct_ptc, 0.0),

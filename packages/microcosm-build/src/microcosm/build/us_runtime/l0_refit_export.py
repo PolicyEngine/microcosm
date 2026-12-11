@@ -12,6 +12,9 @@ from typing import Any
 
 import numpy as np
 
+from microcosm.build.us_runtime.aca_take_up import (
+    US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.adult_care import (
     US_ADULT_CARE_OUTPUT_COLUMNS,
 )
@@ -159,6 +162,8 @@ from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
 US_RELEASE_REQUIRED_TAX_UNIT_SOURCE_COLUMNS = (
     "takes_up_aca_if_eligible",
+    "takes_up_unsubsidized_aca_marketplace",
+    *US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
     "selected_marketplace_plan_benchmark_ratio",
     *US_DOMESTIC_PRODUCTION_ALD_NONCONSTANT_TAX_UNIT_COLUMNS,
     *US_CAPITAL_GAIN_DETAILS_NONCONSTANT_TAX_UNIT_COLUMNS,

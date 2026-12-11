@@ -419,13 +419,29 @@ _OPERATOR_OUTPUT_CASES = tuple(
 
 
 def test_operator_boundary_enumerates_full_take_up_contract() -> None:
+    """Every seeded take-up flag is an operator output. A model-simulated flag
+    is formula-owned in the engine and no operator writes it (policyengine-us
+    2.180.7 delegates the New Mexico Puente and Rhode Island RIMAP flags to
+    effective_takes_up_aca, microcosm#1985), so it is in no family."""
+
     expected: dict[str, set[str]] = {}
+    model_simulated: set[str] = set()
     for program in load_take_up_contract().programs:
+        if "model_simulated" in (program.engine_class, program.populace_treatment):
+            model_simulated.add(program.variable)
+            continue
         expected.setdefault(program.entity, set()).add(program.variable)
 
     assert PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES["take_up"] == {
         entity: frozenset(columns) for entity, columns in expected.items()
     }
+    operator_outputs = {
+        column
+        for by_entity in PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES.values()
+        for columns in by_entity.values()
+        for column in columns
+    }
+    assert model_simulated.isdisjoint(operator_outputs)
 
 
 def test_raw_loader_rejects_prefilled_spm_independence_role(tmp_path: Path) -> None:

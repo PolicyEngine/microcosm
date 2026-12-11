@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 61306c35d2a8628852b11829752281da40d9954e1c2f74668fdfcc1acd2ef9f1
+  sha256: 43965f930f793ef123dcf2dde4dc7da6f7fef43d37fdc0cb826a038074bece63
 stage_manifest:
   version: 1
   country: us
@@ -3115,6 +3115,7 @@ stages:
     aggregates:
     - has_marketplace_health_coverage_at_interview
     - reported_has_subsidized_marketplace_health_coverage_at_interview
+    - reported_has_unsubsidized_marketplace_health_coverage_at_interview
     operation: any
   - kind: prepare_aca_fpl_fill_draws
     output: aca_fill_draw
@@ -3148,13 +3149,48 @@ stages:
     weight: tax_unit_weight
     draw: aca_fill_draw
     require_draw: true
+  - kind: assign_binary_from_rate
+    output: takes_up_unsubsidized_aca_marketplace
+    draw: stable_tax_unit_draw
+    require_draw: true
+    rate_key: aca_unsubsidized
+    rate_column: aca_unsubsidized_take_up_rate
+    eligibility: is_aca_unsubsidized_eligible
+    reported_true_anchor: reported_has_unsubsidized_marketplace_health_coverage_at_interview
+  - kind: calibrate_binary_assignment
+    variable: takes_up_unsubsidized_aca_marketplace
+    targets:
+    - cms_aca_unsubsidized_consumers_by_state
+    targets_asset: microcosm.build.us_runtime.data/cms_aca_oep_2024_fpl_bands.json
+    preserve_true_anchors: true
+    preserve_true_anchor: reported_has_unsubsidized_marketplace_health_coverage_at_interview
+    domain: is_aca_unsubsidized_eligible
+    weight: aca_unsubsidized_person_weight
+    draw: stable_tax_unit_draw
+    require_draw: true
+  - kind: derive_aca_price_response_inputs
+    on_domain: is_aca_ptc_eligible
+    takes_up_subsidized: takes_up_aca_if_eligible
+    takes_up_unsubsidized: takes_up_unsubsidized_aca_marketplace
+    subsidized_anchor: reported_has_subsidized_marketplace_health_coverage_at_interview
+    unsubsidized_anchor: reported_has_unsubsidized_marketplace_health_coverage_at_interview
+    state_column: state_fips
+    fpl_band_column: aca_fpl_band
+    weight: tax_unit_weight
+    unsubsidized_weight: aca_unsubsidized_person_weight
+    base_draw: stable_tax_unit_draw
+    fill_draw: aca_fill_draw
+    slcsp: aca_ptc_slcsp
+    ptc: assigned_aca_ptc
+    magi: aca_magi
+    fpg: aca_fpg
   - kind: compute_ratio
     output: selected_marketplace_plan_benchmark_ratio
     numerator:
     - health_insurance_premiums_without_medicare_part_b
     - assigned_aca_ptc
     denominator: slcsp
-    where: takes_up_aca_if_eligible
+    where: is_aca_ptc_eligible and takes_up_aca_if_eligible
   - kind: support_clip
     output: selected_marketplace_plan_benchmark_ratio
     lower: 0.5
@@ -3164,15 +3200,24 @@ stages:
     variable: selected_marketplace_plan_benchmark_ratio < 1.0
     targets:
     - cms_aca_bronze_aptc_consumers_by_state
-    domain: takes_up_aca_if_eligible and assigned_aca_ptc > 0
+    domain: is_aca_ptc_eligible and takes_up_aca_if_eligible and assigned_aca_ptc > 0
     weight: tax_unit_weight
     draw: stable_tax_unit_draw
     require_draw: true
   outputs:
   - takes_up_aca_if_eligible
+  - takes_up_unsubsidized_aca_marketplace
   - selected_marketplace_plan_benchmark_ratio
+  - aca_take_up_draw
+  - aca_take_up_reference_probability
+  - aca_take_up_reference_net_premium_share
+  - aca_take_up_reference_coshare
   nonnegative_outputs:
   - selected_marketplace_plan_benchmark_ratio
+  - aca_take_up_draw
+  - aca_take_up_reference_probability
+  - aca_take_up_reference_net_premium_share
+  - aca_take_up_reference_coshare
   notes: 'Anchored CMS 2024 OEP FPL-band propensity calibration (microcosm#74, #168, #232; decision d3800).
     Eligible Census ASEC NOW_MRKS == 1 reporters are preserved as subsidized Marketplace anchors; remaining
     state CMS 2024 OEP APTC recipient counts fill in propensity-adjusted draw order (aca_fill_draw = stable_tax_unit_draw

@@ -3027,6 +3027,11 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
                 "take_up",
                 "takes_up_nm_premium_assistance_if_eligible",
             ),
+            (
+                "tax_unit",
+                "take_up",
+                "takes_up_unsubsidized_aca_marketplace",
+            ),
         ),
         "categorical_tvd": (
             ("person", "model_required_discrete", "own_children_in_household"),
@@ -9130,8 +9135,8 @@ _canonical_full_transfer_keys = set(
     _surface_target_keys(_freeze_target_families(pool_transfer_target_families()))
 )
 if (
-    len(_canonical_surface_keys) != 141
-    or len(set(_canonical_surface_keys)) != 141
+    len(_canonical_surface_keys) != 142
+    or len(set(_canonical_surface_keys)) != 142
     or len(_canonical_early_transfer_keys) != 50
     or len(_canonical_late_transfer_keys) != 71
     or len(_canonical_late_puf_producer_keys) != 44

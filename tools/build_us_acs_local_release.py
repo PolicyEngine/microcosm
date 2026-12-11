@@ -4616,7 +4616,10 @@ def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
     gave them before their stage existed (for ACA take-up, ``True`` and a
     ratio of ``1.0``), and the stage fills them before materialize's engine
     pass, whose fill refuses a null there. Returns the cells read so, by
-    column.
+    column. Both pre-passes read these ACS cells at True before the ACA
+    stage assigns them; from policyengine-us 2.180.7 Medicaid's adult-group
+    child-coverage test reads takes_up_aca_if_eligible, so the pre-passes'
+    Medicaid read sees that default (microcosm#1985).
     """
 
     read: dict[str, int] = {}
@@ -8714,6 +8717,16 @@ def finalize_reviewed_limitations(
                 "state-level because the CMS counts carry no child/adult "
                 "split; policyengine-us 2.145.3 keeps CHIP take-up separate "
                 "and CHIP eligibility exclusive of Medicaid eligibility. "
+                "From policyengine-us 2.180.7 (microcosm#1985) the adult "
+                "group's child-coverage test (42 CFR 435.119(c)) counts a "
+                "child's medicaid_enrolled, so is_medicaid_eligible reads the "
+                "children's Medicaid take-up. The pre-pass reads a missing "
+                "ACS cell at True, so the stage can assign take-up to a "
+                "caretaker who is eligible there only through a child it "
+                "then assigns none; where that child has no other listed "
+                "coverage, the final pass finds the caretaker ineligible and "
+                "the state delivers less than the residual the receipt "
+                "records (unmeasured, microcosm#2035). "
                 "Draws are keyed on acs_2024_1yr:SERIALNO:SPORDER and the "
                 "build seed. The targets bind the pre-calibration frame; the "
                 "release solve does not carry the SSA band counts."
@@ -8784,7 +8797,32 @@ def finalize_reviewed_limitations(
                 "reads the employer coverage staging writes from ACS HINS1 "
                 "and the direct-purchase flags it bounds with HINS2 (reviewed "
                 "limitation acs_local_staged_inputs), and the targets bind "
-                "the pre-calibration frame."
+                "the pre-calibration frame. From policyengine-us 2.180.7 "
+                "(microcosm#1985) the stage's unsubsidized take-up and "
+                "Option E1 price-response steps run on the donor only; ACS "
+                "tax units keep takes_up_unsubsidized_aca_marketplace at the "
+                "engine default and aca_take_up_draw at -1.0 (no price "
+                "response), both registered fills. The stage assigns "
+                "subsidized take-up False to a missing ACS cell outside "
+                "is_aca_ptc_eligible (no positive potential credit, or no "
+                "credit-eligible member with positive household weight), "
+                "reported coverage included, and from 2.180.7 "
+                "enrolls_in_aca_marketplace requires the subsidized flag, so "
+                "those units get no modeled full-price Marketplace "
+                "enrollment: the unsubsidized default True cannot restore "
+                "it. On the donor the skipped derivation sets the subsidized "
+                "flag True wherever unsubsidized take-up is True off that "
+                "domain, so the donor's calibrated unsubsidized buyers have "
+                "no ACS counterpart (microcosm#2015). The SSI and Medicaid "
+                "pre-pass and this stage's own pre-pass both read the ACS "
+                "cells at True before the stage assigns them, while the final "
+                "pass reads the assigned flag; from 2.180.7 Medicaid's "
+                "adult-group child-coverage test reads takes_up_aca_if_eligible, "
+                "so a parent whose child has no listed coverage and counts "
+                "only through modeled Marketplace enrollment "
+                "(is_aca_marketplace_enrollee with the tax unit's take-up "
+                "flag) can count as adult-group eligible in the pre-pass but "
+                "not in the final pass (unmeasured)."
             ),
             "treatment": (
                 "Graded by acs_local_aca_take_up_signal at materialize, "

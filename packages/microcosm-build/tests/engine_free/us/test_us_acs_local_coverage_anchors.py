@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
+from importlib.resources import files
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -10,7 +12,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.build.us_runtime import acs_multispine
+from microcosm.build.source_manifest import load_source_manifest
+from microcosm.build.us_runtime import acs_local_coverage_anchors, acs_multispine
 from microcosm.build.us_runtime.acs_local_coverage_anchors import (
     ACS_DIRECT_PURCHASE_CHOICE_SOURCE,
     ACS_DIRECT_PURCHASE_TYPES,
@@ -174,6 +177,32 @@ def test_the_aca_anchor_is_the_manifest_stages_own_column() -> None:
 
     assert _ANCHOR == "reported_has_subsidized_marketplace_health_coverage_at_interview"
     assert _ANCHOR not in required_acs_transfer_inputs()
+
+
+def test_the_aca_anchor_is_the_subsidized_assignments_one_of_several() -> None:
+    """From policyengine-us 2.180.7 the manifest stage assigns unsubsidized
+    take-up on its own anchor too (microcosm#1985); only the assignment of
+    takes_up_aca_if_eligible names the anchor this lane stages, and it must
+    be the only assignment of that flag."""
+
+    manifest = files("microcosm.build.us").joinpath("source_stages.json")
+    stage = load_source_manifest(manifest).stage_map()["aca_marketplace_inputs"]
+    ops = stage.operations
+    anchors = [op.parameters.get("reported_true_anchor") for op in ops]
+    assert len({anchor for anchor in anchors if anchor is not None}) == 2
+    assert acs_local_coverage_anchors._aca_take_up_anchor(stage) == _ANCHOR
+
+    outputs = [op.parameters.get("output") for op in ops]
+    subsidized = outputs.index("takes_up_aca_if_eligible")
+    twice = dataclasses.replace(
+        stage, operations=(*ops[: subsidized + 1], *ops[subsidized:])
+    )
+    without = dataclasses.replace(
+        stage, operations=(*ops[:subsidized], *ops[subsidized + 1 :])
+    )
+    for changed in (twice, without):
+        with pytest.raises(ValueError, match="must declare one reported_true_anchor"):
+            acs_local_coverage_anchors._aca_take_up_anchor(changed)
 
 
 def test_the_donor_shares_come_from_the_asec_role_by_age_band() -> None:

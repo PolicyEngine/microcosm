@@ -1183,15 +1183,15 @@ def test_canonical_battery_contract_matches_production_registries() -> None:
 
     single = len(module.CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY)
     joint = len(module.CANONICAL_ORIGIN_BATTERY_JOINT_METRIC_REGISTRY)
-    assert single == 141
+    assert single == 142
     assert joint == 1
     assert len(contract) == single + joint
-    assert sum(len(row["metric_legs"]) for row in contract.values()) == 388
+    assert sum(len(row["metric_legs"]) for row in contract.values()) == 389
     assert (
         sum(row["metric"] == "monetary_sign_separated" for row in contract.values())
         == 82
     )
-    assert sum(row["metric"] == "boolean_incidence" for row in contract.values()) == 55
+    assert sum(row["metric"] == "boolean_incidence" for row in contract.values()) == 56
     assert sum(row["metric"] == "categorical_tvd" for row in contract.values()) == 5
     assert (
         "person/source_operator_immigration/"
@@ -1240,10 +1240,10 @@ def test_observed_origin_battery_is_evidence_not_assertion(monkeypatch) -> None:
     assert asec_only["observed_origins"]["entities"]["person"]["asec_rows"] == 2
     assert both_origins["status"] == "computed_finished_h5"
     assert both_origins["production_receipt_authenticated"] is False
-    assert both_origins["metric_leg_count"] == 388
-    assert both_origins["scalar_leg_status_counts"] == {"computed": 388}
+    assert both_origins["metric_leg_count"] == 389
+    assert both_origins["scalar_leg_status_counts"] == {"computed": 389}
     for payload in (no_columns, asec_only):
-        assert payload["comparison_count"] == 142
+        assert payload["comparison_count"] == 143
         assert all(
             row["status"] == "inapplicable" for row in payload["comparisons"].values()
         )

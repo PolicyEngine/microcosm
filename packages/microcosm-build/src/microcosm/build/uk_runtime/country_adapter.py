@@ -12,10 +12,14 @@ import re
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from microcosm.build.country_spec import CountrySpec, load_country_spec
-from microcosm.build.uk_runtime.frs_release import load_uk_frs_release
+from microcosm.build.uk_runtime.frs_release import (
+    UKFRSRelease,
+    load_uk_frs_release,
+    load_uk_frs_releases,
+)
 
 if TYPE_CHECKING:
     from .graph_build import UKFullBuildConfig, UKFullGraph
@@ -32,30 +36,13 @@ def validate_uk_country_source_projection(spec: CountrySpec) -> None:
     spine = resolved.resource("spine").domain.to_wire()
     bundle = resolved.resource("bundle").domain.to_wire()
     release = load_uk_frs_release()
+    releases = load_uk_frs_releases()
     root = next(stage for stage in spec.sources.stages if stage.stage == "frs_spine")
-    vintage = f"uk_frs_{release.vintage}"
+    # One raw-table row per pinned vintage's tab (microcosm#1765): the anchor's
+    # rows keep their ids, frs_<table>; another vintage's are
+    # frs_<vintage>_<table>. Each adult row carries its vintage's survey period.
     expected = [
-        {
-            "id": f"frs_{artifact['table']}",
-            "role": "frs_raw_table",
-            "sha256": artifact["sha256"],
-            "byte_size": artifact["size_bytes"],
-            "loader": "kernel:build_uk_frs_spine",
-            "vintages": [f"vintage:{vintage}"],
-            **(
-                {
-                    "vintage_authorities": [
-                        {
-                            "id": vintage,
-                            "kind": "survey_period",
-                            "value": release.survey_year,
-                        }
-                    ]
-                }
-                if artifact["table"] == "adult"
-                else {}
-            ),
-        }
+        _frs_raw_table_row(artifact, releases[str(artifact["vintage"])], release)
         for artifact in root.artifacts
         if artifact["role"] == "frs_table"
     ]
@@ -121,6 +108,36 @@ def validate_uk_country_source_projection(spec: CountrySpec) -> None:
         raise ValueError(
             "UK country target period differs from the FRS release calibration year."
         )
+
+
+def _frs_raw_table_row(
+    artifact: Mapping[str, Any], release: UKFRSRelease, anchor: UKFRSRelease
+) -> dict[str, Any]:
+    """The sources.yaml row a pinned FRS tab of the root stage must have."""
+
+    vintage = f"uk_frs_{release.vintage}"
+    prefix = "" if release.vintage == anchor.vintage else f"{release.vintage}_"
+    return {
+        "id": f"frs_{prefix}{artifact['table']}",
+        "role": "frs_raw_table",
+        "sha256": artifact["sha256"],
+        "byte_size": artifact["size_bytes"],
+        "loader": "kernel:build_uk_frs_spine",
+        "vintages": [f"vintage:{vintage}"],
+        **(
+            {
+                "vintage_authorities": [
+                    {
+                        "id": vintage,
+                        "kind": "survey_period",
+                        "value": release.survey_year,
+                    }
+                ]
+            }
+            if artifact["table"] == "adult"
+            else {}
+        ),
+    }
 
 
 def uk_atomic_support_register(
