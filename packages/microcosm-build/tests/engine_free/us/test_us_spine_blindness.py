@@ -559,6 +559,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # treatment.
         "snap_caseload_composition_holdout.py",
         "snap_discretionary_exemption.py",
+        # SNAP take-up fill propensity by liquid assets, measured from the
+        # shared SIPP December rows (microcosm#1712); snap_state_take_up.py
+        # reads it. Reads a frame's asset columns and treats no population.
+        "snap_fill_asset_propensity.py",
         "snap_state_take_up.py",
         "snap_take_up.py",
         "source_coverage.py",
