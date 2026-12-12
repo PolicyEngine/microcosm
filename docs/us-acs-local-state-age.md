@@ -143,8 +143,8 @@ under-18 groups sum to 72,548,879.
 The other modes gain the same 765 targets. Their compiled surfaces go from
 25,673 to 26,438 (`full` and `state_cd`, which give the same rows). The
 `state_county` surface, the rows of `state` and then the county rows, went
-from 14,116 to 14,881 before microcosm#1850; it has not been measured
-since, as that needs the pinned county facts.
+from 14,116 to 14,881 before microcosm#1850, and is 14,932 with the 51
+SNAP persons rows of microcosm#1850 (measured on 12 December 2026).
 `test_us_target_sets.py` pins the count and the registry version of each,
 and that each starts with the surface without the family, row for row.
 
