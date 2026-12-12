@@ -181,7 +181,7 @@
    "status": "required"
   },
   "household_other_real_estate_equity": {
-   "note": "Net equity in non-homestead real estate (SCF oresre - resdbt + nnresre); read by Montana LIHEAP's resource test. Written by the scf_wealth stage's household balance sheet (PolicyEngine/microcosm#49), whose net_worth is the signed sum of the same draw. Required with NO reviewed exclusion; absent on every artifact built before that stage change, the intended red gate until a build with it ships.",
+   "note": "Net equity in non-homestead real estate (SCF oresre - resdbt + nnresre); read by Montana LIHEAP's resource test and, for living arrangement E only, Massachusetts EAEDC's countable assets. Written by the scf_wealth stage's household balance sheet (PolicyEngine/microcosm#49), whose net_worth is the signed sum of the same draw. Required with NO reviewed exclusion; absent on every artifact built before that stage change, the intended red gate until a build with it ships.",
    "status": "required"
   },
   "household_vehicles_owned": {
