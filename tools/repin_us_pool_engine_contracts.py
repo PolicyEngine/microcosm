@@ -26,6 +26,8 @@ payload out of whichever guard failed, write that value into the module, and
 run again.  Every value written is one the installed engine produced; none is
 transcribed from anywhere else.  The loop converges when the child completes,
 and each round prints the old -> new transition so review sees the evidence.
+With ``--check``, run the child once against the unchanged module and report
+the first stale lock or contract without writing either file.
 
 A moved count always has a cause in the engine's changelog, and the bump lane
 must name it; this tool supplies the numbers, not the justification.
@@ -268,6 +270,48 @@ def _run_child() -> subprocess.CompletedProcess[str]:
     )
 
 
+def _with_manifest_rows(text: str, rows: int) -> str | None:
+    """Render the manifest row count, or return None if its literal is missing."""
+
+    row_pattern = (
+        r'"""Pinned content digest of all [\d,]+ post-transfer consumer/input '
+        r'rows\."""'
+    )
+    replacement = (
+        f'"""Pinned content digest of all {rows:,} post-transfer '
+        'consumer/input rows."""'
+    )
+    match = re.search(row_pattern, text)
+    if match is None:
+        return None
+    return text[: match.start()] + replacement + text[match.end() :]
+
+
+def _check(text: str) -> int:
+    """Check the existing pins once, without entering the regeneration loop."""
+
+    completed = _run_child()
+    if completed.returncode != 0:
+        if _STALE_ENGINE_ABI_LOCK in completed.stderr:
+            raise SystemExit("The US engine ABI lock us/engine_abi.lock.json is stale.")
+        sys.stderr.write(completed.stderr)
+        if _observed(completed.stderr) is None:
+            raise SystemExit("The pool contract child failed.")
+        raise SystemExit(
+            "US pool engine contracts are stale. Regenerate with "
+            "`uv run python tools/repin_us_pool_engine_contracts.py`."
+        )
+
+    # The child checks the digest, but the row count lives in the docstring.
+    rows = json.loads(completed.stdout)["manifest_rows"]
+    if _with_manifest_rows(text, rows) != text:
+        raise SystemExit(
+            f"Stale or missing remaining-stage manifest row count. Expected {rows:,}."
+        )
+    print("US pool engine contracts are current")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -281,6 +325,9 @@ def main(argv: list[str] | None = None) -> int:
         return _emit_json()
 
     original = MODULE_PATH.read_text()
+    if args.check:
+        return _check(original)
+
     text = original
     notes: list[str] = []
     for _round in range(MAX_ROUNDS):
@@ -318,21 +365,13 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     rows = derived["manifest_rows"]
-    row_pattern = (
-        r'"""Pinned content digest of all [\d,]+ post-transfer consumer/input '
-        r'rows\."""'
-    )
-    replacement = (
-        f'"""Pinned content digest of all {rows:,} post-transfer '
-        'consumer/input rows."""'
-    )
-    match = re.search(row_pattern, text)
-    if match is None:
+    updated = _with_manifest_rows(text, rows)
+    if updated is None:
         MODULE_PATH.write_text(original)
         raise SystemExit("Cannot locate the remaining-stage manifest row count.")
-    if match.group(0) != replacement:
+    if updated != text:
         notes.append(f"remaining-stage manifest rows -> {rows:,}")
-        text = text[: match.start()] + replacement + text[match.end() :]
+        text = updated
 
     if text == original:
         MODULE_PATH.write_text(original)
@@ -340,13 +379,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     for note in notes:
         print(f"re-derived: {note}")
-    if args.check:
-        MODULE_PATH.write_text(original)
-        raise SystemExit(
-            f"US pool engine contracts are stale for policyengine-us "
-            f"{derived['engine_version']}: regenerate with "
-            "`uv run python tools/repin_us_pool_engine_contracts.py`."
-        )
     MODULE_PATH.write_text(text)
     print(f"updated {MODULE_PATH.relative_to(REPOSITORY_ROOT).as_posix()}")
     return 0
