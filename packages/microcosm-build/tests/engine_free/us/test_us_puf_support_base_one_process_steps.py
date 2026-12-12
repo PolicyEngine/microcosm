@@ -5,8 +5,8 @@ for the 16 steps from ``capital_gains_tail_transfer`` to
 ``education_inputs_post_clone`` instead of one per step. The child runs them
 in order. Only the first step reads its predecessor's checkpoint from disk;
 each later step takes the frame the step before it completed. Each step still
-writes its checkpoint, completion record, profile record and saved check
-observations, so a stopped run resumes after the last finished step.
+writes its checkpoint, completion record, profile record and saved gate
+outcomes, so a stopped run resumes after the last finished step.
 
 Before each step the child writes the step's name to a pipe its parent
 opened, and the parent records one telemetry stage change per step under the
@@ -23,10 +23,10 @@ weights, the mass log and the frame metadata, and a floating-point sum of
 each person's numeric values, so a frame passed in memory that differed
 from the one a checkpoint read gives would write different bytes.
 ``capital_gain_distributions`` runs its real code, and the stand-ins
-evaluate each step's ``us/gates.json`` check through the shadow evaluation,
-so the saved observations hold entries. One test runs the 16 steps in 16
-real step processes and in one real child, and compares every file they
-write. The parent-side tests replace ``subprocess.run`` and
+evaluate each step's ``us/gates.json`` entry through the gate battery, with
+stand-in gates that pass, so the saved outcomes hold entries. One test runs
+the 16 steps in 16 real step processes and in one real child, and compares
+every file they write. The parent-side tests replace ``subprocess.run`` and
 ``subprocess.Popen``; one starts a real child.
 """
 
@@ -50,7 +50,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.build import GateResult, outer_stage_runtime
+from microcosm.build import outer_stage_runtime
 from microcosm.build.frame_checkpoint import load_frame_checkpoint
 from microcosm.build.outer_stage_runtime import (
     OUTER_STAGE_CONTEXT_FILENAME,
@@ -62,7 +62,7 @@ from test_support.microcosm_build.us_base_step_processes import (
     replace_step_processes,
     report_steps,
 )
-from test_support.microcosm_build.us_gate_shadow import arm_us_tool_gate_shadows
+from test_support.microcosm_build.us_gate_shadow import stand_in_gates
 from test_support.paths import paths_for
 
 _TOOL = (
@@ -292,6 +292,9 @@ class _StandInSteps:
         self.outputs: dict[str, Frame] = {}
         self.fail_at: str | None = None
         self.record = record
+        # The gate battery decides each step's entry, through its binding,
+        # which calls these stand-ins; they pass.
+        stand_in_gates(monkeypatch, "us_base", builder)
 
         def tail_transfer(_args, frame):
             self._record_input(builder.PUF_CAPITAL_GAINS_TAIL_STAGE_NAME, frame)
@@ -316,15 +319,9 @@ class _StandInSteps:
             self._record_input(stage, frame)
             entry_id = _CHECK_ENTRY_BY_STEP.get(stage)
             if entry_id is not None:
-                # Today's verdict is a stand-in; the shadow evaluates the
-                # entry's own binding on the frame and saves what it saw.
-                builder._shadow_frame_gate(
-                    entry_id,
-                    lambda: GateResult(
-                        name=entry_id, passed=True, failures=(), details={}
-                    ),
-                    frame,
-                )
+                # The battery evaluates the entry's own binding on the frame,
+                # and the step saves the outcome before it completes.
+                builder._battery_frame_gate(entry_id, frame)
             read = _read_from_everything(frame, float(len(stage_metadata)))
             result = _with_person_columns(
                 frame,
@@ -465,9 +462,10 @@ def _assert_frames_identical(in_memory: Frame, read_back: Frame) -> None:
     assert frame_identity(in_memory) == frame_identity(read_back)
 
 
-def _observation_names(builder: ModuleType) -> list[str]:
+def _outcome_names(builder: ModuleType) -> list[str]:
+    checkpoints = SimpleNamespace(checkpoint_dir=Path("checkpoints"))
     return [
-        f"checkpoints/{builder.GATE_BATTERY_SHADOW_DIRECTORY}/{stage}.observations.json"
+        str(builder._stage_gate_outcomes_path(checkpoints, stage))
         for stage in _ONE_PROCESS_STEPS
     ]
 
@@ -480,14 +478,14 @@ def _checkpoint_names(builder: ModuleType) -> list[str]:
     ]
 
 
-def _assert_observations_saved(run_dir: Path, builder: ModuleType) -> None:
-    """Each stand-in step that evaluates a check saved what the shadow saw."""
+def _assert_outcomes_saved(run_dir: Path, builder: ModuleType) -> None:
+    """Each stand-in step that evaluates an entry saved its outcome."""
 
-    for stage, name in zip(
-        _ONE_PROCESS_STEPS, _observation_names(builder), strict=True
-    ):
+    for stage, name in zip(_ONE_PROCESS_STEPS, _outcome_names(builder), strict=True):
         payload = json.loads((run_dir / name).read_text())
-        assert bool(payload["observations"]) == (stage in _CHECK_ENTRY_BY_STEP), stage
+        assert [row["id"] for row in payload["outcomes"]] == (
+            [_CHECK_ENTRY_BY_STEP[stage]] if stage in _CHECK_ENTRY_BY_STEP else []
+        ), stage
 
 
 def test_one_child_hands_each_step_the_frame_its_checkpoint_holds(
@@ -496,9 +494,8 @@ def test_one_child_hands_each_step_the_frame_its_checkpoint_holds(
     # In this process, so the frames can be compared: the 16 steps run once
     # one at a time, each reading its input from disk as a step process
     # does, and once as the one child runs them. Both runs use the same
-    # directory, so the paths in the run context and the saved observations
+    # directory, so the paths in the run context and the saved outcomes
     # are the same.
-    arm_us_tool_gate_shadows(monkeypatch)
     monkeypatch.delenv(_REPORT_VARIABLE, raising=False)
     monkeypatch.setattr(builder, "_stage_run_config", lambda _args: {})
     monkeypatch.setattr(
@@ -528,11 +525,11 @@ def test_one_child_hands_each_step_the_frame_its_checkpoint_holds(
     files_one_child = _files_and_digests(tmp_path / "run")
 
     pipeline = builder.OUTER_STAGE_PIPELINE
-    assert set(_checkpoint_names(builder)) | set(_observation_names(builder)) <= set(
+    assert set(_checkpoint_names(builder)) | set(_outcome_names(builder)) <= set(
         files_one_child
     )
     assert f"checkpoints/{OUTER_STAGE_CONTEXT_FILENAME}" in files_one_child
-    _assert_observations_saved(tmp_path / "run", builder)
+    _assert_outcomes_saved(tmp_path / "run", builder)
     assert files_one_child == files_one_per_step
     assert (
         _completed_steps(builder, checkpoint_dir)
@@ -588,11 +585,10 @@ def test_one_child_writes_the_same_files_as_16_separate_step_processes(
     # processes, each reading its input checkpoint from disk, and in one
     # real child started through the parent's own code, which reads only the
     # first step's input from disk. Every file they write (the 16
-    # checkpoints, the run context and the 16 saved observation files) has
+    # checkpoints, the run context and the 16 saved gate outcome files) has
     # the same SHA-256. Each process gets this process's policyengine-us
     # lock-file check record, as a --stage all parent's step processes do,
     # so it starts without repeating the check.
-    arm_us_tool_gate_shadows(monkeypatch)
     monkeypatch.delenv(_REPORT_VARIABLE, raising=False)
     repository = str(paths_for("microcosm-build").repository)
     environment = builder._staged_subprocess_environment()
@@ -621,22 +617,20 @@ def test_one_child_writes_the_same_files_as_16_separate_step_processes(
 
     _complete_steps_before_the_16(builder, checkpoint_dir)
     telemetry = _Telemetry()
-    stages_run: list[str] = []
     builder._run_one_process_steps(
         step_process(_ONE_PROCESS_STEPS[0]),
         environment,
         _ONE_PROCESS_STEPS,
         telemetry=telemetry,
-        stages_run=stages_run,
     )
     files_one_child = _files_and_digests(run_dir)
 
-    assert telemetry.stages == stages_run == list(_ONE_PROCESS_STEPS)
-    assert set(_checkpoint_names(builder)) | set(_observation_names(builder)) <= set(
+    assert telemetry.stages == list(_ONE_PROCESS_STEPS)
+    assert set(_checkpoint_names(builder)) | set(_outcome_names(builder)) <= set(
         files_one_child
     )
     assert f"checkpoints/{OUTER_STAGE_CONTEXT_FILENAME}" in files_one_child
-    _assert_observations_saved(run_dir, builder)
+    _assert_outcomes_saved(run_dir, builder)
     assert files_one_child == files_16_processes
 
 
@@ -656,9 +650,17 @@ def test_the_child_reports_profiles_saves_and_records_each_step_in_order(
         yield
         events.append(("finish profiling", stage_name))
 
+    armed_stage_gate_battery = builder._armed_stage_gate_battery
+
     @contextmanager
-    def recording_gate_shadow(step_args):
-        yield lambda: events.append(("save observations", step_args.stage))
+    def recording_gate_battery(step_args, completed):
+        with armed_stage_gate_battery(step_args, completed) as save:
+
+            def recording_save() -> None:
+                events.append(("save gate outcomes", step_args.stage))
+                save()
+
+            yield recording_save
 
     load_predecessor = builder.StageRuntime.load_predecessor
     complete = builder.StageRuntime.complete
@@ -677,7 +679,7 @@ def test_the_child_reports_profiles_saves_and_records_each_step_in_order(
         report_step_start(report_fd, stage_name)
 
     monkeypatch.setattr(builder, "profile_stage", recording_profiler)
-    monkeypatch.setattr(builder, "_armed_stage_gate_shadow", recording_gate_shadow)
+    monkeypatch.setattr(builder, "_armed_stage_gate_battery", recording_gate_battery)
     monkeypatch.setattr(builder.StageRuntime, "load_predecessor", recording_load)
     monkeypatch.setattr(builder.StageRuntime, "complete", recording_complete)
     monkeypatch.setattr(builder, "_report_step_start", recording_report)
@@ -695,7 +697,7 @@ def test_the_child_reports_profiles_saves_and_records_each_step_in_order(
             # Only the first step reads its predecessor from disk.
             expected.append(("read the previous checkpoint", stage))
         expected += [
-            ("save observations", stage),
+            ("save gate outcomes", stage),
             ("record complete", stage),
             ("finish profiling", stage),
         ]
@@ -727,7 +729,6 @@ def test_the_child_writes_one_profile_record_per_step(
 def test_a_step_that_fails_leaves_the_earlier_steps_recorded(
     builder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    arm_us_tool_gate_shadows(monkeypatch)
     monkeypatch.setattr(builder, "_stage_run_config", lambda _args: {})
     monkeypatch.setattr(
         builder, "profile_stage", lambda *_args, **_kwargs: nullcontext()
@@ -751,12 +752,15 @@ def test_a_step_that_fails_leaves_the_earlier_steps_recorded(
         *completed_before,
         *_ONE_PROCESS_STEPS[:3],
     )
-    observations = checkpoint_dir / builder.GATE_BATTERY_SHADOW_DIRECTORY
-    # The failing step saved what it observed on the way out, as a step
-    # process does today.
-    assert sorted(
-        path.name for path in observations.glob("*.observations.json")
-    ) == sorted(f"{stage}.observations.json" for stage in _ONE_PROCESS_STEPS[:4])
+    # A step saves its gate outcomes just before it is recorded complete, so
+    # the failing step saved none: a resumed build runs it, and its gates,
+    # again.
+    saved = builder._stage_gate_outcomes_path(
+        SimpleNamespace(checkpoint_dir=checkpoint_dir), _ONE_PROCESS_STEPS[0]
+    ).parent
+    assert sorted(path.name for path in saved.glob("*.outcomes.json")) == sorted(
+        f"{stage}.outcomes.json" for stage in _ONE_PROCESS_STEPS[:3]
+    )
 
 
 @pytest.mark.parametrize(
@@ -877,8 +881,7 @@ def test_each_step_frees_the_frame_it_was_handed_before_its_checkpoint_write(
     # The frame a step takes from the step before it is freed before the
     # step writes its own checkpoint, as a frame read from disk is (1.5 · 5).
     # Garbage collection is off while the steps run, so only reference
-    # counting can free it; the shadow check run is on.
-    arm_us_tool_gate_shadows(monkeypatch)
+    # counting can free it; the gate battery evaluates each step's entry.
     monkeypatch.setattr(builder, "_stage_run_config", lambda _args: {})
     monkeypatch.setattr(
         builder, "profile_stage", lambda *_args, **_kwargs: nullcontext()
@@ -1252,7 +1255,6 @@ def _stand_in_parent(
     builder: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     completed: tuple[str, ...],
-    stages_run: list[list[str]] | None = None,
 ) -> None:
     class CompletedPrefix:
         def __init__(self, *_args, **_kwargs) -> None:
@@ -1264,19 +1266,6 @@ def _stand_in_parent(
     monkeypatch.setattr(
         builder, "_stage_cli_args", lambda _args, stage: ["--stage", stage]
     )
-    if stages_run is not None:
-        shadow = SimpleNamespace(stop=lambda _error: None, finish=lambda: None)
-        monkeypatch.setattr(
-            builder, "_final_gate_shadow_directory", lambda _args: Path(".")
-        )
-        monkeypatch.setattr(
-            builder, "_base_gate_shadow", lambda _args, _directory: shadow
-        )
-        monkeypatch.setattr(
-            builder,
-            "_load_stage_gate_shadows",
-            lambda _shadow, _args, stages: stages_run.append(list(stages)),
-        )
 
 
 @pytest.mark.parametrize(
@@ -1373,8 +1362,7 @@ def test_a_failed_child_is_recorded_against_the_step_that_failed(
 ) -> None:
     steps = builder.PIPELINE_STEPS
     completed = steps[: steps.index(_ONE_PROCESS_STEPS[0])]
-    stages_run: list[list[str]] = []
-    _stand_in_parent(builder, monkeypatch, completed, stages_run)
+    _stand_in_parent(builder, monkeypatch, completed)
     processes = _ChildProcesses(builder, monkeypatch)
     processes.reports = list(_ONE_PROCESS_STEPS[:3])
     processes.popen_returncode = 1
@@ -1392,22 +1380,6 @@ def test_a_failed_child_is_recorded_against_the_step_that_failed(
         (_ONE_PROCESS_STEPS[2], "failed"),
     ]
     assert processes.first_steps() == [_ONE_PROCESS_STEPS[0]]
-    # The parent loads the observations of the steps that started, and only
-    # those: the failing step's included.
-    assert stages_run == [[*completed, *_ONE_PROCESS_STEPS[:3]]]
-
-
-def test_a_finished_child_has_every_step_s_observations_loaded(
-    builder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    steps = builder.PIPELINE_STEPS
-    stages_run: list[list[str]] = []
-    _stand_in_parent(builder, monkeypatch, (), stages_run)
-    _ChildProcesses(builder, monkeypatch)
-
-    builder._run_staged_all(SimpleNamespace(checkpoint_dir=tmp_path), _Telemetry())
-
-    assert stages_run == [list(steps)]
 
 
 @pytest.mark.parametrize(
@@ -1490,7 +1462,7 @@ def test_after_a_ctrl_c_the_parent_gives_its_child_a_moment_before_stopping_it(
 ) -> None:
     # As subprocess.run does: the child got the same SIGINT, so the parent
     # waits briefly for it to finish its own handling (the failing step
-    # saving its observations and profile record) before stopping it.
+    # writing its profile record) before stopping it.
     steps = builder.PIPELINE_STEPS
     _stand_in_parent(builder, monkeypatch, steps[: steps.index(_ONE_PROCESS_STEPS[0])])
     processes = _ChildProcesses(builder, monkeypatch)
@@ -1552,7 +1524,6 @@ def test_a_real_child_finds_the_pipe_its_parent_opened(
     builder: ModuleType, tmp_path: Path
 ) -> None:
     telemetry = _Telemetry()
-    stages_run: list[str] = []
     command = [
         sys.executable,
         "-c",
@@ -1566,12 +1537,10 @@ def test_a_real_child_finds_the_pipe_its_parent_opened(
         dict(os.environ),
         _ONE_PROCESS_STEPS,
         telemetry=telemetry,
-        stages_run=stages_run,
     )
 
     # The first step's stage change is recorded before the child starts.
     assert telemetry.stages == list(_ONE_PROCESS_STEPS)
-    assert stages_run == list(_ONE_PROCESS_STEPS)
 
 
 def test_the_parent_stops_its_child_when_it_is_interrupted(

@@ -230,7 +230,11 @@ def test_both_release_builders_run_stage_and_gate() -> None:
     assert support_builder.index("with_us_medicare_take_up_input(") < (
         support_builder.index("clone_us_frame_for_puf_support(base)")
     )
-    assert support_builder.count("us_medicare_take_up_signal_gate(") == 4
+    # The base's gate battery runs the gate (microcosm#1585 item 11) at four
+    # sites: before and after the support clone, in the single-process and
+    # the checkpointed pipelines.
+    assert support_builder.count('"us_base_medicare_take_up_pre_clone"') == 2
+    assert support_builder.count('"us_base_medicare_take_up_post_clone"') == 2
     assert "with_us_medicare_take_up_input(" in fiscal_builder
     assert "us_medicare_take_up_signal_gate(" in fiscal_builder
     assert f'"{_OUTPUT}"' in cache_driver

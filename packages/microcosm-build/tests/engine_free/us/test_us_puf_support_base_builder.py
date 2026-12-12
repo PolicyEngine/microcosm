@@ -52,6 +52,20 @@ def _load_support_builder_module():
     return module
 
 
+def _armed_stage_battery(builder, tmp_path: Path):
+    """Arm the base's gate battery around a stage function called alone.
+
+    ``_run_all`` and each checkpointed step's process arm it themselves. A
+    stage run alone reaches none of the gates before it, so it runs as a
+    sample build does: not a release candidate, so the entries it never
+    reaches do not stop it, while a failed gate still does.
+    """
+
+    return builder._armed_base_gate_battery(
+        SimpleNamespace(out=tmp_path / "out", asec_max_households=1)
+    )
+
+
 def _canonical_sha256(value: object) -> str:
     return hashlib.sha256(
         json.dumps(
@@ -454,15 +468,18 @@ class TestBaseBuildWeightsAudit:
     formula-owned guard degrades to its static seed without ``policyengine_us``.
     """
 
-    def test_base_build_records_design_weight_kind_in_the_summary(self) -> None:
+    def test_base_build_records_design_weight_kind_in_the_summary(
+        self, tmp_path: Path
+    ) -> None:
         builder = _load_support_builder_module()
 
-        _imputed, weights_audit = builder.impute_and_audit_us_puf_support(
-            clone_us_frame_for_puf_support(_minimal_us_puf_support_frame()),
-            _support_donor(),
-            tail_bound_diagnostics=[],
-            **_SUPPORT_FIT_KWARGS,
-        )
+        with _armed_stage_battery(builder, tmp_path):
+            _imputed, weights_audit = builder.impute_and_audit_us_puf_support(
+                clone_us_frame_for_puf_support(_minimal_us_puf_support_frame()),
+                _support_donor(),
+                tail_bound_diagnostics=[],
+                **_SUPPORT_FIT_KWARGS,
+            )
 
         assert weights_audit["passed"] is True
         assert weights_audit["failures"] == []
@@ -470,16 +487,17 @@ class TestBaseBuildWeightsAudit:
             US_PUF_SUPPORT_FIT_NAME: "design"
         }
 
-    def test_base_build_summary_json_carries_the_audit(self) -> None:
+    def test_base_build_summary_json_carries_the_audit(self, tmp_path: Path) -> None:
         # The audit record must survive JSON serialization the summary uses.
         builder = _load_support_builder_module()
 
-        _imputed, weights_audit = builder.impute_and_audit_us_puf_support(
-            clone_us_frame_for_puf_support(_minimal_us_puf_support_frame()),
-            _support_donor(),
-            tail_bound_diagnostics=[],
-            **_SUPPORT_FIT_KWARGS,
-        )
+        with _armed_stage_battery(builder, tmp_path):
+            _imputed, weights_audit = builder.impute_and_audit_us_puf_support(
+                clone_us_frame_for_puf_support(_minimal_us_puf_support_frame()),
+                _support_donor(),
+                tail_bound_diagnostics=[],
+                **_SUPPORT_FIT_KWARGS,
+            )
         round_tripped = json.loads(json.dumps({"weights_audit": weights_audit}))
 
         assert round_tripped["weights_audit"]["details"]["resolved_weight_kinds"] == {
@@ -512,10 +530,11 @@ class TestBaseBuildWeightsAudit:
             "finalize_primary_puf_qrf_chain",
             fake_finalize,
         )
-        _frame, metadata = builder._qrf_finalization_stage(
-            SimpleNamespace(checkpoint_dir=tmp_path),
-            _minimal_us_frame(),
-        )
+        with _armed_stage_battery(builder, tmp_path):
+            _frame, metadata = builder._qrf_finalization_stage(
+                SimpleNamespace(checkpoint_dir=tmp_path),
+                _minimal_us_frame(),
+            )
 
         assert metadata["puf_tax_detail_tail_bounds"] == [record]
         assert json.loads(json.dumps(metadata))["puf_tax_detail_tail_bounds"] == [
@@ -707,12 +726,12 @@ class TestBaseBuildWeightsAudit:
             )
 
     def test_base_build_aborts_when_the_audit_fails(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         # Prove the wiring can actually fail the build: a fit that resolves
-        # unweighted (simulated by recording a "none" record) makes the helper
-        # raise SystemExit naming the fit, so a release cannot ship a silently
-        # unweighted support fit.
+        # unweighted (simulated by recording a "none" record) makes the gate
+        # battery stop the build with SystemExit naming the fit, so a release
+        # cannot ship a silently unweighted support fit.
         builder = _load_support_builder_module()
 
         def fake_impute(expanded, donor, *, fit_records=None, **_kwargs):
@@ -722,13 +741,17 @@ class TestBaseBuildWeightsAudit:
 
         monkeypatch.setattr(builder, "impute_us_puf_tax_detail_support", fake_impute)
 
-        with pytest.raises(SystemExit) as exc:
+        with (
+            _armed_stage_battery(builder, tmp_path),
+            pytest.raises(SystemExit) as exc,
+        ):
             builder.impute_and_audit_us_puf_support(
                 clone_us_frame_for_puf_support(_minimal_us_frame()),
                 _support_donor(),
                 **_SUPPORT_FIT_KWARGS,
             )
 
+        assert "[us_base_weights_audit]" in str(exc.value)
         assert US_PUF_SUPPORT_FIT_NAME in str(exc.value)
         assert "unweighted" in str(exc.value)
 
@@ -1212,13 +1235,15 @@ def test_spm_stage_receives_explicit_asec_source_paths(
     monkeypatch.setattr(builder, "with_us_spm_independence_role", capture_spm_stage)
     with pytest.raises(RuntimeError, match="SPM stage reached"):
         if execution == "all":
+            # _run_all arms the gate battery itself.
             builder._run_all(args)
         else:
-            builder._pre_clone_enrichment_stage(
-                args,
-                frame,
-                {"weeks_unemployed_source_path": str(tmp_path / "asec_weeks.zip")},
-            )
+            with _armed_stage_battery(builder, tmp_path):
+                builder._pre_clone_enrichment_stage(
+                    args,
+                    frame,
+                    {"weeks_unemployed_source_path": str(tmp_path / "asec_weeks.zip")},
+                )
 
     assert calls == [(frame, args.seed, 2022, {2022: tmp_path / "asec_education.zip"})]
 
@@ -1257,7 +1282,7 @@ def test_real_spm_gate_payload_serializes_through_stage_completion(
     )
     gate = builder.us_spm_independence_role_signal_gate(frame)
     assert gate.passed, gate.failures
-    payload = builder._checked_gate_payload(gate, "SPM role fixture")
+    payload = builder._checked_gate_payload(gate)
     assert json.loads(json.dumps(payload)) == payload
 
     runtime = builder.StageRuntime(
@@ -2221,6 +2246,10 @@ def _patch_final_export_dependencies(
       ``_complete_steps_before_final_export`` records, so the step's
       runtime accepts the directory.
     - ``profile_stage``: does nothing.
+    - ``_armed_stage_gate_battery`` and ``_finish_gate_battery``: arm and
+      finish no gate battery, since the steps before were completed without
+      running their gates (test_us_puf_support_base_gate_battery.py drives
+      the battery across steps).
 
     Returns the list that receives each frame the export is given.
     """
@@ -2249,6 +2278,13 @@ def _patch_final_export_dependencies(
     monkeypatch.setattr(
         builder, "profile_stage", lambda *_args, **_kwargs: nullcontext()
     )
+
+    @contextmanager
+    def no_gate_battery(_args, _completed):
+        yield lambda: None
+
+    monkeypatch.setattr(builder, "_armed_stage_gate_battery", no_gate_battery)
+    monkeypatch.setattr(builder, "_finish_gate_battery", lambda: None)
     return exported_frames
 
 
@@ -2285,10 +2321,9 @@ def test_staged_final_export_records_the_previous_checkpoint_without_writing_one
         events.append(f"finish profiling {stage_name} without an error")
 
     @contextmanager
-    def recording_gate_shadow(_args):
-        # Saved only when the step calls it, unlike the real one, which also
-        # saves on exit: a step that leaves out its own call shows here.
-        yield lambda: events.append("save gate-shadow observations")
+    def recording_gate_battery(_args, _completed):
+        # Saved only when the step calls it, as the real one is.
+        yield lambda: events.append("save gate outcomes")
 
     complete_without_frame = builder.StageRuntime.complete_without_frame
 
@@ -2304,7 +2339,12 @@ def test_staged_final_export_records_the_previous_checkpoint_without_writing_one
 
     monkeypatch.setattr(builder, "_export_staged_result", recording_export)
     monkeypatch.setattr(builder, "profile_stage", recording_profiler)
-    monkeypatch.setattr(builder, "_armed_stage_gate_shadow", recording_gate_shadow)
+    monkeypatch.setattr(builder, "_armed_stage_gate_battery", recording_gate_battery)
+    monkeypatch.setattr(
+        builder,
+        "_finish_gate_battery",
+        lambda: events.append("finish the gate battery"),
+    )
     monkeypatch.setattr(
         builder.StageRuntime,
         "complete_without_frame",
@@ -2314,12 +2354,14 @@ def test_staged_final_export_records_the_previous_checkpoint_without_writing_one
 
     builder._run_outer_stage(args)
 
-    # The step runs inside the profiler, and its observations are saved
-    # before it is recorded as complete.
+    # The step runs inside the profiler, the gate battery finishes before the
+    # export, and the step's gate outcomes are saved before it is recorded as
+    # complete.
     assert events == [
         "start profiling final_export",
+        "finish the gate battery",
         "export",
-        "save gate-shadow observations",
+        "save gate outcomes",
         "record final_export as complete",
         f"link alias to {previous_checkpoint.name}",
         "finish profiling final_export without an error",
