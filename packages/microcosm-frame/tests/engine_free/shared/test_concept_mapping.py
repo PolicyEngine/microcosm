@@ -826,6 +826,59 @@ class TestIdDtypes:
 
 
 class TestDecodeGuards:
+    @staticmethod
+    def _decode_rent(costs) -> np.ndarray:
+        binding = _binding(
+            engine_input="rent_paid",
+            concepts=("fact:household.rent",),
+            transform=AllocateToReferencePerson(),
+        )
+        tables = {
+            "person": pd.DataFrame(
+                {
+                    "person_id": [1, 2, 3],
+                    "person_household_id": [1, 1, 2],
+                    "rent_paid": costs,
+                }
+            ),
+            "household": pd.DataFrame({"household_id": [2, 1, 3]}),
+        }
+        return _mapping([binding]).decode(tables)["household"]["rent"].to_numpy()
+
+    @pytest.mark.parametrize(
+        "costs",
+        [
+            [0.0, np.inf, 0.0],
+            [0.0, -np.inf, 0.0],
+            [np.inf, -np.inf, 0.0],
+            pd.array([pd.NA, np.inf, 0.0], dtype="Float64"),
+            [1 + 2j, 0.0, 0.0],
+            np.zeros(3, dtype=np.complex64),
+            np.array([0.0, np.complex64(1 + 2j), None], dtype=object),
+        ],
+    )
+    def test_household_costs_refuse_infinite_or_complex_values(self, costs) -> None:
+        with pytest.raises(ValueError, match="rent_paid"):
+            self._decode_rent(costs)
+
+    @PROPERTY
+    @given(st.floats(0, 1e8), st.floats(0, 1e8))
+    def test_household_costs_keep_sums_zeros_and_household_order(self, a, b) -> None:
+        # Household 2 has a genuine zero and household 3 has no people.
+        np.testing.assert_array_equal(self._decode_rent([a, b, 0.0]), [0.0, a + b, 0.0])
+
+    @pytest.mark.parametrize(
+        "costs",
+        [
+            [np.nan, 5.0, np.nan],
+            [None, 5.0, None],
+            pd.array([pd.NA, 5.0, pd.NA], dtype="Float64"),
+        ],
+    )
+    def test_blank_costs_keep_current_behaviour_pending_1701(self, costs) -> None:
+        """Pin current behaviour temporarily. #1701 leaves the final blank policy open."""
+        np.testing.assert_array_equal(self._decode_rent(costs), [0.0, 5.0, 0.0])
+
     def test_a_whole_number_concept_refuses_fractions(self) -> None:
         mapping = _mapping([_binding()])
         tables = {

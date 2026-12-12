@@ -28,6 +28,20 @@ target order one leaf at a time on that leaf's reviewed rows, carrying each
 draw forward as the next target's predictor.  This preserves the archive's
 target-specific training surfaces rather than replacing them with an invented
 intersection filter.
+
+A fourteenth predictor, ``snap_reported``, goes beyond the archive (#1712).
+Within an income band, SIPP households that received SNAP hold far less in
+liquid assets than those that did not, and without the flag a reported
+recipient drew a non-recipient's assets.  It is reported receipt on both
+sides, an observed attribute rather than the resource limit, so the draw stays
+policy-invariant: on the donor, any member of the December SIPP household
+(``SSUID`` with ``ERESIDENCEID``: people keep their ``SSUID`` when they move,
+so the residence separates the households a sample unit split into) with
+``RSNAP_YRYN == 1``, receipt in at least one month of the reference year;
+on the recipient, any member of the CPS household in an SPM unit whose annual
+``SPM_SNAPSUB`` is positive, through the same reading the SNAP take-up anchor
+uses (:func:`~microcosm.build.us_runtime.cps_carried.reported_snap_receipt_by_spm_unit`).
+Both are annual, so the December-month ``RSNAP_MNYN`` is not used.
 """
 
 from __future__ import annotations
@@ -55,9 +69,12 @@ __all__ = [
     "SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS",
     "SIPP_FINANCIAL_ASSET_TARGET_ALLOCATION_COLUMNS",
     "SIPP_FINANCIAL_ASSET_TARGET_SOURCE_COLUMNS",
+    "SIPP_RESIDENCE_COLUMN",
+    "SIPP_SNAP_RECEIPT_COLUMN",
     "build_sipp_2023_financial_asset_donor",
     "fetch_sipp_2023_financial_asset_donor",
     "impute_us_sipp_financial_assets",
+    "recipient_household_snap_reported",
 ]
 
 SIPP_2023_FINANCIAL_ASSET_DONOR_REPOSITORY_ID_PARTS = (
@@ -142,6 +159,7 @@ SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS: tuple[str, ...] = (
     "SSUID",
     "PNUM",
     "MONTHCODE",
+    "ERESIDENCEID",
     "WPFINWGT",
     "TAGE",
     "ESEX",
@@ -155,9 +173,19 @@ SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS: tuple[str, ...] = (
     "TINC_STMF",
     "TINC_BOND",
     "TINC_RENT",
+    "RSNAP_YRYN",
     *_SIPP_JOB_EARNINGS_COLUMNS,
     *_SIPP_ALLOCATION_COLUMNS,
 )
+
+#: SIPP's annual SNAP receipt recode: 1 when the person received SNAP in at
+#: least one month of the reference year, 2 when not.
+SIPP_SNAP_RECEIPT_COLUMN = "RSNAP_YRYN"
+SIPP_SNAP_RECEIPT_YES = 1.0
+
+#: The month's residence within a sample unit. A December household is
+#: ``SSUID`` plus ``ERESIDENCEID`` (2023 SIPP Users' Guide, section 3.5.2).
+SIPP_RESIDENCE_COLUMN = "ERESIDENCEID"
 
 SIPP_FINANCIAL_ASSET_MODEL_PREDICTORS: tuple[str, ...] = (
     "employment_income",
@@ -173,6 +201,7 @@ SIPP_FINANCIAL_ASSET_MODEL_PREDICTORS: tuple[str, ...] = (
     "count_under_18",
     "count_under_6",
     "household_size",
+    "snap_reported",
 )
 
 SIPP_FINANCIAL_ASSET_OUTPUT_COLUMNS: tuple[str, ...] = tuple(
@@ -470,6 +499,13 @@ def build_sipp_2023_financial_asset_donor(
     donor["count_under_18"] = under_18.groupby(raw["SSUID"]).transform("sum")
     donor["count_under_6"] = under_6.groupby(raw["SSUID"]).transform("sum")
     donor["household_size"] = raw["PNUM"].groupby(raw["SSUID"]).transform("count")
+    received_snap = raw[SIPP_SNAP_RECEIPT_COLUMN].eq(SIPP_SNAP_RECEIPT_YES)
+    december_household = [raw["SSUID"], raw[SIPP_RESIDENCE_COLUMN]]
+    donor["snap_reported"] = (
+        received_snap.groupby(december_household, dropna=False)
+        .transform("max")
+        .astype(np.float64)
+    )
     donor[SIPP_FINANCIAL_ASSET_DONOR_WEIGHT_COLUMN] = raw["WPFINWGT"]
 
     weights = donor[SIPP_FINANCIAL_ASSET_DONOR_WEIGHT_COLUMN].to_numpy(dtype=np.float64)
@@ -563,6 +599,34 @@ def _household_head_mask(person: pd.DataFrame) -> np.ndarray:
     return mask
 
 
+def recipient_household_snap_reported(person: pd.DataFrame) -> np.ndarray:
+    """Return 1.0 for each person whose household holds a SNAP-reporting SPM unit.
+
+    The SPM-unit reading is the take-up anchor's (positive annual
+    ``SPM_SNAPSUB``); a household reports when any of its SPM units does,
+    matching the donor's household-level ``RSNAP_YRYN`` flag.
+    """
+
+    from microcosm.build.us_runtime.cps_carried import (
+        reported_snap_receipt_by_spm_unit,
+    )
+
+    if _HOUSEHOLD_ID_COLUMN not in person.columns:
+        raise ValueError(
+            "Household SNAP receipt requires the person column "
+            f"{_HOUSEHOLD_ID_COLUMN!r}."
+        )
+    by_unit = reported_snap_receipt_by_spm_unit(person)
+    person_reports = (
+        person["person_spm_unit_id"].map(by_unit).fillna(False).astype(bool)
+    )
+    return (
+        person_reports.groupby(person[_HOUSEHOLD_ID_COLUMN])
+        .transform("max")
+        .to_numpy(dtype=np.float64)
+    )
+
+
 def _recipient_sipp_asset_predictor_table(person: pd.DataFrame) -> pd.DataFrame:
     required = {_HOUSEHOLD_ID_COLUMN, "age", "is_female"}
     missing = sorted(required - set(person.columns))
@@ -612,6 +676,7 @@ def _recipient_sipp_asset_predictor_table(person: pd.DataFrame) -> pd.DataFrame:
     result["count_under_18"] = age.lt(18).groupby(household_ids).transform("sum")
     result["count_under_6"] = age.lt(6).groupby(household_ids).transform("sum")
     result["household_size"] = age.groupby(household_ids).transform("size")
+    result["snap_reported"] = recipient_household_snap_reported(person)
     return result.loc[:, list(SIPP_FINANCIAL_ASSET_MODEL_PREDICTORS)].astype(np.float64)
 
 

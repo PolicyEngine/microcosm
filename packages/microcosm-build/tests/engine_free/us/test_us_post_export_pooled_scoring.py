@@ -295,6 +295,12 @@ def test_pooled_scoring_writes_the_serial_scorers_bytes_at_any_worker_count(
     worker engine is built as the serial scorer builds it: one batch at a
     time, released before the next, with the SPM selection, a reform's
     system alone, and its keys in ascending period order."""
+    from microcosm.build.us_runtime import take_up_contract
+
+    # Keep the fake engine's worker environment independent of installed engines.
+    monkeypatch.setattr(
+        take_up_contract, "us_engine_abi_lock_check_environment", lambda: {}
+    )
     plan, fit = _release_plan(builder)
     serial, serial_execution = _certify_outputs(
         builder,
@@ -2641,6 +2647,7 @@ def test_a_failed_check_that_does_not_stop_certification_cancels_nothing(
             "reform_coverage_smoke.json",
             "reform_validation.json",
             "us_medicare_irmaa_holdout.json",
+            "us_snap_caseload_composition_holdout.json",
             "us_ssi_social_security_holdout.json",
         }
         smoke = json.loads((release_dir / "reform_coverage_smoke.json").read_text())

@@ -5,8 +5,11 @@ AGI, Census PEP county population, and the ACS 5-year county tables. They live
 in their own pinned file, ``us/chronicle_county_facts.json`` with scope
 ``us/chronicle_county_facts_scope.json``, beside the main US feed pin
 (``us/chronicle_feed.json``), because carrying them in the main feed would grow
-it 6.4x for every US build while only county builds read them. No fiscal
-compile reads this file.
+it 6.4x for every US build while only county builds read them. The fiscal
+compile reads the rows only when a run passes them
+(``compile_us_fiscal_target_registry(county_facts=...)``): a county run loads
+this file before the compile, and the compile's one call then makes the
+county rows (microcosm#1760). Other builds never open it.
 
 :func:`load_us_county_facts` first hashes the exact bytes and refuses the
 file unless its digest and row count are the pin's, so a wrong or damaged file

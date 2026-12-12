@@ -6,9 +6,11 @@ import dataclasses
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -241,23 +243,29 @@ def test_cli_refuses_overwrite_and_writes_no_acceptance(helper, evidence, tmp_pa
     assert not (tmp_path / "ACCEPTED").exists()
 
 
-def test_committed_source_digest_ignores_dirty_checkout(helper, tmp_path):
-    repo = tmp_path / "repo"
+def _source_repo(repo, builder):
     repo.mkdir()
     identity = Path("packages/microcosm-build/src/microcosm/build/code_identity.py")
     (repo / identity).parent.mkdir(parents=True)
     shutil.copyfile(ROOT / identity, repo / identity)
     (repo / "tools").mkdir()
-    (repo / "tools/build_us_puf_support_base.py").write_text("# synthetic builder\n")
+    (repo / "tools/build_us_puf_support_base.py").write_text(builder)
     (repo / "pyproject.toml").write_text("# synthetic project\n")
     (repo / "uv.lock").write_text("# synthetic lock\n")
 
+    subprocess.run(
+        ["git", *NO_BACKGROUND_MAINTENANCE, "-C", str(repo), "init", "--quiet"],
+        check=True,
+    )
+    return _commit_sources(repo)
+
+
+def _commit_sources(repo):
     def git(*args):
         return subprocess.check_output(
             ["git", *NO_BACKGROUND_MAINTENANCE, "-C", str(repo), *args], text=True
         ).strip()
 
-    git("init", "--quiet")
     git("add", ".")
     git(
         "-c",
@@ -269,22 +277,40 @@ def test_committed_source_digest_ignores_dirty_checkout(helper, tmp_path):
         "-m",
         "fixture",
     )
-    commit = git("rev-parse", "HEAD")
+    return git("rev-parse", "HEAD")
+
+
+def test_committed_source_digest_ignores_dirty_checkout(helper, tmp_path):
+    repo = tmp_path / "repo"
+    commit = _source_repo(repo, "# synthetic builder\n")
     expected = helper._committed_source_sha256(repo, commit)
     (repo / "tools/build_us_puf_support_base.py").write_text("# changed working copy\n")
     assert helper._committed_source_sha256(repo, commit) == expected
-    git("add", ".")
-    git(
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.com",
-        "commit",
-        "--quiet",
-        "-m",
-        "changed",
-    )
-    assert helper._committed_source_sha256(repo, git("rev-parse", "HEAD")) != expected
+    assert helper._committed_source_sha256(repo, _commit_sources(repo)) != expected
+
+
+@pytest.mark.parametrize(
+    ("variable", "relative_path"),
+    [("GIT_DIR", ".git"), ("GIT_WORK_TREE", "."), ("GIT_INDEX_FILE", ".git/index")],
+)
+def test_committed_source_uses_named_repo(
+    helper, tmp_path, monkeypatch, variable, relative_path
+):
+    repo = tmp_path / "repo"
+    bystander = tmp_path / "bystander"
+    commit = _source_repo(repo, "# target builder\n")
+    other_commit = _source_repo(bystander, "# other builder\n")
+    expected = helper._committed_source_sha256(repo, commit)
+
+    monkeypatch.setenv(variable, str(bystander / relative_path))
+    before = os.environ.copy()
+    assert helper._committed_source_sha256(repo, commit) == expected
+    # The other commit exists only in the bystander. Git emits no archive.
+    with pytest.raises(tarfile.ReadError):
+        helper._committed_source_sha256(repo, other_commit)
+    # Keep environment values out of pytest's assertion report.
+    unchanged = os.environ == before
+    assert unchanged
 
 
 @pytest.mark.parametrize("evidence", [DEFAULT_POOL], indirect=True)

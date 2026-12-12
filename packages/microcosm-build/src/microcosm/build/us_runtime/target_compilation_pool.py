@@ -23,10 +23,11 @@ serial loop's exception class and message. :exc:`MemoryError` is raised, so
 the pool runs the unit again in a fresh worker.
 
 :func:`plan_target_compilation_workers` chooses how many workers start and
-the limits each runs under, from the machine, the build process's memory and
-the operator's ``MICROCOSM_BUILD_ENGINE_WORKERS`` (Anthony's decisions
-of 5 December 2026, until tracker task 2.6 · 5 moves them onto the
-pooled-stage planner).
+the limits each runs under (Anthony's decisions of 5 December 2026): the
+pooled-stage planner (:mod:`microcosm.build.pool_planner`, tracker task
+2.6 · 5) plans stage ``pooled_target_compilation`` when compilation starts,
+from the machine, the build process's memory then, the cost model and the
+operator's ``MICROCOSM_BUILD_ENGINE_WORKERS``.
 
 The worker entry points (:func:`start_release_tool_worker`,
 :func:`run_release_tool_unit`) load the release tool in the worker and build
@@ -46,30 +47,31 @@ from dataclasses import dataclass
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
-from microcosm.build import host_resources
-from microcosm.build.pool_planner import POST_EXPORT_SCORING
-from microcosm.build.stage_cost_model import batch_band
-from microcosm.build.us_runtime.build_engine_workers import (
-    BUILD_ENGINE_WORKERS_VARIABLE,
-    BuildEngineWorkersError,
-    requested_build_engine_workers,
+from microcosm.build.pool_planner import (
+    TARGET_COMPILATION,
+    ParentAtStart,
+    PooledStagePlan,
+    plan_pooled_stage_at_start_from_environment,
 )
+from microcosm.build.stage_cost_model import StageCostModel
 from microcosm.build.us_runtime.post_export_pool import release_tool
-from microcosm.build.worker_pool import WorkerPoolReport, WorkerPoolSettings
+from microcosm.build.worker_pool import WorkerPoolReport
 
 __all__ = [
     "REFORM_UNIT_BATCHES",
     "RESULTS_WAITING_BYTES",
+    "TARGET_ROWS_BYTES",
     "TargetCompilationUnit",
     "TargetCompilationUnitResult",
-    "TargetCompilationWorkerPlan",
     "WorkerFailure",
     "WorkerTracebackError",
     "plan_target_compilation_workers",
     "pool_report_record",
     "run_release_tool_unit",
     "start_release_tool_worker",
+    "target_compilation_parent",
     "target_compilation_units",
+    "units_within_results",
 ]
 
 _GIB = 2**30
@@ -87,9 +89,15 @@ REFORM_UNIT_BATCHES = 8
 #: or waiting (``max_units_ahead``).
 RESULTS_WAITING_BYTES = _GIB
 
-
-def _gib(count: int | float) -> str:
-    return f"{count / _GIB:.2f} GiB"
+#: The memory the build process sets aside for the target rows it assembles
+#: from the base units' columns while the workers run (Anthony, 10 December
+#: 2026). The rows keep only nonzero values, 8 bytes each plus a 4-byte
+#: household index, so their size is known only once compilation ends; on a
+#: 1,035-household sample of the 27 November 2026 national build they took
+#: 0.9 MB where the dense columns would have taken 232 MB. A build whose
+#: rows outgrow this relies on the pool's wait for free memory (tracker task
+#: 2.6 · 3).
+TARGET_ROWS_BYTES = _GIB
 
 
 # ---------------------------------------------------------------------------
@@ -386,138 +394,54 @@ def pool_report_record(report: WorkerPoolReport) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class TargetCompilationWorkerPlan:
-    """How target compilation runs on this machine.
+def units_within_results(
+    targets: int, households: int, maximum_batch_size: int | None
+) -> int:
+    """The most units that may run or wait with a result at once:
+    ``max(1, floor(RESULTS_WAITING_BYTES / R))``, with R one base unit's
+    result, ``targets`` × the largest batch's households × 8 bytes. A
+    ``maximum_batch_size`` of ``None`` or ``0``, or one of every household,
+    is one batch of every household."""
+    households = int(households)
+    largest_batch = (
+        households
+        if maximum_batch_size is None
+        or maximum_batch_size <= 0
+        or maximum_batch_size >= households
+        else int(maximum_batch_size)
+    )
+    return max(1, RESULTS_WAITING_BYTES // max(1, int(targets) * largest_batch * 8))
 
-    Attributes:
-        serial: Compile in the build process alone: the operator's
-            ``serial``, or no room for one worker under the formula.
-        chosen_by: ``"formula"``, or
-            ``MICROCOSM_BUILD_ENGINE_WORKERS=<value>``.
-        reason: Why the formula compiles in the build process; ``None``
-            otherwise.
-        budget: The machine's memory and cores and the operator's
-            ``--memory-budget`` and ``--max-cores``.
-        footprint_bytes: The build process's memory footprint when
-            compilation started, or ``None`` where it cannot be read.
-        base_column_bytes: The base target columns the build process fills
-            while the workers run: one float64 per target and household.
-        results_waiting_bytes: :data:`RESULTS_WAITING_BYTES`.
-        room_bytes: The budget less the three above; ``None`` without a
-            footprint.
-        maximum_batch_size: The largest household batch
-            (``--maximum-microsim-batch-size``; ``None`` or ``0`` for one
-            batch of every household).
-        worker_peak_bytes: One worker's planned peak, post-export scoring's
-            figure for that batch size.
-        unit_result_bytes: One base unit's planned result: one float64 per
-            target and household of the largest batch.
-        workers: The most pool workers; ``None`` when serial.
-        memory_cap_bytes: Each worker's memory-footprint cap; ``None`` when
-            serial.
-        max_units_ahead: The most units running or waiting with a result at
-            once; ``None`` when serial.
+
+def target_compilation_parent(
+    footprint_bytes: int | None, *, households: int, jct_reforms: int
+) -> ParentAtStart:
+    """The build process's figure while compilation's workers run
+    (Anthony, 10 December 2026): its footprint when compilation starts, and
+    what it holds until compilation ends beside it: the base household
+    ``income_tax`` column and the ``income_tax`` column of each of the
+    ``jct_reforms`` requested JCT reforms (one float64 per household each),
+    :data:`TARGET_ROWS_BYTES` for the target rows and
+    :data:`RESULTS_WAITING_BYTES` for results waiting.
+
+    Raises:
+        ValueError: If ``jct_reforms`` is not a whole number at least 0.
     """
-
-    serial: bool
-    chosen_by: str
-    reason: str | None
-    budget: host_resources.ResourceBudget
-    footprint_bytes: int | None
-    base_column_bytes: int
-    results_waiting_bytes: int
-    room_bytes: int | None
-    maximum_batch_size: int | None
-    worker_peak_bytes: int
-    unit_result_bytes: int
-    workers: int | None
-    memory_cap_bytes: int | None
-    max_units_ahead: int | None
-
-    @property
-    def max_units_per_worker(self) -> None:
-        """Workers are replaced only when over their cap (Anthony, 5
-        December): never after a number of units."""
-        return None
-
-    def pool_settings(self) -> WorkerPoolSettings | None:
-        """The shared pool's settings; ``None`` when serial. Workers inherit
-        the build process's environment, thread variables included."""
-        if self.serial:
-            return None
-        return WorkerPoolSettings(
-            workers=self.workers,
-            memory_cap_bytes=self.memory_cap_bytes,
-            max_units_per_worker=None,
-            max_units_ahead=self.max_units_ahead,
-            # New units and worker starts wait while free memory, less what
-            # busy workers may still grow by, is below one worker's planned
-            # peak (tracker task 2.6 · 3, Anthony's answer of 9 December).
-            planned_worker_peak_bytes=self.worker_peak_bytes,
-        )
-
-    def record(self) -> dict[str, object]:
-        """The plan, as run metadata."""
-        return {
-            "mode": "serial" if self.serial else "pooled",
-            "chosen_by": self.chosen_by,
-            "reason": self.reason,
-            "footprint_bytes": self.footprint_bytes,
-            "base_column_bytes": self.base_column_bytes,
-            "results_waiting_bytes": self.results_waiting_bytes,
-            "room_bytes": self.room_bytes,
-            "maximum_batch_size": self.maximum_batch_size,
-            "worker_peak_bytes": self.worker_peak_bytes,
-            "unit_result_bytes": self.unit_result_bytes,
-            "workers": self.workers,
-            "memory_cap_bytes": self.memory_cap_bytes,
-            "max_units_ahead": self.max_units_ahead,
-            "max_units_per_worker": None,
-            "budget": self.budget.record(),
-        }
-
-    def _batch_size_text(self) -> str:
-        size = self.maximum_batch_size
-        if size is None or size <= 0:
-            return "one batch of every household"
-        return f"batches of up to {size:,} households"
-
-    def describe(self) -> str:
-        """The line the build prints."""
-        if self.serial:
-            if self.reason is None:
-                return f"Target compilation runs in this process ({self.chosen_by})."
-            return f"Target compilation runs in this process: {self.reason}"
-        cores = f"{self.budget.usable_cores} usable core(s)"
-        if self.budget.max_cores is not None:
-            cores += f", {host_resources.MAX_CORES_OPTION} {self.budget.max_cores}"
-        machine = f"{cores}, {_gib(self.budget.total_memory_bytes)} of memory"
-        if self.footprint_bytes is None:
-            room = (
-                "This process's footprint cannot be read, so no room within the "
-                f"budget of {_gib(self.budget.memory_budget_bytes)} is planned"
-            )
-        else:
-            room = (
-                f"This process's footprint {_gib(self.footprint_bytes)}, "
-                f"{_gib(self.base_column_bytes)} for the base target columns and "
-                f"{_gib(self.results_waiting_bytes)} for results waiting leave "
-                f"{_gib(self.room_bytes)} of the budget of "
-                f"{_gib(self.budget.memory_budget_bytes)} "
-                f"({self.budget.memory_budget.describe()})"
-            )
-        return (
-            f"Target compilation: up to {self.workers} pool worker"
-            f"{'' if self.workers == 1 else 's'} ({self.chosen_by}; {machine}). "
-            f"{room}; {_gib(self.worker_peak_bytes)} per worker for "
-            f"{self._batch_size_text()}, each capped at "
-            f"{_gib(self.memory_cap_bytes)}; at most {self.max_units_ahead} units "
-            "at once. New units and worker starts wait while this machine's free "
-            "memory, less what busy workers may still grow by to reach "
-            f"{_gib(self.worker_peak_bytes)} each, is below "
-            f"{_gib(self.worker_peak_bytes)}."
-        )
+    if isinstance(jct_reforms, bool) or not isinstance(jct_reforms, int):
+        raise ValueError(f"The JCT reforms are a whole number, got {jct_reforms!r}.")
+    if jct_reforms < 0:
+        raise ValueError(f"The JCT reforms are at least 0, got {jct_reforms:,}.")
+    return ParentAtStart(
+        footprint_bytes=None if footprint_bytes is None else int(footprint_bytes),
+        reserved=(
+            (
+                "the base and JCT reform income_tax columns",
+                (1 + jct_reforms) * int(households) * 8,
+            ),
+            ("the target rows", TARGET_ROWS_BYTES),
+            ("results waiting", RESULTS_WAITING_BYTES),
+        ),
+    )
 
 
 def plan_target_compilation_workers(
@@ -526,34 +450,41 @@ def plan_target_compilation_workers(
     footprint_bytes: int | None,
     targets: int,
     households: int,
+    jct_reforms: int,
     maximum_batch_size: int | None,
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,
-) -> TargetCompilationWorkerPlan:
-    """Choose target compilation's pool workers and limits for this machine.
+    model: StageCostModel | None = None,
+    sample_fraction: float = 1.0,
+) -> PooledStagePlan:
+    """Plan target compilation's pool workers and limits for this machine,
+    when compilation starts, with the pooled-stage planner
+    (:func:`~microcosm.build.pool_planner.plan_pooled_stage_at_start`).
 
-    With W, one worker's planned peak for ``maximum_batch_size`` (post-export
-    scoring's figure: 6 GiB for batches of up to 2,000 households, 8 GiB
-    otherwise), and R, one base unit's result (``targets`` × the largest
-    batch's households × 8 bytes):
+    With W, one worker's planned peak (the cost model's measured peak for
+    ``pooled_target_compilation`` at ``maximum_batch_size``'s batch band
+    plus 25%, or, until a build has measured it, post-export scoring's
+    interim figure: 6 GiB for batches of up to 2,000 households, 8 GiB
+    otherwise):
 
-    - Room: the memory budget less the build process's footprint when
-      compilation starts (``footprint_bytes``), the base target columns it
-      fills (``targets`` × ``households`` × 8 bytes) and
-      :data:`RESULTS_WAITING_BYTES` for results waiting.
-    - At most ``max(1, floor(RESULTS_WAITING_BYTES / R))`` units, and at most
-      twice the workers, run or wait with a result at once, so the results
-      waiting stay within what the room sets aside.
+    - Room: the memory budget less the build process's figure
+      (:func:`target_compilation_parent`): its footprint now
+      (``footprint_bytes``), the base and ``jct_reforms`` reform household
+      ``income_tax`` columns it keeps, :data:`TARGET_ROWS_BYTES` for the
+      target rows and :data:`RESULTS_WAITING_BYTES` for results waiting.
+      ``targets`` sets only the units at once.
+    - At most :func:`units_within_results` units, and at most twice the
+      workers, run or wait with a result at once, so the results waiting
+      stay within what the room sets aside.
     - Workers: ``min(cores - 1, floor(room / W), that number of units)``, at
-      least one, unless ``MICROCOSM_BUILD_ENGINE_WORKERS`` names a
-      count or ``serial``. The budget is ``--memory-budget``
+      least one, unless ``MICROCOSM_BUILD_ENGINE_WORKERS`` names a count or
+      ``serial``. The budget is ``--memory-budget``
       (``MICROCOSM_MEMORY_BUDGET``), 75% of memory by default, and the cores
       are the usable cores, at most ``--max-cores`` (``MICROCOSM_MAX_CORES``).
     - No room for one worker, or a footprint that cannot be read, compiles in
-      the build process, as before, and :attr:`TargetCompilationWorkerPlan.reason`
-      says why. A count sets :attr:`TargetCompilationWorkerPlan.workers` as
-      given; the limit on units at once still holds, and the pool starts no
-      more workers than it allows.
+      the build process, as before, and the plan's ``reason`` says why. A
+      count is used as given; the limit on units at once still holds, and
+      the pool starts no more workers than it allows.
     - Each worker is capped at ``max(W, room / workers)`` of memory
       footprint and replaced only when over it; it inherits the build
       process's thread variables.
@@ -561,106 +492,27 @@ def plan_target_compilation_workers(
       less what busy workers may still grow by to reach W each, is below W
       (the pool's ``planned_worker_peak_bytes``, tracker task 2.6 · 3).
 
-    ``environment`` supplies the three settings. ``total_memory_bytes`` and
-    ``usable_cores`` replace the machine's readings, for tests.
+    ``environment`` supplies the three settings. ``model`` is the stage cost
+    model, the packaged one when ``None``, read at ``sample_fraction``, the
+    build's sample fraction (1.0 for a full-size build), before its
+    full-size entry. ``total_memory_bytes`` and ``usable_cores`` replace the
+    machine's readings, for tests.
 
     Raises:
-        BuildEngineWorkersError: For a value that is not a setting, or a
-            budget the machine cannot give.
+        PoolPlanError: For a value that is not a setting, a budget the
+            machine cannot give, or a cost model that cannot be read or used.
+        ValueError: If ``jct_reforms`` is not a whole number at least 0.
     """
-    requested = requested_build_engine_workers(environment)
-    try:
-        budget = host_resources.resource_budget(
-            environment,
-            total_memory_bytes=total_memory_bytes,
-            usable_cores=usable_cores,
-        )
-    except host_resources.HostResourcesError as error:
-        raise BuildEngineWorkersError(str(error)) from None
-    # Post-export scoring's interim figure for the batch band (the
-    # pooled-stage planner's stage table).
-    per_worker = POST_EXPORT_SCORING.interim_worker_peak_bytes[
-        batch_band(maximum_batch_size)
-    ]
-    targets, households = int(targets), int(households)
-    largest_batch = (
-        households
-        if maximum_batch_size is None
-        or maximum_batch_size <= 0
-        or maximum_batch_size >= households
-        else int(maximum_batch_size)
-    )
-    base_column_bytes = targets * households * 8
-    unit_result_bytes = targets * largest_batch * 8
-    room = (
-        None
-        if footprint_bytes is None
-        else budget.memory_budget_bytes
-        - int(footprint_bytes)
-        - base_column_bytes
-        - RESULTS_WAITING_BYTES
-    )
-    units_within_results = max(1, RESULTS_WAITING_BYTES // max(1, unit_result_bytes))
-    fields = {
-        "budget": budget,
-        "footprint_bytes": None if footprint_bytes is None else int(footprint_bytes),
-        "base_column_bytes": base_column_bytes,
-        "results_waiting_bytes": RESULTS_WAITING_BYTES,
-        "room_bytes": room,
-        "maximum_batch_size": maximum_batch_size,
-        "worker_peak_bytes": per_worker,
-        "unit_result_bytes": unit_result_bytes,
-    }
-
-    def serial(chosen_by: str, reason: str | None) -> TargetCompilationWorkerPlan:
-        return TargetCompilationWorkerPlan(
-            serial=True,
-            chosen_by=chosen_by,
-            reason=reason,
-            workers=None,
-            memory_cap_bytes=None,
-            max_units_ahead=None,
-            **fields,
-        )
-
-    if requested == "serial":
-        return serial(f"{BUILD_ENGINE_WORKERS_VARIABLE}=serial", None)
-    if requested is None:
-        if room is None:
-            return serial(
-                "formula",
-                "this process's memory footprint cannot be read here, so no "
-                "room for pool workers can be planned. Set "
-                f"{BUILD_ENGINE_WORKERS_VARIABLE} to a number of workers "
-                "to use the pool anyway.",
-            )
-        memory_term = room // per_worker
-        if memory_term < 1:
-            return serial(
-                "formula",
-                "there is no room for one pool worker of "
-                f"{_gib(per_worker)} within the memory budget of "
-                f"{_gib(budget.memory_budget_bytes)} "
-                f"({budget.memory_budget.describe()}, of "
-                f"{_gib(budget.total_memory_bytes)}): this process's footprint "
-                f"{_gib(footprint_bytes)}, {_gib(base_column_bytes)} for the base "
-                f"target columns and {_gib(RESULTS_WAITING_BYTES)} for results "
-                f"waiting leave {_gib(room)}. Set "
-                f"{BUILD_ENGINE_WORKERS_VARIABLE} to a number of workers "
-                f"to use the pool anyway, or give a larger "
-                f"{host_resources.MEMORY_BUDGET_OPTION}.",
-            )
-        workers = min(max(1, budget.cores - 1), memory_term, units_within_results)
-        chosen_by = "formula"
-    else:
-        workers = requested
-        chosen_by = f"{BUILD_ENGINE_WORKERS_VARIABLE}={requested}"
-    return TargetCompilationWorkerPlan(
-        serial=False,
-        chosen_by=chosen_by,
-        reason=None,
-        workers=workers,
-        memory_cap_bytes=max(per_worker, (room or 0) // workers),
-        max_units_ahead=min(2 * workers, units_within_results),
-        **fields,
+    return plan_pooled_stage_at_start_from_environment(
+        TARGET_COMPILATION,
+        environment,
+        parent=target_compilation_parent(
+            footprint_bytes, households=households, jct_reforms=jct_reforms
+        ),
+        total_memory_bytes=total_memory_bytes,
+        usable_cores=usable_cores,
+        maximum_batch_size=maximum_batch_size,
+        sample_fraction=sample_fraction,
+        model=model,
+        units_at_once=units_within_results(targets, households, maximum_batch_size),
     )

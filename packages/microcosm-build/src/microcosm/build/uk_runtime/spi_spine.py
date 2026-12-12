@@ -12,6 +12,7 @@ import pandas as pd
 
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.source_manifest import SourceStageSpec
+from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime.annuity_trust_column import (
     ANNUITY_AND_TRUST_INCOME_COLUMN,
 )
@@ -32,6 +33,7 @@ from microcosm.build.uk_runtime.frs_hmrc_source import (
     _raw_source_person_ids,
     _read_raw_frs_table,
 )
+from microcosm.build.uk_runtime.frs_spine import frs_tab_artifacts
 from microcosm.build.uk_runtime.frs_take_up import uk_take_up_population_policy
 from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.hmrc_income import (
@@ -101,12 +103,15 @@ from microcosm.build.uk_runtime.spi_income import (
     verify_spi_donor_identity,
 )
 from microcosm.build.uk_runtime.spi_rank_transport import (
+    SPI_DOMINANT_REDRAW_OPERATION,
+    SPI_DOMINANT_REDRAW_SALT_SUFFIX,
     SPI_STAGE1_ANALOGUE_COLUMNS,
     SPI_TRANSPORT_DRAW,
     SPI_TRANSPORT_FOLDS,
     SPI_TRANSPORT_KEY_COLUMN,
     SPI_TRANSPORT_SALT,
     SPI_TRANSPORT_SEED_OFFSET,
+    SPIDominantDrawRule,
 )
 from microcosm.build.uk_runtime.spi_support import (
     DEFAULT_SPI_PRIOR_MASS_SHARE,
@@ -230,6 +235,46 @@ SPI_SPINE_EMPLOYMENT_PAY_FLOOR: Mapping[str, object] = {
         "employees' share, each withheld beside a side on one or two, and the "
         "source households of the eligible rows still below their floor, over "
         "every clone (banded, zero exact)"
+    ),
+}
+#: Reviewed declaration of the dominant identity-draw redraw
+#: (spi_rank_transport.redraw_dominant_identity_draws, microcosm#1765).
+SPI_SPINE_DOMINANT_DRAW_REDRAW: Mapping[str, object] = {
+    "leaves": (
+        "the stage-1 leaves drawn at identity-keyed uniforms, those without an "
+        "FRS analogue"
+    ),
+    "unit": "one source household's copies in one geographic clone",
+    "share": (
+        "the copies' drawn mass of a leaf (the absolute draw times the prior "
+        "weight) over the clone's drawn mass of that leaf, without the reserved "
+        "band carriers"
+    ),
+    "maximum_copy_share": 0.5,
+    "minimum_carrying_copies": 20,
+    "tries": 8,
+    "salt": (
+        f"{SPI_TRANSPORT_SALT}:<target>:quantile:{SPI_DOMINANT_REDRAW_SALT_SUFFIX}<n>"
+    ),
+    "rows": (
+        "the eligible recipients of a dominant copy: drawn recipients other than "
+        "reserved band carriers, whose leaves the band pool draws again; their "
+        "sign uniforms and the located leaves' uniforms stay, and the forest "
+        "draws each joint vector again whole"
+    ),
+    "fallback": (
+        "after the last try a copy still dominant keeps the draw at which its "
+        "largest share was smallest; the rule never refuses"
+    ),
+    "reason": (
+        "an identity-drawn leaf carries nothing of the twin, so one copy's "
+        "extreme draw there is chance alone, and it can carry a column's input "
+        "mass on its own"
+    ),
+    "receipt": (
+        "the copies drawn again and the copies still dominant after the rule, "
+        "in distinct source households (rounded), and the leaves that made a "
+        "copy dominant; no share, value or id"
     ),
 }
 
@@ -495,6 +540,7 @@ class UKSPIIncomeSpineResult:
             "gift_anchor": self.imputation.gift_anchor,
             "state_pension_age_guard": list(self.imputation.state_pension_age_guard),
             "employment_pay_floor": self.imputation.employment_pay_floor,
+            "dominant_draw_redraw": self.imputation.dominant_draw_redraw,
             "employed_income_floor": self.imputation.employed_income_floor,
             "targets": {
                 "count": len(self.source_targets.targets),
@@ -532,6 +578,11 @@ class UKFRSHMRCSpineLeavesStageTransform:
     # A #627 scale-ladder receipt build: the spine was subsampled after
     # frs_spine, so raw-tab person coverage legitimately exceeds the frame.
     sampled_rung: bool = False
+    # The FRS vintage whose tabs frs_raw_dir holds (microcosm#1765); none when
+    # the stage declares a single vintage. A pooled older year's person ids
+    # carry its ordinal in the copy-id table's vintage field.
+    vintage: str | None = None
+    vintage_ordinal: int = 0
     # Populated only by a live run; resume paths must re-run or skip evidence.
     last_result: UKFRSHMRCSpineLeavesResult | None = field(default=None, init=False)
 
@@ -541,20 +592,36 @@ class UKFRSHMRCSpineLeavesStageTransform:
         *,
         stage: SourceStageSpec,
         sampled_rung: bool = False,
+        vintage: str | None = None,
+        vintage_ordinal: int = 0,
     ) -> None:
         object.__setattr__(self, "frs_raw_dir", Path(frs_raw_dir))
         object.__setattr__(self, "stage", stage)
         object.__setattr__(self, "sampled_rung", bool(sampled_rung))
+        object.__setattr__(self, "vintage", vintage)
+        object.__setattr__(self, "vintage_ordinal", int(vintage_ordinal))
         object.__setattr__(self, "last_result", None)
+
+    def _pooled_person_ids(self, ids: np.ndarray) -> np.ndarray:
+        """Raw person ids with this year's vintage ordinal (microcosm#1765);
+        unchanged for the anchor year."""
+
+        if self.vintage_ordinal == 0:
+            return ids
+        return copy_id_table.mint(
+            np.asarray(ids, dtype=np.int64), "vintage", self.vintage_ordinal
+        )
 
     def __call__(self, frame: Frame) -> Frame:
         validate_uk_national_frame(frame)
-        artifacts = _artifact_by_table(
-            self.stage, expected=("adult", "benefits", "child", "job", "penprov")
+        artifacts = frs_tab_artifacts(
+            self.stage,
+            tables=("adult", "benefits", "child", "job", "penprov"),
+            vintage=self.vintage,
         )
         adult, adult_identity = _read_raw_frs_table(
             self.frs_raw_dir / str(artifacts["adult"]["locator"]),
-            expected_filename="adult.tab",
+            expected_filename=str(artifacts["adult"]["locator"]).lower(),
             source_vintage=str(artifacts["adult"].get("vintage", "unspecified")),
             required_columns=("sernum", "person", "inearns"),
         )
@@ -562,25 +629,25 @@ class UKFRSHMRCSpineLeavesStageTransform:
         # (PolicyEngine/microcosm#1663).
         child, child_identity = _read_raw_frs_table(
             self.frs_raw_dir / str(artifacts["child"]["locator"]),
-            expected_filename="child.tab",
+            expected_filename=str(artifacts["child"]["locator"]).lower(),
             source_vintage=str(artifacts["child"].get("vintage", "unspecified")),
             required_columns=("sernum", "person", "chearns"),
         )
         benefits, benefits_identity = _read_raw_frs_table(
             self.frs_raw_dir / str(artifacts["benefits"]["locator"]),
-            expected_filename="benefits.tab",
+            expected_filename=str(artifacts["benefits"]["locator"]).lower(),
             source_vintage=str(artifacts["benefits"].get("vintage", "unspecified")),
             required_columns=("sernum", "person", "benefit", "benamt", "var2"),
         )
         penprov, penprov_identity = _read_raw_frs_table(
             self.frs_raw_dir / str(artifacts["penprov"]["locator"]),
-            expected_filename="penprov.tab",
+            expected_filename=str(artifacts["penprov"]["locator"]).lower(),
             source_vintage=str(artifacts["penprov"].get("vintage", "unspecified")),
             required_columns=("sernum", "person", "stemppen"),
         )
         job, job_identity = _read_raw_frs_table(
             self.frs_raw_dir / str(artifacts["job"]["locator"]),
-            expected_filename="job.tab",
+            expected_filename=str(artifacts["job"]["locator"]).lower(),
             source_vintage=str(artifacts["job"].get("vintage", "unspecified")),
             required_columns=("sernum", "person", "jobsect"),
         )
@@ -594,6 +661,10 @@ class UKFRSHMRCSpineLeavesStageTransform:
         )
         _assert_identity_matches_artifact(job_identity.evidence(), artifacts["job"])
         source_leaves = _materialize_source_leaves(adult, benefits, child)
+        source_leaves.index = pd.Index(
+            self._pooled_person_ids(source_leaves.index.to_numpy()),
+            name=source_leaves.index.name,
+        )
         person = frame.table("person").copy()
         missing_ids = sorted(set(source_leaves.index) - set(person["person_id"]))
         if missing_ids and not self.sampled_rung:
@@ -626,9 +697,15 @@ class UKFRSHMRCSpineLeavesStageTransform:
         scheme, sector = employer_scheme_and_sector(
             person["person_id"].to_numpy(),
             penprov.assign(
-                source_person_id=_raw_source_person_ids(penprov, label="PENPROV")
+                source_person_id=self._pooled_person_ids(
+                    _raw_source_person_ids(penprov, label="PENPROV")
+                )
             ),
-            job.assign(source_person_id=_raw_source_person_ids(job, label="JOB")),
+            job.assign(
+                source_person_id=self._pooled_person_ids(
+                    _raw_source_person_ids(job, label="JOB")
+                )
+            ),
         )
         employer_amounts, employer_receipt = draw_employer_pension_contributions(
             person["person_id"].to_numpy(),
@@ -678,8 +755,9 @@ class UKSPISupportChannelStageTransform:
     stage: SourceStageSpec
     seed: int = 42
     # A #627 scale-ladder receipt build: the declared count times the
-    # survey-side sample fraction is the share's expected copy count, so the
-    # prior-mass pairing holds at every rung in expectation (microcosm#931).
+    # survey-side sample fraction is the share's expected copy count, a survey
+    # year (microcosm#1765), so the prior-mass pairing holds at every rung in
+    # expectation (microcosm#931).
     sample_fraction: float = 1.0
     # The engine's State Pension age at the build instant; None reads it from
     # policyengine-uk (tests without the engine pass it).
@@ -694,8 +772,9 @@ class UKSPISupportChannelStageTransform:
             _support_stage_parameters(self.stage, seed=self.seed)
         )
         # The declared count is the share's numerator: each household is
-        # copied with probability min(1, count x sample fraction / distinct
-        # source households), computed by the builder (microcosm#931).
+        # copied with probability min(1, count x sample fraction / its survey
+        # year's distinct source households), computed by the builder
+        # (microcosm#931, microcosm#1765).
         expected = float(count) * float(self.sample_fraction)
         state_pension_age = None
         if pension_age_share is not None:
@@ -768,16 +847,25 @@ class UKSPISupportChannelStageTransform:
                 # counts a draw over every household, not an attribute cell.
                 "spi_households": result.n_spi_households,
                 # The share (microcosm#931): its expected count is the declared
-                # count times the sample fraction; the probability and the
-                # source households it divides by follow the receipts'
-                # disclosure rules, since an exact probability gives the
-                # source count back; and the gate's bound is recorded as its
-                # rule, not the maximum it resolved to.
+                # count times the sample fraction and the survey years the
+                # households pool, each year drawn at its own probability and
+                # the probability recorded their mean (microcosm#1765); the
+                # probability and the source households it divides by follow
+                # the receipts' disclosure rules, since an exact probability
+                # gives the source count back; and the gate's bound is
+                # recorded as its rule, not the maximum it resolved to.
                 "expected_spi_households": result.expected_spi_households,
+                "source_years": result.spi_source_years,
                 "inclusion_probability": floored_share(
                     result.spi_inclusion_probability
                 ),
                 "source_households": rounded_count(result.spi_source_households),
+                # The allocation's year cells the share left without a copy,
+                # whose SPI share the stratum's other copies carry: a count of
+                # strata, not of households (microcosm#1765).
+                "source_year_cells_without_copy": (
+                    result.spi_source_year_cells_without_copy
+                ),
                 "zero_weight_gate": {
                     "name": SPI_SPINE_SHARE_GATE_NAME,
                     **SPI_SPINE_SHARE_GATE_RULE,
@@ -948,6 +1036,16 @@ class UKSPIIncomeSpineStageTransform:
             if floor_op is None
             else load_spi_employment_pay_floor(uk_time_period(frame))
         )
+        redraw_op = _optional_operation(self.stage, SPI_DOMINANT_REDRAW_OPERATION)
+        dominant_draw_rule = (
+            None
+            if redraw_op is None
+            else SPIDominantDrawRule(
+                maximum_copy_share=redraw_op.parameters["maximum_copy_share"],
+                minimum_carrying_copies=redraw_op.parameters["minimum_carrying_copies"],
+                tries=redraw_op.parameters["tries"],
+            )
+        )
         state_pension_age_guard = (
             None
             if guard_op is None or donor_age_model is None
@@ -998,6 +1096,7 @@ class UKSPIIncomeSpineStageTransform:
             stage1_gate_level_columns=declared_gate_level_columns(
                 self.stage, "fit_weighted_qrf_stage1"
             ),
+            dominant_draw_rule=dominant_draw_rule,
         )
         result_frame = uk_national_frame(
             person=imputation.person,
@@ -1595,6 +1694,7 @@ def _assert_income_stage_parameters(
             "floor_spi_employment_pay_at_minimum_wage",
             SPI_SPINE_EMPLOYMENT_PAY_FLOOR,
         ),
+        (SPI_DOMINANT_REDRAW_OPERATION, SPI_SPINE_DOMINANT_DRAW_REDRAW),
     ):
         operation = _optional_operation(stage, kind)
         if operation is None:
@@ -1628,24 +1728,6 @@ def _optional_operation(stage: SourceStageSpec, kind: str):
             f"Stage {stage.stage!r} must declare at most one {kind!r} operation."
         )
     return matches[0] if matches else None
-
-
-def _artifact_by_table(
-    stage: SourceStageSpec,
-    *,
-    expected: Sequence[str],
-) -> dict[str, Mapping[str, Any]]:
-    artifacts = {
-        str(artifact["table"]): artifact
-        for artifact in stage.artifacts
-        if "table" in artifact
-    }
-    missing = sorted(set(expected) - set(artifacts))
-    if missing:
-        raise ValueError(
-            f"Stage {stage.stage!r} is missing tab artifact(s): {missing}."
-        )
-    return artifacts
 
 
 def _assert_identity_matches_artifact(

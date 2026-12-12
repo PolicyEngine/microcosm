@@ -38,6 +38,16 @@ the County Files proof of concept (microcosm#1647); removal tracked in
 microcosm#1661. Do not use for the final County Files build: its donor is a
 new national build that carries these columns.
 
+Export: the staging H5 is written a row range at a time from the pooled frame
+(tracker task 2.5 · 3). ``_write_dataset`` hands each table's number and
+Boolean arrays to ``write_streamed_nullable_us_h5`` 128 MiB at a time and each
+string column and object array whole, stored as ``put_frame_table`` stores
+them, then checks every stored value against the frame before it keeps the
+file. ``_preflight_staging_export`` estimates that write's peak (the frame, two
+row ranges, four copies of the largest column written whole and 512 MiB),
+records it as ``staging_export_peak_estimate_bytes`` and refuses a write above
+``POPULACE_STAGING_EXPORT_PEAK_LIMIT_BYTES`` (30 GB by default).
+
 Telemetry: after parsing its arguments the builder starts the emitter
 (``microcosm.build.program_telemetry``, pipeline ``us_acs_multispine_staging``),
 records a stage change at each main phase (``load_donor``,
@@ -96,6 +106,7 @@ from microcosm.build.resource_plan import (
     InvocationPlans,
     resource_plan,
 )
+from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import acs_sources
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
@@ -142,6 +153,17 @@ from microcosm.build.us_runtime.acs_local_ssi_disability import (
     load_acs_local_ssi_disability_donor,
     require_acs_local_ssi_disability_donor,
     with_acs_local_ssi_disability_criteria,
+)
+from microcosm.build.us_runtime.acs_local_start_receipts import (
+    ACS_LOCAL_START_RECEIPTS_ISSUE,
+    ACS_LOCAL_START_RECEIPTS_KEY,
+    acs_local_start_receipts,
+)
+from microcosm.build.us_runtime.acs_local_tax_scale_predictors import (
+    ACS_LOCAL_TAX_SCALE_PREDICTORS_ISSUE,
+    ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY,
+    acs_local_tax_scale_predictor_signal_gate,
+    acs_local_tax_scale_transfer_calls,
 )
 from microcosm.build.us_runtime.acs_local_tips import load_acs_local_tips_donor
 from microcosm.build.us_runtime.acs_local_voluntary_filing import (
@@ -197,9 +219,11 @@ from microcosm.build.us_runtime.block_location import (
     us_block_location_gate,
 )
 from microcosm.build.us_runtime.h5_io import (
+    StreamedEntityTable,
     assert_h5_unchanged,
     refuse_denied_frame,
     refuse_denied_pool_h5,
+    write_streamed_nullable_us_h5,
 )
 from microcosm.build.us_runtime.org_wages import (
     require_us_occupation_and_work_experience_inputs,
@@ -223,9 +247,9 @@ from microcosm.frame import (
     Frame,
     WeightKind,
     Weights,
-    put_frame_table,
     read_frame_table,
 )
+from microcosm.frame.materialize import nullable_boolean_values_and_mask
 from microcosm.frame.units import US_SCHEMA
 
 PERIOD = 2024
@@ -238,6 +262,18 @@ DEFAULT_STAGING_EXPORT_PEAK_LIMIT_BYTES = int(
     os.environ.get("POPULACE_STAGING_EXPORT_PEAK_LIMIT_BYTES", 30_000_000_000)
 )
 _STAGING_EXPORT_FIXED_OVERHEAD_BYTES = 512 * 1024**2
+#: Bytes of one row range of one number or Boolean array that the staging
+#: write holds at a time (tracker task 2.5 · 3); the calibrated write in
+#: tools/build_us_acs_local_release.py uses the same size.
+_STAGING_EXPORT_RANGE_BYTES = 128 * 1024 * 1024
+#: How many copies of the largest column written whole (one string column, or
+#: a table's object columns, which pandas pickles as one array) the estimate
+#: counts the staging write as holding at once. Writing holds two (the stored
+#: form and its pickled bytes). Checking the file holds at most three: the
+#: column read back (strings in pandas' Arrow form), its conversion to the
+#: canonical string dtype and the frame's column converted the same way; each
+#: column's copies are released before the next is read. Four leaves room.
+_STAGING_EXPORT_WHOLE_COLUMN_COPIES = 4
 _PACKAGED_MANIFEST_REFERENCE = (
     "package:microcosm.build.us_runtime/acs_2024_1yr_sources.json"
 )
@@ -750,14 +786,13 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     allowance_options: dict[str, object] = {}
     if default_donor_allowances:
         allowance_options["allowed_default_columns"] = default_donor_allowances
-    allowed_default_columns = (
-        _require_dense_donor_coverage(
-            base,
-            donor_channel=args.donor_channel,
-            target_families=transfer_plan,
-            **allowance_options,
-        )
-        or {}
+    # microcosm#2022: the shared plan's tax families fit on every donor row,
+    # the rest on --donor-channel; each call is graded on the rows it fits.
+    allowed_default_columns = _require_dense_donor_coverage_by_call(
+        base,
+        donor_channel=args.donor_channel,
+        target_families=transfer_plan,
+        **allowance_options,
     )
     # microcosm#454: qualify the ESI employer premium's donor before the SIPP
     # donor load and the ACS fetch, so a donor that cannot carry the premium
@@ -840,6 +875,10 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         wic_take_up=True,
         # microcosm#1387: ACS SEMP already includes own-partnership income.
         semp_covers_partnership_income=True,
+        # microcosm#2022 (tax-only): the shared plan's tax families fit on
+        # every donor row and read RETP and INTP on that donor's scale; every
+        # other family fits as before, on --donor-channel.
+        tax_scale_predictors=True,
         # microcosm#1720: the donor's tip, overtime and car-loan models on
         # the ACS rows, after every other ACS-only step and before pooling.
         **obbba_input_donors,
@@ -892,6 +931,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     # microcosm#1022: the ACS rows' SNAP-relevant income leaves came from the
     # separate ASEC-channel pass; gate them before the input-null audit.
     income = _require_local_income_transfer(result)
+    # microcosm#2022: the shared transfer's aligned predictors kept every
+    # reporter and sign and left no temporary column on the frame.
+    tax_scale = _require_local_tax_scale_predictors(result, plan=transfer_plan)
     gc.collect()
     # microcosm#1022: run the donor's SIPP SSI disability-criteria model on
     # the ACS rows (it reads the income pass's disability_benefits) and gate
@@ -955,6 +997,11 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         )
     else:
         _write_dataset(result.frame, args.out_h5, period=args.period)
+    # microcosm#2022: the start receipts by spine and state, on the frame the
+    # staging H5 was written from. Recorded, never graded; an error is
+    # recorded in their place and the build goes on.
+    start_receipts = _local_start_receipts(result.frame)
+    gc.collect()
 
     summary = _build_summary(
         args=args,
@@ -1041,9 +1088,11 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     summary.update(immigration)
     summary.update(work_disability)
     summary.update(income)
+    summary.update(tax_scale)
     summary.update(ssi_disability)
     summary.update(voluntary_filing)
     summary["local_esi_premiums"] = local_esi_premiums
+    summary[ACS_LOCAL_START_RECEIPTS_KEY] = start_receipts
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n"
     summary_path.write_text(rendered, encoding="utf-8")
@@ -1293,6 +1342,31 @@ def _require_income_donor(base: Frame) -> None:
         ) from exc
 
 
+def _local_start_receipts(frame: Frame) -> dict[str, Any]:
+    """The start receipts by spine and state (microcosm#2022).
+
+    Recorded, never graded, and never required by the release. A receipt
+    must not cost a staging build: an error is recorded in the block's
+    place and the build goes on.
+    """
+
+    try:
+        return acs_local_start_receipts(
+            person=frame.table("person"),
+            tax_unit=frame.table("tax_unit"),
+            household=frame.table("household"),
+            household_weights=frame.weights_for("household").values,
+        )
+    except Exception as error:  # noqa: BLE001 - recorded, never raised
+        return {
+            "issue": ACS_LOCAL_START_RECEIPTS_ISSUE,
+            "status": "error",
+            "graded": False,
+            "required_by_release": False,
+            "error": f"{type(error).__name__}: {error}",
+        }
+
+
 def _require_local_income_transfer(result: AcsMultispineResult) -> dict[str, object]:
     """Gate the ACS local income transfer; return the summary entries.
 
@@ -1319,6 +1393,44 @@ def _require_local_income_transfer(result: AcsMultispineResult) -> dict[str, obj
     return {
         "acs_local_income_transfer": receipt,
         "acs_local_income_transfer_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_local_tax_scale_predictors(
+    result: AcsMultispineResult, *, plan: TargetFamilies
+) -> dict[str, object]:
+    """Gate the shared transfer's tax-scale predictors; return the summary entries.
+
+    ``build_optional_acs_multispine(tax_scale_predictors=True)`` records the
+    alignment's receipt in its provenance. The gate refuses a structural
+    break (a reporter lost, a sign changed, a blank filled, a value not from
+    the donor, a temporary column left on the frame) and other extension
+    definitions than the reviewed ones; shares and distances are recorded,
+    never graded. R2 requires neither entry.
+    """
+
+    receipt = result.provenance.get(ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY)
+    if not isinstance(receipt, dict):
+        raise SystemExit(
+            "ACS multispine recorded no tax-scale predictor receipt "
+            f"({ACS_LOCAL_TAX_SCALE_PREDICTORS_ISSUE}); the shared transfer read "
+            "the ACS answers on the survey's scale."
+        )
+    gate = acs_local_tax_scale_predictor_signal_gate(
+        result.frame, receipt=receipt, target_families=plan
+    )
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging tax-scale predictor gate failed: " + "; ".join(gate.failures)
+        )
+    return {
+        ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY: receipt,
+        f"{ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY}_gate": {
             "name": gate.name,
             "passed": gate.passed,
             "failures": list(gate.failures),
@@ -1732,6 +1844,95 @@ def _require_dense_donor_coverage(
         raise SystemExit(
             "Dense ASEC-by-PUF donor failed the hard ACS transfer-consumption "
             f"gate; selected channel={resolved_channel!r}:\n  " + "\n  ".join(failures)
+        )
+    return allowed
+
+
+def _require_dense_donor_coverage_by_call(
+    base: Frame,
+    engine: Any | None = None,
+    *,
+    donor_channel: str | None,
+    target_families: TargetFamilies,
+    allowed_default_columns: Mapping[str, str] | None = None,
+) -> dict[str, dict[str, object]]:
+    """:func:`_require_dense_donor_coverage` on each call of the shared plan.
+
+    Under the tax-scale predictors (microcosm#2022) the shared plan's tax
+    families fit on every donor row and the rest on ``donor_channel``
+    (:func:`acs_local_tax_scale_transfer_calls`), so each call's consumed
+    columns are graded on the rows that call fits. A plan with one call is
+    graded once, on that call's rows; an empty plan once, as before. With two
+    calls, an allowance goes to each call whose plan consumes the column, and
+    one that neither consumes goes to the last call, which refuses it. A
+    column that one call allows and whose donor rows for the other call carry
+    signal is refused there as stale: an allowance is reviewed for the
+    donor, not for one call. Returns the applied allowances of every call.
+    """
+
+    calls = (
+        acs_local_tax_scale_transfer_calls(target_families, donor_channel=donor_channel)
+        if target_families
+        else ()
+    )
+    allowances = dict(allowed_default_columns or {})
+    if len(calls) < 2:
+        channel = calls[0].donor_channel if calls else donor_channel
+        options: dict[str, Any] = {} if engine is None else {"engine": engine}
+        if allowances:
+            options["allowed_default_columns"] = allowances
+        return (
+            _require_dense_donor_coverage(
+                base,
+                donor_channel=channel,
+                target_families=target_families,
+                **options,
+            )
+            or {}
+        )
+    if engine is None:
+        from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
+
+        engine = PolicyEngineUSEngine()
+    shares: list[dict[str, str]] = [{} for _ in calls]
+    if allowances:
+        claimed: set[str] = set()
+        for call, share in zip(calls, shares, strict=True):
+            selected, _ = _coverage_donor_channel(base, call.donor_channel)
+            try:
+                requirements = acs_transfer_donor_requirements(
+                    selected, call.target_families
+                )
+            except ValueError:
+                # The gate below refuses this call with its own message.
+                requirements = {}
+            del selected
+            consumed = {
+                column for columns in requirements.values() for column in columns
+            }
+            share.update(
+                (column, reason)
+                for column, reason in allowances.items()
+                if column in consumed
+            )
+            claimed.update(share)
+        shares[-1].update(
+            (column, reason)
+            for column, reason in allowances.items()
+            if column not in claimed
+        )
+    allowed: dict[str, dict[str, object]] = {}
+    for call, share in zip(calls, shares, strict=True):
+        allowance_options = {"allowed_default_columns": share} if share else {}
+        allowed.update(
+            _require_dense_donor_coverage(
+                base,
+                engine=engine,
+                donor_channel=call.donor_channel,
+                target_families=call.target_families,
+                **allowance_options,
+            )
+            or {}
         )
     return allowed
 
@@ -2856,86 +3057,215 @@ def _write_dataset(
     artifact_kind: str = "nullable_precalibration_staging_h5",
     root_attributes: dict[str, str] | None = None,
 ) -> None:
-    """Write a microcosm US H5 with one-table-at-a-time verification.
+    """Write the staging H5 a row range at a time, then check every stored value.
 
-    ``root_attributes`` (text values) are set on the HDF5 root node and read
-    back; the default writes none, so a legacy file is unchanged.
+    Each entity table is stored as ``put_frame_table`` stores it: pandas'
+    fixed format, a nullable Boolean column as NumPy Booleans, or as an object
+    column with ``pd.NA`` named in the codec attribute when values are missing.
+    The household table gains ``household_weight`` as its last column.
+    ``write_streamed_nullable_us_h5`` writes each number and Boolean array
+    ``_STAGING_EXPORT_RANGE_BYTES`` at a time and each string column and the
+    object array whole, without copying a table, then reopens the file and
+    compares every stored value with the frame before it replaces ``path``
+    (tracker task 2.5 · 3). The decoded tables, ``_time_period``, the metadata
+    row and the root attributes are the ones the whole-table write stored;
+    only the numbering of a table's arrays inside the file can differ.
+
+    ``root_attributes`` (text values) are set on the HDF5 root node and
+    checked; the default writes none. Any earlier file at ``path`` is removed
+    first, and a failed write leaves no file there.
     """
 
     frame.check_shared_columns()
     output = Path(path)
     output.unlink(missing_ok=True)
-    try:
-        with pd.HDFStore(output, mode="w") as store:
-            for entity in frame.entities:
-                table = frame.table(entity)
-                if entity == "household":
-                    table = table.copy()
-                    table["household_weight"] = frame.weights_for("household").values
-                if len(table):
-                    put_frame_table(
-                        store,
-                        entity,
-                        table,
-                        preferred_format="fixed",
-                    )
-            store.put(
-                "_time_period",
-                pd.Series([int(period)]),
-                format="table",
-            )
-            store.put(
-                "_populace_staging_metadata",
-                pd.Series(
-                    [
-                        json.dumps(
-                            {
-                                "artifact_kind": artifact_kind,
-                                "entity_hdf_format": "fixed_nullable",
-                                "household_weight_kind": frame.weights_for(
-                                    "household"
-                                ).kind.value,
-                            },
-                            sort_keys=True,
-                        )
-                    ]
-                ),
-                format="table",
-            )
-            if root_attributes:
-                node_attributes = store.get_node("/")._v_attrs
-                for key, value in root_attributes.items():
-                    node_attributes[key] = str(value)
+    tables = _staging_export_tables(frame)
+    write_streamed_nullable_us_h5(
+        tables,
+        output,
+        period=int(period),
+        artifact_kind=artifact_kind,
+        household_weight_kind=frame.weights_for("household").kind.value,
+        chunk_rows=_staging_export_chunk_rows(tables),
+        root_attributes=(
+            {key: str(value) for key, value in root_attributes.items()}
+            if root_attributes
+            else None
+        ),
+    )
 
-        with pd.HDFStore(output, mode="r") as store:
-            if root_attributes:
-                stored_attributes = store.get_node("/")._v_attrs
-                for key, value in root_attributes.items():
-                    if _attribute_text(stored_attributes[key]) != str(value):
-                        raise RuntimeError(
-                            f"Staging H5 root attribute {key!r} did not round-trip."
-                        )
-            for entity in frame.entities:
-                expected = frame.table(entity)
-                if not len(expected):
-                    continue
-                stored = read_frame_table(store, entity)
-                expected_columns = list(expected.columns)
-                if entity == "household":
-                    expected_columns.append("household_weight")
-                if (
-                    len(stored) != len(expected)
-                    or list(stored.columns) != expected_columns
-                ):
-                    raise RuntimeError(
-                        f"Staging H5 round trip changed {entity!r}: expected "
-                        f"{len(expected)} rows/{expected_columns}, got "
-                        f"{len(stored)} rows/{list(stored.columns)}."
-                    )
-                del stored
-    except BaseException:
-        output.unlink(missing_ok=True)
-        raise
+
+def _staging_export_tables(frame: Frame) -> dict[str, StreamedEntityTable]:
+    """Every nonempty entity table, as ``_write_dataset`` writes it."""
+
+    return {
+        entity: _staging_export_table(frame, entity)
+        for entity in frame.entities
+        if len(frame.table(entity))
+    }
+
+
+def _staging_export_sources(
+    frame: Frame, entity: str
+) -> dict[str, pd.Series | np.ndarray]:
+    """One entity table's stored columns in order, each the frame's own values.
+
+    The household table's ``household_weight`` comes last, from the frame's
+    household weights. Nothing is copied.
+    """
+
+    table = frame.table(entity)
+    if not table.columns.is_unique:
+        raise ValueError(
+            f"Staging table {entity!r} repeats a column name; pandas' fixed "
+            "format stores each column once."
+        )
+    sources: dict[str, pd.Series | np.ndarray] = {
+        column: table[column] for column in table.columns
+    }
+    if entity == "household":
+        if "household_weight" in sources:
+            raise RuntimeError(
+                "The staging frame's household table already carries "
+                "'household_weight'; the staging H5 stores the frame's "
+                "household weights under that name."
+            )
+        sources["household_weight"] = np.asarray(frame.weights_for("household").values)
+    return sources
+
+
+def _staging_stored_dtype(
+    entity: str, column: str, values: pd.Series | np.ndarray
+) -> object:
+    """The dtype ``put_frame_table`` stores one staging column as.
+
+    Raises ``TypeError`` for a column the row-range write does not store:
+    dates and times (which the staging readers refuse as well), complex
+    numbers (which no staging column holds), a string column whose missing
+    values are ``pd.NA``, and other extension dtypes. pandas refuses masked
+    integers, floats and categoricals itself.
+    """
+
+    dtype = values.dtype
+    if isinstance(dtype, pd.BooleanDtype):
+        # materialize_nullable_booleans_for_pytables: NumPy Booleans when no
+        # value is missing, otherwise Python Booleans and pd.NA in an object
+        # column.
+        return np.dtype(object) if bool(values.isna().any()) else np.dtype(np.bool_)
+    if isinstance(dtype, pd.StringDtype) and dtype.na_value is not pd.NA:
+        # pandas stores any such column as the same pickled array with the
+        # value type "str", which the canonical dtype reproduces.
+        return CANONICAL_STRING_DTYPE
+    if isinstance(dtype, np.dtype) and (
+        dtype.kind in "biuf" or dtype == np.dtype(object)
+    ):
+        return dtype
+    raise TypeError(
+        f"Staging column {entity}.{column} has dtype {dtype}, which the "
+        "row-range staging write does not store: it stores NumPy integer, "
+        "float, Boolean and object columns, nullable Booleans and strings with "
+        "NaN for missing values."
+    )
+
+
+def _staging_export_table(frame: Frame, entity: str) -> StreamedEntityTable:
+    """One entity table for ``write_streamed_nullable_us_h5``.
+
+    Number and Boolean columns are handed over a row range at a time as views
+    of the frame's arrays (a complete nullable Boolean column as a converted
+    range); string columns and object columns are handed over whole.
+    """
+
+    sources = _staging_export_sources(frame, entity)
+    columns = tuple(
+        (column, _staging_stored_dtype(entity, column, values))
+        for column, values in sources.items()
+    )
+    nullable_boolean_columns = tuple(
+        column
+        for column, stored in columns
+        if isinstance(sources[column].dtype, pd.BooleanDtype)
+        and stored == np.dtype(object)
+    )
+
+    def row_values(names, start: int, stop: int) -> dict[str, np.ndarray]:
+        return {name: _staging_row_range(sources[name], start, stop) for name in names}
+
+    def whole_columns(names) -> dict[str, object]:
+        return {name: _staging_whole_column(sources[name]) for name in names}
+
+    table = frame.table(entity)
+    return StreamedEntityTable(
+        columns=columns,
+        index=table.index,
+        row_values=row_values,
+        whole_columns=whole_columns,
+        nullable_boolean_columns=nullable_boolean_columns,
+        columns_name=table.columns.name,
+    )
+
+
+def _staging_row_range(
+    values: pd.Series | np.ndarray, start: int, stop: int
+) -> np.ndarray:
+    if isinstance(values, np.ndarray):
+        return values[start:stop]
+    if isinstance(values.dtype, pd.BooleanDtype):
+        return values.array[start:stop].to_numpy(dtype=np.bool_)
+    return values.to_numpy()[start:stop]
+
+
+def _staging_whole_column(values: pd.Series) -> object:
+    if isinstance(values.dtype, pd.BooleanDtype):
+        # As materialize_nullable_booleans_for_pytables stores a column with
+        # missing values.
+        bits, missing = nullable_boolean_values_and_mask(values)
+        stored = bits.astype(object)
+        stored[missing] = pd.NA
+        return stored
+    if isinstance(values.dtype, pd.StringDtype):
+        return values.astype(CANONICAL_STRING_DTYPE)
+    return values
+
+
+def _staging_export_row_bytes(columns) -> int:
+    """Bytes per row of the widest number or Boolean array pandas makes from
+    ``columns`` (one array per NumPy dtype)."""
+
+    by_dtype: dict[str, int] = {}
+    for _, stored in columns:
+        if isinstance(stored, np.dtype) and stored.kind in "biuf":
+            by_dtype[stored.name] = by_dtype.get(stored.name, 0) + stored.itemsize
+    return max(by_dtype.values(), default=0)
+
+
+def _staging_export_chunk_rows(tables: Mapping[str, StreamedEntityTable]) -> int:
+    """Rows per range, so that a range of the widest array holds at most
+    ``_STAGING_EXPORT_RANGE_BYTES`` (one row when a row is wider)."""
+
+    widest = max(
+        (_staging_export_row_bytes(table.columns) for table in tables.values()),
+        default=0,
+    )
+    return max(1, _STAGING_EXPORT_RANGE_BYTES // max(1, widest))
+
+
+def _staging_whole_column_bytes(values: pd.Series, stored: object) -> int:
+    """Bytes of one column written whole, as Python objects.
+
+    A string column is held as Python strings while it is written and
+    checked, whatever its storage in the frame.
+    """
+
+    if isinstance(values.dtype, pd.BooleanDtype):
+        return 8 * len(values)
+    resident = int(values.memory_usage(index=False, deep=True))
+    if not isinstance(stored, pd.StringDtype):
+        return resident
+    present = values.notna()
+    characters = int(values[present].str.len().sum())
+    as_python = 8 * len(values) + sys.getsizeof("") * int(present.sum()) + characters
+    return max(resident, as_python)
 
 
 def _engine_input_null_audit(
@@ -3002,23 +3332,54 @@ def _preflight_staging_export(
     *,
     max_peak_bytes: int = DEFAULT_STAGING_EXPORT_PEAK_LIMIT_BYTES,
 ) -> int:
+    """Estimate the staging write's peak memory; refuse it above ``max_peak_bytes``.
+
+    The estimate is the frame's resident bytes plus what ``_write_dataset``
+    holds on top of it (tracker task 2.5 · 3): two row ranges of the widest
+    number or Boolean array (writing holds one; checking the file holds a
+    stored range and the frame's range it is compared with),
+    ``_STAGING_EXPORT_WHOLE_COLUMN_COPIES`` copies of the largest column
+    written whole (one string column, or a table's object columns together),
+    and a fixed allowance, which also covers a third range that a table whose
+    widest array is one column holds briefly. A column type the write does
+    not store is refused here, before the write starts.
+    """
+
     if type(max_peak_bytes) is not int or max_peak_bytes <= 0:
         raise ValueError("max_peak_bytes must be a positive integer.")
-    table_bytes = {
-        entity: int(frame.table(entity).memory_usage(index=True, deep=True).sum())
+    resident = sum(
+        int(frame.table(entity).memory_usage(index=True, deep=True).sum())
         for entity in frame.entities
-    }
-    resident = sum(table_bytes.values())
+    )
     resident += sum(
         frame.weights_for(entity).values.nbytes for entity in frame.weighted_entities
     )
     resident += int(frame.strata.memory_usage(index=True, deep=True))
-    largest_table = max(table_bytes.values(), default=0)
-    household_copy = table_bytes.get("household", 0) + 8 * frame.n("household")
+    tables = _staging_export_tables(frame)
+    chunk_rows = _staging_export_chunk_rows(tables)
+    range_bytes = 0
+    whole_column_bytes = 0
+    for entity, table in tables.items():
+        range_bytes = max(
+            range_bytes,
+            min(chunk_rows, len(table.index))
+            * _staging_export_row_bytes(table.columns),
+        )
+        sources = _staging_export_sources(frame, entity)
+        object_bytes = 0
+        for column, stored in table.columns:
+            if isinstance(stored, pd.StringDtype):
+                whole_column_bytes = max(
+                    whole_column_bytes,
+                    _staging_whole_column_bytes(sources[column], stored),
+                )
+            elif stored == np.dtype(object):
+                object_bytes += _staging_whole_column_bytes(sources[column], stored)
+        whole_column_bytes = max(whole_column_bytes, object_bytes)
     estimate = int(
         resident
-        + 2 * largest_table
-        + household_copy
+        + 2 * range_bytes
+        + _STAGING_EXPORT_WHOLE_COLUMN_COPIES * whole_column_bytes
         + _STAGING_EXPORT_FIXED_OVERHEAD_BYTES
     )
     if estimate > max_peak_bytes:
