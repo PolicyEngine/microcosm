@@ -147,6 +147,8 @@ def _write_cache(cache: Path, *, with_ct_mcd: bool = True) -> None:
         + "".join(f"{block}|120\n" for block in _BLOCKS),
         "BlockAssign_ST09_CT_INCPLACE_CDP.txt": "BLOCKID|PLACEFP\n"
         + "".join(f"{block}|\n" for block in _BLOCKS),
+        "BlockAssign_ST09_CT_SDUNI.txt": "BLOCKID|DISTRICT\n"
+        + "".join(f"{block}|00450\n" for block in _BLOCKS),
     }
     if with_ct_mcd:
         ct_baf["BlockAssign_ST09_CT_MCD.txt"] = "BLOCKID|COUNTYFP|COUSUBFP\n" + "".join(
@@ -156,7 +158,10 @@ def _write_cache(cache: Path, *, with_ct_mcd: bool = True) -> None:
     _write_zip(cache / "BlockAssign_ST09_CT.zip", ct_baf)
     _write_zip(
         cache / "BlockAssign_ST10_DE.zip",
-        {"BlockAssign_ST10_DE_SLDU.txt": f"BLOCKID|DISTRICT\n{_DE_BLOCK}|001\n"},
+        {
+            "BlockAssign_ST10_DE_SLDU.txt": f"BLOCKID|DISTRICT\n{_DE_BLOCK}|001\n",
+            "BlockAssign_ST10_DE_SDUNI.txt": f"BLOCKID|DISTRICT\n{_DE_BLOCK}|01620\n",
+        },
     )
     (cache / "ct_cou_to_cousub_crosswalk.txt").write_text(
         _CT_CROSSWALK, encoding="utf-8"
@@ -167,6 +172,12 @@ def _write_cache(cache: Path, *, with_ct_mcd: bool = True) -> None:
             f"{tract[:2]},{tract[2:5]},{tract[5:]},{puma}\n"
             for tract, puma in _TRACT_PUMA.items()
         ),
+        encoding="utf-8",
+    )
+    (cache / "tab20_zcta520_tabblock20_natl.txt").write_text(
+        "\ufeffOID_ZCTA5_20|GEOID_ZCTA5_20|GEOID_TABBLOCK_20|AREALAND_PART|AREAWATER_PART\n"
+        + "".join(f"1|06604|{block}|1000|0\n" for block in _BLOCKS)
+        + f"2|19901|{_DE_BLOCK}|1000|0\n",
         encoding="utf-8",
     )
 
@@ -290,4 +301,58 @@ def test_builder_output_matches_the_pre_fix_join_outside_connecticut(
     expected = np.asarray(
         [by_county.get(f"{block:015d}"[:5], 0) for block in ladder.block_geoid[outside]]
     )
-    np.testing.assert_array_equal(ladder.cbsa_code[outside], expected)
+    assert np.array_equal(ladder.cbsa_code[outside], expected)
+
+
+def test_builder_writes_zcta_school_district_and_compact_spine(
+    tmp_path, capsys
+) -> None:
+    tool = _load_tool_module()
+    cache = tmp_path / "cache"
+    _write_cache(cache)
+    out = tmp_path / "ladder.npz"
+    spine_out = tmp_path / "spine.npz"
+
+    tool.main(
+        [
+            "--out",
+            str(out),
+            "--export-spine-npz",
+            str(spine_out),
+            "--cache-dir",
+            str(cache),
+            "--states",
+            "09,10",
+        ]
+    )
+    capsys.readouterr()
+
+    ladder = load_us_block_ladder(out)
+    assert ladder.zcta is not None
+    assert ladder.school_district is not None
+    assert sorted(set(ladder.zcta.tolist())) == [6604, 19901]
+    assert sorted(set(ladder.school_district.tolist())) == [900450, 1001620]
+    assert ladder.layer_vintages["zcta"] == "2020_zcta5"
+    assert ladder.layer_vintages["school_district"] == "2020_baf"
+
+    with np.load(spine_out, allow_pickle=False) as spine:
+        starts = np.cumsum(spine["start_block_deltas"])
+        assert len(starts) == 5
+        assert (spine["first_populated_offset"] == 0).all()
+        assert sorted(set(spine["zcta"].tolist())) == [6604, 19901]
+        assert sorted(set(spine["school_district"].tolist())) == [900450, 1001620]
+
+    # Default ladder assignment keeps legacy policyengine-us export columns
+    # (emitting zcta, omitting school_district unless explicitly requested).
+    import pandas as pd
+
+    from microcosm.build.us_runtime.geography_ladder import assign_us_geography_ladder
+
+    hh = pd.DataFrame({"state_fips": [9], "congressional_district_geoid": [904]})
+    assigned_default = assign_us_geography_ladder(hh, ladder, seed=0)
+    assert "zcta" in assigned_default.columns
+    assert "school_district" not in assigned_default.columns
+    assigned_with_sd = assign_us_geography_ladder(
+        hh, ladder, seed=0, include_school_district=True
+    )
+    assert "school_district" in assigned_with_sd.columns

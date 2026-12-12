@@ -50,14 +50,18 @@ from microcosm.build.us_runtime.block_ladder_sources import (
     US_STATES,
     assemble_us_block_ladder,
     cbsa_delineated_states,
+    collapse_block_ladder_to_spine,
     ct_planning_region_by_block,
+    merge_school_district_layers,
     parse_baf_county_subdivision_file,
     parse_baf_district_file,
     parse_baf_place_file,
+    parse_baf_school_district_file,
     parse_cbsa_delineations,
     parse_ct_planning_region_crosswalk,
     parse_national_cd_bef,
     parse_pl_geo_blocks,
+    parse_zcta_block_relationship,
     us_block_ladder_cbsa_coverage_failures,
 )
 from microcosm.build.us_runtime.block_location import load_us_location_ladder
@@ -90,6 +94,11 @@ TRACT_TO_PUMA_URL = (
     "https://www2.census.gov/geo/docs/maps-data/data/rel2020/"
     "2020_Census_Tract_to_2020_PUMA.txt"
 )
+ZCTA_TO_BLOCK_URL = (
+    "https://www2.census.gov/geo/docs/maps-data/data/rel2020/zcta520/"
+    "tab20_zcta520_tabblock20_natl.txt"
+)
+PR_STATE_ENTRY = ("72", "PR", "Puerto_Rico")
 
 LAYER_VINTAGES = {
     "congressional_district": {
@@ -137,6 +146,22 @@ LAYER_VINTAGES = {
         ),
         "url": TRACT_TO_PUMA_URL,
     },
+    "zcta": {
+        "vintage": "2020_zcta5",
+        "source": (
+            "Census 2020 ZCTA5 to 2020 Tabulation Block relationship file "
+            "(tab20_zcta520_tabblock20_natl.txt)"
+        ),
+        "url": ZCTA_TO_BLOCK_URL,
+    },
+    "school_district": {
+        "vintage": "2020_baf",
+        "source": (
+            "Census 2020 Block Assignment Files, SDUNI/SDELM/SDSEC layers "
+            "(canonical 7-digit NCES LEAID, preferring unified > elementary > secondary)"
+        ),
+        "url": BAF2020_URL_TEMPLATE,
+    },
 }
 
 
@@ -163,6 +188,22 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         help="Path for the build summary. Defaults beside --out.",
     )
+    parser.add_argument(
+        "--export-spine-npz",
+        type=Path,
+        help=(
+            "Optional path to export the compact RLE block spine NPZ consumed "
+            "by policyengine-us (collapsing consecutive identical-attribute blocks)."
+        ),
+    )
+    parser.add_argument(
+        "--include-puerto-rico",
+        action="store_true",
+        help=(
+            "Include Puerto Rico (FIPS 72) when exporting --export-spine-npz "
+            "(excluded from the 51-state microcosm block ladder)."
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -185,16 +226,33 @@ def _download(url: str, cache_dir: Path) -> Path:
         return destination
     _log(f"  downloading {url}")
     request = urllib.request.Request(
-        url, headers={"User-Agent": "microcosm-build (block ladder artifact)"}
+        url,
+        headers={
+            "User-Agent": "microcosm-build (block ladder artifact)",
+            "Accept-Encoding": "gzip",
+        },
     )
+    partial = destination.with_suffix(destination.suffix + ".partial")
+    total_bytes = 0
     with urllib.request.urlopen(request) as response:
-        payload = response.read()
-    if not payload:
+        is_gzip = response.headers.get("Content-Encoding", "").lower() == "gzip"
+        stream = response
+        if is_gzip:
+            import gzip
+
+            stream = gzip.GzipFile(fileobj=response)
+        with partial.open("wb") as out_file:
+            while True:
+                chunk = stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                out_file.write(chunk)
+                total_bytes += len(chunk)
+    if total_bytes == 0:
+        partial.unlink(missing_ok=True)
         raise RuntimeError(f"Empty download from {url}")
     # Write-then-rename: a crash mid-write must not leave a truncated file
     # the next run would treat as a valid cache hit.
-    partial = destination.with_suffix(destination.suffix + ".partial")
-    partial.write_bytes(payload)
     partial.replace(destination)
     return destination
 
@@ -261,17 +319,53 @@ def main(argv: list[str] | None = None) -> None:
     }
     tract_to_puma = parse_tract_to_puma_relationship(
         tract_puma_txt.read_text(encoding="utf-8-sig").splitlines(),
-        allowed_state_fips=frozenset(fips for fips, _, _ in states),
+        allowed_state_fips=frozenset(
+            [fips for fips, _, _ in states]
+            + (["72"] if args.include_puerto_rico else [])
+        ),
     )
     _log(f"  tract-to-PUMA: {len(tract_to_puma):,} tracts")
 
+    zcta_txt = _download(ZCTA_TO_BLOCK_URL, args.cache_dir)
+    source_files["zcta_to_block"] = {
+        "path": str(zcta_txt),
+        "sha256": _sha256(zcta_txt),
+    }
+    _log("  parsing ZCTA520-to-TABBLOCK20 relationship")
+    allowed_fips_for_zcta = frozenset(
+        [fips for fips, _, _ in states] + (["72"] if args.include_puerto_rico else [])
+    )
+    with zcta_txt.open("r", encoding="utf-8-sig") as zcta_stream:
+        zcta_by_block = parse_zcta_block_relationship(
+            zcta_stream,
+            allowed_state_fips=allowed_fips_for_zcta,
+        )
+    _log(f"  ZCTA520: {len(zcta_by_block):,} blocks assigned to a ZCTA")
+
     block_population: dict[int, int] = {}
+    all_block_population: dict[int, int] = {}
     sldu_by_block: dict[int, str] = {}
     sldl_by_block: dict[int, str] = {}
     place_by_block: dict[int, int] = {}
+    sduni_by_block: dict[int, int] = {}
+    sdelm_by_block: dict[int, int] = {}
+    sdsec_by_block: dict[int, int] = {}
     ct_cousub_by_block: dict[int, str] = {}
-    missing_layers: dict[str, list[str]] = {"SLDU": [], "SLDL": [], "INCPLACE_CDP": []}
-    for fips, usps, dirname in states:
+    missing_layers: dict[str, list[str]] = {
+        "SLDU": [],
+        "SLDL": [],
+        "INCPLACE_CDP": [],
+        "SDUNI": [],
+        "SDELM": [],
+        "SDSEC": [],
+    }
+    all_states = list(states) + (
+        [PR_STATE_ENTRY]
+        if args.include_puerto_rico and not any(f == "72" for f, _, _ in states)
+        else []
+    )
+    for fips, usps, dirname in all_states:
+        is_pr = fips == "72"
         _log(f"  state {fips} {usps}")
         pl_zip = _download(
             PL94171_URL_TEMPLATE.format(dirname=dirname, usps_lower=usps.lower()),
@@ -282,10 +376,23 @@ def main(argv: list[str] | None = None) -> None:
             "sha256": _sha256(pl_zip),
         }
         geo_member = f"{usps.lower()}geo2020.pl"
-        state_blocks = parse_pl_geo_blocks(
-            _zip_member_lines(pl_zip, geo_member), state_fips=fips
-        )
-        block_population.update(state_blocks)
+        if args.export_spine_npz is not None:
+            state_all_blocks = parse_pl_geo_blocks(
+                _zip_member_lines(pl_zip, geo_member),
+                state_fips=fips,
+                include_zero_population=True,
+            )
+            all_block_population.update(state_all_blocks)
+            if not is_pr:
+                block_population.update(
+                    {b: p for b, p in state_all_blocks.items() if p > 0}
+                )
+        else:
+            state_blocks = parse_pl_geo_blocks(
+                _zip_member_lines(pl_zip, geo_member), state_fips=fips
+            )
+            if not is_pr:
+                block_population.update(state_blocks)
 
         baf_zip = _download(
             BAF2020_URL_TEMPLATE.format(fips=fips, usps=usps), args.cache_dir
@@ -298,6 +405,9 @@ def main(argv: list[str] | None = None) -> None:
             ("SLDU", sldu_by_block),
             ("SLDL", sldl_by_block),
             ("INCPLACE_CDP", place_by_block),
+            ("SDUNI", sduni_by_block),
+            ("SDELM", sdelm_by_block),
+            ("SDSEC", sdsec_by_block),
         ):
             member = f"BlockAssign_ST{fips}_{usps}_{layer}.txt"
             lines = _optional_baf_layer(baf_zip, member)
@@ -309,6 +419,8 @@ def main(argv: list[str] | None = None) -> None:
                 continue
             if layer == "INCPLACE_CDP":
                 target.update(parse_baf_place_file(lines, label=member))
+            elif layer in ("SDUNI", "SDELM", "SDSEC"):
+                target.update(parse_baf_school_district_file(lines, label=member))
             else:
                 target.update(parse_baf_district_file(lines, label=member))
         if fips == CT_STATE_FIPS:
@@ -322,6 +434,10 @@ def main(argv: list[str] | None = None) -> None:
                     "county subdivision to reach a CBSA."
                 )
             ct_cousub_by_block = parse_baf_county_subdivision_file(lines, label=member)
+
+    school_district_by_block = merge_school_district_layers(
+        sduni_by_block, sdelm_by_block, sdsec_by_block
+    )
 
     cbsa_county_by_block: dict[int, str] = {}
     if any(fips == CT_STATE_FIPS for fips, _, _ in states):
@@ -357,10 +473,12 @@ def main(argv: list[str] | None = None) -> None:
         "cbsa_delineated_states": cbsa_delineated_states(
             cbsa_by_county, (fips for fips, _, _ in states)
         ),
-        # Additive to schema 1: the per-block 2020 PUMA. The schema-1 loader
-        # ignores arrays it does not require, so legacy builds load this file
-        # unchanged; microcosm.build.us_runtime.block_location reads it.
-        "optional_arrays": {"puma": "puma"},
+        # Additive to schema 1: per-block 2020 PUMA, ZCTA, and school district.
+        "optional_arrays": {
+            "puma": "puma",
+            "zcta": "zcta",
+            "school_district": "school_district",
+        },
         "source_files": source_files,
     }
     _log(f"  assembling {len(block_population):,} populated blocks")
@@ -374,9 +492,92 @@ def main(argv: list[str] | None = None) -> None:
         metadata=metadata,
         cbsa_county_by_block=cbsa_county_by_block,
         tract_to_puma=tract_to_puma,
+        zcta_by_block=zcta_by_block,
+        school_district_by_block=school_district_by_block,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(args.out, **payload)
+
+    if args.export_spine_npz is not None:
+        _log(
+            f"  exporting compact RLE block spine ({len(all_block_population):,} blocks)"
+        )
+        spine_blocks = np.asarray(sorted(all_block_population), dtype=np.int64)
+        spine_pop = np.asarray(
+            [all_block_population[b] for b in spine_blocks.tolist()], dtype=np.int64
+        )
+        # For unpopulated water blocks absent from CD119 BEF (ZZ), record 0.
+        spine_cd = np.asarray(
+            [cd_by_block.get(b, 0) for b in spine_blocks.tolist()], dtype=np.int16
+        )
+        spine_sldu = np.asarray(
+            [sldu_by_block.get(b, "") for b in spine_blocks.tolist()], dtype="U3"
+        )
+        spine_sldl = np.asarray(
+            [sldl_by_block.get(b, "") for b in spine_blocks.tolist()], dtype="U3"
+        )
+        spine_place = np.asarray(
+            [place_by_block.get(b, 0) for b in spine_blocks.tolist()], dtype=np.int32
+        )
+        # CT unpopulated blocks also look up CBSA via town if present, else county.
+        spine_ct_map = {}
+        if any(f == CT_STATE_FIPS for f, _, _ in all_states):
+            crosswalk = _download(CT_PLANNING_REGION_CROSSWALK_URL, args.cache_dir)
+            ct_pr_by_cousub = parse_ct_planning_region_crosswalk(
+                crosswalk.read_text(encoding="utf-8-sig").splitlines(keepends=True)
+            )
+            for b in spine_blocks.tolist():
+                if b // 10**13 == int(CT_STATE_FIPS):
+                    cousub = ct_cousub_by_block.get(b)
+                    if cousub is not None and cousub in ct_pr_by_cousub:
+                        spine_ct_map[b] = ct_pr_by_cousub[cousub]
+        spine_cbsa = np.asarray(
+            [
+                cbsa_by_county.get(spine_ct_map.get(b, f"{b:015d}"[:5]), 0)
+                for b in spine_blocks.tolist()
+            ],
+            dtype=np.int32,
+        )
+        spine_zcta = np.asarray(
+            [zcta_by_block.get(b, 0) for b in spine_blocks.tolist()], dtype=np.int32
+        )
+        spine_puma = np.asarray(
+            [tract_to_puma.get(b // 10**4, 0) for b in spine_blocks.tolist()],
+            dtype=np.int32,
+        )
+        spine_sd = np.asarray(
+            [school_district_by_block.get(b, 0) for b in spine_blocks.tolist()],
+            dtype=np.int32,
+        )
+        spine_metadata = {
+            "schema_version": 1,
+            "kind": "us_block_spine_rle",
+            "block_vintage": "2020_tabulation_blocks",
+            "layers": LAYER_VINTAGES,
+            "states": [fips for fips, _, _ in all_states],
+            "total_blocks": int(len(spine_blocks)),
+            "populated_blocks": int((spine_pop > 0).sum()),
+        }
+        spine_payload = collapse_block_ladder_to_spine(
+            block_geoid=spine_blocks,
+            population=spine_pop,
+            congressional_district_geoid=spine_cd,
+            sldu=spine_sldu,
+            sldl=spine_sldl,
+            place_fips=spine_place,
+            cbsa_code=spine_cbsa,
+            zcta=spine_zcta,
+            puma=spine_puma,
+            school_district=spine_sd,
+            metadata=spine_metadata,
+        )
+        args.export_spine_npz.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(args.export_spine_npz, **spine_payload)
+        _log(
+            f"  wrote {args.export_spine_npz} "
+            f"({len(spine_payload['block_span']):,} intervals, "
+            f"{args.export_spine_npz.stat().st_size / (1024 * 1024):.2f} MB)"
+        )
 
     ladder = load_us_block_ladder(args.out)  # self-check: must load cleanly
     coverage_failures = us_block_ladder_cbsa_coverage_failures(ladder)

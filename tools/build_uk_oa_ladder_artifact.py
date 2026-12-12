@@ -258,6 +258,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         help="Path for the build summary. Defaults beside --out.",
     )
+    parser.add_argument(
+        "--export-spine-npz",
+        type=Path,
+        default=None,
+        help=(
+            "Optional path to export a compact flat microcosm-geo UK OA spine "
+            "NPZ (including local_authority, region, country, and brma; 100% "
+            "Open Government Licence v3.0 without Royal Mail postcode data)."
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -564,8 +574,354 @@ def main(argv: list[str] | None = None) -> None:
         if args.summary_json is not None
         else args.out.with_suffix(".summary.json")
     )
+    if args.export_spine_npz is not None:
+        _log(
+            f"  exporting compact microcosm-geo UK OA spine to {args.export_spine_npz}"
+        )
+        spine_info = _export_uk_geo_spine(
+            ladder, args.export_spine_npz, cache_dir=args.cache_dir
+        )
+        summary["spine_npz"] = spine_info
+
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
     print(json.dumps(summary, indent=2, sort_keys=True))
+
+
+_UK_REGION_CODE_TO_NAME = {
+    "E12000001": "NORTH_EAST",
+    "E12000002": "NORTH_WEST",
+    "E12000003": "YORKSHIRE",
+    "E12000004": "EAST_MIDLANDS",
+    "E12000005": "WEST_MIDLANDS",
+    "E12000006": "EAST_OF_ENGLAND",
+    "E12000007": "LONDON",
+    "E12000008": "SOUTH_EAST",
+    "E12000009": "SOUTH_WEST",
+    "W92000004": "WALES",
+    "W99999999": "WALES",
+    "S99999999": "SCOTLAND",
+    "N99999999": "NORTHERN_IRELAND",
+}
+
+_UK_REGION_TO_COUNTRY = {
+    "NORTH_EAST": "ENGLAND",
+    "NORTH_WEST": "ENGLAND",
+    "YORKSHIRE": "ENGLAND",
+    "EAST_MIDLANDS": "ENGLAND",
+    "WEST_MIDLANDS": "ENGLAND",
+    "EAST_OF_ENGLAND": "ENGLAND",
+    "LONDON": "ENGLAND",
+    "SOUTH_EAST": "ENGLAND",
+    "SOUTH_WEST": "ENGLAND",
+    "WALES": "WALES",
+    "SCOTLAND": "SCOTLAND",
+    "NORTHERN_IRELAND": "NORTHERN_IRELAND",
+}
+
+#: NIHE Broad Rental Market Area assignment by 2021 Super Data Zone
+#: (SDZ2021_cd, stored as ``msoa_code`` in the UK OA ladder) for fine-grained
+#: Lisburn & Castlereagh overlaps, then 2014 District Electoral Area
+#: (DEA2014_cd, stored as ``ward_code``), then 2014 LGD fallback.
+#: 100% OGL v3.0 NISRA geography (excludes Royal Mail PAF).
+_NI_SDZ_TO_BRMA = {
+    # Belfast (N09000003): northernmost Castle edge borders Lough Neagh Upper;
+    # southernmost Balmoral/Collin edge borders Lisburn/South East NI
+    "N21000179": "LOUGH_NEAGH_UPPER",  # Castle_A (Glengormley/Antrim border)
+    "N21000285": "SOUTH_EAST_NI",  # Balmoral_P (Lisburn/Belvoir border)
+    "N21000300": "SOUTH_EAST_NI",  # Collin_R (Dunmurry/Lisburn border)
+    # Lisburn and Castlereagh (N09000007): Glenavy & Ballinderry in Lough Neagh Upper
+    "N21000518": "LOUGH_NEAGH_UPPER",  # Killultagh_A (Glenavy)
+    "N21000520": "LOUGH_NEAGH_UPPER",  # Killultagh_C (Ballinderry)
+    # Lisburn and Castlereagh (N09000007): Moira, Aghalee & Maghaberry in Lough Neagh Lower
+    "N21000513": "LOUGH_NEAGH_LOWER",  # Downshire_West_C (Moira West)
+    "N21000514": "LOUGH_NEAGH_LOWER",  # Downshire_West_D (Moira East)
+    "N21000523": "LOUGH_NEAGH_LOWER",  # Killultagh_F (Aghalee)
+    "N21000525": "LOUGH_NEAGH_LOWER",  # Killultagh_H (Maghaberry)
+    # Causeway Coast and Glens (N09000004): western Benbradagh in North West NI;
+    # southern Bann (Garvagh/Kilrea) in Lough Neagh Upper
+    "N21000338": "NORTH_WEST_NI",  # Benbradagh_C (Feeny/Ballykelly)
+    "N21000339": "NORTH_WEST_NI",  # Benbradagh_D (Claudy/Feeny border)
+    "N21000356": "LOUGH_NEAGH_UPPER",  # Bann_G (Garvagh)
+    "N21000357": "LOUGH_NEAGH_UPPER",  # Bann_H (Kilrea)
+    # Derry City and Strabane (N09000005): southern Sperrin (Plumbridge) in South West NI
+    "N21000453": "SOUTH_WEST_NI",  # Sperrin_G (Plumbridge)
+    # Mid Ulster (N09000009): Clogher/Fivemiletown in South West NI;
+    # Aughnacloy/Benburb/Moy border in South NI
+    "N21000691": "SOUTH_WEST_NI",  # Clogher_Valley_F (Clogher)
+    "N21000693": "SOUTH_WEST_NI",  # Clogher_Valley_H (Fivemiletown)
+    "N21000692": "SOUTH_NI",  # Clogher_Valley_G (Aughnacloy/Caledon)
+    "N21000684": "SOUTH_NI",  # Dungannon_J (Moy/Benburb)
+    "N21000685": "SOUTH_NI",  # Dungannon_K (Eglish/Benburb)
+}
+
+_NI_DEA_TO_BRMA = {
+    # Causeway Coast and Glens (N09000004): Limavady DEA in North West NI BRMA
+    "N10000406": "NORTH_WEST_NI",  # Limavady
+    # Lisburn and Castlereagh (N09000007): Castlereagh DEAs lie in Belfast BRMA
+    "N10000701": "BELFAST",  # Castlereagh East
+    "N10000702": "BELFAST",  # Castlereagh South
+    # Derry City and Strabane (N09000005): Derg DEA (Castlederg/Newtownstewart) in South West NI
+    "N10000502": "SOUTH_WEST_NI",  # Derg
+    # Newry, Mourne and Down (N09000010): former Down DEAs in South East NI BRMA
+    "N10001002": "SOUTH_EAST_NI",  # Downpatrick
+    "N10001004": "SOUTH_EAST_NI",  # Rowallane
+    "N10001005": "SOUTH_EAST_NI",  # Slieve Croob
+    # Mid Ulster (N09000009): former Magherafelt DEAs in Lough Neagh Upper BRMA
+    "N10000901": "LOUGH_NEAGH_UPPER",  # Carntogher
+    "N10000905": "LOUGH_NEAGH_UPPER",  # Magherafelt
+    "N10000906": "LOUGH_NEAGH_UPPER",  # Moyola
+    # Armagh City, Banbridge and Craigavon (N09000002): Armagh DEAs in South NI BRMA
+    "N10000201": "SOUTH_NI",  # Armagh
+    "N10000204": "SOUTH_NI",  # Cusher
+}
+
+_NI_LGD_TO_BRMA = {
+    "N09000001": "LOUGH_NEAGH_UPPER",  # Antrim and Newtownabbey
+    "N09000002": "LOUGH_NEAGH_LOWER",  # Armagh City, Banbridge and Craigavon
+    "N09000003": "BELFAST",  # Belfast
+    "N09000004": "NORTH_NI",  # Causeway Coast and Glens
+    "N09000005": "NORTH_WEST_NI",  # Derry City and Strabane
+    "N09000006": "SOUTH_WEST_NI",  # Fermanagh and Omagh
+    "N09000007": "SOUTH_EAST_NI",  # Lisburn and Castlereagh
+    "N09000008": "LOUGH_NEAGH_UPPER",  # Mid and East Antrim
+    "N09000009": "LOUGH_NEAGH_LOWER",  # Mid Ulster
+    "N09000010": "SOUTH_NI",  # Newry, Mourne and Down
+    "N09000011": "SOUTH_EAST_NI",  # Ards and North Down
+}
+
+
+#: Pre-April-2021 Northamptonshire districts partitioned by 2022 electoral ward
+#: name (North & West Northamptonshire Structural Changes Order, SI 2020/156).
+_NORTHANTS_WD22_TO_LAD20: dict[str, tuple[str, str]] = {
+    # Corby (E07000150)
+    "Corby Rural": ("CORBY", "E07000150"),
+    "Corby West": ("CORBY", "E07000150"),
+    "Kingswood (North Northamptonshire)": ("CORBY", "E07000150"),
+    "Lloyds": ("CORBY", "E07000150"),
+    "Oakley (North Northamptonshire)": ("CORBY", "E07000150"),
+    # East Northamptonshire (E07000152)
+    "Higham Ferrers": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    "Irthlingborough": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    "Oundle": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    "Raunds": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    "Rushden Pemberton West": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    "Rushden South": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    "Thrapston": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    # Kettering (E07000153)
+    "Burton and Broughton": ("KETTERING", "E07000153"),
+    "Clover Hill": ("KETTERING", "E07000153"),
+    "Desborough": ("KETTERING", "E07000153"),
+    "Ise": ("KETTERING", "E07000153"),
+    "Northall": ("KETTERING", "E07000153"),
+    "Rothwell and Mawsley": ("KETTERING", "E07000153"),
+    "Wicksteed": ("KETTERING", "E07000153"),
+    "Windmill": ("KETTERING", "E07000153"),
+    # Wellingborough (E07000156)
+    "Brickhill and Queensway": ("WELLINGBOROUGH", "E07000156"),
+    "Croyland and Swanspool": ("WELLINGBOROUGH", "E07000156"),
+    "Earls Barton": ("WELLINGBOROUGH", "E07000156"),
+    "Finedon": ("WELLINGBOROUGH", "E07000156"),
+    "Hatton Park": ("WELLINGBOROUGH", "E07000156"),
+    "Irchester": ("WELLINGBOROUGH", "E07000156"),
+    # Daventry (E07000151)
+    "Braunston and Crick": ("DAVENTRY", "E07000151"),
+    "Brixworth": ("DAVENTRY", "E07000151"),
+    "Daventry East": ("DAVENTRY", "E07000151"),
+    "Daventry West": ("DAVENTRY", "E07000151"),
+    "Long Buckby": ("DAVENTRY", "E07000151"),
+    "Moulton": ("DAVENTRY", "E07000151"),
+    "Woodford and Weedon": ("DAVENTRY", "E07000151"),
+    # South Northamptonshire (E07000155)
+    "Brackley": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    "Bugbrooke": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    "Deanshanger": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    "Hackleton and Grange Park": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    "Middleton Cheney": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    "Silverstone": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    "Towcester and Roade": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    # Northampton (E07000154)
+    "Abington and Phippsville": ("NORTHAMPTON", "E07000154"),
+    "Billing and Rectory Farm": ("NORTHAMPTON", "E07000154"),
+    "Boothville and Parklands": ("NORTHAMPTON", "E07000154"),
+    "Castle (West Northamptonshire)": ("NORTHAMPTON", "E07000154"),
+    "Dallington Spencer": ("NORTHAMPTON", "E07000154"),
+    "Delapre and Rushmere": ("NORTHAMPTON", "E07000154"),
+    "Duston East": ("NORTHAMPTON", "E07000154"),
+    "Duston West and St. Crispin": ("NORTHAMPTON", "E07000154"),
+    "East Hunsbury and Shelfleys": ("NORTHAMPTON", "E07000154"),
+    "Headlands": ("NORTHAMPTON", "E07000154"),
+    "Kingsthorpe North": ("NORTHAMPTON", "E07000154"),
+    "Kingsthorpe South": ("NORTHAMPTON", "E07000154"),
+    "Nene Valley": ("NORTHAMPTON", "E07000154"),
+    "Riverside Park": ("NORTHAMPTON", "E07000154"),
+    "Sixfields": ("NORTHAMPTON", "E07000154"),
+    "St. George (West Northamptonshire)": ("NORTHAMPTON", "E07000154"),
+    "Talavera": ("NORTHAMPTON", "E07000154"),
+}
+
+
+def _load_legacy_lad22_overrides(
+    cache_dir: Path | None,
+    oa_codes: list[str],
+    lad23_keys: list[str],
+) -> tuple[list[str], list[str]]:
+    """Return pre-reorganization LAD enum keys and codes (2021 Northants + 2023 Cumbria/NY/Somerset)."""
+    if cache_dir is None:
+        return [""] * len(oa_codes), [""] * len(oa_codes)
+    hier_path = cache_dir / "ew_oa21_lsoa_msoa_lad22_hierarchy.csv"
+    if not hier_path.exists():
+        return [""] * len(oa_codes), [""] * len(oa_codes)
+    import csv
+    import re
+
+    non_alnum = re.compile(r"[^A-Z0-9]+")
+    oa_to_legacy: dict[str, tuple[str, str]] = {}
+    northants_oas: set[str] = set()
+    with hier_path.open(encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            oa = row["OA21CD"].strip()
+            lad22_cd = row["LAD22CD"].strip()
+            lad22_nm = row["LAD22NM"].strip()
+            key = non_alnum.sub("_", lad22_nm.replace("'", "").upper()).strip("_")
+            if key in ("NORTH_NORTHAMPTONSHIRE", "WEST_NORTHAMPTONSHIRE"):
+                northants_oas.add(oa)
+            else:
+                oa_to_legacy[oa] = (key, lad22_cd)
+    ward_path = cache_dir / "ew_oa21_ward22_bestfit.csv"
+    if northants_oas and ward_path.exists():
+        with ward_path.open(encoding="utf-8-sig") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                oa = row["OA21CD"].strip()
+                if oa in northants_oas:
+                    wd_nm = row["WD22NM"].strip()
+                    mapped = _NORTHANTS_WD22_TO_LAD20.get(wd_nm)
+                    if mapped is not None:
+                        oa_to_legacy[oa] = mapped
+    legacy_names: list[str] = []
+    legacy_codes: list[str] = []
+    for oa, lad23 in zip(oa_codes, lad23_keys, strict=True):
+        entry = oa_to_legacy.get(oa)
+        if entry is not None and entry[0] != lad23:
+            legacy_names.append(entry[0])
+            legacy_codes.append(entry[1])
+        else:
+            legacy_names.append("")
+            legacy_codes.append("")
+    return legacy_names, legacy_codes
+
+
+def _export_uk_geo_spine(
+    ladder,
+    out_path: Path,
+    *,
+    cache_dir: Path | None = None,
+) -> dict[str, object]:
+    from importlib import resources as importlib_resources
+
+    from microcosm.build.uk_runtime.local_authority_input import (
+        resolve_local_authority_engine_keys,
+    )
+    from microcosm.geo.spine import write_flat_spine_npz
+
+    brma_payload = json.loads(
+        importlib_resources.files("microcosm.build.uk")
+        .joinpath("brma_area_layer.json")
+        .read_text()
+    )
+    ew_lsoa_to_brma: dict[str, str] = {}
+    for region_map in brma_payload["brmas"]["ew_lsoa21"].values():
+        for brma_name, lsoas in region_map.items():
+            for lsoa in lsoas:
+                ew_lsoa_to_brma[lsoa] = brma_name
+    scot_oa_to_brma: dict[str, str] = {}
+    for region_map in brma_payload["brmas"]["scotland_oa22"].values():
+        for brma_name, oas in region_map.items():
+            for oa in oas:
+                scot_oa_to_brma[oa] = brma_name
+
+    oa_list = ladder.oa_code.tolist()
+    lsoa_list = ladder.lsoa_code.tolist()
+    lad_list = ladder.local_authority_code.tolist()
+    region_code_list = ladder.region_code.tolist()
+
+    local_authorities = resolve_local_authority_engine_keys(lad_list).tolist()
+    legacy_local_authorities, legacy_local_authority_codes = (
+        _load_legacy_lad22_overrides(cache_dir, oa_list, local_authorities)
+    )
+    regions = [_UK_REGION_CODE_TO_NAME[rc] for rc in region_code_list]
+    countries = [_UK_REGION_TO_COUNTRY[r] for r in regions]
+    ward_list = ladder.ward_code.tolist()
+    msoa_list = ladder.msoa_code.tolist()
+
+    brmas: list[str] = []
+    for oa, lsoa, msoa, lad, rc, ward in zip(
+        oa_list,
+        lsoa_list,
+        msoa_list,
+        lad_list,
+        region_code_list,
+        ward_list,
+        strict=True,
+    ):
+        if rc == "S99999999":
+            brma = scot_oa_to_brma.get(oa, "")
+        elif rc == "N99999999":
+            brma = (
+                _NI_SDZ_TO_BRMA.get(msoa)
+                or _NI_DEA_TO_BRMA.get(ward)
+                or _NI_LGD_TO_BRMA[lad]
+            )
+        else:
+            brma = ew_lsoa_to_brma.get(lsoa, "")
+        if not brma:
+            raise ValueError(
+                f"Missing BRMA mapping for oa={oa!r}, lsoa={lsoa!r}, lad={lad!r}."
+            )
+        brmas.append(brma)
+
+    itl3_list = ladder.itl3_code.tolist()
+    itl2_list = [c[:4] if len(c) >= 4 else "" for c in itl3_list]
+    itl1_list = [c[:3] if len(c) >= 3 else "" for c in itl3_list]
+
+    write_flat_spine_npz(
+        out_path,
+        anchors=oa_list,
+        columns={
+            "lsoa_code": lsoa_list,
+            "msoa_code": msoa_list,
+            "local_authority_code": lad_list,
+            "local_authority": local_authorities,
+            "legacy_local_authority": legacy_local_authorities,
+            "legacy_local_authority_code": legacy_local_authority_codes,
+            "ward_code": ward_list,
+            "constituency_code": ladder.constituency_code.tolist(),
+            "region_code": region_code_list,
+            "region": regions,
+            "country": countries,
+            "itl3_code": itl3_list,
+            "itl2_code": itl2_list,
+            "itl1_code": itl1_list,
+            "brma": brmas,
+        },
+        anchor_name="oa_code",
+        country="uk",
+        metadata={
+            "kind": "uk_oa_spine",
+            "licence": "OGL-3.0 (ONS / Nomis / NRS / NISRA; excludes Royal Mail PAF and LPS NI postcodes)",
+            "split_oa_brmas": {},
+            "layer_vintages": dict(ladder.layer_vintages),
+            "brma_source": "microcosm.build.uk/brma_area_layer.json + OGL NISRA SDZ2021/DEA2014/LGD mapping",
+        },
+    )
+    return {
+        "path": str(out_path.resolve()),
+        "bytes": int(out_path.stat().st_size),
+        "sha256": _sha256(out_path),
+        "rows": len(oa_list),
+        "brmas": len(set(brmas)),
+    }
 
 
 if __name__ == "__main__":
