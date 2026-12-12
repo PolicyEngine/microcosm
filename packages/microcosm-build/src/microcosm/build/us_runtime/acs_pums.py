@@ -73,6 +73,9 @@ _HOUSEHOLD_STATE_COLUMNS = ("ST", "STATE")
 # donor classifier; it does not change the native BDSP mapping.
 _HOUSEHOLD_OPTIONAL: tuple[str, ...] = ("FS", "VEH", "FBDSP")
 _HOUSEHOLD_FRAME_COLUMNS = (
+    # Bedroom training uses the archive weight, before group-quarters
+    # substitutions or any pooling and sampling adjustments.
+    "WGTP",
     "NP",
     "ADJHSG",
     "TEN",

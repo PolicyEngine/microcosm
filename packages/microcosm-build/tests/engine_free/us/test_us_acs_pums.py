@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
+from microcosm.build.us_runtime.acs_bedrooms import prepare_acs_bedroom_donor
 from microcosm.build.us_runtime.acs_inputs import map_acs_native_inputs
 from microcosm.build.us_runtime.acs_pums import (
     ACS_2024_1YR_SPINE,
@@ -143,7 +144,7 @@ def _bedrooms_source(tmp_path: Path, *, allocation: bool) -> AcsPumsSource:
     households = [
         _household("studio", TEN=3, BDSP=0, RNTP=1_000, GRNTP=1_200, TAXAMT=None),
         _household("high", TEN=1, BDSP=8),
-        _household("maximum", TEN=4, BDSP=99, TAXAMT=None),
+        _household("maximum", TEN=4, BDSP=99, TAXAMT=None, WGTP=23),
         *[
             _household(
                 f"gq{kind}", WGTP=0, TYPEHUGQ=kind, TEN=None, BDSP=None, TAXAMT=None
@@ -214,6 +215,14 @@ def test_acs_archive_to_native_bedrooms_keeps_blanks_and_topcodes(tmp_path, allo
     assert_operator_free_source_frame(
         result.frame, label="ACS bedrooms archive", native_inputs=result.native_inputs
     )
+    if allocation:
+        donor = prepare_acs_bedroom_donor(result.frame)
+        assert donor["SERIALNO"].tolist() == ["maximum", "studio"]
+        assert donor["bedrooms"].tolist() == [99, 0]
+        assert donor["household_weight"].tolist() == [23, 10]
+    else:
+        with pytest.raises(ValueError, match="FBDSP"):
+            prepare_acs_bedroom_donor(result.frame)
 
 
 def test_acs_loader_preserves_hours_and_allocation_without_filling_blanks(tmp_path):

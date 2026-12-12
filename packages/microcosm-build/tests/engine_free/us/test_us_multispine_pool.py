@@ -2058,12 +2058,18 @@ def test_real_preclone_prefix_runs_before_physical_clone(
         )
 
 
+@pytest.mark.parametrize("stacked", [False, True])
 @pytest.mark.parametrize("native_bedrooms", [0, 99])
 def test_pool_bedroom_callback_projects_by_id_and_clones_native_and_drawn_counts(
     monkeypatch: pytest.MonkeyPatch,
     native_bedrooms: int,
+    stacked: bool,
 ) -> None:
     from microcosm.build.us_runtime import acs_bedrooms
+    from microcosm.build.us_runtime.stacked_spine import (
+        assemble_stacked_spine,
+        validate_stacked_spine_frame,
+    )
 
     monkeypatch.setattr(housing_inputs_module, "QRF", _RowSensitiveRentQRF)
     donor = _bedroom_donor()
@@ -2118,13 +2124,17 @@ def test_pool_bedroom_callback_projects_by_id_and_clones_native_and_drawn_counts
 
     monkeypatch.setattr(multispine_pool_module, "with_us_housing_inputs", housing)
     monkeypatch.setattr(multispine_pool_module, "with_cps_bedrooms", bedrooms)
-    assembled = assemble_spines(
-        {
-            "asec": _real_pre_clone_source_frame(),
-            "acs": _bedroom_acs_source(native_bedrooms),
-        },
-        household_mass_shares={"asec": 0.5, "acs": 0.5},
-    )
+    asec = _real_pre_clone_source_frame()
+    acs = _bedroom_acs_source(native_bedrooms)
+    if stacked:
+        assembled = assemble_stacked_spine(
+            asec, acs, sample_fraction=1.0, sample_seed=14
+        ).frame
+    else:
+        assembled = assemble_spines(
+            {"asec": asec, "acs": acs},
+            household_mass_shares={"asec": 0.5, "acs": 0.5},
+        )
     before = assembled.table("household").copy(deep=True)
 
     prepared = prepare_multispine_source_inputs_for_clone(
@@ -2133,6 +2143,10 @@ def test_pool_bedroom_callback_projects_by_id_and_clones_native_and_drawn_counts
         acs_bedroom_donor=donor,
     )
 
+    if stacked:
+        validate_stacked_spine_frame(
+            prepared.frame, boundary="stacked pool source preparation output"
+        )
     assert [name for name, _ in calls] == ["housing", "bedrooms", "predict"]
     household = prepared.frame.table("household")
     cps_ids = prepared.frame.table("person").loc[
