@@ -183,6 +183,60 @@ def test_county_soi_shares_sum_to_one_and_preserve_parent_household_measures(
 
 
 @_SETTINGS
+@given(
+    parent_value=st.integers(1, 10**9),
+    borough_value=st.integers(1, 10**6),
+    rest_value=st.integers(1, 10**6),
+)
+def test_ny_place_cells_preserve_each_parent(parent_value, borough_value, rest_value):
+    fixtures = _fixtures()
+    county = fixtures._county()
+    parents = fixtures._ny_band_parents(float(parent_value))
+    facts = list(fixtures._ny_dtf_facts(borough_value, rest_value))
+    codes = np.arange(36001, 36124, 2)
+    city_codes = {36005, 36047, 36061, 36081, 36085}
+    surface = fixtures.target_nesting.ny_place_share_surface(
+        parents,
+        facts,
+        dict.fromkeys(codes, 100.0),
+    )
+    matrix = np.broadcast_to(np.arange(1, len(codes) + 1), (len(parents), len(codes)))
+    children = county.split_state_rows(
+        parents,
+        sparse.csr_array(matrix),
+        surface.specs,
+        pd.DataFrame({"county_fips": codes, "state_fips": 36}),
+    ).toarray()
+    city_mask = np.isin(codes, sorted(city_codes))
+    assert len(surface.specs) == len(parents) * 2
+    for index, parent in enumerate(parents):
+        city, rest = surface.specs[2 * index : 2 * index + 2]
+        assert set(county.cell_members(city.metadata)) == city_codes
+        assert set(county.cell_members(rest.metadata)) == set(codes) - city_codes
+        assert all(
+            spec.metadata["cross_grain_parent"] == parent.name for spec in (city, rest)
+        )
+        assert 0 < city.value / parent.value < 1
+        assert 0 < rest.value / parent.value < 1
+        city_value, state_value = fixtures._ny_dtf_city_and_state(
+            facts,
+            float(parent.metadata["agi_lower_bound"]),
+            fixtures._HT2_DTF_MEASURES[parent.metadata["source_measure_id"]],
+        )
+        expected_share = city_value / state_value
+        assert city.value / parent.value == pytest.approx(expected_share, rel=1e-12)
+        assert math.fsum((city.value, rest.value)) == pytest.approx(
+            parent.value, rel=1e-9
+        )
+        np.testing.assert_array_equal(
+            children[2 * index], np.where(city_mask, matrix[index], 0)
+        )
+        np.testing.assert_array_equal(
+            children[2 * index + 1], np.where(city_mask, 0, matrix[index])
+        )
+
+
+@_SETTINGS
 @given(_county_layouts())
 def test_unsupported_counties_are_reported_and_require_an_explicit_capped_smoke(
     layout,

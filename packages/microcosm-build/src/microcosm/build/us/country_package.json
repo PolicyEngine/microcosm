@@ -88,6 +88,16 @@
       "schema_id": "legacy_json"
     },
     {
+      "path": "chronicle_ny_place_share_facts.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "chronicle_ny_place_share_facts_scope.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "cross_grain_declarations.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"

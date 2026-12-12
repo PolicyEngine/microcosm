@@ -389,7 +389,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Calibration from stored target rows (target_rows on the
             # calibrate kernel's entries) moves it again.
             # microcosm#1973's local ssa clause moves it again.
-            "spec_sha256": '8a7e7ff16f985ee40def53d959466aff3f9e73e11ded99989ba406d828e79de3',
+            # microcosm#1995's opt-in ny_place_shares clause and its two declared
+            # resources move it again.
+            "spec_sha256": 'e73e85b2ffedcc887242c789558d16e27d9f7aaf7883d5c554f8ae0a5a83a0b8',
         },
     }
 

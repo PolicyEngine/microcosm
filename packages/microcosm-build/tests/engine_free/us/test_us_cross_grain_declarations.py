@@ -52,6 +52,7 @@ PASSES = (
     declarations.COUNTY_SOI,
     declarations.COUNTY_ACS_HOUSEHOLDS,
     declarations.COUNTY_POPULATION,
+    declarations.NY_PLACE_SHARES,
 )
 
 
@@ -162,12 +163,15 @@ def test_each_pass_is_declared_once_with_its_issue_row() -> None:
     }
     # The national-to-state pass comes from the issue's list of rows that did
     # not nest (microcosm#1243), so it has no row number.
+    # The New York place-share pass was added after the issue's table
+    # (microcosm#1995), so it has no row number either.
     assert rows == {
         declarations.DISTRICT_SOI: 5,
         declarations.COUNTY_SOI: 6,
         declarations.COUNTY_ACS_HOUSEHOLDS: 7,
         declarations.COUNTY_POPULATION: 8,
         declarations.NATIONAL_SOI: None,
+        declarations.NY_PLACE_SHARES: None,
     }
     assert declarations.us_pass_grains(declarations.NATIONAL_SOI) == (
         "country",
@@ -179,6 +183,7 @@ def test_each_pass_is_declared_once_with_its_issue_row() -> None:
         declarations.COUNTY_SOI: ("state", "county"),
         declarations.COUNTY_ACS_HOUSEHOLDS: ("state", "county"),
         declarations.COUNTY_POPULATION: ("state", "county"),
+        declarations.NY_PLACE_SHARES: ("state", "county"),
     }
     with pytest.raises(ValueError, match="Unknown US cross-grain pass"):
         declarations.us_pass_grains("state_tract_soi")
@@ -272,6 +277,16 @@ def test_a_selector_is_the_operators_selector() -> None:
     ) == (0.25, -0.2, "median", "unbind")
     with pytest.raises(ValueError, match="Unknown US cross-grain bridge selector"):
         declarations.us_bridge_selector(declarations.COUNTY_POPULATION)
+
+
+def test_the_new_york_bridge_pairs_ht2_measures_with_their_dtf_columns() -> None:
+    selector = declarations.us_bridge_selector(declarations.NY_PLACE_SHARES)
+    assert selector.paired_values == {
+        "source_measure_id": {
+            "return_count": "return_count",
+            "adjusted_gross_income": "federal_adjusted_gross_income",
+        }
+    }
 
 
 def test_the_typed_views_read_the_declaration() -> None:

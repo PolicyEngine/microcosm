@@ -491,6 +491,12 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "medicare_irmaa_holdout.py",
         "misc_itemized.py",
         "nonzero_shares.py",
+        # Pinned New York place-share facts loader for the opt-in
+        # ny_place_shares family of the ACS-local county rung
+        # (microcosm#1995): hashes, counts and scope-checks Chronicle rows;
+        # assigns no households and applies no population treatment. Remains
+        # subject to the all-runtime source-identity scan.
+        "ny_place_share_facts.py",
         "operator_boundary.py",  # Raw-stage validator; no population treatment.
         "org_wages.py",
         "parity_reference.py",

@@ -33,6 +33,7 @@ from microcosm.build.us_runtime.local_target_construction import (
     us_holdout_scoring,
     us_target_holdouts,
 )
+from microcosm.build.us_runtime.ny_place_share_facts import load_ny_place_share_facts
 
 COUNTY_COLUMN = "county_fips"
 #: The county hold-out pass, declared in ``us/local_target_construction.json``
@@ -92,6 +93,8 @@ COUNTY_SOI_REQUIRED_MEASURES = _COUNTY_SOI_NESTING.required_measures
 PUERTO_RICO_STATE = _target_nesting().PUERTO_RICO_STATE
 #: The GEOID prefix of a county-equivalent in the ledger feeds.
 COUNTY_PREFIX = _target_nesting().COUNTY_PREFIX
+#: The opt-in family of the New York place-share rows (microcosm#1995).
+NY_PLACE_SHARES_FAMILY = _target_nesting().NY_PLACE_SHARES_FAMILY
 
 #: Counties absent from an IRS SOI county file, each merged into one declared
 #: host county of the same state for the SOI families only (Kalawao County,
@@ -1324,6 +1327,10 @@ def reliability_report(
     estimates = sparse.csr_array(matrix).astype(float) @ weights
     by_county = defaultdict(list)
     for index, record in enumerate(records):
+        # The New York place shares measure groups of counties. Their errors
+        # give no evidence about the fit in any one member county.
+        if record.get("family") == NY_PLACE_SHARES_FAMILY:
+            continue
         if record.get("geography_level") == "county":
             for code in record_counties(record):
                 by_county[code].append(index)
@@ -2241,6 +2248,11 @@ def add_arguments(parser):
         help="SHA-256 of --county-facts; must be the county pin's facts_sha256.",
     )
     parser.add_argument(
+        "--ny-place-share-facts",
+        type=Path,
+        help="Pinned NY DTF facts file required to materialize the ny_place_shares family.",
+    )
+    parser.add_argument(
         "--county-min-support",
         type=int,
         default=DEFAULT_COUNTY_MIN_SUPPORT,
@@ -2322,7 +2334,54 @@ def validate_arguments(args, parser):
         parser.error("--county-holdout-salt must be a non-empty string.")
     if not 0 <= args.county_min_support <= MAX_COUNTY_MIN_SUPPORT:
         parser.error(f"--county-min-support must be in [0, {MAX_COUNTY_MIN_SUPPORT}].")
+    families = _families(args)
+    place_facts = getattr(args, "ny_place_share_facts", None)
+    if NY_PLACE_SHARES_FAMILY in families:
+        if (
+            args.soi_mode != SOI_MODE
+            or "soi" not in families
+            or not {"state", "county"}.issubset(geographies)
+        ):
+            parser.error(
+                "ny_place_shares requires --soi-mode state_county, state and county "
+                "in --geographies, and soi in --families."
+            )
+        if (
+            "materialize" in getattr(args, "stages", ["materialize"])
+            and place_facts is None
+        ):
+            parser.error("Materializing ny_place_shares needs --ny-place-share-facts.")
+    elif place_facts is not None:
+        parser.error("--ny-place-share-facts needs ny_place_shares in --families.")
     _validate_county_facts(args, parser, geographies)
+
+
+def _families(args):
+    return [
+        item.strip()
+        for item in getattr(args, "families", "").split(",")
+        if item.strip()
+    ]
+
+
+def refuse_unmaterialized_ny_place_shares(args, identity):
+    """Refuse a later stage that asks for place shares the checkpoint lacks.
+
+    Only materialize reads the DTF facts and makes the twelve rows. A stage
+    after it that names ``ny_place_shares`` in ``--families`` on a run
+    identity without the facts receipt would label a run with a family it
+    never trained. A stage that leaves the family out of ``--families`` is
+    not refused: the identity's own record stands.
+    """
+
+    if NY_PLACE_SHARES_FAMILY in _families(args) and not identity.get(
+        "ny_place_share_facts"
+    ):
+        raise SystemExit(
+            "The checkpoint was materialized without ny_place_shares. "
+            "Remove ny_place_shares from --families or re-run --stage "
+            "materialize with the family and --ny-place-share-facts."
+        )
 
 
 def prepare_run(args, geographies, populations, *, surface=None):
@@ -2344,9 +2403,8 @@ def prepare_run(args, geographies, populations, *, surface=None):
         raise SystemExit(
             "--soi-mode state_county requires --geographies state,county (cd is optional)."
         )
-    if args.soi_mode == SOI_MODE and "soi" not in {
-        item.strip() for item in args.families.split(",")
-    }:
+    families = _families(args)
+    if args.soi_mode == SOI_MODE and "soi" not in families:
         raise SystemExit("--soi-mode state_county requires soi in --families.")
     if args.soi_mode == SOI_MODE and surface is not None:
         args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
@@ -2365,6 +2423,17 @@ def prepare_run(args, geographies, populations, *, surface=None):
             surface.county_validation_design = county_validation_design(
                 surface.county_facts.rows, populations["county"]
             )
+            if NY_PLACE_SHARES_FAMILY in families:
+                path = getattr(args, "ny_place_share_facts", None)
+                if path is None:
+                    raise ValueError(
+                        "Materializing ny_place_shares needs --ny-place-share-facts."
+                    )
+                facts, receipt = load_ny_place_share_facts(path)
+                surface.ny_place_shares = _target_nesting().ny_place_share_surface(
+                    surface.registry.specs, facts, populations["county"]
+                )
+                args.ny_place_share_facts_receipt = receipt
         except (ValueError, OSError) as error:
             (args.checkpoint_dir / "county_surface.json").write_text(
                 json.dumps({"status": "refused", "error": str(error)})
@@ -2555,6 +2624,10 @@ def attach_surface(surface, materialized, frame, populations, args):
         county = state_county_soi_surface(
             materialized.compiled_specs, facts.rows, populations["county"]
         )
+    place_shares = getattr(surface, "ny_place_shares", None)
+    soi_specs = county.specs
+    if place_shares is not None:
+        soi_specs = (*soi_specs, *place_shares.specs)
     acs = getattr(surface, "acs_households", None)
     if acs is None:
         acs = acs_household_surface(facts.rows, populations["county"])
@@ -2565,7 +2638,7 @@ def attach_surface(surface, materialized, frame, populations, args):
     matrix = split_state_rows(
         materialized.compiled_specs,
         materialized.matrix,
-        county.specs,
+        soi_specs,
         households,
         county_column=column,
     )
@@ -2573,7 +2646,7 @@ def attach_surface(surface, materialized, frame, populations, args):
     # A positive target with only zero household measures is unsupported too.
     empty = [
         spec.name
-        for rows, specs in ((matrix, county.specs), (acs_matrix, acs.specs))
+        for rows, specs in ((matrix, soi_specs), (acs_matrix, acs.specs))
         for index, spec in enumerate(specs)
         if spec.value != 0 and rows.indptr[index] == rows.indptr[index + 1]
     ]
@@ -2582,12 +2655,15 @@ def attach_surface(surface, materialized, frame, populations, args):
         "acs_households": acs.receipt,
         "unsupported_targets": empty,
     }
+    if place_shares is not None:
+        receipt[NY_PLACE_SHARES_FAMILY] = place_shares.receipt
+        surface.soi_receipt[NY_PLACE_SHARES_FAMILY] = place_shares.receipt
     (args.checkpoint_dir / SURFACE_FILENAME).write_text(json.dumps(receipt, indent=2))
     require_support(
         empty,
         capped_smoke=bool(args.allow_partial_geography and args.sample_fraction < 1),
     )
-    county_specs = [*county.specs, *acs.specs]
+    county_specs = [*soi_specs, *acs.specs]
     matrix = sparse.vstack([matrix, acs_matrix], format="csr")
     if empty:
         unsupported = set(empty)
@@ -2649,10 +2725,13 @@ def run_metadata(args, county_holdout):
         ("county_support", "county_support_receipt"),
         ("county_acs_households", "county_acs_households_receipt"),
         ("county_validation", "county_validation_receipt"),
+        ("ny_place_share_facts", "ny_place_share_facts_receipt"),
     ):
         receipt = getattr(args, attribute, None)
         if receipt is not None:
             metadata[key] = receipt
+    if "ny_place_share_facts" in metadata:
+        metadata["families"] = _families(args)
     return metadata
 
 
@@ -2924,6 +3003,8 @@ def refresh_recipe(command, materialize_rss):
             " --county-facts <county-facts.jsonl>"
             f" --county-facts-sha256 {facts['facts_sha256']}"
         )
+    if materialize_rss.get("ny_place_share_facts"):
+        command += " --ny-place-share-facts <ny-place-share-facts.jsonl>"
     # A run without a support receipt moved no household (the step was off,
     # or the run predates it), so its replay must turn the step off too.
     support = materialize_rss.get("county_support") or {}
@@ -2950,7 +3031,8 @@ def loss_row_mapping(specs):
     Each county concept shares one budget across its state's counties, so
     adding thousands of counties does not multiply its loss budget. ACS
     household rows are counts; each state households parent has its own
-    budget, as each state population row does.
+    budget, as each state population row does. The two New York DTF cells
+    share one budget per band and measure in their own family.
     """
     from microcosm.build.us_runtime import target_loss_weights as weighting
 
@@ -2970,7 +3052,11 @@ def loss_row_mapping(specs):
             return (basis(spec), spec.entity, spec.period, spec.family, spec.name)
         if not _is_county(spec):
             return base.concept_budget_key(spec)
-        code = spec.metadata["county_fips"]
+        state = (
+            spec.metadata["state_fips"]
+            if spec.family == NY_PLACE_SHARES_FAMILY
+            else spec.metadata["county_fips"][:2]
+        )
         concept = spec.metadata.get(PARENT_KEY, "resident_population")
         return (
             basis(spec),
@@ -2978,7 +3064,7 @@ def loss_row_mapping(specs):
             spec.period,
             spec.family,
             "county",
-            code[:2],
+            state,
             concept,
         )
 

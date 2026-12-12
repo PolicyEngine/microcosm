@@ -40,9 +40,10 @@ from microcosm.build.cross_grain import CrossGrainBridgeSelector
 
 US_CROSS_GRAIN_DECLARATIONS_RESOURCE = "cross_grain_declarations.json"
 
-#: The four passes of the local build, by their declared id.
+#: The passes of the local build, by their declared id.
 DISTRICT_SOI = "historic_table_2_state_vs_district_file"
 COUNTY_SOI = "state_soi_vs_county_file"
+NY_PLACE_SHARES = "historic_table_2_ny_vs_dtf_places"
 COUNTY_ACS_HOUSEHOLDS = "acs_households_state_is_the_county_sum"
 COUNTY_POPULATION = "ladder_population_state_vs_county"
 #: The pass of the compile, which every build runs: the state rows of a
