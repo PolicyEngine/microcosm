@@ -5,6 +5,12 @@ maps its native relationships onto those same codes before unit construction.
 ``age`` and ``is_female`` are the carried model inputs. No engine calculation
 or tax-unit filing decision enters this household classification.
 
+A family household needs a code-1 householder and someone on the roster related
+to them by birth, marriage or adoption (:data:`_RELATIVE_CODES`). The ACS loader
+also gives code 1 to a householder whose only other member is a foster child,
+because tax-unit construction reads that code; Census counts that household as
+nonfamily. Every code-1 household in the Census ASEC files has such a relative.
+
 ACS group-quarters records are one-person placeholders, not households.
 Source ``TYPEHUGQ`` and ASEC ``HRHTYPE`` exclude group quarters before the
 householder check; ASEC group quarters may contain multiple people and a
@@ -56,6 +62,11 @@ __all__ = [
 ]
 
 HOUSEHOLD_TYPE_MATERIALIZER = "household_type"
+
+#: The ``A_EXPRRP`` codes of a person related to the householder by birth,
+#: marriage or adoption: husband, wife, own child, grandchild, parent, sibling
+#: and other relative. Foster children (11) and codes 12 to 14 are nonrelatives.
+_RELATIVE_CODES = (3, 4, 5, 7, 8, 9, 10)
 
 #: The label of a household that carries neither TYPEHUGQ nor HRHTYPE.
 ROSTER_FALLBACK = "roster_fallback"
@@ -154,7 +165,8 @@ def household_type_household_values(
             "Household-type targets require exactly one householder in each "
             f"household; invalid household ids: {bad}."
         )
-    family = in_household & (count(relationship == 1) == 1)
+    has_relative = count(np.isin(relationship, _RELATIVE_CODES)) > 0
+    family = in_household & (count(relationship == 1) == 1) & has_relative
     spouse = count(np.isin(relationship, [3, 4])) > 0
     female_head = count(head & female) == 1
     married = family & spouse

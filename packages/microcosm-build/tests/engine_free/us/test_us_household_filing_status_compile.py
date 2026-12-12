@@ -351,19 +351,22 @@ def test_soi_status_partition_supersedes_only_national_ht2_ctc_totals() -> None:
     receipt = us_fiscal_target_exclusion_receipt(facts)
     excluded = receipt["rules"]["all_vintage_reviewed_exclusion"]["source_record_ids"]
     assert all(fact["lineage"]["source_record_id"] in excluded for fact in older)
-    requirement = next(
-        requirement
-        for requirement in US_FISCAL_TARGET_COVERAGE_REQUIREMENTS
-        if requirement.requirement_id == "ctc_total"
-    )
-    assert target_profile_coverage_gate(registry.specs, [requirement]).passed
-    amounts = [
-        spec
-        for spec in registry.specs
-        if spec.metadata.get("ledger_layout_record_set_id")
-        == "irs_soi.ty2023.table_1_3.filing_status_ctc_amount"
-    ]
-    assert len(amounts) == 4
-    for missing in amounts:
-        partial = [spec for spec in registry.specs if spec.name != missing.name]
-        assert not target_profile_coverage_gate(partial, [requirement]).passed
+    for requirement_id, record_set in (
+        ("ctc_total", "irs_soi.ty2023.table_1_3.filing_status_ctc_amount"),
+        ("ctc_claims", "irs_soi.ty2023.table_1_3.filing_status_ctc_returns"),
+    ):
+        requirement = next(
+            requirement
+            for requirement in US_FISCAL_TARGET_COVERAGE_REQUIREMENTS
+            if requirement.requirement_id == requirement_id
+        )
+        assert target_profile_coverage_gate(registry.specs, [requirement]).passed
+        cells = [
+            spec
+            for spec in registry.specs
+            if spec.metadata.get("ledger_layout_record_set_id") == record_set
+        ]
+        assert len(cells) == 4
+        for missing in cells:
+            partial = [spec for spec in registry.specs if spec.name != missing.name]
+            assert not target_profile_coverage_gate(partial, [requirement]).passed

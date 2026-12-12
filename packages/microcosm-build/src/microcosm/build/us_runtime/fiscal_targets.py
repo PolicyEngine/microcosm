@@ -6400,6 +6400,24 @@ US_FISCAL_TARGET_COVERAGE_REQUIREMENTS: tuple[TargetCoverageRequirement, ...] = 
         ),
     ),
     TargetCoverageRequirement(
+        requirement_id="ctc_claims",
+        label="Nonrefundable Child Tax Credit claims by filing status",
+        accepted_families=("irs_soi",),
+        required_metadata=(
+            ("source_measure_id", "ctc_claims"),
+            (
+                "ledger_layout_record_set_id",
+                "irs_soi.ty2023.table_1_3.filing_status_ctc_returns",
+            ),
+            ("ledger_geography_level", "country"),
+        ),
+        min_matches=4,
+        notes=(
+            "The claim counts of the same four statuses; they replace the "
+            "national Historic Table 2 claim count."
+        ),
+    ),
+    TargetCoverageRequirement(
         requirement_id="aca_marketplace",
         label="ACA marketplace spending and enrollment",
         accepted_families=("cms_aca",),

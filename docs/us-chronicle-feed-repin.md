@@ -203,13 +203,13 @@ leaves.
   24 targets join, the 8 national ACS household-type estimates and the 16
   Table 1.3 cells, and 2 leave, the Historic Table 2 US credit count and
   amount; the other 27,390 targets keep their names, values and metadata.
-  `full` binds 27,414 targets and `national_state` 6,427. Neither registry
-  compiles with main's declarations alone: the 51 state SNAP persons rows of
-  microcosm#1843 have no control and no declared relation to their US row, so
-  the target invariants (I2) refuse them, on main's feed as on this one. Both
-  were compiled with the subset relation that
-  `us/cross_grain_declarations.json` declares for them, so both hold the 52
-  SNAP persons rows, which main's pinned counts (27,340 and 6,353) never held.
+  `full` binds 27,414 targets and `national_state` 6,427. At `8796cfaa83`,
+  main's own declarations compiled neither registry: the 51 state SNAP persons
+  rows of microcosm#1843 had no control and no declared relation to their US
+  row, so the target invariants (I2) refused them. Both were compiled with the
+  subset relation that `us/cross_grain_declarations.json` declares, so both
+  hold the 52 SNAP persons rows. Main has declared that relation since
+  (`4ee5bad250`) and pins 27,392, its side of this comparison, and 6,405.
   In `national_state` the two state credit families of Historic Table 2 have
   no US row of their own key now, so `test_us_fiscal_targets.py` checks their
   sums against the sum of the four Table 1.3 statuses: on this feed the

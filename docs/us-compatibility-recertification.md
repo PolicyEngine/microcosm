@@ -173,7 +173,10 @@ from the H5, so both engines weigh the same rows identically. The rules:
   measure implies. The drift refuses any unscored exact critical row, even
   when its siblings score the same requirement. A drift certified before the
   Table 4.3 row was scored, for a parent that carries the row, attests
-  definitions that leave it unscored, so it no longer recomputes.
+  definitions that leave it unscored, so it no longer recomputes. The one
+  published recertification (`…-recert-pe-us-2.90.4-r085672fa9`) had already
+  stopped recomputing: it attests 44 metrics, and the definitions gave 45 for
+  its parent before this row and 46 with it.
 - **Population aggregates are refused.** A batch engine that computed one of
   the release tool's population-aggregate formulas refuses
   (`POPULATION_AGGREGATE_VARIABLES`).

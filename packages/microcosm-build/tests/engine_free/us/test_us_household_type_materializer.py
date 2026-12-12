@@ -13,6 +13,7 @@ import pytest
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.us_runtime.acs_pums import _with_structural_columns
 from microcosm.build.us_runtime.household_type_targets import (
     HOUSEHOLD_TYPE_MATERIALIZER,
     HouseholdUniverseFallbackWarning,
@@ -125,6 +126,76 @@ def test_own_children_excludes_adults_ever_married_and_other_relations() -> None
     np.testing.assert_array_equal(
         _values(frame, "male_householder_no_spouse", "with_own_children_under_18"),
         [0, 0, 0, 0, 1],
+    )
+
+
+@pytest.mark.parametrize("relative", [3, 4, 5, 7, 8, 9, 10])
+def test_each_relative_makes_a_family(relative: int) -> None:
+    frame = _frame([[(1, 5, 40, True), (relative, 7, 30, False)]])
+    np.testing.assert_array_equal(_values(frame, "family"), [1])
+
+
+@pytest.mark.parametrize("nonrelative", [11, 12, 13, 14])
+def test_a_code_1_householder_without_a_relative_is_not_a_family(
+    nonrelative: int,
+) -> None:
+    frame = _frame([[(1, 5, 40, True), (nonrelative, 7, 9, False)], [(1, 5, 40, True)]])
+    for kind, expected in (
+        ("family", [0, 0]),
+        ("female_householder_no_spouse", [0, 0]),
+        ("nonfamily", [1, 1]),
+        ("householder_not_living_alone", [1, 0]),
+        ("householder_living_alone", [0, 1]),
+    ):
+        np.testing.assert_array_equal(_values(frame, kind), expected)
+
+
+def test_acs_foster_child_alone_does_not_make_a_family() -> None:
+    # RELSHIPP 20 householder, 25 biological child, 34 roommate, 35 foster child.
+    rosters = {1: (20, 35), 2: (20, 25, 35), 3: (20, 34), 4: (20,)}
+    native = pd.DataFrame(
+        [
+            {
+                "household_id": household,
+                "SPORDER": line,
+                "RELSHIPP": relationship,
+                "AGEP": 44 if relationship in (20, 34) else 9,
+                "SEX": 2,
+                "MAR": 3 if relationship in (20, 34) else 5,
+            }
+            for household, roster in rosters.items()
+            for line, relationship in enumerate(roster, start=1)
+        ]
+    )
+    person = _with_structural_columns(native)
+    heads = person.loc[person.RELSHIPP == 20].set_index("household_id").A_EXPRRP
+    assert heads.to_dict() == {1: 1, 2: 1, 3: 2, 4: 2}
+    frame = _Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_household_id": person.household_id,
+                    "A_EXPRRP": person.A_EXPRRP,
+                    "A_MARITL": person.A_MARITL,
+                    "age": person.AGEP,
+                    "is_female": person.SEX == 2,
+                }
+            ),
+            "household": pd.DataFrame(
+                {"household_id": list(rosters), "TYPEHUGQ": [1, 1, 1, 1]}
+            ),
+        }
+    )
+    for kind, expected in (
+        ("family", [0, 1, 0, 0]),
+        ("female_householder_no_spouse", [0, 1, 0, 0]),
+        ("householder_not_living_alone", [1, 0, 1, 0]),
+        ("householder_living_alone", [0, 0, 0, 1]),
+    ):
+        np.testing.assert_array_equal(_values(frame, kind), expected)
+    np.testing.assert_array_equal(
+        _values(frame, "female_householder_no_spouse", "with_own_children_under_18"),
+        [0, 1, 0, 0],
     )
 
 
@@ -960,7 +1031,8 @@ def _pandas_indicators(frame: _Frame) -> np.ndarray:
             continue
         members = people.loc[people.person_household_id == household.household_id]
         reference = members.loc[members.A_EXPRRP.isin([1, 2])].iloc[0]
-        family = reference.A_EXPRRP == 1
+        related = members.A_EXPRRP.between(3, 10).any()
+        family = reference.A_EXPRRP == 1 and related
         married = family and members.A_EXPRRP.isin([3, 4]).any()
         other_male = family and not married and not reference.is_female
         other_female = family and not married and reference.is_female

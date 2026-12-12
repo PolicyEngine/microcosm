@@ -57,14 +57,17 @@ with its reason. The 2023 ACS reviewed exclusion remains separate from these
 
 ## Existing constraints and overlap
 
-The baseline Route A `national_state` surface binds 6,102 targets after CMS
-Medicaid substitutions, with dollar aging enabled and the optional FSA family
-disabled. Its full surface has 33,250 targets; district selection removes
-27,148. The new surface binds 6,124 targets (33,272 before district
-selection): 24 additions replace two superseded national CTC aggregates,
-a net increase of 22. All other target names, values and metadata stay
-unchanged. No existing target counts all households, household types or a
-specific filing status.
+On the pinned feed (Chronicle `00151520` with the eight record sets), the
+national compile binds 27,414 targets and the `national_state` surface 6,427;
+main binds 27,392 and 6,405. The 24 additions replace two superseded national
+CTC aggregates, a net increase of 22. All other target names, values and
+metadata stay unchanged. No existing target counts all households, household
+types or a specific filing status.
+
+The table records the overlap review of 12 November 2026, on the feed pinned
+that day, where `national_state` went from 6,102 targets to 6,124. Some of its
+Historic Table 2 rows have since moved to tax year 2023
+([feed re-pin](us-chronicle-feed-repin.md)).
 
 | Existing record sets | Cells and geography | Source period | Relation to new cells |
 | --- | --- | --- | --- |
@@ -86,22 +89,23 @@ different totals (38,069,010 TY2022 claims versus 38,949,527 TY2023 claims),
 so retaining both would create conflicting constraints. The newer status
 partition replaces these two aggregates. This corrects the design's missing
 overlap and explains why the net count increase is 22 rather than 24.
-The profile gate now requires all four national Table 1.3 CTC amount cells.
+The profile gate now requires all four national Table 1.3 CTC amount cells and
+all four claim cells.
 The existing CTC critical-fit selectors cover each new status count and
 amount, keeping their default 15% tolerance and the older names for
 historical releases. The incumbent-improvement rule lets a row past 15% pass
-only if three things hold: the incumbent release carries the same row with
-the same target, the new fit improves on the incumbent's, and the new error
-is within the 25% hard stop. No incumbent carries the status rows yet, so the
-first release that binds them must fit each one within 15%.
+only if three things hold: the incumbent diagnostics passed to the release
+carry the same row with the same target, the new fit improves on the
+incumbent's, and the new error is within the 25% hard stop. Diagnostics
+written by a release before this change have no status rows, so against them
+each status must fit within 15%. An incumbent rescored on this target surface
+does carry them, and then the exception applies.
 
 The state Historic Table 2 CTC count and amount cells
 (`irs_soi.ty2022.historic_table_2.state_broad.<postal>.all.ctc_claims` and
-`.ctc_amount`) split the same vectors by state, and they stay bound. Their 51
-claim cells sum to 37,955,640, 2.6% below the status cells' 38,949,527. The
-retired national cell was 0.3% above the states. Aged to 2024, the state
-amounts sum to $92.56 billion and the status cells to $91.78 billion: here
-the states are 0.85% higher, the opposite direction. The ACS-local lane
+`.ctc_amount`) split the same vectors by state, and they stay bound. On the
+pinned feed the states sum to 0.986 of the four statuses' claims and 0.989 of
+their amount; `test_us_fiscal_targets.py` checks both sums. The ACS-local lane
 selects the same state cells as targets, so retiring or rebasing them here
 would change that lane's targets. This change keeps them and leaves that
 choice to the re-pin that moves both Chronicle pins together. The state
@@ -117,9 +121,15 @@ table's `household_id`. It raises for missing columns, missing parent
 households, invalid codes or anything other than one householder per housing
 household. It uses observed inputs without a microsimulation.
 
-CPS relationship codes 1 and 2 identify the householder; code 1 declares a
-family household. Codes 3 and 4 identify a spouse present. A family with a
-spouse is married-couple; other families split by the householder's sex. One
+CPS relationship codes 1 and 2 identify the householder. A family household
+has a code-1 householder and at least one relative on its roster (codes 3 to 5
+and 7 to 10). The roster check matters for ACS records only: the ACS loader
+gives code 1 to a householder whose only other member is a foster child, whom
+Census counts as a nonrelative. In the Census ASEC person files for income
+years 2022 to 2024, all 113,697 households with a code-1 householder have a
+relative, so the check changes none of them. Codes 3 and 4 identify a spouse
+present. A family with a spouse is married-couple; other families split by the
+householder's sex. One
 member identifies living alone. An own child has relationship code 5, age
 under 18 and marital-status code 7 (never married). The module also provides
 nonfamily and child-presence complements for checking partitions. A state
@@ -224,6 +234,9 @@ apply. Changing three calls and binding the total is the smaller change that
 also handles group quarters correctly: a single conserved total over all
 household-table rows cannot imply a housing-unit count while group-quarters
 placeholders carry positive weights. No new conserved total enters the solve.
+`us/spec/calibration.yaml` still says `mass: conserve`, the only value its
+schema allows. The release takes its mass policy from the release tool, not
+from that file; updating the contract and its schema is a separate change.
 
 Route A restores the publisher's `A_EXPRRP` from all three pinned Census
 ASEC person archives before relationship recoding (`asec_pool._prepare_year_input`).
