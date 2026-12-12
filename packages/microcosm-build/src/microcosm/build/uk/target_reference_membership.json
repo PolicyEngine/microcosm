@@ -1,11 +1,11 @@
 {
-  "source_fact_feed": "chronicle-uk-81caed7-consumer-facts",
+  "source_fact_feed": "chronicle-uk-e4d46c9-consumer-facts",
   "target_period": 2025,
-  "candidate_count": 1747,
-  "contract_target_count": 591,
-  "active_reference_count": 1710,
+  "candidate_count": 1758,
+  "contract_target_count": 602,
+  "active_reference_count": 1721,
   "status_counts": {
-    "active": 1710,
+    "active": 1721,
     "signed_excluded": 37
   },
   "geography_pins": {
@@ -186,6 +186,14 @@
       "geography_id": "S92000003"
     },
     "hmrc.pris.expenses.scotland": {
+      "geography_level": "country",
+      "geography_id": "S92000003"
+    },
+    "hmrc.spi_scotland_property.taxpayers": {
+      "geography_level": "country",
+      "geography_id": "S92000003"
+    },
+    "hmrc.spi_scotland_property.amount": {
       "geography_level": "country",
       "geography_id": "S92000003"
     },
@@ -2286,6 +2294,10 @@
     "dwp.uc.people_aged_16_to_24": {
       "geography_level": "country",
       "geography_id": "K03000001"
+    },
+    "dwp.uc.people_aged_16_to_24_lcwra_element": {
+      "geography_level": "country",
+      "geography_id": "K04000001"
     },
     "dwp.uc.people_aged_16_to_21": {
       "geography_level": "country",
@@ -4663,6 +4675,14 @@
       "geography_level": "country",
       "geography_id": "E92000001"
     },
+    "dwp.pip.cases_england_aged_16_to_24_daily_living_enhanced": {
+      "geography_level": "country",
+      "geography_id": "E92000001"
+    },
+    "dwp.pip.cases_england_aged_16_to_24_mobility_enhanced": {
+      "geography_level": "country",
+      "geography_id": "E92000001"
+    },
     "dwp.pip.cases_england_aged_25_to_34": {
       "geography_level": "country",
       "geography_id": "E92000001"
@@ -5858,6 +5878,30 @@
     "ons.paye_rti.employees_aged_18_to_24": {
       "geography_level": "country",
       "geography_id": "K02000001"
+    },
+    "ons.paye_rti.pay_aged_18_to_24": {
+      "geography_level": "country",
+      "geography_id": "K02000001"
+    },
+    "microcosm.centax_childcare_parents.ani_50k_to_80k": {
+      "geography_level": "country",
+      "geography_id": "E92000001"
+    },
+    "microcosm.centax_childcare_parents.ani_80k_to_120k": {
+      "geography_level": "country",
+      "geography_id": "E92000001"
+    },
+    "microcosm.centax_childcare_parents.ani_120k_to_200k": {
+      "geography_level": "country",
+      "geography_id": "E92000001"
+    },
+    "microcosm.centax_childcare_parents.female_ani_80k_to_150k": {
+      "geography_level": "country",
+      "geography_id": "E92000001"
+    },
+    "microcosm.centax_childcare_parents.london_ani_80k_to_150k": {
+      "geography_level": "country",
+      "geography_id": "E92000001"
     }
   },
   "genuine_sum_residue": [
@@ -7129,6 +7173,22 @@
       "index": "policyengine_uk_parameter:gov.economic_assumptions.indices.obr.per_capita.gdp",
       "factor": "1.04619858745326",
       "value_before_uprating": "1290000000.0"
+    },
+    {
+      "name": "hmrc.spi_scotland_property.taxpayers",
+      "from": "2023",
+      "to": "2025",
+      "index": "hmrc.itl_2026.taxpayer_count_growth_all_bands",
+      "factor": "1.07629427792916",
+      "value_before_uprating": "134100.0"
+    },
+    {
+      "name": "hmrc.spi_scotland_property.amount",
+      "from": "2023",
+      "to": "2025",
+      "index": "hmrc.itl_2026.total_income_growth_all_bands",
+      "factor": "1.13398692810458",
+      "value_before_uprating": "1344000000.0"
     },
     {
       "name": "hmrc.scottish_income_tax.nsnd_outturn",
@@ -15412,6 +15472,46 @@
         }
       ]
     },
+    "hmrc.spi_scotland_property.taxpayers": {
+      "status": "active",
+      "candidates": [
+        {
+          "name": "hmrc.spi_scotland_property.taxpayers",
+          "status": "active",
+          "matched_fact_count_overall": 394,
+          "matched_fact_count_at_or_before_period": 394,
+          "resolved_period": 2025,
+          "resolved_value": 144331.06267029973,
+          "resolved_fact_period": "2023",
+          "resolved_fact_key": "ledger_aggregate_fact_v2_96adef83d296badaed3ebcd6",
+          "uprating": {
+            "index": "hmrc.itl_2026.taxpayer_count_growth_all_bands",
+            "factor": "1.07629427792916",
+            "value_before_uprating": "134100.0"
+          }
+        }
+      ]
+    },
+    "hmrc.spi_scotland_property.amount": {
+      "status": "active",
+      "candidates": [
+        {
+          "name": "hmrc.spi_scotland_property.amount",
+          "status": "active",
+          "matched_fact_count_overall": 394,
+          "matched_fact_count_at_or_before_period": 394,
+          "resolved_period": 2025,
+          "resolved_value": 1524078431.372549,
+          "resolved_fact_period": "2023",
+          "resolved_fact_key": "ledger_aggregate_fact_v2_25aabda85670029e3a033042",
+          "uprating": {
+            "index": "hmrc.itl_2026.total_income_growth_all_bands",
+            "factor": "1.13398692810458",
+            "value_before_uprating": "1344000000.0"
+          }
+        }
+      ]
+    },
     "hmrc.scottish_income_tax.nsnd_outturn": {
       "status": "active",
       "candidates": [
@@ -22992,6 +23092,21 @@
           "resolved_value": 762585.25,
           "resolved_fact_period": "2025-11",
           "resolved_fact_key": "ledger_aggregate_fact_v2_ea8ee2e36ab0a4b64af8b01f"
+        }
+      ]
+    },
+    "dwp.uc.people_aged_16_to_24_lcwra_element": {
+      "status": "active",
+      "candidates": [
+        {
+          "name": "dwp.uc.people_aged_16_to_24_lcwra_element",
+          "status": "active",
+          "matched_fact_count_overall": 2,
+          "matched_fact_count_at_or_before_period": 2,
+          "resolved_period": 2025,
+          "resolved_value": 176000.0,
+          "resolved_fact_period": "2025",
+          "resolved_fact_key": "ledger_aggregate_fact_v2_22db2044adca8add76d96f18"
         }
       ]
     },
@@ -33873,6 +33988,38 @@
         }
       ]
     },
+    "dwp.pip.cases_england_aged_16_to_24_daily_living_enhanced": {
+      "status": "active",
+      "candidates": [
+        {
+          "name": "dwp.pip.cases_england_aged_16_to_24_daily_living_enhanced",
+          "status": "active",
+          "matched_fact_count_overall": 8,
+          "matched_fact_count_at_or_before_period": 8,
+          "matched_fact_count_in_source_window": 8,
+          "resolved_period": 2025,
+          "resolved_value": 302776.25,
+          "resolved_fact_period": "2025-10",
+          "resolved_fact_key": "ledger_aggregate_fact_v2_0fc4408172cf623431f6a0cf"
+        }
+      ]
+    },
+    "dwp.pip.cases_england_aged_16_to_24_mobility_enhanced": {
+      "status": "active",
+      "candidates": [
+        {
+          "name": "dwp.pip.cases_england_aged_16_to_24_mobility_enhanced",
+          "status": "active",
+          "matched_fact_count_overall": 8,
+          "matched_fact_count_at_or_before_period": 8,
+          "matched_fact_count_in_source_window": 8,
+          "resolved_period": 2025,
+          "resolved_value": 239924.0,
+          "resolved_fact_period": "2025-10",
+          "resolved_fact_key": "ledger_aggregate_fact_v2_956cd74542165a81aaf41ed4"
+        }
+      ]
+    },
     "dwp.pip.cases_england_aged_25_to_34": {
       "status": "active",
       "candidates": [
@@ -35210,7 +35357,7 @@
           "geography_level": "region",
           "geography_id": "E12000001",
           "resolved_period": 2025,
-          "resolved_value": 2508.423,
+          "resolved_value": 2202.063,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_b03a4ec52ec0c9565edac4b1"
         },
@@ -35222,7 +35369,7 @@
           "geography_level": "region",
           "geography_id": "E12000002",
           "resolved_period": 2025,
-          "resolved_value": 27590.583,
+          "resolved_value": 24220.879,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_9ce69fbe57a958c7261ab7cf"
         },
@@ -35234,7 +35381,7 @@
           "geography_level": "region",
           "geography_id": "E12000003",
           "resolved_period": 2025,
-          "resolved_value": 13978.44,
+          "resolved_value": 12271.22,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_e4d769248444769ade02aa6d"
         },
@@ -35246,7 +35393,7 @@
           "geography_level": "region",
           "geography_id": "E12000004",
           "resolved_period": 2025,
-          "resolved_value": 14399.878,
+          "resolved_value": 12641.186,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_238503be7e78f1e937aef7b4"
         },
@@ -35258,7 +35405,7 @@
           "geography_level": "region",
           "geography_id": "E12000005",
           "resolved_period": 2025,
-          "resolved_value": 22286.116,
+          "resolved_value": 19564.26,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_5f9ed974b2ece753972365ca"
         },
@@ -35270,7 +35417,7 @@
           "geography_level": "region",
           "geography_id": "E12000006",
           "resolved_period": 2025,
-          "resolved_value": 87553.535,
+          "resolved_value": 76860.411,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_5707c15e495e807c1686cb94"
         },
@@ -35282,7 +35429,7 @@
           "geography_level": "region",
           "geography_id": "E12000007",
           "resolved_period": 2025,
-          "resolved_value": 272832.635,
+          "resolved_value": 239510.93,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_156bccd00e9cec62166a9e88"
         },
@@ -35294,7 +35441,7 @@
           "geography_level": "region",
           "geography_id": "E12000008",
           "resolved_period": 2025,
-          "resolved_value": 213894.568,
+          "resolved_value": 187771.111,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_7ef4386e72c69ccf5933a2e5"
         },
@@ -35306,7 +35453,7 @@
           "geography_level": "region",
           "geography_id": "E12000009",
           "resolved_period": 2025,
-          "resolved_value": 56970.627,
+          "resolved_value": 50012.667,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_bdf55c1f40906b6efbccd201"
         },
@@ -35318,7 +35465,7 @@
           "geography_level": "country",
           "geography_id": "W92000004",
           "resolved_period": 2025,
-          "resolved_value": 5536.777,
+          "resolved_value": 4860.557,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_d73dfb5397660cf66b81fb30"
         }
@@ -35335,7 +35482,7 @@
           "geography_level": "region",
           "geography_id": "E12000001",
           "resolved_period": 2025,
-          "resolved_value": 561.168,
+          "resolved_value": 492.631,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_2d562db0705dcfd7c711f22c"
         },
@@ -35347,7 +35494,7 @@
           "geography_level": "region",
           "geography_id": "E12000002",
           "resolved_period": 2025,
-          "resolved_value": 7260.132,
+          "resolved_value": 6373.435,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_2afddad22f617acbef35a544"
         },
@@ -35359,7 +35506,7 @@
           "geography_level": "region",
           "geography_id": "E12000003",
           "resolved_period": 2025,
-          "resolved_value": 2749.871,
+          "resolved_value": 2414.022,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_0777959e037d4782d4fa100d"
         },
@@ -35371,7 +35518,7 @@
           "geography_level": "region",
           "geography_id": "E12000004",
           "resolved_period": 2025,
-          "resolved_value": 2969.626,
+          "resolved_value": 2606.938,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_b0d08c1ff159605d18eeeeca"
         },
@@ -35383,7 +35530,7 @@
           "geography_level": "region",
           "geography_id": "E12000005",
           "resolved_period": 2025,
-          "resolved_value": 4734.944,
+          "resolved_value": 4156.654,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_775e7d7af5c3617e40ccba90"
         },
@@ -35395,7 +35542,7 @@
           "geography_level": "region",
           "geography_id": "E12000006",
           "resolved_period": 2025,
-          "resolved_value": 25742.084,
+          "resolved_value": 22598.141,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_c4cbe34b5816c8a000a9495b"
         },
@@ -35407,7 +35554,7 @@
           "geography_level": "region",
           "geography_id": "E12000007",
           "resolved_period": 2025,
-          "resolved_value": 117626.39,
+          "resolved_value": 103260.397,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_0f81618a69c84a40d82ae923"
         },
@@ -35419,7 +35566,7 @@
           "geography_level": "region",
           "geography_id": "E12000008",
           "resolved_period": 2025,
-          "resolved_value": 70261.709,
+          "resolved_value": 61680.478,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_c91b82f5ac56254630cec320"
         },
@@ -35431,7 +35578,7 @@
           "geography_level": "region",
           "geography_id": "E12000009",
           "resolved_period": 2025,
-          "resolved_value": 15568.651,
+          "resolved_value": 13667.214,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_171c7a46883e0e63fb44887c"
         },
@@ -35443,7 +35590,7 @@
           "geography_level": "country",
           "geography_id": "W92000004",
           "resolved_period": 2025,
-          "resolved_value": 898.854,
+          "resolved_value": 789.075,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_334d2832ce44aabf02a0145c"
         }
@@ -35471,7 +35618,7 @@
           "geography_level": "region",
           "geography_id": "E12000002",
           "resolved_period": 2025,
-          "resolved_value": 2887.107,
+          "resolved_value": 2534.498,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_7ac98edba2bb6dd8d19f9a03"
         },
@@ -35483,7 +35630,7 @@
           "geography_level": "region",
           "geography_id": "E12000003",
           "resolved_period": 2025,
-          "resolved_value": 906.521,
+          "resolved_value": 795.805,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_e50454cee6faf4012ed6dc88"
         },
@@ -35495,7 +35642,7 @@
           "geography_level": "region",
           "geography_id": "E12000004",
           "resolved_period": 2025,
-          "resolved_value": 962.333,
+          "resolved_value": 844.801,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_37db545bad6d46c5d2c0248d"
         },
@@ -35507,7 +35654,7 @@
           "geography_level": "region",
           "geography_id": "E12000005",
           "resolved_period": 2025,
-          "resolved_value": 1482.074,
+          "resolved_value": 1301.065,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_15fa7ed31c8417531483ef28"
         },
@@ -35519,7 +35666,7 @@
           "geography_level": "region",
           "geography_id": "E12000006",
           "resolved_period": 2025,
-          "resolved_value": 9847.844,
+          "resolved_value": 8645.103,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_c903067e3b07e8637b8bd1e1"
         },
@@ -35531,7 +35678,7 @@
           "geography_level": "region",
           "geography_id": "E12000007",
           "resolved_period": 2025,
-          "resolved_value": 63281.388,
+          "resolved_value": 55552.68,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_65c2ba2daeadd9dac0afd229"
         },
@@ -35543,7 +35690,7 @@
           "geography_level": "region",
           "geography_id": "E12000008",
           "resolved_period": 2025,
-          "resolved_value": 29996.104,
+          "resolved_value": 26332.608,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_a5e976127890e285a7a39884"
         },
@@ -35555,7 +35702,7 @@
           "geography_level": "region",
           "geography_id": "E12000009",
           "resolved_period": 2025,
-          "resolved_value": 6354.494,
+          "resolved_value": 5578.404,
           "resolved_fact_period": "2025",
           "resolved_fact_key": "microcosm_derived_fact_high_value_home_stock_v1_dbbcaaaea62239c39f027c4c"
         },
@@ -37905,6 +38052,97 @@
           "resolved_fact_key": "ledger_aggregate_fact_v2_569f37e19583cbcc489dbf2e"
         }
       ]
+    },
+    "ons.paye_rti.pay_aged_18_to_24": {
+      "status": "active",
+      "candidates": [
+        {
+          "name": "ons.paye_rti.pay_aged_18_to_24",
+          "status": "active",
+          "matched_fact_count_overall": 24,
+          "matched_fact_count_at_or_before_period": 24,
+          "matched_fact_count_in_source_window": 24,
+          "resolved_period": 2025,
+          "resolved_value": 75853593264.0,
+          "resolved_fact_period": "2025-12",
+          "resolved_fact_key": "ledger_aggregate_fact_v2_9e20bbd11c08e48d759e07de"
+        }
+      ]
+    },
+    "microcosm.centax_childcare_parents.ani_50k_to_80k": {
+      "status": "active",
+      "candidates": [
+        {
+          "name": "microcosm.centax_childcare_parents.ani_50k_to_80k",
+          "status": "active",
+          "matched_fact_count_overall": 1,
+          "matched_fact_count_at_or_before_period": 1,
+          "resolved_period": 2025,
+          "resolved_value": 205212.584,
+          "resolved_fact_period": "2025",
+          "resolved_fact_key": "microcosm_derived_fact_centax_childcare_parents_v1_d0a4f4a79c439e3222f10172"
+        }
+      ]
+    },
+    "microcosm.centax_childcare_parents.ani_80k_to_120k": {
+      "status": "active",
+      "candidates": [
+        {
+          "name": "microcosm.centax_childcare_parents.ani_80k_to_120k",
+          "status": "active",
+          "matched_fact_count_overall": 1,
+          "matched_fact_count_at_or_before_period": 1,
+          "resolved_period": 2025,
+          "resolved_value": 78751.175,
+          "resolved_fact_period": "2025",
+          "resolved_fact_key": "microcosm_derived_fact_centax_childcare_parents_v1_0bbe969a4232bd47960ab374"
+        }
+      ]
+    },
+    "microcosm.centax_childcare_parents.ani_120k_to_200k": {
+      "status": "active",
+      "candidates": [
+        {
+          "name": "microcosm.centax_childcare_parents.ani_120k_to_200k",
+          "status": "active",
+          "matched_fact_count_overall": 1,
+          "matched_fact_count_at_or_before_period": 1,
+          "resolved_period": 2025,
+          "resolved_value": 34514.959,
+          "resolved_fact_period": "2025",
+          "resolved_fact_key": "microcosm_derived_fact_centax_childcare_parents_v1_c230adc0ce149f0b98da6684"
+        }
+      ]
+    },
+    "microcosm.centax_childcare_parents.female_ani_80k_to_150k": {
+      "status": "active",
+      "candidates": [
+        {
+          "name": "microcosm.centax_childcare_parents.female_ani_80k_to_150k",
+          "status": "active",
+          "matched_fact_count_overall": 1,
+          "matched_fact_count_at_or_before_period": 1,
+          "resolved_period": 2025,
+          "resolved_value": 26055.201,
+          "resolved_fact_period": "2025",
+          "resolved_fact_key": "microcosm_derived_fact_centax_childcare_parents_v1_a46422479b671c651ef9950e"
+        }
+      ]
+    },
+    "microcosm.centax_childcare_parents.london_ani_80k_to_150k": {
+      "status": "active",
+      "candidates": [
+        {
+          "name": "microcosm.centax_childcare_parents.london_ani_80k_to_150k",
+          "status": "active",
+          "matched_fact_count_overall": 1,
+          "matched_fact_count_at_or_before_period": 1,
+          "resolved_period": 2025,
+          "resolved_value": 28047.888,
+          "resolved_fact_period": "2025",
+          "resolved_fact_key": "microcosm_derived_fact_centax_childcare_parents_v1_a6af4be857b390dc38982965"
+        }
+      ]
     }
   },
   "fanout_family_outcomes": [
@@ -38045,8 +38283,14 @@
     {
       "resource": "high_value_home_stock_facts.json",
       "rows": 5430,
-      "rows_sha256": "5bffb4044cab1c5c9dca4b7103c3b88b1f5390404786698fd050972e8f420450",
+      "rows_sha256": "65e09bc52c4719cd58bc47fc98be9204d6bf9cabd5808cbbb17703f49c732262",
       "inputs_sha256": "41c4f1595befe47a299aa03c803f8539e2406750ab8a312e469affdc7d4990fa"
+    },
+    {
+      "resource": "centax_childcare_parent_facts.json",
+      "rows": 5,
+      "rows_sha256": "97c7b47a5667b9e262bcb0e063b38b27cdd9699c94cb498e7e88fe8f0428333e",
+      "inputs_sha256": "f6539c0a353ad60d95874f453b7e66e062663010255aa21b1852f1ea4c6ec860"
     }
   ]
 }

@@ -1,6 +1,7 @@
 """Tests split from packages/microcosm-build/tests/test_spec_engine_loader.py."""
 
 # ruff: noqa: F403, F405
+from microcosm.build.spec_engine.canonical import canonical_json_bytes
 from test_support.microcosm_build.spec_engine_loader import *
 
 
@@ -25,8 +26,45 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # ssi_disability_criteria's attested bytes.
     # The opt-in cross-fitted gate calibration moves the fit kernels' bytes.
     # The hierarchy value ranks move medicaid_take_up's attested bytes.
+    # microcosm#1096's exact softmax cap projection in solve moves it too.
+    # microcosm#1387's SEMP-covered partnership step moves acs_transfer's
+    # attested bytes.
+    # The fit input checks from the microimpute bug-parity audit move the fit
+    # kernels' bytes too.
+    # microcosm#1641's docstring and comment wording in solve and ssi_take_up
+    # moves it again.
+    # The in-place QRF leaf array moves the fit kernels' bytes again.
+    # The ACS transfer fitting and drawing one QRF target at a time moves it
+    # again (acs_transfer's attested bytes; no draw changes).
+    # The QRF draw's default thread count, joblib.cpu_count() in
+    # microcosm.fit.qrf, moves the fit kernels' bytes again.
+    # calibrate's return_frame option in solve moves it again.
+    # microcosm#1686's shared SIPP person-file read moves it again.
+    # The SIPP 2023 donor download tag and the financial-asset cache lookup
+    # move it again.
+    # Importing torch inside the solve functions that use it, and the QRF chain
+    # passing its workers a lock-file check record, move it again.
+    # #931's additions to stochastic_assignment move it again.
+    # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
+    # Pinning the SCF 2022 reissue and caching SCF members by digest moves it
+    # again.
+    # microcosm#1841's helpers for the QRF chain's target order and each
+    # target's profile record name move puf_qrf_chain's attested bytes.
+    # microcosm#1883's two exact-k target-set inputs (target names and target
+    # values in place of the full target-set hash) move it again.
+    # microcosm#1943's per-batch premium function in other_health_insurance,
+    # for the input runs' worker pool, moves it again through the seed protocol.
+    # Calibration from stored target rows (the target_rows argument of
+    # microcosm.calibrate.solve's entries) moves it again.
+    # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again through
+    # the seed protocol: each QRF seed site's rng_version names the installed
+    # scikit-learn.
+    # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again the
+    # same way, and through microcosm.fit.qrf's attested bytes.
+    # Counting own children within person_household_id in scf_wealth and
+    # scf_auto_loans moves it again through the seed protocol.
     assert first.spec_sha256 == (
-        "99f9b82ed263b57936d29d0a74076860e44bbec2c3e37c1075a5a570b31d6d29"
+        '8df8af68a6d0167a068e5a3192aac0f6cfc1476b12f92bd5c8a0552cf784cf01'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
@@ -70,7 +108,9 @@ def test_loads_typed_domains_injects_defaults_and_emits_valid_lock(tmp_path) -> 
     assert spec.spec_binding.attestation == "mirror-attested"
     lock = bundle_lock_payload(spec)
     load_schema_registry().validate(lock, "locks.schema.json#/$defs/bundle_lock")
-    assert bundle_lock_bytes(spec) == bundle_lock_bytes(spec)
+    emitted = bundle_lock_bytes(spec)
+    assert emitted == canonical_json_bytes(lock)
+    assert bundle_lock_bytes(spec) == emitted
     assert spec.seed_protocol is LEGACY_V1_PROTOCOL
     assert lock["seed_protocol"] == spec.seed_protocol.to_wire()
 

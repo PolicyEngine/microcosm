@@ -25,6 +25,7 @@ import pandas as pd
 import pytest
 
 from microcosm.build.us_runtime.h5_io import write_nullable_us_h5
+from microcosm.build.us_runtime.target_rows import target_rows_from_household_columns
 from microcosm.calibrate import TargetRegistry
 from microcosm.calibrate.registry import TargetSpec
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
@@ -220,14 +221,43 @@ def _patch_release_seams(module, monkeypatch) -> None:
     monkeypatch.setattr(release, "_with_base_population_mass_repair", _identity_repair)
     monkeypatch.setattr(release, "_base_population_scale_gate", _stub_gate)
     monkeypatch.setattr(release, "_health_input_signal_gate", _stub_gate)
-    monkeypatch.setattr(release, "_materialize_target_frame", _fixture_materialize)
+    monkeypatch.setattr(
+        release, "_materialize_target_frame_and_rows", _fixture_materialize
+    )
     monkeypatch.setattr(release, "_read_cd_vintage_support_provenance", _stub_cd_probe)
 
 
 def _fixture_materialize(frame, specs, **kwargs):
-    """The same engine-free materializer in the parent and spawned children."""
+    """The same engine-free materializer in the parent and spawned children.
+
+    As target compilation does, it returns each target measure the household
+    table holds as a target row, and leaves that column out of the target
+    frame.
+    """
+    household = frame.table("household")
+    measures = [
+        measure
+        for measure in dict.fromkeys(spec.measure for spec in specs)
+        if isinstance(measure, str)
+        and measure != "household_id"
+        and measure in household.columns
+    ]
+    target_frame = Frame(
+        {
+            entity: (
+                household.drop(columns=measures)
+                if entity == "household"
+                else frame.table(entity)
+            )
+            for entity in frame.entities
+        },
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        frame.strata,
+    )
     return (
-        frame,
+        target_frame,
+        target_rows_from_household_columns(household, measures),
         TargetRegistry(list(specs), country="us"),
         {
             "declared_targets": len(specs),
@@ -241,10 +271,10 @@ def _fixture_materialize(frame, specs, **kwargs):
     )
 
 
-def _initialize_fixture_slice_worker(*args) -> None:
+def _initialize_fixture_slice_worker(*args):
     """Install test seams explicitly because spawn inherits no monkeypatches."""
     module = _load_head_to_head_module()
-    module._initialize_slice_worker(*args)
+    state = module._initialize_slice_worker(*args)
     _patch_release_seams(module, pytest.MonkeyPatch())
     log_dir = os.environ.get("MICROCOSM_TEST_H2H_SLICE_LOG_DIR")
     if log_dir is not None:
@@ -257,6 +287,7 @@ def _initialize_fixture_slice_worker(*args) -> None:
             return result
 
         module._score_household_slice = record_slice
+    return state
 
 
 def _failing_fixture_materialize(frame, specs, **kwargs):
@@ -265,10 +296,22 @@ def _failing_fixture_materialize(frame, specs, **kwargs):
     return _fixture_materialize(frame, specs, **kwargs)
 
 
-def _initialize_failing_fixture_slice_worker(*args) -> None:
-    _initialize_fixture_slice_worker(*args)
+def _initialize_failing_fixture_slice_worker(*args):
+    state = _initialize_fixture_slice_worker(*args)
     module = _load_head_to_head_module()
-    module.release._materialize_target_frame = _failing_fixture_materialize
+    module.release._materialize_target_frame_and_rows = _failing_fixture_materialize
+    return state
+
+
+def _initialize_low_limit_fixture_slice_worker(*args):
+    """A fixture worker whose own memory check fires after its first slice."""
+    state = _initialize_fixture_slice_worker(*args)
+    _load_head_to_head_module().MAX_RSS_BYTES = 1
+    return state
+
+
+def _initialize_refusing_fixture_slice_worker(*args):
+    raise ValueError("fixture worker start refused")
 
 
 def _three_household_fixture_artifact(module, *, sha256: str, measure_values):

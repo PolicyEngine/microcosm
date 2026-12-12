@@ -18,7 +18,17 @@ from microcosm.build.us_runtime.acs_sources import (
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.puf_support import support_channel_column
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
-from microcosm.data.build_folder_manifests import ReferencedBuild, referenced_build
+from microcosm.data.build_folder_manifests import (
+    ReferencedBuild,
+    referenced_build,
+    rewrite_release_dir,
+)
+from microcosm.data.contract import (
+    US_EVIDENCE_RELEASE_ID,
+    US_NATIONAL_RELEASE_ID,
+    US_RELEASE_DATASET_FILES,
+    _check_local_area_donor_reference,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.paths import paths_for
 
@@ -156,6 +166,15 @@ def test_parser_exposes_production_defaults_and_transfer_controls() -> None:
     assert args.donor_channel == builder.ACS_DONOR_CHANNEL_AUTO
     # microcosm#1022: the SIPP donor resolves through the canonical cache.
     assert args.sipp_donor is None
+    # microcosm#454: a release build qualifies the ESI premium donor and
+    # enforces both ESI gates; only a diagnostic build waives them.
+    assert args.allow_esi_premium_gaps is False
+    assert (
+        builder._parse_args(
+            ["--base-h5", "d.h5", "--out-h5", "c.h5", "--allow-esi-premium-gaps"]
+        ).allow_esi_premium_gaps
+        is True
+    )
 
     custom = builder._parse_args(
         [
@@ -193,15 +212,53 @@ def test_parser_exposes_production_defaults_and_transfer_controls() -> None:
         ["--base-h5", "d.h5", "--out-h5", "c.h5", "--sipp-donor", "pu2023.csv"]
     )
     assert local.sipp_donor == Path("pu2023.csv")
+    # microcosm#1720: the OBBBA input donors resolve through their canonical
+    # caches unless a local copy is given.
+    obbba_flags = {
+        "sipp_tip_donor": ("--sipp-tip-donor", "tips.csv.gz"),
+        "org_wages_donor": ("--org-wages-donor", "org.csv.gz"),
+        "scf_summary_extract": ("--scf-summary-extract", "rscfp2022.dta"),
+        "scf_full_extract": ("--scf-full-extract", "p22i6.dta"),
+    }
+    for attribute in obbba_flags:
+        assert getattr(args, attribute) is None
+    given = builder._parse_args(
+        [
+            "--base-h5",
+            "d.h5",
+            "--out-h5",
+            "c.h5",
+            *(token for flag in obbba_flags.values() for token in flag),
+        ]
+    )
+    for attribute, (_, path) in obbba_flags.items():
+        assert getattr(given, attribute) == Path(path)
 
 
-@pytest.mark.parametrize("staging_hours_pass", [True, False])
+@pytest.mark.parametrize(
+    ("staging_hours_pass", "esi_premiums"),
+    [(True, "green"), (False, "green"), (True, "red"), (True, "waived")],
+    ids=["green", "hours_red", "esi_red", "esi_waived"],
+)
+@pytest.mark.parametrize("allow_default", [False, True])
 def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     staging_hours_pass: bool,
+    esi_premiums: str,
+    allow_default: bool,
 ) -> None:
+    """``esi_premiums``: ``"red"`` has a red ESI anchor gate stop the build
+    before the H5 is written; ``"waived"`` is a diagnostic build
+    (``--allow-esi-premium-gaps``) whose donor the ESI qualifier refuses, so
+    the lane neither transfers nor owes the premium (microcosm#454)."""
+
     builder = _load_builder_module()
+    waived = esi_premiums == "waived"
+    waived_refusal = (
+        "Local ESI premium donor was built without the meps_esi_premiums stage "
+        "(invented)."
+    )
     manifest = _manifest()
     base = _frame()
     combined = _frame(spines=("asec_puf", "acs_2024_1yr"))
@@ -218,6 +275,20 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     combined.table("person")["sstb_self_employment_income_before_lsr"] = [0.0, 2_042.0]
     combined.table("person")["farm_operations_income"] = [0.0, 0.0]
     combined.table("person")["partnership_self_employment_net_earnings"] = [0.0, 0.0]
+    # microcosm#1387: the ACS row reports SEMP, so its partnership income is
+    # zero; its S-corp income and the ASEC row's partnership income stand.
+    combined.table("person")["partnership_income"] = [3_000.0, 0.0]
+    combined.table("person")["s_corp_income"] = [0.0, 1_500.0]
+    combined.table("person")["passive_partnership_s_corp_income"] = [0.0, 0.0]
+    combined.table("person")["person_tax_unit_id"] = [1, 2]
+    combined.table("person")["tax_unit_role_input"] = ["HEAD", "HEAD"]
+    # microcosm#454: the lane transferred the ESI employer premium onto the
+    # ACS row, so the coverage check finds it complete there. A waived build
+    # transferred nothing, so its ACS row carries no premium.
+    combined.table("person")["employer_sponsored_insurance_premiums"] = [
+        9_000.0,
+        np.nan if waived else 0.0,
+    ]
     # What the ACS local immigration stage returns (microcosm#1020): the
     # null audit, hours gate and export must all see this frame, not the
     # unlabelled pool.
@@ -240,6 +311,13 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     # What build_optional_acs_multispine records for the native FS receipt
     # anchor (microcosm#1022).
     anchor_receipt = {"issue": "microcosm#1022", "snap": {"units_anchored": 1}}
+    # What build_optional_acs_multispine records for the ACS rows' native
+    # marital, military and occupation status (microcosm#1720).
+    status_receipt = {"issue": "microcosm#1720", "acs_persons": 1}
+    se_health_receipt = {"issue": "microcosm#1720", "self_employed_rows": 0}
+    weeks_deferrals_receipt = {"issue": "microcosm#1720", "acs_persons": 1}
+    group_quarters_receipt = {"issue": "microcosm#975", "group_quarters_spm_units": 1}
+    coverage_receipt = {"issue": "microcosm#1720", "acs_persons": 1}
     # What the ACS local SSI disability-criteria stage returns
     # (microcosm#1022): the null audit, hours gate and export must see it.
     ssi_filled = Frame(
@@ -254,6 +332,22 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     sipp_path = tmp_path / "pu2023.csv"
     sipp_training = pd.DataFrame({"age": [40.0]})
     sipp_identity = {"path": str(sipp_path), "sha256": "5" * 64}
+    # microcosm#1720: the voluntary-filing model reads the same file.
+    filing_training = pd.DataFrame({"employment_income": [1.0]})
+    filing_identity = {"path": str(sipp_path), "sha256": "5" * 64}
+    filing_receipt = {"issue": "microcosm#1720", "filled_units": 1}
+    # microcosm#1720: the tip, overtime and car-loan donors, loaded before
+    # the ACS fetch and run inside the multispine build.
+    obbba_donors = {
+        keyword: builder.AcsLocalDonor(
+            pd.DataFrame({"weight": [1.0]}), {"path": f"{keyword}.file"}
+        )
+        for keyword in ("tips_donor", "overtime_donor", "auto_loans_donor")
+    }
+    obbba_receipts = {
+        key: {"issue": "microcosm#1720", "stage": key}
+        for key in ("acs_local_tips", "acs_local_overtime", "acs_local_auto_loans")
+    }
     base_h5 = tmp_path / "dense.h5"
     base_h5.write_bytes(b"dense-base")
     manifest_path = tmp_path / "acs_sources.json"
@@ -346,17 +440,37 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
                         "column": "takes_up_snap_if_eligible",
                         "family": "benefit_participation",
                         "unmodeled_recipient_rows": 0,
-                    }
+                    },
+                    # The lane owes the ACS spine the employer premium too,
+                    # unless a diagnostic build waived its donor.
+                    *(
+                        []
+                        if waived
+                        else [
+                            {
+                                "column": "employer_sponsored_insurance_premiums",
+                                "family": "source_operator_esi_premiums",
+                                "unmodeled_recipient_rows": 0,
+                            }
+                        ]
+                    ),
                 ],
                 "acs_local_work_disability": work_disability_receipt,
                 "acs_local_income_transfer": income_receipt,
                 "acs_local_receipt_anchors": anchor_receipt,
+                "acs_local_status_inputs": status_receipt,
+                "acs_local_se_health_premiums": se_health_receipt,
+                "acs_local_weeks_deferrals": weeks_deferrals_receipt,
+                "acs_local_group_quarters_housing": group_quarters_receipt,
+                "acs_local_coverage_anchors": coverage_receipt,
+                **obbba_receipts,
                 "spm_independence_role": _spm_role_receipt(persons=1),
             },
         )
 
     def fake_write(frame, path, *, period):
         captured["write"] = (frame, path, period)
+        order.append("write")
         path.write_bytes(b"combined-output")
 
     def fake_load_puma_ladder(path):
@@ -403,6 +517,19 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         captured["ssi_seed"] = seed
         order.append("ssi_disability")
         return ssi_filled, ssi_receipt
+
+    def fake_filing_load(path):
+        captured["filing_load"] = path
+        order.append("filing_load")
+        return filing_training, filing_identity
+
+    def fake_filing_stage(frame, *, sipp_donor, donor_identity, seed):
+        assert frame is ssi_filled
+        assert sipp_donor is filing_training
+        assert donor_identity is filing_identity
+        captured["filing_seed"] = seed
+        order.append("voluntary_filing")
+        return ssi_filled, filing_receipt
 
     def fake_ssi_gate(frame, *, receipt):
         assert frame is ssi_filled
@@ -463,16 +590,30 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     }
 
     monkeypatch.setattr(builder, "_load_base_frame", lambda path: base)
+    # A block_v1 donor under the legacy rule: the summary records the rule its
+    # base recorded, and the engine the staging ran on.
+    base_location = {
+        "location_rule": "block_v1",
+        "recorded": True,
+        "attributes": {"populace_location_rule": "block_v1"},
+    }
+    monkeypatch.setattr(builder, "_base_location_rule", lambda path: base_location)
+    engine_versions = {"policyengine_us": "9.9.9", "policyengine_core": "8.8.8"}
+    monkeypatch.setattr(builder, "_engine_versions", lambda: engine_versions)
     monkeypatch.setattr(
         builder,
         "prepare_acs_local_hours_donor",
         lambda frame, **kwargs: (frame, frame, {"source_agreement": True}),
     )
-    monkeypatch.setattr(
-        builder,
-        "_require_dense_donor_coverage",
-        lambda frame, **kwargs: None,
-    )
+
+    def fake_dense_coverage(frame, **kwargs):
+        captured["dense_coverage"] = kwargs
+        return {
+            column: {"entity": "person", "engine_default": 0, "reason": reason}
+            for column, reason in kwargs.get("allowed_default_columns", {}).items()
+        }
+
+    monkeypatch.setattr(builder, "_require_dense_donor_coverage", fake_dense_coverage)
     monkeypatch.setattr(
         builder,
         "acs_local_transfer_target_families",
@@ -546,6 +687,74 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         builder, "with_acs_local_ssi_disability_criteria", fake_ssi_stage
     )
     monkeypatch.setattr(builder, "acs_local_ssi_disability_signal_gate", fake_ssi_gate)
+    monkeypatch.setattr(
+        builder, "load_acs_local_voluntary_filing_donor", fake_filing_load
+    )
+    monkeypatch.setattr(builder, "with_acs_local_voluntary_filing", fake_filing_stage)
+
+    def obbba_loader(keyword):
+        def load(*paths):
+            captured[f"{keyword}_load"] = paths
+            order.append(f"{keyword}_load")
+            return obbba_donors[keyword]
+
+        return load
+
+    monkeypatch.setattr(
+        builder, "load_acs_local_tips_donor", obbba_loader("tips_donor")
+    )
+    monkeypatch.setattr(
+        builder, "load_acs_local_overtime_donor", obbba_loader("overtime_donor")
+    )
+    monkeypatch.setattr(
+        builder, "load_acs_local_auto_loans_donor", obbba_loader("auto_loans_donor")
+    )
+
+    # microcosm#454: the ESI employer premium's donor qualifier and gates.
+    def qualify_esi_premium_donor(frame):
+        captured.setdefault("esi_premium_donors", []).append(frame)
+        order.append("esi_premium_donor")
+        if waived:
+            raise ValueError(waived_refusal)
+        return frame, {"donor_channel": "asec"}
+
+    signal_failures = ("invented: no ACS row carries the premium",) if waived else ()
+    anchor_failures = (
+        () if esi_premiums == "green" else ("invented: +20.0% from the anchor",)
+    )
+
+    def staging_esi_premium_gates(frame, *, time_period):
+        captured["staging_esi_premium_gates"] = (frame, time_period)
+        order.append("esi_premium_gates")
+        return (
+            GateResult(
+                name="esi_premiums_signal",
+                passed=not signal_failures,
+                failures=signal_failures,
+            ),
+            GateResult(
+                name="esi_premiums_anchor",
+                passed=not anchor_failures,
+                failures=anchor_failures,
+                details={"relative_error": 0.0, "cross_check_ratio": float("nan")},
+            ),
+        )
+
+    real_coverage = builder._require_default_transfer_coverage
+
+    def recorded_coverage(result, donor, *, target_families=None):
+        captured["coverage_plan"] = target_families
+        return real_coverage(result, donor, target_families=target_families)
+
+    monkeypatch.setattr(
+        builder, "prepare_acs_local_esi_premium_donor", qualify_esi_premium_donor
+    )
+    monkeypatch.setattr(
+        builder, "acs_local_esi_premium_gates", staging_esi_premium_gates
+    )
+    monkeypatch.setattr(
+        builder, "_require_default_transfer_coverage", recorded_coverage
+    )
 
     arguments = [
         "--base-h5",
@@ -571,12 +780,41 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "--geography-seed",
         "19",
     ]
+    if waived:
+        arguments.append("--allow-esi-premium-gaps")
+    allowances = {
+        "s_corp_income": "the donor holds S-corp income in partnership_income",
+        "passive_partnership_s_corp_income": "the split is unknown",
+    }
+    if allow_default:
+        for column, reason in allowances.items():
+            arguments += ["--allow-default-donor-column", f"{column}={reason}"]
     if not staging_hours_pass:
         with pytest.raises(
             SystemExit, match="Local staging hours gate failed.*asec_puf"
         ):
             builder.main(arguments)
         assert captured["staging_hours_gate"] is True
+        # The ESI gates grade the frame after the hours gate passes.
+        assert "staging_esi_premium_gates" not in captured
+        assert "write" not in captured
+        assert not output_h5.exists()
+        assert not summary_path.exists()
+        return
+    if esi_premiums == "red":
+        # microcosm#454: a red ESI gate stops the build before the staging H5
+        # (or its summary) is written.
+        with pytest.raises(
+            SystemExit,
+            match=(
+                "Local staging ESI employer premium gates failed: "
+                "esi_premiums_anchor: invented: \\+20.0% from the anchor"
+            ),
+        ):
+            builder.main(arguments)
+        assert captured["staging_esi_premium_gates"][0] is ssi_filled
+        assert order[-1] == "esi_premium_gates"
+        assert "write" not in order
         assert "write" not in captured
         assert not output_h5.exists()
         assert not summary_path.exists()
@@ -593,14 +831,47 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     assert build_options.pop("puma_ladder") is puma_ladder
     assert callable(build_options.pop("hours_donor_factory"))
     assert build_options.pop("drop_group_quarters_children") is True
+    # microcosm#454: the donor is qualified before the SIPP donor load and the
+    # ACS fetch, and the same qualifier selects its rows when the transfer
+    # runs. The gates grade the frame the H5 is written from: the one the SSI
+    # disability stage returned, the last stage that replaces the frame. A
+    # waived donor refusal leaves the transfer without the factory, and the
+    # coverage check does not owe the premium.
+    assert build_options.pop("esi_premium_donor_factory") is (
+        None if waived else qualify_esi_premium_donor
+    )
+    coverage_families = {
+        family for families in captured["coverage_plan"].values() for family in families
+    }
+    assert ("source_operator_esi_premiums" in coverage_families) is not waived
+    assert "benefit_participation" in coverage_families
+    assert len(captured["esi_premium_donors"]) == 1
+    assert captured["esi_premium_donors"][0] is base
+    gated_frame, gated_period = captured["staging_esi_premium_gates"]
+    assert gated_frame is ssi_filled
+    assert gated_period == 2024
+    # microcosm#1720: each donor the builder loaded reaches the multispine
+    # build as its own keyword; without a flag each loader reads its cache.
+    for keyword, donor in obbba_donors.items():
+        assert build_options.pop(keyword) is donor
+    assert captured["tips_donor_load"] == (None,)
+    assert captured["overtime_donor_load"] == (None,)
+    assert captured["auto_loans_donor_load"] == (None, None)
     assert build_options == {
         "chunksize": 2000,
         "acs_share": 0.4,
         "target_families": transfer_plan,
         "hours_under15_policy": None,
         "work_disability_inputs": True,
+        "status_inputs": True,
         "income_transfer": True,
+        "se_health_premiums": True,
+        "weeks_deferrals": True,
+        "group_quarters_housing": True,
+        "coverage_anchors": True,
         "native_receipt_anchors": True,
+        "wic_take_up": True,
+        "semp_covers_partnership_income": True,
         "donor_channel": builder.ACS_DONOR_CHANNEL_AUTO,
         "seed": 11,
         "n_estimators": 32,
@@ -616,9 +887,16 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     # the SIPP donor is verified before the ACS fetch, and the SSI disability
     # stage runs after the income gate and before the input-null audit.
     # microcosm#1022: the native FS receipt anchor's gate grades the pooled
-    # frame first, before any stage that replaces the frame.
+    # frame first, before any stage that replaces the frame. microcosm#454:
+    # the ESI premium donor is qualified first, and its gates run last,
+    # before the H5 is written.
     assert order == [
+        "esi_premium_donor",
         "sipp_load",
+        "filing_load",
+        "tips_donor_load",
+        "overtime_donor_load",
+        "auto_loans_donor_load",
         "acs_fetch",
         "receipt_anchor_gate",
         "immigration",
@@ -626,11 +904,16 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "income_gate",
         "ssi_disability",
         "ssi_disability_gate",
+        "voluntary_filing",
         "null_audit",
+        "esi_premium_gates",
+        "write",
     ]
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     assert summary["artifact_kind"] == "nullable_precalibration_staging_h5"
+    assert summary["base"]["location"] == base_location
+    assert summary["engine_versions"] == engine_versions
     assert summary["calibration_applied"] is False
     assert summary["simulation_ready"] is False
     assert summary["simulation_ready_except_calibration"] is True
@@ -641,7 +924,24 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "sub_puma_geographic_precision",
         "acs_spm_independence_role_household_partition",
         "acs_group_quarters_children_outside_spm_universe",
-    ]
+    ] + (["allowed_default_valued_donor_columns"] if allow_default else [])
+    if allow_default:
+        recorded = {
+            column: {"entity": "person", "engine_default": 0, "reason": reason}
+            for column, reason in allowances.items()
+        }
+        assert captured["dense_coverage"]["allowed_default_columns"] == allowances
+        assert summary["orchestration"]["allow_default_donor_columns"] == allowances
+        assert summary["allowed_default_donor_columns"] == recorded
+        limitation = summary["reviewed_limitations"][-1]
+        assert limitation["columns"] == recorded
+        assert limitation["issue"] == "microcosm#922"
+        assert limitation["calibration_blocker"] is False
+    else:
+        # Without the flag the gate call and the summary are unchanged.
+        assert "allowed_default_columns" not in captured["dense_coverage"]
+        assert "allow_default_donor_columns" not in summary["orchestration"]
+        assert "allowed_default_donor_columns" not in summary
     assert summary["reviewed_limitations"][2]["unavailable_exact_geography"] == [
         "block_geoid",
         "tract_geoid",
@@ -667,6 +967,10 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     assert captured["sipp_load"] == (sipp_path, 2024)
     assert captured["ssi_seed"] == 11
     assert summary["acs_local_ssi_disability"] == ssi_receipt
+    # microcosm#1720: one SIPP path for both models; the build seed draws.
+    assert captured["filing_load"] == Path(str(sipp_path))
+    assert captured["filing_seed"] == 11
+    assert summary["acs_local_voluntary_filing"] == filing_receipt
     assert summary["acs_local_ssi_disability_gate"] == {
         "name": "acs_local_ssi_disability_signal",
         "passed": True,
@@ -674,6 +978,13 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "details": {"per_spine": {}},
     }
     assert summary["acs_local_receipt_anchors"] == anchor_receipt
+    assert summary["acs_local_status_inputs"] == status_receipt
+    assert summary["acs_local_se_health_premiums"] == se_health_receipt
+    assert summary["acs_local_weeks_deferrals"] == weeks_deferrals_receipt
+    assert summary["acs_local_group_quarters_housing"] == group_quarters_receipt
+    assert summary["acs_local_coverage_anchors"] == coverage_receipt
+    for key, receipt in obbba_receipts.items():
+        assert summary[key] == receipt
     assert summary["acs_local_receipt_anchors_gate"] == {
         "name": "acs_local_receipt_anchor_signal",
         "passed": True,
@@ -696,6 +1007,31 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     assert self_employment["details"]["mismatched_rows"] == 0
     assert self_employment["details"]["non_acs_component_rows"] == 0
     assert self_employment["details"]["base_and_sstb_rows"] == 0
+    assert self_employment["details"]["partnership_on_semp_rows"] == 0
+    assert self_employment["details"]["partnership_on_spouse_rows"] == 0
+    assert self_employment["details"]["partnership_on_blank_semp_rows"] == 0
+    assert self_employment["details"]["passive_without_line_32_rows"] == 0
+    # A waived build records its red verdicts and the refusal it waived.
+    assert summary["local_esi_premiums"] == {
+        "enforced": not waived,
+        "transferred": not waived,
+        "donor_qualification_waived": waived_refusal if waived else None,
+        "provenance": None,
+        "signal_gate": {
+            "name": "esi_premiums_signal",
+            "passed": not waived,
+            "failures": list(signal_failures),
+            "details": {},
+        },
+        "anchor_gate": {
+            "name": "esi_premiums_anchor",
+            "passed": not waived,
+            "failures": list(anchor_failures),
+            # Strict JSON: a non-finite detail is written as null.
+            "details": {"relative_error": 0.0, "cross_check_ratio": None},
+        },
+    }
+    assert summary["orchestration"]["allow_esi_premium_gaps"] is waived
     assert "pending_engine_input_nulls" not in summary
     assert summary["staging_export_peak_estimate_bytes"] == 123_456
     assert summary["geography_ladder"] == {
@@ -752,6 +1088,165 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         },
     }
     assert summary["output"]["sha256"] == hashlib.sha256(b"combined-output").hexdigest()
+
+
+def test_esi_premium_donor_is_qualified_before_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """microcosm#454: a donor without the stage's premium stops the build
+    before the SIPP donor load and the ACS fetch."""
+
+    builder = _load_builder_module()
+    monkeypatch.setattr(
+        builder.acs_sources, "load_acs_source_manifest", lambda path: _manifest()
+    )
+    monkeypatch.setattr(builder, "_load_base_frame", lambda path: _frame())
+    monkeypatch.setattr(builder, "_sha256", lambda path: "0" * 64)
+    monkeypatch.setattr(
+        builder, "_require_dense_donor_coverage", lambda frame, **kwargs: None
+    )
+    # microcosm#1020/#1022: this donor carries no immigration columns, ASEC
+    # observation role or SSI disability criteria; this test checks the ESI
+    # premium qualification only.
+    monkeypatch.setattr(builder, "_require_immigration_donor", lambda *_a, **_k: None)
+    monkeypatch.setattr(builder, "_require_income_donor", lambda *_a: None)
+    monkeypatch.setattr(builder, "_require_ssi_disability_donor", lambda *_a: None)
+
+    def must_not_load_sipp(*_args, **_kwargs):
+        pytest.fail("the SIPP donor must not load for an unqualified ESI donor")
+
+    def must_not_fetch(*_args, **_kwargs):
+        pytest.fail("source fetch must not run for an unqualified ESI donor")
+
+    monkeypatch.setattr(builder, "_load_ssi_disability_donor", must_not_load_sipp)
+    monkeypatch.setattr(builder.acs_sources, "fetch_acs_pums_sources", must_not_fetch)
+
+    with pytest.raises(SystemExit) as exc:
+        builder.main(["--base-h5", "prestage.h5", "--out-h5", "combined.h5"])
+
+    message = str(exc.value)
+    assert "failed the ESI employer premium qualification" in message
+    assert "employer_sponsored_insurance_premiums" in message
+    assert "meps_esi_premiums stage" in message
+    assert "--allow-esi-premium-gaps" in message
+
+
+def test_esi_premium_donor_refusal_is_a_recorded_waiver_for_a_diagnostic_build() -> (
+    None
+):
+    builder = _load_builder_module()
+
+    waiver = builder._qualify_esi_premium_donor(_frame(), allow_gaps=True)
+
+    assert waiver is not None
+    assert "built without the meps_esi_premiums stage" in waiver
+
+
+def test_local_coverage_plan_owes_the_premium_only_when_it_was_transferred() -> None:
+    builder = _load_builder_module()
+    hours_only = builder.acs_local_transfer_target_families()
+
+    with_premium = builder._local_coverage_plan(esi_premiums=True)
+    without_premium = builder._local_coverage_plan(esi_premiums=False)
+
+    assert with_premium["person"]["source_operator_esi_premiums"] == (
+        "employer_sponsored_insurance_premiums",
+    )
+    assert without_premium == hours_only
+    assert {
+        family: targets
+        for family, targets in with_premium["person"].items()
+        if family != "source_operator_esi_premiums"
+    } == dict(hours_only["person"])
+    # The composition copies: the shared plans are not edited in place.
+    assert builder.acs_local_transfer_target_families() == hours_only
+    assert (
+        "source_operator_esi_premiums"
+        not in (builder.declared_acs_transfer_target_families()["person"])
+    )
+
+
+def _esi_premium_gates(*, signal: tuple[str, ...] = (), anchor: tuple[str, ...] = ()):
+    return lambda frame, *, time_period: (
+        GateResult(name="esi_premiums_signal", passed=not signal, failures=signal),
+        GateResult(name="esi_premiums_anchor", passed=not anchor, failures=anchor),
+    )
+
+
+def test_red_staging_esi_premium_gates_abort_before_export(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builder = _load_builder_module()
+    result = builder.AcsMultispineResult(frame=_frame(), provenance={})
+    monkeypatch.setattr(
+        builder,
+        "acs_local_esi_premium_gates",
+        _esi_premium_gates(anchor=("off the anchor",)),
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        builder._local_esi_premium_evidence(
+            result, period=2024, waiver=None, allow_gaps=False
+        )
+
+    assert "Local staging ESI employer premium gates failed" in str(exc.value)
+    assert "esi_premiums_anchor: off the anchor" in str(exc.value)
+
+
+def test_waived_staging_esi_premium_gates_are_recorded_red(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builder = _load_builder_module()
+    result = builder.AcsMultispineResult(frame=_frame(), provenance={})
+    missing = ("person column missing: employer_sponsored_insurance_premiums.",)
+    monkeypatch.setattr(
+        builder,
+        "acs_local_esi_premium_gates",
+        _esi_premium_gates(signal=missing, anchor=missing),
+    )
+
+    evidence = builder._local_esi_premium_evidence(
+        result,
+        period=2024,
+        waiver="Local ESI premium donor lacks the column.",
+        allow_gaps=True,
+    )
+
+    assert evidence["enforced"] is False
+    assert evidence["transferred"] is False
+    assert evidence["donor_qualification_waived"] == (
+        "Local ESI premium donor lacks the column."
+    )
+    assert evidence["signal_gate"]["passed"] is False
+    assert evidence["signal_gate"]["failures"] == list(missing)
+    assert evidence["anchor_gate"]["failures"] == list(missing)
+    json.dumps(evidence, allow_nan=False)
+
+
+def test_staging_esi_premium_evidence_on_a_real_lane_is_strict_json() -> None:
+    """The real gates on the real lane orchestration's result: green, and
+    written to the strict-JSON staging summary as is, the transfer and anchor
+    receipts included (the summary also records the whole provenance)."""
+
+    from test_support.microcosm_build.us_acs_local_esi_premiums import (
+        build_lane,
+        dense_donor,
+        raw_acs,
+    )
+
+    builder = _load_builder_module()
+    result = build_lane(dense_donor(), raw_acs())
+
+    evidence = builder._local_esi_premium_evidence(
+        result, period=2024, waiver=None, allow_gaps=False
+    )
+
+    assert evidence["signal_gate"]["passed"] is True
+    assert evidence["anchor_gate"]["passed"] is True
+    assert evidence["provenance"] is result.provenance["local_esi_premiums"]
+    assert set(evidence["provenance"]) == {"source", "anchor"}
+    json.dumps(evidence, sort_keys=True, allow_nan=False)
+    json.dumps(result.provenance, sort_keys=True, allow_nan=False)
 
 
 def test_immigration_stage_failures_abort_staging(monkeypatch) -> None:
@@ -1005,6 +1500,73 @@ def test_sipp_donor_uses_the_given_path_or_refuses_clearly(
         builder._load_ssi_disability_donor(local, period=2024)
 
 
+def test_obbba_input_donors_use_the_given_paths_or_refuse_clearly(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """microcosm#1720: each OBBBA input donor reads its flag's path (its
+    cache without one) and an unavailable donor stops staging naming it."""
+
+    builder = _load_builder_module()
+    calls: dict[str, tuple] = {}
+
+    def loader(keyword):
+        def load(*paths):
+            calls[keyword] = paths
+            return builder.AcsLocalDonor(pd.DataFrame(), {"keyword": keyword})
+
+        return load
+
+    for name, keyword in (
+        ("load_acs_local_tips_donor", "tips_donor"),
+        ("load_acs_local_overtime_donor", "overtime_donor"),
+        ("load_acs_local_auto_loans_donor", "auto_loans_donor"),
+    ):
+        monkeypatch.setattr(builder, name, loader(keyword))
+    args = builder._parse_args(
+        [
+            "--base-h5",
+            "d.h5",
+            "--out-h5",
+            "c.h5",
+            "--sipp-tip-donor",
+            str(tmp_path / "tips.csv.gz"),
+            "--scf-full-extract",
+            str(tmp_path / "p22i6.dta"),
+        ]
+    )
+    donors = builder._load_obbba_input_donors(args)
+
+    assert {keyword: donor.identity for keyword, donor in donors.items()} == {
+        "tips_donor": {"keyword": "tips_donor"},
+        "overtime_donor": {"keyword": "overtime_donor"},
+        "auto_loans_donor": {"keyword": "auto_loans_donor"},
+    }
+    assert calls == {
+        "tips_donor": (tmp_path / "tips.csv.gz",),
+        "overtime_donor": (None,),
+        "auto_loans_donor": (None, tmp_path / "p22i6.dta"),
+    }
+
+    def offline(path):
+        raise OSError("network is unreachable")
+
+    monkeypatch.setattr(builder, "load_acs_local_overtime_donor", offline)
+    with pytest.raises(
+        SystemExit,
+        match=r"2024 CPS ORG wage donor \(--org-wages-donor\) for the ACS local "
+        r"OBBBA inputs \(microcosm#1720\) is unavailable: network is unreachable",
+    ):
+        builder._load_obbba_input_donors(args)
+
+    def corrupt(summary, full):
+        raise ValueError("SCF 2022 full extract member sha256 mismatch")
+
+    monkeypatch.setattr(builder, "load_acs_local_overtime_donor", loader("overtime"))
+    monkeypatch.setattr(builder, "load_acs_local_auto_loans_donor", corrupt)
+    with pytest.raises(SystemExit, match=r"--scf-full-extract\).*sha256 mismatch"):
+        builder._load_obbba_input_donors(args)
+
+
 def test_weights_audit_failure_aborts_before_export() -> None:
     builder = _load_builder_module()
     result = builder.AcsMultispineResult(
@@ -1161,6 +1723,193 @@ def test_dense_donor_default_consumed_optional_feature_fails_hard() -> None:
     message = str(exc.value)
     assert "person.employment_income_before_lsr" in message
     assert "every observed donor value equals the engine default" in message
+
+
+class _LineThirtyTwoEngine(_DefaultsEngine):
+    _defaults = {
+        **_DefaultsEngine._defaults,
+        "s_corp_income": 0.0,
+        "passive_partnership_s_corp_income": 0.0,
+    }
+
+
+_LINE_32_PLAN = {
+    "person": {
+        "puf_tax_itemization": ("s_corp_income", "passive_partnership_s_corp_income")
+    }
+}
+_LINE_32_ALLOWANCES = {
+    "s_corp_income": "the donor holds S-corp income in partnership_income",
+    "passive_partnership_s_corp_income": "the split is unknown",
+}
+
+
+def _line_32_frame(**columns: list[float]) -> Frame:
+    base = _frame()
+    base.person["s_corp_income"] = [0.0, 0.0]
+    base.person["passive_partnership_s_corp_income"] = [0.0, 0.0]
+    for column, values in columns.items():
+        base.person[column] = values
+    return base
+
+
+def test_dense_donor_default_columns_still_fail_without_an_allowance() -> None:
+    builder = _load_builder_module()
+
+    with pytest.raises(SystemExit) as exc:
+        builder._require_dense_donor_coverage(
+            _line_32_frame(),
+            engine=_LineThirtyTwoEngine(),
+            donor_channel=None,
+            target_families=_LINE_32_PLAN,
+        )
+
+    message = str(exc.value)
+    for column in _LINE_32_ALLOWANCES:
+        assert (
+            f"person.{column}: every observed donor value equals the engine "
+            "default (0.0)"
+        ) in message
+    assert "--allow-default-donor-column" not in message
+
+
+def test_allowed_default_donor_columns_pass_and_are_returned() -> None:
+    builder = _load_builder_module()
+
+    allowed = builder._require_dense_donor_coverage(
+        _line_32_frame(),
+        engine=_LineThirtyTwoEngine(),
+        donor_channel=None,
+        target_families=_LINE_32_PLAN,
+        allowed_default_columns=_LINE_32_ALLOWANCES,
+    )
+
+    assert allowed == {
+        column: {"entity": "person", "engine_default": 0.0, "reason": reason}
+        for column, reason in _LINE_32_ALLOWANCES.items()
+    }
+    # Without allowances a passing gate returns nothing to record.
+    assert (
+        builder._require_dense_donor_coverage(
+            _line_32_frame(
+                s_corp_income=[0.0, 10.0], passive_partnership_s_corp_income=[0.0, 5.0]
+            ),
+            engine=_LineThirtyTwoEngine(),
+            donor_channel=None,
+            target_families=_LINE_32_PLAN,
+        )
+        == {}
+    )
+
+
+def test_an_allowance_skips_only_its_own_default_failure() -> None:
+    builder = _load_builder_module()
+    base = _line_32_frame(employment_income_before_lsr=[0.0, 0.0])
+
+    with pytest.raises(SystemExit) as exc:
+        builder._require_dense_donor_coverage(
+            base,
+            engine=_LineThirtyTwoEngine(),
+            donor_channel=None,
+            target_families=_LINE_32_PLAN,
+            allowed_default_columns=_LINE_32_ALLOWANCES,
+        )
+
+    message = str(exc.value)
+    assert "person.employment_income_before_lsr: every observed donor value" in message
+    assert "person.s_corp_income" not in message
+
+
+@pytest.mark.parametrize(
+    ("base_columns", "plan", "allowances", "expected"),
+    [
+        pytest.param(
+            {},
+            {"person": {"health": ("has_esi",)}},
+            {"has_esi": "reason"},
+            "person.has_esi: transfer-consumed column is absent",
+            id="absent",
+        ),
+        pytest.param(
+            {"has_esi": [np.nan, np.nan]},
+            {"person": {"health": ("has_esi",)}},
+            {"has_esi": "reason"},
+            "person.has_esi: transfer-consumed column has no observed donor values",
+            id="no-observed-values",
+        ),
+        pytest.param(
+            {"mystery_input": [0.0, 0.0]},
+            {"person": {"health": ("mystery_input",)}},
+            {"mystery_input": "reason"},
+            "--allow-default-donor-column mystery_input: the engine reports no default",
+            id="unknown",
+        ),
+        pytest.param(
+            {"alimony_income": [0.0, 0.0]},
+            _LINE_32_PLAN,
+            {**_LINE_32_ALLOWANCES, "alimony_income": "reason"},
+            "--allow-default-donor-column alimony_income: not a transfer-consumed",
+            id="not-transfer-consumed",
+        ),
+        pytest.param(
+            {"s_corp_income": [0.0, 25.0]},
+            _LINE_32_PLAN,
+            _LINE_32_ALLOWANCES,
+            "--allow-default-donor-column s_corp_income: the donor has values "
+            "other than the engine default",
+            id="stale",
+        ),
+    ],
+)
+def test_an_allowance_still_refuses_absent_unknown_and_unconsumed_columns(
+    base_columns, plan, allowances, expected
+) -> None:
+    builder = _load_builder_module()
+    base = _line_32_frame(**base_columns)
+
+    with pytest.raises(SystemExit) as exc:
+        builder._require_dense_donor_coverage(
+            base,
+            engine=_LineThirtyTwoEngine(),
+            donor_channel=None,
+            target_families=plan,
+            allowed_default_columns=allowances,
+        )
+
+    assert expected in str(exc.value)
+
+
+def test_allow_default_donor_column_arguments_parse_or_refuse() -> None:
+    builder = _load_builder_module()
+    args = builder._parse_args(
+        [
+            "--base-h5",
+            "d.h5",
+            "--out-h5",
+            "c.h5",
+            "--allow-default-donor-column",
+            "s_corp_income=held in partnership_income",
+            "--allow-default-donor-column",
+            " passive_partnership_s_corp_income = split = unknown ",
+        ]
+    )
+    assert builder._default_donor_column_allowances(
+        args.allow_default_donor_column
+    ) == {
+        "s_corp_income": "held in partnership_income",
+        "passive_partnership_s_corp_income": "split = unknown",
+    }
+    default = builder._parse_args(["--base-h5", "d.h5", "--out-h5", "c.h5"])
+    assert default.allow_default_donor_column is None
+    assert builder._default_donor_column_allowances(None) == {}
+    for values, match in (
+        (["s_corp_income"], "must be COLUMN=REASON"),
+        (["=reason"], "must be COLUMN=REASON"),
+        (["s_corp_income=  "], "must be COLUMN=REASON"),
+        (["a=x", "a=y"], "more than once"),
+    ):
+        with pytest.raises(SystemExit, match=match):
+            builder._default_donor_column_allowances(values)
 
 
 def test_signal_bearing_release_exclusion_is_irrelevant_to_donor_gate(
@@ -1809,6 +2558,79 @@ def test_donor_release_identity_verifies_sha_and_pins_provenance(
     assert module._donor_release_identity(None, sha) is None
 
 
+@pytest.mark.parametrize(
+    ("release", "build"),
+    [
+        (US_NATIONAL_RELEASE_ID, "populace-us-2024-20261121T010000Z-d596fcb60"),
+        (
+            US_EVIDENCE_RELEASE_ID,
+            "populace-us-2024-evidence-20261121T010000Z-d596fcb60",
+        ),
+    ],
+    ids=["certified", "evidence"],
+)
+def test_a_certified_national_build_is_a_donor_staging_can_name(
+    tmp_path: Path, release: str, build: str
+) -> None:
+    """Certification writes the national build's manifests in the tagged
+    shape and rewrites them into its tier's build folder (microcosm#1570,
+    #1585 item 11). The rewritten release manifest is one staging accepts as
+    --donor-release-manifest, and the reference it records is one the
+    local-area release contract accepts, at either tier."""
+
+    module = _load_builder_module()
+    sha = "a" * 64
+    dataset = US_RELEASE_DATASET_FILES[release]
+    release_dir = tmp_path / "releases" / release
+    release_dir.mkdir(parents=True)
+
+    def entry(path: str, digest: str, kind: str) -> dict[str, str]:
+        # The national release tool's _artifact_entry.
+        return {
+            "kind": kind,
+            "path": path,
+            "repo_id": "policyengine/populace-us",
+            "revision": build,
+            "sha256": digest,
+        }
+
+    (release_dir / "release_manifest.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "dataset_role": "national_default",
+                "is_default": False,
+                "build": {"build_id": build, "built_at": "2026-11-21T01:00:00Z"},
+                "artifacts": {
+                    Path(dataset).stem: entry(dataset, sha, "microdata"),
+                    "calibration": entry("calibration.npz", "b" * 64, "calibration"),
+                    "us_source_coverage": entry(
+                        "us_source_coverage.json", "c" * 64, "diagnostics"
+                    ),
+                },
+            }
+        )
+    )
+    rewrite_release_dir(release_dir, build=build)
+
+    identity = module._donor_release_identity(
+        release_dir / "release_manifest.json", sha
+    )
+
+    assert identity["release"] == release
+    assert identity["build"] == build
+    assert identity["artifact"] == Path(dataset).stem
+    assert "revision" not in identity
+    assert referenced_build(identity) == ReferencedBuild(
+        repo_id="policyengine/populace-us",
+        revision="main",
+        folder=f"releases/{release}/{build}",
+    )
+    failures: list[str] = []
+    _check_local_area_donor_reference(identity, failures)
+    assert failures == []
+
+
 def _build_folder_donor_manifest(sha: str) -> dict:
     """A donor's release manifest in the build-folder layout."""
     return {
@@ -2168,6 +2990,39 @@ def test_reviewed_limitations_document_the_acs_spm_role() -> None:
     assert limitation["counts"]["housing_units_classified_only_by_role"] == 1
     assert limitation["validation"] == "experiments/acs-spm-role-asec-validation.md"
     assert limitation["calibration_blocker"] is False
+
+
+def test_reviewed_limitations_discloses_withheld_native_inputs() -> None:
+    builder = _load_builder_module()
+    frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
+    frame.table("household")["TYPEHUGQ"] = [np.nan, 1.0]
+    result = builder.AcsMultispineResult(
+        frame=frame,
+        provenance={
+            "geography_ladder": {
+                "applied": True,
+                "seed": 0,
+                "layer_vintages": {},
+            },
+            "withheld_native_inputs": {
+                "is_unmarried_partner_of_household_head": (
+                    "the base carries no such column"
+                )
+            },
+        },
+    )
+    limitations = builder._reviewed_limitations(
+        result,
+        transfer_coverage={"structural_pending": []},
+        input_null_audit=[],
+    )
+    by_id = {entry["id"]: entry for entry in limitations}
+    withheld = by_id["acs_unmarried_partner_flag_withheld"]
+    assert withheld["withheld_native_inputs"] == {
+        "is_unmarried_partner_of_household_head": "the base carries no such column"
+    }
+    assert "spm_unit_head_spouse_earned_cap" in withheld["reason"]
+    assert withheld["calibration_blocker"] is False
 
 
 def test_staging_h5_round_trips_a_complete_boolean_spm_role(tmp_path: Path) -> None:

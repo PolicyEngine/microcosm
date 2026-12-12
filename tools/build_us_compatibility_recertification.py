@@ -471,15 +471,9 @@ class _BatchFrames:
 
 
 def _engine_known_periods(simulation, variables) -> set[tuple[str, str]]:
-    known = set()
-    for variable in variables:
-        if variable not in simulation.tax_benefit_system.variables:
-            continue
-        known.update(
-            (variable, str(period))
-            for period in simulation.get_holder(variable).get_known_periods()
-        )
-    return known
+    return recert.engine_known_periods(
+        simulation, variables, walk_branches=False, skip_unknown=True
+    )
 
 
 def _values(simulation, variable):
@@ -517,6 +511,7 @@ class _BatchScorer:
             "household": household["household_weight"].to_numpy(np.float64)
         }
         self.person_group_position = {}
+        self.group_household_position = {}
         for group in recert._ENTITIES[1:]:
             ids = tables[group][f"{group}_id"].to_numpy()
             engine_ids = _values(simulation, f"{group}_id")
@@ -532,6 +527,11 @@ class _BatchScorer:
                     ::-1
                 ]
                 self.group_weight[group] = self.person_weight[first]
+                self.group_household_position[group] = np.where(
+                    first >= 0,
+                    self.person_group_position["household"][np.maximum(first, 0)],
+                    -1,
+                )
         engine_people = _values(simulation, "person_id")
         if not np.array_equal(
             engine_people.astype(person["person_id"].dtype),
@@ -551,11 +551,19 @@ class _BatchScorer:
         target = "household" if entity == "household_members" else entity
         if source == target:
             return values
-        if source != "person":
-            raise ValueError(f"{variable} is a {source} variable, not one of {target}")
-        out = np.zeros(len(self.group_weight[target]), dtype=np.float64)
-        np.add.at(out, self.person_group_position[target], values)
-        return out
+        if source == "person":
+            out = np.zeros(len(self.group_weight[target]), dtype=np.float64)
+            np.add.at(out, self.person_group_position[target], values)
+            return out
+        if target == "person" and source in self.person_group_position:
+            return values[self.person_group_position[source]]
+        if target == "household" and source in self.group_household_position:
+            out = np.zeros(len(self.group_weight["household"]), dtype=np.float64)
+            hh_positions = self.group_household_position[source]
+            valid = hh_positions >= 0
+            np.add.at(out, hh_positions[valid], values[valid])
+            return out
+        raise ValueError(f"{variable} is a {source} variable, not one of {target}")
 
     def total(self, metric) -> float:
         import numpy as np
@@ -568,6 +576,11 @@ class _BatchScorer:
         elif metric["combine"] == "part_b_irmaa":
             gross, base, enrolled = arrays
             values = (gross - base) * enrolled
+        elif metric["combine"] == "filtered_positive":
+            base_values = np.logical_or.reduce(
+                [values > 0 for values in arrays[:-1]]
+            ).astype(np.float64)
+            values = np.where(arrays[-1] > 0, base_values, 0.0)
         else:
             values = np.sum(arrays, axis=0)
         if metric["itemizers_only"]:

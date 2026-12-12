@@ -1,7 +1,7 @@
 {
   "version": 2,
   "country": "be",
-  "policy": "Declaration-only intended Belgian gate posture. Belgium has no incumbent dataset, so incumbent-comparison gates (parity, export_surface, target_surface) are not selected. National and NUTS1 references are declared release-blocking and commune-grain references diagnostic, but this schema change does not wire target-profile tiers or roles into runtime gates. External-oracle implementation (EUROMOD-BE baselines and Federal Planning Bureau reform scores) remains separate work in #264 and is not implemented here.",
+  "policy": "Belgian terminal gate posture. Belgium has no incumbent dataset, so incumbent-comparison gates (parity, export_surface, target_surface) are not selected. National and NUTS1 references are declared release-blocking and commune-grain references diagnostic. The target-profile tiers remain unwired. BE-MC6 weight quality, cell support and fit tolerances were adopted (Max, 2026-12-07, d3517). External-oracle implementation (EUROMOD-BE baselines and Federal Planning Bureau reform scores) remains separate work in #264 and is not implemented here.",
   "phases": [
     "terminal"
   ],
@@ -12,10 +12,14 @@
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
-        "within": 0.1,
-        "min_family_share": 0.8
+        "within": 0.05,
+        "min_family_share": 1,
+        "hard_within": 0.05,
+        "min_hard_family_share": 1,
+        "min_family_size": 1
       },
-      "notes": "Calibration fit per source family (demography, fiscal income, income tax, social security, caseloads) so no family hides in the average."
+      "evidence_absent_blocks": true,
+      "notes": "BE-MC6, adopted (Max, 2026-12-07, d3517), requires every selected calibration target within 5%, including targets in a one-target family. demographics_vs_statbel enforces the tighter 2% demography tolerance. target_profile_coverage checks for missing families."
     },
     {
       "id": "national_and_nuts1_admin_aggregates",
@@ -29,20 +33,15 @@
         ],
         "default_rtol": 0.05
       },
-      "notes": "Intended weighted aggregates against admin anchors on the future hard surface. The tier metadata in target_references.json is declaration-only in this change; a later runner integration must explicitly bridge it into gate tolerances."
+      "notes": "BE-MC6, adopted (Max, 2026-12-07, d3517), requires weighted administrative aggregates within 5% of national and NUTS1 anchors. The gate fails until a country-level reference activates. demographics_vs_statbel additionally holds the demography anchors to 2%."
     },
     {
       "id": "commune_fiscal_income_fit",
       "gate": "aggregate_admin",
       "phase": "terminal",
       "criticality": "diagnostic",
-      "parameters": {
-        "geography_levels": [
-          "commune"
-        ],
-        "report_worst_fit": 25
-      },
-      "notes": "Commune-grain diagnostics render per-target fit with the worst-fit communes named; promotion to release_blocking is a spine-quality decision (populace#263), not a default."
+      "not_applicable": "Belgium has no commune-grain fiscal income calibration reference: commune fiscal income waits for a later commune spine gate, and no ruling sets a commune tolerance, so aggregate_admin has no anchor to select and no default_rtol to apply.",
+      "notes": "Commune-grain diagnostics should render per-target fit with the 25 worst-fit communes named; promotion to release_blocking is a spine-quality decision (populace#263), not a default. Activate with commune fiscal-income calibration references, families [fiscal_income], geography_levels [commune] and a ruled default_rtol. aggregate_admin names every anchor that misses default_rtol, with its miss; a ranked worst-25 list that also shows passing communes needs a shared binding parameter first."
     },
     {
       "id": "target_profile_coverage",
@@ -61,15 +60,28 @@
       "notes": "The eventual active target profile must cover every named family; the schema declarations and placeholders in this change do not themselves activate that surface."
     },
     {
+      "id": "release_input_coverage",
+      "gate": "release_input_coverage",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "allow_engine_optional": false
+      },
+      "evidence_absent_blocks": true,
+      "notes": "Authenticate the exact Build P donor artifact and close every declared Frame/Axiom input. be.evidence.input_closure feeds closure evidence to be.gates.terminal alongside the donor receipt. A gap or a frame_missing root fails the gate. With allow_engine_optional false, the gate names and fails on every engine-optional input it finds."
+    },
+    {
       "id": "demographics_vs_statbel",
       "gate": "aggregate_admin",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
-        "surface": "demography",
+        "families": [
+          "demography"
+        ],
         "default_rtol": 0.02
       },
-      "notes": "The US demographics.json / base_population_scale posture against Statbel population structure: age-band x sex x region totals within tight tolerance."
+      "notes": "BE-MC6, adopted (Max, 2026-12-07, d3517), requires each demography target within 2% of Statbel. The demography family selects the compiled age-band by sex by region totals (all NUTS1 today)."
     },
     {
       "id": "exported_nonzero",
@@ -84,16 +96,40 @@
       "gate": "formula_owned_export",
       "phase": "terminal",
       "criticality": "release_blocking",
-      "parameters": {},
-      "notes": "No Axiom derived-rule output may persist as a dataset input (a stored engine output masks reforms) \u2014 enforced from day one; the adapter's writer refuses such columns and this gate re-checks the artifact."
+      "parameters": {
+        "formula_owned_columns": [
+          "belgium_family_benefits_eligibility_gated_monthly_amount",
+          "belgium_lgaf_selected_monthly_indexed_amount",
+          "brussels_family_benefits_article_7_base_monthly_amount",
+          "brussels_family_benefits_article_9_social_supplement_monthly_amount",
+          "brussels_family_benefits_child_entitlement",
+          "brussels_family_benefits_eligible_monthly_amount",
+          "brussels_family_benefits_selected_monthly_amount",
+          "flanders_family_benefits_child_entitlement",
+          "flanders_family_benefits_eligible_monthly_amount",
+          "flanders_family_benefits_selected_monthly_amount",
+          "german_speaking_community_family_benefits_eligible_monthly_amount",
+          "german_speaking_community_family_benefits_selected_monthly_amount",
+          "german_speaking_community_family_benefits_statutory_base_entitlement",
+          "wallonia_family_benefits_child_entitlement",
+          "wallonia_family_benefits_eligible_monthly_amount",
+          "wallonia_family_benefits_selected_monthly_amount"
+        ]
+      },
+      "notes": "No Axiom derived-rule output may persist as a dataset input (a stored engine output masks reforms) \u2014 enforced from day one; the adapter's writer refuses such columns and this gate re-checks the artifact. Until Belgium's export contract lists its formula-owned exclusions, formula_owned_columns is every variable a binding in axiom_rules_bindings.json requests, so the gate checks those outputs only."
     },
     {
       "id": "nonnegative_columns",
       "gate": "nonnegative_columns",
       "phase": "terminal",
       "criticality": "release_blocking",
-      "parameters": {},
-      "notes": "Physically non-negative columns (incomes, contributions) carry no negatives; the column list follows the source manifest's nonnegative_outputs."
+      "parameters": {
+        "columns": [
+          "household_weight",
+          "age"
+        ]
+      },
+      "notes": "Physically non-negative columns carry no negatives. columns is the source manifest's nonnegative_outputs (household_weight and age today); incomes and contributions join the list when the source manifest declares them."
     },
     {
       "id": "macro_realism_nbb",
@@ -109,6 +145,184 @@
         }
       },
       "notes": "Broad release-blocking band against the NBB household-sector anchor \u2014 a levels sanity check, not a calibration target (the populace#212 lesson)."
+    },
+    {
+      "id": "calibration_reference_inventory",
+      "gate": "calibration_reference_coverage",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "evidence_absent_blocks": true,
+      "notes": "Every active calibration reference must enter the compiled problem. The graph reads the 18 BE-MC6 Statbel demography cells adopted (Max, 2026-12-07, d3517)."
+    },
+    {
+      "id": "calibration_weights_audit",
+      "gate": "weights_audit",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "maximum_relative_mass_change": 0.025
+      },
+      "evidence_absent_blocks": true,
+      "notes": "METHOD-CARD-BE row BE-MC11, adopted under d1902, limits design-to-calibrated person mass change to 0.025. The limit was sized against BE-MC6's 2% demography tolerance, adopted (Max, 2026-12-07, d3517). The assigned household weight remains the common weight vector."
+    },
+    {
+      "id": "donor_support_bounds",
+      "gate": "support",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "structural_columns": [
+          {
+            "entity": "household",
+            "column": "be_atomic_area",
+            "reason": "BE-MC12 assigns a commune to each household."
+          },
+          {
+            "entity": "household",
+            "column": "be_area_system",
+            "reason": "The household assignment records the adopted BE-MC12 geography system."
+          },
+          {
+            "entity": "household",
+            "column": "be_area_basis",
+            "reason": "The household assignment records the adopted BE-MC12 draw basis."
+          },
+          {
+            "entity": "household",
+            "column": "household_commune_nis",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "household",
+            "column": "household_province_nis",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "household",
+            "column": "household_region_nuts1",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "household",
+            "column": "household_community_code",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "person",
+            "column": "commune_nis",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "person",
+            "column": "province_nis",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "person",
+            "column": "region_nuts1",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "person",
+            "column": "community_code",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "family_benefit_unit",
+            "column": "family_benefit_unit_head_person_id",
+            "reason": "CREATE synthesizes the unit head pointer under the adopted BE-MC7 unit declaration."
+          },
+          {
+            "entity": "household",
+            "column": "source_household_id",
+            "reason": "The donor supplies this household identifier for lineage and source-household weight aggregation."
+          }
+        ]
+      },
+      "evidence_absent_blocks": true,
+      "notes": "Gate reports donor support for the battery slice and the calibration problem's measures. Structural columns carry BE-MC12 destination geography, BE-MC7 unit identity or donor household lineage."
+    },
+    {
+      "id": "weight_effective_sample_size",
+      "gate": "weight_ess",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "minimum_effective_sample_size": 3000
+      },
+      "evidence_absent_blocks": true,
+      "notes": "BE-MC6, adopted (Max, 2026-12-07, d3517), requires Kish ESS of at least 3,000 over calibrated weights summed by original source household."
+    },
+    {
+      "id": "weight_max_to_median_ratio",
+      "gate": "weight_ratio",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "maximum_max_to_median_ratio": 5
+      },
+      "evidence_absent_blocks": true,
+      "notes": "BE-MC6, adopted (Max, 2026-12-07, d3517), caps the ratio of maximum to positive-median calibrated weight at 5 after summing by original source household."
+    },
+    {
+      "id": "reported_cell_support",
+      "gate": "cell_support",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "required_scenarios": [
+          "S0"
+        ],
+        "required_cells": [
+          "region_by_income_decile/BE1/1",
+          "region_by_income_decile/BE1/2",
+          "region_by_income_decile/BE1/3",
+          "region_by_income_decile/BE1/4",
+          "region_by_income_decile/BE1/5",
+          "region_by_income_decile/BE1/6",
+          "region_by_income_decile/BE1/7",
+          "region_by_income_decile/BE1/8",
+          "region_by_income_decile/BE1/9",
+          "region_by_income_decile/BE1/10",
+          "region_by_income_decile/BE2/1",
+          "region_by_income_decile/BE2/2",
+          "region_by_income_decile/BE2/3",
+          "region_by_income_decile/BE2/4",
+          "region_by_income_decile/BE2/5",
+          "region_by_income_decile/BE2/6",
+          "region_by_income_decile/BE2/7",
+          "region_by_income_decile/BE2/8",
+          "region_by_income_decile/BE2/9",
+          "region_by_income_decile/BE2/10",
+          "region_by_income_decile/BE3/1",
+          "region_by_income_decile/BE3/2",
+          "region_by_income_decile/BE3/3",
+          "region_by_income_decile/BE3/4",
+          "region_by_income_decile/BE3/5",
+          "region_by_income_decile/BE3/6",
+          "region_by_income_decile/BE3/7",
+          "region_by_income_decile/BE3/8",
+          "region_by_income_decile/BE3/9",
+          "region_by_income_decile/BE3/10"
+        ],
+        "minimum_cell_ess": 100,
+        "maximum_contribution_cv": 2,
+        "maximum_single_donor_dollar_share": 0.1,
+        "target_minimum_cell_ess": 100,
+        "target_maximum_single_donor_dollar_share": 0.1
+      },
+      "evidence_absent_blocks": true,
+      "notes": "BE-MC6, adopted (Max, 2026-12-07, d3517), requires source-household ESS of at least 100, contribution CV of at most 2 and largest single-donor share of at most 10% per cell. Suppress or merge failing cells before reporting. The binding's tracked ESS and donor-share parameters repeat the ruled limits. The graph has no cell-diagnostics producer yet, so this gate blocks the build with evidence_absent."
     }
   ]
 }

@@ -129,12 +129,25 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.declared_registers import (
+    DeclaredRegisterError,
+    ReviewWindow,
+    canonical_date,
+    read_strict_json,
+)
 from microcosm.build.gates import (
     GateResult,
     input_mass_parity_gate,
 )
-from microcosm.build.input_mass import PERSON_REFERENCE_COLUMNS, input_mass_totals
-from microcosm.build.uk_runtime.national_frame import UK_EXPORTED_WEIGHT_COLUMNS
+from microcosm.build.input_mass import (
+    input_mass_structural_columns,
+    input_mass_totals,
+)
+from microcosm.build.uk_runtime.national_frame import (
+    UK_EXPORTED_WEIGHT_COLUMNS,
+    UK_LINEAGE_IDENTIFIER_COLUMNS,
+    UK_RELEASE_LINES,
+)
 from microcosm.frame import Frame
 
 __all__ = [
@@ -150,7 +163,6 @@ __all__ = [
     "UKInputMassReferenceDescriptor",
     "UKReviewedExclusion",
     "UK_INPUT_MASS_REFERENCE_REGISTRY",
-    "UK_RELEASE_LINES",
     "UK_SINCE_BASELINE_LEFT_REASONS",
     "coerce_input_mass_reference_registry",
     "coerce_reviewed_exclusions",
@@ -326,9 +338,6 @@ _REVIEWED_EXCLUSION_FIELDS = frozenset(
 )
 #: An entry may name the release lines whose evidence earned it.
 _REVIEWED_EXCLUSION_OPTIONAL_FIELDS = frozenset({"release_lines"})
-#: The UK release lines a gate context can declare (``release_line``): the
-#: national seam and the geographic K-clone pool of the local line.
-UK_RELEASE_LINES = frozenset({"national", "local"})
 
 
 @dataclass(frozen=True)
@@ -385,18 +394,11 @@ class UKReviewedExclusion:
         parsed: dict[str, date] = {}
         for name in ("approved_on", "expires_on"):
             value = getattr(self, name)
-            try:
-                parsed[name] = date.fromisoformat(value)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(
-                    f"UK reviewed exclusion {name} must be an ISO date "
-                    f"(YYYY-MM-DD), got {value!r}."
-                ) from exc
-            # fromisoformat also accepts compact (20270210) and week-date
-            # forms; the receipt pins the canonical rendering because the
-            # raw string is sealed into the policy digest — two spellings
-            # of one date must not produce two digests.
-            if parsed[name].isoformat() != value:
+            # Only the canonical spelling counts (canonical_date): the receipt
+            # pins it because the raw string is sealed into the policy digest
+            # — two spellings of one date must not produce two digests.
+            parsed[name] = canonical_date(value)
+            if parsed[name] is None:
                 raise ValueError(
                     f"UK reviewed exclusion {name} must be an ISO date "
                     f"(YYYY-MM-DD), got {value!r}."
@@ -408,15 +410,22 @@ class UKReviewedExclusion:
                 f"expires_on={self.expires_on!r}."
             )
 
+    def window(self) -> ReviewWindow:
+        """The entry's review window (both days in force)."""
+
+        return ReviewWindow(
+            date.fromisoformat(self.approved_on), date.fromisoformat(self.expires_on)
+        )
+
     def expired(self, now: date) -> bool:
         """Honored through ``expires_on``; expired strictly after it."""
 
-        return now > date.fromisoformat(self.expires_on)
+        return self.window().expired(now)
 
     def premature(self, now: date) -> bool:
         """In force from ``approved_on``; premature strictly before it."""
 
-        return now < date.fromisoformat(self.approved_on)
+        return self.window().premature(now)
 
     def applies_on(self, line: str | None) -> bool:
         """Whether the entry is in scope on a release line.
@@ -652,28 +661,14 @@ def _read_register_payload(
         raw = Path(source).read_text(encoding="utf-8")
         label = str(source)
 
-    def strict_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        duplicates: set[str] = set()
-        for name, value in pairs:
-            if name in result:
-                duplicates.add(name)
-            result[name] = value
-        if duplicates:
-            raise ValueError(f"{label}: duplicate JSON key(s): {sorted(duplicates)}.")
-        return result
-
-    def reject_nonfinite_json(value: str) -> object:
-        raise ValueError(f"{label}: non-finite JSON value {value!r} is invalid.")
-
+    # Duplicate keys, non-finite numbers and malformed text are refused
+    # (microcosm#1759: the shared strict reader). A gate that fails closed
+    # records the class of the error (gate_battery, ``evaluation_error.type``),
+    # so the refusal stays a plain ValueError with the reader's text.
     try:
-        payload = json.loads(
-            raw,
-            object_pairs_hook=strict_object,
-            parse_constant=reject_nonfinite_json,
-        )
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"{label}: malformed JSON: {exc.msg}.") from exc
+        payload = read_strict_json(raw, label=label)
+    except DeclaredRegisterError as error:
+        raise ValueError(str(error)) from error
     if not isinstance(payload, Mapping):
         raise ValueError(f"{label}: exclusion register must be a JSON object.")
     return payload, label
@@ -1151,10 +1146,15 @@ def uk_input_mass_totals(
     and the exported weight columns are removed after the shared helper runs —
     the weight vector is plumbing, not mass, but it is a real engine-known
     column on the UK frame, so neither the schema-derived structural set nor
-    a caller's ``columns`` allowlist can be trusted to exclude it.
+    a caller's ``columns`` allowlist can be trusted to exclude it. The UK's
+    lineage identifiers (``UK_LINEAGE_IDENTIFIER_COLUMNS``: build ids, source
+    ids and the true source) are skipped as structural, as entity ids are
+    (microcosm#931).
     """
 
-    totals = input_mass_totals(frame, columns=columns)
+    totals = input_mass_totals(
+        frame, columns=columns, identifiers=UK_LINEAGE_IDENTIFIER_COLUMNS
+    )
     for column in UK_EXPORTED_WEIGHT_COLUMNS:
         totals.pop(column, None)
     return totals
@@ -1167,9 +1167,11 @@ def uk_input_mass_carriers(
 ) -> dict[str, int]:
     """Distinct source households carrying each column :func:`uk_input_mass_totals` sums.
 
-    A column's carriers are the distinct ``household_source_id`` values among
-    rows of positive weight whose value is nonzero (a boolean: ``True``),
-    counted as the stage receipts count support
+    A column's carriers are the distinct true source households
+    (``source_household_id``, read by
+    :func:`~microcosm.build.uk_runtime.receipt_counts.source_household_ids`;
+    microcosm#931) among rows of positive weight whose value is nonzero (a
+    boolean: ``True``), counted as the stage receipts count support
     (:func:`~microcosm.build.uk_runtime.receipt_counts.distinct_count`):
     support copies and clones repeat their source household, so they count
     once. A person or benefit unit row counts its household's source. A
@@ -1212,10 +1214,9 @@ def uk_input_mass_carriers(
         "person": person_sources,
         "benunit": benunit_sources,
     }
-    structural = {schema.person_id_column, *PERSON_REFERENCE_COLUMNS}
-    for group in schema.group_entities:
-        structural.add(schema.id_column(group))
-        structural.add(schema.membership_column(group))
+    structural = input_mass_structural_columns(
+        schema, identifiers=UK_LINEAGE_IDENTIFIER_COLUMNS
+    )
     requested = None if columns is None else {str(name) for name in columns}
     carriers: dict[str, int] = {}
     for entity in frame.entities:
@@ -1262,6 +1263,22 @@ def _thin_columns(
             )
             if count is not None
         )
+    )
+
+
+def _thin_reference_columns(
+    reference_carriers: Mapping[str, int] | None,
+) -> frozenset[str]:
+    """Columns one or two source households carry on the reference side."""
+
+    from microcosm.build.uk_runtime.receipt_counts import UK_DISCLOSURE_FLOOR
+
+    if reference_carriers is None:
+        return frozenset()
+    return frozenset(
+        column
+        for column, count in reference_carriers.items()
+        if 0 < count < UK_DISCLOSURE_FLOOR
     )
 
 
@@ -1379,10 +1396,16 @@ def uk_input_mass_parity_gate(
     dormant and reported.
 
     Given both sides' carriers (``candidate_carriers`` and the reference's
-    own), a column one or two source households carry on either side is still
-    checked, but its figures never reach the report: its failure reads by
-    name, and it leaves ``worst_drifts`` for ``withheld_thin_columns``
-    (UKDS disclosure control, microcosm#1095).
+    own), a column one or two source households carry on the candidate side
+    is still checked, but its figures never reach the report: its failure
+    reads by name, and it leaves ``worst_drifts`` for
+    ``withheld_thin_columns`` (UKDS disclosure control, microcosm#1095). A
+    column one or two source households carry on the reference side is not
+    judged at all: a total that rests on one or two households is no
+    population mass to hold a candidate to. Its figures are withheld as
+    well, it is named in ``unjudged_thin_reference_columns``, and an
+    exclusion on it is dormant (microcosm#1765). The reference's carriers
+    alone decide this.
 
     The shared gate's tolerance is symmetric, so above one it fails no drop
     short of zero; ``policy.maximum_relative_drop`` bounds how much of its
@@ -1402,9 +1425,20 @@ def uk_input_mass_parity_gate(
     exclusions, expired, premature = _reviewed_exclusion_reasons(
         records, now=evaluated_on
     )
+    unjudged = _thin_reference_columns(reference.carriers)
+    judged_candidate = {
+        column: total
+        for column, total in candidate_totals.items()
+        if column not in unjudged
+    }
+    judged_reference = {
+        column: total
+        for column, total in reference.totals.items()
+        if column not in unjudged
+    }
     base = input_mass_parity_gate(
-        candidate_totals,
-        reference.totals,
+        judged_candidate,
+        judged_reference,
         candidate_name=candidate_name,
         reference_name=reference.filename,
         relative_tolerance=policy.relative_tolerance,
@@ -1412,8 +1446,8 @@ def uk_input_mass_parity_gate(
         reviewed_exclusions=exclusions,
     )
     all_drops = _excess_drops(
-        candidate_totals,
-        reference.totals,
+        judged_candidate,
+        judged_reference,
         maximum_relative_drop=policy.maximum_relative_drop,
         minimum_reference_total=policy.minimum_reference_total,
     )
@@ -1424,17 +1458,17 @@ def uk_input_mass_parity_gate(
     stale: list[str] = []
     dormant: list[str] = []
     for column in sorted(exclusions):
-        if column not in reference.totals:
+        if column not in judged_reference:
             dormant.append(column)
             continue
-        if abs(reference.totals[column]) <= policy.minimum_reference_total:
+        if abs(judged_reference[column]) <= policy.minimum_reference_total:
             dormant.append(column)
             continue
         # Re-check the single excluded column without its exclusion, reusing
         # the shared gate's exact semantics (zero-fail, drift, absence).
         probe = input_mass_parity_gate(
             ({column: candidate_totals[column]} if column in candidate_totals else {}),
-            {column: reference.totals[column]},
+            {column: judged_reference[column]},
             candidate_name=candidate_name,
             reference_name=reference.filename,
             relative_tolerance=policy.relative_tolerance,
@@ -1444,7 +1478,7 @@ def uk_input_mass_parity_gate(
         if probe.passed and column not in all_drops:
             stale.append(column)
 
-    thin = _thin_columns(candidate_carriers, reference.carriers)
+    thin = _thin_columns(candidate_carriers, reference.carriers) | unjudged
     since_baseline = _since_baseline(candidate_totals, reference, thin)
     failures = [_withheld_failure(message, thin) for message in base.failures]
     for column, drift in sorted(drops.items()):
@@ -1482,6 +1516,10 @@ def uk_input_mass_parity_gate(
             },
             "withheld_thin_columns": sorted(
                 thin & (set(reference.totals) | set(candidate_totals))
+            ),
+            # Names only: thin on the reference side, so not judged.
+            "unjudged_thin_reference_columns": sorted(
+                unjudged & (set(reference.totals) | set(candidate_totals))
             ),
             "maximum_relative_drop": policy.maximum_relative_drop,
             # Names only: a column's drift is in worst_drifts unless it is thin.

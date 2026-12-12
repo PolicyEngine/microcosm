@@ -23,10 +23,17 @@ missing ACS cells; donor-spine values and any stored ACS value are kept.
   simulations and their household batching). The stage calls them first on
   the donor households, to measure what the donor rows already deliver, then
   on the ACS households. In the ACS view a missing take-up cell reads
-  ``True``, neither variable depends on its own flag, and the Medicaid pass
-  sees the SSI flags just assigned, because SSI receipt is a Medicaid
-  eligibility category (``is_ssi_recipient_for_medicaid``), exactly as the
-  fiscal lane assigns SSI before Medicaid.
+  ``True``, and the Medicaid pass sees the SSI flags just assigned, because
+  SSI receipt is a Medicaid eligibility category
+  (``is_ssi_recipient_for_medicaid``), exactly as the fiscal lane assigns SSI
+  before Medicaid. From policyengine-us 2.180.7 ``is_medicaid_eligible``
+  reads the children's Medicaid take-up: the adult group's child-coverage
+  test (42 CFR 435.119(c)) counts a child's ``medicaid_enrolled``. The
+  pre-pass can therefore count a caretaker as eligible only through a child
+  whose cell reads ``True`` there; if the stage then assigns that child no
+  take-up and the child has no other listed coverage, the final pass finds
+  the caretaker ineligible (reviewed limitation
+  ``acs_local_ssi_medicaid_take_up``, unmeasured, microcosm#2035).
 - **Residual targets.** The donor H5's flags were drawn against the full SSA
   and CMS counts, and pool assembly then scaled every donor weight by
   ``1 - acs_share``. The donor rows therefore already deliver part of each
@@ -67,7 +74,7 @@ missing ACS cells; donor-spine values and any stored ACS value are kept.
   weight, on its own keyed draw; a record not kept is an ordinary
   non-anchor, which can still draw or be calibrated in. The state's excess
   is recorded. The treatment is state-level because the CMS counts are:
-  policyengine-us 2.2.1 gives CHIP its own ``takes_up_chip_if_eligible`` and
+  policyengine-us 2.145.3 gives CHIP its own ``takes_up_chip_if_eligible`` and
   makes CHIP eligibility exclusive of Medicaid eligibility, so HINS4 CHIP
   children already fall outside the measured (Medicaid-eligible) anchor
   mass, and the ledger has no child/adult split of the Medicaid counts to
@@ -93,6 +100,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.anchor_thinning import thin_anchors_to_residuals
 from microcosm.build.gates import GateResult
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
@@ -356,17 +364,6 @@ def _group_sums(
     return {str(group): float(value) for group, value in sums.items()}
 
 
-def _keyed_uniform(key: str, *, seed: int, stream: str) -> float:
-    """A seeded blake2b uniform on ``stream`` for one ACS draw key."""
-
-    value = int.from_bytes(
-        hashlib.blake2b(f"{seed}:{stream}:{key}".encode(), digest_size=8).digest(),
-        byteorder="big",
-        signed=False,
-    )
-    return value / float(2**64)
-
-
 def _donor_contribution(
     frame: Frame,
     donor: np.ndarray,
@@ -551,8 +548,9 @@ def _medicaid_assignment(
     enrollment, floored at zero. A missing cell with ``HINS4 == 1`` anchors,
     but where the state's anchored eligible weight exceeds that residual each
     such record stays anchored with probability (residual - stored anchored
-    weight) / HINS4 anchored eligible weight, on its own keyed draw. The
-    ``medicaid_take_up`` manifest stage then runs on the ACS rows whose cell
+    weight) / HINS4 anchored eligible weight, on its own keyed draw (the
+    shared rule, :func:`~microcosm.build.anchor_thinning.thin_anchors_to_residuals`).
+    The ``medicaid_take_up`` manifest stage then runs on the ACS rows whose cell
     is missing or stored ``True`` (a stored ``False`` stays out of the
     stage), with the kept HINS4 records and stored ``True`` cells as the
     preserved anchor.
@@ -573,26 +571,19 @@ def _medicaid_assignment(
     stored_true = present & flags
     hins4 = missing & anchor
     staged = missing | flags
-    stored_weight = _group_sums(state, weights, eligible & stored_true)
-    hins4_weight = _group_sums(state, weights, eligible & hins4)
-    keep: dict[str, float] = {}
-    for code, target in zip(codes, residual, strict=True):
-        stored = stored_weight.get(code, 0.0)
-        anchored = hins4_weight.get(code, 0.0)
-        keep[code] = (
-            1.0
-            if anchored <= 0.0 or stored + anchored <= target
-            else float(np.clip((target - stored) / anchored, 0.0, 1.0))
-        )
-    probability = pd.Series(state).map(keep).fillna(1.0).to_numpy(dtype=np.float64)
-    keep_draws = np.zeros(len(keys), dtype=np.float64)
-    thinning = hins4 & (probability < 1.0)
-    if thinning.any():
-        keep_draws[thinning] = [
-            _keyed_uniform(str(key), seed=int(seed), stream=_HINS4_KEEP_STREAM)
-            for key in keys[thinning]
-        ]
-    kept = hins4 & (keep_draws < probability)
+    thinning = thin_anchors_to_residuals(
+        groups=state,
+        weights=weights,
+        counted=eligible,
+        fixed=stored_true,
+        anchors=hins4,
+        residuals=dict(zip(codes, residual, strict=True)),
+        keys=keys,
+        seed=int(seed),
+        stream=_HINS4_KEEP_STREAM,
+    )
+    stored_weight, hins4_weight = thinning.fixed_mass, thinning.anchor_mass
+    keep, kept = thinning.keep_probability, thinning.kept
     fixed_true = stored_true | kept
     table = pd.DataFrame(
         {
@@ -857,9 +848,12 @@ def with_acs_local_ssi_medicaid_take_up(
         medicaid_eligibility=medicaid_eligibility,
     )
 
-    # Engine pre-pass over the ACS households only. ``select`` copied every
-    # table, so the view is this stage's own: its missing take-up cells read
-    # True, as the engine default would, and neither variable reads its flag.
+    # Engine pre-pass over the ACS households only. ``select`` gives the view
+    # its own DataFrame objects, so columns assigned here stay on it: its
+    # missing take-up cells read True, as the engine default would. From
+    # policyengine-us 2.180.7 is_medicaid_eligible reads the children's
+    # Medicaid flags through the adult group's child-coverage test, so this
+    # pass can count a caretaker the final pass drops (module docstring).
     view = frame.select(acs)
     view_person = view.table("person")
     if not np.array_equal(view_person["person_id"].to_numpy(), person_ids):

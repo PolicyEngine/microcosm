@@ -1,0 +1,6 @@
+# NGI's 2025 commune export is committed byte for byte, with its UTF-8 byte
+# order mark and CRLF line ends; tools/build_be_geography.py pins its sha256.
+packages/microcosm-build/tests/fixtures/be_ngi_communes_2025.csv -text whitespace=cr-at-eol
+# The static-aging backcast captures are committed byte for byte;
+# captures.json pins each file's sha256.
+packages/microcosm-build/src/microcosm/build/us_runtime/data/static_aging_backcast/** -text

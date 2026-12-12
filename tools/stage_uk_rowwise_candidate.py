@@ -77,7 +77,7 @@ lands, and the command waits up to ten minutes for the collector to accept
 them before it closes the emitter. A hand-over the command resumes keeps what
 the build named, and its collector receipt is followed the same way.
 
-Staging is not publication: ``releases/`` and ``latest.json`` are untouched.
+Staging is not publication: ``releases/`` and ``releases.json`` are untouched.
 """
 
 from __future__ import annotations
@@ -89,7 +89,7 @@ import json
 import math
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -118,6 +118,10 @@ from microcosm.build.staging_dataset import (
     write_sidecars,
 )
 from microcosm.build.telemetry_emitter import BundleEmitter, start_bundle_emitter
+from microcosm.build.uk_runtime.national_build_folder import (
+    national_artifacts_directory,
+    national_build_files_directory,
+)
 from microcosm.build.uk_runtime.rowwise_cli import (
     BUILD_RECORD_FILENAME,
     SCORE_RECEIPT_FILENAME,
@@ -163,7 +167,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--run-dir",
         type=Path,
         required=True,
-        help="A finished build_uk_rowwise_candidate.py output directory.",
+        help=(
+            "A finished build_uk_rowwise_candidate.py output directory (--out): "
+            "a national build's folder, with its manifest in build/, or a "
+            "dense build's directory."
+        ),
     )
     parser.add_argument(
         "--repo-id",
@@ -352,12 +360,14 @@ def _sidecar_run_id(run_dir: Path) -> str | None:
     return run_id if isinstance(run_id, str) and run_id else None
 
 
-def _default_run_id(run_dir: Path, manifest: dict, given_build: str | None) -> str:
+def _default_run_id(
+    run_dir: Path, manifest: dict, given_build: str | None, *, name: str | None = None
+) -> str:
     """The run ID a bundle is staged under.
 
     The staged record's, else the one ``staged_manifest.json`` records, else
     the build's ID; a directory that names no build is staged under its own
-    name.
+    name (``name``, the build folder's for a national build).
     """
 
     staged = manifest.get("staged_dataset")
@@ -366,8 +376,46 @@ def _default_run_id(run_dir: Path, manifest: dict, given_build: str | None) -> s
     return (
         _sidecar_run_id(run_dir)
         or _build_id(run_dir, manifest, given_build)
+        or name
         or run_dir.name
     )
+
+
+def _bundle_directories(run_dir: Path) -> tuple[Path, tuple[Path, ...]]:
+    """The directory with the build manifest, and the others its outputs are in.
+
+    A national build's ``--out`` is its build folder: the manifest and most
+    outputs are in ``build/``, the dataset in ``artifacts/`` and the build
+    record at the top (``national_build_folder``). A dense build's ``--out``
+    holds them all.
+    """
+
+    files = national_build_files_directory(run_dir)
+    if (files / MANIFEST_FILENAME).is_file():
+        return files, (national_artifacts_directory(run_dir), run_dir)
+    return run_dir, ()
+
+
+def _located(
+    name: str,
+    run_dir: Path,
+    elsewhere: tuple[Path, ...],
+    *,
+    in_receipt: Callable[[Path], bool] = lambda location: False,
+) -> Path:
+    """Where an output named ``name`` is: the first of the bundle's
+    directories that holds it; else the first whose file ``in_receipt``
+    accepts, which a copy-back check passes to accept the paths its receipt
+    lists or marks as not copied back; else the manifest's own directory."""
+
+    directories = (run_dir, *elsewhere)
+    for directory in directories:
+        if (directory / name).is_file():
+            return directory / name
+    for directory in directories:
+        if in_receipt(directory / name):
+            return directory / name
+    return run_dir / name
 
 
 def _rewrite_manifest(path: Path, manifest: dict) -> None:
@@ -379,7 +427,8 @@ def _rewrite_manifest(path: Path, manifest: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    run_dir = args.run_dir.expanduser().resolve()
+    folder = args.run_dir.expanduser().resolve()
+    run_dir, elsewhere = _bundle_directories(folder)
     manifest_path = run_dir / MANIFEST_FILENAME
     if not manifest_path.is_file():
         raise SystemExit(f"error: {manifest_path} is missing")
@@ -390,7 +439,9 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"error: {manifest_path} is not valid JSON") from None
     if not isinstance(manifest, dict):
         raise SystemExit(f"error: {manifest_path} must be a JSON object")
-    run_id = args.run_id or _default_run_id(run_dir, manifest, args.build_id)
+    run_id = args.run_id or _default_run_id(
+        run_dir, manifest, args.build_id, name=folder.name
+    )
     repository = None if args.local_only else str(args.repo_id).strip()
     if repository == "":
         raise SystemExit("error: --repo-id must be non-empty unless --local-only")
@@ -401,6 +452,7 @@ def main(argv: list[str] | None = None) -> int:
             args.modal_receipt,
             state_root=args.modal_state_root,
             run_dir=run_dir,
+            elsewhere=elsewhere,
             manifest=manifest,
             manifest_bytes=manifest_bytes,
         )
@@ -410,6 +462,7 @@ def main(argv: list[str] | None = None) -> int:
             run_dir,
             run_id=run_id,
             manifest_name=MANIFEST_FILENAME,
+            output_directories=elsewhere,
             extra_summary={
                 "dataset_households": (manifest.get("parameters") or {}).get(
                     "dataset_households"
@@ -557,18 +610,19 @@ def main(argv: list[str] | None = None) -> int:
 class _CopiedBackStage:
     """A finished Modal stage's receipt, and where the run directory sits in it.
 
-    ``relative`` is the run directory's path under the copied-back state
-    directory, where the receipt lists each file by its path. (A plain class:
-    the tests load this command without registering it as a module, which a
-    dataclass needs.)
+    ``root`` is the copied-back state directory, under which the receipt
+    lists each file by its path. (A plain class: the tests load this command
+    without registering it as a module, which a dataclass needs.)
     """
 
-    def __init__(self, receipt: Mapping[str, Any], relative: PurePosixPath) -> None:
+    def __init__(self, receipt: Mapping[str, Any], root: Path) -> None:
         self.receipt = receipt
-        self.relative = relative
+        self.root = root
 
-    def path(self, name: str) -> str:
-        return (self.relative / name).as_posix()
+    def path(self, location: Path) -> str:
+        """The receipt's path of the file at ``location``, under ``root``."""
+
+        return PurePosixPath(*location.relative_to(self.root).parts).as_posix()
 
     def listed(self) -> dict[str, Mapping[str, Any]]:
         return {
@@ -586,7 +640,7 @@ class _CopiedBackStage:
         listed = self.listed()
         problems = []
         for output in bundle.files:
-            path = self.path(output.name)
+            path = self.path(output.path)
             entry = listed.get(path, {})
             if (
                 entry.get("sha256") != output.sha256
@@ -604,6 +658,7 @@ def _copied_back_stage(
     *,
     state_root: Path | None,
     run_dir: Path,
+    elsewhere: tuple[Path, ...] = (),
     manifest: Mapping[str, Any],
     manifest_bytes: bytes,
 ) -> _CopiedBackStage:
@@ -639,17 +694,15 @@ def _copied_back_stage(
         if state_root is None
         else state_root.expanduser()
     ).resolve()
-    try:
-        relative = PurePosixPath(*run_dir.relative_to(root).parts)
-    except ValueError:
+    if not all(directory.is_relative_to(root) for directory in (run_dir, *elsewhere)):
         problems.append(
             f"{run_dir} is not inside the Modal run's state directory {root} "
             "(pass --modal-state-root)"
         )
         raise _copy_back_refusal(run_dir, problems) from None
-    stage = _CopiedBackStage(receipt, relative)
+    stage = _CopiedBackStage(receipt, root)
     listed = stage.listed()
-    manifest_path = stage.path(MANIFEST_FILENAME)
+    manifest_path = stage.path(run_dir / MANIFEST_FILENAME)
     manifest_entry = listed.get(manifest_path)
     if manifest_entry is None:
         problems.append(f"the receipt lists no {manifest_path}")
@@ -668,8 +721,18 @@ def _copied_back_stage(
         name = PurePosixPath(str(recorded or "")).name
         if not name:
             continue  # The bundle refuses it.
-        path = stage.path(name)
-        if path in not_mirrored and not (run_dir / name).is_file():
+        # A file no directory holds is named where the receipt records it:
+        # a national build's dataset in artifacts/, not beside the manifest.
+        location = _located(
+            name,
+            run_dir,
+            elsewhere,
+            in_receipt=lambda candidate: (
+                stage.path(candidate) in listed or stage.path(candidate) in not_mirrored
+            ),
+        )
+        path = stage.path(location)
+        if path in not_mirrored and not location.is_file():
             problems.append(
                 f"{path} was hashed in the Modal container but never copied to the "
                 "runs volume (the receipt's outputs_not_mirrored), so no copy-back "
@@ -677,6 +740,11 @@ def _copied_back_stage(
             )
         elif path not in listed:
             problems.append(f"the receipt lists no {path}")
+        elif not location.is_file():
+            problems.append(
+                f"the receipt lists {path}, which the copy-back does not hold: "
+                f"{location} is missing"
+            )
     if problems:
         raise _copy_back_refusal(run_dir, problems)
     return stage

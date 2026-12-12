@@ -35,6 +35,7 @@ from microcosm.build.ledger_artifact import (
     load_ledger_consumer_artifact,
 )
 from microcosm.build.ledger_targets import LedgerTargetReference
+from microcosm.build.transport import geography_kernels
 from microcosm.build.transport.artifact_types import TARGET_SURFACE_TYPE
 from microcosm.build.transport.codecs import (
     DONOR_SOURCE_CODEC,
@@ -85,6 +86,7 @@ from microcosm.graph import (
 from microcosm.graph.canonical import canonical_json
 from microcosm.graph.codecs import SourceCodecRegistry
 from microcosm.graph.keys import source_content_key
+from test_support.microcosm_build.first_party_imports import assert_an_edit_rekeys
 from test_support.microcosm_build.transport_graph import toy_fact, write_facts
 from test_support.paths import paths_for
 
@@ -427,7 +429,9 @@ def test_geography_kernel_declares_its_siblings_platform_bitwise_numerics() -> N
     assert numeric is AtomicAssignKernel.capabilities.numeric
 
 
-def test_geography_kernel_is_differential_to_shared_support_builder() -> None:
+def test_geography_kernel_is_differential_to_shared_support_builder(
+    tmp_path, monkeypatch
+) -> None:
     result = GEOGRAPHY_SUPPORT_FROM_FACTS.run(_context())
     assert result.artifacts["support"] == support_from_surface(
         decode_target_surface(_surface()), _definition(), system="toy-atomic"
@@ -435,9 +439,10 @@ def test_geography_kernel_is_differential_to_shared_support_builder() -> None:
     assert result.receipt["definition_sha256"] == SHA
     assert result.receipt["areas"] == 4
     assert GEOGRAPHY_SUPPORT_FROM_FACTS.capabilities.consumes_se is False
-    assert (
-        GEOGRAPHY_SUPPORT_FROM_FACTS.implementation_hash()
-        == GEOGRAPHY_SUPPORT_FROM_FACTS.implementation_hash()
+    original_hash = GEOGRAPHY_SUPPORT_FROM_FACTS.implementation_hash()
+    assert GEOGRAPHY_SUPPORT_FROM_FACTS.implementation_hash() == original_hash
+    assert_an_edit_rekeys(
+        GEOGRAPHY_SUPPORT_FROM_FACTS, geography_kernels, tmp_path, monkeypatch
     )
 
 
@@ -538,7 +543,6 @@ def test_geography_kernel_runs_after_synthetic_h5_create_and_memoizes(tmp_path) 
     output = cold.nodes["geo.support"].opaque_artifacts["support"]
     expected = GEOGRAPHY_SUPPORT_FROM_FACTS.run(_context()).artifacts["support"]
     assert store.load_bytes(output) == expected
-    assert all(node.hit for node in warm.nodes.values())
     fresh = ContentStore(tmp_path / "fresh")
     again = run_graph(graph, sources=mapping, store=fresh, kernels=registry)
     assert cold.nodes["geo.support"].key == again.nodes["geo.support"].key
@@ -558,14 +562,16 @@ def test_geography_kernel_runs_after_synthetic_h5_create_and_memoizes(tmp_path) 
     edited = run_graph(
         inert, sources=mapping, store=store, kernels=registry, resume="require"
     )
-    assert all(node.hit for node in edited.nodes.values())
     renamed = tmp_path / "renamed-surface.json"
     renamed.write_bytes(surface_path.read_bytes())
     renamed_mapping = {**mapping, "geo_surface": renamed}
     moved = run_graph(
         graph, sources=renamed_mapping, store=store, kernels=registry, resume="require"
     )
-    assert all(node.hit for node in moved.nodes.values())
+    expected_nodes = {node.id for node in graph.graph.nodes}
+    for cached in (warm, edited, moved):
+        assert cached.nodes.keys() == expected_nodes
+        assert all(node.hit for node in cached.nodes.values())
     renamed.write_bytes(_surface((101, 61)))
     changed = run_graph(graph, sources=renamed_mapping, store=store, kernels=registry)
     assert {name for name, node in changed.nodes.items() if not node.hit} == {

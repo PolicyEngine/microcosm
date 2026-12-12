@@ -619,12 +619,16 @@ def test_the_committed_register_is_sound() -> None:
     # The release tool's test pins the columns against release 767312d60 and
     # NEVER_DEFAULT_FILLED (test_the_register_covers_every_remaining_reviewed_fill).
     assert len(columns) == len(set(columns))
-    assert document["reviewed_against"] == {"policyengine_us": "2.2.1"}
+    # Re-reviewed on the 2.180.7 lock in microcosm#1985.
+    assert document["reviewed_against"] == {"policyengine_us": "2.180.7"}
 
 
 def test_the_committed_register_carries_the_triage_verdicts_for_snap() -> None:
     """microcosm#1022's triage: these defaults are harmless for SNAP (SNAP is
-    no consumer, or its note says harmless), and the vehicle value is not."""
+    no consumer, or its note says harmless), and the vehicle value is not.
+    Weeks unemployed, not harmless on policyengine-us 2.145.3 (microcosm#1675),
+    and the self-employed premium left the register when staging began to
+    write them on ACS rows (microcosm#1720)."""
 
     document = load_reviewed_fill_consumer_register()
     entries = {entry["column"]: entry for entry in document["entries"]}
@@ -637,16 +641,16 @@ def test_the_committed_register_carries_the_triage_verdicts_for_snap() -> None:
         return "not a consumer"
 
     for column in (
-        "weeks_unemployed",
         "spm_unit_energy_subsidy",
         "net_worth",
-        "health_insurance_premiums",
         "real_estate_taxes",
         "tenure_type",
         "spm_unit_tenure_type",
     ):
         assert snap_verdict(column) in {"harmless", "not a consumer"}, column
     assert snap_verdict("household_vehicles_value") == "known_bias"
+    for column in ("weeks_unemployed", "health_insurance_premiums"):
+        assert column not in entries, column
     # microcosm#1071 review: residents of noninstitutional group quarters who
     # pay for shelter lose the shelter deduction at 0 rent.
     assert snap_verdict("pre_subsidy_rent") == "known_bias"
@@ -692,17 +696,21 @@ def test_the_committed_register_carries_the_ptc_through_illinois_hbwd() -> None:
             ("medicaid", "snap", "tanf"),
         )
     text = " ".join(note["note"] for note in entry["notes"])
-    for fragment in ("HBWD", "pays_aca_premium", "is_aca_ptc_eligible"):
+    for fragment in ("HBWD", "is_aca_marketplace_enrollee", "is_aca_ptc_eligible"):
         assert fragment in text, fragment
 
 
 def test_the_committed_register_conditions_group_quarters_rent() -> None:
     """microcosm#1071 review: 0 rent is right only for group-quarters
-    residents who pay nothing; paying shelter residents lose deductions."""
+    residents who pay nothing; paying shelter residents lose deductions. From
+    policyengine-us 2.180.7 SNAP also counts county general relief and
+    Illinois AABD, whose shelter allowance reads the rent, so SNAP is mixed
+    (microcosm#1985)."""
 
     entry = _committed_entry("pre_subsidy_rent")
     verdicts = _verdicts(entry)
-    for program in ("snap", "tanf", "general_assistance", "state_benefits"):
+    assert verdicts["snap"][:2] == ("known_bias", "mixed")
+    for program in ("tanf", "general_assistance", "state_benefits"):
         assert verdicts[program][:2] == ("known_bias", "understates"), program
     for program in ("chip", "ctc", "housing_assistance"):
         assert verdicts[program][0] == "harmless", program
@@ -720,8 +728,9 @@ def test_the_committed_register_conditions_group_quarters_rent() -> None:
 def test_the_committed_register_notes_the_acs_owned_vehicle_count() -> None:
     """microcosm#1064 review: ACS VEH counts vehicles available, so the owned
     count is a reviewed fill at 0. Its count-only readers (San Francisco CAAP,
-    Los Angeles General Relief) overstate eligibility; it is harmless for SNAP
-    while the vehicle value is also 0."""
+    Los Angeles General Relief) overstate eligibility. From policyengine-us
+    2.180.7 SNAP counts that relief as income, so the owned count reaches SNAP
+    through general assistance and SNAP is understated (microcosm#1985)."""
 
     document = load_reviewed_fill_consumer_register()
     (entry,) = [
@@ -741,7 +750,7 @@ def test_the_committed_register_notes_the_acs_owned_vehicle_count() -> None:
     }
     assert set(verdicts) == set(entry["consumers"])
     assert verdicts["general_assistance"] == ("known_bias", "overstates")
-    assert verdicts["snap"] == ("harmless", None)
+    assert verdicts["snap"] == ("known_bias", "understates")
     text = " ".join([entry["summary"], *(note["note"] for note in entry["notes"])])
     for fragment in (
         "vehicles available",

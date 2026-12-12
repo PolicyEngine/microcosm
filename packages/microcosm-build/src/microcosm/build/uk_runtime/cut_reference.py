@@ -11,13 +11,14 @@ every later step reads that record and re-checks the file's SHA-256 against
 it; none re-resolves, so a promotion while a cut runs cannot split its
 reference. Each check that uses the reference names it in its own output.
 
-The fetch runs without the gate signing key, so it reads a build's
-certification by its fields, not its signature: a national build's
-``release_certification.json`` must be shippable, name this file's SHA-256
-and carry a registered key's fingerprint, and a dense build's
-``gate_summary.json`` must report every gate passed. The publication that
-made the build current verified the signatures. ``releases.json`` itself
-never names a withdrawn build as current.
+The fetch reads a build's certification by its fields: a national build's
+``release_certification.json`` must be shippable, certify this release and
+name this file's SHA-256, and a dense build's ``gate_summary.json`` must
+report every gate passed. Signature fields, which builds published before
+the certification dropped them still carry, are not read. The publication
+that made the build current ran the release contract over the whole
+directory. ``releases.json`` itself never names a withdrawn build as
+current.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from microcosm.build.uk_runtime.release_identity import (
     UK_DENSE_RELEASE_ID,
     UK_NATIONAL_RELEASE_ID,
 )
+from microcosm.data.release_certification import RELEASE_CERTIFICATION_KIND
 
 __all__ = [
     "UK_CUT_REFERENCE_KIND",
@@ -110,9 +112,9 @@ _RECORD_KEYS = frozenset(
         "selection",
     }
 )
-#: How the cut chose its reference: the line's current build, or a listed
-#: build the operator pinned (``--reference-build``; the review of
-#: microcosm#1574, for a line with no current build).
+#: How the cut chose its reference: its release's current build, or any
+#: listed build the operator pinned (``--reference-build``, added in the
+#: review of microcosm#1574), whether or not the release has a current build.
 UK_CUT_REFERENCE_SELECTIONS = frozenset({"current", "pinned"})
 
 
@@ -262,11 +264,53 @@ def _line(release: str) -> tuple[str, str]:
 def _check_national_certification(
     payload: object, *, release: str, build: str, dataset_sha256: str
 ) -> None:
-    from microcosm.data.gate_signing_keys import registered_gate_signing_key
+    """A UK build is compared only with a national build certified for its
+    dataset.
+
+    The build carries the shared certification record (tracker task 7b · 6)
+    or, if it was certified before that record existed, a UK certification.
+    """
 
     where = f"release_certification.json of {release}@{build}"
     if not isinstance(payload, Mapping):
         raise ValueError(f"The {where} is not a JSON object.")
+    if payload.get("kind") == RELEASE_CERTIFICATION_KIND:
+        if payload.get("country") != "uk":
+            raise ValueError(
+                f"The {where} certifies a build of another country "
+                f"({payload.get('country')!r})."
+            )
+        if payload.get("release") != release:
+            raise ValueError(f"The {where} certifies another release.")
+        if payload.get("certified") is not True:
+            raise ValueError(
+                f"The current build {release}@{build} is not certified shippable; "
+                "a UK build is compared only with a certified build."
+            )
+        dataset = payload.get("dataset")
+        if not isinstance(dataset, Mapping) or dataset.get("sha256") != dataset_sha256:
+            raise ValueError(
+                f"The {where} certifies another file than the build's dataset."
+            )
+        return
+    _check_old_format_national_certification(
+        payload,
+        where=where,
+        release=release,
+        build=build,
+        dataset_sha256=dataset_sha256,
+    )
+
+
+def _check_old_format_national_certification(
+    payload: Mapping, *, where: str, release: str, build: str, dataset_sha256: str
+) -> None:
+    """A UK certification made before the shared record, read as before it.
+
+    Remove this once no national build certified before tracker task 7b · 6
+    remains (Anthony decides when).
+    """
+
     if payload.get("kind") != "uk_release_certification":
         raise ValueError(f"The {where} is not a UK release certification.")
     if payload.get("release_id") != release:
@@ -281,16 +325,6 @@ def _check_national_certification(
         raise ValueError(
             f"The {where} certifies another file than the build's dataset."
         )
-    attestation = payload.get("attestation")
-    fingerprint = (
-        attestation.get("signing_key_sha256")
-        if isinstance(attestation, Mapping)
-        else None
-    )
-    if not isinstance(fingerprint, str) or (
-        registered_gate_signing_key("uk", fingerprint) is None
-    ):
-        raise ValueError(f"The {where} was not signed by a registered UK gate key.")
 
 
 def _check_dense_gate_summary(payload: object, *, release: str, build: str) -> None:
@@ -456,10 +490,11 @@ def resolve_uk_cut_reference(
 
     Returns the verified dataset's local path and the record a cut keeps.
     Refuses a release the Hub does not record in ``releases.json`` and a
-    build whose certification evidence does not pass. ``build`` pins a
-    listed build instead of the current one, for a line with no current
-    build (the review of microcosm#1574); a pinned build is checked like the
-    current one, refused if withdrawn, and recorded as pinned.
+    build whose certification evidence does not pass. ``build`` pins any
+    listed build instead of the current one, whether or not the release has
+    a current build (added in the review of microcosm#1574); a pinned build
+    is checked like the current one, refused if withdrawn, and recorded as
+    pinned.
     """
 
     import warnings
@@ -690,7 +725,8 @@ def uk_cut_reference_chain(
 
     Every check compares a cut with the build before it, so drift can add up
     across cuts (the review of microcosm#1574). A national build's
-    certification records its change since a fixed baseline: each column's
+    certification records its change since a fixed baseline (the shared
+    record in its UK part, ``uk.since_baseline``): each column's
     input-mass total as a ratio of the baseline's, the columns that have left
     that chain with why and their last ratio, the inputs the baseline
     carried, and which of them it no longer carries. The cut continues that
@@ -715,8 +751,7 @@ def uk_cut_reference_chain(
             f"{reference.label}'s own evidence, so keep it again before writing "
             "the cut's evidence (the reference step of tools/run_uk_cut.py does)."
         )
-    payload = json.loads(evidence.read_text())
-    chain = payload.get("since_baseline") if isinstance(payload, Mapping) else None
+    chain = _recorded_since_baseline(json.loads(evidence.read_text()))
     if isinstance(chain, Mapping):
         return {
             "baseline": str(chain["baseline"]),
@@ -744,6 +779,19 @@ def uk_cut_reference_chain(
         "input_mass_left": {},
         "baseline_inputs": sorted(str(name) for name in carried_inputs),
     }
+
+
+def _recorded_since_baseline(certification: object) -> object:
+    """The change since the baseline a reference's certification records:
+    in the shared record's UK part (``uk.since_baseline``, tracker task
+    7b · 6), or at the top of a certification made before that record."""
+
+    if not isinstance(certification, Mapping):
+        return None
+    if certification.get("kind") == RELEASE_CERTIFICATION_KIND:
+        uk_part = certification.get("uk")
+        return uk_part.get("since_baseline") if isinstance(uk_part, Mapping) else None
+    return certification.get("since_baseline")
 
 
 def write_uk_cut_reference_evidence(

@@ -157,7 +157,6 @@ def raw_slices():
             "tenure",
             "rent",
             "mortgage_interest",
-            "mortgage_principal",
             "property_tax",
         ],
         "family": [
@@ -898,6 +897,9 @@ def calibration_nodes(
         )
         for entry in [*prep["columns"], *prep.get("roster_counts", ())]
     ]
+    for entry in prep.get("census_family_counts", ()):
+        for column_name in entry["outputs"].values():
+            outputs.append(owned(entry["entity"], column_name, "int64"))
     # Interval outputs read their table's income and universe columns.
     interval_inputs = [
         MEASURE_OUTPUTS["measure"],
@@ -1062,13 +1064,16 @@ def documents():
                 "constraints": [],
                 "observed_area": None,
                 "stages": [{"level": "area", "weight": "population"}],
+                # Each layer carries the labels of the support column it reads;
+                # the shared binder refuses a layer whose labels differ.
                 "layers": [
                     {
                         "input": input_,
                         "output": output,
-                        "vintage": "ta2026_regc2025_au2017",
-                        "relation": "exact",
-                        "source": "atomic_geography_support.json",
+                        **{
+                            key: support_definition["columns"][input_][key]
+                            for key in ("vintage", "relation", "source")
+                        },
                     }
                     for input_, output in (
                         ("ta_code", "ta_code"),
@@ -1095,11 +1100,13 @@ def documents():
                     "transport_inputs", "value", "donor", "size_bytes"
                 ),
                 "donor_pin_sha256": select("source_stages", "sha256"),
+                "donor_profile": select("donor_profile"),
                 **rule,
                 **document("mass_reference", "mass_references"),
                 "country": "nz",
                 "concept_schema_sha256": concept_schema_sha256(),
                 "seed_stream": "nz:takeup:v0",
+                "weight_initialization": "uniform_source_household",
             },
         ),
         node(
@@ -1260,7 +1267,6 @@ def documents():
             "tenure",
             "rent",
             "mortgage_interest",
-            "mortgage_principal",
             "property_tax",
         ]
     )

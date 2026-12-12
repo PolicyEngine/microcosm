@@ -70,7 +70,7 @@ US_PACKAGE_DIR = (
 MANIFEST_PATH = US_PACKAGE_DIR / "target_parity_manifest.json"
 FEED_FAMILIES_PATH = US_PACKAGE_DIR / "target_parity_feed_families.json"
 
-DEFAULT_FEED_NAME = "consumer_facts_us_41b2fb2.jsonl"
+DEFAULT_FEED_NAME = "consumer_facts_us_0015152.jsonl"
 DEFAULT_FEED_PATH = (
     Path.home() / "PolicyEngine" / "_buildh-runtime" / "inputs" / DEFAULT_FEED_NAME
 )
@@ -121,7 +121,7 @@ _NAMESPACE_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
         "BEA regional (state) account aggregate us-data did not calibrate to "
         "(only state wages were a regional target, and it is deferred). State "
         "income is fit from IRS SOI state tables and Census STC, compiled.",
-        "compiled siblings irs_soi.state_2022 and "
+        "compiled siblings irs_soi.historic_table_2 (the state rows) and "
         "census_stc.individual_income_tax_collections; sample fact "
         "bea_regional.cy2023.state_personal_income.us.amount",
         _fence(
@@ -154,7 +154,7 @@ _NAMESPACE_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
         "this manifest describes, turns none of them into a target.",
         "compile_us_fiscal_target_registry(age_targets=True) + "
         "apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: "
-        "33,250 targets, none from the feed's 461 ed_fsa facts; sample fact "
+        "31,748 targets, none from the feed's 461 ed_fsa facts; sample fact "
         "ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
         _fence(
             origin=(
@@ -206,28 +206,6 @@ _RETIREMENT_CONTRIBUTION_EXCLUSION = (
             "limits — calibrating them here would double-govern a quantity the "
             "input-coverage gate owns. The feed carries the amounts, so this is "
             "not a source gap."
-        ),
-    ),
-)
-
-_SNAP_PERSONS_EXCLUSION = (
-    "not_modeled",
-    "USDA FNS SNAP average-monthly PERSONS. A person indicator overcounts FNS "
-    "participants ~50% (FY2024 persons-per-household 1.88 vs 2.82 simulated "
-    "members); the household caseload is the calibrated count.",
-    "INDICATOR_LEDGER_TARGETS average_monthly_households comment + "
-    "test_snap_person_caseload_fact_is_not_compiled",
-    _fence(
-        origin=(
-            "not a us-data calibration target as a persons row: us-data "
-            "calibrates SNAP dollars (CBO_PROGRAMS 'snap'), and the household "
-            "caseload (usda_snap.*_average_monthly_households) is compiled."
-        ),
-        purpose="n/a — the household caseload is the model counterpart, not persons.",
-        verdict_basis=(
-            "not_modeled: PolicyEngine-US does not model sub-unit SNAP "
-            "participation, so a person indicator overcounts ~50% vs the compiled "
-            "household caseload."
         ),
     ),
 )
@@ -405,6 +383,88 @@ _ESI_PRIVATE_EMPLOYER_EXCLUSION = (
 )
 
 _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
+    # The packages of chronicle#472 and chronicle#473, carried fenced at the
+    # re-pin to Chronicle 00151520 (microcosm#1760): their 2024 record sets
+    # are in the feed, and no target is built from them.
+    "usda_fns.wic": (
+        "input_side",
+        "USDA FNS WIC Program Participation and Costs, the national annual "
+        "summary that the retired pipeline calibrated "
+        "(WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE): average monthly participation "
+        "and food, NSA and total costs, fiscal year 2024 in the feed. WIC "
+        "receipt is set on the input side by the takes_up_wic_if_eligible "
+        "take-up input, so no target is built from it.",
+        "Chronicle package usda-fns-wic-program-participation-costs "
+        "(chronicle#472; record sets usda_fns.wic.fy2024.participation and "
+        "usda_fns.wic.fy2024.costs); retired us-data pipeline (archived) "
+        "db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE",
+        _fence(
+            origin=(
+                "us-data db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE"
+            ),
+            purpose="anchor WIC participation to the USDA national summary.",
+            verdict_basis=(
+                "input-side: WIC receipt is modeled by the takes_up_wic_if_eligible "
+                "take-up input, not a target here. The feed carries the summary, "
+                "fenced, so a later check of that input can read it."
+            ),
+        ),
+    ),
+    "usda_fns.school_food": (
+        "deferred",
+        "USDA FNS school food program costs (the national child nutrition "
+        "programs' federal costs), fiscal year 2024 in the feed. No target is "
+        "built from it until a ruling says which modeled school meal benefit "
+        "it would bind.",
+        "Chronicle package usda-fns-school-food-program-costs (chronicle#472; "
+        "record set usda_fns.school_food.fy2024.costs)",
+        _fence(
+            origin="Chronicle usda-fns-school-food-program-costs (chronicle#472)",
+            purpose="a national cost total for the modeled school meal benefits.",
+            verdict_basis=(
+                "deferred, not dropped: carried fenced; a target needs a ruling on "
+                "the modeled benefit and the cost lines it matches."
+            ),
+        ),
+    ),
+    "ssa_supplement.oasdi_estimated_benefits_paid": (
+        "deferred",
+        "SSA OASDI Table 5.J1, estimated benefits paid by state, calendar year "
+        "2024. Before any state row binds, microcosm#2003 must be answered: the "
+        "national Social Security target includes benefits that SSA paid "
+        "outside the 50 states and DC.",
+        "Chronicle package ssa-oasdi-table-5j1-2024 (chronicle#472; record set "
+        "ssa_supplement.cy2024.oasdi_estimated_benefits_paid.by_area)",
+        _fence(
+            origin="Chronicle ssa-oasdi-table-5j1-2024 (chronicle#472)",
+            purpose="state shares of the national Social Security benefits.",
+            verdict_basis=(
+                "deferred, not dropped: no state row binds until microcosm#2003 "
+                "rules on the benefits paid outside the 50 states and DC."
+            ),
+        ),
+    ),
+    "hud.psh2024": (
+        "deferred",
+        "HUD Picture of Subsidized Households 2024 (December 2024, 2020 Census "
+        "geographies): units, households and people by HUD program, for the "
+        "US and each state. The retired pipeline calibrated HUD "
+        "housing-assistance aggregates (db/etl_housing_assistance.py). No "
+        "target is built from it yet.",
+        "Chronicle packages hud-picture-subsidized-households-2024-us "
+        "(chronicle#472) and hud-picture-subsidized-households-2024-state "
+        "(chronicle#473); record sets hud.psh2024.us.* and hud.psh2024.state.*; "
+        "retired us-data pipeline (archived) db/etl_housing_assistance.py",
+        _fence(
+            origin="us-data db/etl_housing_assistance.py",
+            purpose="anchor modeled housing assistance to HUD admin totals.",
+            verdict_basis=(
+                "deferred, not dropped: Chronicle now holds HUD's data and the "
+                "feed carries it, fenced. A target needs a ruling on which HUD "
+                "count the modeled housing assistance matches."
+            ),
+        ),
+    ),
     "bea_nipa.private_group_health_insurance": _ESI_BEA_ANCHOR_EXCLUSION,
     "cms_nhe.esi_employer_contribution_premiums": _ESI_NHE_EXCLUSION,
     "cms_nhe.esi_private_employer_contribution_premiums": (
@@ -545,6 +605,49 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
             ),
         ),
     ),
+    # microcosm#297: the ACS S1501 state attainment package (chronicle#347)
+    # enters the feed at the re-pin that adds its record sets. Its cells bind
+    # only in a --cps-educational-attainment build, so the default compile
+    # turns none into a target; this entry lets that re-pin regenerate the
+    # manifest without a hand edit.
+    "census_acs.acs1_2024": (
+        "off_by_default",
+        "American Community Survey 2024 1-year tables. The S1501 state "
+        "attainment cells (chronicle#347, packages/census/acs_s1501_state_2024) "
+        "bind only in a build that carries the auxiliary "
+        "cps_educational_attainment person column (microcosm#297: "
+        "attainment_targets=True, set by the release tool's "
+        "--cps-educational-attainment); the default compile, which this "
+        "manifest describes, turns none of them into a target. Any other "
+        "state-grain acs1_2024 table stays inert, as acs1_2023's does: the "
+        "compiler admits other ACS facts only at congressional-district "
+        "geography.",
+        "compile_us_fiscal_target_registry(age_targets=True) leaves out every "
+        "census_educational_attainment reference unless attainment_targets=True; "
+        "sample fact "
+        "census_acs.acs1_2024.s1501.state_attainment_25_plus.06.bachelors_degree."
+        "population",
+        _fence(
+            origin=(
+                "microcosm#297 (chronicle#347's S1501 package): a source new to "
+                "the feed, bound as an opt-in family. Written before the re-pin "
+                "that adds it, as the jct.obbba_title_vii entry was."
+            ),
+            purpose=(
+                "a default build has no attainment column, so it cannot "
+                "materialize these targets; the opt-in keeps a default build "
+                "and a --cps-educational-attainment build from failing each "
+                "other on the one-surface contract."
+            ),
+            verdict_basis=(
+                "off by default until a default build carries the attainment "
+                "column. The family id also collects any other 2024 ACS table, "
+                "so a --cps-educational-attainment compile checks the S1501 "
+                "cells themselves: none, or exactly the reviewed 357 "
+                "(require_complete_us_s1501_attainment_cells)."
+            ),
+        ),
+    ),
     "cms_nhe.medicaid_title_xix_expenditures": (
         "non_linear",
         "CMS NHE Medicaid Title XIX spending — a real us-data target (PR #292) "
@@ -626,6 +729,137 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
     # 6.04M-return Box 7 class; the count target waits for support widening,
     # microcosm#451 item 3), at every vintage since decision d179
     # (US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS, microcosm#956).
+    # Fix 3 of microcosm#1760: the packaged register partial_year_record_sets
+    # (us/fiscal_target_registers.json) names the filing-season record sets,
+    # so their facts compile to no target at any level.
+    # Table 4.3 binds nothing since the re-pin to Chronicle 00151520
+    # (microcosm#1760): Table 1.4 gives taxable interest over all returns.
+    "irs_soi.table_4_3": (
+        "superseded",
+        "IRS SOI Table 4.3: returns excluding dependents, a universe that the "
+        "slice cannot mask. Fix 1 of microcosm#1760 retires each of its rows "
+        "beside a national row over all returns. Its taxable interest rows were "
+        "the control of the state rows through a universe bridge (microcosm#489) "
+        "until Table 1.4 gave taxable interest over all returns (chronicle#463), "
+        "so since the re-pin to Chronicle 00151520 none of its rows binds.",
+        "compiled sibling irs_soi.table_1_4 (taxable interest, ordinary "
+        "dividends and taxable-income returns over all returns, tax year 2023); "
+        "sample fact irs_soi.ty2023.table_4_3.all_returns_excluding_dependents."
+        "all.taxable_interest_amount",
+        _fence(
+            origin=(
+                "microcosm#1760, fix 1 of the quantities bound twice (ruled 4 "
+                "December 2026), and row 2 (the taxable interest control)."
+            ),
+            purpose=(
+                "n/a: the national totals of the returns excluding dependents, "
+                "which the model's returns do not separate."
+            ),
+            verdict_basis=(
+                "superseded by compiled irs_soi.table_1_4, the decision-2 control "
+                "of the state rows of each of these measures over all returns."
+            ),
+        ),
+    ),
+    "irs_soi.filing_season_week47": (
+        "superseded",
+        "IRS SOI filing-season statistics through week 47: running counts of "
+        "the returns processed so far in one filing season, a part of a year. "
+        "The full-year Table 2.5 total of tax year 2023 holds the national level "
+        "of the earned income credit.",
+        "compiled sibling irs_soi.table_2_5; sample fact "
+        "irs_soi.ty2024.filing_season_week47.eitc_all_returns.earned_income_credit."
+        "total_earned_income_credit_amount",
+        _fence(
+            origin=(
+                "microcosm#1760, fix 3 of the quantities bound twice (ruled 4 "
+                "December 2026): a filing-season count is no newer total."
+            ),
+            purpose=(
+                "n/a: a running count through one week of a filing season, not "
+                "the returns of a full tax year."
+            ),
+            verdict_basis=(
+                "superseded by compiled irs_soi.table_2_5 (the full-year EITC "
+                "amount and claims of tax year 2023, the decision-2 control of "
+                "the state EITC rows); the register partial_year_record_sets "
+                "drops the record sets at every week and vintage."
+            ),
+        ),
+    ),
+    # The four US rows of the tax-year 2023 state file (23in54us.xlsx). None
+    # binds since one national row holds each column (microcosm#1760).
+    "irs_soi.state_2023": (
+        "superseded",
+        "IRS SOI's tax-year 2023 state file gives four US rows. Each measures a "
+        "national quantity that a full-year national table holds: the return "
+        "count and adjusted gross income (Table 1.1), and the earned income "
+        "credit of returns with three or more qualifying children (Table 2.5).",
+        "compiled siblings irs_soi.table_1_1 and irs_soi.table_2_5; sample fact "
+        "irs_soi.ty2023.state_2023.us.return_count.all_returns.return_count",
+        _fence(
+            origin=(
+                "microcosm#1760: one national row for each column (fixes 1, 3 "
+                "and 4, ruled 4 December 2026)."
+            ),
+            purpose="n/a: a second file's copy of national totals.",
+            verdict_basis=(
+                "superseded: the return count retires beside its Table 1.1 "
+                "control (retire_also of its pair in "
+                "us/cross_grain_declarations.json); the returns with three or "
+                "more children leave beside the Table 2.5 row of the same "
+                "column (fix 3); the adjusted gross income and the credit "
+                "amount carry the generic measure id amount, which no SOI "
+                "measure map routes."
+            ),
+        ),
+    ),
+    # microcosm#1528: Census Vintage 2025 state population by age group
+    # (chronicle#417) is in the feed's scope at e24e290e. The ACS local-area
+    # release's compile always holds it (state_age_band_targets=True), and its
+    # default ``age`` family binds it; the default compile drops those facts
+    # before it selects references.
+    "census_pep.v2025": (
+        "off_by_default",
+        "Census Vintage 2025 state resident population by age group "
+        "(chronicle#417): single years 0 to 5, then 6 to 11, 12 to 17, 18 to "
+        "24, ten-year groups to 64, 65 to 74, and 75 and over, for every state "
+        "and DC at July 1, 2024, beside each state's all-ages total. The ACS "
+        "local-area release's compile always holds the age groups "
+        "(compile_us_fiscal_target_registry(state_age_band_targets=True)), its "
+        "default age family binds them, and its population tier makes each "
+        "state's population target their sum (decision 4 of microcosm#1760); "
+        "the default compile, which this manifest describes, turns none of "
+        "them into a target.",
+        "compile_us_fiscal_target_registry(age_targets=True) + "
+        "apply_us_medicaid_enrollment_substitutions on the e24e290e feed: "
+        "27,340 targets, none from the feed's 816 census_pep.v2025 facts; "
+        "with state_age_band_targets=True the same compile adds 765 "
+        "targets, one per age-group fact, and changes no other (27,340 to "
+        "28,105); sample fact "
+        "census_pep.v2025.cy2024.state_resident_population_age_bands.18."
+        "age_0.population",
+        _fence(
+            origin=(
+                "microcosm#1528 (the scope takes chronicle#417's package): a Census "
+                "vintage new to the feed, bound by the ACS local-area release "
+                "to hold each state's age mix to Census. This re-pin did not "
+                "search the retired us-data pipeline for a state single-year "
+                "age target."
+            ),
+            purpose=(
+                "the opt-in leaves the default registry every other US release "
+                "compiles exactly as it was (the same 27,340 targets) while "
+                "the ACS local-area release binds the new groups."
+            ),
+            verdict_basis=(
+                "off by default; the ACS local-area release "
+                "(tools/build_us_acs_local_release.py, family age) binds all "
+                "765 age-group facts. Promote the family to compiled if the "
+                "default compile ever binds it."
+            ),
+        ),
+    ),
     "kff.marketplace_effectuated_enrollment": (
         "superseded",
         "Kaiser Family Foundation state marketplace enrollment — a secondary "
@@ -646,8 +880,6 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
             ),
         ),
     ),
-    "usda_snap.national_average_monthly_persons": _SNAP_PERSONS_EXCLUSION,
-    "usda_snap.state_average_monthly_persons": _SNAP_PERSONS_EXCLUSION,
 }
 
 #: Keyed by vintage-free family id, so a repin to the next IRS
@@ -659,7 +891,10 @@ _COMPILED_FAMILY_NOTES = {
         "artifact record count changes only L0, never target membership. "
         "There is no local-versus-national surface. "
         "Congressional-district rows inform shape while national and state "
-        "actuals retain control ownership."
+        "actuals retain control ownership. Its capital-gains rows ship as shares "
+        "of its own US row scaled to the national Table 1.4 control, and that US "
+        "row retires (microcosm#1038); facts it reads from the wrong IRS column "
+        "are excluded (US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS)."
     ),
 }
 
@@ -682,37 +917,6 @@ _SOURCE_ABSENT_US_DATA_FAMILIES: dict[str, tuple[str, str, dict[str, str]]] = {
                 "source-absent: the pinned feed carries no BLS CE ledger fact, so "
                 "there is nothing to compile; deferred pending a Ledger BLS CE "
                 "ingest."
-            ),
-        ),
-    ),
-    "wic.national_summary": (
-        "USDA WIC national annual summary the retired pipeline calibrated "
-        "(WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE). The pinned feed carries no WIC "
-        "fact; WIC receipt is modeled via the takes_up_wic_if_eligible input.",
-        "retired us-data pipeline (archived) db/etl_national_targets.py "
-        "WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE; feed carries no 'wic' source",
-        _fence(
-            origin=(
-                "us-data db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE"
-            ),
-            purpose="anchor WIC participation to the USDA national summary.",
-            verdict_basis=(
-                "source-absent: no WIC ledger fact in the feed. WIC receipt is "
-                "modeled via the takes_up_wic_if_eligible take-up input, not a target here."
-            ),
-        ),
-    ),
-    "hud.housing_assistance": (
-        "HUD housing-assistance aggregates the retired pipeline calibrated "
-        "(db/etl_housing_assistance.py). The pinned feed carries no HUD fact.",
-        "retired us-data pipeline (archived) db/etl_housing_assistance.py; feed "
-        "carries no 'hud' source",
-        _fence(
-            origin="us-data db/etl_housing_assistance.py",
-            purpose="anchor modeled housing assistance to HUD admin totals.",
-            verdict_basis=(
-                "source-absent: no HUD ledger fact in the feed; deferred pending a "
-                "Ledger HUD ingest."
             ),
         ),
     ),

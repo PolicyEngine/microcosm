@@ -68,8 +68,21 @@ FRAME_TABLE_SERIALIZERS = (
         routes=(
             "stacked terminal pool publication",
             "current legacy two-spine publication facade",
-            "US ACS calibrated release",
             "US L0 refit export",
+        ),
+        version_owner="US_MULTISPINE_POOL_H5_MATERIALIZER_VERSION",
+        nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
+    ),
+    FrameSerializerSpec(
+        serializer_id="streamed_nullable_us_h5",
+        writer=HdfWriteSite(
+            "packages/microcosm-build/src/microcosm/build/us_runtime/h5_io.py",
+            "write_streamed_nullable_us_h5",
+        ),
+        backend="pandas.HDFStore fixed, written in row ranges",
+        routes=(
+            "US ACS calibrated release",
+            "US ACS local-area staging H5 (legacy two-spine builder)",
         ),
         version_owner="US_MULTISPINE_POOL_H5_MATERIALIZER_VERSION",
         nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
@@ -128,10 +141,16 @@ FRAME_TABLE_SERIALIZERS = (
             "tools/_legacy/build_us_acs_multispine_base.py",
             "_write_dataset",
         ),
-        backend="pandas.HDFStore fixed",
+        backend=(
+            "pandas.HDFStore fixed, written in row ranges through "
+            "write_streamed_nullable_us_h5"
+        ),
         routes=("preserved directly executable legacy two-spine builder",),
         version_owner="legacy schema-4 publication contract",
         nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
+        # Since tracker task 2.5 · 3 the file is opened by
+        # write_streamed_nullable_us_h5, not by _write_dataset itself.
+        direct_hdf_open=False,
     ),
     FrameSerializerSpec(
         serializer_id="acs_local_lean_checkpoint",
@@ -143,17 +162,6 @@ FRAME_TABLE_SERIALIZERS = (
         routes=("US ACS local lean target-frame checkpoint",),
         version_owner="ACS local checkpoint payload contract",
         nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
-    ),
-    FrameSerializerSpec(
-        serializer_id="fiscal_target_frame_checkpoint",
-        writer=HdfWriteSite(
-            "tools/build_us_fiscal_refresh_release.py",
-            "_write_target_frame_checkpoint",
-        ),
-        backend="h5py",
-        routes=("US fiscal-refresh target-frame checkpoint",),
-        version_owner="TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION",
-        nullable_boolean_storage="bool_values_optional_uint8_mask",
     ),
     FrameSerializerSpec(
         serializer_id="spm_role_derivation_projection",
@@ -193,6 +201,30 @@ HDF_WRITE_EXCLUSIONS = (
             "copy_microcosm_root_attrs",
         ),
         reason="Copies Microcosm-owned root attributes only.",
+    ),
+    HdfWriteExclusion(
+        exclusion_id="us_target_cache_rows",
+        writer=HdfWriteSite(
+            "tools/build_us_fiscal_refresh_release.py",
+            "_write_target_frame_checkpoint",
+        ),
+        reason=(
+            "Writes the US target cache file: target rows as float64 values "
+            "with int32 household positions and row offsets, their names and "
+            "household IDs, and the household weights; accepts no "
+            "Frame or table collection (decision 1.1 · 3)."
+        ),
+    ),
+    HdfWriteExclusion(
+        exclusion_id="us_release_location_root_attrs",
+        writer=HdfWriteSite(
+            "tools/build_us_fiscal_refresh_release.py",
+            "_write_release_location_attributes",
+        ),
+        reason=(
+            "Copies the base's household-location rule root attributes onto "
+            "the release H5 only (microcosm#1047, microcosm#1647)."
+        ),
     ),
     HdfWriteExclusion(
         exclusion_id="acs_transfer_raw_draw_bank",
@@ -284,6 +316,17 @@ HDF_WRITE_EXCLUSIONS = (
         reason="Adds geography provenance root attributes only.",
     ),
     HdfWriteExclusion(
+        exclusion_id="us_base_sample_root_attrs",
+        writer=HdfWriteSite(
+            "tools/sample_us_base_households.py",
+            "write_root_attributes",
+        ),
+        reason=(
+            "Copies the base H5's root attributes onto its seeded sample only "
+            "(microcosm#1859)."
+        ),
+    ),
+    HdfWriteExclusion(
         exclusion_id="acs_donor_receipt_qualification_raw_append",
         writer=HdfWriteSite(
             "tools/build_us_acs_donor_receipt_qualification.py",
@@ -293,6 +336,21 @@ HDF_WRITE_EXCLUSIONS = (
             "Copies existing HDF compound-record bytes and appends validated "
             "non-nullable Boolean arrays to the person and spm_unit tables; "
             "accepts no Frame or table collection."
+        ),
+    ),
+    HdfWriteExclusion(
+        exclusion_id="release_simulation_household_sample",
+        writer=HdfWriteSite(
+            "packages/microcosm-build/src/microcosm/build/release_simulation_script.py",
+            "write_sample",
+        ),
+        reason=(
+            "Writes a seeded household sample of a published dataset file, in "
+            "the throwaway environment that simulates it before an upload or a "
+            "promotion: the tables pandas reads from that file, in their stored "
+            "formats, with weight columns scaled, and its root attributes and "
+            "other nodes copied; only the country model's loader reads it, and "
+            "it is never published. Accepts no Frame (microcosm#1976)."
         ),
     ),
 )

@@ -1,0 +1,801 @@
+"""Each telemetry stage's memory footprint and CPU time over the build's process tree.
+
+``microcosm.build.stage_resource_use`` reads the footprint of the build process
+and every descendant, keeps each stage's peaks, and computes the tree's CPU
+time during the stage. The telemetry adapter attaches the figures to the event
+that ends each stage, and to a ``progress`` event while a long stage runs.
+These tests drive the recorder with readings and a clock they choose, and the
+adapter with the in-memory emitter; one test reads this process's own tree.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from microcosm.build import program_telemetry
+from microcosm.build import stage_resource_use as resource_use
+from microcosm.build.stage_resource_use import StageResourceRecorder, TreeFootprints
+from microcosm.build.telemetry_emitter import LocalTelemetryEmitter, TelemetryRun
+from test_support.microcosm_build.telemetry import FakeTelemetryEmitter
+
+FIGURE_NAMES = (
+    "tree_peak_footprint_bytes",
+    "main_process_peak_footprint_bytes",
+    "largest_child_peak_footprint_bytes",
+    "tree_cpu_user_seconds",
+    "tree_cpu_system_seconds",
+    "footprint_readings",
+    "wall_seconds",
+)
+
+
+class ChosenReadings:
+    """Footprint and CPU readings, and a clock, that a test sets as it goes."""
+
+    def __init__(self) -> None:
+        self.footprints = TreeFootprints(main_process_bytes=100, child_bytes=())
+        self.cpu = (1.0, 0.5)
+        self.now = 10.0
+
+    def read_footprints(self) -> TreeFootprints:
+        return self.footprints
+
+    def read_cpu(self) -> tuple[float, float]:
+        return self.cpu
+
+    def clock(self) -> float:
+        return self.now
+
+
+def _recorder(readings: ChosenReadings, **options) -> StageResourceRecorder:
+    return StageResourceRecorder(
+        run_id="run-1",
+        read_footprints=readings.read_footprints,
+        read_cpu=readings.read_cpu,
+        clock=readings.clock,
+        **options,
+    )
+
+
+def _emitter_with(recorder: StageResourceRecorder | None) -> FakeTelemetryEmitter:
+    return FakeTelemetryEmitter(
+        TelemetryRun("run-1", "US", "us_fiscal_refresh"), stage_resources=recorder
+    )
+
+
+def _stage_events(emitter) -> list[tuple[str, str]]:
+    return [
+        (event["stage_id"], event["status"])
+        for event in emitter.events
+        if event["event_type"] == "stage"
+    ]
+
+
+def _event(emitter, stage_id: str, status: str) -> dict:
+    [event] = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "stage"
+        and event["stage_id"] == stage_id
+        and event["status"] == status
+    ]
+    return event
+
+
+# ---------------------------------------------------------------------------
+# The recorder
+# ---------------------------------------------------------------------------
+
+
+def test_a_stage_records_its_peaks_cpu_time_and_elapsed_time() -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+
+    recorder.start_stage("calibrate")
+    readings.footprints = TreeFootprints(main_process_bytes=300, child_bytes=(50, 70))
+    recorder.take_reading()
+    readings.footprints = TreeFootprints(main_process_bytes=200, child_bytes=(400,))
+    recorder.take_reading()
+    readings.footprints = TreeFootprints(main_process_bytes=150, child_bytes=())
+    readings.cpu = (4.25, 1.5)
+    readings.now = 12.5
+    figures = recorder.end_stage("completed")
+
+    assert figures == {
+        # 200 + 400 is the largest total at one reading; 300 + 50 + 70 is not.
+        "tree_peak_footprint_bytes": 600,
+        "main_process_peak_footprint_bytes": 300,
+        "largest_child_peak_footprint_bytes": 400,
+        "tree_cpu_user_seconds": 3.25,
+        "tree_cpu_system_seconds": 1.0,
+        # The start reading, the two between, and the end reading.
+        "footprint_readings": 4,
+        "wall_seconds": 2.5,
+    }
+    assert recorder.current_stage is None
+    assert recorder.completed_stages() == [
+        {"run_id": "run-1", "stage_id": "calibrate", "status": "completed", **figures}
+    ]
+
+
+def test_a_stage_without_descendants_has_no_largest_child() -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+
+    recorder.start_stage("qa")
+    figures = recorder.end_stage("failed")
+
+    assert figures["largest_child_peak_footprint_bytes"] is None
+    assert figures["tree_peak_footprint_bytes"] == 100
+    assert recorder.completed_stages()[0]["status"] == "failed"
+
+
+def test_a_reading_that_failed_is_not_counted() -> None:
+    readings = ChosenReadings()
+    readings.footprints = TreeFootprints(main_process_bytes=None, child_bytes=())
+    recorder = _recorder(readings)
+
+    recorder.start_stage("finalize")
+    figures = recorder.end_stage("completed")
+
+    assert figures["footprint_readings"] == 0
+    assert figures["tree_peak_footprint_bytes"] is None
+    assert figures["main_process_peak_footprint_bytes"] is None
+
+
+def test_cpu_time_that_appears_to_fall_is_recorded_as_none_used() -> None:
+    """On macOS a grandchild's CPU can leave the running total until its
+    parent is waited for; a stage never records negative CPU time."""
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+
+    recorder.start_stage("materialize")
+    readings.cpu = (0.75, 0.25)
+    figures = recorder.end_stage("completed")
+
+    assert figures["tree_cpu_user_seconds"] == 0.0
+    assert figures["tree_cpu_system_seconds"] == 0.0
+
+
+def test_figures_so_far_leave_the_stage_open() -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+    recorder.start_stage("calibrating")
+    serial = recorder.current_serial
+
+    readings.cpu = (2.0, 0.5)
+    readings.now = 70.0
+    so_far = recorder.figures_so_far(serial)
+
+    assert so_far["tree_cpu_user_seconds"] == 1.0
+    assert so_far["wall_seconds"] == 60.0
+    assert recorder.current_stage == "calibrating"
+    assert recorder.completed_stages() == []
+
+
+def test_figures_so_far_for_a_stage_that_ended_are_none() -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+    recorder.start_stage("qa")
+    serial = recorder.current_serial
+    recorder.end_stage("completed")
+    recorder.start_stage("qa")
+
+    # The same stage ID again is another stage: its serial differs.
+    assert recorder.figures_so_far(serial) is None
+    assert not recorder.is_current(serial)
+    assert recorder.is_current(recorder.current_serial)
+
+
+def test_a_report_is_due_each_report_interval_after_the_stage_starts() -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings, report_interval_seconds=60.0)
+    recorder.start_stage("calibrating")
+    serial = recorder.current_serial
+
+    readings.now = 69.0
+    assert recorder.due_report() is None
+    readings.now = 70.0
+    assert recorder.due_report() == ("calibrating", serial)
+    assert recorder.due_report() is None
+    readings.now = 130.0
+    assert recorder.due_report() == ("calibrating", serial)
+
+
+def test_a_stage_end_listener_receives_each_completed_entry() -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+    received = []
+    recorder.add_stage_end_listener(received.append)
+
+    recorder.start_stage("materialize")
+    recorder.end_stage("completed")
+
+    assert received == recorder.completed_stages()
+
+
+def test_a_failing_stage_end_listener_leaves_the_figures_in_place(capsys) -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+
+    def refuse(entry) -> None:
+        raise OSError("checkpoint disk full")
+
+    recorder.add_stage_end_listener(refuse)
+    recorder.start_stage("materialize")
+    figures = recorder.end_stage("completed")
+
+    assert figures is not None and set(figures) == set(FIGURE_NAMES)
+    assert recorder.completed_stages()[0]["stage_id"] == "materialize"
+    assert "checkpoint disk full" in capsys.readouterr().err
+
+
+def test_no_stage_starts_once_recording_finished() -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+    recorder.finish()
+
+    recorder.start_stage("package")
+
+    assert recorder.current_stage is None
+    assert recorder.end_stage("completed") is None
+
+
+def test_the_background_thread_reads_and_reports_the_open_stage() -> None:
+    readings = ChosenReadings()
+    reported = []
+    reported_once = threading.Event()
+
+    def report(stage_id, serial, figures) -> None:
+        reported.append((stage_id, figures))
+        reported_once.set()
+
+    recorder = StageResourceRecorder(
+        run_id="run-1",
+        read_footprints=readings.read_footprints,
+        read_cpu=readings.read_cpu,
+        reading_interval_seconds=0.01,
+        report_interval_seconds=0.05,
+    )
+    recorder.start_stage("calibrating")
+    readings.footprints = TreeFootprints(main_process_bytes=100, child_bytes=(900,))
+    recorder.start_background_readings(report=report)
+    try:
+        assert reported_once.wait(timeout=5)
+    finally:
+        recorder.stop()
+
+    stage_id, figures = reported[0]
+    assert stage_id == "calibrating"
+    assert figures["tree_peak_footprint_bytes"] == 1000
+    assert figures["footprint_readings"] >= 2
+    assert set(figures) == set(FIGURE_NAMES)
+    assert recorder.current_stage == "calibrating"
+
+
+def test_the_manifest_block_names_the_measure_and_the_interval() -> None:
+    entries = [{"run_id": "run-1", "stage_id": "qa", "status": "completed"}]
+
+    block = resource_use.stage_resource_use_block(entries)
+
+    assert block == {
+        "memory_measure": "footprint",
+        "reading_interval_seconds": 0.5,
+        "stages": entries,
+    }
+    assert block["stages"] is not entries
+
+
+# ---------------------------------------------------------------------------
+# The telemetry adapter
+# ---------------------------------------------------------------------------
+
+
+def test_a_stage_change_ends_the_previous_stage_with_its_figures() -> None:
+    readings = ChosenReadings()
+    emitter = _emitter_with(_recorder(readings))
+
+    emitter.transition_stage("preflight")
+    readings.footprints = TreeFootprints(main_process_bytes=500, child_bytes=(20,))
+    emitter.transition_stage("target_registry", n_targets=3)
+
+    assert _stage_events(emitter) == [
+        ("preflight", "started"),
+        ("preflight", "completed"),
+        ("target_registry", "started"),
+    ]
+    ended = _event(emitter, "preflight", "completed")["details"]
+    assert set(ended) == set(FIGURE_NAMES)
+    assert ended["tree_peak_footprint_bytes"] == 520
+    assert _event(emitter, "target_registry", "started")["details"] == {"n_targets": 3}
+    assert emitter.stage_resources.current_stage == "target_registry"
+
+
+def test_ending_the_current_stage_attaches_its_figures_to_the_build_s_details() -> None:
+    readings = ChosenReadings()
+    emitter = _emitter_with(_recorder(readings))
+
+    emitter.transition_stage("weeks_unemployed_input")
+    emitter.transition_stage(
+        "weeks_unemployed_input", status="failed", failures=["signal collapsed"]
+    )
+
+    ended = _event(emitter, "weeks_unemployed_input", "failed")["details"]
+    assert ended["failures"] == ["signal collapsed"]
+    assert set(FIGURE_NAMES) <= set(ended)
+    assert emitter.stage_resources.current_stage is None
+    assert emitter.stage_resources.completed_stages()[0]["status"] == "failed"
+
+
+def test_passed_ends_the_current_stage_as_completed() -> None:
+    emitter = _emitter_with(_recorder(ChosenReadings()))
+
+    emitter.transition_stage("qa")
+    emitter.transition_stage("qa", status="passed")
+
+    assert emitter.stage_resources.completed_stages()[0]["status"] == "completed"
+
+
+def test_a_marker_for_another_stage_ends_the_current_stage_first() -> None:
+    """A failed gate marker names a stage that never started; the stage that
+    was running ends first, with its figures, as the emitter would end it."""
+    emitter = _emitter_with(_recorder(ChosenReadings()))
+
+    emitter.transition_stage("load_base_frame")
+    emitter.transition_stage("input_gate", status="failed", failures=["x"])
+
+    assert _stage_events(emitter) == [
+        ("load_base_frame", "started"),
+        ("load_base_frame", "completed"),
+        ("input_gate", "failed"),
+    ]
+    assert set(FIGURE_NAMES) <= set(
+        _event(emitter, "load_base_frame", "completed")["details"]
+    )
+    assert _event(emitter, "input_gate", "failed")["details"] == {"failures": ["x"]}
+    assert emitter.stage_resources.current_stage is None
+
+
+def test_starting_the_current_stage_again_keeps_it_open() -> None:
+    emitter = _emitter_with(_recorder(ChosenReadings()))
+
+    emitter.transition_stage("calibrate")
+    serial = emitter.stage_resources.current_serial
+    emitter.transition_stage("calibrate", message="still calibrating")
+
+    assert _stage_events(emitter) == [
+        ("calibrate", "started"),
+        ("calibrate", "progress"),
+    ]
+    assert emitter.stage_resources.is_current(serial)
+
+
+def test_the_first_calibration_epoch_ends_the_previous_stage() -> None:
+    emitter = _emitter_with(_recorder(ChosenReadings()))
+    epoch = {"kind": "calibration_epoch", "epoch": 0}
+
+    emitter.transition_stage("target_compilation")
+    emitter.transition_calibration_progress(epoch)
+    emitter.transition_calibration_progress({**epoch, "epoch": 1})
+    emitter.transition_stage("export")
+
+    assert _stage_events(emitter) == [
+        ("target_compilation", "started"),
+        ("target_compilation", "completed"),
+        ("calibrating", "started"),
+        ("calibrating", "completed"),
+        ("export", "started"),
+    ]
+    assert set(FIGURE_NAMES) <= set(
+        _event(emitter, "target_compilation", "completed")["details"]
+    )
+    assert set(FIGURE_NAMES) <= set(
+        _event(emitter, "calibrating", "completed")["details"]
+    )
+
+
+def test_completion_ends_the_open_stage_with_its_figures() -> None:
+    emitter = _emitter_with(_recorder(ChosenReadings()))
+
+    emitter.transition_stage("package")
+    emitter.complete()
+
+    assert set(FIGURE_NAMES) <= set(_event(emitter, "package", "completed")["details"])
+    assert [entry["stage_id"] for entry in emitter.completed_stage_resource_use()] == [
+        "package"
+    ]
+
+
+def test_failure_ends_the_open_stage_as_failed_and_names_it() -> None:
+    emitter = _emitter_with(_recorder(ChosenReadings()))
+
+    emitter.transition_stage("calibrate")
+    emitter.fail(RuntimeError("solver diverged"))
+
+    ended = _event(emitter, "calibrate", "failed")
+    assert set(FIGURE_NAMES) <= set(ended["details"])
+    # The failure's text and details, which the emitter carries to the stage
+    # it ends when the run fails, stay on the failing stage's end.
+    assert ended["message"] == "solver diverged"
+    assert {
+        key: ended["details"][key]
+        for key in ("error_type", "failure_class", "failed_during")
+    } == {
+        "error_type": "RuntimeError",
+        "failure_class": "build_failure",
+        "failed_during": "calibrate",
+    }
+    [run_failure] = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "run" and event["status"] == "failed"
+    ]
+    assert run_failure["details"]["failed_during"] == "calibrate"
+    assert emitter.completed_stage_resource_use()[0]["status"] == "failed"
+
+
+def test_a_failure_s_given_stage_class_and_code_reach_the_failing_stage() -> None:
+    emitter = _emitter_with(_recorder(ChosenReadings()))
+
+    emitter.transition_stage("reform_coverage_smoke")
+    emitter.fail(
+        SystemExit(143),
+        failed_during="post_export",
+        failure_class="terminated",
+        error_code="SIGTERM",
+    )
+
+    ended = _event(emitter, "reform_coverage_smoke", "failed")
+    assert ended["message"] == "143"
+    assert {
+        key: ended["details"].get(key)
+        for key in ("error_type", "failure_class", "failed_during", "error_code")
+    } == {
+        "error_type": "SystemExit",
+        "failure_class": "terminated",
+        "failed_during": "post_export",
+        "error_code": "SIGTERM",
+    }
+
+
+def test_an_interrupt_while_the_failing_stage_ends_still_records_the_failure() -> None:
+    """A SIGTERM or Ctrl-C during the stage's end must not cost the run its
+    failure: the emitter would otherwise record only an unexpected exit."""
+    readings = ChosenReadings()
+    interrupt = threading.Event()
+
+    def read_cpu() -> tuple[float, float]:
+        if interrupt.is_set():
+            raise KeyboardInterrupt
+        return readings.read_cpu()
+
+    emitter = _emitter_with(
+        StageResourceRecorder(
+            run_id="run-1",
+            read_footprints=readings.read_footprints,
+            read_cpu=read_cpu,
+            clock=readings.clock,
+        )
+    )
+    emitter.transition_stage("calibrate")
+
+    interrupt.set()
+    with pytest.raises(KeyboardInterrupt):
+        emitter.fail(RuntimeError("solver diverged"))
+
+    [run_failure] = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "run" and event["status"] == "failed"
+    ]
+    assert run_failure["details"]["failed_during"] == "calibrate"
+
+
+def test_a_refusal_ends_the_open_stage_as_completed() -> None:
+    emitter = _emitter_with(_recorder(ChosenReadings()))
+
+    emitter.transition_stage("release_gates")
+    emitter.block(phase="release_gates", blocking_gate_ids=["a"])
+
+    assert set(FIGURE_NAMES) <= set(
+        _event(emitter, "release_gates", "completed")["details"]
+    )
+
+
+def test_a_progress_report_reaches_only_the_stage_it_was_read_for() -> None:
+    readings = ChosenReadings()
+    emitter = _emitter_with(_recorder(readings))
+    emitter.transition_stage("calibrating")
+    serial = emitter.stage_resources.current_serial
+    figures = emitter.stage_resources.figures_so_far(serial)
+
+    emitter._report_stage_progress("calibrating", serial, figures)
+    emitter.transition_stage("export")
+    # A report read before the stage ended, sent after it: nothing is sent,
+    # so it cannot end the stage that runs now.
+    emitter._report_stage_progress("calibrating", serial, figures)
+
+    assert _stage_events(emitter) == [
+        ("calibrating", "started"),
+        ("calibrating", "progress"),
+        ("calibrating", "completed"),
+        ("export", "started"),
+    ]
+    assert _event(emitter, "calibrating", "progress")["details"] == figures
+
+
+def test_the_reading_thread_reports_the_open_stage_and_never_one_that_ended() -> None:
+    readings = ChosenReadings()
+    recorder = StageResourceRecorder(
+        run_id="run-1",
+        read_footprints=readings.read_footprints,
+        read_cpu=readings.read_cpu,
+        reading_interval_seconds=0.01,
+        report_interval_seconds=0.03,
+    )
+    emitter = _emitter_with(recorder)
+    emitter.transition_stage("calibrating")
+    recorder.start_background_readings(report=emitter._report_stage_progress)
+    try:
+        deadline = time.monotonic() + 5
+        while ("calibrating", "progress") not in _stage_events(emitter):
+            assert time.monotonic() < deadline, "no report within 5 seconds"
+            time.sleep(0.01)
+        emitter.transition_stage("export")
+        # Several report intervals while export runs.
+        time.sleep(0.15)
+    finally:
+        recorder.stop()
+
+    events = _stage_events(emitter)
+    calibrating_ended = events.index(("calibrating", "completed"))
+    assert ("calibrating", "progress") in events[:calibrating_ended]
+    assert all(stage != "calibrating" for stage, _ in events[calibrating_ended + 1 :])
+    assert ("export", "completed") not in events
+    assert recorder.current_stage == "export"
+
+
+def test_figures_are_recorded_when_no_emitter_runs() -> None:
+    """A build without telemetry still writes the figures to its manifests."""
+    emitter = LocalTelemetryEmitter(
+        run=TelemetryRun("run-1", "US", "us_acs_local_release"),
+        client=None,
+        stage_resources=_recorder(ChosenReadings()),
+    )
+
+    emitter.transition_stage("materialize")
+    emitter.transition_stage("calibrate")
+    emitter.complete()
+
+    assert [
+        (entry["stage_id"], entry["status"])
+        for entry in emitter.completed_stage_resource_use()
+    ] == [("materialize", "completed"), ("calibrate", "completed")]
+
+
+def test_an_adapter_without_a_recorder_sends_what_it_did_before() -> None:
+    emitter = _emitter_with(None)
+
+    emitter.transition_stage("preflight")
+    emitter.transition_stage("target_registry")
+    emitter.complete()
+
+    assert _event(emitter, "preflight", "completed")["details"] == {}
+    assert emitter.completed_stage_resource_use() == []
+
+
+def test_the_adapter_starts_the_recorder_s_thread_and_stops_it_at_the_outcome(
+    monkeypatch, tmp_path
+) -> None:
+    """The adapter's own start, with an emitter that cannot be prepared."""
+    from microcosm.build import telemetry_emitter
+    from test_support.microcosm_build.telemetry import ADAPTER_START
+
+    monkeypatch.setattr(LocalTelemetryEmitter, "start", classmethod(ADAPTER_START))
+
+    def unavailable_identity():
+        raise OSError("no identity here")
+
+    monkeypatch.setattr(telemetry_emitter, "runtime_identity", unavailable_identity)
+
+    emitter = LocalTelemetryEmitter.start(
+        run_id="run-1",
+        country_code="US",
+        pipeline="us_acs_local_release",
+        record_stage_resources=True,
+    )
+    recorder = emitter.stage_resources
+    assert emitter.client is None
+    assert recorder is not None and recorder.reading_thread_alive
+    emitter.transition_stage("materialize")
+    emitter.complete()
+
+    assert not recorder.reading_thread_alive
+    assert emitter.completed_stage_resource_use()[0]["stage_id"] == "materialize"
+
+
+def test_the_adapter_records_nothing_unless_asked(monkeypatch) -> None:
+    from microcosm.build import telemetry_emitter
+    from test_support.microcosm_build.telemetry import ADAPTER_START
+
+    monkeypatch.setattr(LocalTelemetryEmitter, "start", classmethod(ADAPTER_START))
+
+    def unavailable_identity():
+        raise OSError("no identity here")
+
+    monkeypatch.setattr(telemetry_emitter, "runtime_identity", unavailable_identity)
+
+    emitter = LocalTelemetryEmitter.start(
+        run_id="run-1", country_code="US", pipeline="us_puf_support_base"
+    )
+
+    assert emitter.stage_resources is None
+
+
+def test_a_build_program_asks_its_adapter_to_record_stage_resources(
+    fake_telemetry_emitters,
+) -> None:
+    with program_telemetry.program_telemetry(
+        pipeline="us_acs_local_release", record_stage_resources=True
+    ) as emitter:
+        emitter.transition_stage("materialize")
+
+    assert emitter.stage_resources is not None
+    assert emitter.completed_stage_resource_use()[0]["stage_id"] == "materialize"
+
+
+def test_a_build_program_records_nothing_unless_asked(fake_telemetry_emitters) -> None:
+    with program_telemetry.program_telemetry(pipeline="us_puf_support_base") as emitter:
+        emitter.transition_stage("prepare")
+
+    assert emitter.stage_resources is None
+
+
+# ---------------------------------------------------------------------------
+# Reading the process tree
+# ---------------------------------------------------------------------------
+
+
+def _fake_linux_process(
+    proc_root: Path,
+    pid: int,
+    *,
+    parent: int,
+    times: tuple[int, int, int, int] = (0, 0, 0, 0),
+    children_by_thread: dict[int, list[int]] | None = None,
+) -> None:
+    """One process's ``stat`` and, if given, its threads' ``children`` files."""
+    directory = proc_root / str(pid)
+    (directory / "task").mkdir(parents=True)
+    utime, stime, cutime, cstime = times
+    fields = [
+        "S",
+        str(parent),
+        *["0"] * 9,
+        str(utime),
+        str(stime),
+        str(cutime),
+        str(cstime),
+        *["0"] * 5,
+    ]
+    # A command name with spaces and a ")" is why the fields are read after
+    # the last ")".
+    (directory / "stat").write_text(f"{pid} (python (w) x) " + " ".join(fields))
+    for thread, children in (children_by_thread or {}).items():
+        (directory / "task" / str(thread)).mkdir()
+        (directory / "task" / str(thread) / "children").write_text(
+            " ".join(map(str, children)) + (" " if children else "")
+        )
+
+
+def test_linux_descendants_come_from_every_thread_s_children_file(
+    tmp_path,
+) -> None:
+    proc_root = tmp_path / "proc"
+    _fake_linux_process(
+        proc_root, 10, parent=1, children_by_thread={10: [11], 12: [13]}
+    )
+    _fake_linux_process(proc_root, 11, parent=10, children_by_thread={11: [14]})
+    _fake_linux_process(proc_root, 13, parent=10, children_by_thread={13: []})
+    _fake_linux_process(proc_root, 14, parent=11, children_by_thread={14: []})
+    _fake_linux_process(proc_root, 99, parent=1, children_by_thread={99: []})
+
+    assert sorted(resource_use.linux_descendant_pids(10, proc_root=proc_root)) == [
+        11,
+        13,
+        14,
+    ]
+
+
+def test_linux_descendants_come_from_every_process_s_parent_without_children_files(
+    tmp_path,
+) -> None:
+    """A kernel built without ``children`` files: every ``stat`` names its parent."""
+    proc_root = tmp_path / "proc"
+    for pid, parent in ((10, 1), (11, 10), (13, 10), (14, 11), (99, 1)):
+        _fake_linux_process(proc_root, pid, parent=parent)
+    (proc_root / "self").mkdir()
+
+    assert sorted(resource_use.linux_descendant_pids(10, proc_root=proc_root)) == [
+        11,
+        13,
+        14,
+    ]
+
+
+def test_linux_process_cpu_counts_the_children_it_waited_for(tmp_path) -> None:
+    proc_root = tmp_path / "proc"
+    _fake_linux_process(proc_root, 11, parent=10, times=(300, 100, 50, 25))
+
+    user, system = resource_use.linux_process_cpu_seconds(
+        11, proc_root=proc_root, ticks_per_second=100
+    )
+
+    assert (user, system) == (3.5, 1.25)
+
+
+def test_linux_process_cpu_of_a_process_gone_is_none(tmp_path) -> None:
+    assert (
+        resource_use.linux_process_cpu_seconds(
+            11, proc_root=tmp_path / "proc", ticks_per_second=100
+        )
+        is None
+    )
+
+
+def test_tree_footprints_sum_the_main_process_and_its_descendants() -> None:
+    footprints = resource_use.read_tree_footprints(
+        pid=10,
+        descendants_of=lambda pid: [11, 12, 13],
+        memory_of={10: 1000, 11: 200, 12: None, 13: 300}.get,
+    )
+
+    assert footprints == TreeFootprints(main_process_bytes=1000, child_bytes=(200, 300))
+    assert footprints.tree_bytes == 1500
+    assert footprints.largest_child_bytes == 300
+
+
+@pytest.mark.skipif(
+    not (sys.platform == "darwin" or sys.platform.startswith("linux")),
+    reason="the tree is read on macOS and Linux only",
+)
+def test_this_process_s_tree_includes_a_running_child_and_its_cpu_time() -> None:
+    """The real readers, on this machine: a child that used CPU time is in
+    the tree while it runs, and its CPU time stays in the total after it
+    exits and is waited for."""
+    script = (
+        "import sys, time\n"
+        "end = time.process_time() + 0.3\n"
+        "while time.process_time() < end:\n"
+        "    pass\n"
+        "sys.stdout.write('spun\\n'); sys.stdout.flush()\n"
+        "time.sleep(60)\n"
+    )
+    before_user, before_system = resource_use.tree_cpu_seconds()
+    child = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE)
+    try:
+        assert child.stdout.readline() == b"spun\n"
+        assert child.pid in resource_use.descendant_pids(os.getpid())
+        footprints = resource_use.read_tree_footprints()
+        assert footprints.main_process_bytes > 0
+        assert footprints.largest_child_bytes > 0
+        running_user, running_system = resource_use.tree_cpu_seconds()
+        running = (running_user + running_system) - (before_user + before_system)
+        # The child spun for 0.3 s after starting; a wrong time-unit
+        # conversion would make this many times larger or smaller.
+        assert 0.25 <= running < 5.0
+    finally:
+        child.kill()
+        child.wait()
+    after_user, after_system = resource_use.tree_cpu_seconds()
+
+    assert child.pid not in resource_use.descendant_pids(os.getpid())
+    after = (after_user + after_system) - (before_user + before_system)
+    assert 0.25 <= after < 5.0

@@ -34,6 +34,8 @@ import numpy as np
 
 __all__ = [
     "UK_LOCAL_CLONE_COUNT",
+    "UK_LOCAL_FRS_YEARS",
+    "UK_NATIONAL_FRS_YEARS",
     "UK_LOCAL_DATASET_HOUSEHOLDS",
     "UK_LOCAL_L0_SEARCH_FLOOR",
     "UK_LOCAL_MAX_WEIGHT_RATIO",
@@ -115,17 +117,28 @@ def uk_weight_grains(grain_labels: Sequence[str]) -> list[str]:
 #: (microcosm#1207, ruling of 2026-10-14: a check on the rule, never a change
 #: to its arithmetic). Under the doctrine's rule DESNZ's local energy is one of
 #: nine local-authority families (about 2.8 % of the loss) and the BUS01 region
-#: journeys one of seventeen nation and region families (about 1.5 %); a
-#: surface or a rule that dilutes either below its floor is refused before
-#: the solve runs. Families are the census families (local) and the register
-#: families (national), as the rule reads them. María's ruling of 2026-10-15:
-#: 2.5 % and 1.25 %, checked under the doctrine's row-metadata rules only (the
-#: ``uniform`` and ``grain_equal`` overrides carry no family and stay usable
-#: for experiments; a release candidate refuses them anyway).
+#: journeys one of the nation and region families (seventeen at the ruling,
+#: about 1.5 %); a surface or a rule that dilutes either below its floor is
+#: refused before the solve runs. Families are the census families (local) and
+#: the register families (national), as the rule reads them. María's ruling of
+#: 2026-10-15: 2.5 % and 1.25 %, checked under the doctrine's row-metadata
+#: rules only (the ``uniform`` and ``grain_equal`` overrides carry no family
+#: and stay usable for experiments; a release candidate refuses them anyway).
+#: María's ruling of 2026-11-16 ("Lower the floor") takes bus to 1.15 %:
+#: binding England's PIP cases by age (her call 7 of 2026-11-11) made
+#: ``dwp_pip`` the twenty-first nation and region family of the dense surface,
+#: so the bus journeys' share fell from 1/20 to 1/21 of that grain's quarter
+#: (1.25 % to about 1.19 %). 1.15 % admits twenty-one families and refuses a
+#: twenty-second, so the next family bound at that grain comes back for a
+#: ruling. María's ruling of 2026-12-07 (microcosm#1765) makes the floors
+#: report-only: the solve's receipt records each floored family's share and
+#: whether it meets its floor, nothing is refused, and the fit gate judges
+#: the family's rows. A family's pull shows in how well its rows fit, not in
+#: its share of the loss.
 UK_LOCAL_FAMILY_LOSS_SHARE_FLOORS: Mapping[str, float] = MappingProxyType(
     {
         "domestic_energy": 0.025,
-        "dft_bus_journeys": 0.0125,
+        "dft_bus_journeys": 0.0115,
     }
 )
 
@@ -159,7 +172,30 @@ UK_LOCAL_SOLVE_EPOCHS = 2000
 #: support gain on the K=25 pool came from the size settings below, not from
 #: K. The K=15 / 150,000-household release build (microcosm#1301) re-measures
 #: it.
-UK_LOCAL_CLONE_COUNT = 15
+#:
+#: microcosm#1765 (plan decision 5; María's ruling of 8 December 2026): 5.
+#: The local line now pools three FRS years (:data:`UK_LOCAL_FRS_YEARS`),
+#: whose end-user files hold 58,087 households against 16,288 in 2024-25
+#: alone. K = round(15 x 16,288 / 58,087) = 4, the plan's default, kept the
+#: candidate count near the one K=15 gave on one year (232,348 against
+#: 244,320). But a group that grew over the three years, such as Universal
+#: Credit claimants, has fewer source households in the older years, so at
+#: K = 4 it had fewer candidate copies than at K=15 on one year (measured on
+#: the spine of the first pooled local build, B3). K = 5 gives such groups
+#: about as many copies as K=15 on one year, and every household about a
+#: fifth more candidates (290,435 against 244,320). Each source household
+#: takes fewer clones, but there are 3.6 times as many of them. The first
+#: pooled local build at K = 5 measures support and ESS.
+UK_LOCAL_CLONE_COUNT = 5
+
+#: The FRS vintages each release line pools (microcosm#1765, decision 7: the
+#: recipes name their years, so a new pin moves a release only through a
+#: reviewed edit here). The national line reads the anchor alone, at one
+#: clone. The local line pools 2022-23, 2023-24 and 2024-25 at
+#: :data:`UK_LOCAL_CLONE_COUNT`. The spine's release-candidate guard and the
+#: dense build's binding hold a release to exactly these years at its K.
+UK_NATIONAL_FRS_YEARS: tuple[str, ...] = ("2024_25",)
+UK_LOCAL_FRS_YEARS: tuple[str, ...] = ("2022_23", "2023_24", "2024_25")
 
 #: Target-weighting rules that read more row metadata than the grain
 #: (microcosm#1124): the row's target family, its geography and its value

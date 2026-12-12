@@ -1,15 +1,15 @@
 {
  "schema_version": 1,
  "reference": {
-  "feed": "consumer_facts_us_41b2fb2.jsonl",
-  "feed_sha256": "1d45a89c28177a95371b4cc4068d3657c7bf12bd8edad7c82fe25bf453f9ea07",
+  "feed": "consumer_facts_us_0015152.jsonl",
+  "feed_sha256": "6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5",
   "target_period": "2024",
   "registry_compile": "compile_us_fiscal_target_registry(age_targets=True, canonical CD vintage crosswalk) + apply_us_medicaid_enrollment_substitutions; one national + state + congressional-district surface for every artifact (microcosm#449)",
   "us_data_source": "retired us-data pipeline (archived): utils/loss.py (eCPS loss matrix), db/etl_national_targets.py, db/etl_*.py, utils/national_target_parity.py",
   "family_granularity": "namespace.concept of the ledger source_record_id (us_target_family_id)",
   "governing_rule": "us-data-targeted => compiled unless source-absent; every reviewed exclusion carries a Chesterton's-fence {origin, purpose, verdict_basis}",
-  "compiled_families": "32",
-  "reviewed_exclusions": "64"
+  "compiled_families": "31",
+  "reviewed_exclusions": "68"
  },
  "families": {
   "bea_nipa.business_current_transfer_receipts": {
@@ -308,7 +308,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2022 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -319,7 +319,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2022 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -330,7 +330,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2022 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -341,7 +341,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2022 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -352,7 +352,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2022 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -363,7 +363,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2022 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -374,7 +374,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2022 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -445,6 +445,17 @@
   "census_pep.v2024": {
    "status": "compiled"
   },
+  "census_pep.v2025": {
+   "status": "reviewed_exclusion",
+   "classification": "off_by_default",
+   "reason": "Census Vintage 2025 state resident population by age group (chronicle#417): single years 0 to 5, then 6 to 11, 12 to 17, 18 to 24, ten-year groups to 64, 65 to 74, and 75 and over, for every state and DC at July 1, 2024, beside each state's all-ages total. The ACS local-area release's compile always holds the age groups (compile_us_fiscal_target_registry(state_age_band_targets=True)), its default age family binds them, and its population tier makes each state's population target their sum (decision 4 of microcosm#1760); the default compile, which this manifest describes, turns none of them into a target.",
+   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the e24e290e feed: 27,340 targets, none from the feed's 816 census_pep.v2025 facts; with state_age_band_targets=True the same compile adds 765 targets, one per age-group fact, and changes no other (27,340 to 28,105); sample fact census_pep.v2025.cy2024.state_resident_population_age_bands.18.age_0.population",
+   "fence": {
+    "origin": "microcosm#1528 (the scope takes chronicle#417's package): a Census vintage new to the feed, bound by the ACS local-area release to hold each state's age mix to Census. This re-pin did not search the retired us-data pipeline for a state single-year age target.",
+    "purpose": "the opt-in leaves the default registry every other US release compiles exactly as it was (the same 27,340 targets) while the ACS local-area release binds the new groups.",
+    "verdict_basis": "off by default; the ACS local-area release (tools/build_us_acs_local_release.py, family age) binds all 765 age-group facts. Promote the family to compiled if the default compile ever binds it."
+   }
+  },
   "census_stc.individual_income_tax_collections": {
    "status": "compiled"
   },
@@ -494,7 +505,7 @@
    "status": "reviewed_exclusion",
    "classification": "off_by_default",
    "reason": "Federal Student Aid loan portfolio tables (chronicle#347). The location, age and debt-size tables bind only in a build that carries the imputed federal student loan balance columns (microcosm#1357: student_loan_targets=True, set by the release tool's --scf-education-debt), and the loan-type, repayment-plan and summary tables stay diagnostic there too; the default compile, which this manifest describes, turns none of them into a target.",
-   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 33,250 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
+   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 31,748 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
    "fence": {
     "origin": "microcosm#1074 (re-pin to chronicle#347's packages): a source new to the feed, bound as an opt-in family by microcosm#1357. This re-pin did not search the retired us-data pipeline for a student loan portfolio target.",
     "purpose": "a default build has no federal student loan balance columns, so it cannot materialize these targets; the opt-in keeps a default build and a --scf-education-debt build from failing each other on the one-surface contract.",
@@ -505,7 +516,7 @@
    "status": "reviewed_exclusion",
    "classification": "off_by_default",
    "reason": "Federal Student Aid loan portfolio tables (chronicle#347). The location, age and debt-size tables bind only in a build that carries the imputed federal student loan balance columns (microcosm#1357: student_loan_targets=True, set by the release tool's --scf-education-debt), and the loan-type, repayment-plan and summary tables stay diagnostic there too; the default compile, which this manifest describes, turns none of them into a target.",
-   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 33,250 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
+   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 31,748 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
    "fence": {
     "origin": "microcosm#1074 (re-pin to chronicle#347's packages): a source new to the feed, bound as an opt-in family by microcosm#1357. This re-pin did not search the retired us-data pipeline for a student loan portfolio target.",
     "purpose": "a default build has no federal student loan balance columns, so it cannot materialize these targets; the opt-in keeps a default build and a --scf-education-debt build from failing each other on the one-surface contract.",
@@ -516,7 +527,7 @@
    "status": "reviewed_exclusion",
    "classification": "off_by_default",
    "reason": "Federal Student Aid loan portfolio tables (chronicle#347). The location, age and debt-size tables bind only in a build that carries the imputed federal student loan balance columns (microcosm#1357: student_loan_targets=True, set by the release tool's --scf-education-debt), and the loan-type, repayment-plan and summary tables stay diagnostic there too; the default compile, which this manifest describes, turns none of them into a target.",
-   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 33,250 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
+   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 31,748 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
    "fence": {
     "origin": "microcosm#1074 (re-pin to chronicle#347's packages): a source new to the feed, bound as an opt-in family by microcosm#1357. This re-pin did not search the retired us-data pipeline for a student loan portfolio target.",
     "purpose": "a default build has no federal student loan balance columns, so it cannot materialize these targets; the opt-in keeps a default build and a --scf-education-debt build from failing each other on the one-surface contract.",
@@ -527,7 +538,7 @@
    "status": "reviewed_exclusion",
    "classification": "off_by_default",
    "reason": "Federal Student Aid loan portfolio tables (chronicle#347). The location, age and debt-size tables bind only in a build that carries the imputed federal student loan balance columns (microcosm#1357: student_loan_targets=True, set by the release tool's --scf-education-debt), and the loan-type, repayment-plan and summary tables stay diagnostic there too; the default compile, which this manifest describes, turns none of them into a target.",
-   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 33,250 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
+   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 31,748 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
    "fence": {
     "origin": "microcosm#1074 (re-pin to chronicle#347's packages): a source new to the feed, bound as an opt-in family by microcosm#1357. This re-pin did not search the retired us-data pipeline for a student loan portfolio target.",
     "purpose": "a default build has no federal student loan balance columns, so it cannot materialize these targets; the opt-in keeps a default build and a --scf-education-debt build from failing each other on the one-surface contract.",
@@ -538,7 +549,7 @@
    "status": "reviewed_exclusion",
    "classification": "off_by_default",
    "reason": "Federal Student Aid loan portfolio tables (chronicle#347). The location, age and debt-size tables bind only in a build that carries the imputed federal student loan balance columns (microcosm#1357: student_loan_targets=True, set by the release tool's --scf-education-debt), and the loan-type, repayment-plan and summary tables stay diagnostic there too; the default compile, which this manifest describes, turns none of them into a target.",
-   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 33,250 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
+   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 31,748 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
    "fence": {
     "origin": "microcosm#1074 (re-pin to chronicle#347's packages): a source new to the feed, bound as an opt-in family by microcosm#1357. This re-pin did not search the retired us-data pipeline for a student loan portfolio target.",
     "purpose": "a default build has no federal student loan balance columns, so it cannot materialize these targets; the opt-in keeps a default build and a --scf-education-debt build from failing each other on the one-surface contract.",
@@ -549,7 +560,7 @@
    "status": "reviewed_exclusion",
    "classification": "off_by_default",
    "reason": "Federal Student Aid loan portfolio tables (chronicle#347). The location, age and debt-size tables bind only in a build that carries the imputed federal student loan balance columns (microcosm#1357: student_loan_targets=True, set by the release tool's --scf-education-debt), and the loan-type, repayment-plan and summary tables stay diagnostic there too; the default compile, which this manifest describes, turns none of them into a target.",
-   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 33,250 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
+   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 31,748 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
    "fence": {
     "origin": "microcosm#1074 (re-pin to chronicle#347's packages): a source new to the feed, bound as an opt-in family by microcosm#1357. This re-pin did not search the retired us-data pipeline for a student loan portfolio target.",
     "purpose": "a default build has no federal student loan balance columns, so it cannot materialize these targets; the opt-in keeps a default build and a --scf-education-debt build from failing each other on the one-surface contract.",
@@ -560,7 +571,7 @@
    "status": "reviewed_exclusion",
    "classification": "off_by_default",
    "reason": "Federal Student Aid loan portfolio tables (chronicle#347). The location, age and debt-size tables bind only in a build that carries the imputed federal student loan balance columns (microcosm#1357: student_loan_targets=True, set by the release tool's --scf-education-debt), and the loan-type, repayment-plan and summary tables stay diagnostic there too; the default compile, which this manifest describes, turns none of them into a target.",
-   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 33,250 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
+   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 31,748 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
    "fence": {
     "origin": "microcosm#1074 (re-pin to chronicle#347's packages): a source new to the feed, bound as an opt-in family by microcosm#1357. This re-pin did not search the retired us-data pipeline for a student loan portfolio target.",
     "purpose": "a default build has no federal student loan balance columns, so it cannot materialize these targets; the opt-in keeps a default build and a --scf-education-debt build from failing each other on the one-surface contract.",
@@ -571,7 +582,7 @@
    "status": "reviewed_exclusion",
    "classification": "off_by_default",
    "reason": "Federal Student Aid loan portfolio tables (chronicle#347). The location, age and debt-size tables bind only in a build that carries the imputed federal student loan balance columns (microcosm#1357: student_loan_targets=True, set by the release tool's --scf-education-debt), and the loan-type, repayment-plan and summary tables stay diagnostic there too; the default compile, which this manifest describes, turns none of them into a target.",
-   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 33,250 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
+   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 31,748 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
    "fence": {
     "origin": "microcosm#1074 (re-pin to chronicle#347's packages): a source new to the feed, bound as an opt-in family by microcosm#1357. This re-pin did not search the retired us-data pipeline for a student loan portfolio target.",
     "purpose": "a default build has no federal student loan balance columns, so it cannot materialize these targets; the opt-in keeps a default build and a --scf-education-debt build from failing each other on the one-surface contract.",
@@ -582,7 +593,7 @@
    "status": "reviewed_exclusion",
    "classification": "off_by_default",
    "reason": "Federal Student Aid loan portfolio tables (chronicle#347). The location, age and debt-size tables bind only in a build that carries the imputed federal student loan balance columns (microcosm#1357: student_loan_targets=True, set by the release tool's --scf-education-debt), and the loan-type, repayment-plan and summary tables stay diagnostic there too; the default compile, which this manifest describes, turns none of them into a target.",
-   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 33,250 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
+   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 31,748 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
    "fence": {
     "origin": "microcosm#1074 (re-pin to chronicle#347's packages): a source new to the feed, bound as an opt-in family by microcosm#1357. This re-pin did not search the retired us-data pipeline for a student loan portfolio target.",
     "purpose": "a default build has no federal student loan balance columns, so it cannot materialize these targets; the opt-in keeps a default build and a --scf-education-debt build from failing each other on the one-surface contract.",
@@ -593,7 +604,7 @@
    "status": "reviewed_exclusion",
    "classification": "off_by_default",
    "reason": "Federal Student Aid loan portfolio tables (chronicle#347). The location, age and debt-size tables bind only in a build that carries the imputed federal student loan balance columns (microcosm#1357: student_loan_targets=True, set by the release tool's --scf-education-debt), and the loan-type, repayment-plan and summary tables stay diagnostic there too; the default compile, which this manifest describes, turns none of them into a target.",
-   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 33,250 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
+   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 31,748 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
    "fence": {
     "origin": "microcosm#1074 (re-pin to chronicle#347's packages): a source new to the feed, bound as an opt-in family by microcosm#1357. This re-pin did not search the retired us-data pipeline for a student loan portfolio target.",
     "purpose": "a default build has no federal student loan balance columns, so it cannot materialize these targets; the opt-in keeps a default build and a --scf-education-debt build from failing each other on the one-surface contract.",
@@ -604,7 +615,7 @@
    "status": "reviewed_exclusion",
    "classification": "off_by_default",
    "reason": "Federal Student Aid loan portfolio tables (chronicle#347). The location, age and debt-size tables bind only in a build that carries the imputed federal student loan balance columns (microcosm#1357: student_loan_targets=True, set by the release tool's --scf-education-debt), and the loan-type, repayment-plan and summary tables stay diagnostic there too; the default compile, which this manifest describes, turns none of them into a target.",
-   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 33,250 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
+   "evidence": "compile_us_fiscal_target_registry(age_targets=True) + apply_us_medicaid_enrollment_substitutions on the 41b2fb2b feed: 31,748 targets, none from the feed's 461 ed_fsa facts; sample fact ed_fsa.portfolio_by_location.2026_03_31.ar.borrowers",
    "fence": {
     "origin": "microcosm#1074 (re-pin to chronicle#347's packages): a source new to the feed, bound as an opt-in family by microcosm#1357. This re-pin did not search the retired us-data pipeline for a student loan portfolio target.",
     "purpose": "a default build has no federal student loan balance columns, so it cannot materialize these targets; the opt-in keeps a default build and a --scf-education-debt build from failing each other on the one-surface contract.",
@@ -642,23 +653,31 @@
   "hhs_acf_tanf.cash_assistance": {
    "status": "compiled"
   },
-  "hud.housing_assistance": {
+  "hud.psh2024": {
    "status": "reviewed_exclusion",
-   "classification": "source_absent",
-   "reason": "HUD housing-assistance aggregates the retired pipeline calibrated (db/etl_housing_assistance.py). The pinned feed carries no HUD fact.",
-   "evidence": "retired us-data pipeline (archived) db/etl_housing_assistance.py; feed carries no 'hud' source",
+   "classification": "deferred",
+   "reason": "HUD Picture of Subsidized Households 2024 (December 2024, 2020 Census geographies): units, households and people by HUD program, for the US and each state. The retired pipeline calibrated HUD housing-assistance aggregates (db/etl_housing_assistance.py). No target is built from it yet.",
+   "evidence": "Chronicle packages hud-picture-subsidized-households-2024-us (chronicle#472) and hud-picture-subsidized-households-2024-state (chronicle#473); record sets hud.psh2024.us.* and hud.psh2024.state.*; retired us-data pipeline (archived) db/etl_housing_assistance.py",
    "fence": {
     "origin": "us-data db/etl_housing_assistance.py",
     "purpose": "anchor modeled housing assistance to HUD admin totals.",
-    "verdict_basis": "source-absent: no HUD ledger fact in the feed; deferred pending a Ledger HUD ingest."
+    "verdict_basis": "deferred, not dropped: Chronicle now holds HUD's data and the feed carries it, fenced. A target needs a ruling on which HUD count the modeled housing assistance matches."
    }
   },
-  "irs_soi.congressional_district_2022": {
+  "irs_soi.congressional_district_2023": {
    "status": "compiled",
-   "note": "One US target surface: national, state, and congressional-district facts compile for every calibrated artifact. Geography is a constraint; artifact record count changes only L0, never target membership. There is no local-versus-national surface. Congressional-district rows inform shape while national and state actuals retain control ownership."
+   "note": "One US target surface: national, state, and congressional-district facts compile for every calibrated artifact. Geography is a constraint; artifact record count changes only L0, never target membership. There is no local-versus-national surface. Congressional-district rows inform shape while national and state actuals retain control ownership. Its capital-gains rows ship as shares of its own US row scaled to the national Table 1.4 control, and that US row retires (microcosm#1038); facts it reads from the wrong IRS column are excluded (US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS)."
   },
   "irs_soi.filing_season_week47": {
-   "status": "compiled"
+   "status": "reviewed_exclusion",
+   "classification": "superseded",
+   "reason": "IRS SOI filing-season statistics through week 47: running counts of the returns processed so far in one filing season, a part of a year. The full-year Table 2.5 total of tax year 2023 holds the national level of the earned income credit.",
+   "evidence": "compiled sibling irs_soi.table_2_5; sample fact irs_soi.ty2024.filing_season_week47.eitc_all_returns.earned_income_credit.total_earned_income_credit_amount",
+   "fence": {
+    "origin": "microcosm#1760, fix 3 of the quantities bound twice (ruled 4 December 2026): a filing-season count is no newer total.",
+    "purpose": "n/a: a running count through one week of a filing season, not the returns of a full tax year.",
+    "verdict_basis": "superseded by compiled irs_soi.table_2_5 (the full-year EITC amount and claims of tax year 2023, the decision-2 control of the state EITC rows); the register partial_year_record_sets drops the record sets at every week and vintage."
+   }
   },
   "irs_soi.form_w2_401k_elective_deferrals": {
    "status": "reviewed_exclusion",
@@ -699,8 +718,16 @@
     "verdict_basis": "architecture retires it: us-data PR #1125 and microcosm both govern retirement contributions as imputed pre-limit INPUT columns (*_contributions_desired, POST_REFERENCE_ECPS_REQUIRED_INPUTS in the input-coverage contract) with PolicyEngine-US applying statutory limits \u2014 calibrating them here would double-govern a quantity the input-coverage gate owns. The feed carries the amounts, so this is not a source gap."
    }
   },
-  "irs_soi.state_2022": {
-   "status": "compiled"
+  "irs_soi.state_2023": {
+   "status": "reviewed_exclusion",
+   "classification": "superseded",
+   "reason": "IRS SOI's tax-year 2023 state file gives four US rows. Each measures a national quantity that a full-year national table holds: the return count and adjusted gross income (Table 1.1), and the earned income credit of returns with three or more qualifying children (Table 2.5).",
+   "evidence": "compiled siblings irs_soi.table_1_1 and irs_soi.table_2_5; sample fact irs_soi.ty2023.state_2023.us.return_count.all_returns.return_count",
+   "fence": {
+    "origin": "microcosm#1760: one national row for each column (fixes 1, 3 and 4, ruled 4 December 2026).",
+    "purpose": "n/a: a second file's copy of national totals.",
+    "verdict_basis": "superseded: the return count retires beside its Table 1.1 control (retire_also of its pair in us/cross_grain_declarations.json); the returns with three or more children leave beside the Table 2.5 row of the same column (fix 3); the adjusted gross income and the credit amount carry the generic measure id amount, which no SOI measure map routes."
+   }
   },
   "irs_soi.table_1_1": {
    "status": "compiled"
@@ -718,7 +745,15 @@
    "status": "compiled"
   },
   "irs_soi.table_4_3": {
-   "status": "compiled"
+   "status": "reviewed_exclusion",
+   "classification": "superseded",
+   "reason": "IRS SOI Table 4.3: returns excluding dependents, a universe that the slice cannot mask. Fix 1 of microcosm#1760 retires each of its rows beside a national row over all returns. Its taxable interest rows were the control of the state rows through a universe bridge (microcosm#489) until Table 1.4 gave taxable interest over all returns (chronicle#463), so since the re-pin to Chronicle 00151520 none of its rows binds.",
+   "evidence": "compiled sibling irs_soi.table_1_4 (taxable interest, ordinary dividends and taxable-income returns over all returns, tax year 2023); sample fact irs_soi.ty2023.table_4_3.all_returns_excluding_dependents.all.taxable_interest_amount",
+   "fence": {
+    "origin": "microcosm#1760, fix 1 of the quantities bound twice (ruled 4 December 2026), and row 2 (the taxable interest control).",
+    "purpose": "n/a: the national totals of the returns excluding dependents, which the model's returns do not separate.",
+    "verdict_basis": "superseded by compiled irs_soi.table_1_4, the decision-2 control of the state rows of each of these measures over all returns."
+   }
   },
   "irs_soi.traditional_ira_contributions": {
    "status": "reviewed_exclusion",
@@ -759,6 +794,17 @@
   "ssa_ssi_monthly.ssi_federal_payment_recipients": {
    "status": "compiled"
   },
+  "ssa_supplement.oasdi_estimated_benefits_paid": {
+   "status": "reviewed_exclusion",
+   "classification": "deferred",
+   "reason": "SSA OASDI Table 5.J1, estimated benefits paid by state, calendar year 2024. Before any state row binds, microcosm#2003 must be answered: the national Social Security target includes benefits that SSA paid outside the 50 states and DC.",
+   "evidence": "Chronicle package ssa-oasdi-table-5j1-2024 (chronicle#472; record set ssa_supplement.cy2024.oasdi_estimated_benefits_paid.by_area)",
+   "fence": {
+    "origin": "Chronicle ssa-oasdi-table-5j1-2024 (chronicle#472)",
+    "purpose": "state shares of the national Social Security benefits.",
+    "verdict_basis": "deferred, not dropped: no state row binds until microcosm#2003 rules on the benefits paid outside the 50 states and DC."
+   }
+  },
   "ssa_supplement.oasdi_ssi_payments": {
    "status": "compiled"
   },
@@ -768,19 +814,33 @@
   "ssa_supplement.ssi_recipients": {
    "status": "compiled"
   },
+  "usda_fns.school_food": {
+   "status": "reviewed_exclusion",
+   "classification": "deferred",
+   "reason": "USDA FNS school food program costs (the national child nutrition programs' federal costs), fiscal year 2024 in the feed. No target is built from it until a ruling says which modeled school meal benefit it would bind.",
+   "evidence": "Chronicle package usda-fns-school-food-program-costs (chronicle#472; record set usda_fns.school_food.fy2024.costs)",
+   "fence": {
+    "origin": "Chronicle usda-fns-school-food-program-costs (chronicle#472)",
+    "purpose": "a national cost total for the modeled school meal benefits.",
+    "verdict_basis": "deferred, not dropped: carried fenced; a target needs a ruling on the modeled benefit and the cost lines it matches."
+   }
+  },
+  "usda_fns.wic": {
+   "status": "reviewed_exclusion",
+   "classification": "input_side",
+   "reason": "USDA FNS WIC Program Participation and Costs, the national annual summary that the retired pipeline calibrated (WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE): average monthly participation and food, NSA and total costs, fiscal year 2024 in the feed. WIC receipt is set on the input side by the takes_up_wic_if_eligible take-up input, so no target is built from it.",
+   "evidence": "Chronicle package usda-fns-wic-program-participation-costs (chronicle#472; record sets usda_fns.wic.fy2024.participation and usda_fns.wic.fy2024.costs); retired us-data pipeline (archived) db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE",
+   "fence": {
+    "origin": "us-data db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE",
+    "purpose": "anchor WIC participation to the USDA national summary.",
+    "verdict_basis": "input-side: WIC receipt is modeled by the takes_up_wic_if_eligible take-up input, not a target here. The feed carries the summary, fenced, so a later check of that input can read it."
+   }
+  },
   "usda_snap.national_average_monthly_households": {
    "status": "compiled"
   },
   "usda_snap.national_average_monthly_persons": {
-   "status": "reviewed_exclusion",
-   "classification": "not_modeled",
-   "reason": "USDA FNS SNAP average-monthly PERSONS. A person indicator overcounts FNS participants ~50% (FY2024 persons-per-household 1.88 vs 2.82 simulated members); the household caseload is the calibrated count.",
-   "evidence": "INDICATOR_LEDGER_TARGETS average_monthly_households comment + test_snap_person_caseload_fact_is_not_compiled",
-   "fence": {
-    "origin": "not a us-data calibration target as a persons row: us-data calibrates SNAP dollars (CBO_PROGRAMS 'snap'), and the household caseload (usda_snap.*_average_monthly_households) is compiled.",
-    "purpose": "n/a \u2014 the household caseload is the model counterpart, not persons.",
-    "verdict_basis": "not_modeled: PolicyEngine-US does not model sub-unit SNAP participation, so a person indicator overcounts ~50% vs the compiled household caseload."
-   }
+   "status": "compiled"
   },
   "usda_snap.national_benefits": {
    "status": "compiled"
@@ -789,29 +849,10 @@
    "status": "compiled"
   },
   "usda_snap.state_average_monthly_persons": {
-   "status": "reviewed_exclusion",
-   "classification": "not_modeled",
-   "reason": "USDA FNS SNAP average-monthly PERSONS. A person indicator overcounts FNS participants ~50% (FY2024 persons-per-household 1.88 vs 2.82 simulated members); the household caseload is the calibrated count.",
-   "evidence": "INDICATOR_LEDGER_TARGETS average_monthly_households comment + test_snap_person_caseload_fact_is_not_compiled",
-   "fence": {
-    "origin": "not a us-data calibration target as a persons row: us-data calibrates SNAP dollars (CBO_PROGRAMS 'snap'), and the household caseload (usda_snap.*_average_monthly_households) is compiled.",
-    "purpose": "n/a \u2014 the household caseload is the model counterpart, not persons.",
-    "verdict_basis": "not_modeled: PolicyEngine-US does not model sub-unit SNAP participation, so a person indicator overcounts ~50% vs the compiled household caseload."
-   }
+   "status": "compiled"
   },
   "usda_snap.state_benefits": {
    "status": "compiled"
-  },
-  "wic.national_summary": {
-   "status": "reviewed_exclusion",
-   "classification": "source_absent",
-   "reason": "USDA WIC national annual summary the retired pipeline calibrated (WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE). The pinned feed carries no WIC fact; WIC receipt is modeled via the takes_up_wic_if_eligible input.",
-   "evidence": "retired us-data pipeline (archived) db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE; feed carries no 'wic' source",
-   "fence": {
-    "origin": "us-data db/etl_national_targets.py WIC_NATIONAL_ANNUAL_SUMMARY_SOURCE",
-    "purpose": "anchor WIC participation to the USDA national summary.",
-    "verdict_basis": "source-absent: no WIC ledger fact in the feed. WIC receipt is modeled via the takes_up_wic_if_eligible take-up input, not a target here."
-   }
   }
  }
 }

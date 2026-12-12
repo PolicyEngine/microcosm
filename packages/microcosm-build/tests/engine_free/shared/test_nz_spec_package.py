@@ -173,6 +173,7 @@ from microcosm.build.spec_engine import load_yaml12
 from microcosm.frame import concepts as frame_concepts
 from microcosm.frame.concept_mapping import MAPPING_FORMAT
 from microcosm.frame.input_closure import INPUT_CLOSURE_FORMAT
+from microcosm.frame.transport import DONOR_PROFILE_FORMAT
 from test_support.paths import paths_for
 
 _BUILD = paths_for("microcosm-build")
@@ -1019,7 +1020,7 @@ def _serialized_identifier(key: object, child: object) -> bool:
     """
 
     if key == "format":
-        return child in {INPUT_CLOSURE_FORMAT, MAPPING_FORMAT}
+        return child in {INPUT_CLOSURE_FORMAT, MAPPING_FORMAT, DONOR_PROFILE_FORMAT}
     return (
         key == "type"
         and isinstance(child, Mapping)
@@ -1071,6 +1072,13 @@ def resolve_json_pointer(file: str, pointer: str) -> object:
         for candidate in _repository_files()
         if candidate == relative or candidate.endswith("/" + relative)
     }
+    if len(candidates) > 1:
+        # Another country's package may hold a resource of the same name
+        # (Belgium's axiom_input_closure.json). A name in an NZ document
+        # cites NZ's own file when NZ's package has one at that path.
+        own = (NZ_ROOT / relative).resolve()
+        if own in candidates:
+            candidates = {own}
     if len(candidates) != 1:
         raise ValueError(f"JSON citation needs one checkout file: {file}: {candidates}")
     (path,) = candidates
@@ -1263,17 +1271,17 @@ class TestReferenceSets:
         document = _load(REFERENCE_FILES[reference_set])
         assert document["country"] == "nz"
         assert document["reference_set"] == reference_set
-        expected_operations = (
-            [
+        expected_operations = {
+            "calibration": [
                 "identity",
                 "rolled_forward_by_ratio",
                 "allocated_residual_by_ratio",
                 "linear_combination",
                 "sum",
-            ]
-            if reference_set == "calibration"
-            else ["identity"]
-        )
+            ],
+            "precal": ["identity", "sum"],
+            "holdout": ["identity"],
+        }[reference_set]
         assert document["allowed_value_operations"] == expected_operations
         rows = document["target_references"]
         assert rows
@@ -1484,7 +1492,7 @@ class TestReferenceSets:
             for leak in leaks
         )
 
-    def test_a_reference_in_two_upstream_sets_names_one_fact(self) -> None:
+    def test_a_reference_in_two_upstream_sets_names_the_same_facts(self) -> None:
         calibration = {row["name"]: row for row in _rows("calibration")}
         shared = [row for row in _rows("precal") if row["name"] in calibration]
         assert len(shared) == 14
@@ -1495,6 +1503,8 @@ class TestReferenceSets:
         }
         fact_fields = (
             "ledger_selector",
+            "value_operation",
+            "expected_member_count",
             "entity",
             "measure",
             "filter",
@@ -3241,6 +3251,32 @@ class TestSourceCitations:
         with pytest.raises(IndexError):
             resolve_json_pointer("records.json", "/values/2")
 
+    @pytest.mark.parametrize(
+        ("owners", "expected"),
+        [
+            (("nz", "be"), "nz"),
+            (("be", "uk"), None),
+            (("nz/extra", "be"), None),
+            (("be",), "be"),
+        ],
+        ids=["nz-and-foreign", "two-foreign", "nz-only-in-a-subfolder", "foreign-only"],
+    )
+    def test_a_name_other_packages_share_cites_nz_own_file(
+        self, citation_checkout, monkeypatch, tmp_path, owners, expected
+    ) -> None:
+        # Belgium's package also holds an axiom_input_closure.json. A bare name
+        # that several packages share cites NZ's own file when NZ's package has
+        # one at that path, and otherwise still needs exactly one file.
+        build = "packages/microcosm-build/src/microcosm/build"
+        monkeypatch.setattr(__name__ + ".NZ_ROOT", tmp_path / build / "nz")
+        for owner in owners:
+            citation_checkout(f"{build}/{owner}/closure.json", {"owner": owner})
+        if expected is None:
+            with pytest.raises(ValueError, match="needs one checkout file"):
+                resolve_json_pointer("closure.json", "/owner")
+        else:
+            assert resolve_json_pointer("closure.json", "/owner") == expected
+
     def test_keyed_selector_is_independent_of_record_position(
         self, citation_checkout
     ) -> None:
@@ -3333,6 +3369,14 @@ class TestSourceCitations:
         assert dotted_symbol_citations({"format": INPUT_CLOSURE_FORMAT}) == set()
         assert dotted_symbol_citations({"note": INPUT_CLOSURE_FORMAT}) == {
             INPUT_CLOSURE_FORMAT
+        }
+
+    def test_the_donor_profile_format_identifier_is_not_a_python_symbol(self) -> None:
+        # donor_profile.json's format tag; outside a format key the scan reads
+        # its dotted prefix as a module that does not exist.
+        assert dotted_symbol_citations({"format": DONOR_PROFILE_FORMAT}) == set()
+        assert dotted_symbol_citations({"note": DONOR_PROFILE_FORMAT}) == {
+            "microcosm.donor"
         }
 
     def test_a_declared_artifact_type_is_not_a_python_symbol(self) -> None:
@@ -4185,6 +4229,50 @@ class TestDeclaredResources:
         assert {"donor_country_code", "support_stratum"} <= set(donor.outputs)
         assert "US donor support records" in donor.survey
 
+    def test_donor_profile_is_the_d3058_selection_for_the_pinned_donor(self) -> None:
+        from microcosm.frame.transport import parse_donor_profile
+        from microcosm.graph.canonical import canonical_json
+
+        document = _load("donor_profile.json")
+        # Composition hands CREATE the canonical text of the whole document
+        # (transport/compose.py's whole-resource json selection), and the
+        # shared parser accepts only that spelling.
+        text = canonical_json(document).decode("utf-8")
+        profile = parse_donor_profile(text)
+        assert profile.canonical_text == text
+        assert document["format"] == DONOR_PROFILE_FORMAT
+        assert (profile.name, profile.version) == ("populace-us-cps-asec", 1)
+        # d3058, rules 2 to 5, for one engineering measurement run: assisted
+        # renters stand in for public-authority tenants (the donor has no
+        # landlord signal), blank study answers read as not full time on this
+        # pinned donor only, and tenure wins over contradicting housing costs.
+        assert dict(profile.choices) == {
+            "assisted_renter_tenure": "rented_public_authority",
+            "blank_full_time_study": "read_false",
+            "housing_cost_contradicting_tenure": "tenure_wins",
+        }
+        stages = load_country_spec("nz").sources.stage_map()
+        (artifact,) = stages["load_populace_us_support_pool"].artifacts
+        assert profile.donor_sha256 == artifact["sha256"]
+        assert profile.donor_sha256 == _load("transport_inputs.json")["donor"]["sha256"]
+        # Whole-document selection trims documents with target_references,
+        # and the reference-closure scan reads "reference"/"target" keys.
+        assert not {"target_references", "reference", "target"} & set(
+            _nested_keys(document)
+        )
+
+    def test_donor_stage_reads_the_spm_unit_table_the_profile_stages(self) -> None:
+        from microcosm.frame.transport import _PROFILE_COLUMNS
+
+        stages = load_country_spec("nz").sources.stage_map()
+        (operation,) = stages["load_populace_us_support_pool"].operations
+        assert operation.kind == "read_tables"
+        assert operation.parameters["tables"] == ["person", "household", "spm_unit"]
+        # Placement ruling term 3: the stage declares every donor table the
+        # profile reader opens. CREATE sees only this file's digest
+        # (donor_pin_sha256), so nothing at run time checks the declaration.
+        assert set(_PROFILE_COLUMNS) <= set(operation.parameters["tables"])
+
 
 class TestReportingClassifiers:
     def test_reporting_resource_is_packaged_and_loader_visible(self) -> None:
@@ -4492,3 +4580,40 @@ class TestReportingClassifiers:
             "reported amounts determine actual structural-zero diagnostics"
             in (support["notes"])
         )
+
+    def test_exported_nonzero_exemptions_match_v0_closure_defaults_and_donor_chp_scope(
+        self,
+    ) -> None:
+        from microcosm.build.gates import exported_nonzero_gate
+
+        gates = _load("gates.json")["gates"]
+        entry = next(row for row in gates if row["id"] == "exported_nonzero")
+        exemptions = entry["parameters"]["exemptions"]
+        assert isinstance(exemptions, dict) and exemptions
+
+        closure = _load("axiom_input_closure.json")["entries"]
+        zero_defaults = {
+            row["input"]
+            for row in closure
+            if row["class"] == "defaulted" and row["value"] in (False, 0, 0.0)
+        }
+        donor_unobserved_chp = "accommodation_supplement_rent_paid_to_registered_community_housing_provider_social_housing"
+        assert set(exemptions) == zero_defaults | {donor_unobserved_chp}
+        for column, reason in exemptions.items():
+            assert isinstance(reason, str) and len(reason.strip()) >= 20, column
+
+        # Substantive housing, income, weight, and geography layers remain strictly non-exempt.
+        for substantive in (
+            "accommodation_supplement_weekly_rent_paid",
+            "accommodation_supplement_weekly_mortgage_and_property_costs_paid",
+            "accommodation_supplement_rent_paid_to_kainga_ora",
+            "employment_income",
+            "household_weight",
+        ):
+            assert substantive not in exemptions
+
+        shares = {col: 0.0 for col in exemptions}
+        shares["accommodation_supplement_weekly_rent_paid"] = 0.25
+        result = exported_nonzero_gate(shares, exemptions=exemptions)
+        assert result.passed
+        assert result.details["unused_exemptions"] == []

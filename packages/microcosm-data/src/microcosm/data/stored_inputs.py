@@ -118,6 +118,7 @@ from types import MappingProxyType
 
 __all__ = [
     "MODEL_NAMED_COLUMN_PATTERN",
+    "US_AUXILIARY_STORED_COLUMNS",
     "US_STORED_NON_VARIABLE_COLUMNS",
     "CertifiedEngine",
     "StoredInputRefusalError",
@@ -248,8 +249,8 @@ _TAX_UNIT_CONSTRUCTION = (
     "Tax-unit construction output: {detail} ({constant}). Later build stages "
     "read it (microcosm.build.us_runtime.us_late_producer_registry and the US "
     "imputation spec, microcosm/build/us/spec/imputation.yaml). "
-    "policyengine-us 1.764.6 and 2.2.1 neither define nor read a variable of "
-    "this name, and there is no live input to rename it to: the engine "
+    "policyengine-us 1.764.6, 2.2.1 and 2.145.3 neither define nor read a "
+    "variable of this name, and there is no live input to rename it to: the engine "
     "derives {engine} with formulas, which the release writer refuses to "
     "store."
 )
@@ -258,6 +259,33 @@ _TAX_UNIT_CONSTRUCTION = (
 #: here; ``test_us_stored_input_register.py`` (microcosm-build) binds every
 #: register entry to the producer definition it names.
 _US_ENTITIES = ("person", "household", "tax_unit", "spm_unit", "family", "marital_unit")
+
+#: Auxiliary columns: person attributes a build carries for conditioning
+#: (imputation predictors) and calibration (target margins) that no rule
+#: consumes, so their presence is not a tax-benefit modeling claim
+#: (microcosm#297). Unlike a pending engine input, an auxiliary column is not
+#: waiting for an engine variable, so its entry does not expire with an engine
+#: bump; an analysis reads it by joining on ``person_id``. Each is part of
+#: :data:`US_STORED_NON_VARIABLE_COLUMNS`, and its reason starts with
+#: ``Auxiliary``.
+US_AUXILIARY_STORED_COLUMNS: Mapping[str, str] = MappingProxyType(
+    {
+        "cps_educational_attainment": (
+            "Auxiliary: the person's highest completed education level, one of "
+            "seven classes (the ACS S1501 population-25-and-over categories) or "
+            "not_in_universe under age 15, classified from the CPS ASEC A_HGA "
+            "code that an exact (income year, PERIDNUM) join reads from the "
+            "pinned official Census person member, written by "
+            "microcosm.build.us_runtime.educational_attainment "
+            "(US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN; microcosm#297) when the "
+            "fiscal-refresh build runs with --cps-educational-attainment. It "
+            "conditions imputation and binds the ACS S1501 state attainment "
+            "targets; no rule reads it, and policyengine-us defines no "
+            "variable for it."
+        ),
+    }
+)
+
 
 #: Reviewed register of lowercase stored columns that are deliberately not
 #: policyengine-us variables: column -> why the engine may ignore it.
@@ -280,14 +308,15 @@ _US_ENTITIES = ("person", "household", "tax_unit", "spm_unit", "family", "marita
 #: - the ACS local-area release ``populace-us-2024-buildo-acs-local-
 #:   767312d60-20260923T074941Z`` (the ``*_spine`` tags as well).
 #:
-#: One pair postdates those files: ``parent_1_id`` and ``parent_2_id``
-#: (microcosm#884). No examined file stores them yet, so they rest on their
-#: live producer, ``eligibility_inputs.US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS``,
-#: which ``test_us_stored_input_register.py`` binds, and leave the register
-#: once the pinned engine defines them. The four federal student loan inputs
-#: (microcosm#1073) likewise postdate them: their producer is
-#: ``scf_education_debt.US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS``, and they leave
-#: the register once the pinned engine carries policyengine-us#9721 and #9724.
+#: policyengine-us 2.145.3 defines seven former entries as inputs, so they left
+#: the register when the US engine moved to it: ``tax_unit_role_input``
+#: (policyengine-us#9617), ``parent_1_id`` and ``parent_2_id`` (microcosm#884,
+#: policyengine-us#9406) and the four federal student loan inputs
+#: (microcosm#1073, policyengine-us#9721 and #9724).
+#: The auxiliary columns (:data:`US_AUXILIARY_STORED_COLUMNS`) postdate those
+#: files. No examined file stores them yet, so they rest on their live
+#: producer, ``educational_attainment.US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN``,
+#: which ``test_us_stored_input_register.py`` binds.
 #:
 #: Two model-named non-variable columns that the published default, its
 #: receipt child and the ACS local-area release store are deliberately absent,
@@ -322,6 +351,7 @@ _US_ENTITIES = ("person", "household", "tax_unit", "spm_unit", "family", "marita
 #: that rule against the installed engine.
 US_STORED_NON_VARIABLE_COLUMNS: Mapping[str, str] = MappingProxyType(
     {
+        **US_AUXILIARY_STORED_COLUMNS,
         "county_fips_2023": (
             "The household's five-digit 2023 county-equivalent FIPS, produced "
             "by microcosm.build.us_runtime.county_vintage and the block/PUMA "
@@ -360,7 +390,9 @@ US_STORED_NON_VARIABLE_COLUMNS: Mapping[str, str] = MappingProxyType(
             detail="the person's ACS RETP retirement income, times ADJINC",
             components=(
                 "taxable_private_pension_income, "
-                "tax_exempt_private_pension_income and taxable_ira_distributions"
+                "tax_exempt_private_pension_income, "
+                "taxable_public_pension_income, "
+                "tax_exempt_public_pension_income and taxable_ira_distributions"
             ),
         ),
         "acs_interest_dividend_rental_income": _ACS_NATIVE_COMBINED.format(
@@ -414,11 +446,6 @@ US_STORED_NON_VARIABLE_COLUMNS: Mapping[str, str] = MappingProxyType(
                 "microcosm.build.us_runtime.acs_release_predictors)."
             ),
         ),
-        "tax_unit_role_input": _TAX_UNIT_CONSTRUCTION.format(
-            detail="the HEAD / SPOUSE / DEPENDENT role microunit assigns each person",
-            constant="microcosm.frame.units._TAX_UNIT_ROLE_COLUMN",
-            engine="is_tax_unit_head, is_tax_unit_spouse and is_tax_unit_dependent",
-        ),
         "filing_status_input": _TAX_UNIT_CONSTRUCTION.format(
             detail="the filing status microunit assigns each tax unit",
             constant="microcosm.frame.units.TAX_UNIT_FILING_STATUS_COLUMN",
@@ -442,57 +469,6 @@ US_STORED_NON_VARIABLE_COLUMNS: Mapping[str, str] = MappingProxyType(
         "puf_capital_gains_tail_transfer_weight": _PUF_TAIL.format(
             detail="the donor weight carried by the transfer"
         ),
-        **{
-            column: (
-                f"The person_id of the co-resident parent the person's CPS "
-                f"ASEC {pointer} pointer names, or 0 when unknown, written by "
-                "microcosm.build.us_runtime.eligibility_inputs "
-                "(US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS; microcosm#884). The "
-                "certified engine does not define it yet, so it is ignored "
-                "there; policyengine-us#9406 adds it as an input. Remove this "
-                "entry when the pinned engine defines the variable."
-            )
-            for column, pointer in (
-                ("parent_1_id", "PEPAR1"),
-                ("parent_2_id", "PEPAR2"),
-            )
-        },
-        **{
-            column: (
-                f"{detail}, imputed from the 2025 Survey of Consumer Finances by "
-                "microcosm.build.us_runtime.scf_education_debt "
-                "(US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS; microcosm#1073), and "
-                "written only when the fiscal-refresh build runs with "
-                "--scf-education-debt. The certified engine does not define it "
-                f"yet, so it is ignored there; policyengine-us#{pull} adds it as "
-                "an input. Remove this entry when the pinned engine defines the "
-                "variable."
-            )
-            for column, detail, pull in (
-                (
-                    "federal_student_loan_balance",
-                    "The person's own federal student loan balance",
-                    9721,
-                ),
-                (
-                    "federal_parent_plus_loan_balance",
-                    "The person's federal Parent PLUS loan balance",
-                    9721,
-                ),
-                (
-                    "is_income_based_repayment_new_borrower",
-                    "Whether every federal loan the person holds was borrowed in "
-                    "2014 or later (IBR new-borrower status)",
-                    9724,
-                ),
-                (
-                    "federal_student_loan_graduate_share",
-                    "The graduate or professional share of the original principal "
-                    "of the person's own federal student loans",
-                    9724,
-                ),
-            )
-        },
     }
 )
 

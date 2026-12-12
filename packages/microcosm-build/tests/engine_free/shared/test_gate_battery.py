@@ -8,9 +8,7 @@ decision, an upstream block leaves downstream entries ``unreached`` (never
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import hmac
 import json
 
 import pytest
@@ -20,18 +18,25 @@ from microcosm.build.country_spec import GateSelectionSpec, GatesManifest
 from microcosm.build.gate_battery import (
     DEFAULT_REGISTRY,
     BlockingMode,
+    EvaluatorBinding,
     EvidenceContext,
     FunctionBinding,
     GateBatteryBlockedError,
     GateBatteryRun,
+    GateOutcome,
+    GatePhaseReport,
     GateStatus,
+    assemble_phase_report,
+    blocking_outcomes,
+    evaluate_entries,
     evaluate_phase,
-    gate_signing_key_env,
+    gate_phase_report_from_payload,
+    gate_phase_report_payload,
+    scoped_gate_manifest,
     validate_gate_parameters,
 )
 from microcosm.build.trace import compute_composition_fingerprint
-
-KEY = base64.b64encode(b"\x07" * 32).decode("ascii")
+from microcosm.build.transport.gate_bindings import TRANSPORT_GATE_REGISTRY
 
 
 def _manifest(gates: list[dict], phases: list[str] | None = None) -> GatesManifest:
@@ -70,13 +75,8 @@ def _binding(gate_name: str, *, passes: bool = True, raises: Exception | None = 
     return FunctionBinding(name=gate_name, gate=gate)
 
 
-@pytest.fixture
-def signing_env(monkeypatch):
-    monkeypatch.setenv(gate_signing_key_env("xx"), KEY)
-
-
 class TestOutcomeTaxonomy:
-    def test_every_status_is_reachable_in_one_report(self, tmp_path, signing_env):
+    def test_every_status_is_reachable_in_one_report(self, tmp_path):
         manifest = _manifest(
             [
                 _entry("pf_pass", gate="support", phase="preflight"),
@@ -122,7 +122,7 @@ class TestOutcomeTaxonomy:
         assert "fit_weight_records" in report["gates"]["t_no_evidence"]["reason"]
         assert report["gates"]["t_fail"]["failures"] == ["nonconstant_columns failed"]
 
-    def test_unreached_is_distinct_from_not_applicable(self, tmp_path, signing_env):
+    def test_unreached_is_distinct_from_not_applicable(self, tmp_path):
         manifest = _manifest(
             [
                 _entry("pf_fail", gate="support", phase="preflight"),
@@ -151,7 +151,7 @@ class TestOutcomeTaxonomy:
         assert attestation["blocked_at_phase"] == "preflight"
         assert attestation["phases_evaluated"] == ["preflight"]
 
-    def test_blocked_battery_refuses_later_phases(self, tmp_path, signing_env):
+    def test_blocked_battery_refuses_later_phases(self, tmp_path):
         manifest = _manifest(
             [
                 _entry("pf_fail", gate="support", phase="preflight"),
@@ -172,7 +172,7 @@ class TestOutcomeTaxonomy:
 
 
 class TestWriteThenBlock:
-    def test_report_is_on_disk_before_the_raise(self, tmp_path, signing_env):
+    def test_report_is_on_disk_before_the_raise(self, tmp_path):
         report_path = tmp_path / "terminal_gates.json"
         manifest = _manifest([_entry("t_fail", gate="exported_nonzero")], ["terminal"])
         run = GateBatteryRun(
@@ -191,7 +191,7 @@ class TestWriteThenBlock:
         assert report["blocked_at_phase"] == "terminal"
         assert report["gates"]["t_fail"]["status"] == "failed"
 
-    def test_marks_artifact_records_without_raising(self, tmp_path, signing_env):
+    def test_marks_artifact_records_without_raising(self, tmp_path):
         manifest = _manifest([_entry("t_fail", gate="exported_nonzero")], ["terminal"])
         run = GateBatteryRun(
             manifest,
@@ -206,7 +206,7 @@ class TestWriteThenBlock:
         assert report["blocked_at_phase"] == "terminal"
         assert report["shippable"] is False
 
-    def test_phases_run_in_declared_order_exactly_once(self, tmp_path, signing_env):
+    def test_phases_run_in_declared_order_exactly_once(self, tmp_path):
         manifest = _manifest(
             [
                 _entry("pf", gate="support", phase="preflight"),
@@ -234,9 +234,7 @@ class TestWriteThenBlock:
 
 
 class TestFailClosed:
-    def test_raising_evaluator_fails_by_name_and_the_batch_continues(
-        self, tmp_path, signing_env
-    ):
+    def test_raising_evaluator_fails_by_name_and_the_batch_continues(self, tmp_path):
         manifest = _manifest(
             [
                 _entry("t_crash", gate="support"),
@@ -367,9 +365,7 @@ class TestParameterVocabulary:
 
 
 class TestEvidenceAbsence:
-    def test_blocks_release_candidates_and_marks_dev_builds(
-        self, tmp_path, signing_env
-    ):
+    def test_blocks_release_candidates_and_marks_dev_builds(self, tmp_path):
         manifest = _manifest([_entry("t", gate="weights_audit")], ["terminal"])
         for release_candidate, blocked in ((True, True), (False, False)):
             run = GateBatteryRun(
@@ -384,9 +380,7 @@ class TestEvidenceAbsence:
             assert report["gates"]["t"]["status"] == "evidence_absent"
             assert report["shippable"] is False
 
-    def test_evidence_absent_blocks_flag_blocks_every_posture(
-        self, tmp_path, signing_env
-    ):
+    def test_evidence_absent_blocks_flag_blocks_every_posture(self, tmp_path):
         # The dev-posture leniency is opt-out per entry: a manifest entry
         # declaring evidence_absent_blocks blocks the default build too,
         # while its report status stays honestly evidence_absent (the
@@ -421,7 +415,7 @@ class TestEvidenceAbsence:
         assert lenient["policy_sha256"] != report["policy_sha256"]
         assert lenient["gates_manifest_sha256"] != report["gates_manifest_sha256"]
 
-    def test_diagnostic_entries_never_block(self, tmp_path, signing_env):
+    def test_diagnostic_entries_never_block(self, tmp_path):
         manifest = _manifest(
             [
                 _entry("t_diag", gate="support", criticality="diagnostic"),
@@ -447,7 +441,7 @@ class TestEvidenceAbsence:
 
 
 class TestDefaultRegistry:
-    def test_weights_audit_end_to_end(self, tmp_path, signing_env):
+    def test_weights_audit_end_to_end(self, tmp_path):
         manifest = _manifest([_entry("t", gate="weights_audit")], ["terminal"])
         run = GateBatteryRun(
             manifest,
@@ -468,9 +462,7 @@ class TestDefaultRegistry:
         assert outcome.status is GateStatus.FAILED
         assert "sneaky_fit" in outcome.result.failures[0]
 
-    def test_input_mass_parity_end_to_end_with_evidence_hash(
-        self, tmp_path, signing_env
-    ):
+    def test_input_mass_parity_end_to_end_with_evidence_hash(self, tmp_path):
         manifest = _manifest(
             [
                 _entry(
@@ -523,7 +515,9 @@ class TestDefaultRegistry:
 
 
 class TestAttestation:
-    def test_signature_is_valid_over_a_failed_report(self, tmp_path, signing_env):
+    def test_the_outcome_digest_covers_a_failed_report(self, tmp_path):
+        """A failed report is evidence too: its attestation digests its gates."""
+
         manifest = _manifest([_entry("t", gate="support")], ["terminal"])
         run = GateBatteryRun(
             manifest,
@@ -534,19 +528,24 @@ class TestAttestation:
         )
         run.run_phase("terminal", EvidenceContext())
         report = json.loads((tmp_path / "terminal_gates.json").read_text())
-        signature = report["attestation"]["signature"]
-        assert signature is not None
-        report["attestation"]["signature"] = None
-        recomputed = hmac.new(
-            base64.b64decode(KEY),
-            json.dumps(
-                report, sort_keys=True, separators=(",", ":"), allow_nan=False
-            ).encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
-        assert recomputed == signature
+        assert report["gates"]["t"]["status"] == "failed"
+        assert report["shippable"] is False
+        assert (
+            report["attestation"]["gate_outcomes_sha256"]
+            == hashlib.sha256(
+                json.dumps(
+                    report["gates"],
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                ).encode("utf-8")
+            ).hexdigest()
+        )
 
-    def test_missing_key_records_the_hole_and_is_never_shippable(self, tmp_path):
+    def test_a_report_is_shippable_without_any_signing_key(self, tmp_path, monkeypatch):
+        """A report is tied to its build by SHA-256 digests, not a signature."""
+
+        monkeypatch.delenv("MICROCOSM_XX_TERMINAL_GATE_SIGNING_KEY", raising=False)
         manifest = _manifest([_entry("t", gate="support")], ["terminal"])
         run = GateBatteryRun(
             manifest,
@@ -557,12 +556,27 @@ class TestAttestation:
         )
         run.run_phase("terminal", EvidenceContext())
         report = json.loads((tmp_path / "terminal_gates.json").read_text())
-        assert report["gates"]["t"]["status"] == "passed"
-        assert report["attestation"]["signature"] is None
-        assert "signing_error" in report["attestation"]
-        assert report["shippable"] is False
+        assert report["shippable"] is True
+        assert report["attestation"]["schema_version"] == 7
+        assert set(report["attestation"]) == {
+            "schema_version",
+            "producer",
+            "country",
+            "release_id",
+            "release_candidate",
+            "synthetic_smoke",
+            "spec_fingerprint",
+            "gates_manifest_sha256",
+            "policy_sha256",
+            "phases",
+            "phases_evaluated",
+            "blocked_at_phase",
+            "release_evidence",
+            "evidence_sha256",
+            "gate_outcomes_sha256",
+        }
 
-    def test_policy_hash_moves_with_a_threshold(self, tmp_path, signing_env):
+    def test_policy_hash_moves_with_a_threshold(self, tmp_path):
         def payload_for(tolerance: float) -> dict:
             manifest = _manifest(
                 [
@@ -590,14 +604,11 @@ class TestReleaseEvidence:
     """Digests of release inputs the gates do not consume ride in the report.
 
     The slot exists so a linkage like the UK calibration-diagnostics digest
-    keeps a signed home once the legacy schema-3 attestation retires: the
-    verifier reads it from the attestation, so it must be covered by the
-    signature and present (empty) even when unused.
+    has a home in the report: the release contract reads it from the
+    attestation, so it must be there, and present (empty) even when unused.
     """
 
-    def test_release_evidence_rides_in_the_report_and_is_signed(
-        self, tmp_path, signing_env
-    ):
+    def test_release_evidence_rides_in_the_report_and_its_attestation(self, tmp_path):
         manifest = _manifest([_entry("t", gate="support")], ["terminal"])
         digest = "ab" * 32
         run = GateBatteryRun(
@@ -613,26 +624,8 @@ class TestReleaseEvidence:
         expected = {"calibration_diagnostics_sha256": digest}
         assert report["release_evidence"] == expected
         assert report["attestation"]["release_evidence"] == expected
-        signature = report["attestation"]["signature"]
-        report["attestation"]["signature"] = None
 
-        def recompute() -> str:
-            return hmac.new(
-                base64.b64decode(KEY),
-                json.dumps(
-                    report, sort_keys=True, separators=(",", ":"), allow_nan=False
-                ).encode("utf-8"),
-                hashlib.sha256,
-            ).hexdigest()
-
-        # Baseline first: the untampered reconstruction must reproduce the
-        # signature, or the tamper inequality below would pass vacuously.
-        assert recompute() == signature
-        report["release_evidence"]["calibration_diagnostics_sha256"] = "cd" * 32
-        report["attestation"]["release_evidence"] = report["release_evidence"]
-        assert recompute() != signature, "release_evidence sits outside the signature"
-
-    def test_release_evidence_defaults_to_an_empty_mapping(self, tmp_path, signing_env):
+    def test_release_evidence_defaults_to_an_empty_mapping(self, tmp_path):
         manifest = _manifest([_entry("t", gate="support")], ["terminal"])
         run = GateBatteryRun(
             manifest,
@@ -660,21 +653,29 @@ class TestReleaseEvidence:
 
 
 class TestBelgianCompatibility:
-    def test_the_be_spec_runs_as_declared_with_named_gaps(self, tmp_path, monkeypatch):
-        monkeypatch.setenv(gate_signing_key_env("be"), KEY)
+    def test_the_be_spec_runs_as_declared_with_named_gaps(self, tmp_path):
         spec = load_country_spec("be")
         run = GateBatteryRun(
             spec.gates,
             release_id="be-test-build",
             report_path=tmp_path / "terminal_gates.json",
             release_candidate=True,
+            registry=TRANSPORT_GATE_REGISTRY,
         )
         run.run_phase("terminal", EvidenceContext())
         report = json.loads((tmp_path / "terminal_gates.json").read_text())
         assert set(report["gates"]) == {gate.id for gate in spec.gates.gates}
+        declared = {gate.id: gate.not_applicable for gate in spec.gates.gates}
         assert all(
-            gate["status"] == "evidence_absent" for gate in report["gates"].values()
-        ), "unimplemented BE gates are named gaps, never crashes or passes"
+            gate["status"] == "evidence_absent"
+            or (
+                gate["status"] == "not_applicable"
+                and gate["reason"] == declared[gate_id]
+            )
+            for gate_id, gate in report["gates"].items()
+        ), (
+            "unbound BE gates are named gaps or declared exclusions, never crashes or passes"
+        )
         assert report["shippable"] is False
         assert len(report["gates_manifest_sha256"]) == 64
         assert (
@@ -687,15 +688,15 @@ class TestBelgianCompatibility:
 
 class TestDerivedManifestProvenance:
     def test_truncated_manifest_cannot_claim_canonical_provenance(
-        self, tmp_path, monkeypatch
+        self, tmp_path
     ) -> None:
-        monkeypatch.setenv(gate_signing_key_env("be"), KEY)
         spec = load_country_spec("be")
         canonical = GateBatteryRun(
             spec.gates,
             release_id="be-canonical-build",
             report_path=tmp_path / "canonical.json",
             release_candidate=False,
+            registry=TRANSPORT_GATE_REGISTRY,
         ).report_payload()
         substitute = GatesManifest.from_mapping(
             {
@@ -738,7 +739,6 @@ class TestDerivedManifestProvenance:
         assert list(report["gates"]) == ["substitute"]
         assert report["gates"]["substitute"]["status"] == "not_applicable"
         assert report["shippable"] is True
-        assert report["attestation"]["signature"] is not None
         for field in ("spec_fingerprint", "gates_manifest_sha256"):
             assert report[field]
             assert report["attestation"][field] == report[field]
@@ -750,7 +750,7 @@ class TestDerivedManifestProvenance:
 
 class TestFrozenGateParameters:
     def test_source_mutation_after_evaluation_cannot_rewrite_report(
-        self, tmp_path, signing_env
+        self, tmp_path
     ) -> None:
         source_parameters = {
             "relative_tolerance": 0.5,
@@ -806,7 +806,7 @@ class TestFrozenGateParameters:
 
 
 def test_population_fact_check_failures_do_not_block_a_synthetic_smoke(
-    tmp_path, signing_env
+    tmp_path,
 ) -> None:
     """A population fact check fails on a synthetic fixture without blocking it.
 
@@ -867,7 +867,7 @@ def test_population_fact_check_failures_do_not_block_a_synthetic_smoke(
 
 
 def test_evidence_absent_blocks_a_synthetic_smoke_even_on_a_population_fact_check(
-    tmp_path, signing_env
+    tmp_path,
 ) -> None:
     """The two flags sit on different status branches, by design.
 
@@ -917,3 +917,793 @@ def test_evidence_absent_blocks_a_synthetic_smoke_even_on_a_population_fact_chec
     lenient.run_phase("terminal", EvidenceContext())
     assert lenient.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT) is False
     assert lenient.report_payload()["gates"]["fact"]["status"] == "evidence_absent"
+
+
+class TestStageLevelEvaluation:
+    """Gates evaluated where they run, assembled into one phase (#1585 item 11).
+
+    A build that gates each stage as it finishes keeps failing fast and gives
+    each gate its own stage's evidence. The phase report is assembled from
+    those outcomes and recorded through the same write-then-block boundary.
+    """
+
+    @staticmethod
+    def _registry():
+        return {
+            "support": _binding("support"),
+            "exported_nonzero": _binding("exported_nonzero", passes=False),
+            "nonconstant_columns": _binding("nonconstant_columns"),
+        }
+
+    @staticmethod
+    def _run(manifest, tmp_path, name, *, release_candidate=True):
+        return GateBatteryRun(
+            manifest,
+            release_id="xx-test-build",
+            report_path=tmp_path / name,
+            release_candidate=release_candidate,
+            registry=TestStageLevelEvaluation._registry(),
+        )
+
+    def test_assembled_stages_equal_the_batched_phase(self, tmp_path):
+        manifest = _manifest(
+            [
+                _entry("t_first", gate="support"),
+                _entry("t_second", gate="exported_nonzero"),
+                _entry("t_third", gate="nonconstant_columns"),
+                _entry("t_na", gate="parity", not_applicable="no incumbent dataset"),
+            ]
+        )
+        registry = self._registry()
+        context = EvidenceContext()
+        # Stages finish in their own order; the report keeps manifest order.
+        later = evaluate_entries(manifest, ["t_third"], context, registry=registry)
+        earlier = evaluate_entries(
+            manifest, ["t_first", "t_second"], context, registry=registry
+        )
+        assembled = assemble_phase_report(manifest, "terminal", [*later, *earlier])
+        assert assembled == evaluate_phase(
+            manifest, "terminal", context, registry=registry
+        )
+
+        staged = self._run(manifest, tmp_path, "staged.json")
+        batched = self._run(manifest, tmp_path, "batched.json")
+        for run in (staged, batched):
+            run.run_phase("preflight", context)
+        staged.record_phase(assembled)
+        batched.run_phase("terminal", context)
+        assert staged.report_payload() == batched.report_payload()
+        assert staged.blocked_at_phase is None
+
+    def test_an_early_block_leaves_the_rest_of_its_phase_unreached(self, tmp_path):
+        manifest = _manifest(
+            [
+                _entry("a_first", gate="support", phase="assembled"),
+                _entry("a_block", gate="exported_nonzero", phase="assembled"),
+                _entry("a_later", gate="nonconstant_columns", phase="assembled"),
+                _entry(
+                    "a_na",
+                    gate="parity",
+                    phase="assembled",
+                    not_applicable="no incumbent dataset",
+                ),
+                _entry("t_gate", gate="support"),
+            ],
+            ["assembled", "terminal"],
+        )
+        registry = self._registry()
+        context = EvidenceContext()
+        first = evaluate_entries(manifest, ["a_first"], context, registry=registry)
+        assert blocking_outcomes(first, release_candidate=True) == ()
+        stopping = evaluate_entries(manifest, ["a_block"], context, registry=registry)
+        assert blocking_outcomes(stopping, release_candidate=True) == stopping
+
+        report = assemble_phase_report(
+            manifest,
+            "assembled",
+            [*first, *stopping],
+            blocked_by="a_block",
+            unreached=["a_later"],
+            release_candidate=True,
+        )
+        statuses = {outcome.entry.id: outcome.status for outcome in report.outcomes}
+        assert statuses == {
+            "a_first": GateStatus.PASSED,
+            "a_block": GateStatus.FAILED,
+            "a_later": GateStatus.UNREACHED,
+            "a_na": GateStatus.NOT_APPLICABLE,
+        }
+        # The assembled phase crosses processes like any other.
+        payload = gate_phase_report_payload(report, gates=manifest)
+        restored = gate_phase_report_from_payload(payload, gates=manifest)
+        assert restored == report
+
+        run = self._run(manifest, tmp_path, "terminal_gates.json")
+        run.record_phase(restored)
+        # The block is on disk before enforce runs.
+        written = json.loads(run.report_path.read_text())
+        assert written["blocked_at_phase"] == "assembled"
+        assert written["attestation"]["blocked_at_phase"] == "assembled"
+        assert written["phases_evaluated"] == ["assembled"]
+        assert written["gates"]["a_later"]["status"] == "unreached"
+        assert (
+            "'a_block' blocked phase 'assembled'"
+            in (written["gates"]["a_later"]["reason"])
+        )
+        # An entry of a phase that never ran keeps the reasonless form.
+        assert written["gates"]["t_gate"]["status"] == "unreached"
+        assert written["gates"]["t_gate"]["reason"] is None
+        assert written["shippable"] is False
+        with pytest.raises(GateBatteryBlockedError) as blocked:
+            run.enforce("assembled", mode=BlockingMode.BLOCKS_ARTIFACT)
+        assert blocked.value.blocking_gate_ids == ("a_block",)
+        with pytest.raises(ValueError, match="blocked at phase 'assembled'"):
+            run.run_phase("terminal", context)
+
+    def test_the_assembly_refuses_a_missing_or_duplicate_entry(self):
+        manifest = _manifest(
+            [
+                _entry("t_pass", gate="support"),
+                _entry("t_fail", gate="exported_nonzero"),
+                _entry("t_diag", gate="exported_nonzero", criticality="diagnostic"),
+                _entry("pf_gate", gate="support", phase="preflight"),
+            ]
+        )
+        registry = self._registry()
+        context = EvidenceContext()
+        passed, failed, diagnostic = evaluate_entries(
+            manifest, ["t_pass", "t_fail", "t_diag"], context, registry=registry
+        )
+        (preflight,) = evaluate_entries(
+            manifest, ["pf_gate"], context, registry=registry
+        )
+        with pytest.raises(ValueError, match=r"no outcome for \['t_diag'\]"):
+            assemble_phase_report(manifest, "terminal", [passed, failed])
+        with pytest.raises(ValueError, match="more than one outcome"):
+            assemble_phase_report(
+                manifest, "terminal", [passed, failed, diagnostic, passed]
+            )
+        with pytest.raises(ValueError, match="does not resolve an entry"):
+            assemble_phase_report(manifest, "terminal", [preflight])
+        with pytest.raises(ValueError, match="does not resolve an entry"):
+            # The same id, evaluated against a different declaration.
+            assemble_phase_report(
+                _manifest([_entry("t_pass", gate="support", notes="edited")]),
+                "terminal",
+                [passed],
+            )
+        with pytest.raises(ValueError, match="already unreached"):
+            assemble_phase_report(
+                manifest,
+                "terminal",
+                [GateOutcome(entry=passed.entry, status=GateStatus.UNREACHED)],
+                blocked_by="t_fail",
+                release_candidate=True,
+            )
+        with pytest.raises(ValueError, match="needs the run's posture"):
+            assemble_phase_report(manifest, "terminal", [failed], blocked_by="t_fail")
+        with pytest.raises(ValueError, match="no outcome in phase"):
+            assemble_phase_report(
+                manifest,
+                "terminal",
+                [passed],
+                blocked_by="t_fail",
+                release_candidate=True,
+            )
+        for blocker, outcome in (("t_pass", passed), ("t_diag", diagnostic)):
+            with pytest.raises(ValueError, match="cannot have blocked"):
+                assemble_phase_report(
+                    manifest,
+                    "terminal",
+                    [outcome],
+                    blocked_by=blocker,
+                    release_candidate=True,
+                )
+        with pytest.raises(ValueError, match="not in the declared order"):
+            assemble_phase_report(manifest, "simulated", [])
+
+        with pytest.raises(TypeError, match="not one string"):
+            evaluate_entries(manifest, "t_pass", context, registry=registry)
+        for ids, message in (
+            ([], "at least one"),
+            (["t_pass", "t_pass"], "more than once"),
+            (["t_missing"], "not declared"),
+        ):
+            with pytest.raises(ValueError, match=message):
+                evaluate_entries(manifest, ids, context, registry=registry)
+
+    def test_a_phase_stopped_early_must_block_the_runs_posture(self, tmp_path):
+        # Absent evidence blocks release candidates only, so a dev run cannot
+        # record a phase that claims to have stopped on it.
+        manifest = _manifest(
+            [
+                _entry("t_absent", gate="weights_audit"),
+                _entry("t_later", gate="support"),
+            ],
+            ["terminal"],
+        )
+        (absent,) = evaluate_entries(
+            manifest, ["t_absent"], EvidenceContext(), registry=DEFAULT_REGISTRY
+        )
+        assert absent.status is GateStatus.EVIDENCE_ABSENT
+        report = assemble_phase_report(
+            manifest,
+            "terminal",
+            [absent],
+            blocked_by="t_absent",
+            unreached=["t_later"],
+            release_candidate=True,
+        )
+        dev = self._run(manifest, tmp_path, "dev.json", release_candidate=False)
+        with pytest.raises(ValueError, match="stops early only on a block"):
+            dev.record_phase(report)
+        assert dev.phases_evaluated == ()
+        candidate = self._run(manifest, tmp_path, "candidate.json")
+        candidate.record_phase(report)
+        assert candidate.blocked_at_phase == "terminal"
+        # A phase with every entry unreached, as the UK spine graph stores a
+        # phase an earlier one blocked, did not stop part way: it records as
+        # it did before stage-level assembly, with no block of its own.
+        never_reached = GatePhaseReport(
+            phase="terminal",
+            outcomes=tuple(
+                GateOutcome(
+                    entry=entry,
+                    status=GateStatus.UNREACHED,
+                    reason="An earlier phase blocked this phase.",
+                )
+                for entry in manifest.gates
+            ),
+        )
+        replay = self._run(manifest, tmp_path, "replay.json", release_candidate=False)
+        replay.record_phase(never_reached)
+        assert replay.phases_evaluated == ("terminal",)
+        assert replay.blocked_at_phase is None
+
+    def test_the_named_blocker_must_block_the_runs_posture(self, tmp_path):
+        # Review of #1609: the posture decides which outcome stops a phase, so
+        # the named blocker is checked against it, at assembly and at record.
+        manifest = _manifest(
+            [
+                _entry("a_absent", gate="weights_audit", phase="assembled"),
+                _entry("a_fail", gate="exported_nonzero", phase="assembled"),
+                _entry("a_later", gate="support", phase="assembled"),
+            ],
+            ["assembled"],
+        )
+        registry = {
+            **self._registry(),
+            "weights_audit": DEFAULT_REGISTRY["weights_audit"],
+        }
+        reached = evaluate_entries(
+            manifest, ["a_absent", "a_fail"], EvidenceContext(), registry=registry
+        )
+        # A dev build does not stop on absent evidence, only on the failure.
+        with pytest.raises(ValueError, match="does not block a dev build"):
+            assemble_phase_report(
+                manifest,
+                "assembled",
+                reached,
+                blocked_by="a_absent",
+                unreached=["a_later"],
+                release_candidate=False,
+            )
+        # A phase assembled under a release candidate's posture does name it;
+        # a dev run refuses to record that claim even though a_fail blocks.
+        candidate_claim = assemble_phase_report(
+            manifest,
+            "assembled",
+            reached,
+            blocked_by="a_absent",
+            unreached=["a_later"],
+            release_candidate=True,
+        )
+        dev = self._run(manifest, tmp_path, "dev.json", release_candidate=False)
+        with pytest.raises(
+            ValueError, match=r"do not name an entry that blocks.*\['a_fail'\]"
+        ):
+            dev.record_phase(candidate_claim)
+        assert dev.phases_evaluated == ()
+
+        report = assemble_phase_report(
+            manifest,
+            "assembled",
+            reached,
+            blocked_by="a_fail",
+            unreached=["a_later"],
+            release_candidate=False,
+        )
+        dev.record_phase(report)
+        assert (
+            "'a_fail' blocked phase 'assembled'"
+            in (dev.report_payload()["gates"]["a_later"]["reason"])
+        )
+        with pytest.raises(GateBatteryBlockedError) as blocked:
+            dev.enforce("assembled", mode=BlockingMode.BLOCKS_ARTIFACT)
+        assert blocked.value.blocking_gate_ids == ("a_fail",)
+
+        # A synthetic smoke build does not stop on a failed population fact.
+        facts = _manifest(
+            [
+                _entry(
+                    "a_fact",
+                    gate="exported_nonzero",
+                    phase="assembled",
+                    population_fact_check=True,
+                ),
+                _entry("a_later", gate="support", phase="assembled"),
+            ],
+            ["assembled"],
+        )
+        fact = evaluate_entries(
+            facts, ["a_fact"], EvidenceContext(), registry=self._registry()
+        )
+        with pytest.raises(ValueError, match="does not block a synthetic smoke"):
+            assemble_phase_report(
+                facts,
+                "assembled",
+                fact,
+                blocked_by="a_fact",
+                unreached=["a_later"],
+                release_candidate=False,
+                synthetic_smoke=True,
+            )
+
+    def test_the_run_evaluates_entries_with_its_own_registry(self, tmp_path):
+        # Review of #1609: a stage that fell back to the default registry
+        # would record a named gap for a gate only its country binds, and a
+        # dev build would continue where the batch blocks.
+        manifest = _manifest(
+            [
+                _entry("pf_gate", gate="exported_nonzero", phase="preflight"),
+                _entry("t_gate", gate="exported_nonzero"),
+                _entry("t_later", gate="exported_nonzero"),
+            ]
+        )
+        run = self._run(manifest, tmp_path, "terminal_gates.json")
+        (stage,) = run.evaluate_entries(["t_gate"], EvidenceContext())
+        assert stage.status is GateStatus.FAILED  # the run's binding ran
+        with pytest.raises(TypeError, match="registry"):
+            evaluate_entries(manifest, ["t_gate"], EvidenceContext())
+        run.run_phase("preflight", EvidenceContext())
+        with pytest.raises(ValueError, match="already been recorded"):
+            run.evaluate_entries(["pf_gate"], EvidenceContext())
+        with pytest.raises(GateBatteryBlockedError):
+            run.enforce("preflight", mode=BlockingMode.BLOCKS_ARTIFACT)
+        # An entry of a later phase that this run has not evaluated and no
+        # recorded phase holds: only the block refuses it.
+        with pytest.raises(ValueError, match="no later stage may run"):
+            run.evaluate_entries(["t_later"], EvidenceContext())
+
+    def test_evaluate_entries_refuses_an_undeclared_phase_and_a_stray_key(self):
+        # Review of #1609: one case for each refusal before any gate runs.
+        manifest = _manifest(
+            [
+                _entry("pf_gate", gate="support", phase="preflight"),
+                _entry("t_gate", gate="support"),
+            ]
+        )
+        terminal_only = scoped_gate_manifest(
+            manifest,
+            ("pf_gate", "t_gate"),
+            phases=("terminal",),
+            policy_suffix="terminal_only",
+        )
+        with pytest.raises(ValueError, match=r"'pf_gate' binds to phase 'preflight'"):
+            evaluate_entries(
+                terminal_only,
+                ["pf_gate"],
+                EvidenceContext(),
+                registry=self._registry(),
+            )
+        calls = []
+
+        def counting(**kwargs) -> GateResult:
+            calls.append(kwargs)
+            return GateResult(name="support", passed=True)
+
+        stray = _manifest(
+            [
+                _entry("t_gate", gate="support"),
+                _entry(
+                    "t_typo",
+                    gate="input_mass_parity",
+                    parameters={"relative_tolerence": 0.5},
+                ),
+            ],
+            ["terminal"],
+        )
+        with pytest.raises(ValueError, match=r"'t_typo'.*relative_tolerence"):
+            evaluate_entries(
+                stray,
+                ["t_gate"],
+                EvidenceContext(),
+                registry={
+                    **DEFAULT_REGISTRY,
+                    "support": FunctionBinding(name="support", gate=counting),
+                },
+            )
+        assert calls == []
+
+    def test_an_early_block_names_the_entries_that_never_ran(self):
+        # Review of #1609: an entry with no outcome is unreached only when the
+        # caller names it, so a stage's dropped outcomes are refused, not
+        # recorded as never reached.
+        manifest = _manifest(
+            [
+                _entry("t_pass", gate="support"),
+                _entry("t_diag", gate="exported_nonzero", criticality="diagnostic"),
+                _entry("t_block", gate="exported_nonzero"),
+                _entry("t_later", gate="nonconstant_columns"),
+                _entry("t_na", gate="parity", not_applicable="no incumbent dataset"),
+            ],
+            ["terminal"],
+        )
+        reached = evaluate_entries(
+            manifest,
+            ["t_pass", "t_diag", "t_block"],
+            EvidenceContext(),
+            registry=self._registry(),
+        )
+        block = {"blocked_by": "t_block", "release_candidate": True}
+        with pytest.raises(ValueError, match=r"no outcome for \['t_pass', 't_diag'\]"):
+            assemble_phase_report(
+                manifest, "terminal", reached[2:], unreached=["t_later"], **block
+            )
+        for unreached, message in (
+            (["t_later", "t_pass"], "which has an outcome"),
+            (["t_later", "t_na"], "declared not_applicable"),
+            (["t_later", "t_elsewhere"], "not declared in phase"),
+            (["t_later", "t_later"], "more than once"),
+        ):
+            with pytest.raises(ValueError, match=message):
+                assemble_phase_report(
+                    manifest, "terminal", reached, unreached=unreached, **block
+                )
+        with pytest.raises(TypeError, match="not one string"):
+            assemble_phase_report(
+                manifest, "terminal", reached, unreached="t_later", **block
+            )
+        with pytest.raises(ValueError, match="without blocked_by"):
+            assemble_phase_report(manifest, "terminal", reached, unreached=["t_later"])
+        report = assemble_phase_report(
+            manifest, "terminal", reached, unreached=["t_later"], **block
+        )
+        assert [outcome.status for outcome in report.outcomes] == [
+            GateStatus.PASSED,
+            GateStatus.FAILED,
+            GateStatus.FAILED,
+            GateStatus.UNREACHED,
+            GateStatus.NOT_APPLICABLE,
+        ]
+
+    def test_the_run_refuses_an_unreached_entry_it_evaluated(self, tmp_path):
+        # Review of #1609: a caller that fills ``unreached`` from the entries
+        # it lacks outcomes for would sign a gate the run evaluated as never
+        # reached, so the run keeps the ids it evaluates.
+        manifest = _manifest(
+            [
+                _entry("a_first", gate="support", phase="assembled"),
+                _entry("a_block", gate="exported_nonzero", phase="assembled"),
+                _entry("a_later", gate="nonconstant_columns", phase="assembled"),
+            ],
+            ["assembled"],
+        )
+        run = self._run(manifest, tmp_path, "terminal_gates.json")
+        first = run.evaluate_entries(["a_first"], EvidenceContext())
+        stopping = run.evaluate_entries(["a_block"], EvidenceContext())
+        block = {"blocked_by": "a_block", "release_candidate": True}
+        dropped = assemble_phase_report(
+            manifest, "assembled", stopping, unreached=["a_first", "a_later"], **block
+        )
+        with pytest.raises(
+            ValueError, match=r"marks \['a_first'\] unreached, but this run evaluated"
+        ):
+            run.record_phase(dropped)
+        # A phase with every entry unreached is refused on the same ground.
+        never_reached = GatePhaseReport(
+            phase="assembled",
+            outcomes=tuple(
+                GateOutcome(
+                    entry=entry,
+                    status=GateStatus.UNREACHED,
+                    reason="An earlier phase blocked this phase.",
+                )
+                for entry in manifest.gates
+            ),
+        )
+        with pytest.raises(ValueError, match=r"marks \['a_block', 'a_first'\]"):
+            run.record_phase(never_reached)
+        assert run.phases_evaluated == ()
+        assert run.blocked_at_phase is None
+        # The phase that carries what its stages produced records and blocks.
+        run.record_phase(
+            assemble_phase_report(
+                manifest,
+                "assembled",
+                [*first, *stopping],
+                unreached=["a_later"],
+                **block,
+            )
+        )
+        assert run.blocked_at_phase == "assembled"
+        assert run.report_payload()["gates"]["a_first"]["status"] == "passed"
+
+    def test_the_run_evaluates_each_entry_once(self, tmp_path):
+        # Review of #1609: a stage that could evaluate a gate again, with
+        # other evidence, could keep whichever outcome it preferred.
+        manifest = _manifest(
+            [
+                _entry("a_first", gate="support", phase="assembled"),
+                _entry("a_block", gate="exported_nonzero", phase="assembled"),
+            ],
+            ["assembled"],
+        )
+        run = self._run(manifest, tmp_path, "terminal_gates.json")
+        (failed,) = run.evaluate_entries(["a_block"], EvidenceContext())
+        assert failed.status is GateStatus.FAILED
+        other = EvidenceContext(artifacts={"exported": "other evidence"})
+        with pytest.raises(ValueError, match=r"already evaluated \['a_block'\];"):
+            run.evaluate_entries(["a_first", "a_block"], other)
+        # Nor may the batch evaluate the phase's entries again.
+        with pytest.raises(
+            ValueError, match=r"already evaluated \['a_block'\] at their stages"
+        ):
+            run.run_phase("assembled", other)
+        assert run.phases_evaluated == ()
+        # A refused call evaluates none of its entries, so a_first still runs.
+        (passed,) = run.evaluate_entries(["a_first"], EvidenceContext())
+        run.record_phase(assemble_phase_report(manifest, "assembled", [passed, failed]))
+        with pytest.raises(GateBatteryBlockedError):
+            run.enforce("assembled", mode=BlockingMode.BLOCKS_ARTIFACT)
+
+    def test_the_run_refuses_an_outcome_its_stage_did_not_produce(self, tmp_path):
+        # Review of #1609: a phase must carry the outcome the run's stage
+        # produced, not another evaluation, such as one under another registry.
+        manifest = _manifest(
+            [
+                _entry("a_first", gate="support", phase="assembled"),
+                _entry("a_block", gate="exported_nonzero", phase="assembled"),
+            ],
+            ["assembled"],
+        )
+        run = self._run(manifest, tmp_path, "terminal_gates.json")
+        produced = run.evaluate_entries(["a_first", "a_block"], EvidenceContext())
+        lenient = {**self._registry(), "exported_nonzero": _binding("exported_nonzero")}
+        (passing,) = evaluate_entries(
+            manifest, ["a_block"], EvidenceContext(), registry=lenient
+        )
+        assert passing.status is GateStatus.PASSED
+        swapped = assemble_phase_report(manifest, "assembled", [produced[0], passing])
+        with pytest.raises(
+            ValueError, match=r"carries outcomes for \['a_block'\] other than"
+        ):
+            run.record_phase(swapped)
+        assert run.phases_evaluated == ()
+        # The stages' own outcomes, carried through a phase payload and back,
+        # are compared by content and record.
+        carried = gate_phase_report_from_payload(
+            gate_phase_report_payload(
+                assemble_phase_report(manifest, "assembled", produced), gates=manifest
+            ),
+            gates=manifest,
+        )
+        assert carried.outcomes[1] is not produced[1]
+        run.record_phase(carried)
+        assert run.report_payload()["gates"]["a_block"]["status"] == "failed"
+
+    def test_the_report_carries_a_stage_outcome_its_phase_never_recorded(
+        self, tmp_path
+    ):
+        # Review of #1609: a terminal stage that ran before preflight blocked
+        # was signed unreached, since the blocked run never records its phase.
+        manifest = _manifest(
+            [
+                _entry("pf_gate", gate="exported_nonzero", phase="preflight"),
+                _entry("t_gate", gate="exported_nonzero"),
+                _entry("t_later", gate="support"),
+            ]
+        )
+        run = self._run(manifest, tmp_path, "terminal_gates.json")
+        (stage,) = run.evaluate_entries(["t_gate"], EvidenceContext())
+        assert stage.status is GateStatus.FAILED
+        run.run_phase("preflight", EvidenceContext())
+        with pytest.raises(GateBatteryBlockedError):
+            run.enforce("preflight", mode=BlockingMode.BLOCKS_ARTIFACT)
+        written = json.loads(run.report_path.read_text())
+        assert written == run.report_payload()
+        assert written["blocked_at_phase"] == "preflight"
+        assert written["phases_evaluated"] == ["preflight"]
+        assert written["gates"]["t_gate"] == stage.to_payload()
+        # An entry the run never evaluated is still unreached.
+        assert written["gates"]["t_later"]["status"] == "unreached"
+        assert written["shippable"] is False
+
+    def test_a_stage_outcome_ships_only_once_its_phase_is_recorded(self, tmp_path):
+        # The report shows a stage's outcome before its phase is recorded,
+        # but a run whose last phase has passed only at its stages has not
+        # finished, so it cannot ship until that phase is recorded.
+        manifest = _manifest(
+            [
+                _entry("pf_gate", gate="support", phase="preflight"),
+                _entry("t_gate", gate="support"),
+            ]
+        )
+        run = self._run(manifest, tmp_path, "terminal_gates.json")
+        run.run_phase("preflight", EvidenceContext())
+        assert run.enforce("preflight", mode=BlockingMode.BLOCKS_ARTIFACT) is False
+        (passed,) = run.evaluate_entries(["t_gate"], EvidenceContext())
+        assert passed.status is GateStatus.PASSED
+        assert run.report_payload()["shippable"] is False
+        run.record_phase(assemble_phase_report(manifest, "terminal", [passed]))
+        assert run.report_payload()["shippable"] is True
+
+
+class TestRecordWithoutEnforce:
+    """The keep-going posture: run every phase, never enforce (#1585 item 11).
+
+    An evidence build and a dry run continue past failed gates. Running every
+    phase without ``enforce`` records them all, marks nothing blocked, and
+    leaves the report unshippable while a release-blocking entry has not
+    passed.
+    """
+
+    @pytest.mark.parametrize("release_candidate", [True, False])
+    def test_every_phase_records_and_the_report_stays_unshippable(
+        self, tmp_path, release_candidate
+    ):
+        manifest = _manifest(
+            [
+                _entry("pf_fail", gate="support", phase="preflight"),
+                _entry("t_pass", gate="exported_nonzero"),
+                _entry("t_absent", gate="weights_audit"),
+            ]
+        )
+        run = GateBatteryRun(
+            manifest,
+            release_id="xx-test-build",
+            report_path=tmp_path / "terminal_gates.json",
+            release_candidate=release_candidate,
+            registry={
+                "support": _binding("support", passes=False),
+                "exported_nonzero": _binding("exported_nonzero"),
+                "weights_audit": DEFAULT_REGISTRY["weights_audit"],
+            },
+        )
+        run.run_phase("preflight", EvidenceContext())
+        # Under enforce the failure would have blocked here.
+        assert run.phase_report("preflight").blocking_outcomes(
+            release_candidate=release_candidate
+        )
+        assert json.loads(run.report_path.read_text())["phases_evaluated"] == [
+            "preflight"
+        ]
+        run.run_phase("terminal", EvidenceContext())
+
+        report = json.loads(run.report_path.read_text())
+        assert report == run.report_payload()
+        assert report["phases_evaluated"] == ["preflight", "terminal"]
+        assert report["blocked_at_phase"] is None
+        assert {entry: gate["status"] for entry, gate in report["gates"].items()} == {
+            "pf_fail": "failed",
+            "t_pass": "passed",
+            "t_absent": "evidence_absent",
+        }
+        assert report["shippable"] is False
+        assert len(report["attestation"]["gate_outcomes_sha256"]) == 64
+
+
+class TestSharedScopesAndBindings:
+    """The UK's scoping and re-minting binding, lifted for every country.
+
+    One battery run takes one manifest, so each build tool runs its own
+    scope; and gates written before the battery mint their own result names,
+    which the shared binding re-mints (#1585 item 11).
+    """
+
+    def test_a_scope_keeps_declared_order_and_has_its_own_digests(self, tmp_path):
+        manifest = _manifest(
+            [
+                _entry("pf", gate="support", phase="preflight"),
+                _entry("t_a", gate="exported_nonzero"),
+                _entry("t_b", gate="nonconstant_columns"),
+            ]
+        )
+        scoped = scoped_gate_manifest(
+            manifest,
+            frozenset({"t_b", "t_a"}),
+            phases=("terminal",),
+            policy_suffix="terminal_scope",
+        )
+        assert [entry.id for entry in scoped.gates] == ["t_a", "t_b"]
+        assert scoped.phases == ("terminal",)
+        assert scoped.policy == "test battery; terminal_scope"
+        assert (scoped.country, scoped.version) == (manifest.country, manifest.version)
+        runs = [
+            GateBatteryRun(
+                gates,
+                release_id="xx-test-build",
+                report_path=tmp_path / f"{index}.json",
+                release_candidate=False,
+                registry={},
+            )
+            for index, gates in enumerate((manifest, scoped))
+        ]
+        for digest in ("gates_manifest_sha256", "policy_sha256", "spec_fingerprint"):
+            assert getattr(runs[0], digest) != getattr(runs[1], digest), digest
+        with pytest.raises(
+            RuntimeError,
+            match=r"XX gate scope names undeclared gate id\(s\): \['t_missing'\]",
+        ):
+            scoped_gate_manifest(
+                manifest,
+                ("t_a", "t_missing"),
+                phases=("terminal",),
+                policy_suffix="terminal_scope",
+            )
+
+    def test_the_binding_re_mints_only_its_declared_legacy_name(self):
+        manifest = _manifest([_entry("t", gate="support")], ["terminal"])
+
+        def minting(name):
+            return lambda context, parameters: GateResult(name=name, passed=True)
+
+        def binding(minted):
+            # Frameless here; like UKGateBinding, the binding needs a frame
+            # unless it says otherwise.
+            return EvaluatorBinding(
+                name="support",
+                evaluator=minting(minted),
+                legacy_name="xx_support",
+                needs_frame=False,
+            )
+
+        reminted, impostor = binding("xx_support"), binding("parity")
+        (passed,) = evaluate_phase(
+            manifest, "terminal", EvidenceContext(), registry={"support": reminted}
+        ).outcomes
+        assert passed.status is GateStatus.PASSED
+        assert passed.result.name == "support"
+        (failed,) = evaluate_phase(
+            manifest, "terminal", EvidenceContext(), registry={"support": impostor}
+        ).outcomes
+        assert failed.status is GateStatus.FAILED
+        assert failed.result.details["returned_gate"] == "parity"
+
+    def test_the_binding_selects_its_evidence_from_declared_parameters(self):
+        binding = EvaluatorBinding(
+            name="support",
+            evaluator=lambda context, parameters: GateResult(
+                name="support", passed=True
+            ),
+            parameter_keys=frozenset({"source"}),
+            artifact_selector=lambda parameters: frozenset({parameters["source"]}),
+            frame_predicate=lambda parameters: parameters["source"] == "stage_frame",
+        )
+        manifest = _manifest(
+            [
+                _entry("t_frame", gate="support", parameters={"source": "stage_frame"}),
+                _entry("t_counts", gate="support", parameters={"source": "counts"}),
+            ],
+            ["terminal"],
+        )
+        report = evaluate_phase(
+            manifest,
+            "terminal",
+            EvidenceContext(artifacts={"counts": 3}),
+            registry={"support": binding},
+        )
+        by_id = {outcome.entry.id: outcome for outcome in report.outcomes}
+        assert by_id["t_counts"].status is GateStatus.PASSED
+        assert by_id["t_frame"].status is GateStatus.EVIDENCE_ABSENT
+        assert by_id["t_frame"].reason == "missing evidence: frame, stage_frame"
+        with pytest.raises(ValueError, match=r"'t'.*sorce"):
+            evaluate_phase(
+                _manifest(
+                    [_entry("t", gate="support", parameters={"sorce": "counts"})],
+                    ["terminal"],
+                ),
+                "terminal",
+                EvidenceContext(),
+                registry={"support": binding},
+            )

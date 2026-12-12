@@ -1,0 +1,646 @@
+{
+  "schema_version": 1,
+  "description": "US cross-grain nesting declarations (microcosm#1760). A target for a small area must agree with the target of the area that contains it. This file holds the US choices of the shared operator microcosm.build.cross_grain, under the key names of uk/cross_grain_declarations.json where the meaning is the same: the order of the levels, the levels that hold controls, the bridges between two sources of one quantity (written as selectors, one entry for all the measures of a pair of sources), the pairs that are not reconciled, and the lower targets with no higher control. Tools and tests read it through microcosm.build.us_runtime.cross_grain_declarations; the adapter is microcosm.build.us_runtime.target_nesting. Since the feed re-pin to Chronicle 13294b93 the operator's own rule divides every control; docs/us-target-nesting.md and docs/us-target-nesting-rule-design.md say what changed with it.",
+  "grain_precedence": [
+    "country",
+    "state",
+    "congressional_district",
+    "county"
+  ],
+  "control_grains": [
+    "country",
+    "state"
+  ],
+  "signature_fields": [
+    "concept",
+    "filters"
+  ],
+  "bridges": [],
+  "bridge_selectors": [
+    {
+      "bridge_id": "historic_table_2_state_vs_district_file",
+      "issue_row": 5,
+      "family": "irs_soi",
+      "concept": "irs_soi",
+      "higher": {
+        "source": "state_surface",
+        "grain": "state"
+      },
+      "lower": {
+        "source": "lower_file",
+        "grain": "congressional_district"
+      },
+      "pair_on": [
+        "source_measure_id",
+        "agi_lower_bound",
+        "agi_upper_bound",
+        "filing_status",
+        "eitc_child_count"
+      ],
+      "paired_values": {
+        "source_measure_id": {
+          "qbi_amount": "qualified_business_income_deduction_amount",
+          "qbi_claims": "qualified_business_income_deduction_returns"
+        }
+      },
+      "max_factor_shift": 0.25,
+      "min_factor_shift": -0.2,
+      "shift_around": "median",
+      "out_of_bound": "unbind",
+      "vintage_rule": "state_cd.historic_table_2_level_cd_file_shares.v1",
+      "closure_rtol": 1e-09,
+      "reason": "Historic Table 2 (TY2023) is the single vintage of every state concept it carries, and its state row is the control on every surface that binds district rows (ruled 27 Nov 2026). The district file (23incd.csv) gives each district's share of its state: its district rows are divided from that control. The two files differ by a gap that every state shares (the district file covers only the returns processed in its window; taxable interest also has a measure-wide rebase), so the bound is around the median factor across states. A state whose factor is more than 25% from that median means that the two publications disagree about that state: its district rows are unbound and recorded, and the Historic Table 2 state row stays. The two files name one IRS column the same way, except the qualified business income deduction (A04475/N04475): paired_values maps the Historic Table 2 ids to the district file's."
+    },
+    {
+      "bridge_id": "state_soi_vs_county_file",
+      "issue_row": 6,
+      "family": "irs_soi",
+      "concept": "irs_soi",
+      "higher": {
+        "source": "state_surface",
+        "grain": "state"
+      },
+      "lower": {
+        "source": "county_file",
+        "grain": "county"
+      },
+      "pair_on": [
+        "source_measure_id",
+        "source_period"
+      ],
+      "max_factor_shift": 0.25,
+      "min_factor_shift": -0.2,
+      "shift_around": "median",
+      "out_of_bound": "unbind",
+      "closure_rtol": 1e-09,
+      "required_measures": [
+        "return_count",
+        "adjusted_gross_income"
+      ],
+      "reason": "The broad state row that exists on the state surface (all returns, no AGI class, no filing status) is the control. County SOI facts supply shares, never a second state level. Return count and adjusted gross income must have a state row in every state. The bound is the district bridge's: the state row and the county file differ by a gap that every state shares (the aging of an amount), which the median across states takes out, and a state whose factor is outside the bound around that median is one where the two publications disagree, so its county rows are unbound and its state row stays. On the pinned county facts the factors are within 0.998 to 1.052 of the median (adjusted gross income) and 0.9997 to 1.0005 (return count), so no leg is unbound (microcosm#1760, decision 6, ruled 27 Nov 2026)."
+    },
+    {
+      "bridge_id": "pep_state_total_vs_ladder_districts",
+      "issue_row": 8,
+      "family": "census_population",
+      "concept": "census_population.resident_population",
+      "higher": {
+        "source": "pep_state_total",
+        "grain": "state"
+      },
+      "lower": {
+        "source": "puma_ladder",
+        "grain": "congressional_district"
+      },
+      "pair_on": [
+        "quantity"
+      ],
+      "max_factor_shift": 0.25,
+      "min_factor_shift": -0.2,
+      "shift_around": "one",
+      "out_of_bound": "refuse",
+      "closure_rtol": 1e-09,
+      "year_relation": {
+        "higher_period": "2024",
+        "lower_period": "2020",
+        "lower_gives": "shares"
+      },
+      "reason": "Decision 4 of microcosm#1760: the current Census estimate holds the state level, and the PUMA ladder gives the shares below it. The state row is the sum of the state's age rows of the newest Census PEP estimate that the compile holds, all of calendar year 2024: the Vintage 2025 age groups, which the ACS local-area release always compiles (microcosm#1528), else the Vintage 2024 five-year groups that the national build binds. The compile makes it only for a run that passes the ladder. The lower rows are the ladder's populations of the 119th Congress districts (2020 Census counts). The two sides are of two years, so year_relation declares them: the 2024 row holds the level and the 2020 rows give only shares, and the compile refuses a state row or a ladder of another year. Each district takes its ladder population times its state's 2024 total over its state's 2020 ladder total. Every district of a state takes the same factor, so aging the shares first and reconciling them after gives the same values. The factor is a state's population growth from April 2020 to July 2024: 0.985 (West Virginia) to 1.088 (Idaho), median 1.018, on the pinned feed and ladder (Vintage 2025). A factor more than 25% above one or 20% below one means a wrong ladder or a wrong state row, so the pass refuses it."
+    },
+    {
+      "bridge_id": "pep_state_total_vs_ladder_counties",
+      "issue_row": 8,
+      "family": "census_population",
+      "concept": "census_population.resident_population",
+      "higher": {
+        "source": "pep_state_total",
+        "grain": "state"
+      },
+      "lower": {
+        "source": "puma_ladder",
+        "grain": "county"
+      },
+      "pair_on": [
+        "quantity"
+      ],
+      "max_factor_shift": 0.25,
+      "min_factor_shift": -0.2,
+      "shift_around": "one",
+      "out_of_bound": "refuse",
+      "closure_rtol": 1e-09,
+      "year_relation": {
+        "higher_period": "2024",
+        "lower_period": "2020",
+        "lower_gives": "shares"
+      },
+      "reason": "The county rows of decision 4 of microcosm#1760, under the same state row as the district rows (pep_state_total_vs_ladder_districts). The lower rows are the ladder's county populations on the run's county boundaries, summed by county: the (PUMA, county) overlaps, or for county_fips_2023 the tract overlaps regrouped by 2023 county-equivalent. Only a run that passes county populations has them. With county facts, the counties must be those of the facts' ACS households table (members.county), and the compile refuses others. Each county takes its ladder population times its state's 2024 total over its state's 2020 ladder total, the factor of the state's districts, with the same bound."
+    }
+  ],
+  "derived_controls": [
+    {
+      "bridge_id": "acs_households_state_is_the_county_sum",
+      "issue_row": 7,
+      "family": "acs_households",
+      "derive": "sum_of_lower_rows",
+      "higher_grain": "state",
+      "lower_grain": "county",
+      "closure_rtol": 1e-09,
+      "reason": "The children make the parent: each state's households target is the sum of its counties' ACS 5-year B11001_001E estimates, a new state target. The county rows then divide it by county share, so they sum to it. The compile's final check holds each state's county rows to its row within closure_rtol, as it holds the SOI and population blocks (review of microcosm#2014)."
+    },
+    {
+      "bridge_id": "newer_national_soi_control_vs_historic_table_2_states",
+      "family": "irs_soi",
+      "derive": "scaled",
+      "higher_grain": "country",
+      "lower_grain": "state",
+      "roles": [
+        "soi_fiscal_distribution"
+      ],
+      "lower_record_set_family": "historic_table_2",
+      "pairs": [
+        {
+          "lower_measure": "adjusted_gross_income",
+          "control_record_set_family": "table_1_1",
+          "control_measure": "adjusted_gross_income",
+          "source_concept": "irs_soi.adjusted_gross_income",
+          "reason": "Chronicle gives both rows the concept irs_soi.adjusted_gross_income, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9965 of the Publication 1304 Table 1.1 row, and 0.9966 in tax year 2023."
+        },
+        {
+          "lower_measure": "return_count",
+          "control_record_set_family": "table_1_1",
+          "control_measure": "return_count",
+          "source_concept": "irs_soi.individual_income_tax_returns",
+          "reason": "Chronicle gives both rows the concept irs_soi.individual_income_tax_returns, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9896 of the Publication 1304 Table 1.1 row, and 0.9959 in tax year 2023. The state_2023 US row is the same Historic Table 2 total from another file of the same publication, so it stops binding too.",
+          "retire_also": [
+            "state_2023"
+          ]
+        },
+        {
+          "lower_measure": "wages_salaries_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "wages_salaries_amount",
+          "source_concept": "irs_soi.total_wages",
+          "reason": "Chronicle gives both rows the concept irs_soi.total_wages, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9969 of the Publication 1304 Table 1.4 row, and 0.9968 in tax year 2023."
+        },
+        {
+          "lower_measure": "wages_salaries_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "wages_salaries_returns",
+          "source_concept": "irs_soi.returns_with_total_wages",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_total_wages, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9947 of the Publication 1304 Table 1.4 row, and 0.9957 in tax year 2023."
+        },
+        {
+          "lower_measure": "taxable_ira_distributions_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_ira_distributions_amount",
+          "source_concept": "irs_soi.taxable_ira_distributions",
+          "reason": "Chronicle gives both rows the concept irs_soi.taxable_ira_distributions, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9929 of the Publication 1304 Table 1.4 row, and 0.9919 in tax year 2023."
+        },
+        {
+          "lower_measure": "taxable_ira_distributions_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_ira_distributions_returns",
+          "source_concept": "irs_soi.returns_with_taxable_ira_distributions",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_taxable_ira_distributions, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 1.0091 of the Publication 1304 Table 1.4 row, and 0.9987 in tax year 2023."
+        },
+        {
+          "lower_measure": "taxable_pension_income_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_pension_income_amount",
+          "source_concept": "irs_soi.taxable_pension_income",
+          "reason": "Chronicle gives both rows the concept irs_soi.taxable_pension_income, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9857 of the Publication 1304 Table 1.4 row, and 0.9964 in tax year 2023."
+        },
+        {
+          "lower_measure": "taxable_pension_income_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_pension_income_returns",
+          "source_concept": "irs_soi.returns_with_taxable_pension_income",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_taxable_pension_income, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9977 of the Publication 1304 Table 1.4 row, and 1.0045 in tax year 2023."
+        },
+        {
+          "lower_measure": "taxable_social_security_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_social_security_amount",
+          "source_concept": "irs_soi.taxable_social_security_benefits",
+          "reason": "Chronicle gives both rows the concept irs_soi.taxable_social_security_benefits, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9943 of the Publication 1304 Table 1.4 row, and 0.9931 in tax year 2023."
+        },
+        {
+          "lower_measure": "taxable_social_security_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_social_security_returns",
+          "source_concept": "irs_soi.returns_with_taxable_social_security_benefits",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_taxable_social_security_benefits, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9922 of the Publication 1304 Table 1.4 row, and 0.9958 in tax year 2023."
+        },
+        {
+          "lower_measure": "unemployment_compensation_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "unemployment_compensation_amount",
+          "source_concept": "irs_soi.unemployment_compensation",
+          "reason": "Chronicle gives both rows the concept irs_soi.unemployment_compensation, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9898 of the Publication 1304 Table 1.4 row, and 0.9844 in tax year 2023."
+        },
+        {
+          "lower_measure": "unemployment_compensation_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "unemployment_compensation_returns",
+          "source_concept": "irs_soi.returns_with_unemployment_compensation",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_unemployment_compensation, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9829 of the Publication 1304 Table 1.4 row, and 1.0018 in tax year 2023."
+        },
+        {
+          "lower_measure": "itemized_deductions_amount",
+          "control_record_set_family": "table_1_2",
+          "control_measure": "total_itemized_deductions_amount",
+          "source_concept": "irs_soi.total_itemized_deductions",
+          "reason": "Chronicle gives both rows the concept irs_soi.total_itemized_deductions, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9738 of the Publication 1304 Table 1.2 row, and 0.9815 in tax year 2023."
+        },
+        {
+          "lower_measure": "taxable_income_amount",
+          "control_record_set_family": "table_1_2",
+          "control_measure": "taxable_income_amount",
+          "source_concept": "irs_soi.taxable_income",
+          "reason": "Chronicle gives both rows the concept irs_soi.taxable_income, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9970 of the Publication 1304 Table 1.2 row, and 0.9967 in tax year 2023."
+        },
+        {
+          "lower_measure": "charitable_amount",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "charitable_amount",
+          "source_concept": "irs_soi.contributions_deduction",
+          "reason": "Chronicle gives both rows the concept irs_soi.contributions_deduction. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 14, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 0.9937 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9950 in tax year 2023."
+        },
+        {
+          "lower_measure": "charitable_returns",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "charitable_returns",
+          "source_concept": "irs_soi.returns_with_contributions_deduction",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_contributions_deduction. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 14, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 0.9931 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9842 in tax year 2023."
+        },
+        {
+          "lower_measure": "limited_state_local_taxes_amount",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "limited_state_local_taxes_amount",
+          "source_concept": "irs_soi.limited_state_local_taxes",
+          "reason": "Chronicle gives both rows the concept irs_soi.limited_state_local_taxes. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 5e, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 1.0079 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9966 in tax year 2023."
+        },
+        {
+          "lower_measure": "limited_state_local_taxes_returns",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "limited_state_local_taxes_returns",
+          "source_concept": "irs_soi.returns_with_limited_state_local_taxes",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_limited_state_local_taxes. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 5e, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 0.9957 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9869 in tax year 2023."
+        },
+        {
+          "lower_measure": "real_estate_taxes_amount",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "real_estate_taxes_amount",
+          "source_concept": "irs_soi.real_estate_taxes",
+          "reason": "Chronicle gives both rows the concept irs_soi.real_estate_taxes. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 5b, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 0.9936 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9917 in tax year 2023."
+        },
+        {
+          "lower_measure": "real_estate_taxes_claims",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "real_estate_taxes_claims",
+          "source_concept": "irs_soi.returns_with_real_estate_taxes",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_real_estate_taxes. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 5b, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 0.9986 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9845 in tax year 2023."
+        },
+        {
+          "lower_measure": "net_capital_gains_amount",
+          "issue_row": 1,
+          "control_record_set_family": "table_1_4",
+          "control_measure": "net_capital_gains_amount",
+          "source_concept": "irs_soi.form_1040_capital_gain_or_loss",
+          "control_concept": "irs_soi.taxable_net_capital_gains",
+          "without_control": "drop",
+          "reason": "A concept bridge (microcosm#1035, microcosm#1038). Historic Table 2 and the district file give A01000, the net gain or loss of Form 1040 line 7: a Schedule D gain, a Schedule D loss within the loss limit, or capital gain distributions only. Publication 1304 Table 1.4 (columns 37 and 38) gives the Schedule D taxable net gain, which is what capital_gains_gross measures. So a line-7 row binds only as its share of the Historic Table 2 US row, scaled to the Table 1.4 level. With no Table 1.4 row of its tax year or later, no line-7 row binds (no control, no target), at any level. In tax year 2023 the Historic Table 2 US row is $943.5 billion and the Table 1.4 row is $966.2 billion: the factor is 1.0240."
+        },
+        {
+          "lower_measure": "net_capital_gains_returns",
+          "issue_row": 1,
+          "control_record_set_family": "table_1_4",
+          "control_measure": "net_capital_gains_returns",
+          "source_concept": "irs_soi.returns_with_form_1040_capital_gain_or_loss",
+          "control_concept": "irs_soi.returns_with_taxable_net_capital_gains",
+          "without_control": "drop",
+          "reason": "The concept bridge of net_capital_gains_amount, for the returns (N01000 against Table 1.4 column 37). A line-7 count also counts the returns with a loss or with distributions only: in tax year 2023 the Historic Table 2 US row is 29.48 million returns and the Table 1.4 row is 12.39 million. Each line-7 row keeps its share and takes the factor 0.4203."
+        },
+        {
+          "lower_measure": "taxable_interest_amount",
+          "issue_row": 2,
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_interest_amount",
+          "source_concept": "irs_soi.taxable_interest",
+          "reason": "Row 2 of microcosm#1760. Chronicle gives both rows the concept irs_soi.taxable_interest, over all individual income tax returns: since chronicle#463 Table 1.4 reads the all-returns taxable interest line with the ids, concepts and labels of Historic Table 2. In tax year 2022 the Historic Table 2 US row is 0.9964 of the Publication 1304 Table 1.4 row, and 0.9925 in tax year 2023 (22in14ar.xls, sha256 93811f816933d4ac3250c402f7ddae5989a145b60ce47db413d0f19c71af6617, and 23in14ar.xls, sha256 b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af, as Chronicle pins them at 00151520). Until the re-pin to Chronicle 00151520 the control was the Table 4.3 row over the returns excluding dependents, through a universe bridge (microcosm#489), because no table over all returns gave the quantity. With the Table 1.4 row in the feed the bridge goes, and fix 1 retires the Table 4.3 row. Every Historic Table 2 row of the measure keeps its share, its AGI bands included."
+        },
+        {
+          "lower_measure": "taxable_interest_returns",
+          "issue_row": 2,
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_interest_returns",
+          "source_concept": "irs_soi.returns_with_taxable_interest",
+          "reason": "The pair of taxable_interest_amount, for the returns (row 2 of microcosm#1760): Chronicle gives both rows the concept irs_soi.returns_with_taxable_interest, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9945 of the Publication 1304 Table 1.4 row, and 0.9956 in tax year 2023 (22in14ar.xls, sha256 93811f816933d4ac3250c402f7ddae5989a145b60ce47db413d0f19c71af6617, and 23in14ar.xls, sha256 b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af, as Chronicle pins them at 00151520). Until the re-pin to Chronicle 00151520 the control was the Table 4.3 row over the returns excluding dependents, through the universe bridge of the amount."
+        },
+        {
+          "lower_measure": "ordinary_dividends_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "ordinary_dividends_amount",
+          "source_concept": "irs_soi.ordinary_dividends",
+          "reason": "Chronicle gives both rows the concept irs_soi.ordinary_dividends, over all individual income tax returns: since chronicle#463 Table 1.4 reads this line with the ids, concepts and labels of Historic Table 2. In tax year 2022 the Historic Table 2 US row is 0.9902 of the Publication 1304 Table 1.4 row, and 0.9873 in tax year 2023 (22in14ar.xls, sha256 93811f816933d4ac3250c402f7ddae5989a145b60ce47db413d0f19c71af6617, and 23in14ar.xls, sha256 b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af, as Chronicle pins them at 00151520). Fix 2 of microcosm#1760, at the re-pin to Chronicle 00151520: Table 1.4 holds the national level. Before it, the Historic Table 2 US row held it, and fix 1 retired the Table 4.3 row over the returns excluding dependents."
+        },
+        {
+          "lower_measure": "ordinary_dividends_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "ordinary_dividends_returns",
+          "source_concept": "irs_soi.returns_with_ordinary_dividends",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_ordinary_dividends, over all individual income tax returns: since chronicle#463 Table 1.4 reads this line with the ids, concepts and labels of Historic Table 2. In tax year 2022 the Historic Table 2 US row is 0.9951 of the Publication 1304 Table 1.4 row, and 0.9932 in tax year 2023 (22in14ar.xls, sha256 93811f816933d4ac3250c402f7ddae5989a145b60ce47db413d0f19c71af6617, and 23in14ar.xls, sha256 b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af, as Chronicle pins them at 00151520). Fix 2 of microcosm#1760, at the re-pin to Chronicle 00151520: Table 1.4 holds the national level. Before it, the Historic Table 2 US row held it, and fix 1 retired the Table 4.3 row over the returns excluding dependents."
+        },
+        {
+          "lower_measure": "qualified_dividends_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "qualified_dividends_amount",
+          "source_concept": "irs_soi.qualified_dividends",
+          "reason": "Chronicle gives both rows the concept irs_soi.qualified_dividends, over all individual income tax returns: since chronicle#463 Table 1.4 reads this line with the ids, concepts and labels of Historic Table 2. In tax year 2022 the Historic Table 2 US row is 0.9876 of the Publication 1304 Table 1.4 row, and 0.9835 in tax year 2023 (22in14ar.xls, sha256 93811f816933d4ac3250c402f7ddae5989a145b60ce47db413d0f19c71af6617, and 23in14ar.xls, sha256 b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af, as Chronicle pins them at 00151520). Decision 2 of microcosm#1760, at the re-pin to Chronicle 00151520: the newer national table holds the level. Before it, the Historic Table 2 US row held it, because no Publication 1304 row gave the quantity."
+        },
+        {
+          "lower_measure": "qualified_dividends_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "qualified_dividends_returns",
+          "source_concept": "irs_soi.returns_with_qualified_dividends",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_qualified_dividends, over all individual income tax returns: since chronicle#463 Table 1.4 reads this line with the ids, concepts and labels of Historic Table 2. In tax year 2022 the Historic Table 2 US row is 0.9959 of the Publication 1304 Table 1.4 row, and 0.9912 in tax year 2023 (22in14ar.xls, sha256 93811f816933d4ac3250c402f7ddae5989a145b60ce47db413d0f19c71af6617, and 23in14ar.xls, sha256 b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af, as Chronicle pins them at 00151520). Decision 2 of microcosm#1760, at the re-pin to Chronicle 00151520: the newer national table holds the level. Before it, the Historic Table 2 US row held it, because no Publication 1304 row gave the quantity."
+        },
+        {
+          "lower_measure": "taxable_income_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_income_returns",
+          "source_concept": "irs_soi.returns_with_taxable_income",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_taxable_income, over all individual income tax returns: since chronicle#463 Table 1.4 reads this line with the ids, concepts and labels of Historic Table 2. In tax year 2022 the Historic Table 2 US row is 0.9943 of the Publication 1304 Table 1.4 row, and 0.9955 in tax year 2023 (22in14ar.xls, sha256 93811f816933d4ac3250c402f7ddae5989a145b60ce47db413d0f19c71af6617, and 23in14ar.xls, sha256 b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af, as Chronicle pins them at 00151520). Fix 2 of microcosm#1760, at the re-pin to Chronicle 00151520: Table 1.4 holds the national level. Before it, the Historic Table 2 US row held it, and fix 1 retired the Table 4.3 row over the returns excluding dependents. The amount stays under its Table 1.2 row, which gives the value of the Table 1.4 row (11,944,446,990,000 dollars in tax year 2023)."
+        },
+        {
+          "lower_measure": "eitc_amount",
+          "control_record_set_family": "table_2_5",
+          "control_measure": "total_earned_income_credit_amount",
+          "source_concept": "irs_soi.earned_income_credit",
+          "control_concept": "irs_soi.total_earned_income_credit",
+          "reason": "Fix 3 of the quantities bound twice (microcosm#1760, ruled by María on 4 December 2026): Table 2.5 holds the national level of the earned income credit. Historic Table 2 (A59660 and N59660) and Table 2.5 give one concept, the total credit, the part that offsets tax and the refundable part, of one tax year, and Chronicle names it with two ids, irs_soi.earned_income_credit (Historic Table 2) and irs_soi.total_earned_income_credit (Table 2.5), so the pair declares concept_bridge false: it is a plain pair, and each state row binds as its share of the Historic Table 2 US row at the Table 2.5 level. The state rows by number of qualifying children are other measures, and stay as they are until their own US totals are ruled. In tax year 2023 the Historic Table 2 US row is $65.006 billion and the Table 2.5 row $66.270 billion: the factor is 1.0194.",
+          "concept_bridge": false
+        },
+        {
+          "lower_measure": "eitc_claims",
+          "control_record_set_family": "table_2_5",
+          "control_measure": "total_earned_income_credit_returns",
+          "source_concept": "irs_soi.returns_with_earned_income_credit",
+          "control_concept": "irs_soi.returns_with_total_earned_income_credit",
+          "reason": "Fix 3 of the quantities bound twice (microcosm#1760, ruled by María on 4 December 2026): Table 2.5 holds the national level of the earned income credit. Historic Table 2 (A59660 and N59660) and Table 2.5 give one concept, the total credit, the part that offsets tax and the refundable part, of one tax year, and Chronicle names it with two ids, irs_soi.returns_with_earned_income_credit (Historic Table 2) and irs_soi.returns_with_total_earned_income_credit (Table 2.5), so the pair declares concept_bridge false: it is a plain pair, and each state row binds as its share of the Historic Table 2 US row at the Table 2.5 level. The state rows by number of qualifying children are other measures, and stay as they are until their own US totals are ruled. In tax year 2023 the Historic Table 2 US row is 23,923,110 returns and the Table 2.5 row 24,439,936: the factor is 1.0216.",
+          "concept_bridge": false
+        }
+      ],
+      "reason": "Historic Table 2 gives the state rows of a quantity and a US total of the same tax year. Publication 1304 gives a national total of the same concept for the same or a newer tax year, and that row is the national control (decision 2 of microcosm#1760, ruled 27 Nov 2026). The control of the state rows is derived: the newer national value times the state rows' share of the US total of their own file. So each state row takes one factor, the national control's value over the Historic Table 2 US total, and keeps its share of its own file's total. The state rows are not scaled to sum to the national row: the Historic Table 2 US total also counts returns of other areas. The Historic Table 2 US row then stops binding, because two national rows of one quantity cannot both be met. The pass has no bound on its factor: when the control is of a newer tax year, the factor holds the change of the quantity between the two tax years, which is large in some years (unemployment compensation fell by 48% from tax year 2020 to 2021), so a bound would refuse real data. Its guard is the list of pairs: a pair is on it only after its concept match is checked (the same Chronicle concept, the same quantity in the model, and the two tables within 3% of each other in the same tax year). A table's return universe counts through the mask it implies: a Table 2.1 row over itemized returns and a Historic Table 2 row of a Schedule A item, which only itemizers claim, both carry the itemizer mask, so they measure one quantity. It declares no members: a state with no row takes no share, and the other states keep theirs. A state row of this role that is outside the pairs sits under the US row of its own file, where the same rule gives a factor of one, with the exceptions that the known gaps of this file name. A pair can declare a bridge, with its reason. A concept bridge (control_concept) is a control of the concept that the model measures, over state rows of another concept: those rows bind only as shares, so a pair with a concept bridge declares without_control drop, and with no control that is not older than them, no row of the state rows' concept binds at any level. A universe bridge (control_universe) is a control over a return universe that the slice cannot mask. Every row of the state rows' own file of a paired measure takes the factor of its pair, except the members of a declared partition, which follow their parent: the state rows of each AGI band are a leg of their own, and the AGI bands of the US row divide, by an exhaustive partition, the national control times their share of the US row.",
+      "issues": [
+        "microcosm#1243",
+        "microcosm#1035",
+        "microcosm#1038",
+        "microcosm#489"
+      ]
+    }
+  ],
+  "same_measurement": [
+    {
+      "id": "historic_table_2_states_under_their_us_row",
+      "family": "irs_soi",
+      "higher_grain": "country",
+      "lower_grain": "state",
+      "record_set_family": "historic_table_2",
+      "reason": "Historic Table 2 gives the rows of each state and a US row of the same file, tax year and concept. Where no newer national table gives the quantity, no pair of the national pass binds a control: the US row holds the national level, and the state rows bind as they are. They sum to the US row less the returns of other areas. One source at two levels (microcosm#1760, I2 of the invariant check)."
+    }
+  ],
+  "partitions": [
+    {
+      "partition_id": "historic_table_2_state_agi_bands",
+      "issue_row": 3,
+      "family": "irs_soi",
+      "kind": "exhaustive",
+      "grain": "state",
+      "record_set_family": "historic_table_2",
+      "member_record_set_prefix": "irs_soi.historic_table_2.state_agi.",
+      "measures": [
+        "return_count",
+        "adjusted_gross_income"
+      ],
+      "binding_lower_bound": 100000.0,
+      "reason": "A state's Historic Table 2 AGI bands divide its all-returns row (microcosm#940). The parent is that row as the one call leaves it, after it took its national control. The members are the state's published bands of one vintage over the whole AGI line, from under $1 to $1M or more. The bands from the $100k floor up bind, and the bands below the floor are members for the denominator only: the slice counts every tax unit in a band, filer or not, so a count is the concept of a return count only where filing is near universal. The partition is exhaustive: the members are scaled together onto the parent, so each binding band is the parent times its share of the published bands. Historic Table 2 gives the amounts exactly additive and the counts rounded to tens, so the shares of one partition sum to one. Selection chooses the vintage: the newest whose bands tile the AGI line. It can be newer than the parent's: a band then keeps its own shares and takes the level and the period of its parent, so the bands and their state row age together. A state with no bound parent has no binding band."
+    }
+  ],
+  "relations": [
+    {
+      "targets": [
+        "usda_snap.snap_total@state",
+        "usda_snap.snap_total@country"
+      ],
+      "relation": "subset",
+      "part": "usda_snap.snap_total@state",
+      "whole": "usda_snap.snap_total@country",
+      "reason": "Cells of one publication of one fiscal year. The state rows are the 50 states and DC; they sum to 0.998 of the national row on the pinned feed, and are not scaled to it."
+    },
+    {
+      "targets": [
+        "usda_snap.snap_households@state",
+        "usda_snap.snap_households@country"
+      ],
+      "relation": "subset",
+      "part": "usda_snap.snap_households@state",
+      "whole": "usda_snap.snap_households@country",
+      "reason": "Cells of one publication of one fiscal year. The state rows sum to 0.999 of the national row on the pinned feed, and are not scaled to it."
+    },
+    {
+      "targets": [
+        "usda_snap.snap_persons@state",
+        "usda_snap.snap_persons@country"
+      ],
+      "relation": "subset",
+      "part": "usda_snap.snap_persons@state",
+      "whole": "usda_snap.snap_persons@country",
+      "reason": "Cells of one publication of one fiscal year: the persons rows beside the households rows (microcosm#1843). The state rows sum to 0.999 of the national row on the pinned feed, and are not scaled to it."
+    },
+    {
+      "targets": [
+        "cms_medicaid.medicaid_enrollment@state",
+        "cms_medicaid.medicaid_enrollment@country"
+      ],
+      "relation": "subset",
+      "part": "cms_medicaid.medicaid_enrollment@state",
+      "whole": "cms_medicaid.medicaid_enrollment@country",
+      "max_excess": 0.01,
+      "reason": "Cells of one publication. The state rows sum to 1.0038 of the national row on the pinned feed (one state's row is from another month); the cause is not established, so the pair is declared with an allowance and is not scaled."
+    },
+    {
+      "targets": [
+        "cms_medicaid.medicaid_chip_enrollment@state",
+        "cms_medicaid.medicaid_chip_enrollment@country"
+      ],
+      "relation": "subset",
+      "part": "cms_medicaid.medicaid_chip_enrollment@state",
+      "whole": "cms_medicaid.medicaid_chip_enrollment@country",
+      "max_excess": 0.001,
+      "reason": "Cells of one publication. The 50 state rows sum to the national row on the pinned feed."
+    },
+    {
+      "targets": [
+        "cms_medicaid.chip_enrollment@state",
+        "cms_medicaid.chip_enrollment@country"
+      ],
+      "relation": "subset",
+      "part": "cms_medicaid.chip_enrollment@state",
+      "whole": "cms_medicaid.chip_enrollment@country",
+      "reason": "Only 31 states bind a CHIP row: a reviewed rule drops the 20 M-CHIP states. Scaling the present states to the national row would give them the mass of the missing ones."
+    },
+    {
+      "targets": [
+        "hhs_acf_tanf.tanf_total@state",
+        "hhs_acf_tanf.tanf_total@country"
+      ],
+      "relation": "subset",
+      "part": "hhs_acf_tanf.tanf_total@state",
+      "whole": "hhs_acf_tanf.tanf_total@country",
+      "reason": "Only 29 states bind a TANF row. Scaling them to the national row would give them the mass of the missing ones."
+    },
+    {
+      "targets": [
+        "ssa.ssi_state_payments@state",
+        "ssa.ssi_total@country"
+      ],
+      "relation": "subset",
+      "part": "ssa.ssi_state_payments@state",
+      "whole": "ssa.ssi_total@country",
+      "reason": "Cells of one publication of one calendar year (the SSA Annual Statistical Supplement 2024). The state rows of SSI payments are the 50 states and DC; they sum to 0.9998 of the national SSI payments on the pinned feed, and are not scaled to it."
+    },
+    {
+      "targets": [
+        "irs_soi.aca_ptc_returns@state",
+        "irs_soi.aca_ptc_returns@country"
+      ],
+      "relation": "subset",
+      "part": "irs_soi.aca_ptc_returns@state",
+      "whole": "irs_soi.aca_ptc_returns@country",
+      "reason": "Cells of one publication: the state rows and the US row of Historic Table 2 for tax year 2023 (returns with a premium tax credit). The 51 state rows sum to 0.9997 of the US row, which also counts returns of other areas. No rule scales them."
+    },
+    {
+      "targets": [
+        "irs_soi.aca_spending@state",
+        "irs_soi.aca_spending@country"
+      ],
+      "relation": "subset",
+      "part": "irs_soi.aca_spending@state",
+      "whole": "irs_soi.aca_spending@country",
+      "reason": "Cells of one publication: the state rows and the US row of Historic Table 2 for tax year 2023 (premium tax credit amount). The 51 state rows sum to 0.9997 of the US row, which also counts returns of other areas. No rule scales them."
+    },
+    {
+      "targets": [
+        "cms_aca.aca_ptc_recipients@state",
+        "cms_aca.aca_ptc_recipients@country"
+      ],
+      "relation": "subset",
+      "part": "cms_aca.aca_ptc_recipients@state",
+      "whole": "cms_aca.aca_ptc_recipients@country",
+      "max_excess": 1e-09,
+      "reason": "No source row gives the US total: the compile makes the US row as the sum of the 51 state rows of one CMS Marketplace open enrollment file (_with_derived_cms_aca_aptc_targets in us_runtime/fiscal_targets.py, microcosm#1905), and only when all 51 are there. So the state rows sum to the US row (1.0 on the pinned feed) and no rule scales them. The allowance is for float rounding only: the compile and this check add the rows in two ways."
+    },
+    {
+      "targets": [
+        "cms_aca.aca_spending@state",
+        "cms_aca.aca_spending@country"
+      ],
+      "relation": "subset",
+      "part": "cms_aca.aca_spending@state",
+      "whole": "cms_aca.aca_spending@country",
+      "max_excess": 1e-09,
+      "reason": "No source row gives the US total: the compile makes each state row (recipients of the advance premium tax credit times the average monthly credit times 12) and the US row as the sum of the 51 state rows (_with_derived_cms_aca_aptc_targets in us_runtime/fiscal_targets.py, microcosm#1905), and only when all 51 are there. So the state rows sum to the US row (1.0 on the pinned feed) and no rule scales them. The allowance is for float rounding only: the compile and this check add the rows in two ways."
+    }
+  ],
+  "local_routes": {
+    "cms_aca@state": {
+      "route": "no_higher_control",
+      "reason": "The marketplace enrollment rows (the role aca_enrollment) are at state level only: no national row of that role binds. The two roles that also have a US row each have a relation."
+    },
+    "state_income_tax@state": {
+      "route": "no_higher_control",
+      "reason": "The compiled registry holds the state income tax rows at state level only: no national row of the family binds."
+    },
+    "ssa@state": {
+      "route": "no_higher_control",
+      "reason": "The state rows are SSI recipients and SSI payments by state. No national row of either role binds. The payments bind the column of the US SSI total, so they have a relation."
+    }
+  },
+  "members": {
+    "congressional_district": {
+      "source": "congressional_district_vintage_crosswalk",
+      "reviewed_crosswalk_sha256": "e3b65d94af3752b7dab0158b4fbffd0b6bf80396f1f26d5c6d11b48a5d1659fa",
+      "description": "The congressional-district crosswalk the compiler used (the 118th->119th one, the plan of the pinned feed's tax year 2023 district file) names each state's source-plan and current-plan districts. A district block must cover exactly the current plan's districts of its state. A state with one source-plan district is at-large there: the district file has no sub-state rows for it, so its district rows are dropped (at_large_on_source_plan). reviewed_crosswalk_sha256 is the packaged crosswalk the registers below were reviewed against; a test pins it, so regenerating the crosswalk, or moving the default to another plan, forces a second look at them."
+    },
+    "county": {
+      "source": "county_facts_acs_households",
+      "description": "Every county of the state in the ACS households table (B11001_001E) of the county facts that a county run passes to the compile: each of its county-equivalents once (the loader drops Puerto Rico). A county absent from a block is refused unless combined_cells declares it with its host present: then one child row covers both counties. The compile refuses ladder county populations whose counties are not these counties (pep_state_total_vs_ladder_counties, microcosm#1760).",
+      "combined": [
+        {
+          "bridge_id": "state_soi_vs_county_file",
+          "absent": "15005",
+          "host": "15009",
+          "basis": "IRS SOI 2022 county users guide (22incydocguide.docx): items with fewer than 20 returns for a county were excluded; 22incyallnoagi.csv has no row for this county, so its SOI value is missing, not zero, and it is merged into its declared host county for the SOI families only.",
+          "description": "Counties absent from an IRS SOI county file, each merged into one declared host county of the same state for the SOI families only. The IRS 2022 county users guide (https://www.irs.gov/pub/irs-soi/22incydocguide.docx) says items with fewer than 20 returns for a county were excluded, and neither 22incyallnoagi.csv nor 23incyallnoagi.csv (sha256 f5cfc2b9bd4ed26e1e07d3405e2f167842b8463fb2201c652aa70c47847f4374, as Chronicle pins it at e24e290e), the tax year 2023 file of the county scope, has a row for Kalawao County, HI (15005). Its SOI value is therefore missing, not zero; the guide does not say whether its returns are counted in another county's row. Kalawao is merged into Maui (15009), which surrounds it: the combined cell's share is Maui's published value over the state's published county sum, and its households are those in either county. Kalawao keeps its own ladder population, ACS household and validation rows. Any other absent county is refused unless declared here."
+        }
+      ]
+    }
+  },
+  "registers": {
+    "description": "Which rows of the district file enter the surface. These are choices of selection, not of nesting; each entry has its reason.",
+    "unparented_lower_measures": {
+      "description": "District-file measures with no state parent in either vintage, so their district rows could not nest in a bound state target. Any other district measure with no state parent stops the compile. Empty since microcosm#1760 (ruled 7 December 2026): its one entry was the filer count (tax_filer_individual_count, individuals on returns), which the compile then dropped at state and national geography. The feed has its Historic Table 2 state and US rows, so the compile now keeps them and the filer count's district rows nest like every other measure.",
+      "entries": {}
+    },
+    "excluded_legs": {
+      "description": "States whose district SOI rows stay off the surface, with the evidence. Empty since #1043 rebuilt the 117th->119th crosswalk from the block plan registry: the packaged crosswalk before it (sha256 c7cb040b...) carried North Carolina's 2016 plan instead of the 2019 plan the 117th Congress used, and 37.0% of NC's population mapped to a different 119th district, so NC's district rows were held off until then. The 118th->119th crosswalk of the tax year 2023 district file is built from the same registry, with the 118th plan from the Census 118th Congress block equivalency file (microcosm#1760), so no state is held off.",
+      "entries": {}
+    }
+  },
+  "known_gaps": [
+    {
+      "id": "state_age_rows_and_national_age_rows",
+      "family": "census_population",
+      "levels": [
+        "state"
+      ],
+      "higher_level": "country",
+      "roles": [
+        "population_age"
+      ],
+      "reason": "The national build fits the Census PEP age rows of each state and of the country, and no rule ties a state's age rows to the national row of the same band. A run that passes the PUMA ladder also compiles each state's total, the sum of the state's age rows of the newest estimate that the compile holds (pep_state_total_vs_ladder_districts), so a state's total cannot disagree with the age rows of that estimate. The local build compiles the Census Vintage 2025 state age groups too, which have no national row: it fits each state's total and, with the age clause (the default), the state's Vintage 2025 age groups, whose sum is the total, and no Vintage 2024 age row.",
+      "issues": [
+        "microcosm#1528",
+        "microcosm#1526",
+        "microcosm#1531"
+      ]
+    },
+    {
+      "id": "state_eitc_rows_by_qualifying_children",
+      "family": "irs_soi",
+      "levels": [
+        "state"
+      ],
+      "higher_level": "country",
+      "roles": [
+        "soi_fiscal_distribution"
+      ],
+      "measures": [
+        "eitc_no_children_amount",
+        "eitc_no_children_claims",
+        "eitc_one_child_amount",
+        "eitc_one_child_claims",
+        "eitc_two_children_amount",
+        "eitc_two_children_claims",
+        "eitc_three_or_more_children_amount",
+        "eitc_three_or_more_children_claims"
+      ],
+      "review_by": "2027-01-31",
+      "reason": "Table 2.5 holds the national level of the earned income credit by number of qualifying children (fix 3, ruled 4 December 2026). The Historic Table 2 state rows by number of children are pairs only with a US total of their own file, and the feed has one only for three or more children (the Historic Table 2 US spreadsheet, whose row leaves beside the Table 2.5 cell). Until their US totals are ruled (a Chronicle read of the US spreadsheet, the sum of the states, or this gap), the state rows bind as they are.",
+      "issues": [
+        "microcosm#1760"
+      ]
+    }
+  ]
+}

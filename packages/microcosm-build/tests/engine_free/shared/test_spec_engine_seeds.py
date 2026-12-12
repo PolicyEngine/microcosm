@@ -21,10 +21,14 @@ from microcosm.build.us_runtime.acs_transfer import (
     _pattern_name,
     _pattern_seed,
 )
+from microcosm.build.us_runtime.medicaid_take_up import US_MEDICAID_TAKE_UP_VARIABLE
 from microcosm.build.us_runtime.multispine_pool import POOL_RANDOM_SEED
 from microcosm.build.us_runtime.puf_source_agi import (
     PUF_AGGREGATE_DISAGGREGATION_SEED,
 )
+from microcosm.build.us_runtime.snap_take_up import US_SNAP_TAKE_UP_OUTPUT_COLUMN
+from microcosm.build.us_runtime.ssi_take_up import US_SSI_TAKE_UP_OUTPUT_COLUMNS
+from microcosm.build.us_runtime.take_up_contract import seeded_take_up_programs
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -268,6 +272,7 @@ def test_audited_source_manifest_is_independent_and_total() -> None:
         "manual_seed",
         "PCG64",
         "_stable_unit_draws",
+        "stable_identity_uniforms",
     )
     for site_id, relative in AUDITED_SOURCE_BY_SITE.items():
         source = (root / relative).read_text(encoding="utf-8")
@@ -276,7 +281,12 @@ def test_audited_source_manifest_is_independent_and_total() -> None:
             relative.split("/src/", maxsplit=1)[1].removesuffix(".py").replace("/", ".")
         )
         site = LEGACY_V1_PROTOCOL.site(site_id)
-        assert module in kernel_by_id[site.kernel].source_modules, site_id
+        source_modules = kernel_by_id[site.kernel].source_modules
+        assert module in source_modules, site_id
+        if "stable_identity_uniforms" in source:
+            # The shared helper computes the site's draw, so the kernel
+            # attests its source too (microcosm#1585).
+            assert "microcosm.build.stochastic_assignment" in source_modules, site_id
 
 
 def test_exact_blake2b_salts_keys_candidates_and_absence_conditions() -> None:
@@ -323,6 +333,26 @@ def test_exact_blake2b_salts_keys_candidates_and_absence_conditions() -> None:
             "big",
         )
         assert actual == expected
+
+
+def test_take_up_ledger_salts_are_the_variables_the_draws_use() -> None:
+    """Each take-up site's salt is the variable its draw is salted with; the
+    TANF site recorded ``takes_up_tanf`` (microcosm#1585). The generic
+    seeder's sites come from the take-up contract, one per seeded program."""
+    sites = {
+        program.variable.removeprefix("takes_up_").removesuffix("_if_eligible")
+        + "_take_up_assignment": program.variable
+        for program in seeded_take_up_programs()
+    }
+    sites |= {
+        "medicaid_take_up_assignment": US_MEDICAID_TAKE_UP_VARIABLE,
+        "snap_state_take_up_assignment": US_SNAP_TAKE_UP_OUTPUT_COLUMN,
+        "ssi_take_up_assignment": US_SSI_TAKE_UP_OUTPUT_COLUMNS[0],
+    }
+    assert {"tanf_take_up_assignment", "eitc_take_up_assignment"} <= set(sites)
+    for site_id, variable in sites.items():
+        material = LEGACY_V1_PROTOCOL.site(site_id).seed_material
+        assert f"literal_salt={variable}" in material, (site_id, variable)
 
 
 def test_adult_tail_and_live_puf_orders_are_literal() -> None:
@@ -460,12 +490,39 @@ def test_qrf_multi_regime_chain_has_golden_shared_draw_state() -> None:
     )
 
 
-def test_legacy_v1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
+def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_immutable() -> (
+    None
+):
+    from microcosm.build.spec_engine.seeds import (
+        F0_SEED_PROTOCOLS,
+        LEGACY_V1_1_PROTOCOL,
+        LEGACY_V1_PROTOCOL,
+    )
+
+    assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
+    assert len(LEGACY_V1_PROTOCOL.sites) == 53
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 52
+    assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
+        site.id for site in LEGACY_V1_1_PROTOCOL.sites
+    } == {"source_joint_count_calibration"}
+    assert (
+        LEGACY_V1_PROTOCOL.implementation_sha256
+        == "5e81b4f767d641ff17fa2a3b3e0ed0995735f50ace70075e93ba56d4d4407f0d"
+    )
+    assert (
+        LEGACY_V1_1_PROTOCOL.implementation_sha256
+        != LEGACY_V1_PROTOCOL.implementation_sha256
+    )
+
+
+def test_legacy_v1_1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
     """Engine-free tripwire: a byte edit to any seed-kernel module (even a
     formatter pass) moves this digest; the engine lane's coverage check would
     otherwise be the first to notice."""
 
     from microcosm.build.spec_engine.inventory_coverage import EXPECTED_HASHES
-    from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
+    from microcosm.build.spec_engine.seeds import LEGACY_V1_1_PROTOCOL
 
-    assert LEGACY_V1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
+    assert (
+        LEGACY_V1_1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
+    )

@@ -41,7 +41,7 @@ import shutil
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Literal, TypedDict, cast, get_args
 
@@ -304,7 +304,7 @@ def output_role(key: str) -> str:
 
     Lowercased, with each run of other characters as one ``_``, so that
     ``dataset`` and ``calibration_diagnostics`` keep their names and
-    ``orrery/graph.orrery.json`` becomes ``orrery_graph_orrery_json``.
+    ``orrery/execution.evidence.json`` becomes ``orrery_execution_evidence_json``.
     Digests and identifiers in the key are left out
     (``orrery/evidence-<id>-<digest>-binding.json`` becomes
     ``orrery_evidence_binding_json``). A key that would not start with a
@@ -369,15 +369,24 @@ class StagedDatasetBundle:
         outputs_key: str = "outputs",
         summary_keys: Sequence[str] = _DEFAULT_SUMMARY_KEYS,
         extra_summary: Mapping[str, Any] | None = None,
+        output_directories: Sequence[Path | str] = (),
     ) -> StagedDatasetBundle:
         """Read the manifest and verify every registered output on disk.
 
         Only files the manifest registers are eligible; each must sit in
-        ``run_dir`` and match its recorded SHA-256 and byte count. Anything
-        else in the directory (logs, spools, checkpoints) is never staged.
+        ``run_dir``, or in one of ``output_directories`` (a UK national
+        build keeps its dataset in ``artifacts/`` and its build record at the
+        top of its folder, outside the manifest's ``build/``), and match its
+        recorded SHA-256 and byte count. A name found in more than one of
+        these directories is refused. Anything else in the directories (logs,
+        spools, checkpoints) is never staged. The bundle stays flat: the
+        remote folder holds every file by its name.
         """
 
         directory = Path(run_dir).expanduser().resolve()
+        elsewhere = tuple(
+            Path(other).expanduser().resolve() for other in output_directories
+        )
         run_id = _safe_identifier(run_id, "run_id")
         manifest_path = directory / manifest_name
         if not manifest_path.is_file():
@@ -410,11 +419,21 @@ class StagedDatasetBundle:
             if name in seen:
                 raise StagedDatasetError(f"{outputs_key} registers {name!r} twice.")
             seen.add(name)
-            path = directory / name
-            if not path.is_file():
+            found = [
+                candidate / name
+                for candidate in (directory, *elsewhere)
+                if (candidate / name).is_file()
+            ]
+            if not found:
                 raise StagedDatasetError(
                     f"{outputs_key}.{key} is missing from {directory}: {name}"
                 )
+            if len(found) > 1:
+                raise StagedDatasetError(
+                    f"{outputs_key}.{key} ({name}) is in more than one of "
+                    f"{[str(path.parent) for path in found]}; refusing to choose."
+                )
+            path = found[0]
             recorded = entry.get("sha256")
             if not isinstance(recorded, str) or not _SHA256.fullmatch(recorded):
                 raise StagedDatasetError(
@@ -530,12 +549,16 @@ def write_sidecars(
     return sums_path, staged_manifest_path
 
 
-def refresh_sha256sums_entry(run_dir: Path | str, name: str) -> str:
+def refresh_sha256sums_entry(
+    run_dir: Path | str, name: str, *, path: Path | str | None = None
+) -> str:
     """Re-digest one listed file so the local sums stay self-verifying.
 
     The build appends its evidence blocks to the manifest after the sidecars
     were written and uploaded; the remote copy lists the manifest as
-    uploaded, the local copy must list the manifest as it now is.
+    uploaded, the local copy must list the manifest as it now is. ``path``
+    is where the file is, when it is not in ``run_dir`` (a UK national
+    build's build record, at the top of its folder).
     """
 
     directory = Path(run_dir)
@@ -543,7 +566,7 @@ def refresh_sha256sums_entry(run_dir: Path | str, name: str) -> str:
     entries = parse_sha256sums(sums_path.read_text(encoding="utf-8"))
     if name not in {listed for _, listed in entries}:
         raise StagedDatasetError(f"{SHA256SUMS_FILENAME} does not list {name!r}.")
-    digest = sha256_file(directory / name)
+    digest = sha256_file(directory / name if path is None else Path(path))
     text = "".join(
         f"{digest if listed == name else sha}  {listed}\n" for sha, listed in entries
     )
@@ -861,6 +884,9 @@ class StagedBundleHandOver:
     #: The emitter's last collector receipt of the hand-over, or None when
     #: the build asked for none or the emitter has no collector row for it.
     collector_receipt: CollectorSubmissionReceipt | None = None
+    #: The path of each handed-over file the job names outside ``run_dir``
+    #: (a UK national build's dataset and build record), by name.
+    paths_outside_run_dir: Mapping[str, str] = field(default_factory=dict)
 
     def may_rewrite(self, name: str) -> bool:
         """Whether the build may change ``name`` in the run directory now."""
@@ -872,10 +898,10 @@ def handover_record(staged: StagedBundleHandOver) -> dict[str, Any] | None:
     """The manifest's ``staged_dataset_handover`` block, or None if none queued.
 
     It names the emitter's hand-over, the run directory its job names the
-    files in, and the outputs' digests as handed over, so a later re-stage
-    asks for that hand-over's outcome (:func:`resume_hand_over`) instead of
-    handing over a second bundle, whatever the run directory's sidecars say
-    by then.
+    files in (and, as ``paths``, the path of each file it names elsewhere),
+    and the outputs' digests as handed over, so a later re-stage asks for
+    that hand-over's outcome (:func:`resume_hand_over`) instead of handing
+    over a second bundle, whatever the run directory's sidecars say by then.
     """
 
     delivery = staged.delivery
@@ -885,13 +911,16 @@ def handover_record(staged: StagedBundleHandOver) -> dict[str, Any] | None:
         or delivery["repository"] is None
     ):
         return None
-    return {
+    record = {
         "handover_id": staged.handover_id,
         "repository": delivery["repository"],
         "run_id": str(delivery["run_id"]),
         "run_dir": staged.run_dir,
         "files": {name: dict(entry) for name, entry in delivery["files"].items()},
     }
+    if staged.paths_outside_run_dir:
+        record["paths"] = dict(sorted(staged.paths_outside_run_dir.items()))
+    return record
 
 
 def at_build_record(delivery: Mapping[str, Any]) -> dict[str, Any]:
@@ -1283,7 +1312,18 @@ def stage_bundle(
         handover_id=handover_id,
         run_dir=str(bundle.run_dir),
         collector_receipt=collector_receipt,
+        paths_outside_run_dir=_paths_outside_run_dir(bundle),
     )
+
+
+def _paths_outside_run_dir(bundle: StagedDatasetBundle) -> dict[str, str]:
+    """The path of each bundle output outside the run directory, by name."""
+
+    return {
+        item.name: str(item.path)
+        for item in bundle.files
+        if item.path.parent != bundle.run_dir
+    }
 
 
 def _copied_files(
@@ -1313,8 +1353,9 @@ def _stuck(receipt: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
 
     The emitter settled it because its files changed
     (``PRESERVED_BYTES_CHANGED``), or a file it reads from disk is gone from
-    the path the job names, the recorded run directory, as after the
-    directory moved. Another settled failure is final and is recorded.
+    the path the job names: in the recorded run directory, or at the path
+    the record's ``paths`` gives it, as after the directory moved. Another
+    settled failure is final and is recorded.
     """
 
     if receipt.get("error_code") == "PRESERVED_BYTES_CHANGED":
@@ -1322,7 +1363,12 @@ def _stuck(receipt: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
     if receipt.get("status") != "pending":
         return False
     run_dir = Path(str(record["run_dir"]))
-    return any(not (run_dir / str(name)).is_file() for name in record["files"])
+    elsewhere = record.get("paths")
+    elsewhere = elsewhere if isinstance(elsewhere, Mapping) else {}
+    return any(
+        not Path(str(elsewhere.get(name) or run_dir / str(name))).is_file()
+        for name in record["files"]
+    )
 
 
 def resume_hand_over(
@@ -1415,6 +1461,7 @@ def resume_hand_over(
         clock=clock,
         sleep=sleep,
     )
+    paths = record.get("paths")
     return StagedBundleHandOver(
         delivery,
         handed_over=handed_over,
@@ -1422,6 +1469,7 @@ def resume_hand_over(
         handover_id=handover_id,
         run_dir=run_dir,
         collector_receipt=collector_receipt,
+        paths_outside_run_dir=dict(paths) if isinstance(paths, Mapping) else {},
     )
 
 

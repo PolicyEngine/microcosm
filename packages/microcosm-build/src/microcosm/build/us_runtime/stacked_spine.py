@@ -203,6 +203,8 @@ from microcosm.build.us_runtime.us_late_producer_registry import (
     CANONICAL_US_LATE_PRODUCER_REGISTRY,
     CANONICAL_US_LATE_PRODUCER_SCHEDULE,
     CANONICAL_US_LATE_TRANSFER_GROUPS,
+    LEGACY_US_LATE_PRODUCER_REGISTRY,
+    LEGACY_US_LATE_PRODUCER_SCHEDULE,
     US_LATE_ACS_EARNINGS_UNIVERSE_CONFIG_INPUT,
     US_LATE_ACS_EARNINGS_UNIVERSE_RECEIPT_INPUT,
     US_LATE_ACS_EARNINGS_UNIVERSE_STAGE,
@@ -221,6 +223,7 @@ from microcosm.build.us_runtime.us_late_producer_registry import (
     us_late_producer_schedule_receipt,
 )
 from microcosm.fit import Regime
+from microcosm.fit.qrf import default_predict_workers
 from microcosm.frame import US_SCHEMA, Frame, WeightKind
 
 __all__ = [
@@ -286,6 +289,28 @@ DEFAULT_STACKED_HOUSEHOLD_MASS_SHARES: Mapping[str, float] = {
 
 STACKED_SPINE_MANIFEST_KEY = "us_stacked_spine_manifest"
 _LEGACY_STACKED_SPINE_MANIFEST_VERSION = 1
+_LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256 = (
+    "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8"
+)
+_LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS = frozenset(
+    {
+        "taxable_public_pension_income",
+        "tax_exempt_public_pension_income",
+    }
+)
+_LEGACY_SCHEMA_9_PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS: tuple[str, ...] = tuple(
+    column
+    for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+    if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
+)
+_LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER: tuple[str, ...] = tuple(
+    column
+    for column in PRIMARY_QRF_TARGET_ORDER
+    if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
+)
+_LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER_SHA256 = (
+    "622b5283e7be8bbaa8b4b277f2e98beb1561dba7b7f2dc1417b229fb3bd93068"
+)
 _STACKED_SPINE_MANIFEST_VERSION = 4
 _SUPPORTED_STACKED_SPINE_MANIFEST_VERSIONS = {
     _LEGACY_STACKED_SPINE_MANIFEST_VERSION,
@@ -2589,6 +2614,11 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
             (
                 "person",
                 "model_required_numeric",
+                "tax_exempt_public_pension_income",
+            ),
+            (
+                "person",
+                "model_required_numeric",
                 "unemployment_compensation",
             ),
             ("person", "model_required_numeric", "veterans_benefits"),
@@ -2612,6 +2642,11 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
                 "person",
                 "puf_tax_itemization",
                 "taxable_private_pension_income",
+            ),
+            (
+                "person",
+                "puf_tax_itemization",
+                "taxable_public_pension_income",
             ),
             ("person", "puf_tax_itemization", "taxable_ira_distributions"),
             ("person", "puf_tax_itemization", "social_security_retirement"),
@@ -2816,11 +2851,6 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
             (
                 "tax_unit",
                 "puf_tax_itemization",
-                "first_home_mortgage_interest",
-            ),
-            (
-                "tax_unit",
-                "puf_tax_itemization",
                 "health_savings_account_ald",
             ),
         ),
@@ -2962,11 +2992,18 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
                 "source_operator_wic_claim",
                 "takes_up_wic_if_eligible",
             ),
+            (
+                "person",
+                "take_up",
+                "takes_up_ak_permanent_fund_dividend_if_eligible",
+            ),
             ("person", "take_up", "takes_up_basic_health_program_if_eligible"),
             ("person", "take_up", "takes_up_chip_if_eligible"),
+            ("person", "take_up", "takes_up_csfp_if_eligible"),
             ("person", "take_up", "takes_up_early_head_start_if_eligible"),
             ("person", "take_up", "takes_up_head_start_if_eligible"),
             ("person", "take_up", "takes_up_medicaid_if_eligible"),
+            ("person", "take_up", "takes_up_medicare_part_d_if_eligible"),
             ("person", "take_up", "takes_up_ssi_if_eligible"),
             (
                 "spm_unit",
@@ -2980,6 +3017,7 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
                 "source_operator_housing_inputs",
                 "receives_housing_assistance",
             ),
+            ("spm_unit", "take_up", "takes_up_school_meals_if_eligible"),
             ("spm_unit", "take_up", "takes_up_snap_if_eligible"),
             ("spm_unit", "take_up", "takes_up_tanf_if_eligible"),
             ("tax_unit", "take_up", "takes_up_aca_if_eligible"),
@@ -2999,6 +3037,11 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
                 "tax_unit",
                 "take_up",
                 "takes_up_nm_premium_assistance_if_eligible",
+            ),
+            (
+                "tax_unit",
+                "take_up",
+                "takes_up_unsubsidized_aca_marketplace",
             ),
         ),
         "categorical_tvd": (
@@ -3543,13 +3586,77 @@ def _authority_receipt(
     }
 
 
+def _without_target_columns(
+    target_families: TargetFamilies,
+    excluded: frozenset[tuple[str, str]],
+) -> TargetFamilies:
+    filtered: dict[str, dict[str, tuple[str, ...]]] = {}
+    for entity, families in target_families.items():
+        entity_families: dict[str, tuple[str, ...]] = {}
+        for family, targets in families.items():
+            kept = tuple(
+                target for target in targets if (entity, target) not in excluded
+            )
+            if kept:
+                entity_families[family] = kept
+        if entity_families:
+            filtered[entity] = entity_families
+    return _freeze_target_families(filtered)
+
+
+def _legacy_late_transfer_execution_contract_identity(
+    *,
+    targets: Sequence[str],
+) -> dict[str, object]:
+    """Reconstruct the pre-#1068 3-component transfer contract for schema-9 scoring."""
+
+    contract = dict(
+        acs_transfer_runtime.acs_transfer_execution_contract_identity(
+            targets=targets,
+            derive_schedule_d=False,
+        )
+    )
+    contract.pop("sha256", None)
+    combined = {
+        feature: [
+            column
+            for column in columns
+            if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
+        ]
+        for feature, columns in contract["donor_combined_components"].items()
+    }
+    contract["donor_combined_components"] = combined
+    contract["sha256"] = _canonical_sha256(contract)
+    return contract
+
+
 def _legacy_stacked_authority_receipt() -> dict[str, object]:
     """Reconstruct the canonical v11 authority for attested schema-9 scoring."""
 
+    excluded_targets = frozenset(
+        ("person", column)
+        for column in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
+    )
+    legacy_gap_fill_surface = _without_target_columns(
+        _CANONICAL_STACKED_GAP_FILL_SURFACE_ANCHOR,
+        excluded_targets,
+    )
+    legacy_gap_fill_plan = _build_stacked_gap_fill_plan(legacy_gap_fill_surface)
+    legacy_declared_surface = _without_target_columns(
+        _CANONICAL_STACKED_DECLARED_SURFACE_ANCHOR,
+        excluded_targets,
+    )
+    legacy_metric_registry = _freeze_metric_registry(
+        {
+            key: value
+            for key, value in _CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY_ANCHOR.items()
+            if (key[0], key[2]) not in excluded_targets
+        }
+    )
     authority = _make_stacked_authority(
         authority_id=_STACKED_AUTHORITY_ID,
         version=11,
-        gap_fill_plan=_CANONICAL_STACKED_GAP_FILL_PLAN_ANCHOR,
+        gap_fill_plan=legacy_gap_fill_plan,
         post_puf_transfer_surface=(_CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE_ANCHOR),
         post_puf_puf_producer_surface=(
             _CANONICAL_STACKED_POST_PUF_PUF_PRODUCER_SURFACE_ANCHOR
@@ -3557,8 +3664,8 @@ def _legacy_stacked_authority_receipt() -> dict[str, object]:
         post_puf_source_producer_surface=(
             _CANONICAL_STACKED_POST_PUF_SOURCE_PRODUCER_SURFACE_ANCHOR
         ),
-        declared_surface=_CANONICAL_STACKED_DECLARED_SURFACE_ANCHOR,
-        metric_registry=_CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY_ANCHOR,
+        declared_surface=legacy_declared_surface,
+        metric_registry=legacy_metric_registry,
         joint_metric_registry=_CANONICAL_ORIGIN_BATTERY_JOINT_METRIC_REGISTRY_ANCHOR,
         support_profile=_CANONICAL_ORIGIN_BATTERY_SUPPORT_PROFILE_ANCHOR,
         late_producer_schedule=legacy_us_late_producer_schedule_receipt(),
@@ -4821,9 +4928,14 @@ def validate_stacked_post_puf_transfer_receipt(
             f"{boundary}: stacked post-PUF transfer receipt has no canonical "
             "late-producer schedule; production manifest emission is forbidden."
         )
+    expected_schedule_obj = (
+        LEGACY_US_LATE_PRODUCER_SCHEDULE
+        if legacy_worker_authentication is not None
+        else CANONICAL_US_LATE_PRODUCER_SCHEDULE
+    )
     expected_execution_order = [
         producer
-        for producer in CANONICAL_US_LATE_PRODUCER_SCHEDULE.order
+        for producer in expected_schedule_obj.order
         if producer != US_LATE_PRIMARY_PUF_STAGE
     ]
     if receipt.get("producer_execution_order") != expected_execution_order:
@@ -5097,7 +5209,7 @@ def validate_stacked_post_puf_transfer_receipt(
         )
     # The counts come from the canonical partition and surface checked above.
     # Their sizes are pinned once, at import: 19 groups in
-    # us_late_producer_registry and 72 targets in this module's surface check.
+    # us_late_producer_registry and 71 targets in this module's surface check.
     completion = receipt.get("completion")
     if completion != {
         "status": "complete",
@@ -5525,12 +5637,22 @@ def _validate_late_resource_binding(
             binding.get("checkpoint_identity_sha256"),
             boundary=f"{boundary} primary-QRF checkpoint identity",
         )
+        expected_target_order = (
+            _LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER
+            if legacy_worker_authentication is not None
+            else PRIMARY_QRF_TARGET_ORDER
+        )
+        expected_target_order_sha256 = (
+            _LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER_SHA256
+            if legacy_worker_authentication is not None
+            else PRIMARY_QRF_TARGET_ORDER_SHA256
+        )
         expected = {
             "mode": "identity_bound_checkpoint",
             "checkpoint_schema_version": PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION,
             "manifest_filename": PRIMARY_QRF_MANIFEST_FILENAME,
-            "target_order": list(PRIMARY_QRF_TARGET_ORDER),
-            "target_order_sha256": PRIMARY_QRF_TARGET_ORDER_SHA256,
+            "target_order": list(expected_target_order),
+            "target_order_sha256": expected_target_order_sha256,
         }
         if any(binding.get(key) != value for key, value in expected.items()):
             raise ValueError(
@@ -5640,9 +5762,14 @@ def _validate_late_resource_binding(
             raise ValueError(
                 f"{boundary}: late primary-QRF invocation mode is invalid."
             )
+        expected_person_outputs = (
+            _LEGACY_SCHEMA_9_PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+            if legacy_worker_authentication is not None
+            else PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+        )
         defaults = {
             "predictors": list(PUF_TAX_DETAIL_DEFAULT_PREDICTORS),
-            "person_outputs": list(PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS),
+            "person_outputs": list(expected_person_outputs),
             "tax_unit_outputs": list(PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS),
         }
         for field, default in defaults.items():
@@ -5678,10 +5805,13 @@ def _validate_late_resource_binding(
                     f"{boundary}: attested legacy primary-QRF worker changed."
                 )
         else:
+            # Outside the ``try``: a live environment that cannot be bound
+            # reports its own error, not a malformed recorded binding.
+            live_worker = _late_primary_qrf_worker_execution_binding()
             try:
                 semantically_equal = worker_identity_runtime.primary_qrf_worker_bindings_semantically_equal(
                     recorded_worker,
-                    _late_primary_qrf_worker_execution_binding(),
+                    live_worker,
                     boundary=f"{boundary}: late primary-QRF worker",
                 )
             except ValueError as exc:
@@ -5752,6 +5882,14 @@ def _validate_late_resource_binding(
             producer,
             live_runtime=False,
         )
+        if legacy_worker_authentication is not None and isinstance(
+            expected.get("source_stage_spec"), Mapping
+        ):
+            legacy_stage_spec = dict(expected["source_stage_spec"])
+            legacy_stage_spec["asset_sha256"] = (
+                _LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
+            )
+            expected["source_stage_spec"] = legacy_stage_spec
         require_keys(set(expected))
         if _json_ready(binding) != _json_ready(expected):
             raise ValueError(f"{boundary}: late source execution config changed.")
@@ -5813,12 +5951,15 @@ def _validate_late_resource_binding(
             raise ValueError(
                 f"{boundary}: late transfer max_targets_per_fit is noncanonical."
             )
-        if binding.get("transfer_execution_contract") != (
-            acs_transfer_runtime.acs_transfer_execution_contract_identity(
+        expected_transfer_contract = (
+            _legacy_late_transfer_execution_contract_identity(targets=group.targets)
+            if legacy_worker_authentication is not None
+            else acs_transfer_runtime.acs_transfer_execution_contract_identity(
                 targets=group.targets,
                 derive_schedule_d=False,
             )
-        ):
+        )
+        if binding.get("transfer_execution_contract") != expected_transfer_contract:
             raise ValueError(f"{boundary}: late transfer execution contract changed.")
         return
     if kind == "late_transfer_target_bank":
@@ -6028,8 +6169,8 @@ def _legacy_primary_qrf_worker_execution_binding() -> dict[str, object]:
             )
     predict_workers_raw = os.environ.get("POPULACE_FIT_PREDICT_WORKERS")
     if predict_workers_raw is None or not predict_workers_raw.strip():
-        predict_workers = os.cpu_count() or 1
-        predict_workers_source = "os_cpu_count_fallback"
+        predict_workers = default_predict_workers()
+        predict_workers_source = "joblib_cpu_count_fallback"
     else:
         try:
             predict_workers = int(predict_workers_raw)
@@ -6083,7 +6224,7 @@ def _legacy_primary_qrf_worker_execution_binding() -> dict[str, object]:
 
 
 def _late_primary_qrf_worker_execution_binding() -> dict[str, object]:
-    """Bind portable semantics and retain absolute launch paths for audit."""
+    """Bind portable semantics; keep launch paths and thread counts for audit."""
 
     return worker_identity_runtime.primary_qrf_worker_execution_binding()
 
@@ -6394,7 +6535,11 @@ def _late_primary_resource_receipts_semantic_projection(
     *,
     boundary: str,
 ) -> dict[str, object]:
-    """Normalize only primary-worker audit aliases out of authentication."""
+    """Normalize only the primary-worker audit fields out of authentication.
+
+    Those are the interpreter paths and the thread counts; see
+    ``worker_identity.primary_qrf_worker_semantic_projection``.
+    """
 
     normalized = _json_ready(resources)
     if not isinstance(normalized, dict):  # pragma: no cover - Mapping normalized
@@ -6425,7 +6570,7 @@ def _late_primary_resource_receipts_semantically_equal(
     *,
     boundary: str,
 ) -> bool:
-    """Compare checkpoint resources without authenticating launcher aliases."""
+    """Compare checkpoint resources without authenticating worker audit fields."""
 
     return _late_primary_resource_receipts_semantic_projection(
         left, boundary=f"{boundary} recorded"
@@ -8342,7 +8487,17 @@ def validate_stacked_late_producer_receipt(
             receipt.get(digest_field), boundary=f"{boundary} {digest_field}"
         )
     execution = receipt.get("execution")
-    expected_order = CANONICAL_US_LATE_PRODUCER_SCHEDULE.order
+    expected_schedule_obj = (
+        LEGACY_US_LATE_PRODUCER_SCHEDULE
+        if legacy_worker_authentication is not None
+        else CANONICAL_US_LATE_PRODUCER_SCHEDULE
+    )
+    expected_registry = (
+        LEGACY_US_LATE_PRODUCER_REGISTRY
+        if legacy_worker_authentication is not None
+        else CANONICAL_US_LATE_PRODUCER_REGISTRY
+    )
+    expected_order = expected_schedule_obj.order
     if not isinstance(execution, list) or len(execution) != len(expected_order):
         raise ValueError(
             f"{boundary}: stacked late-producer DAG must carry exactly "
@@ -8358,7 +8513,7 @@ def validate_stacked_late_producer_receipt(
         raw_row = execution[index]
         previous_sha256 = _validate_late_execution_row(
             raw_row,
-            contract=CANONICAL_US_LATE_PRODUCER_REGISTRY[producer_name],
+            contract=expected_registry[producer_name],
             execution_index=index,
             expected_previous_sha256=previous_sha256,
             boundary=boundary,
@@ -8998,11 +9153,11 @@ _canonical_full_transfer_keys = set(
     _surface_target_keys(_freeze_target_families(pool_transfer_target_families()))
 )
 if (
-    len(_canonical_surface_keys) != 136
-    or len(set(_canonical_surface_keys)) != 136
-    or len(_canonical_early_transfer_keys) != 48
-    or len(_canonical_late_transfer_keys) != 72
-    or len(_canonical_late_puf_producer_keys) != 45
+    len(_canonical_surface_keys) != 142
+    or len(set(_canonical_surface_keys)) != 142
+    or len(_canonical_early_transfer_keys) != 50
+    or len(_canonical_late_transfer_keys) != 71
+    or len(_canonical_late_puf_producer_keys) != 44
     or len(_canonical_late_source_producer_keys) != 29
     or len(_canonical_late_puf_producer_keys & _canonical_late_source_producer_keys)
     != 2
@@ -9011,7 +9166,7 @@ if (
     or _canonical_early_transfer_keys & _canonical_late_transfer_keys
     or _canonical_early_transfer_keys | _canonical_late_transfer_keys
     != _canonical_full_transfer_keys
-    or len(_canonical_full_transfer_keys) != 120
+    or len(_canonical_full_transfer_keys) != 121
     or set(_plan_target_keys(_CANONICAL_STACKED_GAP_FILL_PLAN_ANCHOR))
     != _canonical_early_transfer_keys
     or not _canonical_full_transfer_keys.issubset(_canonical_surface_keys)
@@ -9031,10 +9186,10 @@ if (
     )
 ):
     raise RuntimeError(
-        "Canonical stacked authority must partition the exact 120-target "
-        "transfer surface into 48 early gap-fill and 72 post-PUF targets "
-        "inside an exact 136-target terminal surface and metric registry; "
-        "the late surface must be exactly covered by 45 PUF-clone and 29 "
+        "Canonical stacked authority must partition the exact 121-target "
+        "transfer surface into 50 early gap-fill and 71 post-PUF targets "
+        "inside an exact 141-target terminal surface and metric registry; "
+        "the late surface must be exactly covered by 44 PUF-clone and 29 "
         "ASEC-source producer targets with their declared two-target overlap."
     )
 
@@ -11958,8 +12113,9 @@ def _run_stacked_puf_pass_evaluate(
             resume_status = "resumed"
             # The sidecar's bytes are retained on resume, so the receipt must
             # carry the sidecar's own authenticated self-digest: the live
-            # binding's digest hashes the current audit aliases, which may
-            # differ from the relocated sidecar's without changing meaning.
+            # binding's digest hashes the current audit aliases and thread
+            # controls, which may differ from the sidecar's without changing
+            # meaning.
             reported_input_binding_sha256 = observed_input_binding["sha256"]
         else:
             if checkpoint_dir.exists() and any(checkpoint_dir.iterdir()):

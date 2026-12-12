@@ -16,7 +16,10 @@ limit alone keeps from the allowance at the survey year: a person whose
 cares for a severely disabled person, who reports no Carer's Allowance, and whom
 ``is_gainfully_employed_for_carers_allowance`` holds gainfully employed at the
 survey year (the 2024-25 limit of £151 a week; the engine reads a year's
-parameters at 30 April). Such a person claims at the take-up contract's
+parameters at 30 April). In a spine that pools FRS years every row's earnings
+are in the anchor year's money by then (``frs_year_aging``), so the anchor
+year's limit tests every row alike (microcosm#1765). Such a person claims at
+the take-up contract's
 ``carers_allowance_newly_entitled`` rate, on an identity-keyed uniform placed
 by weight within strata (below):
 
@@ -107,8 +110,8 @@ from microcosm.build.uk_runtime.receipt_counts import (
     UK_DISCLOSURE_FLOOR,
     UK_WITHHELD,
     distinct_count,
+    record_source_households,
     small_cell_share,
-    source_household_ids,
     support_band,
 )
 from microcosm.build.uk_runtime.take_up_contract import (
@@ -675,9 +678,10 @@ def redraw_carers_allowance_take_up(
         )
     # The graph node is an open surface, so the lineage arrives with every
     # other live cell; the receipt counts support by it.
-    household_sources = pd.Series(
-        source_household_ids(household, stage="The Carer's Allowance take-up stage"),
-        index=household["household_id"].to_numpy(),
+    source_ids = record_source_households(
+        {"person": person, "household": household},
+        "person",
+        stage="The Carer's Allowance take-up stage",
     )
     reported = (
         pd.to_numeric(person[CARERS_ALLOWANCE_REPORTED], errors="coerce")
@@ -793,8 +797,6 @@ def redraw_carers_allowance_take_up(
         mass_log=frame.mass_log,
     )
     validate_uk_national_frame(result)
-
-    source_ids = person_households.map(household_sources).to_numpy()
 
     # Weighted aggregates only; a figure one or two source households carry
     # is "<3" (UKDS disclosure control).

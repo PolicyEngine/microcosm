@@ -30,6 +30,7 @@ from microcosm.build.spec_engine.model import (
     freeze_json,
 )
 from microcosm.build.spec_engine.yaml12 import load_yaml12
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -37,7 +38,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 
 @pytest.fixture(scope="module")
 def resolved_us() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")
@@ -95,22 +96,22 @@ def _mutated_bundle(
 
 
 def test_exact_complete_ledger_has_one_primary_mode_per_pointer(field_ledger) -> None:
-    assert len(field_ledger.fields) == EXPECTED_CONFIGURATION_FIELD_COUNT == 42394
+    assert len(field_ledger.fields) == EXPECTED_CONFIGURATION_FIELD_COUNT == 52254
     assert field_ledger.source_counts == {
-        "authored": 32609,
-        "resolved_bindings": 9_785,
+        "authored": 33315,
+        "resolved_bindings": 18939,
     }
     assert field_ledger.mode_counts == {
-        "legacy_behavior": 14_269,
-        "compiler_semantic": 27673,
-        "front_end_validation": 349,
-        "identity_only": 103,
+        "legacy_behavior": 23619,
+        "compiler_semantic": 27952,
+        "front_end_validation": 579,
+        "identity_only": 104,
     }
     assert field_ledger.generation0_effect_counts == {
-        "legacy_behavior": 38_780,
-        "no_generation0_effect": 3614,
+        "legacy_behavior": 48383,
+        "no_generation0_effect": 3871,
     }
-    assert len({field.pointer for field in field_ledger.fields}) == 42394
+    assert len({field.pointer for field in field_ledger.fields}) == 52254
 
 
 def test_eligibility_concepts_are_validation_not_generation0_behavior(
@@ -201,7 +202,7 @@ def test_removing_identity_claim_leaves_selection_fields_unclaimed(
 ) -> None:
     claims = tuple(claim for claim in default_usage_claims() if claim.id != "selection")
 
-    with pytest.raises(FieldUsageError, match=r"87 unclaimed normative field"):
+    with pytest.raises(FieldUsageError, match=r"88 unclaimed normative field"):
         build_field_usage_ledger(
             resolved_us,
             compiled=compiled_us,

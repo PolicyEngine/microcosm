@@ -7,10 +7,9 @@ release-manifest schemas (an unversioned early shape next to
 fails with each violation named.
 """
 
-import base64
 import copy
 import hashlib
-import hmac
+import inspect
 import json
 import re
 import shutil
@@ -46,6 +45,12 @@ from test_support.microcosm_data.build_folders import (
     UK_NATIONAL_BUILD,
     to_build_folder_layout,
 )
+from test_support.microcosm_data.release_certification import (
+    RELEASE_CERTIFICATION_KIND,
+    US_EVIDENCE_FAILURE_OWNERS,
+    write_release_certification,
+    write_us_release_certification,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-data")
@@ -60,41 +65,9 @@ US_LOCAL_RELEASE = "microcosm-us-2024-local"
 US_RECEIPT_DONOR_RELEASE = "microcosm-us-2024-receipt-donor"
 US_EVIDENCE_RELEASE = "microcosm-us-2024-evidence"
 US_ANNUAL_RELEASE = "microcosm-us-2024-annual"
+US_LOCAL_ANNUAL_RELEASE = "microcosm-us-2024-local-annual"
 UK_RECORD_COUNT = 535_080
 UK_TERMINAL_GATE_REPORT_FILE = "terminal_gates.json"
-UK_TERMINAL_GATE_PRODUCER = (
-    "microcosm.build.uk_runtime.terminal_gates.uk_terminal_gate_report"
-)
-# The current reviewed policy digest (with the #630 source_year degenerate
-# exclusion in the committed register); the legacy digest is what the
-# grandfathered June release attests.
-UK_TERMINAL_GATE_POLICY_SHA256 = (
-    "ae93bd10a02362a523eb077bcbd32b362cef31f0447acbc40537df696e30c757"
-)
-UK_TERMINAL_GATE_POLICY_SHA256_LEGACY = (
-    "74c9cd474d76e2b8d4ca5b298c19fc6348ac1a90746594afc8a81283a0398b68"
-)
-UK_TERMINAL_GATE_SIGNATURE_ALGORITHM = "hmac-sha256"
-UK_TERMINAL_GATE_SIGNING_KEY_ENV = "POPULACE_UK_TERMINAL_GATE_SIGNING_KEY"
-TEST_UK_TERMINAL_GATE_SIGNING_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
-TEST_UK_TERMINAL_GATE_SIGNING_KEY_BYTES = base64.b64decode(
-    TEST_UK_TERMINAL_GATE_SIGNING_KEY
-)
-FORGED_UK_TERMINAL_GATE_SIGNING_KEY_BYTES = base64.b64decode(
-    "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA="
-)
-UK_ALWAYS_APPLICABLE_GATE_NAMES = (
-    "uk_release_input_coverage",
-    "degenerate_release_surface",
-    "zero_weight_strata",
-    "weight_ess",
-    "weight_ratio",
-)
-UK_EVIDENCE_GATE_NAMES = {
-    "hmrc_spi_income": ("weights_audit",),
-    "release_parity": ("export_surface", "target_surface", "target_fit"),
-    "input_mass_parity": ("input_mass_parity",),
-}
 UK_INPUT_MASS_REFERENCE_BUILD = "uk-frs-calibration-attempt-20261107T020434Z-eeb6093e"
 UK_INPUT_MASS_REFERENCE_LABEL = (
     f"microcosm-uk-2024-25-national@{UK_INPUT_MASS_REFERENCE_BUILD}"
@@ -105,7 +78,6 @@ UK_INPUT_MASS_REFERENCE_IDENTITY = {
     "sha256": "9" * 64,
     "vintage": "2024_25",
 }
-UK_INPUT_MASS_REFERENCE_EVIDENCE_SHA256 = "8" * 64
 UK_INPUT_MASS_ACTIVE_REFERENCE = "current_build"
 UK_INPUT_MASS_REFERENCE_SCOPE_NOTE = (
     "The current build of the cut's own release line, as releases.json named "
@@ -196,32 +168,25 @@ TARGET_COUNT = 20
 UK_JUNE_FIXTURE_DIR = _TEST_PATHS.tests / "fixtures" / "uk_june_2023" / UK_RELEASE_ID
 
 
-@pytest.fixture(autouse=True)
-def _trusted_terminal_gate_signing_key(monkeypatch) -> None:
-    monkeypatch.setenv(
-        UK_TERMINAL_GATE_SIGNING_KEY_ENV,
-        TEST_UK_TERMINAL_GATE_SIGNING_KEY,
-    )
-
-
 # ---------------------------------------------------------------------------
-# Schema-4 gate-battery mirrors. Local copies in the schema-3 style; the
-# lockstep test below holds them equal to the contract module's pins, and the
-# build-shard sync tests hold the contract module equal to the producer.
+# Schema-4 gate-battery mirrors. Local copies; the lockstep test below holds
+# them equal to the contract module's pins, and the build-shard sync tests
+# hold the contract module equal to the producer.
 # ---------------------------------------------------------------------------
 UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
-UK_GATE_BATTERY_SIGNING_KEY_ENV = "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY"
+#: The schema-4 report's attestation schema: no HMAC-SHA256 signature fields.
+UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "6b58c92b17862758f0d994e7ef72d4fad270c3db9667ad84b92cf552c5fc581e"
+    "ffeb1c0b532f91fa0dd8f2a7ef39231e6913c44a67620047e31489a1bd93ea20"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "6d54957d276c2738833b27f4cfe67450d430e39267356dc8964c506a25e9904d"
+    "db0ebcf6d760669ef95c45ba99076684123e9151b8843bc9d0cdf4f8147e008c"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "e0504f39332bce9be72529e1836a6c5079820ab22a6add5208a0390f589a2ce0"
+    "71fc7329c1e0abd8ddea9bf64725a33fea18d6cc4e5f470fa6c7a525f7aa7630"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
-    "a6ebc171cadf45b691a2b83632bc1f87f3116ad31aebf073e3786ce90ecc0307"
+    "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
 )
 # The input-mass evidence digest covers the reference build's own totals, so
 # it is not pinned (microcosm#1095); a fixture value stands in.
@@ -229,7 +194,12 @@ UK_GATE_BATTERY_INPUT_MASS_EVIDENCE_SHA256 = "7" * 64
 #: Spec entry id -> (neutral gate name, phase, legacy detail-schema name).
 #: microcosm#1240: the two report-only high-value homes gates.
 UK_DIAGNOSTIC_ENTRY_IDS = frozenset(
-    {"uk_high_value_homes_benchmarks", "uk_high_value_homes_support"}
+    {
+        "uk_high_value_homes_benchmarks",
+        "uk_high_value_homes_support",
+        # microcosm#1717: the report-only decile fit of the LCFS spending.
+        "uk_stage_lcfs_consumption_decile_fit",
+    }
 )
 UK_GATE_BATTERY_ENTRIES = {
     "uk_release_input_coverage_manifest_current": (
@@ -278,6 +248,7 @@ UK_GATE_BATTERY_ENTRIES = {
         None,
     ),
     "uk_stage_lcfs_consumption_basis": ("stage_health", "transferred", None),
+    "uk_stage_lcfs_consumption_decile_fit": ("stage_health", "transferred", None),
     "uk_stage_nts_bus_travel_support": ("stage_health", "transferred", None),
     "uk_stage_nts_bus_travel_facts": ("stage_health", "transferred", None),
     "uk_stage_etb_vat_support": ("stage_health", "transferred", None),
@@ -340,7 +311,7 @@ UK_GATE_BATTERY_ENTRIES = {
         "transferred",
         None,
     ),
-    "uk_stage_regional_home_values_ranking": (
+    "uk_stage_area_home_values_ranking": (
         "stage_health",
         "transferred",
         None,
@@ -365,6 +336,16 @@ UK_GATE_BATTERY_ENTRIES = {
     "uk_stage_company_cars_invariants": ("stage_health", "transferred", None),
     "uk_stage_spi_employment_shell_fit": ("stage_health", "transferred", None),
     "uk_stage_aps_occupation_fit": ("stage_health", "transferred", None),
+    # The spine geography gates (microcosm#931).
+    "uk_atomic_area_mapping_integrity": ("stage_health", "assembled", None),
+    "uk_spi_copy_area_mapping_integrity": ("stage_health", "transferred", None),
+    "uk_high_value_copy_area_mapping_integrity": (
+        "stage_health",
+        "transferred",
+        None,
+    ),
+    "uk_copy_area_agreement": ("stage_health", "transferred", None),
+    "uk_council_tax_reduction_within_bill": ("stage_health", "transferred", None),
     "uk_stage_frs_take_up_signal": (
         "stage_health",
         "assembled",
@@ -435,7 +416,9 @@ UK_GATE_BATTERY_ENTRIES = {
     "uk_aggregate_admin": ("aggregate_admin", "terminal", "aggregate_vs_admin"),
     "uk_export_surface": ("export_surface", "terminal", "export_surface"),
     "uk_take_up_signal": ("take_up_signal", "terminal", "take_up_signal"),
-    "uk_brma_enum_domain": ("enum_domain", "assembled", "enum_domain"),
+    "uk_brma_enum_domain": ("enum_domain", "transferred", "enum_domain"),
+    "uk_local_authority_enum_domain": ("enum_domain", "transferred", "enum_domain"),
+    "uk_geography_ladder": ("spine_agreement", "transferred", None),
     "uk_ons_household_type_enum_domain": ("enum_domain", "assembled", "enum_domain"),
     "uk_capital_gains_asset_type_enum_domain": (
         "enum_domain",
@@ -475,6 +458,7 @@ UK_GATE_BATTERY_ENTRIES = {
     ),
     "uk_target_surface": ("target_surface", "terminal", "target_surface"),
     "uk_target_fit": ("target_fit", "terminal", "target_fit"),
+    "uk_universal_credit_coverage": ("named_target_fit", "terminal", None),
     "uk_cgt_projection_entrants": ("cgt_projection_entrants", "terminal", None),
     "uk_input_mass_parity": ("input_mass_parity", "terminal", "input_mass_parity"),
     "uk_local_geography_ladder_post_calibration": (
@@ -482,7 +466,6 @@ UK_GATE_BATTERY_ENTRIES = {
         "terminal",
         None,
     ),
-    "uk_local_brma_enum_domain": ("enum_domain", "terminal", "enum_domain"),
     "uk_local_area_support": ("area_support", "terminal", None),
     "uk_local_target_fit": ("target_fit", "terminal", None),
     "uk_local_per_family_fit": ("per_family_fit", "terminal", None),
@@ -491,14 +474,6 @@ UK_GATE_BATTERY_ENTRIES = {
     "uk_high_value_homes_benchmarks": ("high_value_home_benchmarks", "terminal", None),
     "uk_high_value_homes_support": ("high_value_home_support", "terminal", None),
 }
-
-
-@pytest.fixture(autouse=True)
-def _trusted_gate_battery_signing_key(monkeypatch) -> None:
-    monkeypatch.setenv(
-        UK_GATE_BATTERY_SIGNING_KEY_ENV,
-        TEST_UK_TERMINAL_GATE_SIGNING_KEY,
-    )
 
 
 DEDUCTION_CRITICAL_TARGETS = (
@@ -1044,10 +1019,6 @@ def _canonical_json_bytes(value: object) -> bytes:
     ).encode()
 
 
-def _terminal_gate_signature(key: bytes, payload: object) -> str:
-    return hmac.new(key, _canonical_json_bytes(payload), hashlib.sha256).hexdigest()
-
-
 def _terminal_weight_summary() -> dict:
     return {
         "n_records": UK_RECORD_COUNT,
@@ -1199,12 +1170,14 @@ def _terminal_gate_details(name: str) -> dict:
             }
         }
     if name == "enum_domain":
-        # Mirrors enum_domain_gate's detail block.
+        # Mirrors the UK enum_domain binding's detail block, which rebuilds the
+        # shared gate's without its counts or examples of values outside the
+        # domain (battery_bindings._count_free_enum_domain_result, C-32,
+        # microcosm#931).
         return {
             "columns_checked": 1,
-            "invalid_counts": {},
-            "invalid_examples": {},
             "allowed_values": {"brma": ["CENTRAL_LONDON"]},
+            "columns_outside_domain": [],
         }
     if name == "column_implication":
         # Mirrors _evaluate_column_implication's composite detail block.
@@ -1228,91 +1201,6 @@ def _terminal_gate_details(name: str) -> dict:
             "nonfinite_capital_count": 0,
         }
     raise AssertionError(f"No terminal fixture details for {name!r}")
-
-
-def _terminal_gate_payload(
-    *,
-    release_id: str,
-    calibration_diagnostics_sha256: str,
-    evidence_stages: tuple[str, ...] = ("hmrc_spi_income", "release_parity"),
-    signing_key: bytes = TEST_UK_TERMINAL_GATE_SIGNING_KEY_BYTES,
-) -> tuple[dict, dict[str, str]]:
-    gate_names = list(UK_ALWAYS_APPLICABLE_GATE_NAMES)
-    for stage, names in UK_EVIDENCE_GATE_NAMES.items():
-        if stage in evidence_stages:
-            gate_names.extend(names)
-    gates = {
-        name: {
-            "passed": True,
-            "failures": [],
-            "details": _terminal_gate_details(name),
-        }
-        for name in gate_names
-    }
-    evidence = {
-        "release_dataset": _canonical_sha256({"weights": _terminal_weight_summary()}),
-        **{
-            stage: (
-                UK_INPUT_MASS_REFERENCE_EVIDENCE_SHA256
-                if stage == "input_mass_parity"
-                else _canonical_sha256({"fixture_evidence_stage": stage})
-            )
-            for stage in evidence_stages
-        },
-    }
-    unsigned_attestation = {
-        "schema_version": 5,
-        "producer": UK_TERMINAL_GATE_PRODUCER,
-        "release_id": release_id,
-        "calibration_diagnostics_sha256": calibration_diagnostics_sha256,
-        "policy_sha256": UK_TERMINAL_GATE_POLICY_SHA256,
-        "evaluated_gates": gate_names,
-        "evidence_sha256": evidence,
-        "gate_results_sha256": _canonical_sha256(gates),
-        "signature_algorithm": UK_TERMINAL_GATE_SIGNATURE_ALGORITHM,
-        "signing_key_sha256": hashlib.sha256(signing_key).hexdigest(),
-    }
-    payload = {
-        "schema_version": 3,
-        "enforced": True,
-        "passed": True,
-        "gates": gates,
-        "attestation": unsigned_attestation,
-    }
-    payload["attestation"]["signature"] = _terminal_gate_signature(signing_key, payload)
-    return payload, evidence
-
-
-def _refresh_terminal_gate_attestation(
-    payload: dict,
-    *,
-    signing_key: bytes = TEST_UK_TERMINAL_GATE_SIGNING_KEY_BYTES,
-) -> None:
-    attestation = payload["attestation"]
-    ratio = payload["gates"].get("weight_ratio")
-    if isinstance(ratio, dict) and isinstance(ratio.get("details"), dict):
-        details = ratio["details"]
-        fields = tuple(_terminal_weight_summary())
-        if all(field in details for field in fields):
-            attestation["evidence_sha256"]["release_dataset"] = _canonical_sha256(
-                {"weights": {field: details[field] for field in fields}}
-            )
-    attestation["gate_results_sha256"] = _canonical_sha256(payload["gates"])
-    attestation["signature_algorithm"] = UK_TERMINAL_GATE_SIGNATURE_ALGORITHM
-    attestation["signing_key_sha256"] = hashlib.sha256(signing_key).hexdigest()
-    unsigned_attestation = {
-        key: value for key, value in attestation.items() if key != "signature"
-    }
-    attestation["signature"] = _terminal_gate_signature(
-        signing_key,
-        {
-            "schema_version": payload["schema_version"],
-            "enforced": payload["enforced"],
-            "passed": payload["passed"],
-            "gates": payload["gates"],
-            "attestation": unsigned_attestation,
-        },
-    )
 
 
 def _write_json_and_refresh_manifest_hash(
@@ -1353,47 +1241,45 @@ def _refresh_terminal_manifest_hashes(release_dir: Path) -> None:
     release_path.write_text(json.dumps(release))
 
 
-def _resign_gate_battery(
-    payload: dict,
-    *,
-    signing_key: bytes = TEST_UK_TERMINAL_GATE_SIGNING_KEY_BYTES,
-) -> None:
-    """Rebuild the schema-4 attestation from the body and sign, as the
-    producer does: the signature covers the canonical payload with the
-    signature slot nulled."""
+#: The report-body fields the schema-4 attestation restates.
+_GATE_BATTERY_ATTESTED_FIELDS = (
+    "country",
+    "release_id",
+    "release_candidate",
+    "synthetic_smoke",
+    "spec_fingerprint",
+    "gates_manifest_sha256",
+    "policy_sha256",
+    "phases",
+    "phases_evaluated",
+    "blocked_at_phase",
+    "release_evidence",
+    "evidence_sha256",
+)
 
-    attestation = {
-        "schema_version": 6,
+
+def _refresh_gate_battery_attestation(payload: dict) -> None:
+    """Rebuild the schema-4 attestation from the body, as the producer does:
+    a copy of the attested body fields and the SHA-256 of the gate
+    outcomes, with no signature fields."""
+
+    payload["attestation"] = {
+        "schema_version": UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION,
         "producer": UK_GATE_BATTERY_PRODUCER,
-        "country": payload["country"],
-        "release_id": payload["release_id"],
-        "release_candidate": payload["release_candidate"],
-        "spec_fingerprint": payload["spec_fingerprint"],
-        "gates_manifest_sha256": payload["gates_manifest_sha256"],
-        "policy_sha256": payload["policy_sha256"],
-        "phases": payload["phases"],
-        "phases_evaluated": payload["phases_evaluated"],
-        "blocked_at_phase": payload["blocked_at_phase"],
-        "release_evidence": payload["release_evidence"],
-        "evidence_sha256": payload["evidence_sha256"],
+        **{
+            field: copy.deepcopy(payload[field])
+            for field in _GATE_BATTERY_ATTESTED_FIELDS
+        },
         "gate_outcomes_sha256": _canonical_sha256(payload["gates"]),
-        "signature_algorithm": UK_TERMINAL_GATE_SIGNATURE_ALGORITHM,
-        "signing_key_sha256": hashlib.sha256(signing_key).hexdigest(),
-        "signature": None,
     }
-    payload["attestation"] = attestation
-    attestation["signature"] = hmac.new(
-        signing_key, _canonical_json_bytes(payload), hashlib.sha256
-    ).hexdigest()
 
 
 def _gate_battery_payload(
     *,
     release_id: str,
     calibration_diagnostics_sha256: str,
-    signing_key: bytes = TEST_UK_TERMINAL_GATE_SIGNING_KEY_BYTES,
 ) -> tuple[dict, dict[str, str]]:
-    """A fully-armed, all-passing, signed schema-4 battery report."""
+    """A fully-armed, all-passing schema-4 battery report."""
 
     stage_names = [
         "frs_spine",
@@ -1445,6 +1331,7 @@ def _gate_battery_payload(
         "uk_stage_lcfs_consumption_excise_quantities": "lcfs_consumption",
         "uk_stage_lcfs_consumption_gambling_participation": "lcfs_consumption",
         "uk_stage_lcfs_consumption_basis": "lcfs_consumption",
+        "uk_stage_lcfs_consumption_decile_fit": "lcfs_consumption",
         "uk_stage_nts_bus_travel_support": "nts_bus_travel",
         "uk_stage_nts_bus_travel_facts": "nts_bus_travel",
         "uk_stage_etb_vat_support": "etb_vat",
@@ -1469,7 +1356,7 @@ def _gate_battery_payload(
         "uk_stage_cgt_incidence_anchor_composition": "cgt_incidence_anchor",
         "uk_stage_salary_sacrifice_realization": "salary_sacrifice",
         "uk_stage_student_loans_realization": "student_loans",
-        "uk_stage_regional_home_values_ranking": "regional_home_values",
+        "uk_stage_area_home_values_ranking": "was_wealth",
         "uk_stage_property_purchases_fit": "property_purchases",
         "uk_stage_uc_legacy_closure_take_up_contract": "uc_legacy_closure_take_up",
         "uk_stage_frs_person_draws_apprentices": "frs_person_draws",
@@ -1478,6 +1365,11 @@ def _gate_battery_payload(
         "uk_stage_company_cars_invariants": "company_cars",
         "uk_stage_spi_employment_shell_fit": "spi_employment_shell",
         "uk_stage_aps_occupation_fit": "aps_occupation",
+        "uk_atomic_area_mapping_integrity": "atomic_area_assign",
+        "uk_spi_copy_area_mapping_integrity": "spi_copy_areas",
+        "uk_high_value_copy_area_mapping_integrity": "high_value_home_support",
+        "uk_copy_area_agreement": "cgt_residential_split",
+        "uk_council_tax_reduction_within_bill": "council_tax_localise",
         "uk_stage_frs_take_up_signal": "frs_take_up",
         "uk_stage_frs_person_draws_take_up_signal": "frs_person_draws",
         "uk_stage_frs_household_draws_take_up_signal": "frs_household_draws",
@@ -1518,17 +1410,38 @@ def _gate_battery_payload(
             }
         elif entry_id == "uk_calibration_reference_coverage":
             details = {"activated": 388, "resolved": 388, "matrix": 388}
+        elif entry_id == "uk_universal_credit_coverage":
+            details = {
+                "targets": ["dwp.uc.households", "obr.universal_credit"],
+                "max_abs_relative_error": 0.1,
+                "targets_checked": 2,
+                "relative_errors": {
+                    "dwp.uc.households@2025": 0.02,
+                    "obr.universal_credit@2025": -0.03,
+                },
+                "failing_targets": {},
+                "missing_targets": [],
+            }
         elif entry_id == "uk_cgt_projection_entrants":
             details = {
                 "max_entrants": 41_000.0,
                 "worst_year": 2030,
                 "bound": 73_000.0,
             }
-        elif entry_id.startswith("uk_local_") or entry_id in UK_DIAGNOSTIC_ENTRY_IDS:
+        elif (
+            entry_id in contract._UK_DENSE_GATE_ENTRY_IDS
+            or entry_id in UK_DIAGNOSTIC_ENTRY_IDS
+        ):
             # Local candidate gates are explicitly excluded from national
             # certification, and the microcosm#1240 high-value homes gates are
             # report-only; this full-report fixture needs only their
-            # authenticated envelope, not candidate-only evidence details.
+            # envelope, not candidate-only evidence details.
+            # (uk_local_authority_enum_domain is a spine gate, not one of
+            # them, whatever its prefix, microcosm#931.)
+            details = {}
+        elif gate == "spine_agreement":
+            # The spine's ladder gate (microcosm#931): the contract checks no
+            # detail of it, so the fixture needs only its envelope.
             details = {}
         elif gate == "stage_health":
             details = {
@@ -1541,8 +1454,8 @@ def _gate_battery_payload(
             "gate": gate,
             "phase": phase,
             # PR #870 review: every entry is release-blocking, the local fit and
-            # weight gates included; the two microcosm#1240 diagnostics are the
-            # only report-only entries.
+            # weight gates included; the microcosm#1240 diagnostics and the
+            # microcosm#1717 decile fit are the only report-only entries.
             "criticality": (
                 "diagnostic"
                 if entry_id in UK_DIAGNOSTIC_ENTRY_IDS
@@ -1603,6 +1516,7 @@ def _gate_battery_payload(
         "country": "uk",
         "release_id": release_id,
         "release_candidate": True,
+        "synthetic_smoke": False,
         "spec_fingerprint": UK_GATE_BATTERY_SPEC_FINGERPRINT,
         "gates_manifest_sha256": UK_GATE_BATTERY_GATES_MANIFEST_SHA256,
         "phases": ["preflight", "assembled", "transferred", "terminal"],
@@ -1616,38 +1530,23 @@ def _gate_battery_payload(
         },
         "evidence_sha256": evidence,
     }
-    _resign_gate_battery(payload, signing_key=signing_key)
+    _refresh_gate_battery_attestation(payload)
     return payload, evidence
 
 
-def _upgrade_release_to_gate_battery(directory: Path) -> dict:
-    """Swap a fixture release's schema-3 report for a valid schema-4 one."""
-
-    payload, evidence = _gate_battery_payload(
-        release_id=UK_EXACT_K_RELEASE_ID,
-        calibration_diagnostics_sha256=_sha256(
-            directory / "calibration_diagnostics.json"
-        ),
-    )
-    build_path = directory / "build_manifest.json"
-    build = json.loads(build_path.read_text())
-    build["terminal_gate_evidence"] = evidence
-    build_path.write_text(json.dumps(build))
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
-    return payload
-
-
 def _write_battery_release(tmp_path: Path) -> tuple[Path, dict]:
+    """A green exact-k release and its schema-4 report, read back from the
+    directory, so an edit to the body leaves the attestation as written."""
+
     directory = _write_uk_release_dir(tmp_path, UK_EXACT_K_RELEASE_ID, tier="frs")
-    payload = _upgrade_release_to_gate_battery(directory)
+    payload = json.loads((directory / UK_TERMINAL_GATE_REPORT_FILE).read_text())
     return directory, payload
 
 
-def _rewrite_battery_report(
-    directory: Path, payload: dict, *, resign: bool = True
-) -> None:
-    if resign:
-        _resign_gate_battery(payload)
+def _rewrite_battery_report(directory: Path, payload: dict) -> None:
+    """Write an edited report with its attestation rebuilt from the body."""
+
+    _refresh_gate_battery_attestation(payload)
     _write_terminal_and_refresh_manifest_hashes(directory, payload)
 
 
@@ -1727,7 +1626,7 @@ def _write_uk_release_dir(
     if release_id.startswith("populace-uk-") and release_id.endswith(
         f"-k{UK_RECORD_COUNT}"
     ):
-        terminal_payload, terminal_evidence = _terminal_gate_payload(
+        terminal_payload, terminal_evidence = _gate_battery_payload(
             release_id=release_id,
             calibration_diagnostics_sha256=_sha256(diagnostics_path),
         )
@@ -1775,50 +1674,102 @@ def _copy_real_uk_june_release(tmp_path: Path) -> Path:
     return directory
 
 
+#: The evidence file of each certification part in a national release.
+UK_CERTIFICATION_PART_FILES = {
+    "spine": "spine_gates.json",
+    "calibration_seam": UK_TERMINAL_GATE_REPORT_FILE,
+    "release_cut": "release_cut_gates.json",
+}
+UK_CERTIFICATION_SCORE_RECEIPT_FILE = "score_vs_reference.json"
+UK_CERTIFICATION_REFORM_VALIDATION_FILE = "reform_validation.json"
+UK_RELEASE_CERTIFICATION_FILE = "release_certification.json"
+
+
+def _uk_national_certification(
+    directory: Path, *, score_receipt_sha256: str | None = None
+) -> dict:
+    """The green certification of a national fixture directory's files.
+
+    It records each part report's, the score receipt's and the reform
+    validation's SHA-256 from the local bytes, and names the release
+    manifest's national dataset as the candidate.
+    """
+
+    release = json.loads((directory / "release_manifest.json").read_text())
+    dataset = release["artifacts"][release["default_datasets"]["national"]]
+    if score_receipt_sha256 is None:
+        score_receipt_sha256 = _sha256(directory / UK_CERTIFICATION_SCORE_RECEIPT_FILE)
+    return _green_uk_certification(
+        release_id=UK_NATIONAL_RELEASE_ID,
+        diagnostics_sha256=_sha256(directory / "calibration_diagnostics.json"),
+        part_shas={
+            part: _sha256(directory / filename)
+            for part, filename in UK_CERTIFICATION_PART_FILES.items()
+        },
+        score_receipt_sha256=score_receipt_sha256,
+        reform_validation_sha256=_sha256(
+            directory / UK_CERTIFICATION_REFORM_VALIDATION_FILE
+        ),
+        candidate_filename=dataset["path"],
+        candidate_sha256=dataset["sha256"],
+    )
+
+
+def _write_uk_national_certification(directory: Path, certification: dict) -> None:
+    """Write ``release_certification.json`` and list it, and each file it
+    certifies, in the release manifest with its SHA-256."""
+
+    (directory / UK_RELEASE_CERTIFICATION_FILE).write_text(json.dumps(certification))
+    release_path = directory / "release_manifest.json"
+    release = json.loads(release_path.read_text())
+    for filename in (
+        UK_RELEASE_CERTIFICATION_FILE,
+        *UK_CERTIFICATION_PART_FILES.values(),
+        UK_CERTIFICATION_SCORE_RECEIPT_FILE,
+        UK_CERTIFICATION_REFORM_VALIDATION_FILE,
+    ):
+        entry = release["artifacts"].setdefault(
+            Path(filename).stem,
+            {
+                "kind": "diagnostics",
+                "path": filename,
+                "repo_id": "policyengine/populace-uk-private",
+                "revision": UK_EXACT_K_RELEASE_ID,
+            },
+        )
+        entry["sha256"] = _sha256(directory / filename)
+    release_path.write_text(json.dumps(release))
+
+
 def _write_uk_national_release_dir(tmp_path: Path) -> Path:
     """Build the national fixture from the green exact-k shape.
 
     The national release publishes each build into its own folder, so the
-    fixture's manifests name the release and the build in that layout.
+    fixture's manifests name the release and the build in that layout. The
+    certification names the release manifest's national dataset, and the
+    release manifest lists the certification and each file it certifies with
+    its SHA-256.
     """
 
     directory = _write_uk_release_dir(tmp_path, UK_EXACT_K_RELEASE_ID, tier="frs")
     national = directory.with_name(UK_NATIONAL_RELEASE_ID)
     directory.replace(national)
 
-    release_path = national / "release_manifest.json"
-    release = json.loads(release_path.read_text())
-
-    # The certification signs the evidence copies' actual bytes: the seam
-    # report already sits in the directory (terminal_gates.json from the
-    # exact-k shape); the other three are written here so every signed digest
-    # binds to a real local file.
+    # The certification records the evidence copies' SHA-256 digests: the
+    # seam report already sits in the directory (terminal_gates.json from the
+    # exact-k shape); the other three are written here so every recorded
+    # digest binds to a real local file.
     (national / "spine_gates.json").write_text(json.dumps({"fixture": "spine"}))
     (national / "release_cut_gates.json").write_text(
         json.dumps({"fixture": "release_cut"})
     )
-    (national / "score_vs_reference.json").write_text(json.dumps({"fixture": "score"}))
-    certification = _green_uk_certification(
-        TEST_UK_TERMINAL_GATE_SIGNING_KEY_BYTES,
-        release_id=UK_NATIONAL_RELEASE_ID,
-        diagnostics_sha256=_sha256(national / "calibration_diagnostics.json"),
-        part_shas={
-            "spine": _sha256(national / "spine_gates.json"),
-            "calibration_seam": _sha256(national / "terminal_gates.json"),
-            "release_cut": _sha256(national / "release_cut_gates.json"),
-        },
-        score_receipt_sha256=_sha256(national / "score_vs_reference.json"),
+    (national / UK_CERTIFICATION_SCORE_RECEIPT_FILE).write_text(
+        json.dumps({"fixture": "score"})
     )
-    certification_path = national / "release_certification.json"
-    certification_path.write_text(json.dumps(certification))
-    release["artifacts"]["release_certification"] = {
-        "kind": "diagnostics",
-        "path": "release_certification.json",
-        "repo_id": "policyengine/populace-uk-private",
-        "revision": UK_EXACT_K_RELEASE_ID,
-        "sha256": _sha256(certification_path),
-    }
-    release_path.write_text(json.dumps(release))
+    (national / UK_CERTIFICATION_REFORM_VALIDATION_FILE).write_text(
+        json.dumps({"fixture": "reform_validation"})
+    )
+    _write_uk_national_certification(national, _uk_national_certification(national))
     return to_build_folder_layout(national, build=UK_NATIONAL_BUILD)
 
 
@@ -2442,19 +2393,6 @@ def test_real_june_release_validates_with_legacy_schema_and_selector_shapes(
     )
 
 
-@pytest.mark.parametrize(
-    ("release_id", "line"),
-    [
-        (UK_NATIONAL_RELEASE_ID, "national"),
-        ("microcosm-uk-2024-25-local-k55000", "local-k55000"),
-        ("microcosm-uk-2024-25-dense", None),
-        (UK_RELEASE_ID, None),
-    ],
-)
-def test_line_for_release_id(release_id: str, line: str | None) -> None:
-    assert contract.line_for_release_id(release_id) == line
-
-
 def test_uk_national_release_dir_validates(tmp_path: Path) -> None:
     validate_release_dir(_write_uk_national_release_dir(tmp_path))
 
@@ -2504,12 +2442,14 @@ def test_uk_national_release_requires_policyengine_uk_model_pin(
     [
         (UK_NATIONAL_RELEASE_ID, True),
         ("microcosm-uk-2024-25-dense", True),
-        ("microcosm-uk-2024-25-local-k55000", True),
+        # No registry entry names a UK local-area release (microcosm#1586).
+        ("microcosm-uk-2024-25-local-k55000", False),
         (US_NATIONAL_RELEASE, True),
         (US_LOCAL_RELEASE, True),
         (US_RECEIPT_DONOR_RELEASE, True),
         (US_EVIDENCE_RELEASE, True),
         (US_ANNUAL_RELEASE, True),
+        (US_LOCAL_ANNUAL_RELEASE, True),
         # A US build ID names a build, not a release; its tagged layout stays
         # for the builds that keep only their tag.
         (RELEASE_ID, False),
@@ -2528,32 +2468,43 @@ def test_publishes_to_build_folder_names_the_uk_and_us_releases(
 
 
 def test_the_us_releases_have_their_roles_and_dataset_files() -> None:
-    """The US repository's five releases, each with its role in
+    """The US repository's six releases, each with its role in
     ``releases.json`` and the dataset file its new builds declare: national
     builds of every kind in the default release, ACS builds in the local
-    release, and receipt-qualified donors, evidence-tier builds and annual
-    projections of a national build in releases of their own, which are never
-    the default."""
+    release, and receipt-qualified donors, evidence-tier builds, annual
+    projections of a national build and annual projections of a local-area
+    build in releases of their own, which are never the default."""
     assert contract.US_RELEASES == {
         US_NATIONAL_RELEASE: "national",
         US_LOCAL_RELEASE: "local_area",
         US_RECEIPT_DONOR_RELEASE: "national",
         US_EVIDENCE_RELEASE: "national",
         US_ANNUAL_RELEASE: "national",
+        US_LOCAL_ANNUAL_RELEASE: "local_area",
     }
     assert contract.US_ANNUAL_RELEASE_ID == US_ANNUAL_RELEASE
+    assert contract.US_LOCAL_ANNUAL_RELEASE_ID == US_LOCAL_ANNUAL_RELEASE
+    assert contract.US_ANNUAL_BASE_RELEASES == {
+        US_ANNUAL_RELEASE: US_NATIONAL_RELEASE,
+        US_LOCAL_ANNUAL_RELEASE: US_LOCAL_RELEASE,
+    }
     assert contract.US_RELEASE_DATASET_FILES == {
         US_NATIONAL_RELEASE: "microcosm_us_2024.h5",
         US_LOCAL_RELEASE: "microcosm_us_2024_acs_local.h5",
         US_RECEIPT_DONOR_RELEASE: "microcosm_us_2024_receipt_qualified.h5",
         US_EVIDENCE_RELEASE: "microcosm_us_2024.h5",
         US_ANNUAL_RELEASE: "microcosm_us_2024.h5",
+        US_LOCAL_ANNUAL_RELEASE: "microcosm_us_2024_acs_local.h5",
     }
     # An annual build's base-year H5 keeps its base build's file name, which
     # is the old one for a build the switch moved.
     assert contract.US_ANNUAL_BASE_DATASET_FILES == (
         "microcosm_us_2024.h5",
         "populace_us_2024.h5",
+    )
+    assert contract.US_LOCAL_ANNUAL_BASE_DATASET_FILES == (
+        "microcosm_us_2024_acs_local.h5",
+        "populace_us_2024_acs_local.h5",
     )
     assert set(contract.US_RELEASES.values()) <= set(contract.RELEASE_ROLES.values())
     assert not hasattr(contract, "PROPOSED_US_RELEASES")
@@ -2567,6 +2518,7 @@ def test_the_us_releases_have_their_roles_and_dataset_files() -> None:
         (US_RECEIPT_DONOR_RELEASE, True),
         (US_EVIDENCE_RELEASE, True),
         (US_ANNUAL_RELEASE, True),
+        (US_LOCAL_ANNUAL_RELEASE, True),
         (RELEASE_ID, True),
         ("populace-us-2024-buildo-acs-local-abc1234-20260723T000000Z", True),
         ("microcosm-us-2024-stacked-abc1234-20261101T000000Z", False),
@@ -2624,7 +2576,398 @@ def _rewrite_release_manifest(release_dir: Path, rewrite) -> None:
 
 
 def test_a_us_national_build_folder_release_validates(release_dir: Path) -> None:
-    validate_release_dir(_as_us_build_folder_release(release_dir))
+    national = _as_us_build_folder_release(release_dir)
+    write_us_release_certification(national)
+
+    assert _contract_failures(national) == []
+
+
+# --- The shared certification record of a US build (tracker task 7b · 6) ---
+#
+# Certification writes release_certification.json into each US national and
+# evidence build's folder, and the release manifest lists it. A build
+# certified before the record existed carries a 'certification' block in
+# both manifests instead, which the contract accepts until no such build
+# remains.
+
+OTHER_US_BUILD = "populace-us-2024-0000000-20260101"
+
+
+def _add_old_certification_block(directory: Path, manifest: str) -> None:
+    """Add the block the US builder wrote into each manifest before the
+    shared record replaced it."""
+    _rewrite_document(
+        directory / manifest,
+        lambda document: document.update(
+            certification={
+                "tier": "certified",
+                "code": {
+                    "repository": "PolicyEngine/microcosm",
+                    "git_commit": GIT_COMMIT,
+                    "git_dirty": False,
+                },
+                "build_commit": GIT_COMMIT,
+                "changed_since_build": [],
+                "build_record": {"build": RELEASE_ID, "sha256": "e" * 64},
+            }
+        ),
+    )
+
+
+def test_a_us_national_release_without_a_certification_is_refused(
+    release_dir: Path,
+) -> None:
+    national = _as_us_build_folder_release(release_dir)
+
+    failures = _contract_failures(national)
+
+    assert any(
+        failure.startswith("release_certification.json is missing")
+        for failure in failures
+    ), failures
+
+
+def test_a_us_build_certified_before_the_record_carries_the_block_in_both_manifests(
+    release_dir: Path,
+) -> None:
+    national = _as_us_build_folder_release(release_dir)
+
+    _add_old_certification_block(national, "build_manifest.json")
+    assert any(
+        failure.startswith("release_certification.json is missing")
+        for failure in _contract_failures(national)
+    )
+    _add_old_certification_block(national, "release_manifest.json")
+    assert _contract_failures(national) == []
+
+
+def _uk_part_of_a_record() -> dict:
+    return {
+        "candidate_name": "microcosm_uk_2024_25",
+        "parent_spine": {"sha256": "8" * 64},
+        "since_baseline": {},
+        "parts": {},
+        "spec": {},
+        "doctrine": {},
+        "diagnostics_sha256": "a" * 64,
+        "score_evaluation": {},
+        "exclusions_evaluated_on": "2026-12-07",
+    }
+
+
+def _certify_as_uk(record: dict) -> None:
+    record["country"] = "uk"
+    del record["us"]
+    record["uk"] = _uk_part_of_a_record()
+
+
+def _write_an_unlisted_check(directory: Path, record: dict) -> None:
+    (directory / "unlisted_check.json").write_text("{}")
+    record["checks"]["unlisted_check"] = {
+        "filename": "unlisted_check.json",
+        "sha256": _sha256(directory / "unlisted_check.json"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            lambda directory, record: record.update(build=OTHER_US_BUILD),
+            f"build {OTHER_US_BUILD!r} is not the build the manifests name",
+        ),
+        (
+            lambda directory, record: record.update(release=US_ANNUAL_RELEASE),
+            f"release {US_ANNUAL_RELEASE!r} is not the release under validation",
+        ),
+        (
+            lambda directory, record: _certify_as_uk(record),
+            "country 'uk' is not the release's country ('us')",
+        ),
+        (
+            lambda directory, record: record.update(
+                tier="evidence",
+                us={
+                    **record["us"],
+                    "evidence_failure_owners": US_EVIDENCE_FAILURE_OWNERS,
+                },
+            ),
+            f"tier 'evidence' is not the tier of {US_NATIONAL_RELEASE!r} ('certified')",
+        ),
+        (
+            lambda directory, record: record["dataset"].update(sha256="0" * 64),
+            "dataset.sha256 must equal the release manifest's national dataset",
+        ),
+        (
+            lambda directory, record: record["checks"]["us_source_coverage"].update(
+                sha256="0" * 64
+            ),
+            "does not match the certification's checks.us_source_coverage.sha256",
+        ),
+        (
+            lambda directory, record: record["checks"]["us_source_coverage"].update(
+                sha256="0" * 64
+            ),
+            "release_manifest.json lists 'us_source_coverage.json' with a sha256 "
+            "digest other than the one release_certification.json records",
+        ),
+        (
+            _write_an_unlisted_check,
+            "release_manifest.json must list 'unlisted_check.json'",
+        ),
+        (
+            lambda directory, record: record["checks"].update(
+                absent={"filename": "absent.json", "sha256": "1" * 64}
+            ),
+            "records checks.absent but the release directory is missing 'absent.json'",
+        ),
+        (
+            lambda directory, record: record["checks"].update(
+                source_coverage=record["checks"].pop("us_source_coverage")
+            ),
+            "checks.source_coverage names 'us_source_coverage.json', which "
+            "release_manifest.json lists under 'us_source_coverage'",
+        ),
+        (
+            lambda directory, record: record.update(certified=False),
+            "release_certification.json certified must be true",
+        ),
+        (
+            lambda directory, record: record.pop("us"),
+            "missing ['us']",
+        ),
+    ],
+    ids=[
+        "build",
+        "release",
+        "country",
+        "tier",
+        "dataset",
+        "check_file_bytes",
+        "check_listing",
+        "unlisted_check",
+        "missing_check_file",
+        "check_key",
+        "certified",
+        "fields",
+    ],
+)
+def test_a_us_record_must_describe_its_release(
+    release_dir: Path, change, expected: str
+) -> None:
+    national = _as_us_build_folder_release(release_dir)
+    write_us_release_certification(national, lambda record: change(national, record))
+
+    failures = _contract_failures(national)
+
+    assert any(expected in failure for failure in failures), failures
+
+
+def test_the_build_checks_record_every_override_the_certification_record_lists(
+    release_dir: Path,
+) -> None:
+    """Certification gives the build checks the overrides it records, and
+    upload, which runs those checks for a build whose certification's checks
+    refused it, records them with its own, so the build manifest's
+    build_checks list every override the build was given. The build checks
+    run the contract before they write their record, so a build manifest
+    without one is not compared."""
+    national = _as_us_build_folder_release(release_dir)
+    write_us_release_certification(
+        national, lambda record: record.update(overrides=["--allow-missing-staging"])
+    )
+    assert _contract_failures(national) == []
+
+    def record_the_build_checks(overrides: list[str]):
+        def update(manifest: dict) -> None:
+            manifest["build_checks"] = {
+                "schema_version": 1,
+                "build": manifest["build"],
+                "command": "microcosm-publish-release-build",
+                "overrides": overrides,
+            }
+
+        return update
+
+    _rewrite_document(national / "build_manifest.json", record_the_build_checks([]))
+    failures = _contract_failures(national)
+    assert len(failures) == 1, failures
+    assert (
+        "build_manifest.json build_checks.overrides lacks --allow-missing-staging, "
+        "which release_certification.json lists"
+    ) in failures[0]
+
+    _rewrite_document(
+        national / "build_manifest.json",
+        record_the_build_checks(
+            ["--allow-incomplete-reform-validation", "--allow-missing-staging"]
+        ),
+    )
+    assert _contract_failures(national) == []
+
+
+def test_a_us_record_must_name_each_check_report_the_release_lists(
+    release_dir: Path,
+) -> None:
+    """The release manifest lists each check report of the US check set that
+    the build wrote, and the record names every one, under the same artifact
+    key with the same file name; the listing check holds it to the same
+    SHA-256."""
+    national = _as_us_build_folder_release(release_dir)
+    write_us_release_certification(
+        national, lambda record: record["checks"].pop("us_source_coverage")
+    )
+
+    assert _contract_failures(national) == [
+        "release_certification.json checks must name 'us_source_coverage', the "
+        "check report release_manifest.json lists as 'us_source_coverage.json': "
+        "a US record names every check report of the US check set that the "
+        "release ships."
+    ]
+
+
+def _list_a_reform_validation(directory: Path) -> None:
+    """Ship reform validation, as a US build that ran it does: the file, and
+    the release manifest's entry for it under its artifact key."""
+    path = directory / "reform_validation.json"
+    path.write_text("{}")
+
+    def list_it(manifest: dict) -> None:
+        entry = dict(manifest["artifacts"]["us_source_coverage"])
+        entry.update(path=path.name, sha256=_sha256(path))
+        if "role" in entry:
+            entry["role"] = "reform_validation"
+        manifest["artifacts"]["reform_validation"] = entry
+
+    _rewrite_release_manifest(directory, list_it)
+
+
+def test_a_us_record_must_name_the_reform_validation_the_release_lists(
+    release_dir: Path,
+) -> None:
+    national = _as_us_build_folder_release(release_dir)
+    _list_a_reform_validation(national)
+    write_us_release_certification(
+        national, lambda record: record.update(reform_validation=None)
+    )
+
+    assert _contract_failures(national) == [
+        "release_certification.json reform_validation must name "
+        "'reform_validation.json', which release_manifest.json lists; got None."
+    ]
+
+
+def _list_a_comparison_scorecard(directory: Path) -> None:
+    """Ship the comparison's scorecard, as a US build that certification
+    scored against a build of the national release does (microcosm#1889):
+    the file, and the release manifest's entry for it under its artifact
+    key."""
+    path = directory / "us_certification_comparison.json"
+    path.write_text("{}")
+
+    def list_it(manifest: dict) -> None:
+        entry = dict(manifest["artifacts"]["us_source_coverage"])
+        entry.update(path=path.name, sha256=_sha256(path))
+        if "role" in entry:
+            entry["role"] = "us_certification_comparison"
+        manifest["artifacts"]["us_certification_comparison"] = entry
+
+    _rewrite_release_manifest(directory, list_it)
+
+
+def test_a_us_record_names_the_comparison_scorecard_the_release_lists(
+    release_dir: Path,
+) -> None:
+    """The record names the scorecard in its comparison, never in checks."""
+    national = _as_us_build_folder_release(release_dir)
+    _list_a_comparison_scorecard(national)
+    record = write_us_release_certification(national)
+
+    assert "us_certification_comparison" not in record["checks"]
+    assert _contract_failures(national) == []
+
+
+def test_a_us_record_must_name_the_comparison_scorecard_the_release_lists(
+    release_dir: Path,
+) -> None:
+    national = _as_us_build_folder_release(release_dir)
+    _list_a_comparison_scorecard(national)
+
+    def drop_the_comparison(record: dict) -> None:
+        record["checks"].pop("us_certification_comparison", None)
+        record.update(comparison=None)
+        record["us"].update(comparison_summary=None)
+
+    write_us_release_certification(national, drop_the_comparison)
+
+    assert _contract_failures(national) == [
+        "release_certification.json comparison.report must name "
+        "'us_certification_comparison.json', which release_manifest.json "
+        "lists; got None."
+    ]
+
+
+def test_a_us_record_must_name_the_dataset_file_the_release_ships(
+    release_dir: Path,
+) -> None:
+    """The record's dataset is the release manifest's national dataset: the
+    same file name as well as the same SHA-256."""
+    national = _as_us_build_folder_release(release_dir)
+    manifest = json.loads((national / "release_manifest.json").read_text())
+    dataset_key = manifest["default_datasets"]["national"]
+    shipped = manifest["artifacts"][dataset_key]["path"]
+    write_us_release_certification(
+        national, lambda record: record["dataset"].update(filename="other.h5")
+    )
+
+    assert _contract_failures(national) == [
+        f"release_certification.json dataset.filename must name {shipped!r}, the "
+        f"release manifest's national dataset ({dataset_key!r}); got 'other.h5'."
+    ]
+
+
+def test_the_release_manifest_must_list_the_us_record(release_dir: Path) -> None:
+    national = _as_us_build_folder_release(release_dir)
+    write_us_release_certification(national)
+    _rewrite_release_manifest(
+        national, lambda manifest: manifest["artifacts"].pop("release_certification")
+    )
+
+    assert _contract_failures(national) == [
+        "release_manifest.json must list 'release_certification.json' with its "
+        "sha256 digest; the certification is bound to the release by those "
+        "digests."
+    ]
+
+
+def test_the_record_requirement_can_be_lifted_for_a_published_parent(
+    release_dir: Path,
+) -> None:
+    """A compatibility recertification replays its parent's contract, and a
+    parent published before either format of certification carries neither.
+    A record that is present is still checked."""
+
+    assert "require_certification_record" in (
+        inspect.signature(validate_release_dir).parameters
+    )
+
+    def failures_without_the_requirement(directory: Path) -> list[str]:
+        try:
+            validate_release_dir(directory, require_certification_record=False)
+        except ReleaseContractError as refusal:
+            return list(refusal.failures)
+        return []
+
+    national = _as_us_build_folder_release(release_dir)
+    assert failures_without_the_requirement(national) == []
+
+    write_us_release_certification(
+        national, lambda record: record.update(build=OTHER_US_BUILD)
+    )
+    assert any(
+        "is not the build the manifests name" in failure
+        for failure in failures_without_the_requirement(national)
+    )
 
 
 def test_a_us_build_folder_release_must_declare_its_source_coverage(
@@ -2906,21 +3249,22 @@ def test_uk_national_build_folder_artifact_paths_are_bare_file_names(
     assert "artifact 'release_certification' path" in _uk_national_failures(directory)
 
 
-def test_uk_national_release_binds_signed_evidence_bytes(tmp_path: Path) -> None:
-    # Rewriting a copied part report must refuse: the certification signs the
-    # evidence bytes, not just the digest fields' shapes.
+def test_uk_national_release_binds_recorded_evidence_bytes(tmp_path: Path) -> None:
+    # Rewriting a copied part report must refuse: the certification records
+    # the evidence bytes' digests, not just the digest fields' shapes.
     directory = _write_uk_national_release_dir(tmp_path)
     (directory / "release_cut_gates.json").write_text(
         json.dumps({"fixture": "tampered"})
     )
 
     with pytest.raises(
-        ReleaseContractError, match="does not match the certification's signed"
+        ReleaseContractError,
+        match=r"does not match the certification's parts\.release_cut\.sha256",
     ):
         validate_release_dir(directory)
 
 
-def test_uk_national_release_requires_signed_evidence_files(tmp_path: Path) -> None:
+def test_uk_national_release_requires_recorded_evidence_files(tmp_path: Path) -> None:
     directory = _write_uk_national_release_dir(tmp_path)
     (directory / "terminal_gates.json").unlink()
 
@@ -2928,34 +3272,155 @@ def test_uk_national_release_requires_signed_evidence_files(tmp_path: Path) -> N
         validate_release_dir(directory)
 
 
+def test_uk_national_release_requires_the_reform_validation(tmp_path: Path) -> None:
+    directory = _write_uk_national_release_dir(tmp_path)
+    (directory / "reform_validation.json").unlink()
+
+    with pytest.raises(ReleaseContractError, match="missing 'reform_validation.json'"):
+        validate_release_dir(directory)
+
+
+def test_uk_national_release_binds_the_reform_validation_bytes(tmp_path: Path) -> None:
+    directory = _write_uk_national_release_dir(tmp_path)
+    (directory / "reform_validation.json").write_text(
+        json.dumps({"fixture": "rescored"})
+    )
+
+    with pytest.raises(
+        ReleaseContractError,
+        match=r"does not match the certification's reform_validation\.sha256",
+    ):
+        validate_release_dir(directory)
+
+
+def test_uk_release_certification_names_the_reform_validation() -> None:
+    certification = _green_uk_certification()
+    del certification["reform_validation"]
+    assert any(
+        "exactly the certification fields" in line
+        for line in _certification_failures(certification)
+    )
+    for broken in (
+        {"filename": "reforms.json"},
+        {"reform_ids": []},
+        {"reform_ids": ["uk_basic_rate_plus_1p", 7]},
+        {"extra": True},
+    ):
+        certification = _green_uk_certification()
+        certification["reform_validation"].update(broken)
+        assert any(
+            "reform_validation must name" in line
+            for line in _certification_failures(certification)
+        ), broken
+
+
 def test_uk_national_release_refuses_unbindable_score_digest(
     tmp_path: Path,
 ) -> None:
-    # score_receipt.sha256 is the one signed digest outside the shape-checked
-    # parts block: a malformed value must refuse the binding, never skip it.
+    # score_receipt.sha256 is the one recorded digest outside the
+    # shape-checked parts block: a malformed value must refuse the binding,
+    # never skip it.
     directory = _write_uk_national_release_dir(tmp_path)
-    certification = _green_uk_certification(
-        TEST_UK_TERMINAL_GATE_SIGNING_KEY_BYTES,
-        release_id=UK_NATIONAL_RELEASE_ID,
-        diagnostics_sha256=_sha256(directory / "calibration_diagnostics.json"),
-        part_shas={
-            "spine": _sha256(directory / "spine_gates.json"),
-            "calibration_seam": _sha256(directory / "terminal_gates.json"),
-            "release_cut": _sha256(directory / "release_cut_gates.json"),
-        },
-        score_receipt_sha256="not-a-digest",
+    _write_uk_national_certification(
+        directory,
+        _uk_national_certification(directory, score_receipt_sha256="not-a-digest"),
     )
-    certification_path = directory / "release_certification.json"
-    certification_path.write_text(json.dumps(certification))
-    release_path = directory / "release_manifest.json"
-    release = json.loads(release_path.read_text())
-    release["artifacts"]["release_certification"]["sha256"] = _sha256(
-        certification_path
-    )
-    release_path.write_text(json.dumps(release))
 
     with pytest.raises(ReleaseContractError, match=r"score_receipt\.sha256 is not a"):
         validate_release_dir(directory)
+
+
+def test_no_gate_signing_key_registry_ships() -> None:
+    import importlib.util
+
+    assert importlib.util.find_spec("microcosm.data.gate_signing_keys") is None
+
+
+def test_uk_national_certification_needs_no_signature(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Schema 3 drops the signature: the release key is read nowhere."""
+
+    for variable in (
+        "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY",
+        "POPULACE_UK_TERMINAL_GATE_SIGNING_KEY",
+    ):
+        monkeypatch.delenv(variable, raising=False)
+    directory = _write_uk_national_release_dir(tmp_path)
+    certification = json.loads((directory / "release_certification.json").read_text())
+    certification.pop("attestation", None)
+    certification["schema_version"] = 4
+    failures: list[str] = []
+
+    contract._check_uk_release_certification(
+        certification,
+        release_id=UK_NATIONAL_RELEASE_ID,
+        calibration_diagnostics_sha256=None,
+        failures=failures,
+    )
+
+    assert failures == []
+
+
+def test_uk_national_certification_names_the_manifest_dataset(
+    tmp_path: Path,
+) -> None:
+    """The certified file must be the dataset the release manifest lists."""
+
+    directory = _write_uk_national_release_dir(tmp_path)
+    release = json.loads((directory / "release_manifest.json").read_text())
+    dataset = release["artifacts"][release["default_datasets"]["national"]]
+    certification_path = directory / "release_certification.json"
+
+    def certify_another_file(certification: dict) -> None:
+        certification["candidate"]["filename"] = dataset["path"]
+        certification["candidate"]["sha256"] = "e" * 64
+
+    _rewrite_document(certification_path, certify_another_file)
+
+    def refresh(release: dict) -> None:
+        release["artifacts"]["release_certification"]["sha256"] = _sha256(
+            certification_path
+        )
+
+    _rewrite_document(directory / "release_manifest.json", refresh)
+
+    assert (
+        "candidate.sha256 must equal the release manifest's national dataset"
+        in _uk_national_failures(directory)
+    )
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "release_certification.json",
+        "spine_gates.json",
+        "terminal_gates.json",
+        "release_cut_gates.json",
+        "score_vs_reference.json",
+        "reform_validation.json",
+    ],
+)
+def test_uk_national_manifest_lists_each_certified_file(
+    tmp_path: Path, filename: str
+) -> None:
+    """Each certified report's SHA-256 is in the release manifest."""
+
+    directory = _write_uk_national_release_dir(tmp_path)
+
+    def drop(release: dict) -> None:
+        release["artifacts"] = {
+            key: entry
+            for key, entry in release["artifacts"].items()
+            if entry.get("path") != filename
+        }
+
+    _rewrite_document(directory / "release_manifest.json", drop)
+
+    assert f"release_manifest.json must list {filename!r}" in (
+        _uk_national_failures(directory)
+    )
 
 
 def test_us_release_rejects_dash_suffixed_artifact_revision(
@@ -3071,133 +3536,18 @@ def test_exact_k_uk_release_rejects_sol_exported_nonzero_only_gates(
     )
 
 
-def test_exact_k_uk_release_rejects_sol_hand_composed_passing_parity_trio(
+def test_exact_k_uk_gate_battery_rejects_emptied_gate_details(
     tmp_path: Path,
 ) -> None:
-    """Even rehashed ``enforced:true`` raw parity gates are not an attestation."""
+    """Every declared entry id and a recomputed outcome digest are not
+    evidence: each entry's details must keep its gate's detail schema."""
 
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    path = directory / UK_TERMINAL_GATE_REPORT_FILE
-    payload = json.loads(path.read_text())
-    parity_names = ["export_surface", "target_surface", "target_fit"]
-    payload["gates"] = {
-        name: {"passed": True, "failures": [], "details": {}} for name in parity_names
-    }
-    payload["passed"] = True
-    payload["enforced"] = True
-    payload["attestation"]["evaluated_gates"] = parity_names
-    _refresh_terminal_gate_attestation(payload)
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
+    directory, payload = _write_battery_release(tmp_path)
+    for outcome in payload["gates"].values():
+        outcome["details"] = {}
+    _rewrite_battery_report(directory, payload)
 
-    with pytest.raises(ReleaseContractError) as excinfo:
-        validate_release_dir(directory)
-
-    failures = "\n".join(excinfo.value.failures)
-    assert "evaluated gate membership" in failures
-    assert "attestation.evaluated_gates" in failures
-
-
-def test_exact_k_uk_release_rejects_complete_public_hash_forgery(
-    tmp_path: Path,
-) -> None:
-    """All expected names plus reproducible public hashes are not evidence."""
-
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    path = directory / UK_TERMINAL_GATE_REPORT_FILE
-    payload = json.loads(path.read_text())
-    assert set(payload["gates"]) == {
-        *UK_ALWAYS_APPLICABLE_GATE_NAMES,
-        "weights_audit",
-        "export_surface",
-        "target_surface",
-        "target_fit",
-    }
-    for gate in payload["gates"].values():
-        gate["details"] = {}
-    _refresh_terminal_gate_attestation(payload)
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
-
-    with pytest.raises(ReleaseContractError) as excinfo:
-        validate_release_dir(directory)
-
-    failures = "\n".join(excinfo.value.failures)
-    assert "honest aggregator detail schema" in failures
-
-
-def test_exact_k_uk_release_rejects_complete_report_signed_by_untrusted_key(
-    tmp_path: Path,
-) -> None:
-    """Honest-shaped JSON and public digests cannot impersonate the signer."""
-
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    payload, evidence = _terminal_gate_payload(
-        release_id=UK_EXACT_K_RELEASE_ID,
-        calibration_diagnostics_sha256=_sha256(
-            directory / "calibration_diagnostics.json"
-        ),
-        signing_key=FORGED_UK_TERMINAL_GATE_SIGNING_KEY_BYTES,
-    )
-    build = json.loads((directory / "build_manifest.json").read_text())
-    assert build["terminal_gate_evidence"] == evidence
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
-
-    with pytest.raises(ReleaseContractError) as excinfo:
-        validate_release_dir(directory)
-
-    failures = "\n".join(excinfo.value.failures)
-    assert "does not identify the trusted release key" in failures
-    assert "does not authenticate the complete report" in failures
-
-
-def test_exact_k_uk_release_requires_out_of_band_verification_key(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    monkeypatch.delenv(UK_TERMINAL_GATE_SIGNING_KEY_ENV)
-
-    with pytest.raises(ReleaseContractError, match="verification requires"):
-        validate_release_dir(directory)
-
-
-@pytest.mark.parametrize(
-    ("encoded_key", "match"),
-    [
-        ("not-base64!", "must be valid base64"),
-        (base64.b64encode(b"x" * 31).decode(), "exactly 32 bytes"),
-    ],
-)
-def test_exact_k_uk_verifier_rejects_malformed_or_wrong_length_key(
-    tmp_path: Path,
-    monkeypatch,
-    encoded_key: str,
-    match: str,
-) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    monkeypatch.setenv(UK_TERMINAL_GATE_SIGNING_KEY_ENV, encoded_key)
-
-    with pytest.raises(ReleaseContractError, match=match):
-        validate_release_dir(directory)
+    assert "honest aggregator detail schema" in _battery_failures(directory)
 
 
 def test_exact_k_uk_release_rejects_unchanged_cross_id_report_bytes(
@@ -3230,11 +3580,13 @@ def test_exact_k_uk_release_rejects_unchanged_cross_id_report_bytes(
         validate_release_dir(sibling)
 
     failures = "\n".join(excinfo.value.failures)
-    assert "attestation.release_id must match the release being validated" in failures
-    assert "attestation.signature does not authenticate" not in failures
+    assert (
+        "terminal_gates.json release_id must match the release being validated"
+        in failures
+    )
 
 
-def test_exact_k_uk_attestation_binds_exact_calibration_diagnostics_bytes(
+def test_exact_k_uk_report_binds_exact_calibration_diagnostics_bytes(
     tmp_path: Path,
 ) -> None:
     directory = _write_uk_release_dir(
@@ -3254,23 +3606,18 @@ def test_exact_k_uk_attestation_binds_exact_calibration_diagnostics_bytes(
 
     with pytest.raises(
         ReleaseContractError,
-        match="attestation.calibration_diagnostics_sha256",
+        match="release_evidence.calibration_diagnostics_sha256 must match",
     ):
         validate_release_dir(directory)
 
 
-def test_exact_k_uk_release_rejects_aggregator_report_transplant(
+def test_exact_k_uk_gate_battery_rejects_another_datasets_weight_details(
     tmp_path: Path,
 ) -> None:
-    """A genuine four-row gate report cannot attest the k535080 fixture."""
+    """Weight details measured on a four-row dataset cannot describe the
+    k535080 fixture's diagnostics."""
 
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    path = directory / UK_TERMINAL_GATE_REPORT_FILE
-    payload = json.loads(path.read_text())
+    directory, payload = _write_battery_release(tmp_path)
     four_row_summary = {
         "n_records": 4,
         "positive_weight_records": 4,
@@ -3283,9 +3630,9 @@ def test_exact_k_uk_release_rejects_aggregator_report_transplant(
         "max_to_median_positive_weight": 1.0,
         "top_1pct_weight_share": 0.25,
     }
-    for name in ("weight_ess", "weight_ratio"):
-        payload["gates"][name]["details"].update(four_row_summary)
-    payload["gates"]["zero_weight_strata"]["details"].update(
+    for entry_id in ("uk_weight_ess", "uk_weight_ratio"):
+        payload["gates"][entry_id]["details"].update(four_row_summary)
+    payload["gates"]["uk_zero_weight_strata"]["details"].update(
         household_rows=4,
         zero_weight_rows=0,
         declared_strata=[
@@ -3296,390 +3643,164 @@ def test_exact_k_uk_release_rejects_aggregator_report_transplant(
             },
         ],
     )
-    _refresh_terminal_gate_attestation(payload)
-    build_path = directory / "build_manifest.json"
-    build = json.loads(build_path.read_text())
-    build["terminal_gate_evidence"] = dict(payload["attestation"]["evidence_sha256"])
-    build_path.write_text(json.dumps(build))
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
+    _rewrite_battery_report(directory, payload)
 
-    with pytest.raises(ReleaseContractError) as excinfo:
-        validate_release_dir(directory)
-
-    failures = "\n".join(excinfo.value.failures)
+    failures = _battery_failures(directory)
     assert "weight_ess'.details.n_records must match" in failures
     assert "weight_ratio'.details.n_records must match" in failures
     assert "zero_weight_strata.details.household_rows must match" in failures
 
 
-def test_exact_k_uk_release_rejects_rehashed_weight_observable_mutation(
+def test_exact_k_uk_gate_battery_rejects_a_changed_total_weight_detail(
     tmp_path: Path,
 ) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    path = directory / UK_TERMINAL_GATE_REPORT_FILE
-    payload = json.loads(path.read_text())
-    for name in ("weight_ess", "weight_ratio"):
-        payload["gates"][name]["details"]["total_weight"] = 1.0
-    _refresh_terminal_gate_attestation(payload)
-    build_path = directory / "build_manifest.json"
-    build = json.loads(build_path.read_text())
-    build["terminal_gate_evidence"] = dict(payload["attestation"]["evidence_sha256"])
-    build_path.write_text(json.dumps(build))
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
+    directory, payload = _write_battery_release(tmp_path)
+    for entry_id in ("uk_weight_ess", "uk_weight_ratio"):
+        payload["gates"][entry_id]["details"]["total_weight"] = 1.0
+    _rewrite_battery_report(directory, payload)
 
-    with pytest.raises(ReleaseContractError) as excinfo:
-        validate_release_dir(directory)
-
-    failures = "\n".join(excinfo.value.failures)
+    failures = _battery_failures(directory)
     assert "weight_ess'.details.total_weight must match" in failures
     assert "weight_ratio'.details.total_weight must match" in failures
-    assert "release_dataset evidence digest" in failures
 
 
-@pytest.mark.parametrize(
-    "evidence_stages",
-    [
-        (),
-        ("hmrc_spi_income",),
-        ("release_parity",),
-        ("hmrc_spi_income", "release_parity"),
-        ("input_mass_parity",),
-        (
-            "hmrc_spi_income",
-            "release_parity",
-            "input_mass_parity",
-        ),
-    ],
-)
-def test_exact_k_uk_terminal_membership_tracks_build_evidence_stages(
-    tmp_path: Path,
-    evidence_stages: tuple[str, ...],
-) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    payload, evidence = _terminal_gate_payload(
-        release_id=UK_EXACT_K_RELEASE_ID,
-        calibration_diagnostics_sha256=_sha256(
-            directory / "calibration_diagnostics.json"
-        ),
-        evidence_stages=evidence_stages,
-    )
-    build_path = directory / "build_manifest.json"
-    build = json.loads(build_path.read_text())
-    build["terminal_gate_evidence"] = evidence
-    build_path.write_text(json.dumps(build))
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
-
-    validate_release_dir(directory)
-
-
-def test_exact_k_uk_terminal_rejects_unreviewed_input_mass_identity(
+def test_exact_k_uk_gate_battery_rejects_unreviewed_input_mass_identity(
     tmp_path: Path,
 ) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    payload, evidence = _terminal_gate_payload(
-        release_id=UK_EXACT_K_RELEASE_ID,
-        calibration_diagnostics_sha256=_sha256(
-            directory / "calibration_diagnostics.json"
-        ),
-        evidence_stages=("input_mass_parity",),
-    )
-    payload["gates"]["input_mass_parity"]["details"]["reference_identity"] = {
+    directory, payload = _write_battery_release(tmp_path)
+    payload["gates"]["uk_input_mass_parity"]["details"]["reference_identity"] = {
         "filename": "caller-selected.h5",
         "revision": "caller-selected",
         "sha256": "b" * 64,
         "vintage": "caller-selected",
     }
-    _refresh_terminal_gate_attestation(payload)
-    build_path = directory / "build_manifest.json"
-    build = json.loads(build_path.read_text())
-    build["terminal_gate_evidence"] = evidence
-    build_path.write_text(json.dumps(build))
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
+    _rewrite_battery_report(directory, payload)
 
-    with pytest.raises(ReleaseContractError) as excinfo:
-        validate_release_dir(directory)
-
-    failures = "\n".join(excinfo.value.failures)
-    assert "must name the reference build it compared with" in failures
+    assert "must name the reference build it compared with" in _battery_failures(
+        directory
+    )
 
 
-def test_exact_k_uk_terminal_requires_the_reference_label(
+def test_exact_k_uk_gate_battery_requires_the_reference_label(
     tmp_path: Path,
 ) -> None:
     """The report must say which build it compared with (microcosm#1095)."""
 
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    payload, evidence = _terminal_gate_payload(
-        release_id=UK_EXACT_K_RELEASE_ID,
-        calibration_diagnostics_sha256=_sha256(
-            directory / "calibration_diagnostics.json"
-        ),
-        evidence_stages=("input_mass_parity",),
-    )
-    payload["gates"]["input_mass_parity"]["details"]["reference_label"] = (
+    directory, payload = _write_battery_release(tmp_path)
+    payload["gates"]["uk_input_mass_parity"]["details"]["reference_label"] = (
         "microcosm-uk-2024-25-national@another-build"
     )
-    _refresh_terminal_gate_attestation(payload)
-    build_path = directory / "build_manifest.json"
-    build = json.loads(build_path.read_text())
-    build["terminal_gate_evidence"] = evidence
-    build_path.write_text(json.dumps(build))
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
+    _rewrite_battery_report(directory, payload)
 
-    with pytest.raises(ReleaseContractError) as excinfo:
-        validate_release_dir(directory)
-
-    failures = "\n".join(excinfo.value.failures)
-    assert "must name the reference build it compared with" in failures
-
-
-def test_exact_k_uk_terminal_rejects_evidence_gate_without_its_stage(
-    tmp_path: Path,
-) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
+    assert "must name the reference build it compared with" in _battery_failures(
+        directory
     )
-    payload, evidence = _terminal_gate_payload(
-        release_id=UK_EXACT_K_RELEASE_ID,
-        calibration_diagnostics_sha256=_sha256(
-            directory / "calibration_diagnostics.json"
-        ),
-        evidence_stages=(),
-    )
-    payload["gates"]["weights_audit"] = {
-        "passed": True,
-        "failures": [],
-        "details": _terminal_gate_details("weights_audit"),
-    }
-    payload["attestation"]["evaluated_gates"].append("weights_audit")
-    _refresh_terminal_gate_attestation(payload)
-    build_path = directory / "build_manifest.json"
-    build = json.loads(build_path.read_text())
-    build["terminal_gate_evidence"] = evidence
-    build_path.write_text(json.dumps(build))
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
-
-    with pytest.raises(ReleaseContractError) as excinfo:
-        validate_release_dir(directory)
-
-    failures = "\n".join(excinfo.value.failures)
-    assert "evaluated gate membership" in failures
-    assert "attestation.evaluated_gates" in failures
-    assert "attestation.signature does not authenticate" not in failures
 
 
-def test_exact_k_uk_terminal_report_rejects_non_aggregator_producer(
-    tmp_path: Path,
-) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    path = directory / UK_TERMINAL_GATE_REPORT_FILE
-    payload = json.loads(path.read_text())
+def test_exact_k_uk_gate_battery_rejects_another_producer(tmp_path: Path) -> None:
+    directory, payload = _write_battery_release(tmp_path)
     payload["attestation"]["producer"] = "sol.hand_composed_gate_report"
-    _refresh_terminal_gate_attestation(payload)
     _write_terminal_and_refresh_manifest_hashes(directory, payload)
 
-    with pytest.raises(
-        ReleaseContractError, match="honest UK terminal gate aggregator"
-    ):
-        validate_release_dir(directory)
-
-
-def test_uk_terminal_policy_pins_are_in_lockstep_with_the_contract() -> None:
-    """Both reviewed digests — current and grandfathered — match the
-    contract module's private literals, so a typo in either constant is
-    detectable even while the legacy branch stays defensively unreachable
-    (the June id is not an exact-k id, so its report is never checked)."""
-
-    from microcosm.data import contract as contract_module
-
-    assert (
-        contract_module._UK_TERMINAL_GATE_POLICY_SHA256
-        == UK_TERMINAL_GATE_POLICY_SHA256
-    )
-    assert (
-        contract_module._UK_TERMINAL_GATE_POLICY_SHA256_LEGACY
-        == UK_TERMINAL_GATE_POLICY_SHA256_LEGACY
+    assert "attestation.producer must name the shared gate-battery executor" in (
+        _battery_failures(directory)
     )
 
 
-def test_exact_k_uk_terminal_report_rejects_uncertified_policy(
-    tmp_path: Path,
-) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    path = directory / UK_TERMINAL_GATE_REPORT_FILE
-    payload = json.loads(path.read_text())
-    payload["attestation"]["policy_sha256"] = "0" * 64
-    _refresh_terminal_gate_attestation(payload)
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
+def test_exact_k_uk_gate_battery_requires_a_shippable_report(tmp_path: Path) -> None:
+    directory, payload = _write_battery_release(tmp_path)
+    payload["shippable"] = False
+    _rewrite_battery_report(directory, payload)
 
-    with pytest.raises(ReleaseContractError, match="certified UK gate policy"):
-        validate_release_dir(directory)
+    assert "terminal_gates.json shippable must be true" in _battery_failures(directory)
 
 
-@pytest.mark.parametrize(
-    ("failed_field", "match"),
-    [
-        ("report", "terminal_gates.json passed must be true"),
-        ("gate", "gate 'weight_ratio'.passed must be true"),
-    ],
-)
-def test_exact_k_uk_terminal_report_requires_green_verdicts(
-    tmp_path: Path,
-    failed_field: str,
-    match: str,
-) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    path = directory / UK_TERMINAL_GATE_REPORT_FILE
-    payload = json.loads(path.read_text())
-    if failed_field == "report":
-        payload["passed"] = False
-    else:
-        payload["gates"]["weight_ratio"].update(
-            passed=False,
-            failures=["reviewed ratio exceeded"],
-        )
-    _refresh_terminal_gate_attestation(payload)
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
-
-    with pytest.raises(ReleaseContractError, match=match):
-        validate_release_dir(directory)
-
-
-def _assert_no_resign_terminal_mutation_rejected(
+def _assert_edit_under_stale_attestation_rejected(
     directory: Path,
     payload: dict,
     *,
     named_failures: tuple[str, ...],
 ) -> None:
-    original_signature = payload["attestation"]["signature"]
+    """Write a report whose body was edited but whose attestation was not
+    rebuilt, and assert the contract refuses it for each named reason."""
+
+    report_path = directory / UK_TERMINAL_GATE_REPORT_FILE
+    written_attestation = json.loads(report_path.read_text(encoding="utf-8"))[
+        "attestation"
+    ]
     _write_terminal_and_refresh_manifest_hashes(directory, payload)
-    persisted = json.loads(
-        (directory / UK_TERMINAL_GATE_REPORT_FILE).read_text(encoding="utf-8")
-    )
-    assert persisted["attestation"]["signature"] == original_signature
+    persisted = json.loads(report_path.read_text(encoding="utf-8"))
+    assert persisted["attestation"] == written_attestation
 
-    with pytest.raises(ReleaseContractError) as excinfo:
-        validate_release_dir(directory)
-
-    failures = "\n".join(excinfo.value.failures)
-    assert "attestation.signature does not authenticate" in failures
+    failures = _battery_failures(directory)
     for named_failure in named_failures:
         assert named_failure in failures
 
 
-def test_exact_k_uk_terminal_no_resign_altered_gate_verdict_fails_authentication(
+def test_exact_k_uk_stale_attestation_refuses_an_altered_verdict(
     tmp_path: Path,
 ) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
+    directory, payload = _write_battery_release(tmp_path)
+    payload["gates"]["uk_weight_ratio"].update(
+        status="failed",
+        failures=["reviewed ratio exceeded"],
     )
-    payload = json.loads(
-        (directory / UK_TERMINAL_GATE_REPORT_FILE).read_text(encoding="utf-8")
-    )
-    payload["gates"]["weight_ratio"]["passed"] = False
 
-    _assert_no_resign_terminal_mutation_rejected(
+    _assert_edit_under_stale_attestation_rejected(
         directory,
         payload,
         named_failures=(
-            "gate 'weight_ratio'.passed must be true",
-            "gate_results_sha256 does not match gates",
+            "is release-blocking with status 'failed'",
+            "attestation.gate_outcomes_sha256 does not match gates",
         ),
     )
 
 
-def test_exact_k_uk_terminal_no_resign_removed_gate_fails_authentication(
+def test_exact_k_uk_stale_attestation_refuses_a_removed_entry(
     tmp_path: Path,
 ) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    payload = json.loads(
-        (directory / UK_TERMINAL_GATE_REPORT_FILE).read_text(encoding="utf-8")
-    )
-    del payload["gates"]["weight_ratio"]
+    directory, payload = _write_battery_release(tmp_path)
+    del payload["gates"]["uk_weight_ratio"]
 
-    _assert_no_resign_terminal_mutation_rejected(
+    _assert_edit_under_stale_attestation_rejected(
         directory,
         payload,
         named_failures=(
-            "evaluated gate membership",
-            "gate_results_sha256 does not match gates",
+            "exactly the declared UK entry ids",
+            "attestation.gate_outcomes_sha256 does not match gates",
         ),
     )
 
 
-def test_exact_k_uk_terminal_no_resign_altered_policy_fails_authentication(
+def test_exact_k_uk_stale_attestation_refuses_an_altered_policy(
     tmp_path: Path,
 ) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    payload = json.loads(
-        (directory / UK_TERMINAL_GATE_REPORT_FILE).read_text(encoding="utf-8")
-    )
-    payload["attestation"]["policy_sha256"] = "0" * 64
+    directory, payload = _write_battery_release(tmp_path)
+    payload["policy_sha256"] = "0" * 64
 
-    _assert_no_resign_terminal_mutation_rejected(
+    _assert_edit_under_stale_attestation_rejected(
         directory,
         payload,
-        named_failures=("does not match the certified UK gate policy",),
+        named_failures=(
+            "does not match the certified UK gate policy",
+            "attestation.policy_sha256 must equal the report body's policy_sha256",
+        ),
     )
 
 
-def test_exact_k_uk_terminal_no_resign_substituted_evidence_fails_authentication(
+def test_exact_k_uk_stale_attestation_refuses_substituted_evidence(
     tmp_path: Path,
 ) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    payload = json.loads(
-        (directory / UK_TERMINAL_GATE_REPORT_FILE).read_text(encoding="utf-8")
-    )
-    payload["attestation"]["evidence_sha256"]["hmrc_spi_income"] = "0" * 64
+    directory, payload = _write_battery_release(tmp_path)
+    payload["evidence_sha256"]["uk_input_mass_parity"] = "0" * 64
 
-    _assert_no_resign_terminal_mutation_rejected(
+    _assert_edit_under_stale_attestation_rejected(
         directory,
         payload,
-        named_failures=("must exactly match build_manifest.json",),
+        named_failures=(
+            "must exactly match build_manifest.json terminal_gate_evidence",
+            "attestation.evidence_sha256 must equal the report body's evidence_sha256",
+        ),
     )
 
 
@@ -3693,32 +3814,11 @@ def test_exact_k_uk_terminal_evidence_digest_must_match_build_manifest(
     )
     build_path = directory / "build_manifest.json"
     build = json.loads(build_path.read_text())
-    build["terminal_gate_evidence"]["hmrc_spi_income"] = "0" * 64
+    build["terminal_gate_evidence"]["uk_input_mass_parity"] = "0" * 64
     build_path.write_text(json.dumps(build))
 
     with pytest.raises(ReleaseContractError, match="must exactly match build_manifest"):
         validate_release_dir(directory)
-
-
-def test_exact_k_uk_terminal_report_recomputes_attestation_digests(
-    tmp_path: Path,
-) -> None:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    path = directory / UK_TERMINAL_GATE_REPORT_FILE
-    payload = json.loads(path.read_text())
-    payload["gates"]["weight_ratio"]["details"] = {"tampered": True}
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
-
-    with pytest.raises(ReleaseContractError) as excinfo:
-        validate_release_dir(directory)
-
-    failures = "\n".join(excinfo.value.failures)
-    assert "gate_results_sha256 does not match gates" in failures
-    assert "attestation.signature does not authenticate" in failures
 
 
 def test_exact_k_uk_terminal_report_hashes_cross_link_both_manifests(
@@ -5067,66 +5167,20 @@ def test_us_release_table_1_4_returns_rows_are_outside_the_dollar_blanket(
     validate_release_dir(release_dir)
 
 
-def _resignable_release(tmp_path: Path) -> tuple[Path, dict]:
-    directory = _write_uk_release_dir(
-        tmp_path,
-        UK_EXACT_K_RELEASE_ID,
-        tier="frs",
-    )
-    payload, evidence = _terminal_gate_payload(
-        release_id=UK_EXACT_K_RELEASE_ID,
-        calibration_diagnostics_sha256=_sha256(
-            directory / "calibration_diagnostics.json"
-        ),
-        evidence_stages=("input_mass_parity",),
-    )
-    build_path = directory / "build_manifest.json"
-    build = json.loads(build_path.read_text())
-    build["terminal_gate_evidence"] = evidence
-    build_path.write_text(json.dumps(build))
-    return directory, payload
-
-
-def _write_resigned_release(directory: Path, payload: dict) -> None:
-    _refresh_terminal_gate_attestation(payload)
-    _write_terminal_and_refresh_manifest_hashes(directory, payload)
-
-
-def test_exact_k_uk_terminal_rejects_mixed_exclusion_evaluation_dates(
+def test_exact_k_uk_gate_battery_requires_the_exclusion_receipt_fields(
     tmp_path: Path,
 ) -> None:
-    """One report evaluates every register on one date; a hand-composed
-    collection mixing evaluation dates is not the aggregator's output
-    (adversarial-review finding: expiry enforcement was otherwise
-    invisible to the contract)."""
-
-    directory, payload = _resignable_release(tmp_path)
-    degenerate = payload["gates"]["degenerate_release_surface"]["details"]
-    degenerate["exclusions_evaluated_on"] = "2020-01-01"
-    _write_resigned_release(directory, payload)
-
-    with pytest.raises(ReleaseContractError) as excinfo:
-        validate_release_dir(directory)
-    failures = "\n".join(excinfo.value.failures)
-    assert "share one details.exclusions_evaluated_on" in failures
-
-
-def test_exact_k_uk_terminal_requires_the_exclusion_receipt_fields(
-    tmp_path: Path,
-) -> None:
-    """A key-signed report cannot simply omit expired_exclusions to dodge
-    the empty-list expectation: the fields are part of the required detail
+    """A report cannot simply omit expired_exclusions to dodge the
+    empty-list expectation: the fields are part of the required detail
     schema (adversarial-review finding — the checks previously defaulted
     absent fields to empty)."""
 
-    directory, payload = _resignable_release(tmp_path)
-    degenerate = payload["gates"]["degenerate_release_surface"]["details"]
+    directory, payload = _write_battery_release(tmp_path)
+    degenerate = payload["gates"]["uk_degenerate_release_surface"]["details"]
     del degenerate["expired_exclusions"]
-    _write_resigned_release(directory, payload)
+    _rewrite_battery_report(directory, payload)
 
-    with pytest.raises(ReleaseContractError) as excinfo:
-        validate_release_dir(directory)
-    failures = "\n".join(excinfo.value.failures)
+    failures = _battery_failures(directory)
     assert "honest aggregator detail schema" in failures
     assert "expired_exclusions" in failures
 
@@ -5141,8 +5195,8 @@ def test_uk_gate_battery_pins_are_in_lockstep_with_the_contract() -> None:
 
     assert contract_module._UK_GATE_BATTERY_PRODUCER == UK_GATE_BATTERY_PRODUCER
     assert (
-        contract_module._UK_GATE_BATTERY_SIGNING_KEY_ENV
-        == UK_GATE_BATTERY_SIGNING_KEY_ENV
+        contract_module._UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION
+        == UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION
     )
     assert (
         contract_module._UK_GATE_BATTERY_POLICY_SHA256 == UK_GATE_BATTERY_POLICY_SHA256
@@ -5175,21 +5229,64 @@ def test_exact_k_uk_gate_battery_report_validates_end_to_end(tmp_path: Path) -> 
     validate_release_dir(directory)
 
 
+def test_exact_k_uk_gate_battery_report_needs_no_signature(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The report is tied to the build by the manifests' SHA-256 digests."""
+
+    for variable in (
+        "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY",
+        "POPULACE_UK_TERMINAL_GATE_SIGNING_KEY",
+    ):
+        monkeypatch.delenv(variable, raising=False)
+    directory, payload = _write_battery_release(tmp_path)
+    attestation = payload["attestation"]
+    for field in ("signature_algorithm", "signing_key_sha256", "signature"):
+        attestation.pop(field, None)
+    attestation["schema_version"] = 7
+    _write_terminal_and_refresh_manifest_hashes(directory, payload)
+
+    try:
+        validate_release_dir(directory)
+    except ReleaseContractError as error:
+        pytest.fail("\n".join(error.failures))
+
+
+@pytest.mark.parametrize("schema_version", [3, 5])
 def test_exact_k_uk_gate_battery_rejects_unknown_report_schema(
+    tmp_path: Path, schema_version: int
+) -> None:
+    # Schema 3, the legacy aggregator's report, has no path any more.
+    directory, payload = _write_battery_release(tmp_path)
+    payload["schema_version"] = schema_version
+    _rewrite_battery_report(directory, payload)
+
+    assert (
+        "terminal_gates.json schema_version must be 4 (gate battery), "
+        f"got {schema_version}."
+    ) in _battery_failures(directory)
+
+
+def test_exact_k_uk_gate_battery_rejects_an_older_attestation_schema(
     tmp_path: Path,
 ) -> None:
+    # Attestation schema 6 carried an HMAC signature; a report written by
+    # that code is refused at upload.
     directory, payload = _write_battery_release(tmp_path)
-    payload["schema_version"] = 5
-    _rewrite_battery_report(directory, payload, resign=False)
+    payload["attestation"]["schema_version"] = 6
+    _write_terminal_and_refresh_manifest_hashes(directory, payload)
 
-    assert "schema_version must be 3" in _battery_failures(directory)
+    assert "attestation.schema_version must be the integer 7" in _battery_failures(
+        directory
+    )
 
 
 def test_exact_k_uk_gate_battery_rejects_a_non_candidate_report(
     tmp_path: Path,
 ) -> None:
     # A report produced off the candidate posture excused absent evidence;
-    # promoting it into a release dir must fail even when honestly signed.
+    # promoting it into a release dir must fail even with an attestation
+    # rebuilt from the body.
     directory, payload = _write_battery_release(tmp_path)
     payload["release_candidate"] = False
     _rewrite_battery_report(directory, payload)
@@ -5197,11 +5294,40 @@ def test_exact_k_uk_gate_battery_rejects_a_non_candidate_report(
     assert "release_candidate must be true" in _battery_failures(directory)
 
 
+def test_exact_k_uk_gate_battery_rejects_a_synthetic_smoke_report(
+    tmp_path: Path,
+) -> None:
+    # The executor writes synthetic_smoke into the body and the attestation of
+    # every schema-4 report; a smoke build ran on a fixture and never ships.
+    directory, payload = _write_battery_release(tmp_path)
+    payload["synthetic_smoke"] = True
+    _rewrite_battery_report(directory, payload)
+
+    assert "synthetic_smoke must be false" in _battery_failures(directory)
+
+
+def test_exact_k_uk_gate_battery_rejects_an_attestation_smoke_flag_off_the_body(
+    tmp_path: Path,
+) -> None:
+    # Review of #1609: the attestation's own copy must restate the body's.
+    # Only the attestation's copy differs, so only that check refuses it.
+    directory, payload = _write_battery_release(tmp_path)
+    payload["attestation"]["synthetic_smoke"] = True
+    _write_terminal_and_refresh_manifest_hashes(directory, payload)
+
+    failures = _battery_failures(directory)
+    assert (
+        "attestation.synthetic_smoke must equal the report body's synthetic_smoke"
+        in failures
+    )
+    assert "synthetic_smoke must be false" not in failures
+
+
 def test_exact_k_uk_gate_battery_rejects_loosened_input_mass_tolerance(
     tmp_path: Path,
 ) -> None:
-    # The tolerance is committed spec, not report self-description: an
-    # honestly re-signed report claiming a looser fence still refuses.
+    # The tolerance is committed spec, not report self-description: a report
+    # claiming a looser fence still refuses with a rebuilt attestation.
     directory, payload = _write_battery_release(tmp_path)
     details = payload["gates"]["uk_input_mass_parity"]["details"]
     details["relative_tolerance"] = 50.0
@@ -5249,7 +5375,7 @@ def test_exact_k_uk_gate_battery_rejects_a_blocked_report(tmp_path: Path) -> Non
 
 def test_exact_k_uk_gate_battery_recomputes_shippability(tmp_path: Path) -> None:
     # shippable: true is asserted but never trusted — a failed blocking
-    # entry inside an honestly re-signed report still refuses.
+    # entry still refuses with an attestation rebuilt from the body.
     directory, payload = _write_battery_release(tmp_path)
     entry = payload["gates"]["uk_weight_ratio"]
     entry["status"] = "failed"
@@ -5445,45 +5571,17 @@ def test_exact_k_uk_gate_battery_rejects_a_mixed_exclusion_clock(
     assert "exclusion-consuming gates must" in _battery_failures(directory)
 
 
-def test_exact_k_uk_gate_battery_no_resign_tamper_fails_authentication(
+def test_exact_k_uk_gate_battery_recomputes_the_outcome_digest(
     tmp_path: Path,
 ) -> None:
+    # A detail edited after the attestation was built no longer matches its
+    # recorded gate_outcomes_sha256.
     directory, payload = _write_battery_release(tmp_path)
     payload["gates"]["uk_weight_ratio"]["details"]["max_weight"] = 1.0e9
-    _rewrite_battery_report(directory, payload, resign=False)
+    _write_terminal_and_refresh_manifest_hashes(directory, payload)
 
     failures = _battery_failures(directory)
-    assert "attestation.signature does not authenticate" in failures
     assert "attestation.gate_outcomes_sha256 does not match" in failures
-
-
-def test_exact_k_uk_gate_battery_rejects_a_forged_key(tmp_path: Path) -> None:
-    directory, payload = _write_battery_release(tmp_path)
-    _resign_gate_battery(payload, signing_key=FORGED_UK_TERMINAL_GATE_SIGNING_KEY_BYTES)
-    _rewrite_battery_report(directory, payload, resign=False)
-
-    failures = _battery_failures(directory)
-    assert "signing_key_sha256 does not identify the trusted release key" in failures
-
-
-def test_exact_k_uk_gate_battery_requires_the_executor_key_env(
-    tmp_path: Path, monkeypatch
-) -> None:
-    directory, _payload = _write_battery_release(tmp_path)
-    monkeypatch.delenv(UK_GATE_BATTERY_SIGNING_KEY_ENV)
-
-    assert UK_GATE_BATTERY_SIGNING_KEY_ENV in _battery_failures(directory)
-
-
-def test_exact_k_uk_gate_battery_rejects_a_recorded_signing_error(
-    tmp_path: Path,
-) -> None:
-    directory, payload = _write_battery_release(tmp_path)
-    _resign_gate_battery(payload)
-    payload["attestation"]["signing_error"] = "key was absent at build time"
-    _rewrite_battery_report(directory, payload, resign=False)
-
-    assert "attestation must contain exactly" in _battery_failures(directory)
 
 
 def test_exact_k_uk_gate_battery_accepts_any_reference_builds_evidence(
@@ -5572,9 +5670,11 @@ def test_exact_k_uk_gate_battery_rejects_a_float_schema_version(
     # non-integer vintage route as one.
     directory, payload = _write_battery_release(tmp_path)
     payload["schema_version"] = 4.0
-    _rewrite_battery_report(directory, payload, resign=False)
+    _rewrite_battery_report(directory, payload)
 
-    assert "schema_version must be 3" in _battery_failures(directory)
+    assert "schema_version must be 4 (gate battery), got None." in (
+        _battery_failures(directory)
+    )
 
 
 def test_exact_k_uk_gate_battery_rejects_an_overridden_exclusion_register(
@@ -6214,8 +6314,79 @@ def test_a_build_folder_evidence_release_validates(
     evidence = _as_us_build_folder_release(
         evidence_release_dir, release=US_EVIDENCE_RELEASE, build=EVIDENCE_RELEASE_ID
     )
+    write_us_release_certification(evidence)
 
-    validate_evidence_release_dir(evidence)
+    assert _contract_failures(evidence, evidence=True) == []
+
+
+def test_an_evidence_release_without_a_certification_is_refused(
+    evidence_release_dir: Path,
+) -> None:
+    evidence = _as_us_build_folder_release(
+        evidence_release_dir, release=US_EVIDENCE_RELEASE, build=EVIDENCE_RELEASE_ID
+    )
+
+    failures = _contract_failures(evidence, evidence=True)
+
+    assert any(
+        failure.startswith("release_certification.json is missing")
+        for failure in failures
+    ), failures
+
+
+def test_an_evidence_build_certified_before_the_record_carries_the_block_in_both_manifests(
+    evidence_release_dir: Path,
+) -> None:
+    evidence = _as_us_build_folder_release(
+        evidence_release_dir, release=US_EVIDENCE_RELEASE, build=EVIDENCE_RELEASE_ID
+    )
+
+    _add_old_certification_block(evidence, "release_manifest.json")
+    assert any(
+        failure.startswith("release_certification.json is missing")
+        for failure in _contract_failures(evidence, evidence=True)
+    )
+    _add_old_certification_block(evidence, "build_manifest.json")
+    assert _contract_failures(evidence, evidence=True) == []
+
+
+def test_an_evidence_record_sits_at_the_evidence_tier(
+    evidence_release_dir: Path,
+) -> None:
+    evidence = _as_us_build_folder_release(
+        evidence_release_dir, release=US_EVIDENCE_RELEASE, build=EVIDENCE_RELEASE_ID
+    )
+    write_us_release_certification(
+        evidence,
+        lambda record: record.update(
+            tier="certified", us={**record["us"], "evidence_failure_owners": None}
+        ),
+    )
+
+    failures = _contract_failures(evidence, evidence=True)
+
+    assert any(
+        f"tier 'certified' is not the tier of {US_EVIDENCE_RELEASE!r} ('evidence')"
+        in failure
+        for failure in failures
+    ), failures
+
+
+def test_an_evidence_release_takes_only_the_shared_record(
+    evidence_release_dir: Path,
+) -> None:
+    """A UK certification's kind is never an evidence build's record."""
+    evidence = _as_us_build_folder_release(
+        evidence_release_dir, release=US_EVIDENCE_RELEASE, build=EVIDENCE_RELEASE_ID
+    )
+    write_release_certification(evidence, {"kind": "uk_release_certification"})
+
+    failures = _contract_failures(evidence, evidence=True)
+
+    assert any(
+        f"kind must be {RELEASE_CERTIFICATION_KIND!r}" in failure
+        for failure in failures
+    ), failures
 
 
 def test_a_build_folder_evidence_build_cannot_declare_annual_years(
@@ -6351,13 +6522,16 @@ def test_breach_acknowledgment_matching_is_name_delimited() -> None:
 
 
 def _green_uk_certification(
-    key: bytes,
     *,
     release_id: str = "uk-757-first-certified-cut",
     diagnostics_sha256: str = "c" * 64,
     part_shas: dict[str, str] | None = None,
     score_receipt_sha256: str = "d" * 64,
+    reform_validation_sha256: str = "e" * 64,
+    candidate_filename: str = "microcosm_uk_2024.h5",
+    candidate_sha256: str = "b" * 64,
 ) -> dict:
+    """A schema-4 certification: no ``attestation`` block, no signature."""
     parts = {}
     for part_name, scope in contract._UK_CERTIFICATION_PART_SCOPES.items():
         parts[part_name] = {
@@ -6374,15 +6548,15 @@ def _green_uk_certification(
             ],
             "statuses": {"passed": len(scope)},
         }
-    certification = {
-        "schema_version": 2,
+    return {
+        "schema_version": 4,
         "kind": "uk_release_certification",
         "country": "uk",
         "release_id": release_id,
         "candidate": {
             "name": "microcosm_uk_2024",
-            "filename": "microcosm_uk_2024.h5",
-            "sha256": "b" * 64,
+            "filename": candidate_filename,
+            "sha256": candidate_sha256,
             "size_bytes": 1,
         },
         "parent_spine": {"sha256": "a" * 64},
@@ -6435,26 +6609,17 @@ def _green_uk_certification(
             "filename": "score_vs_reference.json",
             "sha256": score_receipt_sha256,
         },
+        "reform_validation": {
+            "filename": "reform_validation.json",
+            "sha256": reform_validation_sha256,
+            "reform_ids": ["uk_basic_rate_plus_1p", "uk_vat_standard_rate_plus_1pp"],
+        },
         "exclusions_evaluated_on": "2026-08-27",
         "shippable": True,
     }
-    attestation = {
-        "producer": "microcosm.build.uk_runtime.release_certification",
-        "signature_algorithm": "hmac-sha256",
-        "signing_key_sha256": hashlib.sha256(key).hexdigest(),
-        "signature": None,
-    }
-    certification["attestation"] = attestation
-    attestation["signature"] = hmac.new(
-        key, contract._canonical_json_bytes(certification), hashlib.sha256
-    ).hexdigest()
-    return certification
 
 
-def _certification_failures(certification, monkeypatch, key: bytes) -> list[str]:
-    monkeypatch.setenv(
-        UK_GATE_BATTERY_SIGNING_KEY_ENV, base64.b64encode(key).decode("ascii")
-    )
+def _certification_failures(certification: dict) -> list[str]:
     failures: list[str] = []
     contract._check_uk_release_certification(
         certification,
@@ -6465,89 +6630,85 @@ def _certification_failures(certification, monkeypatch, key: bytes) -> list[str]
     return failures
 
 
-def test_uk_release_certification_green(monkeypatch) -> None:
-    key = bytes(range(32))
-    certification = _green_uk_certification(key)
-    assert _certification_failures(certification, monkeypatch, key) == []
+def test_uk_release_certification_green() -> None:
+    certification = _green_uk_certification()
+    assert _certification_failures(certification) == []
 
 
-def test_uk_release_certification_refusals(monkeypatch) -> None:
-    key = bytes(range(32))
-
-    certification = _green_uk_certification(key)
+def test_uk_release_certification_refusals() -> None:
+    certification = _green_uk_certification()
     certification["shippable"] = False
     assert any(
         "does not certify a shippable candidate" in line
-        for line in _certification_failures(certification, monkeypatch, key)
+        for line in _certification_failures(certification)
     )
 
-    certification = _green_uk_certification(key)
+    certification = _green_uk_certification()
     certification["parts"]["release_cut"]["statuses"] = {"passed": 15, "failed": 1}
-    failures = _certification_failures(certification, monkeypatch, key)
+    failures = _certification_failures(certification)
     assert any("statuses" in line for line in failures)
     assert any("does not certify a shippable" in line for line in failures)
 
-    certification = _green_uk_certification(key)
+    certification = _green_uk_certification()
     certification["parts"]["spine"]["entry_ids"] = sorted(
         set(certification["parts"]["spine"]["entry_ids"]) - {"uk_brma_enum_domain"}
     )
-    assert any(
-        "entry_ids" in line
-        for line in _certification_failures(certification, monkeypatch, key)
-    )
+    assert any("entry_ids" in line for line in _certification_failures(certification))
 
-    certification = _green_uk_certification(key)
+    certification = _green_uk_certification()
     certification["parts"]["calibration_seam"]["gates_manifest_sha256"] = "e" * 64
     assert any(
         "scoped manifest digest" in line
-        for line in _certification_failures(certification, monkeypatch, key)
+        for line in _certification_failures(certification)
     )
 
-    certification = _green_uk_certification(key)
+    certification = _green_uk_certification()
     certification["diagnostics_sha256"] = "f" * 64
     assert any(
-        "diagnostics_sha256" in line
-        for line in _certification_failures(certification, monkeypatch, key)
+        "diagnostics_sha256" in line for line in _certification_failures(certification)
     )
 
     # The parent spine the release cut measured is named by digest.
-    certification = _green_uk_certification(key)
+    certification = _green_uk_certification()
     certification["parent_spine"] = {"sha256": "not-a-digest"}
     assert any(
-        "parent_spine.sha256" in line
-        for line in _certification_failures(certification, monkeypatch, key)
+        "parent_spine.sha256" in line for line in _certification_failures(certification)
     )
-    certification = _green_uk_certification(key)
+    certification = _green_uk_certification()
     del certification["parent_spine"]
     assert any(
         "must carry exactly the certification fields" in line
-        for line in _certification_failures(certification, monkeypatch, key)
+        for line in _certification_failures(certification)
     )
 
-    # A tampered field breaks the signature: the flag flip is caught both as
-    # a verdict refusal and as a signature failure.
-    certification = _green_uk_certification(key)
-    certification["release_id"] = "uk-757-first-certified-cut"
-    certification["doctrine"] = {"payload": {}, "overrides": {}}
+    # Schema 3 carries no signature: schema 2's attestation block is no
+    # longer a certification field.
+    certification = _green_uk_certification()
+    certification["attestation"] = {
+        "producer": "microcosm.build.uk_runtime.release_certification",
+        "signature_algorithm": "hmac-sha256",
+        "signing_key_sha256": "a" * 64,
+        "signature": "b" * 64,
+    }
     assert any(
-        "signature does not authenticate" in line
-        for line in _certification_failures(certification, monkeypatch, key)
+        "must carry exactly the certification fields" in line
+        for line in _certification_failures(certification)
     )
 
-    certification = _green_uk_certification(key)
+    certification = _green_uk_certification()
     del certification["score_receipt"]
     assert any(
         "exactly the certification fields" in line
-        for line in _certification_failures(certification, monkeypatch, key)
+        for line in _certification_failures(certification)
     )
 
     # Schema 2 names the build the cut was compared with (microcosm#1095);
     # a schema-1 certification against the enhanced FRS no longer validates.
-    certification = _green_uk_certification(key)
+    certification = _green_uk_certification()
     del certification["reference"]
     assert any(
         "exactly the certification fields" in line
-        for line in _certification_failures(certification, monkeypatch, key)
+        for line in _certification_failures(certification)
     )
     for broken in (
         {"release": "microcosm-uk-2024-25-dense"},
@@ -6556,14 +6717,14 @@ def test_uk_release_certification_refusals(monkeypatch) -> None:
         # A pinned reference is recorded as such (the review of microcosm#1574).
         {"selection": "latest"},
     ):
-        certification = _green_uk_certification(key)
+        certification = _green_uk_certification()
         certification["reference"].update(broken)
         assert any(
             "reference must be a build of" in line
-            for line in _certification_failures(certification, monkeypatch, key)
+            for line in _certification_failures(certification)
         ), broken
     # The change since a fixed baseline (the review of microcosm#1574).
-    left = _green_uk_certification(key)["since_baseline"]["input_mass_left"]["gift_aid"]
+    left = _green_uk_certification()["since_baseline"]["input_mass_left"]["gift_aid"]
     for broken in (
         {"baseline": "microcosm-uk-2024-25-dense@x"},
         {"input_mass_ratios": {"employment_income": -1.0}},
@@ -6576,17 +6737,17 @@ def test_uk_release_certification_refusals(monkeypatch) -> None:
         {"input_mass_left": {"employment_income": left}},
         {"input_mass_left": ["gift_aid"]},
     ):
-        certification = _green_uk_certification(key)
+        certification = _green_uk_certification()
         certification["since_baseline"].update(broken)
         assert any(
             "since_baseline must name a national baseline" in line
-            for line in _certification_failures(certification, monkeypatch, key)
+            for line in _certification_failures(certification)
         ), broken
-    certification = _green_uk_certification(key)
+    certification = _green_uk_certification()
     del certification["since_baseline"]["inputs_dropped"]
     assert any(
         "since_baseline must record exactly" in line
-        for line in _certification_failures(certification, monkeypatch, key)
+        for line in _certification_failures(certification)
     )
     # A chain that starts anywhere but the national origin has restarted,
     # and says so; one that starts there has not.
@@ -6597,20 +6758,39 @@ def test_uk_release_certification_refusals(monkeypatch) -> None:
         ("microcosm-uk-2024-25-national@older", origin, True),
         ("microcosm-uk-2024-25-national@older", None, False),
     ):
-        certification = _green_uk_certification(key)
+        certification = _green_uk_certification()
         certification["since_baseline"].update(
             {"baseline": baseline, "restarted_from": restarted_from}
         )
-        failures = _certification_failures(certification, monkeypatch, key)
+        failures = _certification_failures(certification)
         assert ok != any("restarted_from" in line for line in failures), (
             baseline,
             restarted_from,
         )
-    certification = _green_uk_certification(key)
-    certification["schema_version"] = 1
+    certification = _green_uk_certification()
+    certification["schema_version"] = 3
     assert any(
-        "schema_version must be the integer 2" in line
-        for line in _certification_failures(certification, monkeypatch, key)
+        "schema_version must be the integer 4, got 3" in line
+        for line in _certification_failures(certification)
+    )
+
+
+def test_a_schema_2_certification_is_refused_by_its_schema() -> None:
+    """A certification composed before signatures were removed (schema 2,
+    with its attestation block) is refused with a message that names the
+    schema the contract needs, not only the extra field."""
+
+    certification = _green_uk_certification()
+    certification["schema_version"] = 2
+    certification["attestation"] = {
+        "producer": "microcosm.build.uk_runtime.release_certification",
+        "signature_algorithm": "hmac-sha256",
+        "signing_key_sha256": "a" * 64,
+        "signature": "b" * 64,
+    }
+    assert any(
+        "schema_version must be the integer 4, got 2" in line
+        for line in _certification_failures(certification)
     )
 
 
@@ -6664,6 +6844,200 @@ def test_national_release_id_requires_the_certification() -> None:
     assert "release_certification.json" not in required_release_files(
         "dev-757-rebind-proof"
     )
+
+
+# --- The shared certification record of a UK build (tracker task 7b · 6) ---
+
+
+def _uk_shared_record(directory: Path) -> dict:
+    """The shared record of the UK national fixture: the content of the
+    certification the fixture carries, in the shared record's fields."""
+
+    old = json.loads((directory / UK_RELEASE_CERTIFICATION_FILE).read_text())
+    release = json.loads((directory / "release_manifest.json").read_text())
+    return {
+        "schema_version": 1,
+        "kind": RELEASE_CERTIFICATION_KIND,
+        "country": "uk",
+        "release": UK_NATIONAL_RELEASE_ID,
+        "build": release["build"],
+        "tier": "certified",
+        "certified": True,
+        "dataset": {
+            "filename": old["candidate"]["filename"],
+            "sha256": old["candidate"]["sha256"],
+            "size_bytes": 1,
+        },
+        "code": {
+            "repository": "PolicyEngine/microcosm",
+            "git_commit": GIT_COMMIT,
+            "git_dirty": False,
+        },
+        "build_commit": GIT_COMMIT,
+        "changed_since_build": [],
+        "build_record": {"sha256": "e" * 64},
+        "checks": {
+            part: {"filename": filename, "sha256": old["parts"][part]["sha256"]}
+            for part, filename in UK_CERTIFICATION_PART_FILES.items()
+        },
+        "reform_validation": {
+            "filename": UK_CERTIFICATION_REFORM_VALIDATION_FILE,
+            "sha256": old["reform_validation"]["sha256"],
+        },
+        "comparison": {
+            "reference": old["reference"],
+            "report": {
+                "filename": UK_CERTIFICATION_SCORE_RECEIPT_FILE,
+                "sha256": old["score_receipt"]["sha256"],
+            },
+        },
+        "overrides": [],
+        "uk": {
+            "candidate_name": old["candidate"]["name"],
+            "parent_spine": old["parent_spine"],
+            "since_baseline": old["since_baseline"],
+            "parts": old["parts"],
+            "spec": old["spec"],
+            "doctrine": old["doctrine"],
+            "diagnostics_sha256": old["diagnostics_sha256"],
+            "score_evaluation": {"passed": True},
+            "exclusions_evaluated_on": old["exclusions_evaluated_on"],
+        },
+    }
+
+
+def _write_uk_shared_record(directory: Path, mutate=None) -> None:
+    record = _uk_shared_record(directory)
+    if mutate is not None:
+        mutate(record)
+    write_release_certification(directory, record)
+
+
+def test_a_uk_national_release_with_the_shared_record_validates(
+    tmp_path: Path,
+) -> None:
+    national = _write_uk_national_release_dir(tmp_path)
+    _write_uk_shared_record(national)
+
+    assert _contract_failures(national) == []
+
+
+def _fail_one_release_cut_gate(record: dict) -> None:
+    record["uk"]["parts"]["release_cut"]["statuses"] = {"passed": 15, "failed": 1}
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    [
+        (_fail_one_release_cut_gate, "uk.parts.release_cut.statuses must be"),
+        (
+            _fail_one_release_cut_gate,
+            "does not certify a shippable candidate: certified must be true and "
+            "every part fully passed",
+        ),
+        (
+            lambda record: record["uk"]["parts"]["spine"].update(entry_ids=[]),
+            "uk.parts.spine.entry_ids must equal the declared spine scope",
+        ),
+        (
+            lambda record: record["uk"]["parts"].pop("spine"),
+            "uk.parts must be exactly",
+        ),
+        (
+            lambda record: record["uk"]["spec"].update(policy_sha256="e" * 64),
+            "uk.spec.policy_sha256 does not match the committed full-manifest pin",
+        ),
+        (
+            lambda record: record["uk"].update(diagnostics_sha256="f" * 64),
+            "uk.diagnostics_sha256 does not match the release's "
+            "calibration_diagnostics.json bytes",
+        ),
+        (
+            lambda record: record["uk"]["since_baseline"].update(
+                inputs_dropped=["not_a_baseline_input"]
+            ),
+            "uk.since_baseline must name a national baseline",
+        ),
+        (
+            lambda record: record["uk"]["parent_spine"].update(sha256="x"),
+            "uk.parent_spine.sha256 must be the sha256 hex digest",
+        ),
+        (
+            lambda record: record["comparison"]["reference"].update(selection="latest"),
+            "comparison.reference must be a build of",
+        ),
+        (
+            lambda record: record.update(comparison=None),
+            "comparison must name the national build this build was compared "
+            "with and its score receipt",
+        ),
+        (
+            lambda record: record["comparison"]["report"].update(filename="score.json"),
+            "comparison.report must name 'score_vs_reference.json'",
+        ),
+        (
+            lambda record: record["checks"].pop("spine"),
+            "checks must be exactly ['calibration_seam', 'release_cut', 'spine']",
+        ),
+        (
+            lambda record: record["checks"]["release_cut"].update(
+                filename="spine_gates.json"
+            ),
+            "checks.release_cut must name 'release_cut_gates.json'",
+        ),
+        (
+            lambda record: record["checks"]["spine"].update(sha256="0" * 64),
+            "checks.spine.sha256 must equal uk.parts.spine.sha256",
+        ),
+        (
+            lambda record: record["dataset"].update(sha256="0" * 64),
+            "dataset.sha256 must equal the release manifest's national dataset",
+        ),
+        (
+            lambda record: record.update(tier="evidence"),
+            "tier must be 'certified' for a UK build",
+        ),
+        (
+            lambda record: record.update(reform_validation=None),
+            "release_certification.json reform_validation must name "
+            "'reform_validation.json', the reform validation a UK build is "
+            "certified with; got None.",
+        ),
+        (
+            lambda record: record["reform_validation"].update(sha256="0" * 64),
+            "does not match the certification's reform_validation.sha256",
+        ),
+    ],
+    ids=[
+        "part_statuses",
+        "verdict",
+        "part_entry_ids",
+        "parts",
+        "spec",
+        "diagnostics",
+        "since_baseline",
+        "parent_spine",
+        "reference",
+        "no_comparison",
+        "score_receipt_name",
+        "check_names",
+        "check_file_name",
+        "check_digest",
+        "dataset",
+        "tier",
+        "no_reform_validation",
+        "reform_validation_digest",
+    ],
+)
+def test_a_uk_shared_record_gets_the_uk_content_checks(
+    tmp_path: Path, mutate, expected: str
+) -> None:
+    national = _write_uk_national_release_dir(tmp_path)
+    _write_uk_shared_record(national, mutate)
+
+    failures = _contract_failures(national)
+
+    assert any(expected in failure for failure in failures), failures
 
 
 def test_a_release_built_from_a_denied_pool_cannot_be_published(monkeypatch) -> None:
@@ -7395,3 +7769,113 @@ def test_property_the_manifest_block_is_the_verdict_for_the_pinned_bytes() -> No
         assert block["dataset_sha256"] == dataset_sha256
 
     check()
+
+
+def test_upload_leaves_the_us_data_checks_to_the_build(release_dir: Path) -> None:
+    """A build whose own checks ran when it finished (US certification, for
+    a US national build) is uploaded on the contract's upload checks alone:
+    the required files, manifests that agree and SHA-256 values that match.
+    The critical-target set, source coverage and stored-input checks are the
+    build's (``data_checks=False``)."""
+    _breach_critical_target(release_dir)
+    coverage = _source_coverage_diagnostics()
+    coverage["gate"] = {
+        "name": "us_source_coverage",
+        "passed": False,
+        "failures": ["a hard target family has no source"],
+    }
+    _write_json_and_refresh_manifest_hash(
+        release_dir,
+        filename=US_SOURCE_COVERAGE_DIAGNOSTICS_FILE,
+        artifact_key="us_source_coverage",
+        payload=coverage,
+    )
+
+    with pytest.raises(ReleaseContractError) as refused:
+        validate_release_dir(release_dir)
+
+    failures = "\n".join(refused.value.failures)
+    assert "relative_error=-0.65" in failures
+    assert "gate.passed must be true" in failures
+    assert validate_release_dir(release_dir, data_checks=False) == []
+
+    # The upload checks still run: a file whose bytes differ is refused.
+    diagnostics_path = release_dir / "calibration_diagnostics.json"
+    diagnostics_path.write_text(diagnostics_path.read_text() + "\n")
+    with pytest.raises(ReleaseContractError) as refused:
+        validate_release_dir(release_dir, data_checks=False)
+    assert any(
+        "calibration_diagnostics" in failure and "observed" in failure
+        for failure in refused.value.failures
+    )
+
+
+def test_upload_leaves_the_evidence_tier_s_data_checks_to_the_build(
+    evidence_release_dir: Path,
+) -> None:
+    """At the evidence tier the build's checks bind each critical-target
+    breach into known_failures; upload checks only files and manifests."""
+    _breach_critical_target(evidence_release_dir)
+
+    with pytest.raises(ReleaseContractError):
+        validate_evidence_release_dir(evidence_release_dir)
+
+    validate_evidence_release_dir(evidence_release_dir, data_checks=False)
+
+
+def test_us_critical_target_fit_accepts_and_enforces_cms_2024_aca_targets() -> None:
+    """Decision d3800: US critical target fit accepts CMS 2024 OEP national
+    annualized APTC outlays and APTC recipients as primary targets (while
+    retaining TY2022 SOI fallbacks for historical releases) and rejects
+    out-of-tolerance CMS 2024 ACA errors."""
+    rows = _calibration_diagnostics()["targets"]
+    cms_rows = []
+    for row in rows:
+        if row["name"].endswith("premium_tax_credit_amount@2024"):
+            cms_rows.append(
+                _target_row(
+                    "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays@2024",
+                    target_name="cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays",
+                    target=127_040_686_092.0,
+                    initial_estimate=127_040_686_092.0,
+                    final_estimate=125_000_000_000.0,
+                    relative_error=(125_000_000_000.0 - 127_040_686_092.0)
+                    / 127_040_686_092.0,
+                    family="cms_aca",
+                    target_role="aca_spending",
+                )
+            )
+        elif row["name"].endswith("premium_tax_credit_returns@2024"):
+            cms_rows.append(
+                _target_row(
+                    "cms_aca.oep2024.state_marketplace.us.aptc_recipients@2024",
+                    target_name="cms_aca.oep2024.state_marketplace.us.aptc_recipients",
+                    target=19_743_689.0,
+                    initial_estimate=19_743_689.0,
+                    final_estimate=19_800_000.0,
+                    relative_error=(19_800_000.0 - 19_743_689.0) / 19_743_689.0,
+                    family="cms_aca",
+                    target_role="aca_ptc_recipients",
+                )
+            )
+        else:
+            cms_rows.append(row)
+
+    failures: list[str] = []
+    contract._check_us_critical_target_fit({"targets": cms_rows}, failures)
+    assert failures == []
+
+    # Blowing CMS 2024 outlays beyond the 15% critical threshold must fail.
+    bad_rows = copy.deepcopy(cms_rows)
+    for row in bad_rows:
+        if row["name"] == (
+            "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays@2024"
+        ):
+            row["final_estimate"] = 60_000_000_000.0
+            row["relative_error"] = (60_000_000_000.0 - 127_040_686_092.0) / (
+                127_040_686_092.0
+            )
+    bad_failures: list[str] = []
+    contract._check_us_critical_target_fit({"targets": bad_rows}, bad_failures)
+    assert len(bad_failures) == 1
+    assert "annualized_aptc_outlays@2024" in bad_failures[0]

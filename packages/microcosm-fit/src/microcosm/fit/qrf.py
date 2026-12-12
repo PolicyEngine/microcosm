@@ -3,15 +3,15 @@
 This is Microcosm's from-scratch regime-gated QRF imputer, implemented against
 the :class:`~microcosm.frame.Frame`. Three ideas combine:
 
-**Weighted bootstrap (forests only).** ``quantile_forest`` (and random forests
-generally) cannot honor a ``sample_weight`` in their *predictive* distribution:
-a fully-grown leaf holds one training row, so weighting impurity does not move
-the value a draw reads out, and the backend uses ``sample_weight`` only as a
-zero-weight filter on leaf membership. So weights are materialized *into the
-data*: before each forest is grown, training rows are drawn with replacement
-with probability proportional to weight (:func:`_weighted_bootstrap`). The leaf
-distributions then reflect the weighted population. This is the weighting fix
-that makes a weighted fit actually shift the draws.
+**Weighted bootstrap (forests only).** The forests get no ``sample_weight``;
+weights are materialized *into the data* instead. Before each forest is grown,
+training rows are drawn with replacement with probability proportional to
+weight (:func:`_weighted_bootstrap`), so the leaf distributions reflect the
+weighted population and a weighted fit shifts the draws. quantile-forest 1.4
+used a ``sample_weight`` only to grow the trees and to leave zero-weight rows
+out of the leaves, so passing one would not have shifted the draws.
+quantile-forest 1.5 can weight the draws itself, but the forests keep this
+resample, whose draws the recorded output digests and parity fixtures pin.
 
 **Regime gates.** A numeric target's sign support — which of
 {negative, zero, positive} appear in training — defines its *regime*. A single
@@ -57,11 +57,14 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
+import numbers
 import os
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
+import joblib
 import numpy as np
 import pandas as pd
 from quantile_forest import RandomForestQuantileRegressor
@@ -71,10 +74,12 @@ from microcosm.fit.model import (
     DESIGN_WEIGHTS,
     WeightSpec,
     dataframe_fit_columns,
+    duplicated_column_labels,
     predictors_targets_entity,
     resolve_dataframe_fit_weights,
     resolve_fit_weights,
     resolved_weight_kind,
+    validated_integer,
 )
 from microcosm.frame import Frame
 
@@ -254,6 +259,42 @@ class Regime:
     DEGENERATE_ZERO = "degenerate_zero"
 
 
+def _check_zero_atol(value: object) -> None:
+    """Refuse a zero tolerance that is not a finite real ``>= 0``.
+
+    Every sign comparison reads the tolerance (``|y| <= zero_atol`` is zero,
+    ``y > zero_atol`` positive, ``y < -zero_atol`` negative), so a bad one
+    silently changes the regime: NaN makes all three comparisons false, which
+    detects positive data as degenerate zero and draws zeros; positive
+    infinity calls every finite value zero; a negative tolerance calls no
+    value zero and puts every value within its magnitude of zero in both sign
+    classes, so all-zero data detects as sign-only and the sign labels call 0
+    and 0.5 negative at a tolerance of -1. The check converts nothing: an
+    integer is finite and is compared as it is, so a caller's comparisons
+    keep its exact value.
+
+    Raises:
+        TypeError: If ``value`` is not a real number, or is a boolean.
+        ValueError: If ``value`` is NaN, infinite or negative.
+    """
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
+        raise TypeError(
+            f"zero_atol must be a real number, got {value!r} ({type(value).__name__})."
+        )
+    if isinstance(value, numbers.Integral):
+        valid = value >= 0
+    else:
+        tolerance = float(value)
+        valid = math.isfinite(tolerance) and tolerance >= 0.0
+    if not valid:
+        raise ValueError(
+            f"zero_atol must be finite and >= 0, got {value!r}: every sign "
+            "comparison reads it, so a NaN, infinite or negative tolerance "
+            "silently changes which values count as zero (NaN or positive "
+            "infinity would fit positive data as degenerate zero and draw zeros)."
+        )
+
+
 def detect_regime(y: np.ndarray, *, zero_atol: float) -> str:
     """Classify a target's training support into a :class:`Regime`.
 
@@ -263,11 +304,15 @@ def detect_regime(y: np.ndarray, *, zero_atol: float) -> str:
 
     Args:
         y: Training target values.
-        zero_atol: Magnitudes at or below this are zeros.
+        zero_atol: Magnitudes at or below this are zeros; finite and ``>= 0``.
 
     Returns:
         One of the :class:`Regime` label constants.
+
+    Raises:
+        TypeError, ValueError: If ``zero_atol`` is not a finite real ``>= 0``.
     """
+    _check_zero_atol(zero_atol)
     if y.size == 0:
         return Regime.DEGENERATE_ZERO
     has_zero = bool((np.abs(y) <= zero_atol).any())
@@ -300,8 +345,11 @@ def _validate_targets_finite(table: pd.DataFrame, targets: list[str]) -> None:
     naming the offending column and its NaN count so the caller can find it.
 
     Predictors are not checked by this target-specific helper. Missing-feature
-    semantics belong to the calling workflow, and the installed forest may
-    reject NaN predictors; complete-case callers must filter them before fit.
+    semantics belong to the calling workflow; complete-case callers must filter
+    them before fit. A forest fit refuses a NaN predictor
+    (:func:`_refuse_missing_predictors`), but the sign classifier accepts one,
+    so a missing value in a row no forest is grown on (a zero target, say) is
+    not refused, as before quantile-forest 1.5.
 
     Args:
         table: The entity table the fit reads targets from.
@@ -347,10 +395,20 @@ def _weighted_bootstrap(
 
     Returns:
         ``(x_resampled, y_resampled)`` with the same row count as the input.
+
+    Raises:
+        ValueError: If the weights carry no positive mass, so there is no
+            distribution to resample from (``_fit_target`` refuses that case
+            first, naming the target and its sign).
     """
     if weights is None:
         return x, y
     total = float(weights.sum())
+    if not total > 0.0:
+        raise ValueError(
+            "A weighted forest needs rows with positive weight to resample; "
+            f"these {len(x)} rows carry a total weight of {total!r}."
+        )
     probabilities = weights / total
     selected = rng.choice(len(x), size=len(x), replace=True, p=probabilities)
     return x[selected], y[selected]
@@ -861,6 +919,20 @@ def _class_balanced_weights(
 
     A row keeps its weight relative to the rows of its own class. The result
     averages one, so the classifier's fit is on the scale of an unweighted one.
+
+    :func:`_cross_fit_gate` calls this only once every fold's training rows
+    carry weight for every class (:func:`_folds_carry_every_class`, the same
+    test on the same totals); otherwise the whole gate falls back to the
+    in-sample gate (:attr:`GateOutcome.WEIGHTLESS_FOLD`), so no fit meets the
+    refusal below. A class whose total overflows to infinity does carry
+    weight, and a fit can reach that. Its rows weigh zero here, as before;
+    if every class's total overflows, the rescale divides by a zero sum and
+    every row's weight is NaN, as before.
+
+    Raises:
+        ValueError: If a class's rows carry no weight (a total that is not
+            positive), naming the class: dividing by that total would give its
+            rows NaN weights.
     """
     base = (
         np.ones(len(labels), dtype=np.float64)
@@ -870,7 +942,14 @@ def _class_balanced_weights(
     balanced = np.empty(len(labels), dtype=np.float64)
     for value in np.unique(labels):
         members = labels == value
-        balanced[members] = base[members] / base[members].sum()
+        total = base[members].sum()
+        if not total > 0.0:
+            raise ValueError(
+                "Class-balanced weights need every class to carry positive "
+                f"total weight; class {value!s} carries {float(total)!r} in "
+                "these rows."
+            )
+        balanced[members] = base[members] / total
     return balanced * (len(labels) / balanced.sum())
 
 
@@ -1202,6 +1281,12 @@ class _Forest:
         self._grid_predictions(features, _locate)
         return out
 
+    def _only_training_value(self) -> float | None:
+        """The value every training target holds, or ``None`` if they differ."""
+        values = np.asarray(self.model.forest_.y_train, dtype=np.float64)
+        lowest = values.min()
+        return float(lowest) if lowest == values.max() else None
+
     def _grid_predictions(
         self,
         features: np.ndarray,
@@ -1215,6 +1300,14 @@ class _Forest:
         needs no lock. Chunk boundaries never change a row's predictions (the
         forest predict is pure per row), so the parallel pass is bit-identical
         to a serial one; the tests pin that exact equality.
+
+        A forest whose training targets all hold one value is not queried: the
+        grid is filled with that value, which is what the library predicts for
+        every row and quantile. Such a forest is common, because a yes/no
+        target's positive forest is fit on rows that are all ``1``, and querying
+        it is slow. Its trees have nothing to split on, so each is one leaf of
+        every training row, and the library would read all of them, once per
+        tree, for every row it predicts.
         """
         grid = _QUANTILE_GRID
         n = len(features)
@@ -1227,11 +1320,24 @@ class _Forest:
         chunk = max(1, min(_PREDICT_CHUNK_ROWS, -(-n // (4 * workers))))
         bounds = [(start, min(start + chunk, n)) for start in range(0, n, chunk)]
 
+        only_value = self._only_training_value()
+
         def _predict_chunk(bound: tuple[int, int]) -> None:
             start, stop = bound
-            predictions = np.asarray(
-                self.model.predict(features[start:stop], quantiles=list(grid))
-            ).reshape(stop - start, len(grid))
+            rows = features[start:stop]
+            if only_value is None:
+                # quantile-forest 1.5 defaults to "averaged_inverted_cdf"; the
+                # draws read each quantile by linear interpolation between the
+                # weighted leaf values, as they did under 1.4 (microcosm#1691).
+                predictions = np.asarray(
+                    self.model.predict(
+                        rows, quantiles=list(grid), interpolation="linear"
+                    )
+                ).reshape(stop - start, len(grid))
+            else:
+                # ``apply`` makes the checks on its input that ``predict`` makes.
+                self.model.apply(rows)
+                predictions = np.full((stop - start, len(grid)), only_value)
             consume(start, stop, predictions)
 
         if workers <= 1 or len(bounds) <= 1:
@@ -1279,11 +1385,12 @@ _PREDICT_CHUNK_ROWS = 10_000
 
 #: Environment override for the parallel draw's worker count. A build tool sets
 #: it to leave cores for concurrent work or to pin timing; unset defaults to
-#: :func:`os.cpu_count`.
+#: :func:`default_predict_workers`.
 _PREDICT_WORKERS_ENV = "POPULACE_FIT_PREDICT_WORKERS"
 
 #: Environment override for quantile-forest fit parallelism. Unset retains the
-#: historical ``n_jobs=-1`` behavior; checkpointed production builds can pin it
+#: historical ``n_jobs=-1`` behavior, which joblib resolves to
+#: :func:`joblib.cpu_count` threads; checkpointed production builds can pin it
 #: to one (or another positive width) without changing the model API.
 _N_JOBS_ENV = "POPULACE_FIT_N_JOBS"
 
@@ -1297,19 +1404,27 @@ _DISCRETE_Y_UNIQUE_MAX = 32
 #: Per-leaf sample cap applied to near-discrete targets in place of full leaf
 #: retention. A leaf's conditional over at most a few dozen atoms is estimated
 #: from this many seeded samples with multinomial error ~1/sqrt(4096) per atom
-#: share — invisible at draw time — while bounding the forest's dense per-leaf
-#: value store, which with full retention reached 57-67GB on a single such
-#: target (Build M base, target 40).
+#: share — invisible at draw time. The cap was set when quantile-forest padded
+#: every leaf's list of training rows to the longest one, a store that with
+#: full retention reached 57-67GB on a single such target (Build M base,
+#: target 40). quantile-forest 1.5 stores only the rows each leaf holds; the
+#: cap still bounds how many rows a prediction reads from such a leaf.
 _DISCRETE_Y_LEAF_BOUND = 4_096
 
 
 def _fit_n_jobs() -> int:
     """Resolve quantile-forest fit parallelism.
 
-    Unset preserves the historical ``n_jobs=-1`` default. If the environment
-    variable is present it must be a strict positive base-10 integer; in
-    particular, an empty string is an invalid configured value rather than a
-    second spelling of "unset".
+    Unset preserves the historical ``n_jobs=-1`` default. joblib resolves a
+    negative ``n_jobs`` when it starts the fit's and ``apply``'s threads, as
+    ``joblib.cpu_count() + 1 + n_jobs``, so ``-1`` already counts only the
+    CPUs the process may use (see :func:`default_predict_workers`). Chain
+    states and the ``audit_thread_controls`` of the primary-QRF worker binding
+    record the literal ``-1``, not that count, and no resume compares either
+    record: the count changes no draw. If the environment variable is present
+    it must be a strict positive base-10 integer; in particular, an empty
+    string is an invalid configured value rather than a second spelling of
+    "unset".
 
     Raises:
         ValueError: If ``POPULACE_FIT_N_JOBS`` is set to anything other than a
@@ -1329,6 +1444,39 @@ def _fit_n_jobs() -> int:
     return jobs
 
 
+def default_predict_workers() -> int:
+    """The draw's thread-pool width when ``POPULACE_FIT_PREDICT_WORKERS`` is unset.
+
+    :func:`joblib.cpu_count` is the smallest of the machine's logical CPU
+    count, the process's CPU affinity mask, a Linux cgroup CPU quota (cgroup
+    v2 ``cpu.max`` or v1 ``cpu.cfs_quota_us``, rounded up) and
+    ``LOKY_MAX_CPU_COUNT``, and at least 1. It is 1 when joblib has turned
+    multiprocessing off (``JOBLIB_MULTIPROCESSING=0``, or no working
+    semaphores), as tree building with ``n_jobs=-1`` then also runs on one
+    thread. :func:`os.cpu_count`, the default before it, counts only the
+    machine's CPUs: in a container held to a CPU quota it started one thread
+    per host CPU, and the quota then paused them. The value can change within
+    a process (when ``LOKY_MAX_CPU_COUNT`` or the affinity mask changes), so
+    callers read it when they need it.
+
+    The primary-QRF worker identity records this value for an unset override
+    (``microcosm.build.us_runtime.worker_identity``), so both read it here.
+
+    Raises:
+        ValueError: If ``LOKY_MAX_CPU_COUNT`` is not an integer, which joblib
+            refuses, or joblib cannot parse the cgroup CPU quota.
+    """
+    try:
+        return joblib.cpu_count()
+    except ValueError as error:
+        raise ValueError(
+            "Cannot size the QRF draw's thread pool: joblib.cpu_count() failed "
+            f"with LOKY_MAX_CPU_COUNT={os.environ.get('LOKY_MAX_CPU_COUNT')!r} "
+            f"({error}). LOKY_MAX_CPU_COUNT must be unset or an integer, and "
+            "the process's cgroup CPU quota must be readable."
+        ) from error
+
+
 def _predict_workers() -> int:
     """Resolve the draw's thread-pool width.
 
@@ -1340,15 +1488,16 @@ def _predict_workers() -> int:
     MB to gigabytes each, re-paid on every fit in the fit-then-predict-per-
     pattern transfer path — for no speed gain over the GIL-free threads.
 
-    Defaults to :func:`os.cpu_count`; ``POPULACE_FIT_PREDICT_WORKERS`` overrides
-    it with a positive integer.
+    Defaults to :func:`default_predict_workers`; ``POPULACE_FIT_PREDICT_WORKERS``
+    overrides it with a positive integer.
 
     Raises:
-        ValueError: If the override is set but not a positive integer.
+        ValueError: If the override is set but not a positive integer, or
+            :func:`default_predict_workers` fails with the override unset.
     """
     override = os.environ.get(_PREDICT_WORKERS_ENV)
     if override is None or not override.strip():
-        return os.cpu_count() or 1
+        return default_predict_workers()
     try:
         workers = int(override)
     except ValueError:
@@ -1360,6 +1509,31 @@ def _predict_workers() -> int:
             f"{_PREDICT_WORKERS_ENV} must be a positive integer, got {workers}."
         )
     return workers
+
+
+def _refuse_missing_predictors(x: np.ndarray, columns: tuple[str, ...]) -> None:
+    """Raise if a row the forest is grown on has a missing predictor value.
+
+    quantile-forest 1.4.2 refused a NaN predictor when fitting; 1.5 fits with
+    it, sending missing values down one side of each split. The QRF has no rule
+    for missing predictors (callers fit on complete donor rows), so this keeps
+    1.4.2's refusal, on the same rows: those the weighted resample drew. The
+    library still refuses infinite values itself.
+
+    Raises:
+        ValueError: Naming the first predictor column with a missing value and
+            how many resampled rows hold one; a donor row drawn twice counts
+            twice.
+    """
+    missing_per_column = np.isnan(x).sum(axis=0)
+    if missing_per_column.any():
+        first = int(np.flatnonzero(missing_per_column)[0])
+        raise ValueError(
+            f"QRF predictor {columns[first]!r} has "
+            f"{int(missing_per_column[first])} missing (NaN) values among the "
+            "resampled rows the forest is grown on (a donor row counts once per "
+            "draw); fit on complete donor rows."
+        )
 
 
 def _fit_forest(
@@ -1384,16 +1558,17 @@ def _fit_forest(
     Near-discrete targets are the exception to the ``None`` policy: nodes whose
     ``y`` is already pure stop splitting, so a dominant repeated value
     concentrates into leaves holding hundreds of thousands of identical
-    samples, and the forest's dense per-leaf value store
-    (``trees x leaves x largest_leaf``) reaches tens of GB. Such a leaf's
-    conditional is a distribution over a handful of atoms, so a seeded
-    subsample of :data:`_DISCRETE_Y_LEAF_BOUND` values per leaf reproduces
-    every leaf quantile to multinomial noise while bounding memory; the guard
+    samples. Such a leaf's conditional is a distribution over a handful of
+    atoms, so a seeded subsample of :data:`_DISCRETE_Y_LEAF_BOUND` values per
+    leaf reproduces every leaf quantile to multinomial noise while bounding
+    the rows each prediction reads from it (and, under quantile-forest 1.4's
+    padded leaf store, the store's size; see the constant); the guard
     triggers on the pre-bootstrap ``y`` so it is a deterministic property of
     the donor column, and it never touches continuous targets or explicit
     ``max_samples_leaf`` configurations.
     """
     x_fit, y_fit = _weighted_bootstrap(x, y, weights, rng)
+    _refuse_missing_predictors(x_fit, columns)
     effective_max_samples_leaf = max_samples_leaf
     if max_samples_leaf is None and 2 <= len(np.unique(y)) <= _DISCRETE_Y_UNIQUE_MAX:
         effective_max_samples_leaf = _DISCRETE_Y_LEAF_BOUND
@@ -1525,6 +1700,12 @@ def _resolve_groups(table: pd.DataFrame, groups: object) -> np.ndarray | None:
     if isinstance(groups, str):
         if groups not in table.columns:
             raise ValueError(f"groups column {groups!r} is not in the fit input.")
+        if duplicated_column_labels(table, [groups]):
+            raise ValueError(
+                f"groups column label {groups!r} names more than one column, so "
+                "the fit cannot tell which column holds the groups. Rename or "
+                "drop the duplicate before fitting."
+            )
         values = table[groups]
     else:
         values = pd.Series(np.asarray(groups))
@@ -1604,6 +1785,11 @@ class QRFChainState:
     fingerprint only when the chain was started with ``groups``, so the state
     of an in-sample, ungrouped chain, and any state written before either
     existed, reads the same.
+
+    ``fit_n_jobs`` records the ``POPULACE_FIT_N_JOBS`` value in force when the
+    chain started. It stays in :meth:`to_dict`, so saved states keep their
+    bytes, but it takes no part in equality and no step compares it: each step
+    fits with the live value, and the thread count changes no draw.
     """
 
     predictors: tuple[str, ...]
@@ -1617,7 +1803,7 @@ class QRFChainState:
     max_samples_leaf: int | float | None
     max_samples_leaf_kind: str
     seed: int
-    fit_n_jobs: int
+    fit_n_jobs: int = field(compare=False)
     donor_index: _IndexIdentity
     recipient_index: _IndexIdentity | None
     fit_rng_state_json: str
@@ -1664,6 +1850,12 @@ class QRFChainState:
                 "QRF chain max_samples_leaf kind/value mismatch: "
                 f"{self.max_samples_leaf_kind!r} vs {self.max_samples_leaf!r}."
             )
+        # JSON reads NaN and Infinity back as floats, so a checkpoint can carry
+        # a tolerance the constructor would refuse.
+        try:
+            _check_zero_atol(self.zero_atol)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"QRF chain zero_atol is invalid: {error}") from None
         if self.gate_calibration not in _GATE_CALIBRATIONS:
             raise ValueError(
                 f"QRF chain gate_calibration {self.gate_calibration!r} is not one "
@@ -1893,24 +2085,43 @@ class _ResolvedFitInput:
     weight_kind: str
 
 
+def _require_fit_rows(table: pd.DataFrame, entity: str | None) -> None:
+    """Refuse a fit table with no rows, as the graph's QRF kernel does."""
+    if len(table) == 0:
+        where = "the DataFrame" if entity is None else f"entity {entity!r}"
+        raise ValueError(
+            f"A QRF fit needs at least one donor row; {where} has none. With no "
+            "donors every target would fit as degenerate zero and impute 0 for "
+            "every recipient."
+        )
+
+
 def _resolve_qrf_fit_input(
     frame_or_df: Frame | pd.DataFrame,
     predictors: list[str],
     targets: list[str],
     weights: WeightSpec,
 ) -> _ResolvedFitInput:
-    """Resolve the two QRF front doors identically for all fit modes."""
+    """Resolve the two QRF front doors identically for all fit modes.
+
+    Raises:
+        ValueError: Beyond the column and weight checks, if the fit table has
+            no rows: an empty donor table would otherwise fit every target as
+            degenerate zero and impute 0 for every recipient.
+    """
     if isinstance(frame_or_df, Frame):
         entity = predictors_targets_entity(frame_or_df, predictors, targets)
-        weight_values = resolve_fit_weights(frame_or_df, entity, weights)
         table = frame_or_df.table(entity)
+        _require_fit_rows(table, entity)
+        weight_values = resolve_fit_weights(frame_or_df, entity, weights)
     else:
         entity = None
         dataframe_fit_columns(frame_or_df, predictors, targets)
+        table = frame_or_df
+        _require_fit_rows(table, entity)
         weight_values = resolve_dataframe_fit_weights(
             frame_or_df, weights, predictors=predictors, targets=targets
         )
-        table = frame_or_df
     weight_kind = resolved_weight_kind(frame_or_df, entity, weight_values)
     _validate_targets_finite(table, targets)
     return _ResolvedFitInput(entity, table, weight_values, weight_kind)
@@ -1952,6 +2163,20 @@ def _validate_uniform_mapping(
     return arrays
 
 
+def _gate_proba(
+    gate: HistGradientBoostingClassifier | _CrossFittedGate, x: np.ndarray
+) -> np.ndarray:
+    """The gate's class probabilities, one row per feature row.
+
+    sklearn refuses a predict on zero rows, so an empty batch gets an empty
+    ``(0, n_classes)`` matrix here and flows through every draw path like any
+    other batch: it consumes no uniforms and still honours released forests.
+    """
+    if len(x) == 0:
+        return np.zeros((0, len(gate.classes_)), dtype=np.float64)
+    return np.asarray(gate.predict_proba(x))
+
+
 def _gate_draw_with_rng(
     gate: HistGradientBoostingClassifier | _CrossFittedGate,
     features: pd.DataFrame,
@@ -1960,7 +2185,7 @@ def _gate_draw_with_rng(
 ) -> np.ndarray:
     """Draw sign classes from a fitted gate using the supplied RNG stream."""
     x = features.loc[:, list(columns)].to_numpy(dtype=np.float64)
-    proba = np.asarray(gate.predict_proba(x))
+    proba = _gate_proba(gate, x)
     cumulative = np.cumsum(proba, axis=1)
     u = rng.random(len(x))
     chosen = (cumulative >= u[:, None]).argmax(axis=1)
@@ -2059,7 +2284,7 @@ def _draw_target_from_uniforms(
     if model.regime == Regime.NEGATIVE_ONLY:
         return model.negative.draw(features, quantiles)
     x = features.loc[:, list(model.columns)].to_numpy(dtype=np.float64)
-    cumulative = np.cumsum(model.gate.predict_proba(x), axis=1)
+    cumulative = np.cumsum(_gate_proba(model.gate, x), axis=1)
     # Uniforms occupy [0, 1): strict comparison skips zero-probability classes
     # even at u=0. Close the final CDF bin against floating-point roundoff.
     cumulative[:, -1] = 1.0
@@ -2121,8 +2346,13 @@ class RegimeGatedQRF:
 
     Raises:
         ValueError: If ``gate_calibration`` names no :class:`GateCalibration`,
-            or ``gate_level_columns`` names a column twice, holds an empty
-            group or comes without a cross-fitted calibration.
+            ``gate_level_columns`` names a column twice, holds an empty group
+            or comes without a cross-fitted calibration, ``n_estimators``
+            falls short of 1, ``seed`` is negative, or ``zero_atol`` is not
+            finite or is negative.
+        TypeError: If ``n_estimators`` or ``seed`` is not an integer (a bool
+            or a float such as ``1.9`` would otherwise alias to another seed),
+            or ``zero_atol`` is not a real number.
     """
 
     def __init__(
@@ -2166,10 +2396,13 @@ class RegimeGatedQRF:
                 "gate_level_columns needs a cross-fitted gate_calibration, got "
                 f"{gate_calibration!r}."
             )
-        self.n_estimators = int(n_estimators)
+        self.n_estimators = validated_integer(
+            n_estimators, name="n_estimators", minimum=1
+        )
+        _check_zero_atol(zero_atol)
         self.zero_atol = float(zero_atol)
         self.max_samples_leaf = max_samples_leaf
-        self.seed = int(seed)
+        self.seed = validated_integer(seed, name="seed", minimum=0)
         self.gate_calibration = gate_calibration
         self.gate_level_columns = level_columns
         self._gate_level_groups = groups
@@ -2203,8 +2436,10 @@ class RegimeGatedQRF:
             ValueError: If predictors/targets are empty, span more than one
                 entity (Frame) or are missing from the columns, request a
                 weight spec the input cannot resolve, a target column
-                contains non-finite (NaN/inf) values, or ``groups`` does not
-                name a group for every row. Messages name the culprits.
+                contains non-finite (NaN/inf) values, the rows a forest is
+                grown on hold a missing (NaN) predictor value, or ``groups``
+                does not name a group for every row. Messages name the
+                culprits.
         """
         predictors = list(predictors)
         targets = list(targets)
@@ -2238,6 +2473,7 @@ class RegimeGatedQRF:
             y = resolved.table[target].to_numpy(dtype=np.float64)
             features = resolved.table.loc[:, list(chained)].to_numpy(dtype=np.float64)
             target_models[target] = self._fit_target(
+                target=target,
                 features=features,
                 y=y,
                 columns=chained,
@@ -2376,6 +2612,7 @@ class RegimeGatedQRF:
         fit_rng = _rng_from_state_json(state.fit_rng_state_json, stream="fit")
         draw_rng = _rng_from_state_json(state.draw_rng_state_json, stream="draw")
         target_model = self._fit_target(
+            target=target,
             features=resolved.table.loc[:, list(chained)].to_numpy(dtype=np.float64),
             y=resolved.table[target].to_numpy(dtype=np.float64),
             columns=chained,
@@ -2441,7 +2678,11 @@ class RegimeGatedQRF:
         )
 
     def _validate_chain_config(self, state: QRFChainState) -> None:
-        """Refuse any model configuration drift across subprocesses."""
+        """Refuse drift in any setting that can change the draws.
+
+        The fit thread count is not one of them, so a chain may continue under
+        another ``POPULACE_FIT_N_JOBS``.
+        """
         if self.gate_level_columns:
             raise ValueError(
                 "The checkpointed QRF chain does not carry gate_level_columns yet; "
@@ -2453,7 +2694,6 @@ class RegimeGatedQRF:
             self.max_samples_leaf,
             _max_samples_leaf_kind(self.max_samples_leaf),
             self.seed,
-            _fit_n_jobs(),
             self.gate_calibration,
         )
         expected = (
@@ -2462,7 +2702,6 @@ class RegimeGatedQRF:
             state.max_samples_leaf,
             state.max_samples_leaf_kind,
             state.seed,
-            state.fit_n_jobs,
             state.gate_calibration,
         )
         if actual != expected or actual[3] != expected[3]:
@@ -2550,6 +2789,7 @@ class RegimeGatedQRF:
     def _fit_target(
         self,
         *,
+        target: str,
         features: np.ndarray,
         y: np.ndarray,
         columns: tuple[str, ...],
@@ -2557,8 +2797,34 @@ class RegimeGatedQRF:
         rng: np.random.Generator,
         groups: np.ndarray | None = None,
     ) -> _TargetModel:
-        """Fit the gate and per-sign forests for one numeric target."""
+        """Fit the gate and per-sign forests for one numeric target.
+
+        Regimes are structural (unweighted): the fit models every sign the
+        donors show, even one the weights give no mass. A weighted forest
+        cannot resample a sign whose every row carries zero weight, and the
+        weighted gate still keeps that sign among its classes at a vanishing
+        probability, so the fit refuses such a target by name before it fits
+        anything.
+
+        Raises:
+            ValueError: If an observed positive or negative sign carries zero
+                total weight.
+        """
         regime = detect_regime(y, zero_atol=self.zero_atol)
+        if weights is not None:
+            for sign, mask in (
+                ("positive", y > self.zero_atol),
+                ("negative", y < -self.zero_atol),
+            ):
+                rows = int(mask.sum())
+                if rows and not float(weights[mask].sum()) > 0.0:
+                    raise ValueError(
+                        f"Target {target!r} has {rows} {sign} donor row(s) and "
+                        "every one carries zero weight, so a weighted fit has no "
+                        f"{sign} amounts to resample, yet the sign gate would "
+                        f"still draw the {sign} sign. Give those rows positive "
+                        "weight, drop them, or fit with weights='none'."
+                    )
 
         def forest(mask: np.ndarray) -> _Forest:
             sub_weights = None if weights is None else weights[mask]
@@ -3080,7 +3346,7 @@ class FittedRegimeGatedQRF:
                         f"absent from the fitted gate's classes {classes.tolist()}."
                     )
                 x = augmented.loc[:, list(model.columns)].to_numpy(dtype=np.float64)
-                proba = np.asarray(model.gate.predict_proba(x))
+                proba = _gate_proba(model.gate, x)
                 rows = np.arange(n)
                 mass = proba[rows, index]
                 before = np.cumsum(proba, axis=1)[rows, index] - mass

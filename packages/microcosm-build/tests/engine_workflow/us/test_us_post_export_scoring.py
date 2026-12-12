@@ -1,4 +1,12 @@
-"""Tests split from packages/microcosm-build/tests/test_us_post_export_scoring.py."""
+"""Post-export scoring on policyengine-us: batched scoring against a
+whole-file engine, the shipped baseline plans, the batches read back from their
+files, and the watched formula lists.
+
+``test_us_post_export_scoring_reform_passes.py`` and
+``test_us_post_export_scoring_workers_and_guards.py`` hold the other
+real-engine tests of the scorer; each file runs in its own pytest process, so
+the US engine job can run them side by side.
+"""
 
 # ruff: noqa: F403, F405
 from test_support.microcosm_build.us_post_export_scoring import *
@@ -26,15 +34,16 @@ def test_watched_formula_lists_match_the_installed_engine(builder) -> None:
             *builder.POST_EXPORT_BEHAVIORAL_RESPONSE_PARAMETERS,
         }
     ), readers
-    # The two responses left to the parameter check read their own subtree.
+    # The responses left to the parameter check read their own subtree.
     sources = {
-        node.name: ast.get_source_segment(source, node)
-        for source, tree in modules
+        node.name: ast.unparse(node)
+        for _source, tree in modules
         for node in ast.walk(tree)
         if _is_variable_class(node)
     }
     for response, subtree in builder.POST_EXPORT_BEHAVIORAL_RESPONSE_PARAMETERS.items():
         assert f"parameters(period).{subtree}" in sources[response], response
+
 
 @pytest.mark.slow
 def test_batched_scoring_matches_whole_pool_policyengine_us(builder, tmp_path) -> None:
@@ -150,7 +159,8 @@ def test_batched_scoring_matches_whole_pool_policyengine_us(builder, tmp_path) -
     (first_batch, _) = scorer._batches()
     engine = Microsimulation(
         dataset=builder._dataset_from_frame(
-            first_batch, assert_no_formula_owned_columns=False
+            first_batch,
+            assert_no_formula_owned_columns=False,
         ),
         spm=dict(US_RELEASE_SPM_SELECTION),
     )
@@ -180,95 +190,13 @@ def test_batched_scoring_matches_whole_pool_policyengine_us(builder, tmp_path) -
     )
     scorer.close()
 
-@pytest.mark.slow
-def test_additivity_guards_fire_on_the_installed_engine(builder, tmp_path) -> None:
-    """The three additivity guards refuse on policyengine-us itself.
-
-    The fake-engine tests above pin the guards' logic; these read what a real
-    engine computed (its holders' known periods) and what a real reform
-    system sets (its parameter leaves), covering API behavior that the fake
-    engine does not establish.
-    ``medicaid_cost`` reaches the Medicaid SLCSP state sums: two batches
-    refuse it, one batch scores the whole-file total, and a reform engine
-    refuses it even in one batch, because the state denominator reads the
-    baseline branch. A reform that moves the behavioral-response elasticities
-    is refused by name before a batch engine for that reform is built."""
-    from policyengine_core.reforms import Reform
-    from policyengine_us import Microsimulation
-
-    path = _write_engine_h5(builder, tmp_path, _GUARD_HOUSEHOLDS)
-    key = ("medicaid_cost", 2024, None)
-    whole = reform_validation_module.default_simulate_factory(path)(None)
-    expected = float(whole.calculate("medicaid_cost", 2024).sum())
-    enrolled = int(np.asarray(whole.calculate("medicaid_enrolled", 2024)).sum())
-    builder.release_engine_simulation(whole)
-    del whole
-    assert expected > 0.0 and enrolled > 0
-
-    batched = builder._HouseholdBatchedPostExportScorer(
-        path, maximum_microsim_batch_size=4
-    )
-    assert batched.n_batches == 2
-    with pytest.raises(
-        RuntimeError,
-        match=(
-            r"not batch-invariant: a batch engine computed .*"
-            r"medicaid_slcsp_state_denominator@2024 \(aggregates over"
-        ),
-    ):
-        batched.open_consumer("guard", (key,))
-    batched.close()
-
-    scorer = builder._HouseholdBatchedPostExportScorer(
-        path, maximum_microsim_batch_size=None
-    )
-    assert scorer.n_batches == 1
-    consumer = scorer.open_consumer("guard", (key,))
-    scored = consumer.simulate(None).calculate("medicaid_cost", 2024).sum()
-    assert scored == pytest.approx(expected, rel=1e-12)
-
-    # A reform that leaves the behavioral parameters alone passes that check
-    # and reaches an engine, which refuses the denominator.
-    static = Reform.from_dict(
-        {"gov.irs.deductions.standard.amount.SINGLE": {"2024-01-01": 0}},
-        country_id="us",
-    )
-    with pytest.raises(
-        RuntimeError,
-        match=(
-            r"computed medicaid_slcsp_state_denominator@2024 \(reads the "
-            r"engine's baseline branch, which a batch reform engine does not "
-            r"carry\)"
-        ),
-    ):
-        consumer.simulate(static).calculate("medicaid_cost", 2024)
-    income_elasticity = "gov.simulation.labor_supply_responses.elasticities.income"
-    dynamic = Reform.from_dict(
-        {income_elasticity: {"2024-01-01": -0.05}},
-        country_id="us",
-    )
-    assert builder._moved_behavioral_response_parameters(
-        Microsimulation.default_tax_benefit_system(reform=dynamic),
-        Microsimulation.default_tax_benefit_system_instance,
-        2024,
-    ) == [income_elasticity]
-    with pytest.raises(
-        RuntimeError,
-        match=(
-            r"off baseline at 2024: "
-            r"gov\.simulation\.labor_supply_responses\.elasticities\.income\. "
-        ),
-    ):
-        consumer.simulate(dynamic).calculate("income_tax", 2024)
-    record = consumer.record()
-    assert (record["reform_systems"], record["reform_passes"]) == (2, 1)
-    scorer.close()
 
 @pytest.mark.slow
 def test_shipped_baseline_plans_match_whole_file_policyengine_us(
     builder, tmp_path
 ) -> None:
-    """The smoke, validation and demographics baseline values match in 3 batches.
+    """The smoke, validation and demographics baseline values, served from
+    one merged pass in 3 batches, match a whole-file engine.
 
     The complete reform sweep runs separately through
     ``tools/sweep_us_post_export_scoring.py`` in bounded worker processes.
@@ -276,17 +204,51 @@ def test_shipped_baseline_plans_match_whole_file_policyengine_us(
     sweep = _load_sweep_module()
     path = _write_engine_h5(builder, tmp_path, _GUARD_HOUSEHOLDS)
     plans, _, counts = sweep._record_requests(builder)
-    # microcosm#1251's passive partnership/S-corp probe adds one smoke baseline key.
+    # microcosm#1251's passive partnership/S-corp probe adds one smoke baseline
+    # key. The SALT refund probe now scores income_tax (policyengine-us
+    # 2.145.3), so no probe needs the state_income_tax baseline.
     assert counts["baseline_keys"] == {
-        "reform_coverage_smoke": 20,
+        "reform_coverage_smoke": 19,
         "reform_validation": 75,
         "demographics": 1,
     }
     scorer = builder._HouseholdBatchedPostExportScorer(
-        path, maximum_microsim_batch_size=3
+        path, maximum_microsim_batch_size=3, baseline_plans=plans
     )
     assert scorer.n_batches == 3
+    passes = _record_pass_labels(scorer)
     try:
         sweep._score_baselines(builder, scorer, path, plans)
+        # One merged pass, not a fallback to one pass per plan.
+        assert passes == ["merged baseline plan"]
+    finally:
+        scorer.close()
+
+
+def test_batches_read_from_their_files_equal_the_written_h5s_batches(
+    builder, tmp_path
+) -> None:
+    """Each batch the scorer reads back from its file holds exactly
+    the rows, columns, dtypes, values and weights of that household batch of a
+    fixture H5 written by the engine's own writer, as the scorer selected it
+    in memory before it kept batches in files."""
+    from test_support.microcosm_build.us_post_export_batch_files import (
+        assert_same_batch,
+    )
+
+    path = _write_engine_h5(builder, tmp_path, _GUARD_HOUSEHOLDS)
+    written = builder._load_frame(path, expected_sha256=builder._sha256(path))
+    expected = [
+        builder.select_households_by_position(written, positions)
+        for positions in builder.household_position_batches(written.n("household"), 3)
+    ]
+    scorer = builder._HouseholdBatchedPostExportScorer(
+        path, maximum_microsim_batch_size=3
+    )
+    try:
+        batches = scorer._batches()
+        assert len(batches) == len(expected) == scorer.n_batches >= 2
+        for number, selected in enumerate(expected):
+            assert_same_batch(batches[number], selected)
     finally:
         scorer.close()

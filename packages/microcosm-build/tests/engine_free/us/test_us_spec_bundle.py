@@ -4,7 +4,7 @@
 from test_support.microcosm_build.us_spec_bundle import *
 
 
-def test_us_package_has_twelve_typed_domains_and_loads_through_one_seam(
+def test_us_package_has_thirteen_typed_domains_and_loads_through_one_seam(
     resolved_us_spec: ResolvedSpec,
     resolved_country_spec: ResolvedCountrySpec,
 ) -> None:
@@ -13,7 +13,7 @@ def test_us_package_has_twelve_typed_domains_and_loads_through_one_seam(
     assert isinstance(resources, list)
     typed_rows = [row for row in resources if row["kind"] != "legacy_json"]
 
-    assert len(typed_rows) == 12
+    assert len(typed_rows) == 13
     assert {row["kind"] for row in typed_rows} == TYPED_DOMAIN_KINDS
     assert all(
         row
@@ -43,6 +43,31 @@ def test_us_package_has_twelve_typed_domains_and_loads_through_one_seam(
     assert len(resolved_country_spec.support_spine.support_spine.sources) == 2
 
 
+def test_the_declared_target_sets_are_the_bundles_typed_domain(
+    resolved_country_spec: ResolvedCountrySpec,
+) -> None:
+    """The release tools read the declared target sets through a narrow
+    loader. It gives the object that the whole bundle holds, and the content
+    hash of a second read is the bundle's."""
+
+    from microcosm.build import country_spec
+
+    assert resolved_country_spec.resolved_spec is not None
+    domain = resolved_country_spec.resolved_spec.domain("target_sets").to_wire()
+    assert country_spec.load_country_target_sets("us") == domain
+    path = "spec/target_sets.yaml"
+    assert resolved_country_spec.content_hashes[path] == (
+        country_spec.typed_resource_content_sha256(
+            US_SPEC_ROOT.parent / path, "target_sets.schema.json"
+        )
+    )
+    assert set(resolved_country_spec.content_hashes) == {
+        row.path
+        for row in resolved_country_spec.resource_rows
+        if row.kind != "legacy_json"
+    }
+
+
 def test_constant_derived_domain_counts_are_complete(
     resolved_us_spec: ResolvedSpec,
 ) -> None:
@@ -70,12 +95,12 @@ def test_constant_derived_domain_counts_are_complete(
         "late_producer_dag": 19,
     }
     assert target_counts == {
-        "gap_fill_stacked_spine": 48,
-        "primary_puf_qrf": 66,
-        "late_producer_dag": 72,
+        "gap_fill_stacked_spine": 50,
+        "primary_puf_qrf": 65,
+        "late_producer_dag": 71,
     }
     assert "primary_effective_predictor_tuples" not in imputation["chaining"]
-    assert len(derive_primary_effective_predictor_tuples(imputation)) == 66
+    assert len(derive_primary_effective_predictor_tuples(imputation)) == 65
     itemization_batches = [
         family for family in families if "puf_tax_itemization__batch_" in family["id"]
     ]
@@ -90,8 +115,8 @@ def test_constant_derived_domain_counts_are_complete(
         for stage in ("primary_puf_qrf", "late_producer_dag")
     }
     assert modeled_output_scopes == {
-        "primary_puf_qrf": {"puf_clone": 66},
-        "late_producer_dag": {"whole_pool": 72},
+        "primary_puf_qrf": {"puf_clone": 65},
+        "late_producer_dag": {"whole_pool": 71},
     }
     assert all(
         "output_coverage_scope" not in target
@@ -142,19 +167,19 @@ def test_constant_derived_domain_counts_are_complete(
     assert len(compiled_schedule["waves"]) == 6
     assert (
         compiled_schedule["schedule_sha256"]
-        == "f1fb754e6ade602be394837bc0d7d091f2fba4b4b83fb00f59a0258fe56eb5da"
+        == "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708"
     )
     assert (
         compiled_schedule["payload_sha256"]
-        == "76a79c9d05cfde1ec1c812de530b5080e6bc212f9c9e693eba628711d6f553e1"
+        == "c51d3192a8823b113bff7e85df5a699b8d0c862119efdedc2303817880b40671"
     )
 
-    assert len(take_up["programs"]) == 17
+    assert len(take_up["programs"]) == 24
     assert Counter(program["ownership"] for program in take_up["programs"]) == {
-        "engine": 7,
+        "engine": 13,
         "measured": 1,
         "mixed": 1,
-        "modeled": 7,
+        "modeled": 8,
         "transferred": 1,
     }
     take_up_steps = []
@@ -165,12 +190,12 @@ def test_constant_derived_domain_counts_are_complete(
             take_up_steps.extend(
                 step for segment in program["segments"] for step in segment["pipeline"]
             )
-    assert len(take_up_steps) == 28
+    assert len(take_up_steps) == 37
     assert Counter(step["kind"] for step in take_up_steps) == {
-        "assignment": 5,
+        "assignment": 8,
         "count_calibration": 5,
         "probability_seed": 5,
-        "engine_default": 7,
+        "engine_default": 13,
         "measured_map": 3,
         "imputed_transfer": 2,
         "delivery_gate": 1,
@@ -179,8 +204,8 @@ def test_constant_derived_domain_counts_are_complete(
         step for step in take_up_steps if "source_operation_ref" in step
     ]
     local_steps = [step for step in take_up_steps if "source_operation_ref" not in step]
-    assert len(source_backed_steps) == 18
-    assert len(local_steps) == 10
+    assert len(source_backed_steps) == 21
+    assert len(local_steps) == 16
     assert (
         len({step["source_operation_ref"]["stage"] for step in source_backed_steps})
         == 9
@@ -199,16 +224,16 @@ def test_constant_derived_domain_counts_are_complete(
         for step in local_steps
     )
     assert all(step["kernel"].startswith("kernel:") for step in take_up_steps)
-    assert len(battery["metric_registry"]) == 136
+    assert len(battery["metric_registry"]) == 142
     assert len(battery["joint_metric_registry"]) == 1
     assert "metric_counts" not in battery
     assert "declared_surface" not in battery
     assert "completeness" not in battery
     battery_views = derive_battery_registry_views(battery)
     assert battery_views["metric_counts"] == {
-        "boolean_incidence": 51,
+        "boolean_incidence": 56,
         "categorical_tvd": 4,
-        "monetary_sign_separated": 81,
+        "monetary_sign_separated": 82,
     }
     assert set(calibration["targets"]) == {
         "cd_policy",
@@ -232,8 +257,8 @@ def test_constant_derived_domain_counts_are_complete(
     for knob in ("k", "pi_hi", "seed"):
         assert selection["exact_k"][knob]["required"] is True
         assert selection["exact_k"][knob]["default"] is None
-    assert len(catalogs["columns"]) == 177
-    assert len(resolved_us_spec.columns) == 177
+    assert len(catalogs["columns"]) == 182
+    assert len(resolved_us_spec.columns) == 182
     assert Counter(artifact.kind for artifact in resolved_us_spec.artifacts) == {
         "producer_node": 38,
         "virtual_output": 18,
@@ -256,21 +281,21 @@ def test_legacy_seed_vintage_and_publication_grammars_are_pinned(
         "country": "us",
         "dataset_run": {"target_period": 2024},
         "identity_generation": 1,
-        "seed_protocol": LEGACY_V1_PROTOCOL.id,
+        "seed_protocol": LEGACY_V1_1_PROTOCOL.id,
     }
-    assert len(LEGACY_V1_PROTOCOL.sites) == 53
-    assert len(LEGACY_V1_PROTOCOL.streams) == 14
-    assert LEGACY_V1_PROTOCOL.site("survey_sample_asec").default == 578
-    assert LEGACY_V1_PROTOCOL.site("puf_live_aggregate_disaggregation").default == 0
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 52
+    assert len(LEGACY_V1_1_PROTOCOL.streams) == 14
+    assert LEGACY_V1_1_PROTOCOL.site("survey_sample_asec").default == 578
+    assert LEGACY_V1_1_PROTOCOL.site("puf_live_aggregate_disaggregation").default == 0
     assert (
-        LEGACY_V1_PROTOCOL.site("puf_archived_aggregate_disaggregation").default == 42
+        LEGACY_V1_1_PROTOCOL.site("puf_archived_aggregate_disaggregation").default == 42
     )
     assert (
-        LEGACY_V1_PROTOCOL.site("ssi_weighted_replacement_training").default
+        LEGACY_V1_1_PROTOCOL.site("ssi_weighted_replacement_training").default
         == 8_386_123_572_872_638_692
     )
     assert (
-        LEGACY_V1_PROTOCOL.site("sipp_tip_training_cap").default
+        LEGACY_V1_1_PROTOCOL.site("sipp_tip_training_cap").default
         == 5_559_651_045_748_063_828
     )
     assert geography["phase"] == "legacy"

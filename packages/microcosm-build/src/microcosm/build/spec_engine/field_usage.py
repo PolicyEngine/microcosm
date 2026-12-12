@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 32609
-EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 9_785
-EXPECTED_CONFIGURATION_FIELD_COUNT = 42394
+EXPECTED_AUTHORED_FIELD_COUNT = 33315
+EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18939
+EXPECTED_CONFIGURATION_FIELD_COUNT = 52254
 
 
 class FieldUsageError(AssertionError):
@@ -341,8 +341,8 @@ def _path_inventory(rows: Sequence[tuple[str, object]]) -> tuple[int, str]:
 # wildcard broadening a source diff rather than an automatically accepted field.
 _PINS: dict[str, tuple[int, str]] = {
     "battery": (
-        807,
-        "f35844c0d404d5fc7905d8b7ecbee1d273c0bb46a7ed656d86f1b7cb0760fb33",
+        837,
+        "c0e70cb6f5e57af4fb4d4c7ae5730aafd53e7793475e731a7720c3df16269832",
     ),
     "bundle_country": (
         1,
@@ -362,19 +362,19 @@ _PINS: dict[str, tuple[int, str]] = {
     ),
     "calibration": (
         320,
-        "49a153b065b59950d910f9e2bcfcd7005e5babaecf9b41b1cc9704a7f20dcc5b",
+        "506aa3def1c3e1defecaf82552a3c257fcdacebfcbf51c3eed21856127c490d6",
     ),
     "catalog_columns": (
-        1_593,
-        "bdd9e79157590fade42d28cc2b5d5c8b58e13903af75375a0e3235c94d2a8339",
+        1638,
+        "757b8220e32b4477daa819dc61dff54ab901969aee11dc8dd3ae981259f4cd0d",
     ),
     "country_manifest": (
-        104,
-        "8a186065f5b8ffc59bc3f62fe927975e6f36bc1e913aa61761652c9a8aa67988",
+        125,
+        "ee8c13bc1387356a5708e14116aba8693a52ca61be0239e8d214fc3a771f63b6",
     ),
     "generated_authorities": (
-        8_614,
-        "66eec1216f404e43f7605fba0016d1cd666e71ebe3e35278d14a944d8b48b619",
+        17784,
+        "0bea839dfcdbdb66e8f4652fa8d7488bd5a9beeafd170c392f72825e99dbfffc",
     ),
     "geography_assignment": (
         28,
@@ -397,8 +397,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "bdf40812604e7cd35d68093fe14b7cd1371cb8ab8658fd6002b254610b062781",
     ),
     "imputation_family_execution": (
-        1_787,
-        "aa733722f4442ae0ab22c5f1f2ffc1df2accfc5a1791702b242545e40abd26bf",
+        1793,
+        "7c2ec9f0181be8bafa3c124062166a18b9187745386c5f5fdd487e6182afd4ec",
     ),
     "imputation_gap_fill_schedule": (
         5,
@@ -417,12 +417,12 @@ _PINS: dict[str, tuple[int, str]] = {
         "e1dd7dc5123ab0f39d08ea4939d98dd09a6fdb8e7449a7ca3125fb1ddbd5b4e9",
     ),
     "imputation_producer_graph": (
-        24511,
-        "5869ddc4afa6eb0c09f290b709e75467decc6929e7f79c98341878928e6169fc",
+        24764,
+        "94bc46ccf849d975e7b792b486729cb3be16faa62d61fea7cd0663c31edca421",
     ),
     "imputation_transfer_execution": (
-        110,
-        "4e1cdee017270e10a123df1e37be3d7c3a88056684c09eace90bd102c7d9ec83",
+        112,
+        "862d3904944653363176ea1f06141b5987d57c0673c385064d2a47eebd220c8b",
     ),
     "imputation_waiver_records": (
         70,
@@ -449,20 +449,20 @@ _PINS: dict[str, tuple[int, str]] = {
         "6a781915fd491d2c4b16d2b7d482f69cf362c904130093c59f9629f7a319269b",
     ),
     "resolved_seed_protocol": (
-        827,
-        "525ed8621baa2c6e0c0970a6cec85b3b250f8aadfe93750a08deb0d9f240f15e",
+        814,
+        "3edea89ca44c62e2b59e5bd7fee8d42798f65b7e2e96f146047a2cc257222270",
     ),
     "resolved_seed_site_bindings": (
-        277,
-        "368fc19a8f07c4abf38ebcf2fbc4414d33c403c0f1f9881c2d2e3f5d6160feb6",
+        274,
+        "e528f7bb3b4f5768e52c990659e6039043c2dd8e916482f52618b2eaafdac422",
     ),
     "resolved_vintage_authorities": (
         67,
         "3f49902e745368ce8df0ad338a1697b76fd3299d35959977d36a8c09690ffb10",
     ),
     "selection": (
-        87,
-        "a1e8d271197566eb3cf23b309156c2efb563ae10fe21968a3cfe9b9d827da2db",
+        88,
+        "b2d4f50fdcc8bfc38646754114fab2df2f67cb1b6dd902ba707e4785d594b3d7",
     ),
     "source_geography_identity": (
         8,
@@ -480,10 +480,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
-    "source_stages": (
-        1_926,
-        "8bd6122267288e2df25b2880a43191865707a240892bec484cb830ee72404964",
-    ),
+    "source_stages": (1992, '936cd28382d12cdd9064488218742cbb41a1c5d7544aed1b4d0eabd22963dae6'),
     "spine_assembly_household_mass_shares": (
         2,
         "2ef5d8ca4955d8fa99c723192e4cd948adfc5cb6d05b0c1edef1e28d110cdb2f",
@@ -509,8 +506,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "29c6c1b3243e178783e7ab139993ba3a9b42d62edd4e9e4e1f3b28688daf2c6d",
     ),
     "spine_seed_site_bindings": (
-        277,
-        "dfa7ae701f62f7b1f06954798d29cfba3fc53a0be21e1751646d1f5bafd6071f",
+        274,
+        "c6dd19d9771980689b32fad15b4d71aff7f2cfedac0cad178ede83c9e70b3ef2",
     ),
     "spine_support_roles": (
         29,
@@ -525,9 +522,10 @@ _PINS: dict[str, tuple[int, str]] = {
         "d0de9c71fb388104cbd2fad9889b1eb18dd0b844c7344fd8a75ffda9d3cb9814",
     ),
     "take_up": (
-        328,
-        "d53096196db4c34da260cce2f35af8e7ba67f978448656c602ee5e17529dc4e0",
+        404,
+        "3706fdf207bed33d91da6120c0d22026b6084cad50ae26d48a9853d32a083736",
     ),
+    "target_sets": (209, '8b1112ac316449dccd6ef407615c08a1458cc2e4f0a5996ef766f245e6234289'),
     "vintage_records": (
         120,
         "825b4ab09602353fc4d6c24b6f7654f7582502c7acf963b7ff6c117b07208eb4",
@@ -954,6 +952,17 @@ def default_usage_claims() -> tuple[UsageClaim, ...]:
                     "/stacked_checkpoint_static_components",
                 ),
             ),
+            # The release tools read this typed domain themselves
+            # (us_runtime.target_sets); the constants-era code never held it,
+            # so it does not pass through the legacy adapter.
+            _claim(
+                "target_sets",
+                f"{_A}/spec~1target_sets.yaml",
+                UsageMode.FRONT_END_VALIDATION,
+                _NO_EFFECT,
+                "country_spec.declared_target_sets.us_runtime_target_sets",
+                "target_sets",
+            ),
             _claim(
                 "vintage_records",
                 f"{_A}/spec~1vintages.yaml",
@@ -1238,6 +1247,34 @@ def _verify_spine_assembly_validation(
         )
 
 
+def _verify_target_sets(context: _VerificationContext, claim: UsageClaim) -> None:
+    """The typed domain is valid, and it is what the release tools select by."""
+
+    document = _verify_domain_schema(
+        context,
+        kind=ResourceKind.TARGET_SETS,
+        schema_id="target_sets.schema.json",
+        claim_id=claim.id,
+    )
+    _, source = _pointer_value(context.sources, claim.source_prefix)
+    if not _semantic_subset(source, document):
+        raise FieldUsageError(f"{claim.id}: typed domain binding differs")
+    # Imported here: only this claim needs the calibration reader.
+    from microcosm.calibrate.target_sets import (
+        TargetSetDeclarationError,
+        load_target_set_declarations,
+    )
+
+    try:
+        declarations = load_target_set_declarations(document)
+    except TargetSetDeclarationError as error:
+        raise FieldUsageError(
+            f"{claim.id}: the declarations reader refuses the domain: {error}"
+        ) from error
+    if declarations.country != context.spec.country:
+        raise FieldUsageError(f"{claim.id}: declared country differs")
+
+
 def _verify_compiled_domain(context: _VerificationContext, claim: UsageClaim) -> None:
     kind = ResourceKind(_domain_kind(claim))
     _, source = _pointer_value(context.sources, claim.source_prefix)
@@ -1448,6 +1485,7 @@ def _verify_claim(context: _VerificationContext, claim: UsageClaim) -> None:
         "seed_protocol": lambda: _verify_seed_protocol(context, claim),
         "seed_bindings": lambda: _verify_seed_bindings(context, claim),
         "vintages": lambda: _verify_vintages(context, claim),
+        "target_sets": lambda: _verify_target_sets(context, claim),
         "authorities": lambda: _verify_authorities(context, claim),
     }
     verifier = verifiers.get(claim.verifier)

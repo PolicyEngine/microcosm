@@ -35,10 +35,10 @@ holds its rules. The generator builds each record from three sources:
 1. ``add_build`` with ``make_current=False``, the interface's change for a
    publication;
 2. ``make_current``, the interface's change for a promotion;
-3. ``dataclasses.replace(record, default=...)``, the step
-   ``microcosm.build.build_folder_switch._switch_record`` takes to set
-   ``default``. The interface has no function that sets it. Both goldens name
-   the national release as the default.
+3. ``dataclasses.replace(record, default=...)``, the step the one-time switch
+   tool took to set ``default`` when it wrote each repository's first record.
+   The interface has no function that sets it. Both goldens name the national
+   release as the default.
 
 ``ReleasesRecord.serialize`` then gives the bytes.
 
@@ -79,12 +79,14 @@ layout of ``_build_manifests`` and ``rewrite_release_dir``, the gate-evidence ke
 (``CALIBRATION_DIAGNOSTICS_SCHEMA_VERSION``), the fiscal-target exclusion
 receipt's key, the dataset and calibration keys and file names, and the
 repository id. A pull request that changes one of those regenerates the
-fixtures. A real build also writes its timing, its ledger provenance and its
-optional gate blocks, and the fixtures freeze none of those.
+fixtures. A real build also writes its timing, its ledger provenance, its
+optional gate blocks, the other optional blocks its run passes (``base_pool``
+and ``post_export_scoring``, for example), and the blocks that its
+gate-evidence files bind, and the fixtures freeze none of those.
 
 What the fixtures omit
 ----------------------
-No fixture holds a signed certification, a gate-battery report, calibration
+No fixture holds a certification, a gate-battery report, calibration
 diagnostics, a source-coverage file or a stored-input verdict. Those bind
 digests of live registers, which most pull requests move. The tests in
 ``test_release_contract_fixtures.py`` pin exactly which refusals each omission
@@ -149,7 +151,6 @@ UK_BUILD = "uk-frs-calibration-attempt-20260101T000000Z-00000000"
 #: The US national build's name: a build ID with the ``populace-us-`` prefix
 #: the US builder requires (``_assert_us_release_id``).
 US_BUILD = "populace-us-2024-0000000-20260101"
-UK_LINE = "national"
 #: Synthetic runtime versions. Each is a resolved PEP 440 version, which is all the
 #: contract asks of a runtime pin.
 UK_RUNTIME = {
@@ -184,6 +185,20 @@ UK_STAGING_DELIVERY = {
     "upload_attempts": 6,
     "upload_successes": 6,
     "read_back": "passed",
+    "last_error_code": None,
+    "opt_out_reason": None,
+}
+#: The US build's successful version 2 staging delivery, as its staging run
+#: reports it before the final read-back (microcosm#1135).
+US_STAGING_DELIVERY = {
+    "contract_version": 2,
+    "enabled": True,
+    "mode": "local_and_remote",
+    "run_id": "us-national-release-contract-fixture",
+    "configured_repository": "policyengine/populace-us-staging",
+    "upload_attempts": 6,
+    "upload_successes": 6,
+    "read_back": "not_requested",
     "last_error_code": None,
     "opt_out_reason": None,
 }
@@ -306,12 +321,11 @@ def _c1_uk_national(root: Path, assembler: ModuleType) -> None:
 def _c1_inventory(root: Path, assembler: ModuleType) -> None:
     """Write what the live contract requires of the UK national release."""
 
-    dataset_role = contract.dataset_role_for_line(UK_LINE)
+    dataset_role = contract.NATIONAL_DEFAULT_DATASET_ROLE
     inventory = {
         "schema_name": "microcosm.release-contract.c1-inventory",
         "schema_version": 1,
         "release_id": UK_RELEASE,
-        "line": contract.line_for_release_id(UK_RELEASE),
         "dataset_role": dataset_role,
         "release_role": contract.RELEASE_ROLES[dataset_role],
         "publishes_to_build_folder": contract.publishes_to_build_folder(UK_RELEASE),
@@ -332,8 +346,8 @@ def _c1_inventory(root: Path, assembler: ModuleType) -> None:
             "required_fields": sorted(contract._UK_CERTIFICATION_REQUIRED_FIELDS),
             "part_evidence_files": dict(contract._UK_CERTIFICATION_PART_EVIDENCE_FILES),
             "score_receipt_file": contract._UK_CERTIFICATION_SCORE_RECEIPT_FILE,
+            "reform_validation_file": contract._UK_CERTIFICATION_REFORM_VALIDATION_FILE,
             "gate_battery_phases": list(contract._UK_GATE_BATTERY_PHASES),
-            "signing_key_env": contract._UK_GATE_BATTERY_SIGNING_KEY_ENV,
         },
     }
     path = root / "c1" / "inventory.json"
@@ -415,10 +429,10 @@ def _c1_us_national(root: Path) -> None:
             ),
             staging=builder._staging_manifest_block(
                 SimpleNamespace(
-                    staging_bundle=object(),
-                    run_id="us-national-release-contract-fixture",
-                    repo_id="policyengine/populace-us-staging",
-                    uploads_succeeded=True,
+                    staging_bundle=SimpleNamespace(
+                        delivery_summary=validate_staging_delivery(US_STAGING_DELIVERY)
+                    ),
+                    staging_opt_out_reason=None,
                 )
             ),
         )
@@ -459,7 +473,7 @@ def _c5_releases(root: Path) -> None:
         "uk": _one_current_build(
             release=UK_RELEASE,
             build=UK_BUILD,
-            role=contract.RELEASE_ROLES[contract.dataset_role_for_line(UK_LINE)],
+            role=contract.RELEASE_ROLES[contract.NATIONAL_DEFAULT_DATASET_ROLE],
         ),
         "us": _one_current_build(
             release=US_RELEASE,

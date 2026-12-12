@@ -146,6 +146,11 @@ _ACS_NATIVE_INPUT_CONTRACTS: Mapping[
     "age": ("person", ("AGEP",), "identity"),
     "is_female": ("person", ("SEX",), "SEX == 2"),
     "is_household_head": ("person", ("RELSHIPP",), "RELSHIPP == 20"),
+    "is_unmarried_partner_of_household_head": (
+        "person",
+        ("RELSHIPP",),
+        "RELSHIPP in {22, 24}",
+    ),
     "employment_income_before_lsr": (
         "person",
         ("WAGP", "ADJINC"),
@@ -228,10 +233,13 @@ _TAKE_UP_OPERATOR_OUTPUTS: Mapping[str, frozenset[str]] = {
             "takes_up_chip_if_eligible",
             "takes_up_basic_health_program_if_eligible",
             "takes_up_medicare_if_eligible",
+            "takes_up_medicare_part_d_if_eligible",
             "takes_up_ssi_if_eligible",
             "takes_up_head_start_if_eligible",
             "takes_up_early_head_start_if_eligible",
             "takes_up_wic_if_eligible",
+            "takes_up_csfp_if_eligible",
+            "takes_up_ak_permanent_fund_dividend_if_eligible",
         }
     ),
     "tax_unit": frozenset(
@@ -239,6 +247,7 @@ _TAKE_UP_OPERATOR_OUTPUTS: Mapping[str, frozenset[str]] = {
             "takes_up_eitc",
             "takes_up_dc_ptc",
             "takes_up_aca_if_eligible",
+            "takes_up_unsubsidized_aca_marketplace",
             "takes_up_ca_premium_subsidy_if_eligible",
             "takes_up_co_premium_assistance_if_eligible",
             "takes_up_nm_premium_assistance_if_eligible",
@@ -249,6 +258,7 @@ _TAKE_UP_OPERATOR_OUTPUTS: Mapping[str, frozenset[str]] = {
             "takes_up_snap_if_eligible",
             "takes_up_tanf_if_eligible",
             "takes_up_housing_assistance_if_eligible",
+            "takes_up_school_meals_if_eligible",
         }
     ),
 }

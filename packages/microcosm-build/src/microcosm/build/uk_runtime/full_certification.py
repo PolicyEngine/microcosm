@@ -1,8 +1,7 @@
 """Unsigned certification readiness from one UK graph's identified artifacts.
 
 This consumer does not rerun a battery, solve weights or authorize publication.
-Historical split-lane signatures remain verifiable in release_certification;
-current builds bind one complete gate roster and the selected target scope.
+Current builds bind one complete gate roster and the selected target scope.
 
 Readiness is non-gating (microcosm#1301): no release step reads
 ``certification.json``. The rotated holdout and the native and matched-size
@@ -401,9 +400,27 @@ class UKFullCertificationKernel(KernelBase):
     def implementation_hash(self):
         from microcosm.data import contract
 
-        from . import full_gates, graph_terminal
+        from .. import artifact_files, gate_battery, gates, trace
+        from . import full_gates, gate_scopes, graph_evidence, graph_terminal
 
-        return source_hash(sys.modules[__name__], contract, full_gates, graph_terminal)
+        # The readiness also computes through the comparison files' records
+        # (artifact_files, trace's file digest), the phase reports it decodes
+        # (gate_battery, gates), the spine gate manifest and its scope
+        # (graph_evidence, gate_scopes) and its report's canonical encoding
+        # (microcosm#931).
+        return source_hash(
+            sys.modules[__name__],
+            contract,
+            full_gates,
+            graph_terminal,
+            artifact_files,
+            trace,
+            gate_battery,
+            gates,
+            graph_evidence,
+            gate_scopes,
+            canonical_json,
+        )
 
     def run(self, context: KernelContext) -> KernelResult:
         sources = {}

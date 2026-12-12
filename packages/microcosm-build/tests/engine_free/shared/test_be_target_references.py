@@ -41,6 +41,7 @@ from microcosm.build.ledger_targets import (
 )
 from microcosm.build.reference_factors import (
     replay_reference_factor,
+    resolve_reference_factor,
     validate_factor_context,
 )
 from microcosm.build.reference_intervals import (
@@ -56,10 +57,13 @@ from microcosm.build.reference_profiles import (
     validate_reference_resolution,
 )
 from microcosm.build.transport.compose import (
+    _declared_resource_selections,
     load_transport_spec,
+    transport_resource,
     validate_transport_activation,
 )
 from microcosm.build.transport.population_kernels import _surface_bands
+from microcosm.build.transport.reference_selection import selection_resources
 from microcosm.build.transport.target_kernels import (
     decode_target_surface,
     encode_target_surface,
@@ -74,6 +78,26 @@ SETS = {
     "calibration": "target_references.json",
     "precal": "precal_references.json",
     "holdout": "holdout_references.json",
+}
+_DEMOGRAPHY_NAMES = tuple(
+    f"statbel_population_by_region_sex_age__{region}__{sex}__{age}"
+    for region, sex, age in itertools.product(
+        ("be1", "be2", "be3"), ("male", "female"), ("a0_17", "a18_64", "a65_plus")
+    )
+)
+_RECEIPT_STUB = {
+    "receipts": {
+        "seed_column": "take_up_seed",
+        "programs": [
+            {
+                "program": "test.receipt",
+                "output": "receives_test_receipt",
+                "judgment_column": "test_receipt_eligible",
+                "rate": 0.0,
+            }
+        ],
+        "exclusion_groups": [],
+    }
 }
 # The committed selectors' fields. The shared vocabulary admits more, including
 # other fact keys that neither the pin check nor the cell check reads.
@@ -103,6 +127,7 @@ GENERATED = (
     "reference_inventory.json",
     "reference_profiles.json",
     SURFACES,
+    "money_normalization.json",
 )
 BELGIAN_LEVELS = {"country": {"BE"}, "nuts1": {"BE1", "BE2", "BE3"}}
 # B1's schema-2 profile required these; schema 1 can't, so this package test does.
@@ -135,6 +160,19 @@ def _document(name):
 
 def _documents():
     return {reference_set: _document(name) for reference_set, name in SETS.items()}
+
+
+def _graph_reference_resources(spec):
+    resources = spec["resources"]
+    selected = {
+        selection["resource"].removesuffix(".json")
+        for selection in _declared_resource_selections(resources["transport_graph"])
+    }
+    return {
+        name: resources[name]
+        for name in sorted(selected)
+        if "target_references" in resources[name]
+    }
 
 
 def _rows(reference_set="calibration"):
@@ -576,7 +614,17 @@ def test_documents_are_value_free_uniquely_named_and_registered():
     assert {"chronicle_feed.json", *GENERATED} <= set(spec.resources)
     for name in GENERATED:
         payload = _document(name)
-        if name not in {"reference_aging.json", "reference_inventory.json"}:
+        if name == "money_normalization.json":
+            # donor_money_period.value is the shared schema's year, not an observation.
+            assert _carried_value_keys(payload) == {"value"}
+            assert not _carried_value_keys(
+                {
+                    key: item
+                    for key, item in payload.items()
+                    if key != "donor_money_period"
+                }
+            )
+        elif name not in {"reference_aging.json", "reference_inventory.json"}:
             # Factor receipts and the inventory record evidence; references,
             # intervals and profiles carry no observation at any depth.
             assert not _carried_value_keys(payload), name
@@ -591,9 +639,13 @@ def test_documents_are_value_free_uniquely_named_and_registered():
             for row in rows:
                 if row["metadata"]["activation_status"] != "active":
                     assert row["metadata"]["parking_reason"].strip(), row["name"]
-                assert row["metadata"]["method_card_status"] == (
-                    "proposed_pending_d1902"
-                )
+                if row["name"] in _DEMOGRAPHY_NAMES:
+                    expected = "adopted_d3517"
+                elif row["metadata"]["method_card_row"] == "BE-MC12":
+                    expected = "adopted_d1902"
+                else:
+                    expected = "proposed_pending_d1902"
+                assert row["metadata"]["method_card_status"] == expected, row["name"]
 
 
 def test_counts_by_family_and_reference_set():
@@ -627,11 +679,88 @@ def test_counts_by_family_and_reference_set():
         )
         for reference_set in SETS
     }
-    assert active == {"calibration": 18, "precal": 565 + 5, "holdout": 0}
+    assert active == {"calibration": 18, "precal": 565, "holdout": 0}
+
+
+def test_commune_support_rows_cite_adopted_card_row():
+    # The 565 commune rows cite BE-MC12, which Max adopted under d1902; no
+    # row may fall back to the old "geography_spine" label or the pending
+    # status, and no other row may claim BE-MC12.
+    by_card = {}
+    for reference_set in SETS:
+        for row in _rows(reference_set):
+            metadata = row["metadata"]
+            by_card.setdefault(metadata["method_card_row"], []).append(metadata)
+    assert "geography_spine" not in by_card
+    commune = by_card["BE-MC12"]
+    assert len(commune) == 565
+    assert {m["precal_use"] for m in commune} == {"atomic_geography_support"}
+    assert {m["method_card_status"] for m in commune} == {"adopted_d1902"}
+    assert sorted(by_card) == ["BE-MC12", "BE-MC3", "BE-MC4", "BE-MC5", "BE-MC6"]
+
+
+def test_the_generator_rebuilds_a_commune_row_with_its_adopted_card_row():
+    # The checks above read committed JSON, and the full replay needs the
+    # Chronicle artifact. Rebuilding one commune row from the fact its
+    # selector pins covers the generator's own card-row tagging.
+    committed = next(
+        row
+        for row in _rows("precal")
+        if row["metadata"].get("precal_use") == "atomic_geography_support"
+    )
+    selector = committed["ledger_selector"]
+    assert selector["dimensions"] == []
+    fact = {
+        "aggregate_fact_key": selector["aggregate_fact_key"],
+        "observed_measure": {
+            key: selector[key]
+            for key in ("source_name", "source_measure_id", "source_concept")
+        },
+        "entity": {"name": selector["entity_name"]},
+        "period": {"type": selector["period_type"], "value": selector["period_value"]},
+        "geography": {
+            "level": selector["geography_level"],
+            "id": selector["geography_id"],
+            "vintage": selector["geography_vintage"],
+        },
+        "layout": {"record_set_id": selector["record_set_id"]},
+        "dimensions": {},
+    }
+    rows, _labels = generator.precal_references({selector["geography_id"]: fact})
+    assert rows == [committed]
+    assert rows[0]["metadata"]["method_card_row"] == "BE-MC12"
+    assert rows[0]["metadata"]["method_card_status"] == "adopted_d1902"
+
+
+def test_ageing_receipts_adopt_the_method_but_not_each_series():
+    # d1902 adopted BE-MC0's roll-forward by FPB ratio pairs; which FPB
+    # series each pair uses is still a B3 proposal.
+    receipts = _document("reference_inventory.json")["ageing_pairs"]
+    assert {receipt["id"] for receipt in receipts} == set(generator.AGEING_PAIRS)
+    assert {receipt["status"] for receipt in receipts} == {
+        "method adopted (BE-MC0, d1902); this pair's series choice is a B3 "
+        "proposal, proposed_pending_d1902"
+    }
 
 
 def test_reference_sets_are_separated():
-    assert _separation_violations(_documents()) == []
+    spec = load_transport_spec(_SPEC)
+    references = _graph_reference_resources(spec)
+    assert references.keys() == {
+        "mass_references",
+        "precal_references",
+        "target_references",
+    }
+    reference_documents = (
+        *references.values(),
+        spec["resources"]["holdout_references"],
+    )
+    documents = {
+        document["reference_set"]: document for document in reference_documents
+    }
+    assert len(documents) == len(reference_documents)
+    assert documents.keys() == {"mass", "precal", "calibration", "holdout"}
+    assert _separation_violations(documents) == []
     holdout = _rows("holdout")
     assert {row["metadata"]["target_role"] for row in holdout} == {"validation"}
     assert {row["metadata"]["target_role"] for row in _rows("precal")} == {
@@ -1091,7 +1220,7 @@ def _surface_violations(documents, surfaces):
 
     _surface_bands checks only that each reference is an unfiltered person
     count, which T17's jobs measure and SFPD's Totaal row also are. So each
-    wage row sums T17's 2026-Q1 employed_workers cells and stays active, each
+    wage row sums T17's 2026-Q1 employed_workers cells and stays parked, each
     pension row pins one SFPD group 1 recipient band and stays parked, and
     each band document maps its surface's rows in order, with the label each
     row pins and the edges its provenance records.
@@ -1118,7 +1247,7 @@ def _surface_violations(documents, surfaces):
         if (
             row.get("value_operation") != "sum"
             or row.get("period_match_policy") != "exact"
-            or row["metadata"]["activation_status"] != "active"
+            or row["metadata"]["activation_status"] != generator.WAGE_STATUS
         ):
             violations.append(("wage_row", row["name"]))
     for row in rows["legal_pensions"]:
@@ -1239,7 +1368,7 @@ def test_quantile_surfaces_read_their_declared_rows():
         ("wage_row_counts_jobs", "wage_cells"),
         ("wage_row_reads_jobs_record_sets", "wage_cells"),
         ("wage_row_reads_another_quarter", "wage_cells"),
-        ("wage_row_parked", "wage_row"),
+        ("wage_row_activated", "wage_row"),
         ("pension_row_reads_the_total", "pension_band"),
         ("pension_row_reads_expenditure", "pension_band"),
         ("pension_row_reads_another_group", "pension_band"),
@@ -1274,8 +1403,8 @@ def test_surface_mutants_are_caught(mutant, kind):
         wage["record_set_id"] = [
             name.replace("2026Q1", "2025Q4") for name in wage["record_set_id"]
         ]
-    elif mutant == "wage_row_parked":
-        rows["wages"][0]["metadata"]["activation_status"] = "requires_d1902"
+    elif mutant == "wage_row_activated":
+        rows["wages"][0]["metadata"]["activation_status"] = "active"
     elif mutant == "pension_row_reads_the_total":
         pension["ledger_selector"]["dimension_values"][generator.PENSION_BAND] = (
             generator.PENSION_TOTAL_LABEL
@@ -1447,7 +1576,7 @@ def test_band_shares_do_not_depend_on_compilation_order(surface, data):
     """Property: the shares follow the band document, whatever order compiles.
 
     Differential: each share equals its row's count over the total, computed
-    exactly. Pension rows compile through _executable, as B3's parked rows do.
+    exactly. Parked rows compile through _executable.
     """
 
     documents = _documents()
@@ -2154,7 +2283,7 @@ def test_profiles_name_the_factor_context_and_keep_ageing_deferred():
         ]
 
 
-def test_only_demography_commune_support_and_wage_classes_are_active():
+def test_only_demography_and_commune_support_are_active():
     active = {
         reference_set: {
             row["metadata"]["contract_target_id"]
@@ -2165,9 +2294,19 @@ def test_only_demography_commune_support_and_wage_classes_are_active():
     }
     assert active == {
         "calibration": {"statbel_population_by_region_sex_age"},
-        "precal": {"statbel_population_by_commune", generator.WAGE_CONTRACT},
+        "precal": {"statbel_population_by_commune"},
         "holdout": set(),
     }
+    assert {
+        row["name"]: (
+            row["metadata"]["activation_status"],
+            row["metadata"]["method_card_row"],
+            row["metadata"]["method_card_status"],
+        )
+        for row in _rows("calibration")
+        if row["metadata"]["contract_target_id"]
+        == "statbel_population_by_region_sex_age"
+    } == dict.fromkeys(_DEMOGRAPHY_NAMES, ("active", "BE-MC6", "adopted_d3517"))
 
 
 def test_every_parked_row_refuses_direct_compilation():
@@ -2182,18 +2321,212 @@ def test_every_parked_row_refuses_direct_compilation():
                     compile_ledger_target_references([], [reference], country="be")
 
 
-def test_belgium_still_refuses_to_activate():
+def test_belgium_has_no_shared_activation_gaps_with_receipts():
     spec = load_transport_spec(_SPEC)
-    with pytest.raises(ValueError, match="not activated") as error:
+    assert "receipt_contract" in spec["resources"]
+    assert validate_transport_activation(spec) is None
+
+
+def test_reference_selection_exempts_all_parked_rows():
+    selection = selection_resources(_document("reference_selection.json"))
+    assert {name: len(resource["exempt"]) for name, resource in selection.items()} == {
+        "target_references": 42,
+        "precal_references": 31,
+        "holdout_references": 7,
+    }
+    for filename in SETS.values():
+        exempt = {
+            row["name"] for row in selection[filename.removesuffix(".json")]["exempt"]
+        }
+        assert exempt == {
+            row["name"]
+            for row in _document(filename)["target_references"]
+            if row["metadata"]["activation_status"] != "active"
+        }
+        assert exempt.isdisjoint(_DEMOGRAPHY_NAMES)
+
+
+def test_reference_exemptions_match_their_rows():
+    selection = selection_resources(_document("reference_selection.json"))
+    for resource, declaration in selection.items():
+        metadata_by_name = {
+            row["name"]: row["metadata"]
+            for row in _document(f"{resource}.json")["target_references"]
+        }
+        for exemption in declaration["exempt"]:
+            name = exemption["name"]
+            metadata = metadata_by_name[name]
+            assert exemption["activation_status"] == metadata["activation_status"], name
+            assert exemption["reason"] == metadata["parking_reason"], name
+
+
+def test_rsz_wage_rows_pin_the_parking_reason():
+    rows = _surface_rows(_documents())["wages"]
+    assert len(rows) == 5
+    for row in rows:
+        reason = row["metadata"]["parking_reason"]
+        assert reason == generator.WAGE_REASON, row["name"]
+        assert "BE-MC3" in reason, row["name"]
+
+
+def _unruled_rows_if_activatable(spec):
+    """Stand in for a method-card gap in the shared activation check.
+
+    The reference walk in compose._reference_activation_gaps checks only
+    activation_status, so Belgian CI also checks the method-card status.
+    """
+    try:
         validate_transport_activation(spec)
-    for missing in ("benefit_unit_rule.json", "axiom_rules_bindings.json"):
-        assert missing in str(error.value)
-    # The pension surface rows are parked, so each is a named gap.
-    for row in _rows("precal"):
-        parked = row["metadata"]["activation_status"] != "active"
-        assert (f"precal_references.{row['name']}" in str(error.value)) == parked
-    assert not (_SPEC / "transport_graph.json").exists()
-    assert not (_SPEC / "receipt_contract.json").exists()
+    except ValueError as error:
+        if "not activated" in str(error):
+            return []
+        raise
+
+    resources = spec["resources"]
+    exemptions = (
+        selection_resources(resources["reference_selection"])
+        if "reference_selection" in resources
+        else {}
+    )
+    unruled = []
+    for name in sorted(resources):
+        document = transport_resource(spec, name)
+        if "target_references" not in document:
+            continue
+        exempt = {row["name"] for row in exemptions.get(name, {}).get("exempt", ())}
+        unruled.extend(
+            (name, row["name"])
+            for row in document["target_references"]
+            if row["name"] not in exempt
+            and not str(
+                row.get("metadata", {}).get("method_card_status", "")
+            ).startswith("adopted_")
+        )
+    return sorted(unruled)
+
+
+def test_packaged_belgium_cannot_activate_with_unruled_rows():
+    message = (
+        "Belgium would activate with unruled rows. Carry out d3517 first (D2c0), or "
+        "park these rows (requires_d3517_ruling, not exempt) in the PR that lands "
+        "receipts. Never exempt them, relabel method_card_status without Max's "
+        "ruling, or edit this test."
+    )
+    spec = load_transport_spec(_SPEC)
+    # An exempt row leaves this guard's view, so the demography rows must
+    # never be exempt, parked or not.
+    exempt = {
+        row["name"]
+        for row in selection_resources(spec["resources"]["reference_selection"])
+        .get("target_references", {})
+        .get("exempt", ())
+    }
+    assert exempt.isdisjoint(_DEMOGRAPHY_NAMES), message
+    assert _unruled_rows_if_activatable(spec) == [], message
+
+
+def test_tripwire_bites_on_unruled_rows():
+    def with_receipts(**demography_metadata):
+        spec = load_transport_spec(_SPEC)
+        resources = spec["resources"]
+        resources["receipt_contract"] = copy.deepcopy(_RECEIPT_STUB)
+        for row in resources["target_references"]["target_references"]:
+            if row["name"] in _DEMOGRAPHY_NAMES:
+                # Start each case from active rows, so the cases still hold
+                # if a later PR parks the packaged rows (D2c's fallback).
+                row["metadata"]["activation_status"] = "active"
+                row["metadata"].update(demography_metadata)
+        return spec
+
+    demography = sorted(("target_references", name) for name in _DEMOGRAPHY_NAMES)
+    # The packaged rows carry Max's d3517 ruling, so each unruled case sets
+    # its status explicitly.
+    spec = with_receipts()
+    validate_transport_activation(spec)
+    assert _unruled_rows_if_activatable(spec) == []
+
+    spec = with_receipts(method_card_status="proposed_pending_d1902")
+    validate_transport_activation(spec)
+    assert _unruled_rows_if_activatable(spec) == demography
+
+    spec = with_receipts(method_card_status="pending_d3517")
+    assert _unruled_rows_if_activatable(spec) == demography
+
+    spec = with_receipts(method_card_status="adopted_d3517")
+    assert _unruled_rows_if_activatable(spec) == []
+
+    spec = with_receipts(method_card_status="adopted_d3517")
+    precal = next(
+        row
+        for row in spec["resources"]["precal_references"]["target_references"]
+        if row["metadata"]["activation_status"] == "active"
+    )
+    precal["metadata"]["method_card_status"] = "proposed_x"
+    assert _unruled_rows_if_activatable(spec) == [("precal_references", precal["name"])]
+
+    # A row with no method-card status counts as unruled.
+    spec = with_receipts(method_card_status="adopted_d3517")
+    precal = next(
+        row
+        for row in spec["resources"]["precal_references"]["target_references"]
+        if row["metadata"]["activation_status"] == "active"
+    )
+    del precal["metadata"]["method_card_status"]
+    assert _unruled_rows_if_activatable(spec) == [("precal_references", precal["name"])]
+
+    spec = with_receipts(activation_status="requires_d3517_ruling")
+    with pytest.raises(ValueError, match="^Transport spec is not activated: ") as error:
+        validate_transport_activation(spec)
+    gaps = (
+        str(error.value)
+        .removeprefix("Transport spec is not activated: ")
+        .removesuffix(".")
+        .split("; ")
+    )
+    assert sorted(gaps) == [
+        f"placeholder reference {resource}.{name}" for resource, name in demography
+    ]
+    assert _unruled_rows_if_activatable(spec) == []
+
+    spec = with_receipts()
+    selections = spec["resources"]["reference_selection"]["resources"]
+    selections["target_references"]["exempt"].extend(
+        {"name": name, "activation_status": "active", "reason": "test exemption"}
+        for name in _DEMOGRAPHY_NAMES
+    )
+    with pytest.raises(
+        ValueError, match=r"Exempt reference target_references.* is active"
+    ):
+        _unruled_rows_if_activatable(spec)
+
+
+@pytest.mark.parametrize(
+    ("name", "unruled"),
+    [
+        ("onss_worker_personal_contributions", True),
+        ("onem_complete_unemployment_recipients", True),
+        ("fpb_unemployment_benefit_expenditure", True),
+        ("fpb_grapa_expenditure", True),
+        (_DEMOGRAPHY_NAMES[0], False),
+    ],
+)
+def test_tripwire_checks_activated_be_mc6_reference_choices(name, unruled):
+    spec = load_transport_spec(_SPEC)
+    resources = spec["resources"]
+    row = next(
+        row
+        for row in resources["target_references"]["target_references"]
+        if row["name"] == name
+    )
+    row["metadata"]["activation_status"] = "active"
+    selection = resources["reference_selection"]["resources"]["target_references"]
+    selection["exempt"] = [row for row in selection["exempt"] if row["name"] != name]
+    validate_transport_activation(spec)
+    expected = [("target_references", name)] if unruled else []
+    assert _unruled_rows_if_activatable(spec) == expected
+
+
+def test_quantile_surfaces_stay_outside_the_graph():
     assert not (_SPEC / "currency_bridge.json").exists()
     # Only the surface rows' metadata and the inventory name the band resource.
     readers = {
@@ -2539,10 +2872,16 @@ def test_a_changed_b1_fact_refuses_generation(artifact):
         generator._b1_checks(generator.Inventory(facts))
 
 
-def test_shared_series_check_accepts_a_mismatched_fpb_row_that_ours_refuses(
+def test_shared_series_check_refuses_a_mismatched_fpb_row_as_ours_does(
     artifact, by_record_set
 ):
-    """Documents a shared limitation: every T07 row shares one series key."""
+    """Chronicle #403 gave each FPB row its own source concept.
+
+    Before it, T07's nine level rows shared one roll-forward series key (the
+    rate row's aggregation kept it apart), so the shared check accepted a
+    numerator and denominator from different level rows; only ours refused.
+    Now each row's concept enters the series key, and both refuse.
+    """
 
     row = copy.deepcopy(
         next(row for row in _rows() if row["name"] == "statbel_b4_declarations__joint")
@@ -2558,7 +2897,7 @@ def test_shared_series_check_accepts_a_mismatched_fpb_row_that_ours_refuses(
         **generator._selector(working_age),
         "assertion": "observation",
     }
-    assert "row" in _pair_violations(row)
+    assert {"row", "source_concept"} <= set(_pair_violations(row))
     (reference,) = _parsed(
         [_executable(row)], _document("target_references.json")["hierarchy"]
     )
@@ -2567,7 +2906,8 @@ def test_shared_series_check_accepts_a_mismatched_fpb_row_that_ours_refuses(
         for selector in reference_fact_selectors(reference)
         for fact in _matched(selector, by_record_set)
     }
-    compile_ledger_target_references(needed.values(), [reference], country="be")
+    with pytest.raises(ValueError, match="not one series at two periods"):
+        compile_ledger_target_references(needed.values(), [reference], country="be")
 
 
 def test_factor_receipts_replay_against_the_feed(artifact):
@@ -2580,6 +2920,77 @@ def test_factor_receipts_replay_against_the_feed(artifact):
             entry["operational_factor"],
             entry["receipt"],
         )
+
+
+def test_published_projection_ages_fpb_net_mixed_income_to_2026(artifact):
+    inventory = generator.Inventory(artifact.facts)
+    source = generator._fpb(inventory, "household_account.net_mixed_income", 2024)
+    target = generator._fpb(inventory, "household_account.net_mixed_income", 2026)
+    assert (generator._token(source["value"]), source["assertion"]) == (
+        "36678000000",
+        "observation",
+    )
+    assert (generator._token(target["value"]), target["assertion"]) == (
+        "41044000000",
+        "source_projection",
+    )
+
+    def slot(fact):
+        return {
+            "selector": {**generator._selector(fact), "assertion": fact["assertion"]},
+            "validation": generator._factor_validation(fact),
+            "weight": "1",
+            "sequence": 0,
+        }
+
+    identity = _document("reference_aging.json")["feed_identity"]  # the seven fields
+    declaration = {
+        "schema_version": 1,
+        "id": "fpb_t11_net_mixed_income_cy2024_to_cy2026",
+        "operation": "published_projection_period_average_ratio",
+        "operation_version": 1,
+        "purpose": "money_normalization_input",
+        "feed_identity": copy.deepcopy(identity),
+        "source_period": 2024,
+        "target_period": 2026,
+        "source_schedule": [slot(source)],
+        "target_schedule": [slot(target)],
+        "subperiods_per_year": 1,
+        "rounding": {"digits": 6, "mode": "nearest_half_even"},
+        "expected_operational_factor": {"numerator": 1119036, "denominator": 1000000},
+        "validity": dict(generator.FACTOR_VALIDITY),
+        "evidence": [
+            "test-local: FPB table 11 net mixed income, 2024 observed, 2026 projected"
+        ],
+        "decision_references": [
+            "test-local: ruling be-projection-factor-placement-2026-11-17"
+        ],
+    }
+    factor, receipt = resolve_reference_factor(declaration, artifact.facts, identity)
+    assert factor == {"numerator": 1119036, "denominator": 1000000}
+    assert receipt["unrounded_factor"] == {"numerator": 20522, "denominator": 18339}
+    assert receipt["target_assertion"] == "source_projection"
+    entry = {
+        "declaration": declaration,
+        "operational_factor": factor,
+        "receipt": receipt,
+    }
+    validate_factor_context(
+        {"schema_version": 1, "feed_identity": identity, "factors": [entry]},
+        [declaration["id"]],
+    )
+    replay_reference_factor(declaration, artifact.facts, identity, factor, receipt)
+    # Version 1 still refuses the same operands with today's message.
+    version_1 = {
+        **declaration,
+        "operation": "projected_period_average_ratio",
+        "growth": None,
+        "projection_policy": "observed_preferred_latest_contiguous",
+        "target_schedule": [{**slot(target), "projection_offset": 0}],
+    }
+    with pytest.raises(ValueError) as error:
+        resolve_reference_factor(version_1, artifact.facts, identity)
+    assert str(error.value) == "Target schedules prefer observations only."
 
 
 @pytest.mark.parametrize(
@@ -2776,11 +3187,11 @@ def test_pension_bands_sum_to_their_published_total(by_record_set):
 
 
 def _compiled_surface(artifact, by_record_set, rows):
-    """The decoded target surface a quantile-map node would receive for rows."""
+    """Compile test copies of parked rows as a quantile-map node would."""
 
     precal = _document(SETS["precal"])
     document = {key: precal[key] for key in REFERENCE_DOCUMENT_KEYS if key in precal}
-    document["target_references"] = rows
+    document["target_references"] = [_executable(row) for row in rows]
     references = parse_reference_document(document, country="be")
     needed = {
         fact["aggregate_fact_key"]: fact
@@ -2812,8 +3223,6 @@ def test_surfaces_compile_into_shares_the_quantile_map_takes(
     artifact, by_record_set, surface, counts
 ):
     rows = _surface_rows(_documents())[surface]
-    if surface == "legal_pensions":
-        rows = [_executable(row) for row in rows]  # parked until rank_only lands
     compiled = _compiled_surface(artifact, by_record_set, rows)
     entry = _document(SURFACES)[surface]
     bands = _surface_bands(entry["band_document"], compiled, unit="person")

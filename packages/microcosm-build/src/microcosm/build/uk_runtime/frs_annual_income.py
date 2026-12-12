@@ -121,7 +121,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from importlib import resources as importlib_resources
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -131,6 +130,8 @@ from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.uk_runtime.frs_spine import (
     WEEKS_IN_YEAR,
     frs_interview_dates,
+    frs_tab_artifacts,
+    mint_vintage_ids,
     normalize_ids,
     read_pinned_tab,
 )
@@ -145,6 +146,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     UK_WITHHELD,
     distinct_carriers,
     extreme_count,
+    record_source_households,
     small_cell_share,
     support_band,
 )
@@ -218,12 +220,21 @@ DONOR_AGE_EDGES = (25, 35, 50, 65)
 DRAW_SEED = 0
 DRAW_SALT = EMPLOYMENT_INCOME_OTHER_SPELLS
 #: Leavers' usual pay is from when they left; it is uprated by the pinned OBR
-#: average earnings index over the survey window (2024 over 2023), as many
-#: months as they have been gone, at most two years.
+#: average earnings index over the survey window (2024 over 2023 for FRS
+#: 2024-25), as many months as they have been gone, at most two years. Each
+#: pooled FRS year takes its own survey window (microcosm#1765).
 EARNINGS_INDEX_RESOURCE = "hmrc_uprating_engine_pins.json"
 EARNINGS_INDEX_PARAMETER = "gov.economic_assumptions.indices.obr.average_earnings"
 EARNINGS_INDEX_FROM = "2023-01-01"
 EARNINGS_INDEX_TO = "2024-01-01"
+#: The survey window's rule, as the stage declares it.
+EARNINGS_INDEX_FROM_RULE = (
+    "1 January of the year before each FRS year's survey year (2023-01-01 for "
+    "FRS 2024-25)"
+)
+EARNINGS_INDEX_TO_RULE = (
+    "1 January of each FRS year's survey year (2024-01-01 for FRS 2024-25)"
+)
 MAXIMUM_UPRATING_MONTHS = 24
 #: The ratio check: the job-level DV-to-usual pay ratio must lie in this range.
 PAY_CONCEPT_RATIO_BOUNDS = (0.95, 1.10)
@@ -315,11 +326,21 @@ class UKFRSAnnualIncomeStageTransform:
 
     raw_dir: str | Path
     stage: SourceStageSpec
+    vintage: str | None = None
+    vintage_ordinal: int = 0
+    survey_year: int | None = None
     last_result: UKFRSAnnualIncomeResult | None = field(default=None, init=False)
 
     def __call__(self, frame: Frame) -> Frame:
         _assert_stage_parameters(self.stage)
-        result = add_frs_annual_income_spells(frame, self.raw_dir, stage=self.stage)
+        result = add_frs_annual_income_spells(
+            frame,
+            self.raw_dir,
+            stage=self.stage,
+            vintage=self.vintage,
+            vintage_ordinal=self.vintage_ordinal,
+            survey_year=self.survey_year,
+        )
         object.__setattr__(self, "last_result", result)
         return result.frame
 
@@ -362,8 +383,8 @@ def frs_annual_income_operation_parameters() -> tuple[
                 "seed": DRAW_SEED,
                 "salt": DRAW_SALT,
                 "earnings_index": EARNINGS_INDEX_PARAMETER,
-                "earnings_index_from": EARNINGS_INDEX_FROM,
-                "earnings_index_to": EARNINGS_INDEX_TO,
+                "earnings_index_from": EARNINGS_INDEX_FROM_RULE,
+                "earnings_index_to": EARNINGS_INDEX_TO_RULE,
                 "maximum_uprating_months": MAXIMUM_UPRATING_MONTHS,
             },
         ),
@@ -371,18 +392,27 @@ def frs_annual_income_operation_parameters() -> tuple[
 
 
 def add_frs_annual_income_spells(
-    frame: Frame, raw_dir: str | Path, *, stage: SourceStageSpec
+    frame: Frame,
+    raw_dir: str | Path,
+    *,
+    stage: SourceStageSpec,
+    vintage: str | None = None,
+    vintage_ordinal: int = 0,
+    survey_year: int | None = None,
 ) -> UKFRSAnnualIncomeResult:
     """Add the annual income descriptors from the pinned FRS tabs."""
 
-    artifacts = _artifact_by_table(stage)
+    artifacts = frs_tab_artifacts(stage, tables=_FRS_TABLES, vintage=vintage)
     tables = {
-        name: normalize_ids(
-            read_pinned_tab(
-                Path(raw_dir) / str(artifacts[name]["locator"]),
-                artifacts[name],
-                columns=columns,
-            )
+        name: mint_vintage_ids(
+            normalize_ids(
+                read_pinned_tab(
+                    Path(raw_dir) / str(artifacts[name]["locator"]),
+                    artifacts[name],
+                    columns=columns,
+                )
+            ),
+            vintage_ordinal,
         )
         for name, columns in (
             ("adult", _ADULT_COLUMNS),
@@ -411,7 +441,10 @@ def add_frs_annual_income_spells(
         adult=tables["adult"],
         job=tables["job"],
         interview=interview,
-        earnings_growth=load_earnings_growth(),
+        earnings_growth=load_earnings_growth(survey_year),
+        person_sources=record_source_households(
+            frame, "person", stage=FRS_ANNUAL_INCOME_STAGE_NAME, before_copies=True
+        ),
     )
     output = person.copy()
     for column in FRS_ANNUAL_INCOME_OUTPUT_COLUMNS:
@@ -429,20 +462,39 @@ def add_frs_annual_income_spells(
     return UKFRSAnnualIncomeResult(frame=result, receipt=receipt)
 
 
-def load_earnings_growth() -> float:
-    """The pinned OBR average earnings index's growth over the survey window."""
+def earnings_index_window(survey_year: int | None = None) -> tuple[str, str]:
+    """The survey window's two instants: 1 January of the year before
+    ``survey_year`` and of ``survey_year`` itself; the anchor's, 2023 to 2024,
+    by default (microcosm#1765)."""
 
+    if survey_year is None:
+        return EARNINGS_INDEX_FROM, EARNINGS_INDEX_TO
+    year = int(survey_year)
+    return f"{year - 1}-01-01", f"{year}-01-01"
+
+
+def load_earnings_growth(survey_year: int | None = None) -> float:
+    """The pinned OBR average earnings index's growth over the survey window
+    of ``survey_year`` (the anchor's by default)."""
+
+    start, end = earnings_index_window(survey_year)
     payload = json.loads(
         importlib_resources.files("microcosm.build.uk")
         .joinpath(EARNINGS_INDEX_RESOURCE)
         .read_text()
     )
     values = payload["values"][EARNINGS_INDEX_PARAMETER]
-    growth = float(values[EARNINGS_INDEX_TO]) / float(values[EARNINGS_INDEX_FROM]) - 1
+    missing = sorted({start, end} - set(values))
+    if missing:
+        raise ValueError(
+            f"{EARNINGS_INDEX_RESOURCE} pins no {EARNINGS_INDEX_PARAMETER} value at "
+            f"{missing}, the survey window of FRS survey year {survey_year}."
+        )
+    growth = float(values[end]) / float(values[start]) - 1
     if not np.isfinite(growth) or not 0.0 <= growth < 0.25:
         raise ValueError(
-            f"{EARNINGS_INDEX_PARAMETER} grows {growth!r} from {EARNINGS_INDEX_FROM} "
-            f"to {EARNINGS_INDEX_TO}; expected a finite rate in [0, 0.25)."
+            f"{EARNINGS_INDEX_PARAMETER} grows {growth!r} from {start} "
+            f"to {end}; expected a finite rate in [0, 0.25)."
         )
     return growth
 
@@ -455,6 +507,7 @@ def derive_frs_annual_income_spells(
     job: pd.DataFrame,
     interview: pd.Series,
     earnings_growth: float,
+    person_sources: np.ndarray,
 ) -> tuple[pd.DataFrame, dict[str, object]]:
     """Person-aligned descriptors and their aggregate receipt.
 
@@ -462,7 +515,11 @@ def derive_frs_annual_income_spells(
     (``person_id`` = sernum * 1000 + person). ``adult`` and ``job`` are the
     pinned tabs after :func:`normalize_ids`; ``interview`` is the interview date
     by ``household_id``. ``person_weights`` are the household weights each
-    person row carries.
+    person row carries, and ``person_sources`` each person's true source
+    household, which the receipt counts support by
+    (``receipt_counts.record_source_households``). A caller without the
+    frame's lineage passes ``own_source_households`` itself, so no table is
+    counted by its rows unawares (microcosm#931).
     """
 
     person_ids = person["person_id"].to_numpy()
@@ -470,6 +527,9 @@ def derive_frs_annual_income_spells(
     weights = np.asarray(person_weights, dtype=float)
     if weights.shape != (rows,):
         raise ValueError("person weights must align with the person table.")
+    household_sources = np.asarray(person_sources)
+    if household_sources.shape != (rows,):
+        raise ValueError("person sources must align with the person table.")
     raw = adult.drop_duplicates("person_id").set_index("person_id")
     if len(raw) != len(adult):
         raise ValueError("FRS adult.tab carries a person twice.")
@@ -623,7 +683,9 @@ def derive_frs_annual_income_spells(
         )
         / WINDOW_MONTHS
     )
-    ratio, ratio_support = pay_concept_ratio(person_ids, weights, job, working)
+    ratio, ratio_support = pay_concept_ratio(
+        person_ids, weights, job, working, household_sources=household_sources
+    )
     usual = _numeric(main, "ugross")
     observed = employee_leaver & np.isfinite(usual) & (usual > 0)
     weekly_rate = np.zeros(rows)
@@ -752,6 +814,7 @@ def derive_frs_annual_income_spells(
     receipt = _receipt(
         person,
         weights=weights,
+        household_sources=household_sources,
         descriptors=descriptors,
         current=current,
         se_current=se_current,
@@ -773,16 +836,21 @@ def pay_concept_ratio(
     weights: np.ndarray,
     job: pd.DataFrame,
     working: np.ndarray,
+    *,
+    household_sources: np.ndarray,
 ) -> tuple[float, int]:
     """Weighted UGRSPAY / UGROSS on current employee main jobs reporting both.
 
     UGRSPAY is the DV pay the spine's ``employment_income`` sums; UGROSS is the
     usual gross pay the survey asks of a current job whose last pay was not
     usual and of a recent leaver's last job. Measured job by job on one job per
-    person, so a second job's pay never enters it.
+    person, so a second job's pay never enters it. Its support is counted in
+    the true source households of the jobs' holders (``household_sources``,
+    one per person).
     """
 
     weight_by_person = pd.Series(weights, index=person_ids)
+    source_by_person = pd.Series(household_sources, index=person_ids)
     working_by_person = pd.Series(np.asarray(working, dtype=bool), index=person_ids)
     jobs = job.loc[
         (_numeric(job, "jobtype") == 1)
@@ -800,7 +868,9 @@ def pay_concept_ratio(
     )
     usual = _numeric(jobs, "ugross")
     dv = _numeric(jobs, "ugrspay")
-    support = distinct_carriers(jobs["household_id"].to_numpy(), job_weights)
+    support = distinct_carriers(
+        source_by_person.reindex(jobs["person_id"].to_numpy()).to_numpy(), job_weights
+    )
     denominator = float(np.nansum(job_weights * usual))
     # Fewer than three reporting households only flags: the receipt prints the
     # ratio "<3" and the gate reads it unmeasured, since a small-cell rule
@@ -898,6 +968,7 @@ def _receipt(
     person: pd.DataFrame,
     *,
     weights: np.ndarray,
+    household_sources: np.ndarray,
     descriptors: pd.DataFrame,
     current: np.ndarray,
     se_current: np.ndarray,
@@ -911,10 +982,8 @@ def _receipt(
     earnings_growth: float,
     employment_share: np.ndarray,
 ) -> dict[str, object]:
-    households = person["person_household_id"].to_numpy()
-
     def carriers(mask: np.ndarray) -> int:
-        return distinct_carriers(households[mask], weights[mask])
+        return distinct_carriers(household_sources[mask], weights[mask])
 
     def weighted(values: np.ndarray, mask: np.ndarray) -> float | str:
         return small_cell_share(float((weights * values)[mask].sum()), carriers(mask))
@@ -1007,21 +1076,6 @@ def _receipt(
     }
 
 
-def _artifact_by_table(stage: SourceStageSpec) -> dict[str, Mapping[str, Any]]:
-    by_table = {
-        str(artifact.get("table")): artifact
-        for artifact in stage.artifacts
-        if artifact.get("table")
-    }
-    missing = [name for name in _FRS_TABLES if name not in by_table]
-    if missing:
-        raise ValueError(
-            f"{FRS_ANNUAL_INCOME_STAGE_NAME} manifest is missing the FRS tables "
-            f"{missing}."
-        )
-    return by_table
-
-
 def _assert_stage_parameters(stage: SourceStageSpec) -> None:
     if stage.stage != FRS_ANNUAL_INCOME_STAGE_NAME:
         raise ValueError(
@@ -1102,6 +1156,7 @@ __all__ = [
     "add_frs_annual_income_spells",
     "derive_frs_annual_income_spells",
     "frs_annual_income_operation_parameters",
+    "earnings_index_window",
     "load_earnings_growth",
     "pay_concept_ratio",
 ]

@@ -25,6 +25,10 @@ from microcosm.build.uk_runtime import (
     uk_local_doctrine_with_overrides,
     uk_local_target_loss_weights,
 )
+from microcosm.build.uk_runtime.local_doctrine import (
+    UK_LOCAL_FRS_YEARS,
+    UK_NATIONAL_FRS_YEARS,
+)
 
 
 def test_past_cap_census_classifies_every_transition() -> None:
@@ -84,14 +88,17 @@ def test_past_cap_census_defaults_scales_and_validates_shapes() -> None:
 
 def test_doctrine_constants_are_the_declared_contract() -> None:
     # microcosm#762 rulings of 2026-09-03 (A2 rule, A3 bound, K, epochs),
-    # revised for the rule, K and epochs by microcosm#1124; each is a measured
-    # choice recorded in the receipts. Moving one is a doctrine revision: edit
-    # the constant, its note, and this pin.
+    # revised for the rule, K and epochs by microcosm#1124, and for K and the
+    # FRS years by microcosm#1765; each is a measured choice recorded in the
+    # receipts. Moving one is a doctrine revision: edit the constant, its
+    # note, and this pin.
     assert UK_LOCAL_TARGET_LOSS_CAP == 10.0
     assert UK_LOCAL_MAX_WEIGHT_RATIO == 10.0
     assert UK_LOCAL_TARGET_WEIGHT_RULE == "nation_grain_family_equal_sqrt_count"
     assert UK_LOCAL_SOLVE_EPOCHS == 2000
-    assert UK_LOCAL_CLONE_COUNT == 15
+    assert UK_LOCAL_CLONE_COUNT == 5
+    assert UK_LOCAL_FRS_YEARS == ("2022_23", "2023_24", "2024_25")
+    assert UK_NATIONAL_FRS_YEARS == ("2024_25",)
     assert UK_LOCAL_SOLVE_DOCTRINE.target_loss_cap == UK_LOCAL_TARGET_LOSS_CAP
     assert UK_LOCAL_SOLVE_DOCTRINE.max_weight_ratio == UK_LOCAL_MAX_WEIGHT_RATIO
     # microcosm#1240: the default rule with the reviewed family floors.
@@ -106,14 +113,16 @@ def test_doctrine_constants_are_the_declared_contract() -> None:
     assert UKLocalSolveDoctrine(target_weight_rule="uniform").target_weight_rule == (
         "uniform"
     )
-    # microcosm#1207: check-only loss-share floors for the two new families.
+    # microcosm#1207: loss-share floors for the two new families, report-only
+    # since microcosm#1765
+    # (bus lowered from 1.25 % to 1.15 % on 2026-11-16 for the PIP family).
     from microcosm.build.uk_runtime.local_doctrine import (
         UK_LOCAL_FAMILY_LOSS_SHARE_FLOORS,
     )
 
     assert dict(UK_LOCAL_FAMILY_LOSS_SHARE_FLOORS) == {
         "domestic_energy": 0.025,
-        "dft_bus_journeys": 0.0125,
+        "dft_bus_journeys": 0.0115,
     }
 
 

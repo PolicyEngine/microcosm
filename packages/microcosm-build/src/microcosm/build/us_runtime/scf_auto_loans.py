@@ -37,9 +37,14 @@ from microcosm.build.source_manifest import SourceStageSpec, load_source_manifes
 from microcosm.build.us_runtime.eligibility_inputs import _own_children_in_household
 from microcosm.build.us_runtime.scf_wealth import (
     SCF_WEALTH_PREDICTORS,
+    _cached_scf_member,
+    _check_cache_root,
+    _install_scf_member,
+    _read_stata_payload,
     _recipient_cps_race,
     _scf_summary_predictor_table,
     _sum_present,
+    read_scf_2022_summary_extract,
 )
 from microcosm.frame import Frame
 from microcosm.frame.units import US_SCHEMA
@@ -69,12 +74,17 @@ SCF_2022_FULL_EXTRACT_MEMBER = "p22i6.dta"
 
 # The source/member coordinates and 22,975-row public-file shape were verified
 # against the Federal Reserve SCF download page and a successful retired build.
-# The full archive itself was not retained locally.  Keep these explicit rather
-# than (incorrectly) reusing the unrelated summary-extract hashes; one
-# network-enabled provisioning run can fill the two pins without changing any
-# transformation semantics.
-SCF_2022_FULL_EXTRACT_ZIP_SHA256: str | None = None
-SCF_2022_FULL_EXTRACT_MEMBER_SHA256: str | None = None
+# The two pins are the 8,856,125-byte zip the Federal Reserve served at
+# 2026-12-01T01:07Z (UTC), with Last-Modified 18 October 2023, and its
+# 236,952,250-byte Stata member. They are not the summary-extract hashes,
+# which name a different file. Before these pins, a cached member was
+# returned unchecked.
+SCF_2022_FULL_EXTRACT_ZIP_SHA256: str | None = (
+    "409e6811df895766d50b2f597c10b1b3c5813e7d3e0e45d910ad26c0cb07f4eb"
+)
+SCF_2022_FULL_EXTRACT_MEMBER_SHA256: str | None = (
+    "61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a"
+)
 
 SCF_AUTO_LOAN_AMOUNT_COLUMNS: tuple[str, ...] = (
     "x2209",
@@ -121,6 +131,8 @@ _RECIPIENT_SS_PENSION_COLUMNS = (
     "social_security_dependents",
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
 )
 _REQUIRED_RECIPIENT_PERSON_COLUMNS = (
     _HOUSEHOLD_ID_COLUMN,
@@ -165,7 +177,30 @@ def fetch_scf_2022_full_extract(
     expected_member_sha256: str | None = SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
     expected_zip_sha256: str | None = SCF_2022_FULL_EXTRACT_ZIP_SHA256,
 ) -> Path:
-    """Download, optionally verify, extract, and cache the full 2022 SCF."""
+    """Download, optionally verify, extract, and cache the full 2022 SCF.
+
+    Only the member is cached, not the zip, at
+    ``<cache_dir>/<its SHA-256>/p22i6.dta``, as
+    :func:`~microcosm.build.us_runtime.scf_wealth.fetch_scf_2022_summary_extract`
+    caches the summary extract. A ``cache_dir`` that is a symbolic link, a
+    file or anything else but a folder raises :class:`OSError` before any
+    download (:func:`~microcosm.build.us_runtime.scf_wealth._check_cache_root`);
+    symbolic links in the folders above it are followed. ``cache_dir`` must
+    otherwise be missing or a folder this process can read. A cached copy is
+    returned without a network call when its digest matches
+    ``expected_member_sha256`` and the lookup can open it as a regular file,
+    reaching it from the cache folder down without following a symbolic
+    link; any other copy counts as missing. That includes a matching
+    ``<cache_dir>/p22i6.dta`` from before this layout, which is copied into
+    its folder
+    (:func:`~microcosm.build.us_runtime.scf_wealth._cached_scf_member`).
+    Otherwise the zip is downloaded, and both it and its member are checked;
+    a download that fails either check raises before the fetch creates any
+    folder or file in the cache.
+    ``None`` for the zip digest skips the zip check. ``None`` for the member
+    digest skips the member check: no cached copy can then be matched, so the
+    zip is always downloaded, and its member is cached under its own SHA-256.
+    """
 
     import io
     import urllib.request
@@ -176,14 +211,13 @@ def fetch_scf_2022_full_extract(
         if cache_dir is not None
         else Path.home() / ".cache" / "microcosm" / "scf"
     )
-    root.mkdir(parents=True, exist_ok=True)
-    target = root / SCF_2022_FULL_EXTRACT_MEMBER
-    if target.exists() and target.stat().st_size > 0:
-        if expected_member_sha256 is None:
-            return target
-        digest = _sha256_hexdigest(target.read_bytes())
-        if digest == expected_member_sha256:
-            return target
+    _check_cache_root(root)
+    if expected_member_sha256 is not None:
+        cached = _cached_scf_member(
+            root, SCF_2022_FULL_EXTRACT_MEMBER, expected_member_sha256
+        )
+        if cached is not None:
+            return cached
 
     request = urllib.request.Request(
         SCF_2022_FULL_EXTRACT_URL,
@@ -212,28 +246,60 @@ def fetch_scf_2022_full_extract(
                 "SCF 2022 full-extract member failed sha-256 verification: "
                 f"expected {expected_member_sha256}, got {digest}."
             )
-    target.write_bytes(member_bytes)
-    return target
+    return _install_scf_member(root, SCF_2022_FULL_EXTRACT_MEMBER, member_bytes)
 
 
 def load_scf_2022_auto_loan_donor(
     summary_extract_path: str | Path,
     full_extract_path: str | Path,
+    *,
+    expected_summary_member_sha256: str | None = None,
+    expected_full_member_sha256: str | None = None,
 ) -> pd.DataFrame:
-    """Join SCF summary/full implicates and derive the two retired targets."""
+    """Join SCF summary/full implicates and derive the two retired targets.
+
+    A release build passes the digest of each member it accepted. Each file is
+    then read once and refused if the bytes read have another digest, so the
+    parsed bytes are the checked ones.
+
+    Raises:
+        ValueError: If a file does not match its expected digest, lacks a
+            required column, or the two extracts' implicates do not join one
+            to one.
+    """
 
     join_columns = ["y1", "yy1"]
-    summary = pd.read_stata(summary_extract_path, convert_categoricals=False)
+    # The summary extract's income predictors in 2022 dollars, like the full
+    # file's loan amounts (microcosm#1368).
+    summary = read_scf_2022_summary_extract(
+        summary_extract_path, expected_member_sha256=expected_summary_member_sha256
+    )
+    full_columns = [
+        *join_columns,
+        *SCF_AUTO_LOAN_AMOUNT_COLUMNS,
+        *SCF_AUTO_LOAN_RATE_COLUMNS,
+    ]
+    payload = None
+    if expected_full_member_sha256 is not None:
+        payload = Path(full_extract_path).read_bytes()
+        digest = _sha256_hexdigest(payload)
+        if digest != expected_full_member_sha256:
+            raise ValueError(
+                f"SCF 2022 full extract {str(full_extract_path)!r} has SHA-256 "
+                f"{digest}, not the pinned {expected_full_member_sha256}."
+            )
     try:
-        full = pd.read_stata(
-            full_extract_path,
-            convert_categoricals=False,
-            columns=[
-                *join_columns,
-                *SCF_AUTO_LOAN_AMOUNT_COLUMNS,
-                *SCF_AUTO_LOAN_RATE_COLUMNS,
-            ],
-        )
+        if payload is None:
+            full = pd.read_stata(
+                full_extract_path, convert_categoricals=False, columns=full_columns
+            )
+        else:
+            full = _read_stata_payload(
+                payload,
+                full_extract_path,
+                convert_categoricals=False,
+                columns=full_columns,
+            )
     except ValueError as error:
         if "not found in the Stata data set" not in str(error):
             raise
@@ -381,7 +447,12 @@ def _recipient_household_predictor_table(frame: Frame) -> pd.DataFrame:
     per_person["is_married"] = (
         pd.to_numeric(person["A_MARITL"], errors="coerce").isin([1, 2]).astype(float)
     )
-    per_person["own_children_in_household"] = _own_children_in_household(person)
+    # Keyed on the frame's household: this runs on the assembled, cloned
+    # frame, where PH_SEQ repeats (a support clone keeps its source's PH_SEQ
+    # and line numbers; pooled ASEC and ACS rows can share one).
+    per_person["own_children_in_household"] = _own_children_in_household(
+        person, household_column=_HOUSEHOLD_ID_COLUMN
+    )
 
     income = pd.DataFrame(
         {

@@ -49,6 +49,8 @@ from microcosm.build.us_runtime.us_late_producer_registry import (
     CANONICAL_US_LATE_PRODUCER_REGISTRY,
     CANONICAL_US_LATE_PRODUCER_SCHEDULE,
     CANONICAL_US_LATE_TRANSFER_GROUPS,
+    LEGACY_US_LATE_PRODUCER_REGISTRY,
+    LEGACY_US_LATE_PRODUCER_SCHEDULE,
     US_LATE_ACS_EARNINGS_UNIVERSE_INPUT_INVENTORY,
     US_LATE_ACS_EARNINGS_UNIVERSE_STAGE,
     US_LATE_EXTERNAL_STAGES,
@@ -57,6 +59,7 @@ from microcosm.build.us_runtime.us_late_producer_registry import (
     US_LATE_SOURCE_FINALIZER_STAGE,
     US_LATE_SOURCE_INPUT_INVENTORIES,
     US_LATE_TRANSFER_INPUT_INVENTORIES,
+    legacy_us_late_producer_schedule_receipt,
     source_producer_name,
     transfer_producer_name,
     us_late_producer_schedule_receipt,
@@ -345,7 +348,7 @@ def test_canonical_us_late_registry_has_exact_producer_surface() -> None:
 
     assert len(registry) == 38
     assert len(groups) == 19
-    assert sum(len(group.targets) for group in groups) == 72
+    assert sum(len(group.targets) for group in groups) == 71
     assert {contract.kind for contract in registry.values()} == {
         "primary_puf",
         "acs_earnings_universe",
@@ -353,10 +356,10 @@ def test_canonical_us_late_registry_has_exact_producer_surface() -> None:
         "late_transfer",
         "source_finalizer",
     }
-    assert len(registry[US_LATE_PRIMARY_PUF_STAGE].inputs) == 120
+    assert len(registry[US_LATE_PRIMARY_PUF_STAGE].inputs) == 121
     primary_outputs = registry[US_LATE_PRIMARY_PUF_STAGE].outputs
-    assert len(primary_outputs) == 101
-    assert sum(output.coverage_scope == "puf_clone" for output in primary_outputs) == 66
+    assert len(primary_outputs) == 100
+    assert sum(output.coverage_scope == "puf_clone" for output in primary_outputs) == 65
     assert (
         sum(output.coverage_scope == "whole_pool" for output in primary_outputs) == 34
     )
@@ -444,11 +447,11 @@ def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
     } - tail_owned
     declared = set(US_LATE_OVERLAP_OWNERSHIP_TARGETS)
 
-    assert len(primary) == 66
+    assert len(primary) == 65
     assert len(source_writes) == 35
     assert len(source_writes & transfer) == 29
-    assert len(transfer) == 72
-    assert len(recipient_owned) == 61
+    assert len(transfer) == 71
+    assert len(recipient_owned) == 60
     assert (
         callback_passthroughs
         == {
@@ -555,7 +558,7 @@ def test_primary_puf_inventory_declares_exact_read_before_write_surface() -> Non
         for requirement in US_LATE_PRIMARY_PUF_INPUT_INVENTORY.requirements
     }
 
-    assert len(requirements) == 115
+    assert len(requirements) == 116
     assert tuple(
         (item.entity, item.column, item.value_kind)
         for item in requirements["filing_status"].alternatives[0]
@@ -818,7 +821,7 @@ def test_canonical_us_late_schedule_is_import_validated_and_byte_stable() -> Non
     assert receipt["producer_count"] == 38
     assert receipt["source_producer_count"] == 16
     assert receipt["transfer_group_count"] == 19
-    assert receipt["transfer_target_count"] == 72
+    assert receipt["transfer_target_count"] == 71
     assert receipt["order"][:2] == [
         US_LATE_ACS_EARNINGS_UNIVERSE_STAGE,
         US_LATE_PRIMARY_PUF_STAGE,
@@ -1334,7 +1337,7 @@ def test_source_numeric_input_audit_is_fully_executable() -> None:
         } == {"finite_numeric"}
 
 
-def test_late_target_dependency_kinds_partition_53_numeric_17_boolean_2_string() -> (
+def test_late_target_dependency_kinds_partition_52_numeric_17_boolean_2_string() -> (
     None
 ):
     string_targets = {"ssn_card_type", "immigration_status_str"}
@@ -1371,7 +1374,7 @@ def test_late_target_dependency_kinds_partition_53_numeric_17_boolean_2_string()
             }
     numeric_targets = set(observed) - boolean_targets - string_targets
     assert (len(numeric_targets), len(boolean_targets), len(string_targets)) == (
-        53,
+        52,
         17,
         2,
     )
@@ -1379,3 +1382,36 @@ def test_late_target_dependency_kinds_partition_53_numeric_17_boolean_2_string()
     assert all(
         observed[target] == {"non_null"} for target in boolean_targets | string_targets
     )
+
+
+def test_legacy_schema_16_schedule_and_primary_puf_contract_remain_historical() -> None:
+    """Attested schema-9/16 scoring must keep the historical 118-input contract."""
+
+    receipt = legacy_us_late_producer_schedule_receipt()
+    primary_legacy = LEGACY_US_LATE_PRODUCER_REGISTRY[US_LATE_PRIMARY_PUF_STAGE]
+
+    assert receipt["schema_version"] == 16
+    assert (
+        receipt["schedule_sha256"]
+        == LEGACY_US_LATE_PRODUCER_SCHEDULE.sha256
+        == "c9225891a5ce3522460d805ea047b96082f3befb704e4b8e886d27a4b73ea889"
+    )
+    assert receipt["payload_sha256"] == (
+        "b663cc8d40bea8442ceec7dd161b33d913b49252a377d007149134c7ab351004"
+    )
+    assert len(primary_legacy.inputs) == 118
+    assert len(receipt["primary_puf_input_inventory"]["requirements"]) == 113
+    legacy_labels = {
+        req["label"] for req in receipt["primary_puf_input_inventory"]["requirements"]
+    }
+    assert "housing_tenure_household" not in legacy_labels
+    assert "housing_tenure_spm_unit" not in legacy_labels
+    legacy_housing_source = next(
+        inv
+        for inv in receipt["source_input_inventories"]
+        if inv["operator"] == "impute_us_housing_assistance_to_puf_support"
+    )
+    legacy_housing_labels = {
+        req["label"] for req in legacy_housing_source["requirements"]
+    }
+    assert "spm_unit_tenure_type" not in legacy_housing_labels

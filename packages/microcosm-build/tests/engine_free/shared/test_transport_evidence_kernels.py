@@ -101,30 +101,22 @@ PROPERTY = settings(max_examples=60, deadline=None, derandomize=True)
 SCHEMA = EntitySchema(group_entities=("household", "family"))
 GATE = "release_input_coverage"
 #: What the leaf adds to the battery's binding identity (H42).
+#: Since #1745 deleted the Orrery projection, whose module and the package's
+#: projection functions imported ``microcosm.graph.evidence`` and with it the
+#: store, manifest and presentation modules, the leaf reaches only these.
 LEAF_ADDED_MODULES = frozenset(
     [
         "microcosm.build.transport.evidence_contract",
         "microcosm.frame.adapters.axiom_input_surface",
         "microcosm.frame.input_closure",
         "microcosm.graph",
-        "microcosm.graph.artifact_edges",
-        "microcosm.graph.availability",
         "microcosm.graph.canonical",
         "microcosm.graph.decl",
         "microcosm.graph.errors",
-        "microcosm.graph.evidence",
-        "microcosm.graph.execution_overlay",
         "microcosm.graph.expansion",
         "microcosm.graph.kernel",
-        "microcosm.graph.keys",
-        "microcosm.graph.manifest",
-        "microcosm.graph.orrery",
-        "microcosm.graph.orrery_evidence",
-        "microcosm.graph.population",
-        "microcosm.graph.presentation",
         "microcosm.graph.schema",
         "microcosm.graph.serialize",
-        "microcosm.graph.store",
         "microcosm.graph.weight_update",
     ]
 )
@@ -137,6 +129,14 @@ LEAF_ADDED_MODULES = frozenset(
 BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
     [
         "microcosm.calibrate.hierarchy_labels",
+        # The microcosm.calibrate package's __init__ imports dropped_matrix,
+        # which replaces a calibration result's constraint matrices with
+        # their shape and nonzero count once the release no longer needs
+        # their entries.
+        "microcosm.calibrate.dropped_matrix",
+        # microcosm.calibrate.solve imports stored_rows, whose compiler
+        # calibrate calls for target rows stored before calibration.
+        "microcosm.calibrate.stored_rows",
         "microcosm.diagnostics.catalogs",
         # microcosm#1490: microcosm.fit exports its categorical classifier,
         # held-out scores and keyed donors, so a binding that imports the
@@ -147,30 +147,123 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1074: us_runtime.fiscal_targets imports the FSA student
         # loan targets.
         "microcosm.build.us_runtime.fsa_student_loan_targets",
-        # microcosm#1405: the gate battery refuses a signing key the committed
-        # registry does not let sign, so it imports
-        # microcosm.data.gate_signing_keys, and with it the microcosm.data
-        # package, whose __init__ imports contract, loader, registry and
-        # release, and through them the rest.
+        # microcosm#1030: us_runtime.fiscal_targets imports the source-vintage
+        # corrections for restamped Chronicle facts.
+        "microcosm.build.us_runtime.source_vintage",
+        # microcosm#1728: us_runtime.fiscal_targets and source_vintage read
+        # their reviewed registers through these two modules.
+        "microcosm.build.declared_registers",
+        "microcosm.build.us_runtime.fiscal_target_registers",
+        # microcosm#1755: the country spec checks a package's declared target
+        # sets with the shared reader when it loads the bundle, and the US
+        # field ledger does the same for its target_sets claim.
+        "microcosm.calibrate.target_sets",
+        # microcosm#1728: us_runtime.fiscal_targets ends its compile with the
+        # level check of the declared US level rule, which the US adapter of
+        # the declared target sets gives it.
+        "microcosm.build.us_runtime.target_sets",
+        # microcosm#297: us_runtime.fiscal_targets imports the educational
+        # attainment target helpers.
+        "microcosm.build.us_runtime.educational_attainment",
+        # microcosm#1585: the US keyed draws call
+        # stochastic_assignment.stable_identity_uniforms.
+        "microcosm.build.stochastic_assignment",
+        # microcosm#1585 item 11: us_runtime.multispine_pool's shadow sites
+        # import us_runtime.gate_shadow.
+        "microcosm.build.us_runtime.gate_shadow",
+        # microcosm#1676: the policyengine-us 2.145.3 frame adapter keeps the
+        # static consumer index's helper reviews in their own module, which
+        # microcosm.frame.adapters.policyengine_us imports.
+        "microcosm.frame.adapters._policyengine_us_helper_reviews",
+        # microcosm#1722: us_runtime.reform_coverage_smoke imports
+        # RECORDS_REQUESTS_ONLY from us_runtime.post_export_requests.
+        "microcosm.build.us_runtime.post_export_requests",
+        # microcosm#1765: us_runtime.asec_pool runs on the shared year-pool
+        # core.
+        "microcosm.build.source_pool",
+        # microcosm#1686: the five SIPP donor modules import the shared read
+        # of the SIPP person file.
+        "microcosm.build.us_runtime.sipp_december_person_rows",
+        # microcosm#1776: us_runtime.other_health_insurance runs its premium
+        # batches through us_runtime.household_batches.
+        "microcosm.build.us_runtime.household_batches",
+        # microcosm#168/#232: us_runtime re-exports the CMS 2024 OEP FPL-band
+        # ACA take-up propensity and subsidy-depth diagnostics module.
+        "microcosm.build.us_runtime.aca_take_up",
+        # us_runtime.household_batches imports
+        # microcosm.data.compatibility_recertification, and with it the
+        # microcosm.data package, whose __init__ imports contract, loader,
+        # registry and release, and through them the rest.
         "microcosm.data",
         "microcosm.data.annual_projections",
+        # microcosm#1881: release imports the build checks, which judge
+        # whether upload repeats the release contract's data checks.
+        "microcosm.data.build_checks",
         # microcosm#1570: compatibility_recertification reads a parent's
         # files from where build_folder_manifests.referenced_build says.
         "microcosm.data.build_folder_manifests",
         "microcosm.data.compatibility_recertification",
         "microcosm.data.contract",
         "microcosm.data.denied_pools",
-        "microcosm.data.gate_signing_keys",
         "microcosm.data.h5_boolean_append",
         "microcosm.data.h5_enrichment",
         "microcosm.data.loader",
         "microcosm.data.registry",
         "microcosm.data.release",
+        # Tracker task 7b · 6: the contract checks the shared certification
+        # record with the module that composes it.
+        "microcosm.data.release_certification",
         "microcosm.data.releases_record",
-        "microcosm.data.slack",
         "microcosm.data.source_enrichment",
         "microcosm.data.stored_inputs",
         "microcosm.data.us_critical_targets",
+        # microcosm#1683: microcosm.frame.bundle imports the shared-column
+        # check, so a binding that reaches the frame bundle reaches it.
+        "microcosm.frame.shared_columns",
+        # microcosm#1760, decision 2: us_runtime.fiscal_targets gives the
+        # state rows of 14 SOI quantities the level of the newer national
+        # control in the compile. It reads the declared pass from
+        # us_runtime.cross_grain_declarations and runs it through
+        # us_runtime.target_nesting, on the shared operator (cross_grain) and
+        # its row-level pass (cross_grain_controls).
+        "microcosm.build.cross_grain",
+        "microcosm.build.cross_grain_controls",
+        "microcosm.build.us_runtime.cross_grain_declarations",
+        "microcosm.build.us_runtime.target_nesting",
+        # Review of microcosm#1791: us_runtime.fiscal_targets ends its compile
+        # with the shared rule of one value for each calibration cell.
+        "microcosm.build.ledger_cells",
+        # microcosm#1760, the follow-up of microcosm#1791: us_runtime.target_nesting
+        # reads what the SOI slice materializes (soi_materializer_semantics)
+        # and the concept a row measures from us_runtime.ledger_filter_rules,
+        # where they moved from tools/us_acs_local_cd_surface.py.
+        "microcosm.build.us_runtime.ledger_filter_rules",
+        # microcosm#1760, decision 4: the population tier of
+        # us_runtime.target_nesting makes its rows with the shared ladder
+        # population specs (ladder_population_targets) of the declared US
+        # ladder population (us_runtime.local_target_construction, which
+        # imports the shared hold-out declarations of target_holdouts).
+        "microcosm.build.ladder_population_targets",
+        "microcosm.build.target_holdouts",
+        "microcosm.build.us_runtime.local_target_construction",
+        # Review of microcosm#1791, step 3: us_runtime.fiscal_targets,
+        # target_nesting, target_aging and source_vintage hold each target's
+        # source value and rescales as typed data (target_adjustments).
+        "microcosm.build.target_adjustments",
+        # Review of microcosm#1791, step 5: us_runtime.fiscal_targets ends its
+        # compile with the shared invariant check.
+        "microcosm.build.target_invariants",
+        # Review of microcosm#1791, step 6: us_runtime.target_nesting refuses
+        # the district rows of one state row that are two concepts of the
+        # local loss, read with the loss's own concept identity
+        # (us_runtime.target_loss_weights, which imports the shared
+        # calibrate.target_loss_rules).
+        "microcosm.build.us_runtime.target_loss_weights",
+        "microcosm.calibrate.target_loss_rules",
+        # microcosm#1950: the microcosm.calibrate package's __init__ exports
+        # bounded raking for static aging, so a binding that imports the
+        # package reaches it.
+        "microcosm.calibrate.raking",
     ]
 )
 BATTERY = "toy.gates.terminal"
@@ -457,6 +550,12 @@ class TestImplementationHashes:
                 "microcosm.frame.adapters.axiom",
                 # S2: the producer calls schema.entity_id_column.
                 "microcosm.frame.schema",
+                # microcosm#931: the engines are RulesEngines, and the
+                # AxiomEngine class builds its tables through materialize,
+                # which checks the frame's shared columns (microcosm#1683).
+                "microcosm.frame.rules",
+                "microcosm.frame.materialize",
+                "microcosm.frame.shared_columns",
                 "microcosm.graph.canonical",
                 "microcosm.build.transport.evidence_contract",
             ),
@@ -469,6 +568,8 @@ class TestImplementationHashes:
                 "microcosm.calibrate.solve",
                 # S2: the trace finds these in run(); the list missed them.
                 "microcosm.calibrate.target",
+                # microcosm#931: the decoded problem's targets carry it.
+                "microcosm.calibrate.hierarchy",
                 "microcosm.frame.schema",
                 "microcosm.frame.weights",
                 "microcosm.graph.canonical",
@@ -574,7 +675,12 @@ class TestImplementationHashes:
         # w4 adds the leaf and exactly the modules it imports that the
         # bindings did not already reach (the graph package among them).
         # microcosm#1073 adds us_runtime.scf_education_debt, which the
-        # us_runtime package imports, so the base now holds 198.
+        # us_runtime package imports, so the base held 198; microcosm#1135
+        # deletes microcosm.build.staging, which the microcosm.build package
+        # imported, and with it microcosm.build.staging_storage, which
+        # nothing else in the base imports, so the base held 196;
+        # microcosm#1068 adds us_runtime.pension_source, which us_runtime
+        # imports, so the base now holds 197.
         # Modules the bindings later reach without the leaf are listed in
         # BINDING_MODULES_ADDED_AFTER_BASE.
         modules = set()
@@ -582,7 +688,7 @@ class TestImplementationHashes:
             _, digests = binding_identity.describe(binding, path=name)
             modules |= set(digests)
         assert len(modules) == (
-            198 + len(BINDING_MODULES_ADDED_AFTER_BASE) + len(LEAF_ADDED_MODULES)
+            197 + len(BINDING_MODULES_ADDED_AFTER_BASE) + len(LEAF_ADDED_MODULES)
         )
         assert BINDING_MODULES_ADDED_AFTER_BASE <= modules
         assert LEAF_ADDED_MODULES <= modules
@@ -2814,13 +2920,16 @@ class TestSupportRoster:
             counts[row["class"]] = counts.get(row["class"], 0) + 1
         assert counts == {
             "closure_default": 92,
-            "derived": 323,
-            "normalized": 11,
+            "derived": 326,
+            # Rule 1 (d3058): mortgage principal is pending, so no node reads
+            # it and the roster leaves it out.
+            "normalized": 10,
             "copied": 3,
             "quantile_mapped": 2,
             "structural": 6,
         }
         classes = {(row["entity"], row["column"]): row["class"] for row in roster}
+        assert ("household", "mortgage_principal") not in classes
         assert classes["household", "rent"] == "quantile_mapped"
         assert classes["person", "liquid_financial_assets"] == "normalized"
         derived = [row for row in roster if row["class"] == "derived"]

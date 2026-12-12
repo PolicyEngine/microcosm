@@ -6,7 +6,7 @@ import hashlib
 import math
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, partial
 from importlib import import_module, metadata
 from pathlib import Path
 from typing import Any
@@ -18,6 +18,13 @@ from microcosm.build.gates import FitWeightRecord
 from microcosm.build.stochastic_assignment import (
     integer_record_keys,
     stable_identity_uniforms,
+)
+from microcosm.build.uk_runtime.annuity_trust_column import (
+    ANNUITY_AND_TRUST_INCOME_COLUMN,
+)
+from microcosm.build.uk_runtime.clone_strata import (
+    clone_strata,
+    clone_zero_training_fold,
 )
 from microcosm.build.uk_runtime.frs_annual_income import (
     ANNUAL_SHARE_COLUMNS,
@@ -38,15 +45,18 @@ from microcosm.build.uk_runtime.frs_hmrc_source import (
     FRS_HMRC_UBISJA_COLUMN,
 )
 from microcosm.build.uk_runtime.frs_spine import (
-    ANNUITY_AND_TRUST_INCOME_COLUMN,
     FRS_LANDLORD_CARRIER_COLUMN,
     ISA_INTEREST_COLUMN,
     WEEKS_IN_YEAR,
     uc_gainful_self_employment,
 )
+from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.hmrc_income import (
     LOSS_RELIEF_COLUMN,
     self_employment_income_after_loss_relief,
+)
+from microcosm.build.uk_runtime.household_lineage import (
+    geographic_fold_receipt,
 )
 from microcosm.build.uk_runtime.pension_coherence import (
     cap_net_pay_contributions,
@@ -69,6 +79,8 @@ from microcosm.build.uk_runtime.receipt_counts import (
     distinct_count,
     extreme_count,
     floored_share,
+    record_clone_zero_rows,
+    record_source_households,
     rounded_count,
     small_cell_share,
     source_household_ids,
@@ -80,11 +92,14 @@ from microcosm.build.uk_runtime.spi_rank_transport import (
     SPI_TRANSPORT_FOLDS,
     SPI_TRANSPORT_KEY_COLUMN,
     SPI_TRANSPORT_SEED_OFFSET,
+    SPIDominantDrawRule,
+    analogue_source_columns,
     analogue_targets,
     assert_analogue_map_covers,
     cell_fold_ids,
     cross_fit_transport,
     observed_analogues,
+    redraw_dominant_identity_draws,
 )
 from microcosm.build.uk_runtime.spi_support import (
     BASE_FRS_SUPPORT_CHANNEL,
@@ -375,11 +390,11 @@ SPI_HMRC_EMPLOYED_INCOME_SOURCE_COLUMN_MAP = {
     SPI_HMRC_MISCELLANEOUS_EMPLOYMENT_INCOME_COLUMN: ("MOTHINC",),
 }
 SPI_HMRC_EMPLOYED_INCOME_FORMULA = (
-    "max(0, hmrc_spi_pay + hmrc_spi_employment_benefits - "
+    "max(0, max(0, hmrc_spi_pay + hmrc_spi_employment_benefits - "
     "hmrc_spi_employment_expenses) + hmrc_spi_incapacity_benefit_income + "
     "hmrc_spi_other_social_security_income + hmrc_spi_taxable_termination_pay + "
     "hmrc_spi_unemployment_benefit_income + "
-    "hmrc_spi_miscellaneous_employment_income"
+    "hmrc_spi_miscellaneous_employment_income)"
 )
 # The FRS instrument can source three full concepts and two explicitly named
 # subsets. The remaining full SPI concepts are donor-only: they must be absent
@@ -1000,13 +1015,12 @@ def _floor_employment_pay_at_minimum_wage(
         floored
     ]
 
-    household_sources = pd.Series(
-        source_household_ids(household, stage="The SPI employment pay floor"),
-        index=household["household_id"].to_numpy(),
-    )
-
     def sources_of(frame: pd.DataFrame) -> np.ndarray:
-        return frame["person_household_id"].map(household_sources).to_numpy()
+        return record_source_households(
+            {"person": frame, "household": household},
+            "person",
+            stage="The SPI employment pay floor",
+        )
 
     weights = person_weights.loc[candidates.index].to_numpy(dtype=np.float64)
     sources = sources_of(candidates)
@@ -1073,7 +1087,11 @@ def _floor_employment_pay_at_minimum_wage(
         * floor.weeks_in_year
         * floor.hourly_rate(reference["age"].to_numpy(dtype=np.float64))
     )
-    below_their_floor = int((eligible & (floored_pay < minimum * (1.0 - 1e-12))).sum())
+    # The source households whose eligible rows stay below their floor, over
+    # every clone: zero exactly when no row does (microcosm#931).
+    below_their_floor = distinct_count(
+        sources, eligible & (floored_pay < minimum * (1.0 - 1e-12))
+    )
     hourly_pay_check = {
         "spi_drawn_employees": {
             "source_households": rounded_count(eligible_sources),
@@ -1164,6 +1182,8 @@ class UKSPIIncomeImputationResult:
     pension_coherence: Mapping[str, object] | None = None
     employment_pay_floor: Mapping[str, object] | None = None
     gift_anchor: Mapping[str, object] | None = None
+    #: The employed-income identity's floor at zero on the SPI rows.
+    employed_income_floor: Mapping[str, object] | None = None
     #: Each gated target's gate outcome, for the fits not on the in-sample gate.
     gate_outcomes: Mapping[str, str] | None = None
     #: How the stage-1 donor frame was drawn, for a design other than the
@@ -1172,6 +1192,87 @@ class UKSPIIncomeImputationResult:
     #: The predictor levels each stage-1 gate's calibration offsets on their
     #: own, for a stage 1 that declares ``gate_level_columns``.
     gate_levels: Mapping[str, object] | None = None
+    #: How the FRS forests' geographic fold met their survey records
+    #: (``household_lineage.geographic_fold_receipt``); None on one clone.
+    geographic_fold: Mapping[str, object] | None = None
+    #: The dominant identity draws the stage drew again (microcosm#1765);
+    #: None where the stage declares no rule.
+    dominant_draw_redraw: Mapping[str, object] | None = None
+
+
+@dataclass(frozen=True)
+class _FitGateEvidence:
+    """What the stage's receipts read from one fitted QRF, without its forests.
+
+    A fitted model holds every target's forests, so the stage keeps this in
+    its place once it has finished drawing from the model. The methods are the
+    ones :mod:`~microcosm.build.uk_runtime.qrf_gates` reads from a fitted model.
+    """
+
+    weight_kind: str
+    outcomes: Mapping[str, str | None]
+    levels: Mapping[str, tuple[str, ...]]
+    level_reports: Mapping[str, dict[str, object]]
+
+    def gate_outcomes(self) -> dict[str, str | None]:
+        return dict(self.outcomes)
+
+    def gate_levels(self) -> dict[str, tuple[str, ...]]:
+        return dict(self.levels)
+
+    def gate_level_reports(self) -> dict[str, dict[str, object]]:
+        return {name: dict(report) for name, report in self.level_reports.items()}
+
+
+def _fit_gate_evidence(
+    fitted: Any, *, read_outcomes: bool, read_levels: bool
+) -> _FitGateEvidence:
+    """Read a fitted QRF's receipts, only those this run's result reports."""
+
+    level_reports = getattr(fitted, "gate_level_reports", None)
+    return _FitGateEvidence(
+        weight_kind=fitted.weight_kind,
+        outcomes=fitted.gate_outcomes() if read_outcomes else {},
+        levels=fitted.gate_levels() if read_levels else {},
+        level_reports=(
+            level_reports() if read_levels and level_reports is not None else {}
+        ),
+    )
+
+
+def _fit_draw_stage2_target(
+    model: Any,
+    frame: Frame,
+    recipients: pd.DataFrame,
+    prior_draws: pd.DataFrame,
+    *,
+    state: Any,
+    quantiles: np.ndarray,
+    sign_uniforms: np.ndarray,
+    groups: np.ndarray,
+    read_gate_outcomes: bool,
+) -> tuple[Any, np.ndarray, dict[str, str]]:
+    """Fit and draw the chain's next stage-2 target.
+
+    Returns the next chain state, the draw and the target's gate outcome. The
+    step result holds the target's forests, so returning without it frees them
+    before the next target is fitted.
+    """
+
+    step = model.fit_draw_next(
+        frame,
+        recipients,
+        prior_draws,
+        state=state,
+        weights="importance",
+        quantiles=quantiles,
+        sign_uniforms=sign_uniforms,
+        groups=groups,
+    )
+    outcomes = (
+        gate_outcomes(FRS_ONLY_FIT_NAME, step.fitted) if read_gate_outcomes else {}
+    )
+    return step.state, step.raw_draw, outcomes
 
 
 @dataclass(frozen=True)
@@ -1284,6 +1385,7 @@ def impute_uk_spi_income_support(
     stage2_gate_calibration: str = UK_DEFAULT_GATE_CALIBRATION,
     donor_frame_design: str = SPI_DONOR_FRAME_FACT_BOOTSTRAP,
     stage1_gate_level_columns: Sequence[str] = (),
+    dominant_draw_rule: SPIDominantDrawRule | None = None,
 ) -> UKSPIIncomeImputationResult:
     """Run strict SPI-income and FRS-only QRFs on rebuilt positive support.
 
@@ -1316,6 +1418,12 @@ def impute_uk_spi_income_support(
     forests take them too: a copy's sign uniform is located in its twin's
     reference gate, so the copies keep the tape gate's rate in a level only
     where the reference gate holds the FRS rows' rate there.
+    ``dominant_draw_rule`` draws again, right after the stage-1 draw, the
+    identity-drawn leaves of a copy that holds more than the declared share
+    of its geographic clone's drawn mass of a leaf
+    (:func:`~microcosm.build.uk_runtime.spi_rank_transport.
+    redraw_dominant_identity_draws`, microcosm#1765); ``None`` keeps every
+    draw.
     """
 
     if support.household_weight_kind is not WeightKind.IMPORTANCE:
@@ -1511,15 +1619,46 @@ def impute_uk_spi_income_support(
         if SPI_STAGE1_ANALOGUE_COLUMNS.get(column) == column and column not in person:
             person[column] = 0.0
 
-    base_household = household[household_channel] == BASE_FRS_SUPPORT_CHANNEL
+    # The spine never carries the artifact's bare clone_index: geographic
+    # clones are read from the lineage, and the forests train on clone 0's
+    # rows at the clone count times their weight below, so a table that
+    # carried it would not be read as a spine's (microcosm#931,
+    # microcosm#1815).
     if "clone_index" in household:
-        base_household &= household["clone_index"] == 0
+        raise ValueError(
+            "The SPI income stage refuses a household table carrying the "
+            "artifact's clone_index; geographic clones are read from the "
+            "household lineage, and the forests train on geographic clone 0."
+        )
+    base_household = household[household_channel] == BASE_FRS_SUPPORT_CHANNEL
     training_household_ids = set(household.loc[base_household, "household_id"])
     training_people = base_people & person["person_household_id"].isin(
         training_household_ids
     )
     if not training_people.any():
         raise ValueError("FRS-only stage has no canonical base training rows.")
+    # Both forests train on each survey record once: on
+    # geographic clone 0's rows alone, each at the clone count times its
+    # weight. Those are the rows and weights a one-clone spine trains on, so
+    # the fit is that spine's whatever the other clones hold; every other
+    # copy stays its own row, and a frame of one clone keeps every row and
+    # weight
+    # (clone_strata.clone_zero_training_fold, microcosm#1815). On more than
+    # one clone the evidence records how many records' clones differ on what
+    # the forests read, which the fit leaves out.
+    lineage_tables = {"person": person, "household": household}
+    fold = clone_zero_training_fold(
+        lineage_tables,
+        "person",
+        training_people.to_numpy(dtype=bool),
+        person_weights.to_numpy(dtype=np.float64),
+        inputs=_forest_inputs(person, household),
+    )
+    geographic_fold = geographic_fold_receipt(
+        lineage_tables, "person", fold, stage="The SPI income stage"
+    )
+    training_people = pd.Series(fold.kept, index=person.index)
+    training_weights = pd.Series(fold.weights, index=person.index)
     # The reference forest's population mirrors the draw's: FRS claimants and
     # partners aged 16 and over with taxable income under the same rule.
     reference_people = (
@@ -1567,6 +1706,10 @@ def impute_uk_spi_income_support(
     stage1_level_kwargs = (
         {"gate_level_columns": stage1_level_columns} if stage1_level_columns else {}
     )
+    # The receipts this run reports, read from each model before it is freed.
+    read_stage1_gate_outcomes = stage1_gate_calibration != UK_DEFAULT_GATE_CALIBRATION
+    read_stage2_gate_outcomes = stage2_gate_calibration != UK_DEFAULT_GATE_CALIBRATION
+    read_stage1_gate_levels = bool(stage1_level_columns)
     qrf_cls = _qrf_class()
     stage1 = qrf_cls(
         n_estimators=n_estimators,
@@ -1587,10 +1730,11 @@ def impute_uk_spi_income_support(
     # from the stage seed like stage 2's and the band resample's; changing the
     # offset edits the derivation convention.
     assert_analogue_map_covers(SPI_INCOME_QRF_OUTPUT_COLUMNS)
-    reference_weights = person_weights.loc[reference_people]
+    reference_weights = training_weights.loc[reference_people]
     reference_targets = list(analogue_targets(SPI_INCOME_QRF_OUTPUT_COLUMNS))
-    reference_weight_kind: dict[str, str] = {}
-    reference_fits: list[Any] = []
+    # One entry per fold that has recipients; the fold's forests are freed once
+    # it has located them.
+    reference_evidence: list[_FitGateEvidence] = []
 
     def fit_reference(encoded: pd.DataFrame, observed: pd.DataFrame):
         frame = _person_fit_frame(
@@ -1611,8 +1755,13 @@ def impute_uk_spi_income_support(
             weights="importance",
             groups=person.loc[encoded.index, "person_household_id"].to_numpy(),
         )
-        reference_weight_kind.setdefault("kind", fitted.weight_kind)
-        reference_fits.append(fitted)
+        reference_evidence.append(
+            _fit_gate_evidence(
+                fitted,
+                read_outcomes=read_stage1_gate_outcomes,
+                read_levels=read_stage1_gate_levels,
+            )
+        )
         return fitted
 
     training_folds, used_folds = cell_fold_ids(
@@ -1624,23 +1773,59 @@ def impute_uk_spi_income_support(
             "the person table (the support lineage column the manifest declares)."
         )
     identity_column = SPI_TRANSPORT_KEY_COLUMN
+    # The transport keys its training rows on this column and refuses a key
+    # it meets twice. The forests train on geographic clone 0's rows alone
+    # (microcosm#1815), and clone 0 holds each survey record once, so its
+    # keys are a one-clone spine's: a record's other clones never reach the
+    # transport, whether they carry keys of their own (the clone-first
+    # spine, where geographic_expand mints each clone's ids before the
+    # support channel keys every row on its own id) or share their record's
+    # (clones made after the support channel). A key that repeats within
+    # clone 0 is refused here, by its cause.
+    training_identities = person.loc[reference_people, identity_column].to_numpy()
+    if not pd.Index(training_identities).is_unique:
+        raise ValueError(
+            "The SPI income stage's transport training rows repeat a "
+            f"{identity_column}: geographic clone 0 holds two training rows "
+            "under one key, where it holds each survey record once "
+            "(microcosm#931, microcosm#1815)."
+        )
+    recipient_identities = person.loc[spi_people, identity_column].to_numpy()
+    # The transport's uniformity receipt reads geographic clone 0's recipients
+    # and counts them in true source households (microcosm#931).
+    recipient_rows = spi_people.to_numpy(dtype=bool)
+    recipient_sources = record_source_households(
+        lineage_tables, "person", stage="The SPI income stage"
+    )[recipient_rows]
+    recipient_counted = record_clone_zero_rows(lineage_tables, "person")[recipient_rows]
     transport = cross_fit_transport(
         fit_reference,
         training_predictors=reference_predictors,
         encoded_training=encoded_reference,
         training_observed=observed_analogues(person.loc[reference_people]),
         training_folds=training_folds,
-        training_identities=person.loc[reference_people, identity_column].to_numpy(),
+        training_identities=training_identities,
         used=used_folds,
         recipient_predictors=recipient_predictors,
         encoded_recipients=encoded_recipient,
         observed=observed_analogues(person.loc[spi_people]),
-        identities=person.loc[spi_people, identity_column].to_numpy(),
+        identities=recipient_identities,
         groups=recipient_predictors["main_source"].to_numpy(),
         seed=seed,
         folds=SPI_TRANSPORT_FOLDS,
         allow_in_sample=allow_in_sample_reference,
         outputs=SPI_INCOME_QRF_OUTPUT_COLUMNS,
+        # A copy's twin in a later clone is no training row: its record
+        # trains on clone 0's row above, so the twin check finds the twin
+        # where the training rows hold it, while each copy's uniforms stay
+        # keyed on its own twin (microcosm#931, microcosm#1815).
+        twin_identities=_folded_twin_identities(
+            person[identity_column].to_numpy(),
+            fold.representative,
+            recipient_identities,
+        ),
+        sources=recipient_sources,
+        counted=recipient_counted,
     )
     # The tape forest reads a located sign uniform as the reference's gate
     # wrote it only when both gates order the same classes (microcosm#840): a
@@ -1659,6 +1844,45 @@ def impute_uk_spi_income_support(
         quantiles=transport.quantiles,
         sign_uniforms=transport.sign_uniforms,
     )
+    dominant_draw_receipt = None
+    if dominant_draw_rule is not None:
+        # A leaf drawn at identity uniforms carries nothing of the twin, so a
+        # copy whose draw there holds most of its clone's mass of the leaf is
+        # drawn again at new identity uniforms (microcosm#1765). The band
+        # carriers' leaves are drawn again from the band pool below, so the
+        # rule leaves them out; the transport receipt keeps the first
+        # uniforms.
+        recipient_band_carrier = (
+            person.loc[spi_people, SPI_INCOME_BAND_CARRIER_COLUMN]
+            .astype(bool)
+            .to_numpy()
+            if SPI_INCOME_BAND_CARRIER_COLUMN in person.columns
+            else np.zeros(int(spi_people.sum()), dtype=bool)
+        )
+        stage1_draws, dominant_draw_receipt = redraw_dominant_identity_draws(
+            stage1_draws,
+            redraw=partial(_redraw_stage1_rows, stage1, encoded_recipient),
+            quantiles=transport.quantiles,
+            sign_uniforms=transport.sign_uniforms,
+            identities=recipient_identities,
+            weights=_person_household_weights(person, household).to_numpy(
+                dtype=np.float64
+            )[recipient_rows],
+            sources=recipient_sources,
+            clones=_person_geographic_clones(person, household)[recipient_rows],
+            eligible=~recipient_band_carrier,
+            seed=seed,
+            rule=dominant_draw_rule,
+            counted=recipient_counted,
+        )
+    # Nothing draws from the stage-1 forests again, so they are freed before
+    # stage 2 is fitted.
+    stage1_evidence = _fit_gate_evidence(
+        stage1,
+        read_outcomes=read_stage1_gate_outcomes,
+        read_levels=read_stage1_gate_levels,
+    )
+    del stage1
     _validate_predictions(
         stage1_draws,
         expected=SPI_INCOME_QRF_OUTPUT_COLUMNS,
@@ -1830,51 +2054,55 @@ def impute_uk_spi_income_support(
     _require_finite_numeric(training_targets, label="FRS-only training outputs")
     if (training_targets.to_numpy(dtype=np.float64) < 0.0).any():
         raise ValueError("FRS-only training outputs must be non-negative.")
-    person_weights = _person_household_weights(person, household)
     stage2_frame = _person_fit_frame(
         predictors=encoded_train,
         targets=training_targets,
-        weights=person_weights.loc[training_people].to_numpy(dtype=np.float64),
+        weights=training_weights.loc[training_people].to_numpy(dtype=np.float64),
         weight_kind=WeightKind.IMPORTANCE,
     )
     # Stage 2 deliberately derives a distinct RNG stream from the single
     # reviewed stage seed; changing this edits the derivation convention.
-    stage2 = qrf_cls(
+    stage2_model = qrf_cls(
         n_estimators=n_estimators,
         seed=seed + 1,
         gate_calibration=stage2_gate_calibration,
-    ).fit(
+    )
+    stage2_groups = training_person["person_household_id"].to_numpy()
+    # The chain fits and draws one target at a time, so one target's forests
+    # are in memory at once. Its fit stream and each target's conditioning are
+    # those of one fit over every target followed by predict_from_uniforms.
+    stage2_state = stage2_model.start_chain(
         stage2_frame,
         list(encoded_train.columns),
         list(stage2_outputs),
         weights="importance",
-        groups=training_person["person_household_id"].to_numpy(),
+        groups=stage2_groups,
     )
+    stage2_weight_kind = stage2_state.weight_kind
     stage2_keys = integer_record_keys(
         person.loc[spi_age_domain, "person_id"].to_numpy(),
         label="SPI stage-2 person_id",
     )
-    stage2_draws = stage2.predict_from_uniforms(
-        encoded_target,
-        quantiles={
-            target: stable_identity_uniforms(
-                stage2_keys,
-                seed=seed + 1,
-                salt=f"{FRS_ONLY_FIT_NAME}:{_STAGE2_SALT_NAMES.get(target, target)}",
-            )
-            for target in stage2_outputs
-        },
-        sign_uniforms={
-            target: stable_identity_uniforms(
-                stage2_keys,
-                seed=seed + 1,
-                salt=(
-                    f"{FRS_ONLY_FIT_NAME}:{_STAGE2_SALT_NAMES.get(target, target)}:sign"
-                ),
-            )
-            for target in stage2_outputs
-        },
-    )
+    stage2_draws = pd.DataFrame(index=encoded_target.index)
+    stage2_gate_outcomes: dict[str, str] = {}
+    while not stage2_state.is_complete:
+        target = stage2_state.next_target
+        salt = f"{FRS_ONLY_FIT_NAME}:{_STAGE2_SALT_NAMES.get(target, target)}"
+        stage2_state, stage2_draw, target_gate_outcomes = _fit_draw_stage2_target(
+            stage2_model,
+            stage2_frame,
+            encoded_target,
+            stage2_draws,
+            state=stage2_state,
+            quantiles=stable_identity_uniforms(stage2_keys, seed=seed + 1, salt=salt),
+            sign_uniforms=stable_identity_uniforms(
+                stage2_keys, seed=seed + 1, salt=f"{salt}:sign"
+            ),
+            groups=stage2_groups,
+            read_gate_outcomes=read_stage2_gate_outcomes,
+        )
+        stage2_draws[target] = stage2_draw
+        stage2_gate_outcomes.update(target_gate_outcomes)
     _validate_predictions(
         stage2_draws,
         expected=stage2_outputs,
@@ -1913,6 +2141,9 @@ def impute_uk_spi_income_support(
     # Non-ISA interest is the stage-1 taxable draw; ISA interest is the stage-2
     # draw beside it (microcosm#1360).
     person.loc[spi_people, "savings_interest_income"] = taxable_interest_draw
+    employed_income_floor = _employed_income_floor_receipt(
+        person, household, spi_people=spi_people
+    )
     person = derive_hmrc_income_auxiliaries(person, row_mask=spi_people)
     person = _move_losses_brought_forward_to_loss_relief(person, spi_people=spi_people)
     person = _refresh_disability_derived_inputs(person, spi_people=spi_people)
@@ -1938,9 +2169,9 @@ def impute_uk_spi_income_support(
     return UKSPIIncomeImputationResult(
         person=person,
         fit_weight_records=(
-            FitWeightRecord(SPI_DONOR_FIT_NAME, stage1.weight_kind),
-            FitWeightRecord(SPI_TRANSPORT_FIT_NAME, reference_weight_kind["kind"]),
-            FitWeightRecord(FRS_ONLY_FIT_NAME, stage2.weight_kind),
+            FitWeightRecord(SPI_DONOR_FIT_NAME, stage1_evidence.weight_kind),
+            FitWeightRecord(SPI_TRANSPORT_FIT_NAME, reference_evidence[0].weight_kind),
+            FitWeightRecord(FRS_ONLY_FIT_NAME, stage2_weight_kind),
         ),
         donor_path=donor_path,
         donor_sha256=(
@@ -1973,38 +2204,33 @@ def impute_uk_spi_income_support(
         pension_coherence=pension_coherence,
         employment_pay_floor=pay_floor_receipt,
         gift_anchor=gift_anchor,
+        employed_income_floor=employed_income_floor,
         donor_frame=donor_frame_receipt,
+        dominant_draw_redraw=dominant_draw_receipt,
         gate_outcomes={
-            **(
-                {}
-                if stage1_gate_calibration == UK_DEFAULT_GATE_CALIBRATION
-                else {
-                    **gate_outcomes(SPI_DONOR_FIT_NAME, stage1),
-                    **pooled_gate_outcomes(SPI_TRANSPORT_FIT_NAME, reference_fits),
-                }
-            ),
-            **(
-                {}
-                if stage2_gate_calibration == UK_DEFAULT_GATE_CALIBRATION
-                else gate_outcomes(FRS_ONLY_FIT_NAME, stage2)
-            ),
+            **gate_outcomes(SPI_DONOR_FIT_NAME, stage1_evidence),
+            **pooled_gate_outcomes(SPI_TRANSPORT_FIT_NAME, reference_evidence),
+            **stage2_gate_outcomes,
         },
         gate_levels=(
             {
                 "declared": list(stage1_gate_level_columns),
                 "settings": gate_level_settings_receipt(),
                 "offset_levels": {
-                    **gate_levels(SPI_DONOR_FIT_NAME, stage1),
-                    **pooled_gate_levels(SPI_TRANSPORT_FIT_NAME, reference_fits),
+                    **gate_levels(SPI_DONOR_FIT_NAME, stage1_evidence),
+                    **pooled_gate_levels(SPI_TRANSPORT_FIT_NAME, reference_evidence),
                 },
                 "level_fits": {
-                    **gate_level_reports(SPI_DONOR_FIT_NAME, stage1),
-                    **pooled_gate_level_reports(SPI_TRANSPORT_FIT_NAME, reference_fits),
+                    **gate_level_reports(SPI_DONOR_FIT_NAME, stage1_evidence),
+                    **pooled_gate_level_reports(
+                        SPI_TRANSPORT_FIT_NAME, reference_evidence
+                    ),
                 },
             }
             if stage1_level_columns
             else None
         ),
+        geographic_fold=geographic_fold,
     )
 
 
@@ -3134,6 +3360,77 @@ def _derive_policyengine_employment_input(
     return result
 
 
+def _hmrc_employed_income_before_floor(numeric: pd.DataFrame) -> np.ndarray:
+    """The HMRC employed-income identity over its leaves, before its floor."""
+
+    return (
+        np.maximum(
+            numeric[SPI_HMRC_PAY_COLUMN]
+            + numeric[SPI_HMRC_EMPLOYMENT_BENEFITS_COLUMN]
+            - numeric[SPI_HMRC_EMPLOYMENT_EXPENSES_COLUMN],
+            0.0,
+        )
+        + numeric[SPI_HMRC_INCAPACITY_BENEFIT_INCOME_COLUMN]
+        + numeric[SPI_HMRC_OTHER_SOCIAL_SECURITY_INCOME_COLUMN]
+        + numeric[SPI_HMRC_TAXABLE_TERMINATION_PAY_COLUMN]
+        + numeric[SPI_HMRC_UNEMPLOYMENT_BENEFIT_INCOME_COLUMN]
+        + numeric[SPI_HMRC_MISCELLANEOUS_EMPLOYMENT_INCOME_COLUMN]
+    ).to_numpy(dtype=float)
+
+
+def hmrc_employed_income_floored(
+    person: pd.DataFrame,
+    *,
+    row_mask: pd.Series | np.ndarray | None = None,
+) -> np.ndarray:
+    """Which rows' employed income :func:`derive_hmrc_income_auxiliaries` floors.
+
+    One boolean per row of ``person``: true on a selected row whose
+    employed-income identity is below zero before the floor, which only a
+    negative miscellaneous employment leaf can make (microcosm#931).
+    """
+
+    _require_columns(
+        person, SPI_HMRC_EMPLOYED_INCOME_LEAF_COLUMNS, label="HMRC employed income"
+    )
+    mask = _hmrc_auxiliary_row_mask(person, row_mask)
+    numeric = person.loc[mask, list(SPI_HMRC_EMPLOYED_INCOME_LEAF_COLUMNS)].apply(
+        pd.to_numeric, errors="coerce"
+    )
+    _require_finite_numeric(numeric, label="HMRC employed income leaves")
+    floored = np.zeros(len(person), dtype=bool)
+    floored[mask] = _hmrc_employed_income_before_floor(numeric) < 0.0
+    return floored
+
+
+def _employed_income_floor_receipt(
+    person: pd.DataFrame, household: pd.DataFrame, *, spi_people: pd.Series
+) -> dict[str, object]:
+    """The employed-income floor on the SPI rows, as the receipts count.
+
+    The distinct source households among geographic clone 0's rows whose
+    identity the floor lifts to zero, rounded (``receipt_counts``): a count
+    of one or two is "<3", and no row's value is given (microcosm#931).
+    """
+
+    floored = hmrc_employed_income_floored(person, row_mask=spi_people)
+    tables = {"person": person, "household": household}
+    sources = record_source_households(tables, "person", stage="The SPI income stage")
+    counted = record_clone_zero_rows(tables, "person")
+    return {
+        "rule": (
+            "hmrc_spi_employed_income is the employed-income identity floored at "
+            "zero, which only a negative miscellaneous employment leaf can take "
+            "below it"
+        ),
+        "floored": {
+            "source_households": rounded_count(
+                distinct_count(sources, floored & counted)
+            )
+        },
+    }
+
+
 def derive_hmrc_income_auxiliaries(
     person: pd.DataFrame,
     *,
@@ -3183,19 +3480,11 @@ def derive_hmrc_income_auxiliaries(
     # Taxable interest is the non-ISA interest the producer stores
     # (microcosm#1360), held non-negative with the other leaves above.
     taxable_interest = numeric["savings_interest_income"]
-    employed_income = (
-        np.maximum(
-            numeric[SPI_HMRC_PAY_COLUMN]
-            + numeric[SPI_HMRC_EMPLOYMENT_BENEFITS_COLUMN]
-            - numeric[SPI_HMRC_EMPLOYMENT_EXPENSES_COLUMN],
-            0.0,
-        )
-        + numeric[SPI_HMRC_INCAPACITY_BENEFIT_INCOME_COLUMN]
-        + numeric[SPI_HMRC_OTHER_SOCIAL_SECURITY_INCOME_COLUMN]
-        + numeric[SPI_HMRC_TAXABLE_TERMINATION_PAY_COLUMN]
-        + numeric[SPI_HMRC_UNEMPLOYMENT_BENEFIT_INCOME_COLUMN]
-        + numeric[SPI_HMRC_MISCELLANEOUS_EMPLOYMENT_INCOME_COLUMN]
-    ).to_numpy(dtype=float)
+    # The miscellaneous employment leaf may be negative, as the tape's MOTHINC
+    # is on a few records, and can take the identity below zero; employed
+    # income is floored at zero there, as the stage declares it non-negative,
+    # and the earned and assessable totals add the floored value (microcosm#931).
+    employed_income = np.maximum(_hmrc_employed_income_before_floor(numeric), 0.0)
     total_earned = (
         employed_income
         + numeric[SPI_HMRC_OTHER_INCOME_COLUMN]
@@ -3262,6 +3551,76 @@ def _hmrc_auxiliary_row_mask(
     if len(mask) != len(person):
         raise ValueError("HMRC auxiliary row mask must align to the person table.")
     return mask
+
+
+def _forest_inputs(person: pd.DataFrame, household: pd.DataFrame) -> pd.DataFrame:
+    """What the reference and stage-2 forests read of each person, one row each.
+
+    The columns their predictors derive from, the reference rows' rule, and
+    both forests' targets. The forests train on geographic clone 0's rows
+    (microcosm#1815), and the stage's receipt counts the records whose
+    clones differ on these (microcosm#931). The stage's later steps derive
+    the fit frames from them deterministically, so clones that agree here
+    agree there.
+    """
+
+    columns = [
+        column
+        for column in dict.fromkeys(
+            (
+                "age",
+                "gender",
+                SPI_RECIPIENT_ROLE_COLUMN,
+                ISA_INTEREST_COLUMN,
+                *FRS_ONLY_SPI_FILL_INCOME_PREDICTOR_COLUMNS,
+                *_BRIDGE_PERSON_COLUMNS,
+                *_UNEARNED_INCOME_COLUMNS,
+                *analogue_source_columns(),
+                *FRS_ONLY_SPI_FILL_PERSON_COLUMNS,
+            )
+        )
+        if column in person.columns
+    ]
+    region = household.set_index("household_id")["region"]
+    return (
+        person[columns]
+        .reset_index(drop=True)
+        .assign(household_region=person["person_household_id"].map(region).to_numpy())
+    )
+
+
+def _folded_twin_identities(
+    identities: np.ndarray, representative: np.ndarray, recipients: np.ndarray
+) -> np.ndarray:
+    """Each recipient's twin as the training rows hold it.
+
+    ``identities`` is every person's transport key, ``representative`` the
+    map of each selected row to the row its survey record trains on, which
+    is geographic clone 0's (-1 off the selection, and where clone 0 holds
+    no training row of the record), and ``recipients`` the recipients' keys,
+    each its own twin's. A twin in a later clone is held by clone 0's row of
+    its record, so its key reads as that row's; every other key is returned
+    as it is. Without geographic clones every training row is its own, so
+    the recipients' keys come back unchanged (microcosm#931,
+    microcosm#1815).
+    """
+
+    rows = np.flatnonzero(representative >= 0)
+    folded = rows[representative[rows] != rows]
+    recipients = np.asarray(recipients)
+    if not folded.size:
+        return recipients
+    held = pd.Index(identities[folded])
+    if not held.is_unique:
+        raise ValueError(
+            "The SPI income forests' folded training rows repeat a transport "
+            "key, so a copy's twin would be ambiguous."
+        )
+    position = held.get_indexer(recipients)
+    twins = recipients.copy()
+    found = position >= 0
+    twins[found] = identities[representative[folded[position[found]]]]
+    return twins
 
 
 def _person_predictors(
@@ -3679,11 +4038,11 @@ def _spi_pension_coherence(
     rows = spi_people.to_numpy(dtype=bool)
     pay = person.loc[spi_people, "employment_income"].to_numpy(dtype=np.float64)
     weights = _person_household_weights(person, household).to_numpy(dtype=float)[rows]
-    sources = (
-        person["person_household_id"]
-        .map(household.set_index("household_id")["household_source_id"])
-        .to_numpy()[rows]
-    )
+    sources = record_source_households(
+        {"person": person, "household": household},
+        "person",
+        stage="The SPI pension coherence",
+    )[rows]
     employee_before = person.loc[spi_people, "employee_pension_contributions"].to_numpy(
         dtype=np.float64
     )
@@ -3735,9 +4094,11 @@ def _spi_pension_coherence(
 #: columns are nominal, as their uprating mapping (None) keeps them.
 SPI_GIFT_ANCHOR_COLUMNS = ("gift_aid", "charitable_investment_gifts")
 SPI_GIFT_ANCHOR_BASIS = (
-    "each column's total over the drawn copies at the stage's household "
-    "weights equals the prepared tape's FACT-weighted total; a column the "
-    "tape or the copies carry none of is left as drawn"
+    "within each geographic clone, each column's total over the clone's drawn "
+    "copies, at the clone count times the stage's household weights, equals "
+    "the prepared tape's FACT-weighted total; a column the tape or the clone's "
+    "copies carry none of is left as drawn; the factors given are geographic "
+    "clone 0's"
 )
 
 
@@ -3750,29 +4111,87 @@ def _anchor_spi_gifts_to_tape(
 ) -> tuple[pd.DataFrame, dict[str, object]]:
     """Scale the copies' gift leaves to the tape's FACT-weighted totals.
 
-    The receipt records each column's factor only, never a total or a count.
+    Each geographic clone's copies are scaled on their own, at the weights of
+    a one-clone spine (the clone count times the stage's), so every clone
+    carries the tape's total as a one-clone spine does and clone 0's values
+    do not depend on the other clones' draws (microcosm#1815). A frame of
+    one clone, with or without the clone index, is scaled as before.
+
+    The receipt records each column's factor only, clone 0's, never a total
+    or a count.
     """
 
     weights = _person_household_weights(person, household).to_numpy(dtype=np.float64)
     rows = spi_people.reindex(person.index).fillna(False).to_numpy(dtype=bool)
     fact = donor["FACT"].to_numpy(dtype=np.float64)
+    strata = clone_strata(
+        {"person": person, "household": household},
+        "person",
+        stage="The SPI income stage",
+    )
     factors: dict[str, float] = {}
     for column in SPI_GIFT_ANCHOR_COLUMNS:
         tape = float((fact * donor[column].to_numpy(dtype=np.float64)).sum())
         values = person[column].to_numpy(dtype=np.float64, copy=True)
-        drawn = float((weights[rows] * values[rows]).sum())
-        if tape <= 0.0 or drawn <= 0.0:
-            factors[column] = 1.0
-            continue
-        factor = tape / drawn
-        values[rows] = values[rows] * factor
-        person[column] = values
-        factors[column] = factor
+        clone_factors: list[float] = []
+        scaled = False
+        for stratum in strata:
+            copies = stratum.rows[rows[stratum.rows]]
+            drawn = float(
+                (weights[copies] * stratum.weight_factor * values[copies]).sum()
+            )
+            if tape <= 0.0 or drawn <= 0.0:
+                clone_factors.append(1.0)
+                continue
+            factor = tape / drawn
+            values[copies] = values[copies] * factor
+            clone_factors.append(factor)
+            scaled = True
+        if scaled:
+            person[column] = values
+        factors[column] = clone_factors[0]
     return person, {
         "columns": list(SPI_GIFT_ANCHOR_COLUMNS),
         "basis": SPI_GIFT_ANCHOR_BASIS,
         "factors": factors,
     }
+
+
+def _redraw_stage1_rows(
+    forest: Any,
+    encoded: pd.DataFrame,
+    rows: np.ndarray,
+    quantiles: Mapping[str, np.ndarray],
+    sign_uniforms: Mapping[str, np.ndarray],
+) -> pd.DataFrame:
+    """Draw the recipients ``rows`` selects through ``forest`` again, at the
+    uniforms given for them, in their order."""
+
+    return forest.predict_from_uniforms(
+        encoded.iloc[np.flatnonzero(rows)],
+        quantiles=dict(quantiles),
+        sign_uniforms=dict(sign_uniforms),
+    )
+
+
+def _person_geographic_clones(
+    person: pd.DataFrame,
+    household: pd.DataFrame,
+) -> np.ndarray:
+    """Each person's geographic clone: its household's clone index, or 0 on
+    a household table without the column (one clone, microcosm#931)."""
+
+    column = ladder_clone_index_column("household")
+    if column not in household.columns:
+        return np.zeros(len(person), dtype=np.int64)
+    mapped = person["person_household_id"].map(
+        household.set_index("household_id")[column]
+    )
+    if mapped.isna().any():
+        raise ValueError(
+            "Every person needs a household on the frame to read its geographic clone."
+        )
+    return mapped.to_numpy(dtype=np.int64)
 
 
 def _person_household_weights(
@@ -3991,8 +4410,13 @@ def _refresh_carer_link(
         )
         .to_numpy()
     )
+    # The FRS channel holds every geographic clone of each survey household,
+    # so the share's households are counted as true sources (microcosm#931).
     share = frs_disability.carer_link_share(
-        person.loc[~channel], weights=weights[~channel], min_hours=float(min_hours)
+        person.loc[~channel],
+        weights=weights[~channel],
+        min_hours=float(min_hours),
+        support_keys=sources[~channel],
     )
     link, evidence = frs_disability.derive_carer_link(
         person.loc[channel],
@@ -4000,6 +4424,11 @@ def _refresh_carer_link(
         min_hours=float(min_hours),
         share=share,
         support_keys=sources[channel],
+        # The evidence counts the channel's carers in true source households
+        # among geographic clone 0's rows (microcosm#931).
+        counted=record_clone_zero_rows(
+            {"person": person, "household": household}, "person"
+        )[channel],
     )
     before = person.loc[channel, column].to_numpy(dtype=bool)
     changed = sources[channel][before != link]
@@ -4457,6 +4886,7 @@ __all__ = [
     "VerifiedSPIDonorIdentity",
     "assert_frs_hmrc_auxiliary_crosswalk_available",
     "derive_hmrc_income_auxiliaries",
+    "hmrc_employed_income_floored",
     "impute_uk_spi_income_support",
     "verify_spi_donor_identity",
 ]

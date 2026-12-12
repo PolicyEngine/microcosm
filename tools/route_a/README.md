@@ -1,17 +1,65 @@
 # Route A release driver
 
-`route_a.sh` builds a US PUF-support base, builds a fiscal-refresh release
-candidate from that base, a build of `microcosm-us-2024-national`, runs
-`preflight_us_release_gates.py` twice and runs `microcosm-publish-release-build`
-with `--preflight-only`. It leaves a hand-off with `published: false`.
-Publication remains a separate manual step that Max authorizes.
+`route_a.sh` builds a US PUF-support base, dry-runs the release's gates on
+it, then builds the fiscal-refresh release build of the national dataset from
+that base, and stops. The build is written and checked by its own gates, but
+it is not publishable: the run ends with `ROUTE_A_BUILT.json`, so the build
+can be evaluated first (microcosm#1585 item 11, PR 4a). A build has no tier:
+its own files are in `<release-out>/build`, and certification places them in
+the release of the tier it chooses.
 
-The driver, `supervise.py`, `sample_series.py`, `check_flags.py` and
-`with_hf_token.sh` live together here. The driver, supervisor and sampler
-originated in the off-repository Route A tooling. The release stage now enables
-staging telemetry by default; `ROUTE_A_STAGING=0` restores `--no-staging`.
+`route_a.sh --probe` on the same `RUN_ROOT` then probes that build on a 5%
+household sample with certification's own post-export checks, in about 10
+hours where certification takes about 48, and certifies nothing.
+`route_a.sh --rebuild` sets an accepted build aside, keeping it on disk, and
+builds the release again on the accepted base.
+`route_a.sh --sample` builds no base: it draws a household sample of an
+existing base H5 and builds the release on it, as a diagnostic that is never
+certified (see "Sample mode").
+
+`route_a.sh --certify` (or `ROUTE_A_CERTIFY=1`) on the same `RUN_ROOT` skips
+the accepted stages and certifies that build with
+`tools/certify_build.py`, which runs the release's post-export
+checks on the written H5 and writes the manifests publication requires.
+`ROUTE_A_CERTIFY_TIER` chooses the tier: `certified` (the default) certifies
+the build into `microcosm-us-2024-national`; `evidence` certifies it into
+`microcosm-us-2024-evidence`, never the US default, once every failure has an
+owner, from `ROUTE_A_EVIDENCE_FAILURE_OWNERS` (an absolute path to a JSON
+object of failure pattern and owner issue) or the standing register,
+`packages/microcosm-build/src/microcosm/build/us_runtime/data/evidence_failure_owners.json`.
+Once the build is accepted, the driver does not hash the raw inputs again,
+since certification reads none of them. It then runs
+`preflight_us_release_gates.py` against the release manifest and
+`microcosm-publish-release-build` with `--preflight-only`, and leaves a
+hand-off with `published: false`. Publication remains a separate manual step
+that Max authorizes. Only a run with `--certify` is a from-scratch build and
+certification receipt: a run that stops at `ROUTE_A_BUILT.json` has not been
+through the post-export checks or either preflight.
+
+A build whose release gates fail still writes its H5 and its record and exits
+3. The release stage accepts that exit, so the build is kept: a run without
+`--certify` ends with `ROUTE_A_BUILT.json` (`release_gates_failed: true`) and
+exit 3, and a run with `--certify` certifies it only at the evidence tier,
+refusing at the certified tier before the certify stage starts. Certifying at
+a later commit, which `tools/certify_build.py` allows when that
+commit changes only tests and their helpers (the root `conftest.py`
+included), docs (`docs/`, `LICENSE`, and Markdown or reStructuredText outside
+the packages' sources), changelog fragments and the standing register, is
+done by hand from a checkout of that commit; the driver certifies in the
+build's own worktree.
+
+The driver, `supervise.py`, `sample_series.py`, `check_flags.py`,
+`check_registry_pins.py` and `with_hf_token.sh` live together here. The driver, supervisor and sampler
+originated in the off-repository Route A tooling. The release and certify
+stages enable staging telemetry by default; `ROUTE_A_STAGING=0` restores
+`--no-staging` for both; when the build staged and its certification does not,
+the build manifest records the opt-out.
 
 ## Configure and run
+
+For a US national build, follow
+[the national build runbook](../../docs/national-build-runbook.md): it lists the
+host, inputs, steps and times, and the certification and upload that follow.
 
 Copy the example and edit its paths and commit before running:
 
@@ -19,9 +67,17 @@ Copy the example and edit its paths and commit before running:
 cp tools/route_a/route_a.env.example tools/route_a/route_a.env
 # Edit tools/route_a/route_a.env, then resolve without launching a stage:
 bash tools/route_a/route_a.sh --resolve
-# After reviewing inputs.resolved.json and every BLOCKER in resolve.log:
+# After reviewing inputs.resolved.json and every BLOCKER in resolve.log, build:
 bash tools/route_a/route_a.sh
+# Then, on the same RUN_ROOT, probe the build, or certify it:
+bash tools/route_a/route_a.sh --probe
+bash tools/route_a/route_a.sh --certify
 ```
+
+Each stage keeps its configuration, supervisor records, child log and
+resource samples in the run directory, beside the build's own records and
+diagnostics, so a run's evidence is collected from `RUN_ROOT` alone; the
+runbook's step 6 gives the command, which leaves every data file out.
 
 `ROUTE_A_ENV=<settings-file>` selects another settings file. The local
 `route_a.env` is ignored by git. The example uses shell defaults, so a
@@ -39,12 +95,17 @@ All machine locations come from the settings file:
 | `CHAIN_ROOT`, `CHAIN_LOG` | Previous overnight chain's supervisor run parent and chain log |
 | `DISK_PATH` | Filesystem checked by the driver's free-space wait |
 | `UV`, `PYTHON` | uv executable and engine-free interpreter for the static parser check |
-| `STORAGE`, `EDU` | Processed ASEC/PUF/ACS inputs and the three ASEC education person archives |
+| `STORAGE`, `EDU` | Processed ASEC/PUF/ACS inputs and the pooled years' three ASEC Census person archives (see "ASEC pool") |
 | `FEED`, `LADDER`, `SSI`, `SCF` | Pinned Ledger feed, block ladder, SSI prior basis and SCF summary extract |
 | `AGENT_SECRET` | Credential helper executable used by the release wrapper |
 | `EXPORT_MASS_REF_H5`, `QRF_TAIL_EXCLUSIONS` | Export-mass reference and optional tail exclusion register |
 
-Choose a pushed `COMMIT`; the example deliberately leaves it empty. By default
+Choose a pushed `COMMIT`; the example deliberately leaves it empty, and run
+the driver from a checkout of it: the driver loads itself and its helpers
+from the directory it runs in, and the commit check refuses a copy that
+differs from `tools/route_a/` at `COMMIT`. With `EXPORT_MASS_REF_H5` set,
+the input check also reads that file, which no setting pins, so a
+reference it cannot read stops the run before the base. By default
 the build commit must be reachable from `origin/main`, carry the SPM role stage,
 pin the expected feed and ASEC inputs, carry the expected district crosswalk,
 and declare the driver's base and release flags. `PREFLIGHT_COMMIT` defaults to
@@ -53,32 +114,435 @@ The static release flag check
 reads `add_argument` declarations without importing the release tool, including
 flags in `RELEASE_EXTRA_ARGS`.
 
+## Sample mode
+
+`route_a.sh --sample` builds the release on a household sample of an existing
+base H5, within a 32 GB machine's memory, so the release can be compared
+between commits on the same sample. It builds no base and certifies nothing.
+Its settings:
+
+| Setting | Purpose |
+| --- | --- |
+| `SAMPLE_BASE_H5`, `SAMPLE_BASE_SHA` | The base H5 to sample and its sha256, both required. The input check hashes it before any stage. |
+| `SAMPLE_FRACTION`, `SAMPLE_SEED` | The fraction of source households drawn (default `0.05`) and the draw's seed (default `0`). |
+| `SAMPLE_DRAWN_RECEIPT`, `SAMPLE_DRAWN_SHA` | Together, a sample another run drew: its `sample_receipt.json` and the sha256 of the sampled H5 beside it. The run then draws none and builds on that sample (see "Comparing two commits"). |
+
+The run:
+
+- hashes only the base H5 it samples and the release's own inputs (the
+  Ledger feed, the SSI prior basis, the SCF extract, and the QRF tail register
+  and export-mass reference when set), not the base stage's raw inputs;
+- needs, at the build commit, `tools/sample_us_base_households.py` declaring
+  `--base`, `--fraction`, `--seed` and `--out`, and a release parser that
+  declares `--sample-receipt`;
+- runs the prefetch, then the `sample` stage, which draws whole source
+  households of `SAMPLE_BASE_H5` into `<run>/sample/` beside the sampler's
+  `sample_receipt.json`, then the release-gate dry run on the sample (with
+  `ROUTE_A_DRY_RUN=1`, the default), then the release with `--base-h5` naming
+  the sample and `--sample-receipt` naming its receipt;
+- with `SAMPLE_DRAWN_RECEIPT`, runs no `sample` stage: it reads the receipt,
+  stops unless the receipt is `tools/sample_us_base_households.py`'s, drawn
+  from `SAMPLE_BASE_SHA` with `SAMPLE_FRACTION` and `SAMPLE_SEED`, and naming
+  `SAMPLE_DRAWN_SHA`, hashes the sampled H5 beside the receipt and stops
+  unless it is `SAMPLE_DRAWN_SHA`, then builds on that H5 with that receipt.
+  A run directory that drew a sample of its own stops instead;
+- gives the build an ID of the form
+  `populace-us-2024-sample-<7 characters of the sample's sha256>-<12-character commit>-<UTC time>`:
+  the release requires `-sample-` in a sample build's ID and refuses it in any
+  other build's, and the dry run reads the release's own ID;
+- runs no base preflight, never stages (it sets `ROUTE_A_STAGING=0`, whatever
+  the settings say) and refuses `ROUTE_A_CERTIFY=1`;
+- stops each stage at the memory budget, as a full build does (24 GiB on a
+  32 GiB machine by default), and waits for free memory only before a stage
+  that runs a pooled stage, as a full build does (none does in a sample run
+  today);
+- keeps its stages in `sample-<12-character-commit>` beside the full build's
+  `run-<12-character-commit>`, so the two never share an accepted stage;
+- stops at the build record with `ROUTE_A_SAMPLED.json`, which names the
+  sampled base and its sha256, the fraction and seed, the sample and its
+  receipt with their sha256, the build directory and record, whether the
+  build failed its release gates, the result of the dry run that checked the
+  build, as recorded in `<run>/release-dry-run.result` when its release
+  started (or that none did, with `ROUTE_A_DRY_RUN=0`), and
+  `sample_drawn_by_this_run`, false when the run built on a sample another
+  run drew. The build record holds the memory budget the release read. It exits 0, or 3 when the build failed its release
+  gates.
+
+The release records the sample in its build record, and certification refuses
+a build whose record names a sample, so a sample build is never published. A
+rerun keeps a sample already drawn (accepted by a driver, or finished by the
+supervisor of a driver that was stopped) only for the sampler command and base
+sha256 it was drawn with, and an accepted build only for the release command
+and inputs it was built with; with other settings it stops and says to move the
+sample run directory aside, since `--rebuild` is a mode of its own. A fresh
+draw first moves an earlier attempt's sample directory aside.
+
+```bash
+# In route_a.env: SAMPLE_BASE_H5=<path to the base H5>, SAMPLE_BASE_SHA=<its sha256>
+bash tools/route_a/route_a.sh --sample
+```
+
+## Comparing two commits
+
+A change to the US build should leave the 5% national run's outputs
+byte-identical unless it means to change them. `tools/run_us_before_after.py`
+runs the 5% national run at two commits on the same sample and reports every
+difference in the H5 datasets, the calibrated weights, the target values and
+the diagnostic values:
+
+```bash
+.venv/bin/python tools/run_us_before_after.py run \
+  --settings tools/route_a/route_a.env \
+  --before <commit> --after <commit> --out <comparison folder>
+```
+
+Each side is a 5% national run, a data build: it reads the inputs the
+settings name, uses up to the memory budget (24 GiB on a 32 GiB machine by
+default), and takes hours. The command:
+
+- runs the before commit in `<out>/before`: the worktree route_a.sh uses for
+  that commit (`$WT_ROOT/microcosm-route-a-<12 digits>`, made if missing),
+  and that commit's own `route_a.sh --sample`, with `RUN_ROOT` set to the side
+  folder. Its settings, `<side>/route_a.env`, read the `--settings` file and
+  then set `COMMIT`, `RUN_ROOT`, an empty `PREFLIGHT_COMMIT` and
+  `STOP_BEFORE_RELEASE=0`. A side whose route_a.sh exits without writing
+  `ROUTE_A_SAMPLED.json` has not finished;
+- then runs the after commit in `<out>/after` on the before side's sample,
+  setting `SAMPLE_DRAWN_RECEIPT`, `SAMPLE_DRAWN_SHA` and the sample's base,
+  fraction and seed from the before side's `ROUTE_A_SAMPLED.json`, so both
+  builds read the same households;
+- sets `MICROCOSM_THREADS` and every variable
+  `tools/us_build_thread_environment.py` fills to one count on both sides
+  (`--threads`, by default the smaller of the CPU count and 16), and records
+  the count, the operating system, CPU architecture and CPU model, and
+  route_a.sh's exit code in `<side>/before_after_side.json`;
+- compares the two builds into `<out>/comparison` with
+  `tools/compare_us_sample_builds.py`, and exits with its code.
+
+A commit whose `route_a.sh` has no `--sample` mode, or, for the after side, no
+`SAMPLE_DRAWN_RECEIPT` setting, is refused before anything runs: run a branch
+of that commit that carries them. A commit that is not on `origin/main` needs
+`REQUIRE_ON_MAIN=0` in the settings, as for any route_a.sh run. A side folder
+is resumed by running the command again, and refused for another commit or
+thread count. A release that was stopped and resumed reads the target frame
+it saved before stopping, and its `calibration_diagnostics.json` records
+under `build.target_compilation.target_materialization_batching` that it
+simulated nothing, where an uninterrupted run records its simulations; the
+comparison reports that field as a difference. `--reuse-before <RUN_ROOT>` compares a
+finished run of the before commit instead of running it again; the after
+side then uses the thread count that run's calibration recorded, and a run
+whose side record names another operating system or CPU architecture is
+refused before the after side starts. `side --commit <commit> --side-root
+<folder> [--sample-from <RUN_ROOT>]` runs one side alone.
+
+Run the same commit on both sides first. Its comparison should be identical;
+if it is not, the build does not give the same bytes run to run on this
+machine, and a difference between two commits cannot be put down to the
+change.
+
+`tools/compare_us_sample_builds.py <before RUN_ROOT> <after RUN_ROOT> --out
+<folder>` compares any two finished sample runs, and the run folders may be
+given relative to the current folder. It needs only numpy and h5py.
+It compares every file in the two build folders: an H5 file by its groups,
+datasets and attributes (a pandas table by column, with the differing rows'
+`<table>_id`; an attribute that cannot be read is a difference), `.npy` and
+`.npz` arrays element by element (the final household weights with
+household IDs, the calibration archive's per-target arrays with its target
+names, other rows by position), JSON files value by value, and other files
+by their bytes or lines. Values are compared bit for bit: `-0.0` differs
+from `0.0`. Each side's sample, build, run and worktree folders and its
+release ID are replaced by placeholders before comparing; for a run with no
+side record, any path to a worktree route_a.sh made becomes `<worktree>`. A
+SHA-256 equal to the digest of a file in the side's build folder becomes
+`<sha256 of PATH>`, naming that file, which is compared itself: the release
+records digests of files that hold its release ID, such as the report of its
+release checks evaluated a second way in `gate_battery_shadow/`. The fields that hold run metadata or fingerprints of how
+the build works (run IDs, times, commits, code digests, the full target-set
+digest, the target caches under `build.target_compilation`, and the
+target-frame code versions in a failed build's `final_household_weights.json`)
+are named in one place, `IGNORED_FIELDS`, `IGNORED_KEY_NAMES` and `IGNORED_KEY_SUFFIXES` in the
+tool, each with a test; they are not differences, and the report lists each
+one that differed.
+
+It refuses two runs on different samples, whose calibrations recorded
+different thread counts or none, or whose side records show different thread
+counts, operating systems or CPU architectures. It warns when the CPU models
+differ, when a side has no side record (a run the tool did not start), and
+when a build failed its release checks. It writes `comparison.json`, with,
+per file and per column or field, the values compared and differing, the
+largest absolute and relative differences, both sides' totals and the IDs of
+up to 10 differing rows, but no household's values, and the ignored fields
+that differed; and `comparison.md`, a summary. It exits 0 when every compared
+value is identical, 1 when any differs, and 2 when it refused or stopped on
+an error it did not expect.
+`--absolute-tolerance` and `--relative-tolerance` are for diagnosis: they split
+each differing count into the values within `|after - before| <= absolute +
+relative * |before|` and those outside, and never change the exit code.
+
+## ASEC pool
+
+The base pools main's default ASEC years,
+`asec_sources.ASEC_DEFAULT_POOL_INCOME_YEARS`: income years 2023-2025 (ASEC
+2024-2026), passed newest first. Max moved Route A to this pool from the first
+certified build after November 2026 (d2603, 7 November 2026). `STORAGE` holds
+`census_cps_2025.h5`, `census_cps_2024.h5` and `census_cps_2023.h5`, and `EDU`
+holds `asecpub26csv.zip`, `asecpub25csv.zip` and `asecpub24csv.zip`.
+`tools/fetch_us_asec_sources.py` resolves each H5 against its pin and prints
+its path; copy or link the file into `STORAGE` under its own name.
+`fetch_asec_education_assistance_source(year, cache_dir=EDU)` downloads an
+archive into `EDU`, verifies it and extracts its person file there.
+`--resolve` hashes them all. The base also reads the LKWEEKS sidecar, the
+income-2022 archive `asecpub23csv.zip`, in every mode. The driver passes no
+path for it: the prefetch stage fills the fetcher's cache,
+`~/.cache/microcosm/cps/asec_2023/`, and the base checks the pin there.
+
+The driver writes each year and pin out. Its build-commit check parses
+`ASEC_SOURCE_ARTIFACTS` in `asec_sources.py` and
+`ASEC_EDUCATION_ASSISTANCE_ARCHIVES` in `education_assistance_source.py` at
+the build commit with `check_registry_pins.py`, and refuses the commit unless
+each registry has one entry per pooled year pinning that year's digest. A
+digest left in a comment, under another year or outside the registry does not
+pass. The checker reads a registry only in the shapes those modules use (a
+dict of keyword `ENTRY(...)` calls keyed by literal years, or a comprehension
+keyed by each entry's `income_year`, optionally in `MappingProxyType` or
+`types.MappingProxyType`), and
+it trusts `ENTRY(income_year=Y, FIELD=X)` to store Y and X. It also refuses
+the statements it recognizes as able to change the registry: a module-level
+statement that rebinds it, a statement that reaches the module's name
+(`global`, `:=`, a star import), an augmented assignment to its bare name
+anywhere (in a class body it can read the module's registry and change it in
+place), and anywhere a store or `del` into an
+expression that names the registry, or a call whose callee names it, other
+than the five read methods on the registry's bare name and any method of the
+new dict `REGISTRY.copy()` returns (`REGISTRY.copy().popitem()` changes only
+that dict). Those exemptions hold only where the name is the module's
+registry: a name another scope binds may be any object, whose `copy` may
+return the registry itself (`def reset(REGISTRY): REGISTRY.copy().clear()`
+counts), and so may a class body's own read, which reads the body's namespace
+first: a metaclass may have filled it, or the body itself through `locals()`.
+A type parameter with the registry's name denies these exemptions
+everywhere. A decorator, a class's metaclass and a raised exception or cause
+are callees too, since Python calls them. A metaclass is the value of
+`metaclass=`, the last `'metaclass'` value of a `**` dict display with string
+keys, or all of any other `**` unpacking; a raise of a call whose callee does
+not name the registry (`raise ValueError(f"... {sorted(REGISTRY)}")`) counts
+only as that call. An attribute with the registry's name
+(`sys.modules[__name__].REGISTRY`) names it, and `len(REGISTRY)` does not,
+unless the `len` the call finds may be another: a scope the call looks `len`
+up in binds or deletes it (its own, an enclosing function's or the module's;
+`global len` in a function sends its lookups and bindings, and those of
+functions inside it that do not bind `len`, to the module's); the call runs
+in a class body's own scope, unless the body declares `global len`: that
+scope reads the body's namespace first, which the metaclass may have filled
+and the body itself may fill through `locals()`; the module stores or
+deletes an attribute named `len` on any object (`builtins.len = ...`, but
+also `notes.len = 3`; an annotation with no value stores nothing); a type
+parameter is named `len`, since the checker does not model type-parameter
+scopes; or the source names `__builtins__`, from which a function takes its
+builtins. The index of the item stored into or deleted goes to the target's
+`__setitem__` or `__delitem__` as an argument, and an augmented store first
+reads the item with `__getitem__`, so the checker trusts the index as any
+call's argument (`seen[REGISTRY[2025]] = 1` passes). It does not work out
+which expressions yield the registry, so a conditional, a view or an iterator
+built from it counts as the registry, and a method call on anything reached
+through it counts even when it only reads, such as
+`REGISTRY[2025].sha256.upper()`. A read of the registry that may run before
+the module binds it (an earlier top-level statement, a class body, decorator,
+default or annotation there, the registry's own value, or a target stored
+into before the registry's name, as in `seen[len(REGISTRY)] = REGISTRY =
+{...}`, but not a function's body) counts too, since importing the module may
+stop there. That check is a best effort: its walk is static, so it also
+counts a read Python may skip (in a branch that does not run, a `try` that
+catches `NameError`, a generator expression's body or a deferred
+annotation), which costs an edit. A name a function or comprehension binds
+for itself is another variable, and a class body's binding holds only once
+it runs; these stores and calls count in every scope. It trusts an entry's class: any use of an entry other than
+calling it (reading, iterating, comparing, formatting, an operator, a `with`
+statement, a class base, which runs `__mro_entries__`, or assigning it in a
+class body, which runs `__set_name__`) runs that class's methods, which the
+checker does not read (the pin modules' entry classes are frozen
+dataclasses). Its promise, within that trust and the limits below: a source
+it accepts, if it imports, runs with each pooled year resolving to the entry
+the source shows. Every exemption (the builtin `len`, the read methods, a
+bare copy's methods, the index stored into, an annotation with no value) is
+one Python cannot use to change the registry, except through code the
+checker trusts or does not follow as stated: the index goes to the target's
+`__setitem__` or `__delitem__`, and a namespace written through an object can
+put another object under a name. A
+refusal may be of code that changes
+nothing (`notes.len = 3`, a read-only method call through an entry), which
+costs an edit, never a wrong pin. Its docstring lists the forms it reads and
+what it does not follow: an alias; a name given as a string (`getattr`,
+`setattr`); a namespace written through an object rather than bound by a
+statement (`globals()`, `locals()`, `vars()`, a frame's `f_locals`, a trace
+function, a function rebuilt by `types.FunctionType` with globals of its
+own); `exec`; another module; a function that reads the
+registry and is called before the module binds it; and code Python hands the
+registry or an entry to as an argument, written or implicit: a call whose
+callee does not name the registry, the other operand of an operator or
+comparison (`REGISTRY == other` and `REGISTRY | other` call `other.__eq__`
+or `other.__ror__` with it, or with the dict behind a `MappingProxyType`), a
+container's `__contains__`, and a class pattern's `__instancecheck__`
+(`match REGISTRY: case Ready():`). The same limits hold for `len`: one
+rebound through a string or keyword name or written through a namespace
+(`globals()["len"] = f`, `setattr(builtins, "len", f)`,
+`vars(builtins).update(len=f)`, `locals().update(len=f)` at module level, a
+function rebuilt by `types.FunctionType` with its own globals), through `exec` or in
+another module is taken for the builtin. A change made any of these ways
+reaches the base, which compares each ASEC CLI digest with the registry's
+entry for its year when there is one and refuses an education-archive year
+its registry does not pin. It reads the
+blob's bytes as Python compiles them, so a byte-order mark and a coding line
+count. A registry problem exits 3. A syntax or encoding error under the
+running Python exits 4: a broken file, newer syntax, a NUL byte or an unknown
+encoding. A resource failure while compiling, such as a parser stack overflow,
+is a checker failure (exit 1). Those and any other failure block as "the
+check ... failed (exit N)" rather than as the commit's problem. When `git show`
+failed too, that message leaves git's error out, since a checker that stops
+before reading can make git fail on the closed pipe; a failed read with a
+checker exit of 0, 3 or 4 blocks as "could not read" with git's error.
+It runs under `PYTHON`, so it keeps to Python 3.9; a `PYTHON` at least as new
+as the pin modules' syntax tells a broken file from newer syntax.
+`test_route_a_asec_pool.py` fails when the pooled years leave the
+default pool or a pin leaves its registry, so the PR that pins a newer year
+moves Route A too. Builds through the November 2026 certified build pooled
+2022-2024. Each keeps the driver of its own commit, and main keeps their Modal
+registrations, so their plans still validate.
+
+## Resolving
+
 `--resolve` (also `--dry-run`) fetches refs, hashes registered inputs, writes
 `inputs.resolved.json`, reports commit blockers and launches no stages. It exits
 nonzero for failed fetches or input problems; commit blockers are reported in
 `resolve.log` and do not alone change that mode's exit status. A real run refuses
 both input problems and commit blockers.
 
+### A build from main
+
+The feed and crosswalk defaults are the published run's, so a build from a
+newer main commit usually needs settings beyond `COMMIT`. Run `--resolve`
+first and set what its blockers name:
+
+- **Feed.** When `us/chronicle_feed.json` at the commit pins another
+  `facts_sha256`, the blocker names it. Set `FEED` to that feed's file,
+  `FEED_SHA` to the digest and `FEED_BYTES` to the file's size.
+- **Crosswalk.** When the packaged congressional-district vintage crosswalk
+  changed, the blocker gives the commit's digest. Set `CROSSWALK_SHA` to it
+  once the change is reviewed.
+- **Interpreter.** A fresh worktree syncs with
+  `uv sync --python "$UV_SYNC_PYTHON"` (default `3.14`). Without it uv takes
+  the newest installed CPython, and the lock's torch wheels stop at 3.14. The
+  sync marker records the setting, and a resumed chain whose setting changed
+  stops rather than keep the old venv silently. A worktree synced before the
+  marker recorded it keeps its venv whatever the setting, with a log line
+  saying so, so an in-flight chain is not re-synced under it; remove the
+  marker to re-sync. The sync drops `UV_FROZEN`: uv refuses `--locked`
+  beside `UV_FROZEN=1`, which a profile shell may export.
+- **Emitter.** `--resolve` reports the `microcosm-emitter` the release would
+  start against the commit's `minimum_emitter_version.json`.
+  `check_emitter.py` repeats the release's checks without importing
+  microcosm:
+  - the command is `MICROCOSM_EMITTER_COMMAND`, else `microcosm-emitter` on
+    `PATH`;
+  - `version` must exit 0 within 15 s and print a JSON object;
+  - the version must be a release at or above the floor;
+  - with telemetry required, the protocol list must hold version 1.
+
+  With `MICROCOSM_TELEMETRY_REQUIRED=1` a failed check is a blocker, because
+  the release would stop before any work. Otherwise it is a note: the release
+  would run without collector telemetry or staging hand-overs. A relative
+  command path is refused, because the stages run in the build worktree. A
+  `MICROCOSM_TELEMETRY_REQUIRED` other than `1`, `0` or unset is a blocker, and
+  so is a floor file without an `X.Y.Z` release, because the release refuses
+  both. The driver exports both settings when the settings file sets them.
+  Publisher preflight starts no emitter.
+- **Location rule.** `LOCATION_RULE` sets how the base locates households
+  (microcosm#1047, #696).
+  - `legacy`, the default, keeps the published run's command: a congressional
+    district drawn from SOI return counts, then a block within it.
+  - `block_v1` draws one 2020 census block per household within its CPS ASEC
+    source geography, and takes every other geography from that block. The
+    base then drops `--ledger-facts`, `--assign-congressional-districts` and
+    `--congressional-district-seed`, and passes
+    `--location-rule block_v1 --location-seed 0`. `--resolve` also checks that
+    the base tool at the commit declares those two flags.
+  - The driver refuses any other value. `block_v1` needs a block ladder that
+    carries each block's PUMA (see **Block ladder**).
+  - `block_v1` is for a base that the driver builds itself. The Modal base
+    registration keeps the legacy location flags, so a Modal base is always a
+    `legacy` base (see "Modal base hand-off").
+- **Block ladder.** `LADDER_SHA` and `LADDER_BYTES` default to the published
+  run's ladder (d713, rebuilt at microcosm#1072). A build with another ladder
+  sets `LADDER`, `LADDER_SHA` and `LADDER_BYTES` together.
+  - Under `block_v1`, `verify_inputs` also lists the ladder's arrays with
+    `PYTHON`. It refuses a ladder without the per-block `puma` array that
+    `load_us_location_ladder` requires, and names a file it cannot read.
+  - `tools/build_us_block_ladder_artifact.py` on main writes that array.
+    Rebuild the ladder with it and set the three settings to the new file.
+
 The example retains the historical d122 dense whole-base national/state
-settings, batch size 2000, export-mass reference and d490 tail register from the
-published run. Those are operator settings, not a new waiver. The driver permits
+settings, batch size 2000 and export-mass reference from the published run.
+Those are operator settings, not a new waiver. It no longer sets the d490 tail
+register: since 17 November 2026 the release decides the QRF tail gate at base
+(pre-calibration) weights, so a register measured at final weights would read
+as stale. Pass `QRF_TAIL_EXCLUSIONS` only for a register measured at base
+weights on the base that ships. The driver permits
 `--dense-default-dataset` only with `DENSE_RELEASE_D122=1`, and refuses the
 release-defeating, selection, evidence, exact-k, staging and driver-owned
 overrides listed in `refuse_bad_release_args`, including `--flag=value` forms.
 Use `ROUTE_A_STAGING=0` to opt out; `--no-staging` in extra arguments is refused.
 
-The next base uses the d713 CT-fixed ladder at
+By default the base uses the d713 CT-fixed ladder at
 `$PE/_build_artifacts/us-ct-cbsa/us_block_ladder_2020.npz`, verified against
-sha256 `6840b990acdfa2003d7723da5595e3cfff7205a4fa3d8d6206ed835c85c3f233`
-and 18,991,218 bytes. Use a fresh `RUN_ROOT` for that attempt: an existing
+`LADDER_SHA` (default
+`6840b990acdfa2003d7723da5595e3cfff7205a4fa3d8d6206ed835c85c3f233`) and
+`LADDER_BYTES` (default 18,991,218). Use a fresh `RUN_ROOT` for that attempt: an existing
 `base-sup/ACCEPTED` skips the base stage. Merely pointing `LADDER` at new bytes
 does not rebuild a previously accepted base.
 
-The driver uses macOS `stat -f` and requires bash, git, openssl, uv and the
-configured paths. It creates clean detached worktrees at the chosen commits,
+The driver runs on macOS and Linux (GNU or BSD `stat`, `df -P`) and requires
+bash, git, openssl, pgrep, uv and the configured paths. A file openssl cannot read is an input problem or a failed
+run, never an empty digest. Under launchd, macOS can refuse the system's own
+tools access to an external drive: on 2026-11-17, in a launchd job,
+`/usr/bin/openssl`, `/usr/bin/shasum` and `/usr/bin/python3` got "Operation
+not permitted" there, while a Homebrew openssl and the worktree's Python
+read the same files. Put Homebrew's `bin` before `/usr/bin` on such a job's
+`PATH`, or copy the inputs to the internal disk. It creates clean detached worktrees at the chosen commits,
 runs `uv sync --all-packages --locked --extra us`, and checks that their Python
 can import psutil and policyengine-us. The supervised stages use that worktree's
 interpreter.
+
+## Running on Linux
+
+The driver is the same on Linux. Set the machine paths in `route_a.env` for that
+host, at least:
+
+- `DISK_PATH` to the filesystem that holds `RUN_ROOT` and the worktrees (the
+  example's `/System/Volumes/Data` is the macOS data volume), for example `/`
+  or the data disk's mount point;
+- `UV` to the uv executable (`command -v uv`) and `PYTHON` to an engine-free
+  `python3`;
+- `AGENT_SECRET` to an executable that prints the Hugging Face token when it is
+  called as `AGENT_SECRET get HUGGING_FACE_TOKEN_MAX` (the release's
+  `with_hf_token.sh` wrapper calls it, and only when staging is on).
+
+launchd is macOS only. On Linux, keep the run alive after you log out with tmux
+or a systemd user unit:
+
+```bash
+tmux new-session -d -s route-a 'bash tools/route_a/route_a.sh 2>&1 | tee -a route-a.console.log'
+```
+
+```bash
+systemd-run --user --unit route-a --working-directory "$PWD" \
+  --setenv=ROUTE_A_ENV="$PWD/tools/route_a/route_a.env" \
+  bash tools/route_a/route_a.sh
+loginctl enable-linger "$USER"   # keeps user units running after logout
+```
+
+The driver holds a lock under `RUN_ROOT`, so a second start refuses while the
+first runs. `journalctl --user -u route-a` shows a systemd run's console output;
+the driver's own log stays in `RUN_ROOT`.
 
 ## Stages and gates
 
@@ -90,54 +554,181 @@ overnight chain is alive, unless `EARLY_START_AFTER_HEAVY=1` and its log records
 | Stage | Command and acceptance |
 | --- | --- |
 | `prefetch` | Fetches the ASEC unemployment archive, SCF summary/full extracts, SIPP financial-assets/tips donors and ORG donor through the release's fetch helpers. Exit 0 is required before release. An initial failure lets the base proceed; release retries it. |
+| `sample` | With `--sample` only, in place of `base` and `preflight-base`: runs `tools/sample_us_base_households.py --base <SAMPLE_BASE_H5> --fraction <SAMPLE_FRACTION> --seed <SAMPLE_SEED> --out <run>/sample` without the HF credential variables. Requires exit 0 and `<run>/sample/sample_receipt.json`; the sample, named as the base H5 is, is then hashed as the base is. Kept on a rerun only for the same command and `SAMPLE_BASE_SHA` (`<run>/sample-base.sha256`). |
 | `base` | Runs `build_us_puf_support_base.py --stage all` on the pinned raw inputs, with seed 0, 32 estimators, target year 2024, district assignment/crosswalk and block ladder. Requires exit 0 and the expected H5, then hashes it. |
 | `preflight-base` | Runs `preflight_us_release_gates.py` on that H5 and the pinned feed, with the configured new-lineage mode and optional export-mass reference. Accepts 0 (clean) or 2 (AT-RISK); `RELEASE_DESPITE_PREFLIGHT_FAIL=1` also accepts 1 here. |
-| `release` | Runs `build_us_fiscal_refresh_release.py --base-h5` with the feed, SSI basis, SCF extract and configured release arguments; its `--release-id` is the build ID. Requires exit 0 and `<release-out>/releases/microcosm-us-2024-national/release_manifest.json`. Staging telemetry is enabled for this stage. |
+| `release-dry-run` | With `ROUTE_A_DRY_RUN=1`, the default, and before the release starts: runs `tools/dry_run_us_release_gates.py --release-config <run>/release-config.json`, which replays the release's base load, input stages and pre-solve gates and grades every data-dependent register at base weights, with the release stage's launcher. Accepts 0 (clean) or 2 (AT-RISK only); 1, a certain failure, stops the run before the release. It holds for the release settings it checked: `<run>/release-dry-run.key` is their digest without the build ID, recorded as the dry run starts, and other settings dry-run again, also when the dry run was finished by the supervisor of an earlier, stopped driver. |
+| `release` | Runs `build_us_fiscal_refresh_release.py --base-h5` with the feed, SSI basis, SCF extract and configured release arguments; its `--release-id` is the build ID. Accepts exit 0, or 3 for a build that failed its release gates once its H5 and record were written, and requires `<release-out>/build_record.json`. Staging telemetry is enabled for this stage. Without `--certify` the run ends here with `ROUTE_A_BUILT.json`. |
+| `certify` | With `--certify` only: runs `tools/certify_build.py <release-out>`, with `--evidence-release` (and `--evidence-failure-owners`) when `ROUTE_A_CERTIFY_TIER=evidence`; the commit check, before any stage and on every run, since each build is certified at its commit later, requires `tools/certify_build.py` and the certification parser at the build commit, declaring them. A commit from before `tools/certify_build.py` existed is refused. Certification stages where its build staged, in a run of its own, so with `ROUTE_A_STAGING=1` it gets the release stage's staging credential; with `ROUTE_A_STAGING=0` it runs as the release stage does, online without the HF credential variables, and with `--no-staging`. Requires exit 0 and `<release-out>/releases/<release>/release_manifest.json`, `<release>` being `microcosm-us-2024-national` or, at the evidence tier, `microcosm-us-2024-evidence`. |
+| `probe-sample`, `probe` | With `--probe` only, on an accepted build: `tools/sample_us_export_households.py` draws a 5% household sample of the written H5 into `<run>/probe/subsample`, and `tools/probe_us_post_export.py` runs certification's post-export checks on it into `<run>/probe/report`, without the QRF tail and stored-input stages. A build that passed its gates is the probe's reference (its build directory). A failed build is none, nor is one whose certification found gates failing (`certification_failures.json`, counting only attempts on its own record), so their fit and target surface come from the record. Both require exit 0, and the run then stops. |
 | `preflight-release` | Repeats the release-gate preflight with the candidate's release manifest. Accepts 0 or 2. |
-| `publisher-preflight` | Runs `microcosm-publish-release-build --preflight-only` against the release directory, `<release-out>/releases/microcosm-us-2024-national`, where a national run writes its build, and the artifacts. Requires exit 0. The command checks the build with its release contract, prints what it would publish, and starts no emitter. |
+| `publisher-preflight` | Runs `microcosm-publish-release-build --preflight-only` against the release directory certification placed the build in, `<release-out>/releases/<release>`, and the artifacts. Requires exit 0. The command checks the build with its release contract (the evidence contract for the evidence release), simulates a sample of the build in a throwaway `uv` environment with the build's model and policyengine-core versions (the stage passes the driver's `UV`, and the environment installs those packages from PyPI), prints what it would publish, and starts no emitter. It takes no `--extra-file`: the command publishes every artifact the release manifest lists, including the two SCF education-debt fit tables of a release run with `--scf-education-debt` in `RELEASE_EXTRA_ARGS`. |
 
 Both gate preflights and the publisher preflight remove the HF credential
 variables and Slack webhook variables, set `POPULACE_RELEASE_ENV=/dev/null` and
 `HF_HUB_OFFLINE=1`. The base and prefetch retain their original command and
 `PYTHONUNBUFFERED=1` configuration. An empty `PREFLIGHT_NEW_LINEAGE_ARGS` records
-both gate preflights as `BLOCKED`, permits the build, and ends with
-`ROUTE_A_BLOCKED.json` and exit 4 instead of `ROUTE_A_DONE.json`.
+both gate preflights as `BLOCKED`, permits the build, and ends with exit 4:
+after a run without `--certify`, with `ROUTE_A_BUILT.json`; after
+certification, with `ROUTE_A_BLOCKED.json` instead of `ROUTE_A_DONE.json`.
 
-Every stage runs through the supervisor's admission check and limits:
+The release stage compiles its targets in a pool of worker processes sized
+when compilation starts (see [the release build
+rule](../../docs/us-release-build-rule.md#target-compilation-in-the-worker-pool)),
+and runs each of its five population-wide input runs in a pool sized when
+the run starts ([the same rule](../../docs/us-release-build-rule.md#input-runs-in-the-worker-pool));
+`MICROCOSM_BUILD_ENGINE_WORKERS` in `route_a.env` (a number of workers, or
+`serial`) overrides both, and the driver exports it. The supervisor stops
+the stage when its processes' footprint, the workers' included, passes the
+memory budget (below). The pooled-stage planner keeps the release process's
+footprint when compilation starts, the base and JCT reform household
+`income_tax` columns it keeps, 1 GiB for the target rows, 1 GiB for results
+waiting and the workers' caps within the memory budget, and for an input run
+the release process's footprint when the run starts, 1 GiB for the run's
+results and the workers' caps. A count set in the variable is not held to the
+budget, with each worker capped at W (one worker's planned peak: 6 GiB, or
+the cost model's measured figure plus 25%) or more, so it can plan past it.
+Target compilation starts no more workers than units may run at once (10 at
+2,000-household batches), whatever the count; an input run starts as many
+workers as the count, up to its number of household batches, so a count above
+what the budget fits can take an input run past the budget, and the
+supervisor then stops the stage.
 
-| Stage | RSS cap (GiB) | RAM admission (GiB) | Disk admission (GiB) | Wall limit (seconds) | CPU limit (seconds) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| prefetch | 16 | 12 | 26 | 10800 | 20000 |
-| base | 100 | 80 | max(26, 70 − checkpoint GiB) | 21600 | 64800 |
-| gate preflights | 24 | 16 | 22 | 3600 | 7200 |
-| release | 110 | `RELEASE_RAM_GIB` (example: 50) | 45 | `RELEASE_WALL_SECONDS` (example: 345600) | 2000000 |
-| publisher preflight | 24 | 16 | 22 | 7200 | 14400 |
+Every stage runs through the supervisor's admission check and limits. No
+stage has a memory figure of its own (tracker task 2.6 · 4):
 
-The driver waits up to `RESOURCE_WAIT_HOURS` (example: 12) for admission and
-retries a supervisor admission race every five minutes. Every config includes
-a 20 GiB disk floor that must persist for 180 seconds before `DISK_FLOOR` kills
-the process group. The supervisor also enforces RSS, wall, CPU, a 2 GiB size
-limit for its own output directory and a 512 MiB child-log limit. The output
+- The supervisor reads the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of
+  memory by default; 96 GiB on the 128 GiB build Mac, 24 GiB on a 32 GiB
+  machine), from the stage's environment when the stage starts, and stops the
+  stage (refusal `MEMORY_BUDGET`) when its processes' memory footprints,
+  summed, pass it. Each process's footprint is what the worker pool's own
+  caps read (`worker_pool.process_memory_bytes`: on macOS the physical
+  footprint, which counts compressed pages; on Linux resident memory plus
+  swap), or its resident memory where that cannot be read. The supervisor
+  reads both with the modules of the checkout that holds the driver, which
+  can be at another commit than the build worktree. A budget that cannot be
+  computed, such as a budget setting that is not one, stops the stage before
+  it starts (refusal `RESOURCE_BUDGET_ERROR`), and so does a config that still
+  sets the resident memory limit `rss_bytes` the supervisor read before
+  (`RSS_LIMIT_NOT_READ`).
+- A stage whose command runs a pooled stage on the pool planner
+  (`microcosm.build.pool_planner`) first waits for free memory for that
+  pool's main process and one worker, as the planner plans them, at most the
+  budget: today certify and the probe, for post-export scoring. The pool
+  starts its other workers as memory frees up. Every other stage starts
+  without waiting for memory. `tools/route_a/stage_memory.py` gives the
+  figure, from the build worktree's planner and cost model: certification
+  is planned at the batch size its build recorded, the probe at its own
+  2,000, and the release and its dry run at `RELEASE_EXTRA_ARGS`'s
+  `--maximum-microsim-batch-size`. A pooled stage the planner adds to a
+  command's run (by its telemetry pipeline and run kind) makes that stage wait
+  with no change to the driver.
+- Before its first stage, the driver plans every pooled stage the run will
+  start, logs the budget and each plan, and refuses the run with the
+  planner's refusal when the planner refuses one. A stage that will not start
+  again is not planned: one a driver accepted, one the supervisor of an
+  earlier, stopped driver finished, and one such a supervisor is still
+  running, which the driver waits for. At their own stages the release,
+  certify and the probe do not write the config, which plans the stage, for
+  a result an earlier supervisor finished; the other stages, which run no
+  pooled stage, still do. The dry run is planned whenever the release is. Certification of a build
+  already accepted is planned at the batch size its build recorded, as at
+  its own stage. `--rebuild` sets the accepted build aside after this check,
+  so the check plans the release it builds again.
+- A settings file or an environment that sets `RELEASE_RAM_GIB` or
+  `SAMPLE_RAM_GIB`, the free memory earlier drivers waited for, is refused.
+
+| Stage | Disk admission (GiB) | Wall limit (seconds) | CPU limit (seconds) |
+| --- | ---: | ---: | ---: |
+| prefetch | 26 | 10800 | 20000 |
+| base | max(26, 70 − checkpoint GiB) | 21600 | 64800 |
+| sample | 10 | 7200 | 14400 |
+| gate preflights | 22 | 3600 | 7200 |
+| release-dry-run | 22 | 14400 | 50000 |
+| release | 45 | `RELEASE_WALL_SECONDS` (example: 345600) | 2000000 |
+| probe-sample | 10 | 7200 | 14400 |
+| probe | 10 | 172800 | 800000 |
+| certify | 45 | `CERTIFY_WALL_SECONDS` (default: 345600) | 2000000 |
+| publisher preflight | 22 | 7200 | 14400 |
+
+The certify stage runs the post-export stages' baseline passes itself and
+their reform passes in a pool of worker processes, which the pooled-stage
+planner (`microcosm.build.pool_planner`) sizes from the machine and the
+per-stage cost model; `MICROCOSM_POST_EXPORT_WORKERS` in `route_a.env` (a
+number of workers, or `serial`) overrides it, and the driver exports it. The
+planner plans a measured peak 25% above it; until a certification measures pooled scoring,
+it plans 6 GiB for the certifying process and, per worker, 6 GiB for the
+2,000-household batches this config sets (`--maximum-microsim-batch-size
+2000`) and 8 GiB for larger ones. With those figures, on a machine under
+16 GiB certification of such a build refuses to start without the variable,
+and the driver refuses a run that would certify before its first stage. The
+stage waits for 12 GiB of free memory, the certifying process and one
+worker. The plan's peak is 6 GiB for the certifying process plus 6 GiB per
+worker (96 GiB for 15 workers on the 128 GiB build Mac). Each worker's cap is
+(memory budget − 6 GiB) ÷ workers, at least 6 GiB, so the certifying
+process's 6 GiB and the workers' caps together come to the memory budget, the
+supervisor's limit for the stage, whatever the worker count the planner
+chooses. A count set in `MICROCOSM_POST_EXPORT_WORKERS` above what the budget
+fits plans past it, and a certifying process that grows past its planned
+6 GiB while the workers near their caps can pass the budget; the supervisor
+then stops the stage. The 6 GiB for the certifying process is a plan, not a
+full-size measurement (a 12% subsample at 5,000-household batches gave 4.05
+GiB): the certifying process runs every
+baseline pass before the workers start, and nothing has yet measured what
+those passes leave resident at full size (after a failed shared baseline pass
+it also holds every stage's own baseline values). Each run's manifests record
+it: the `post_export_scoring` `execution` record holds the process's
+footprint when the workers started.
+
+The driver waits up to `RESOURCE_WAIT_HOURS` (example: 12) for the free
+memory and disk a stage's config names, and retries a supervisor admission
+race every five minutes. Every config includes a 20 GiB disk floor that must
+persist for 180 seconds before `DISK_FLOOR` kills the process group. The
+supervisor also enforces the memory budget, wall, CPU, a 2 GiB size limit for
+its own output directory and a 512 MiB child-log limit. The output
 directory limit does not count the build's separate artifacts/checkpoints.
 
 For each local attempt, the driver writes `<stage>-config.json` and the
-supervisor records admission. Admitted launches also record `COMMAND.json`,
-`PID.json`, heartbeat, result and child-log files under `<stage>-sup/`;
-refused admission writes a result without launching the command.
-The sampler appends process-tree RSS/CPU,
-available RAM, swap and disk to `<stage>.series.csv` every 30 seconds until a
-result appears or the supervisor disappears. These resource records stay local.
+supervisor records admission, with the memory budget it read. Admitted
+launches also record `COMMAND.json`, `PID.json`, heartbeat, result and
+child-log files under `<stage>-sup/`; the heartbeat and the result hold the
+peak footprint (`peak_footprint_bytes`), the peak resident memory
+(`peak_rss_bytes`) and the budget (`memory_budget_bytes`). Refused admission
+writes a result without launching the command. The sampler appends the
+process tree's resident memory, footprint and CPU, available RAM, swap and
+disk to `<stage>.series.csv` every 30 seconds until a result appears or the
+supervisor disappears; a series an earlier sampler wrote with other columns
+is moved aside first. These resource records stay local.
 
 On restart, accepted stages are skipped; a result with `refusal: null` and an
 allowed return code can be accepted without rerunning. A live prior supervisor
 is waited for, and failed/refused directories are moved aside. Base stages
 resume by completed checkpoint prefix. Failed release attempts get a new
-release ID while retaining the shared checkpoint root. With
+release ID while retaining the shared checkpoint root. A rerun without
+`--certify` or `--probe` keeps an accepted build only for the release
+settings it was built with: with others, which its
+`release-sup/COMMAND.json` tells apart, it stops and names `--rebuild`.
+It also compares `<run>/release-inputs.key`, the digest of what the
+release read by path when it was launched (the base H5, the release's
+pinned inputs and the export input-mass reference), so a file replaced
+in place under the same path stops it too. The dry run's settings key
+carries the same digest.
+`--rebuild` moves the accepted release, its probe and its
+`ROUTE_A_BUILT.json` aside (`*.set-aside-<time>`), so the release builds again on the accepted base
+under a new ID, and the dry run's settings key decides whether the dry run
+runs again; it refuses a certified build, and a change to the base's inputs
+needs a fresh `RUN_ROOT`. With
 `PRUNE_BASE_CHECKPOINTS=1`, base `*.frame.h5` files are removed after hashing the
-finished H5. The hand-off file written at the end (`ROUTE_A_DONE.json` or
-`ROUTE_A_BLOCKED.json`) records the candidate paths and preflight verdicts,
-plus two manual commands the driver never runs: `publish_command` publishes
-the build through the emitter into its folder of `microcosm-us-2024-national`,
+finished H5. A run without `--certify` ends with `ROUTE_A_BUILT.json`, which
+records the build, its directory and record, whether its release gates
+failed and the base preflight's verdict, and says how to certify it. A failed
+certification is its own stage, so a rerun with `--certify` repeats only it,
+never the build. Once certification is accepted the driver removes
+`ROUTE_A_BUILT.json`, and the hand-off file written at the end
+(`ROUTE_A_DONE.json` or `ROUTE_A_BLOCKED.json`) records the tier, the release
+and the published build ID, the candidate paths and preflight verdicts, plus
+two manual commands the driver never runs: `publish_command` publishes the
+build through the emitter into its folder of the release certification chose,
 and `promote_command` then makes it that release's current build (the root
 README's "Releasing & alerts").
 
@@ -186,6 +777,11 @@ moves old local checkpoints aside, stores the receipt/comparison/run-context
 evidence in `base-sup`, and writes `ACCEPTED` last. Set that block's `RUN` to
 `$RUN_ROOT/run-<12-character-build-commit>` before rerunning this driver.
 
+A Modal base is a `legacy` base. Its registration passes the legacy location
+flags, and no plan can pass `--location-rule`. Do not hand a Modal base to a
+run with `LOCATION_RULE=block_v1`. The driver skips a base stage that is
+already accepted, so the release would use the `legacy` base.
+
 The committed Modal example plan and local reference target the historical
 `4b57d15a2` base and its `7ba39b95…` ladder. They do not qualify a new CT-fixed
 base: its plan and comparison evidence must match the chosen commit and CT
@@ -201,7 +797,8 @@ shell tracing, removes inherited HF credential aliases, calls the configured
 `agent-secret get HUGGING_FACE_TOKEN_MAX` at run time, refuses a failed/empty
 lookup, exports `HF_TOKEN` and immediately `exec`s the release. It does not put
 the returned value into argv, a config or a log. Do not fetch a token before
-starting the driver. With `ROUTE_A_STAGING=0`, the release gets `--no-staging`,
+starting the driver. The certify stage starts the same way. With
+`ROUTE_A_STAGING=0`, the release and certification get `--no-staging`,
 inherited HF credential variables are removed and the wrapper is not called.
 
 The release parser defaults to `policyengine/populace-us-staging` and reads
@@ -224,14 +821,19 @@ stride grows past ten only when the run's solves total more than 24,000
 epochs. Because each solve's rows start at epoch 1, the epoch falls wherever
 the refit begins, even when `--epochs` is ten or fewer. The builder emits
 stages for loading the base, source enrichments, target compilation,
-calibration, export/gates, diagnostics and manifests, and uploads attached
-diagnostics as they are written. Completion records status `passed`; reported
-failures record status `failed`.
+calibration, export/gates and diagnostics, and uploads attached diagnostics
+as they are written. Completion records status `passed`; reported failures
+record status `failed`. Certification opens a staging run of its own,
+`<release-id>-certify`, where its build staged: its stages are the post-export
+checks and the manifests, it attaches their files, and a failed certification
+records `failed` there. The release's build manifest names that run as its
+staging run and the build's inside it, so the publisher's staging check reads
+the run that scored what it publishes.
 
 Telemetry is written locally under
-`<release-out>/staging/runs/<release-id>/` and uploaded under
-`runs/<release-id>/`, with `run_manifest.json`, `latest_staging.json` and
-`runs.json` allowing discovery. The base, donor prefetch, offline preflights
+`<release-out>/staging/runs/<run-id>/` and uploaded under `runs/<run-id>/` as
+version 2 staging run files (microcosm#1135); the run's folder and its
+`run_manifest.json` are how it is found. The base, donor prefetch, offline preflights
 and supervisor resource series do not emit these staging records. If uploads
 fail, dashboard visibility is not guaranteed. A staging upload does not publish
 the build or change `releases.json` in `policyengine/populace-us`.

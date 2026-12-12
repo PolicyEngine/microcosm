@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from microcosm.build.spec_engine.canonical import canonical_json_bytes
 from microcosm.build.spec_engine.compiler_ir import CompiledSpecIR, compile_spec
 from microcosm.build.spec_engine.errors import SpecValidationError
 from microcosm.build.spec_engine.loader import load_bundle
@@ -19,11 +20,12 @@ from microcosm.build.spec_engine.plan_lock import (
     plan_lock_payload,
 )
 from microcosm.build.spec_engine.schemas import load_schema_registry
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
 
 @pytest.fixture(scope="module")
 def compiled_us() -> CompiledSpecIR:
-    return compile_spec(load_bundle("us"))
+    return compile_spec(packaged_bundle("us"))
 
 
 def test_plan_lock_is_complete_and_closed_world(compiled_us: CompiledSpecIR) -> None:
@@ -42,7 +44,7 @@ def test_plan_lock_is_complete_and_closed_world(compiled_us: CompiledSpecIR) -> 
     assert payload["spec_binding"]["attestation"] == "mirror-attested"
     assert len(payload["producer_graph"]["nodes"]) == 38
     assert len(payload["producer_graph"]["authored"]["ownership_matrix"]) == 18
-    assert len(payload["seed_stream_map"]["sites"]) == 53
+    assert len(payload["seed_stream_map"]["sites"]) == 52
     assert len(payload["nodes"]) == 38
 
     mutated = copy.deepcopy(payload)
@@ -62,10 +64,12 @@ def test_plan_lock_emits_and_asserts_exact_canonical_bytes(
 
 
 def test_plan_lock_compilation_is_reproducible(compiled_us: CompiledSpecIR) -> None:
-    assert plan_lock_bytes(compiled_us) == plan_lock_bytes(compiled_us)
-    assert plan_lock_payload(compiled_us)["compiler_ir_abi"] == (
-        compiled_us.compiler_ir_abi.to_wire()
-    )
+    independently_compiled = compile_spec(load_bundle("us"))
+    emitted = plan_lock_bytes(compiled_us)
+    assert emitted == plan_lock_bytes(independently_compiled)
+    payload = plan_lock_payload(compiled_us)
+    assert emitted == canonical_json_bytes(payload)
+    assert payload["compiler_ir_abi"] == compiled_us.compiler_ir_abi.to_wire()
 
 
 def test_semantically_valid_hand_edit_is_rejected_field_by_field(

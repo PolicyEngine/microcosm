@@ -3,8 +3,10 @@
 
 Each register entry declares the means-tested programs its column reaches.
 This test recomputes them with the engine's static dependency graph
-(``PolicyEngineUSVariableMetadataIndex.consumer_receipts``, walked by
-:func:`means_tested_consumers`) and fails when an entry misses a program the
+(``PolicyEngineUSVariableMetadataIndex.consumer_receipts`` with
+``follow_helpers``, so a read inside one of the engine's helper functions is
+its calling variable's, walked by :func:`means_tested_consumers`;
+microcosm#1675) and fails when an entry misses a program the
 walk reaches, or lists one it no longer reaches, so a policyengine-us bump
 cannot silently add a consumer the notes never reviewed. It also checks that
 the program roots are engine variables covering the engine's own CBO
@@ -13,6 +15,13 @@ the engine's. For the program couplings register validation enforces
 (``REVIEWED_FILL_COUPLINGS``, microcosm#1071 review) it checks that each is an
 edge of the engine's graph and that every column reaching one declares both
 programs, so the engine-free rule covers it.
+
+The walk tests hold only for the engine the register was reviewed against.
+On any other engine the ACS local release gate refuses the release (fail
+closed), so they skip until the register is re-reviewed, and one test checks
+that the gate refuses any other engine meanwhile. The register was re-reviewed
+against policyengine-us 2.145.3 in microcosm#1675 and against 2.180.7 after
+microcosm#1985 moved the engine.
 """
 
 from __future__ import annotations
@@ -25,6 +34,7 @@ import pytest
 
 from microcosm.build.us_runtime.acs_local_reviewed_fill_consumers import (
     REVIEWED_FILL_COUPLINGS,
+    acs_local_reviewed_fill_consumer_gate,
     load_reviewed_fill_consumer_register,
     means_tested_consumers,
 )
@@ -46,11 +56,21 @@ _COUPLING_NODES = {
     "tanf": "tanf",
 }
 _REACHED: dict[str, frozenset[str]] = {}
+_INSTALLED_ENGINE = version("policyengine-us")
+_REVIEWED_ENGINE = _DOCUMENT["reviewed_against"]["policyengine_us"]
+_ON_THE_REVIEWED_ENGINE = pytest.mark.skipif(
+    _INSTALLED_ENGINE != _REVIEWED_ENGINE,
+    reason=(
+        f"the register was reviewed against policyengine-us {_REVIEWED_ENGINE} "
+        f"and {_INSTALLED_ENGINE} is installed; the ACS local release gate "
+        "refuses this engine until the re-review (microcosm#1675)"
+    ),
+)
 
 
 @pytest.fixture(scope="module")
 def index() -> PolicyEngineUSVariableMetadataIndex:
-    return PolicyEngineUSVariableMetadataIndex()
+    return PolicyEngineUSVariableMetadataIndex(follow_helpers=True)
 
 
 @pytest.fixture(scope="module")
@@ -60,14 +80,19 @@ def system():
     return CountryTaxBenefitSystem()
 
 
-def test_the_register_was_reviewed_against_the_installed_engine() -> None:
-    installed = version("policyengine-us")
-    assert _DOCUMENT["reviewed_against"]["policyengine_us"] == installed, (
-        "acs_local_reviewed_fill_consumers.yaml was reviewed against "
-        f"policyengine-us {_DOCUMENT['reviewed_against']['policyengine_us']} "
-        f"but {installed} is installed: re-run the consumer walk, review every "
-        "note whose program's rules changed, and update reviewed_against."
+def test_the_release_gate_holds_the_register_to_its_reviewed_engine() -> None:
+    """A release on an engine the register was not reviewed against fails."""
+
+    gate = acs_local_reviewed_fill_consumer_gate(
+        {}, installed_engine_version=_INSTALLED_ENGINE
     )
+    matches = _INSTALLED_ENGINE == _REVIEWED_ENGINE
+    assert gate.details["engine_matches_review"] is matches
+    refusal = (
+        f"the release runs policyengine-us {_INSTALLED_ENGINE} but the register "
+        f"was reviewed against {_REVIEWED_ENGINE}"
+    )
+    assert any(refusal in failure for failure in gate.failures) is not matches
 
 
 def test_the_program_roots_cover_the_engines_means_tested_list(system) -> None:
@@ -83,6 +108,7 @@ def test_the_program_roots_cover_the_engines_means_tested_list(system) -> None:
     assert "household_state_benefits" in roots
 
 
+@_ON_THE_REVIEWED_ENGINE
 @pytest.mark.parametrize("column", sorted(_ENTRIES))
 def test_each_entry_declares_exactly_the_walked_consumers(index, column) -> None:
     reached = means_tested_consumers(column, index, _PROGRAMS)
@@ -100,6 +126,7 @@ def test_each_entry_declares_exactly_the_walked_consumers(index, column) -> None
     )
 
 
+@_ON_THE_REVIEWED_ENGINE
 @pytest.mark.parametrize("column", sorted(_ENTRIES))
 def test_each_entry_matches_its_engine_variable(system, column) -> None:
     entry = _ENTRIES[column]
@@ -134,6 +161,7 @@ def _reached(index, column: str) -> frozenset[str]:
     return _REACHED[column]
 
 
+@_ON_THE_REVIEWED_ENGINE
 def test_each_program_coupling_is_an_engine_edge(index) -> None:
     """The couplings register validation enforces exist in the engine."""
 
@@ -148,15 +176,19 @@ def test_each_program_coupling_is_an_engine_edge(index) -> None:
     def consumers(name):
         return {receipt.consumer for receipt in index.consumer_receipts(name)}
 
-    # The bars: Medicaid and CHIP eligibility gate the PTC.
-    assert "pays_aca_premium" in consumers("is_medicaid_eligible")
-    assert "pays_aca_premium" in consumers("is_chip_eligible")
+    # The bars: Medicaid and CHIP eligibility keep a person off the Marketplace
+    # (gov.aca.ineligible_coverage); only an enrollee pays an age-rated premium,
+    # which the PTC requires (policyengine-us 2.180.7).
+    for upstream in ("is_medicaid_eligible", "is_chip_eligible"):
+        assert "is_aca_marketplace_enrollee" in consumers(upstream), upstream
+    assert "pays_aca_premium" in consumers("is_aca_marketplace_enrollee")
     assert "is_aca_ptc_eligible" in consumers("pays_aca_premium")
     # SSI and TANF reach SNAP categorical eligibility.
     assert "meets_snap_categorical_eligibility" in consumers("ssi")
     assert "meets_snap_categorical_eligibility" in consumers("tanf")
 
 
+@_ON_THE_REVIEWED_ENGINE
 @pytest.mark.parametrize("column", sorted(_ENTRIES))
 def test_each_column_reaching_a_coupling_declares_both_programs(index, column) -> None:
     """So the engine-free coupling rule sees every coupling a column reaches."""
@@ -172,11 +204,15 @@ def test_each_column_reaching_a_coupling_declares_both_programs(index, column) -
     assert missing == [], f"{column} reaches {missing} without declaring both."
 
 
+@_ON_THE_REVIEWED_ENGINE
 def test_the_key_snap_paths(index) -> None:
     """The paths the register's SNAP notes rest on (microcosm#1022 triage)."""
 
     def reach(column):
         return means_tested_consumers(column, index, _PROGRAMS)
+
+    def consumers(name):
+        return {receipt.consumer for receipt in index.consumer_receipts(name)}
 
     vehicles = reach("household_vehicles_value")
     assert "meets_tanf_non_cash_asset_test" in vehicles["snap"]
@@ -184,21 +220,62 @@ def test_the_key_snap_paths(index) -> None:
     # the LIHEAP program's own value.
     assert reach("spm_unit_energy_subsidy") == {"liheap": ("spm_unit_energy_subsidy",)}
     # No program reads these at all.
-    for column in ("weeks_unemployed", "net_worth", "tenure_type", "ssi_reported"):
+    for column in ("net_worth", "ssi_reported"):
         assert reach(column) == {}, column
-    # SNAP's medical deduction reads the medical-expense aggregate, which
-    # treats a zero direct premium as not supplied.
-    premiums = reach("health_insurance_premiums")["snap"]
-    assert premiums[:2] == (
-        "health_insurance_premiums",
-        "medical_expense_health_insurance_premiums",
+    # Weeks unemployed set the months of UC receipt, which exempt a recipient from
+    # SNAP work registration and so from the ABAWD time limit (policyengine-us
+    # 2.180.7); the modeled UI programs need claim-wage inputs no stage produces
+    # (test_us_weeks_unemployed.py).
+    assert "unemployment_compensation_months" in consumers("weeks_unemployed")
+    assert "is_receiving_unemployment_compensation" in consumers(
+        "unemployment_compensation_months"
     )
+    assert "is_snap_work_registration_exempt_non_age" in consumers(
+        "is_receiving_unemployment_compensation"
+    )
+    assert "is_snap_abawd_exempt" in consumers(
+        "is_snap_work_registration_exempt_non_age"
+    )
+    assert "snap" in reach("weeks_unemployed")
+    # The household tenure reaches the programs only through Colorado's in-kind
+    # support and maintenance exemption for a client who owns their home
+    # (_ism_exempt), which Colorado OAP and AND-CS count, and SNAP counts those
+    # grants. Hawaii LIHEAP's flat-rate rule also reads it and reaches none.
+    assert "co_ssa_in_kind_support_and_maintenance" in consumers("tenure_type")
+    assert "snap" in reach("tenure_type")
+    assert "hi_liheap_flat_rate" in consumers("tenure_type")
+    assert reach("hi_liheap_flat_rate") == {}
+    # From 2.180.7 SNAP counts the county general assistance and relief grants
+    # as unit-level unearned income (gov.usda.snap.income.sources), so a column
+    # that moves a grant reaches SNAP through it: the educational-assistance and
+    # vehicle-count notes rest on these.
+    for grant in (
+        "ca_oc_general_relief",
+        "ca_sbd_general_relief",
+        "ca_sf_caap",
+        "la_general_relief",
+    ):
+        assert "snap_gross_test_income" in consumers(grant), grant
+    assert "ca_sbd_general_relief_gross_unearned_income" in consumers(
+        "educational_assistance"
+    )
+    # SSI counts strike benefits as unearned income from 2.180.7.
+    assert "ssi_unearned_income" in consumers("strike_benefits")
+    # SNAP's medical deduction reads the medical-expense aggregate, which
+    # treats a zero direct premium as not supplied (the shortest path from the
+    # premiums runs through Orange County general relief on policyengine-us
+    # 2.180.7, so check the edges, then that SNAP's medical deduction itself
+    # reaches SNAP).
+    assert "medical_expense_health_insurance_premiums" in consumers(
+        "health_insurance_premiums"
+    )
+    assert "snap_allowable_medical_expenses" in consumers(
+        "medical_expense_health_insurance_premiums"
+    )
+    assert "snap" in reach("snap_allowable_medical_expenses")
 
     # SNAP's shelter deduction reads rent through housing_cost (the shortest
     # path from the rent runs through Arizona TANF, so check the edges).
-    def consumers(name):
-        return {receipt.consumer for receipt in index.consumer_receipts(name)}
-
     assert "rent" in consumers("pre_subsidy_rent")
     assert "housing_cost" in consumers("rent")
     assert "snap_excess_shelter_expense_deduction" in consumers("housing_cost")

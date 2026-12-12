@@ -43,6 +43,8 @@ Column                  Build reader
 ``NOW_VACARE``          same -> ``has_va_health_coverage_at_interview``
 ``NOW_OTHMT``           same -> ``has_other_means_tested_…_at_interview``
 ``NOW_IHSFLG``          same -> ``has_indian_health_service_coverage_…``
+``NOW_MRKS``            ``cps_carried.reported_subsidized_marketplace_coverage_at_interview``
+                        -> ``reported_has_subsidized_marketplace_health_coverage_at_interview`` (#74)
 ``A_EXPRRP``            ``asec_pool._with_relationship_recode`` (the Census
                         recode instead of the derived fallback);
                         ``microcosm.frame.units.MICROUNIT_REQUIRED_COLUMNS``
@@ -62,7 +64,7 @@ Column                  Build reader
 ``WEMIND``              same -> ``major_industry_recode`` (#719)
 ======================  ======================================================
 
-The other thirteen columns the 2026-08-23 offline fix appended are not
+The other twelve columns the 2026-08-23 offline fix appended are not
 restored; :data:`ASEC_CENSUS_PERSON_COLUMNS_NOT_RESTORED` records why.
 
 ``WEIND`` and ``WEMIND`` (industry of the longest job last year, detailed and
@@ -96,6 +98,22 @@ Their domains are the codes observed in pppub23/24/25/26 (2026-10-10), equal
 to the Census API codebooks for survey years 2023-2026 except that the data
 also carry ``PEMLR == 0`` (not in universe: children and Armed Forces), which
 the codebooks omit.
+
+Microcosm #38 adds ``PERRP``, which every pinned H5 lacks (2024 and 2025
+included), read by the ``relationship_inputs`` stage:
+
+======================  ======================================================
+Column                  Build reader
+======================  ======================================================
+``PERRP``               ``relationship_inputs.derive_us_relationship_inputs_
+                        from_manifest`` -> ``is_unmarried_partner_of_
+                        household_head`` (codes 43, 44, 46 and 47)
+======================  ======================================================
+
+Its domain, codes 40--59, is the whole value set of the Census API codebooks
+for survey years 2023-2026 (identical labels in all four), and every one of
+the four pinned members takes exactly those twenty codes with no blanks
+(2026-12-01).
 """
 
 from __future__ import annotations
@@ -201,7 +219,8 @@ _MICROUNIT_OPTIONAL_READER = (
 #: the Census codes observed in the pinned person members pppub23/24/25
 #: (2026-09-23); pppub26 (income year 2025) falls inside every one of them
 #: (2026-09-27). ``A_EXPRRP`` has no code 6 in the Census codebook or the data.
-#: The six #454 columns were observed in pppub23/24/25/26 on 2026-10-10.
+#: The six #454 columns were observed in pppub23/24/25/26 on 2026-10-10, and
+#: ``PERRP`` (#38) in pppub23/24/25/26 on 2026-12-01.
 ASEC_CENSUS_PERSON_COLUMNS: tuple[AsecCensusPersonColumn, ...] = (
     AsecCensusPersonColumn(
         "NOW_MCAID",
@@ -245,6 +264,15 @@ ASEC_CENSUS_PERSON_COLUMNS: tuple[AsecCensusPersonColumn, ...] = (
         (
             f"{_HEALTH_COVERAGE_READER} -> "
             "has_indian_health_service_coverage_at_interview",
+        ),
+    ),
+    AsecCensusPersonColumn(
+        "NOW_MRKS",
+        _NOW_YES_NO,
+        (
+            "microcosm.build.us_runtime.cps_carried."
+            "reported_subsidized_marketplace_coverage_at_interview -> "
+            "reported_has_subsidized_marketplace_health_coverage_at_interview (#74)",
         ),
     ),
     AsecCensusPersonColumn(
@@ -331,6 +359,19 @@ ASEC_CENSUS_PERSON_COLUMNS: tuple[AsecCensusPersonColumn, ...] = (
         frozenset(range(7)),
         (f"{_ESI_READER} (employer size: under 50 = codes 1-2, 50+ = 3-6)",),
     ),
+    # Microcosm #38: the expanded relationship to the reference person, the
+    # only input of the unmarried-partner flag.
+    AsecCensusPersonColumn(
+        "PERRP",
+        frozenset(range(40, 60)),
+        (
+            "microcosm.build.us_runtime.relationship_inputs."
+            "derive_us_relationship_inputs_from_manifest "
+            "(is_unmarried_partner_of_household_head <- PERRP in {43, 44, 46, 47})",
+            "microcosm.build.us_runtime.relationship_inputs."
+            "US_RELATIONSHIP_INPUTS_REQUIRED_SOURCE_COLUMNS",
+        ),
+    ),
 )
 ASEC_CENSUS_PERSON_COLUMN_NAMES: tuple[str, ...] = tuple(
     column.name for column in ASEC_CENSUS_PERSON_COLUMNS
@@ -345,7 +386,7 @@ _SELF_CHECK = (
     "(spm_role_source._OPTIONAL_RAW_CHECKS), which reads this same pinned member "
     "itself and derives the role from it, not from the frame; restoring it from "
     "that member would make the check compare the member with itself. #38's "
-    "unmarried-partner derivation, if built, should restore it with its reader."
+    "unmarried-partner flag reads PERRP alone, so it does not need this column."
 )
 
 #: Columns the 2026-08-23 offline fix (``receipt_720.json``) appended that this
@@ -357,8 +398,13 @@ ASEC_CENSUS_PERSON_COLUMNS_NOT_RESTORED: MappingProxyType[str, str] = MappingPro
         "NOW_COV": _UNREAD,
         "NOW_DIR": _UNREAD,
         "NOW_MCARE": _UNREAD,
-        "NOW_MRKS": _UNREAD,
-        "NOW_MRKUN": _UNREAD,
+        "NOW_MRKUN": (
+            "Carried on 2024/2025 ASEC; on 2023 ASEC where NOW_MRKUN is absent, "
+            "cps_carried.reported_unsubsidized_marketplace_coverage_at_interview "
+            "recovers the exact Census identity (NOW_MRK == 1 & NOW_MRKS == 2) "
+            "from the already-restored NOW_MRKS and "
+            "has_marketplace_health_coverage_at_interview columns."
+        ),
         "NOW_PCHIP": _UNREAD,
         "NOW_PRIV": _UNREAD,
         "NOW_PUB": _UNREAD,

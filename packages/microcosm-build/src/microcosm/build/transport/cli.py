@@ -12,7 +12,10 @@ Everything is written under ``--out``: ``graph.json``, ``manifest.json``, a
 manifest per checkpoint, each opaque artifact and an index of them, the
 skeleton H5 and its descriptor, the calibration diagnostics file, the graph
 explorer page and ``build-status.json``. The status file lists the outputs
-the spec declares as still owed by a later package. There is no upload,
+the spec declares as still owed by a later package, and the Microcosm commit,
+the Python and package versions and the digest of each JSON spec resource the
+build ran on, which the spec release assembler
+(``microcosm.build.spec_release_assembly``) reads. There is no upload,
 staging or publication path; ``--local-only`` is the only mode.
 
 The currency check guards new runs only: ``auto`` and ``forbid`` require
@@ -25,10 +28,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
+from importlib import metadata
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import MappingProxyType
@@ -61,6 +66,7 @@ from microcosm.graph import (
 )
 from microcosm.graph.canonical import canonical_json, sha256_domain
 from microcosm.graph.keys import source_content_key
+from microcosm.graph.reconstruction import code_revision
 
 from .codecs import RULESPEC_SOURCE_CODEC
 from .compose import (
@@ -74,11 +80,13 @@ from .compose import (
     transport_pending_outputs,
     transport_resource,
     validate_transport_activation,
+    with_shared_reference_profile_views,
 )
 from .entitlement import money_node_factor_entries
 from .population_kernels import (
     TRANSPORT_CREATE,
     TRANSPORT_CREATE_DECLARED,
+    validate_weight_initialization,
 )
 from .registry import TransportRegistry, build_transport_registry
 from .terminal_kernels import materialize_export, validate_export
@@ -86,6 +94,7 @@ from .unit_declarations import CREATE_V1_REF, create_unit_declaration
 
 __all__ = [
     "EXPORT_FILENAME",
+    "TRANSPORT_RUNTIME_DISTRIBUTIONS",
     "PreparedTransportBuild",
     "execute_transport_graph",
     "main",
@@ -93,6 +102,7 @@ __all__ = [
     "prepare_create_outputs",
     "prepare_transport_build",
     "through",
+    "transport_build_provenance",
 ]
 
 #: The skeleton's exported dataset, written under ``--out``.
@@ -103,6 +113,64 @@ _CONTENT_BASIS = (
     "Transported donor support records reweighted to destination facts; "
     "not observed destination microdata."
 )
+
+
+#: The distributions whose versions a transport build records beside its
+#: Python version (tracker 5b · 13): Microcosm's packages, the numeric stack
+#: its kernels declare, and the Axiom rules engine, which installs from a
+#: checkout. One that is not installed is recorded as ``"unavailable"``.
+TRANSPORT_RUNTIME_DISTRIBUTIONS: tuple[str, ...] = (
+    "microcosm-build",
+    "microcosm-calibrate",
+    "microcosm-data",
+    "microcosm-diagnostics",
+    "microcosm-fit",
+    "microcosm-frame",
+    "microcosm-graph",
+    "numpy",
+    "pandas",
+    "scipy",
+    "pydantic",
+    "tables",
+    "axiom-rules-engine",
+)
+_MICROCOSM_REPOSITORY = "PolicyEngine/microcosm"
+
+
+def transport_build_provenance(
+    *, code_file: str | Path | None = None
+) -> dict[str, dict[str, object]]:
+    """The code and runtime a transport build runs on, for its build status.
+
+    ``code`` is the Microcosm commit of the checkout that tracks ``code_file``
+    (by default this module's own file) and whether a tracked file differs
+    from it, from :func:`microcosm.graph.reconstruction.code_revision`: git
+    runs in that file's directory, without the caller's repository-selecting
+    variables (``GIT_DIR``, ``GIT_WORK_TREE`` and the rest), and the file must
+    be tracked there. Both are None when no checkout tracks the file, as for
+    an installed wheel or a copy inside some other repository, so a release
+    assembler records the commit as unmeasured rather than clean.
+    ``runtime`` is the Python version and each of
+    :data:`TRANSPORT_RUNTIME_DISTRIBUTIONS`' versions. The spec release
+    assembler (:mod:`microcosm.build.spec_release_assembly`) reads both from
+    ``build-status.json``, as the UK national assembler reads its build's from
+    the build's diagnostics.
+    """
+    revision = code_revision(Path(__file__) if code_file is None else code_file)
+    runtime: dict[str, object] = {"python": platform.python_version()}
+    for distribution in TRANSPORT_RUNTIME_DISTRIBUTIONS:
+        try:
+            runtime[distribution] = metadata.version(distribution)
+        except metadata.PackageNotFoundError:
+            runtime[distribution] = "unavailable"
+    return {
+        "code": {
+            "repository": _MICROCOSM_REPOSITORY,
+            "git_commit": revision["git_commit"],
+            "git_dirty": revision["git_dirty"],
+        },
+        "runtime": runtime,
+    }
 
 
 @dataclass(frozen=True)
@@ -150,6 +218,10 @@ def prepare_create_outputs(
     missing = sorted(set(declaration.sources) - set(sources))
     if missing:
         raise ValueError(f"CREATE needs local paths for sources {missing}.")
+    if "weight_initialization" in declaration.params:
+        validate_weight_initialization(
+            declaration.kernel, declaration.params["weight_initialization"]
+        )
     inventory_key = None
     if inventory_store is not None:
         inventory_key = sha256_domain(
@@ -233,6 +305,7 @@ def _rules_source(spec: Mapping[str, object]) -> str:
     return names[0]
 
 
+@with_shared_reference_profile_views
 def prepare_transport_build(
     spec: Mapping[str, object],
     *,
@@ -421,7 +494,25 @@ def _evidence(manifest: RunManifest, store: ContentStore, out: Path) -> dict:
     return inventory
 
 
-def _run(graph: Graph, registry, sources, store, resume) -> RunManifest:
+def _run(
+    graph: Graph,
+    registry,
+    sources,
+    store,
+    resume,
+    *,
+    retain_populations: Sequence[str] | None = None,
+) -> RunManifest:
+    """Run one pass of the graph.
+
+    ``retain_populations`` names the population versions the caller may read
+    from the returned manifest, as ``run_graph`` takes them: the run frees
+    every other version once its last reader has run. ``None`` keeps them all.
+    It changes no node's input, key, receipt content or cache record, and
+    manifest JSON carries no population. Wall times can still differ, as they
+    do between any two runs.
+    """
+
     used = {name for node in graph.nodes for name in node.sources}
     compiled = compile_graph(graph)
     return run_graph(
@@ -430,6 +521,7 @@ def _run(graph: Graph, registry, sources, store, resume) -> RunManifest:
         store=store,
         kernels=registry.kernels,
         resume=resume,
+        retain_populations=retain_populations,
         _population_observer=_mass_log_unchanged(compiled),
         # The observer keeps only record reprs and changes nothing.
         _population_observer_detach=False,
@@ -527,8 +619,15 @@ def execute_transport_graph(
     endpoints: Mapping[str, object],
     pending_outputs: Sequence[str] = (),
     resume: ResumePolicy = "auto",
+    spec_resource_hashes: Mapping[str, str] | None = None,
 ) -> RunManifest:
     """Run the graph's checkpoints in order and write the local outputs.
+
+    ``spec_resource_hashes``, the SHA-256 of each JSON country spec resource
+    the graph was composed from (:func:`load_transport_spec`'s
+    ``resource_hashes``), is recorded in ``build-status.json`` under
+    ``spec`` when given, so a release assembler can refuse a spec other than
+    the build's.
 
     ``require`` refuses a cold store before anything is created, and every
     checkpoint then runs with ``require``, so a partly warm store is refused
@@ -544,6 +643,7 @@ def execute_transport_graph(
     if resume not in {"auto", "require", "forbid"}:
         raise ValueError("resume must be 'auto', 'require' or 'forbid'.")
     compiled = compile_graph(graph)
+    provenance = transport_build_provenance()
     output = Path(out).resolve()
     supplied = {name: Path(path).resolve() for name, path in sources.items()}
     _check_disjoint(output, supplied)
@@ -589,14 +689,34 @@ def execute_transport_graph(
     materialize_bytes(
         graph_to_json(graph).encode("utf-8"), _destination(output, "graph.json")
     )
+    # Checkpoint and terminal passes write only their manifests' JSON, so they
+    # keep no population. The prepare pass keeps the one version the skeleton
+    # H5 is written from, and none under ``require``, which only validates the
+    # existing H5. The final pass keeps every version, because the explorer
+    # reads them and callers receive its manifest.
     for label, endpoint in checkpoints:
-        manifest = _run(through(graph, endpoint), registry, supplied, store, current)
+        manifest = _run(
+            through(graph, endpoint),
+            registry,
+            supplied,
+            store,
+            current,
+            retain_populations=(),
+        )
         materialize_bytes(
             manifest.to_json_bytes(), _destination(output, f"checkpoint-{label}.json")
         )
         current = later
 
-    prepared = _run(through(graph, prepare.id), registry, supplied, store, current)
+    version = compiled.versions[prepare.id]
+    prepared = _run(
+        through(graph, prepare.id),
+        registry,
+        supplied,
+        store,
+        current,
+        retain_populations=() if resume == "require" else (version,),
+    )
     descriptor_bytes = store.load_bytes(
         prepared.nodes[prepare.id].opaque_artifacts["export_descriptor"]
     )
@@ -613,7 +733,6 @@ def execute_transport_graph(
             "--resume require needs the skeleton H5 of the stored run."
         )
     else:
-        version = compiled.versions[prepare.id]
         _materialize_deterministic_export(
             prepared.populations[version], json.loads(descriptor_bytes), exported
         )
@@ -622,8 +741,17 @@ def execute_transport_graph(
         prepared.to_json_bytes(),
         _destination(output, "checkpoint-export-prepared.json"),
     )
+    # Drop the prepared population before the next pass starts.
+    del prepared
     for index, (label, endpoint) in enumerate(terminals):
-        manifest = _run(through(graph, endpoint), registry, supplied, store, later)
+        manifest = _run(
+            through(graph, endpoint),
+            registry,
+            supplied,
+            store,
+            later,
+            retain_populations=(),
+        )
         materialize_bytes(
             manifest.to_json_bytes(),
             _destination(output, f"checkpoint-{label}-{index}.json"),
@@ -653,7 +781,9 @@ def execute_transport_graph(
         ).encode("utf-8"),
         _destination(output, "explorer.html"),
     )
-    materialize_bytes(manifest.to_json_bytes(), _destination(output, "manifest.json"))
+    produced["run_manifest"] = materialize_bytes(
+        manifest.to_json_bytes(), _destination(output, "manifest.json")
+    )
     materialize_bytes(
         canonical_json(
             {
@@ -663,6 +793,17 @@ def execute_transport_graph(
                 "content_basis": _CONTENT_BASIS,
                 "produced": produced,
                 "not_yet_produced": list(pending_outputs),
+                **provenance,
+                **(
+                    {}
+                    if spec_resource_hashes is None
+                    else {
+                        "spec": {
+                            "country": graph.country,
+                            "resource_hashes": dict(spec_resource_hashes),
+                        }
+                    }
+                ),
             }
         ),
         _destination(output, "build-status.json"),
@@ -773,6 +914,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             endpoints=prepared.endpoints,
             pending_outputs=prepared.pending_outputs,
             resume=args.resume,
+            spec_resource_hashes=spec["resource_hashes"],
         )
     except Exception as error:
         print(f"transport build refused: {error}", file=sys.stderr)

@@ -29,7 +29,7 @@ Draft, after build 1::
     python tools/draft_uk_dense_signoff.py --run-dir <build-1> \\
       --approved-by <reviewer> --approved-on <YYYY-MM-DD> [--gate-clock <date>]
 
-It reads the build's full gate report, its signed local gate report, its
+It reads the build's full gate report, its local gate report, its
 ``*.targets.csv`` and ``*.area_support.csv`` and its Logbook row, and checks
 them against one another and against this checkout's ``gates.json``. It then
 drafts a ``release_lines: ["local"]`` entry for every signable failure, the
@@ -66,8 +66,8 @@ Verify, after build 2::
 
 It checks that build 2 stood on every in-line entry of the three registers at
 this checkout and that none was stale, dormant, premature, expired or unknown.
-It checks that no release-blocking gate failed and that the signed local report
-passes the dense release contract (the signing key must be exported). It fails
+It checks that no release-blocking gate failed and that the local report
+passes the dense release contract. It fails
 once the assembly deadline has passed and warns from two days before it. With
 ``--build-1`` it also reports whether build 2 reused build 1's solve and
 reproduced its per-row errors. With ``--draft-receipt`` it checks that the
@@ -204,7 +204,7 @@ DEADLINE_WARNING_DAYS = 2
 #: bare ``#N`` is no citation: it could number anything.
 #:
 #: The repositories a citation may name, as ``PolicyEngine/<repo>#N`` or in a
-#: GitHub URL: this project's own (``microcosm``, once ``populace``) and those
+#: GitHub URL: this project's own (``microcosm``, and its former name) and those
 #: it cites. GitHub matches owner and repository names in any case, and so
 #: does :func:`figure_free`; a name outside the list (``PolicyEngine/rows#7``)
 #: is no citation.

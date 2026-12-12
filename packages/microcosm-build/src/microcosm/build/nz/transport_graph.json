@@ -58,6 +58,11 @@
           "path": [],
           "encoding": "sha256"
         },
+        "donor_profile": {
+          "resource": "donor_profile",
+          "path": [],
+          "encoding": "json"
+        },
         "unit_rule": {
           "resource": "benefit_unit_rule",
           "path": [],
@@ -80,7 +85,8 @@
         },
         "country": "nz",
         "concept_schema_sha256": "5a55669d0447a686692911a6327ae298f19741dde29559f2654a75807878a141",
-        "seed_stream": "nz:takeup:v0"
+        "seed_stream": "nz:takeup:v0",
+        "weight_initialization": "uniform_source_household"
       }
     },
     {
@@ -444,7 +450,6 @@
           "entity": "household",
           "columns": [
             "mortgage_interest",
-            "mortgage_principal",
             "property_tax"
           ]
         }
@@ -506,12 +511,6 @@
         },
         {
           "entity": "household",
-          "column": "mortgage_principal",
-          "dtype": "float64",
-          "rewrite": true
-        },
-        {
-          "entity": "household",
           "column": "property_tax",
           "dtype": "float64",
           "rewrite": true
@@ -559,11 +558,6 @@
         {
           "entity": "household",
           "column": "mortgage_interest_cents",
-          "dtype": "int64"
-        },
-        {
-          "entity": "household",
-          "column": "mortgage_principal_cents",
           "dtype": "int64"
         },
         {
@@ -763,7 +757,6 @@
             "tenure",
             "rent",
             "mortgage_interest",
-            "mortgage_principal",
             "property_tax"
           ]
         }
@@ -1796,6 +1789,9 @@
           "columns": [
             "age",
             "region_code",
+            "partner_person_id",
+            "parent_1_person_id",
+            "parent_2_person_id",
             "take_up_seed",
             "entitled_to_new_zealand_superannuation",
             "nz_super_weekly_amount_before_tax",
@@ -1812,7 +1808,8 @@
           "entity": "household",
           "columns": [
             "household_region_code",
-            "tenure"
+            "tenure",
+            "reference_person_id"
           ]
         }
       ],
@@ -1976,6 +1973,9 @@
           "columns": [
             "age",
             "region_code",
+            "partner_person_id",
+            "parent_1_person_id",
+            "parent_2_person_id",
             "receives_nz_super",
             "receives_supported_living_payment",
             "receives_sole_parent_support",
@@ -1988,7 +1988,8 @@
           "entity": "household",
           "columns": [
             "household_region_code",
-            "tenure"
+            "tenure",
+            "reference_person_id"
           ]
         }
       ],
@@ -3342,6 +3343,21 @@
           "entity": "household",
           "column": "household_size",
           "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "census_families_type_1",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "census_families_type_2",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "census_families_type_3",
+          "dtype": "int64"
         }
       ],
       "params": {
@@ -3673,6 +3689,9 @@
             "household_region_99_owned_indicator",
             "household_region_99_not_owned_indicator",
             "household_size",
+            "census_families_type_1",
+            "census_families_type_2",
+            "census_families_type_3",
             "source_household_id"
           ]
         },
@@ -3823,7 +3842,6 @@
             "tenure",
             "rent",
             "mortgage_interest",
-            "mortgage_principal",
             "property_tax",
             "as_area",
             "as_area_alt"
@@ -4186,7 +4204,6 @@
           "entity": "household",
           "columns": [
             "mortgage_interest",
-            "mortgage_principal",
             "property_tax",
             "tenure"
           ]
@@ -4464,7 +4481,6 @@
           "columns": [
             "household_region_code",
             "mortgage_interest",
-            "mortgage_principal",
             "property_tax",
             "rent",
             "tenure"
@@ -4886,7 +4902,6 @@
             "donor_support_stratum",
             "household_region_code",
             "mortgage_interest",
-            "mortgage_principal",
             "property_tax",
             "rent",
             "source_household_id",
@@ -5159,7 +5174,6 @@
             "donor_support_stratum",
             "household_region_code",
             "mortgage_interest",
-            "mortgage_principal",
             "property_tax",
             "rent",
             "source_household_id",

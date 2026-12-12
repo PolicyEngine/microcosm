@@ -76,6 +76,10 @@ _ISSUE_454_ADDED = frozenset(
     {"NOW_OWNGRP", "NOW_HIPAID", "NOW_GRPFTYP", "NOW_GRPFTYP2", "PEMLR", "NOEMP"}
 )
 
+#: The column microcosm #38 restores for the ``relationship_inputs`` stage's
+#: unmarried-partner flag. It was never part of the #720 offline fix.
+_ISSUE_38_ADDED = frozenset({"PERRP"})
+
 #: H5 row order differs from the member's, so a positional copy would fail.
 _H5_ORDER = [3, 0, 7, 5, 1, 6, 2, 4]
 
@@ -388,9 +392,13 @@ def test_the_review_places_every_offline_fix_column_exactly_once():
     assert beyond == {"WEIND", "WEMIND"}
     assert beyond <= restored
     assert beyond.isdisjoint(_RECEIPT_720_ADDED)
-    assert (restored - beyond) | not_restored == _RECEIPT_720_ADDED | _ISSUE_454_ADDED
+    assert (restored - beyond) | not_restored == (
+        _RECEIPT_720_ADDED | _ISSUE_454_ADDED | _ISSUE_38_ADDED
+    )
     assert _ISSUE_454_ADDED <= restored
     assert _ISSUE_454_ADDED.isdisjoint(_RECEIPT_720_ADDED)
+    assert _ISSUE_38_ADDED <= restored
+    assert _ISSUE_38_ADDED.isdisjoint(_RECEIPT_720_ADDED | _ISSUE_454_ADDED)
     assert not restored & set(ASEC_CENSUS_PERSON_IDENTITY_COLUMNS)
 
 
@@ -526,8 +534,6 @@ def test_columns_left_unrestored_for_want_of_a_reader_still_have_none():
         "NOW_COV",
         "NOW_DIR",
         "NOW_MCARE",
-        "NOW_MRKS",
-        "NOW_MRKUN",
         "NOW_PCHIP",
         "NOW_PRIV",
         "NOW_PUB",
@@ -708,5 +714,106 @@ def test_pooled_unit_frame_builds_on_the_restored_columns(pool_inputs):
     frame, metadata = build_pooled_asec_unit_frame(sources, target_year=2024)
     person = frame.table("person")
     assert person["NOW_MCAID"].notna().all()
+    assert person["NOW_MRKS"].notna().all()
     assert frame.n("tax_unit") > 0
     assert all(item["census_person_columns"] for item in metadata["sources"])
+
+
+def test_reported_subsidized_marketplace_coverage_at_interview_reads_now_mrks():
+    from microcosm.build.us_runtime.cps_carried import (
+        reported_subsidized_marketplace_coverage_at_interview,
+    )
+
+    assert reported_subsidized_marketplace_coverage_at_interview(
+        pd.DataFrame({"NOW_MRKS": [1, 2, 1]})
+    ).tolist() == [True, False, True]
+    assert reported_subsidized_marketplace_coverage_at_interview(
+        pd.DataFrame({"NOW_MRKS": [1.0, 1.5, 2.0, np.nan]})
+    ).tolist() == [True, False, False, False]
+    assert reported_subsidized_marketplace_coverage_at_interview(
+        pd.DataFrame({"NOW_MRKS": pd.Series([1, 2, pd.NA], dtype="Int64")})
+    ).tolist() == [True, False, False]
+    assert reported_subsidized_marketplace_coverage_at_interview(
+        pd.DataFrame({"NOW_MRKS": ["1", "2", ""]})
+    ).tolist() == [True, False, False]
+    assert reported_subsidized_marketplace_coverage_at_interview(
+        pd.DataFrame({"NOW_MRK": [1, 1, 2]})
+    ).tolist() == [False, False, False]
+    assert (
+        reported_subsidized_marketplace_coverage_at_interview(
+            pd.DataFrame({"NOW_MRKS": pd.Series([], dtype="int64")})
+        ).tolist()
+        == []
+    )
+    with pytest.raises(ValueError, match="NOW_MRKS must carry Census ASEC"):
+        reported_subsidized_marketplace_coverage_at_interview(
+            pd.DataFrame({"NOW_MRKS": [True, False]})
+        )
+    with pytest.raises(ValueError, match="NOW_MRKS must carry Census ASEC"):
+        reported_subsidized_marketplace_coverage_at_interview(
+            pd.DataFrame({"NOW_MRKS": pd.Series([True, 2], dtype=object)})
+        )
+    with pytest.raises(ValueError, match="NOW_MRKS must carry Census ASEC"):
+        reported_subsidized_marketplace_coverage_at_interview(
+            pd.DataFrame({"NOW_MRKS": pd.Series([np.bool_(True), 2], dtype=object)})
+        )
+    with pytest.raises(ValueError, match="NOW_MRKS must carry Census ASEC"):
+        reported_subsidized_marketplace_coverage_at_interview(
+            pd.DataFrame({"NOW_MRKS": pd.to_datetime([1, 2])})
+        )
+    with pytest.raises(ValueError, match="NOW_MRKS must carry Census ASEC"):
+        reported_subsidized_marketplace_coverage_at_interview(
+            pd.DataFrame({"NOW_MRKS": pd.to_timedelta([1, 2])})
+        )
+
+
+def test_reported_unsubsidized_marketplace_coverage_at_interview_reads_now_mrkun_and_falls_back():
+    from microcosm.build.us_runtime.cps_carried import (
+        reported_unsubsidized_marketplace_coverage_at_interview,
+    )
+
+    assert reported_unsubsidized_marketplace_coverage_at_interview(
+        pd.DataFrame({"NOW_MRKUN": [1, 2, 1]})
+    ).tolist() == [True, False, True]
+    assert reported_unsubsidized_marketplace_coverage_at_interview(
+        pd.DataFrame(
+            {
+                "NOW_MRKUN": [1.0, 2.0, np.nan, np.nan],
+                "has_marketplace_health_coverage_at_interview": [
+                    False,
+                    True,
+                    True,
+                    True,
+                ],
+                "NOW_MRKS": [2.0, 2.0, 2.0, 1.0],
+            }
+        )
+    ).tolist() == [True, False, True, False]
+    assert reported_unsubsidized_marketplace_coverage_at_interview(
+        pd.DataFrame(
+            {
+                "NOW_MRK": [1, 1, 2],
+                "NOW_MRKS": [2, 1, 2],
+            }
+        )
+    ).tolist() == [True, False, False]
+    # Mixed-schema pooled rows: missing NOW_MRK falls back row-wise to the
+    # canonical Marketplace flag instead of dropping the anchor.
+    assert reported_unsubsidized_marketplace_coverage_at_interview(
+        pd.DataFrame(
+            {
+                "NOW_MRKUN": [np.nan, np.nan, np.nan],
+                "NOW_MRK": [np.nan, 2.0, 1.0],
+                "has_marketplace_health_coverage_at_interview": [True, True, False],
+                "NOW_MRKS": [2.0, 2.0, 2.0],
+            }
+        )
+    ).tolist() == [True, False, True]
+    with pytest.raises(ValueError, match="NOW_MRKUN must carry Census ASEC"):
+        reported_unsubsidized_marketplace_coverage_at_interview(
+            pd.DataFrame({"NOW_MRKUN": [True, False]})
+        )
+    with pytest.raises(ValueError, match="NOW_MRKUN must carry Census ASEC"):
+        reported_unsubsidized_marketplace_coverage_at_interview(
+            pd.DataFrame({"NOW_MRKUN": pd.to_datetime([1, 2])})
+        )

@@ -30,10 +30,12 @@ The formula (:data:`US_FISCAL_TARGET_LOSS_WEIGHTING`):
 Row mappings:
 
 - :data:`US_FISCAL_TARGET_LOSS_ROW_MAPPING` reads the ledger compiler's
-  target metadata: ``measure_mode`` and ``source_measure_id`` for the basis,
-  and ``ledger_geography_level``, ``state_fips``, the filter and the other
+  target metadata: ``ledger_measure_unit`` for the basis (``measure_mode``
+  and ``source_measure_id`` for a row with no ledger unit), and
+  ``ledger_geography_level``, ``state_fips``, the filter and the other
   semantic metadata for the concept key. It is the national release's
-  mapping, moved here unchanged. Its district key does read two labels the
+  mapping, moved here unchanged, except that since microcosm#1760 a ledger
+  row's unit gives its basis. Its district key does read two labels the
   ledger compiler stamps on every row, ``ledger_fact_label`` and
   ``ledger_layout_groupby_value_label``, which name the district, so each
   compiled district row is its own group under it (measured in
@@ -42,9 +44,8 @@ Row mappings:
   ACS local-area surface explicitly and refuses any row it cannot classify:
   a row must be a ledger-compiled row (any family; on the surface, SNAP,
   Medicaid and SOI) or a Census ladder population row. Ledger rows take the
-  national basis rule, which must agree with their ``ledger_measure_unit``
-  unless :data:`ACS_LOCAL_LEDGER_BASIS_OVERRIDES` names the measure. The Census ladder
-  population rows (``pop_state_*``, ``pop_cd_*``), which carry no ledger
+  basis of their ``ledger_measure_unit``, as under the national mapping. The
+  Census ladder population rows (``pop_state_*``, ``pop_cd_*``), which carry no ledger
   metadata, are counts, as the national release's Census population targets
   are. Each state's ``pop_cd_*`` rows share one concept budget. District SOI
   rows take the national district key without the metadata that names the
@@ -66,11 +67,45 @@ from typing import Any
 
 import numpy as np
 
+from microcosm.build.cross_grain import PARENT_KEY, VALUE_BEFORE_KEY
+from microcosm.build.ledger_cells import ALSO_GIVEN_BY_KEY
+from microcosm.calibrate.target_loss_rules import (
+    TargetLossRows,
+    TargetWeightRule,
+    apply_family_multipliers,
+    budget_group_weights,
+    budget_groups,
+    target_loss_weights_for_rule,
+    value_basis_weights,
+)
+
+from .target_sets import us_target_level
+
 #: The loss formula's identifier, recorded in release diagnostics.
 US_FISCAL_TARGET_LOSS_WEIGHTING = (
     "sqrt_value_concept_budget_weighted_mape_50_50_amount_count_target_scale_cap_100pct"
 )
 US_FISCAL_TARGET_VALUE_WEIGHT_POWER = 0.5
+#: The US releases' declaration of the formula above: the shared rule
+#: (:mod:`microcosm.calibrate.target_loss_rules`) and its parameters. The row
+#: mapping says what each row is; the arithmetic is the shared rule's
+#: (microcosm#1729).
+US_FISCAL_TARGET_WEIGHT_RULE = TargetWeightRule(
+    "sqrt_value_concept_budget",
+    {"value_power": US_FISCAL_TARGET_VALUE_WEIGHT_POWER},
+)
+#: The weight rules the ACS local-area release may run under, by name. The
+#: first is its default and the only one any build has used. The second is
+#: the shared level and family rule, which gives each geography level one
+#: equal share of the loss; it changes the weights, so a build must ask for it
+#: by name.
+US_ACS_LOCAL_TARGET_WEIGHT_RULE = "concept_budget"
+US_ACS_LOCAL_TARGET_WEIGHT_RULES: Mapping[str, TargetWeightRule] = {
+    US_ACS_LOCAL_TARGET_WEIGHT_RULE: US_FISCAL_TARGET_WEIGHT_RULE,
+    "level_family_equal_sqrt_count": TargetWeightRule(
+        "level_family_equal", {"count_power": 0.5}
+    ),
+}
 #: Metadata that identifies a target's place, record or reconciliation rather
 #: than its concept. The concept-budget key of a congressional-district target
 #: ignores it, so that the districts of one concept in one state share one
@@ -96,6 +131,9 @@ US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS = frozenset(
         "hierarchy_reconciliation_method",
         "hierarchy_reconciliation_rule",
         "ledger_aggregate_fact_key",
+        # The other facts that a kept target of one cell stands for: provenance,
+        # not concept.
+        ALSO_GIVEN_BY_KEY,
         "ledger_dimension_set_key",
         "ledger_fact_key",
         "ledger_geography_id",
@@ -130,14 +168,21 @@ def target_loss_weights_from_rows(
     concept_budget_keys: Sequence[Hashable],
     families: Sequence[str | None],
     family_multipliers: Mapping[str, float] | None = None,
+    *,
+    rule: TargetWeightRule = US_FISCAL_TARGET_WEIGHT_RULE,
+    levels: Sequence[str] | None = None,
 ) -> np.ndarray:
     """Steps 2-6 of the formula, over row-aligned per-target inputs.
 
+    The arithmetic is the shared rule ``rule`` names, by default
+    :data:`US_FISCAL_TARGET_WEIGHT_RULE`. ``levels`` is each row's geography
+    level, which only a rule that balances across levels reads.
+
     Returns float64 weights, row-aligned with the inputs. With at least one
-    row they are positive and of mean 1, given positive finite multipliers
-    whose products stay within float64 range (the CLI parser admits only
-    positive finite ones; this function, like the national helper it came
-    from, does not check them).
+    row they are positive, and of mean 1 under the default rule, given
+    positive finite multipliers whose products stay within float64 range (the
+    CLI parser admits only positive finite ones; this function, like the
+    national helper it came from, does not check them).
     """
 
     n_rows = len(values)
@@ -147,49 +192,30 @@ def target_loss_weights_from_rows(
             f"{n_rows} values, {len(bases)} bases, "
             f"{len(concept_budget_keys)} concept keys, {len(families)} families."
         )
-    basis_array = np.asarray(list(bases), dtype=object)
-    weights = _concept_budget_weights(
-        _value_basis_weights(values, basis_array), concept_budget_keys
+    rows = TargetLossRows(
+        values=values,
+        levels=levels,
+        families=families,
+        bases=bases,
+        groups=concept_budget_keys,
     )
-    unique_bases = sorted(set(basis_array.tolist()))
-    if not unique_bases:
+    weights = target_loss_weights_for_rule(rows, rule.with_family_multipliers(None))
+    if not family_multipliers or not n_rows:
         return weights
-    basis_total = len(weights) / len(unique_bases)
-    for basis in unique_bases:
-        mask = basis_array == basis
-        current_total = weights[mask].sum()
-        if current_total > 0:
-            weights[mask] *= basis_total / current_total
-    weights = weights / weights.mean()
-    if not family_multipliers:
-        return weights
-    family_array = np.asarray(list(families), dtype=object)
-    for family, multiplier in sorted(family_multipliers.items()):
-        mask = family_array == family
-        if not mask.any():
+    present = set(families)
+    for family in sorted(family_multipliers):
+        if family not in present:
             raise ValueError(
                 f"--target-family-loss-multiplier family {family!r} matches "
                 "no compiled target."
             )
-        weights[mask] *= multiplier
-    return weights / weights.mean()
+    return apply_family_multipliers(weights, families, family_multipliers)
 
 
 def _value_basis_weights(values: Sequence[float], bases: np.ndarray) -> np.ndarray:
     """Step 2: ``max(|value|, 1) ** 0.5`` over its basis mean."""
 
-    weights = np.ones(len(bases), dtype=np.float64)
-    magnitudes = np.asarray(
-        [max(abs(float(value)), 1.0) for value in values],
-        dtype=np.float64,
-    )
-    raw_weights = magnitudes**US_FISCAL_TARGET_VALUE_WEIGHT_POWER
-    for basis in sorted(set(bases.tolist())):
-        mask = bases == basis
-        mean_value = raw_weights[mask].mean()
-        if mean_value > 0:
-            weights[mask] = raw_weights[mask] / mean_value
-    return weights
+    return value_basis_weights(values, bases, power=US_FISCAL_TARGET_VALUE_WEIGHT_POWER)
 
 
 def _concept_budget_weights(
@@ -197,13 +223,7 @@ def _concept_budget_weights(
 ) -> np.ndarray:
     """Step 3: each group sums to its largest member's weight."""
 
-    for indices in concept_budget_groups(concept_budget_keys):
-        group_weights = weights[indices]
-        group_total = float(group_weights.sum())
-        group_budget = float(group_weights.max(initial=0.0))
-        if group_total > 0 and group_budget > 0:
-            weights[indices] *= group_budget / group_total
-    return weights
+    return budget_group_weights(weights, concept_budget_keys)
 
 
 def concept_budget_groups(
@@ -211,10 +231,7 @@ def concept_budget_groups(
 ) -> list[list[int]]:
     """Row indices sharing each concept-budget key, in first-row order."""
 
-    group_indices: dict[Hashable, list[int]] = {}
-    for index, key in enumerate(concept_budget_keys):
-        group_indices.setdefault(key, []).append(index)
-    return list(group_indices.values())
+    return budget_groups(concept_budget_keys)
 
 
 # ---------------------------------------------------------------------------
@@ -242,7 +259,20 @@ class TargetLossRowMapping:
 
 
 def fiscal_target_value_basis(spec) -> str:
+    """``"count"`` or ``"amount"``: a ledger row's unit, else the name rules.
+
+    A ledger-compiled row's ``ledger_measure_unit`` is its basis. The name
+    rules classify the rows that carry no ledger unit. On the pinned feed they
+    agree with the unit of every ledger row but one measure: the filer count
+    (``tax_filer_individual_count``, individuals on returns) is a count in
+    ``sum`` mode with no "return" in its id, so they would file it as an
+    amount (microcosm#1760).
+    """
+
     metadata = spec.metadata
+    unit_basis = LEDGER_MEASURE_UNIT_BASIS.get(metadata.get("ledger_measure_unit", ""))
+    if unit_basis is not None:
+        return unit_basis
     measure_mode = metadata.get("measure_mode", "")
     source_measure_id = metadata.get("source_measure_id", "")
     if measure_mode in {
@@ -324,10 +354,10 @@ ACS_LOCAL_POPULATION_PREFIXES: Mapping[str, tuple[str, int]] = {
 #:   :data:`US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS` does not list them,
 #:   so under the national mapping every compiled district row is its own
 #:   group; the national mapping is kept as it is here.
-#: - ``state_cd_cd_file_value``: the district file's own value of the row,
-#:   which the ``state_cd`` rebase (``tools/us_acs_local_cd_surface.py``)
-#:   stamps before rescaling it. The rebase's block-level stamps (parent,
-#:   basis, factor, file state sum) are equal across a block and may stay.
+#: - ``cross_grain_value_before``: the district file's own value of the row,
+#:   which the shared cross-grain operator's pass stamps when it divides the
+#:   state row among the districts. The pass's block-level stamps (parent,
+#:   control, factor) are equal across a block and may stay.
 #:
 #: :func:`validate_acs_local_concept_groups` refuses a surface where any other
 #: per-district key splits a reconciliation block.
@@ -335,33 +365,18 @@ ACS_LOCAL_PER_DISTRICT_METADATA = frozenset(
     {
         "ledger_fact_label",
         "ledger_layout_groupby_value_label",
-        "state_cd_cd_file_value",
+        VALUE_BEFORE_KEY,
     }
 )
 US_ACS_LOCAL_CONCEPT_METADATA_EXCLUSIONS = (
     US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS | ACS_LOCAL_PER_DISTRICT_METADATA
 )
-#: Ledger measures whose national basis rule disagrees with their ledger unit,
-#: and the basis the ACS local mapping gives them, with the reason. Any other
-#: disagreement is refused.
-ACS_LOCAL_LEDGER_BASIS_OVERRIDES: Mapping[str, tuple[str, str]] = {
-    "tax_filer_individual_count": (
-        COUNT_BASIS,
-        "Individuals on returns (ledger unit count). The national rule files it "
-        "as an amount: its measure_mode is sum and its id has no 'return'. Only "
-        "district rows carry it (the compiler drops it at state and national "
-        "geography); on the pinned feed only the --soi-mode full surface has "
-        "them (445 rows).",
-    ),
-}
-#: The ledger's unit for a measure, and the basis that unit implies.
+#: The ledger's unit for a measure, and the basis that unit implies. Both row
+#: mappings read it (:func:`fiscal_target_value_basis`).
 LEDGER_MEASURE_UNIT_BASIS: Mapping[str, str] = {
     "count": COUNT_BASIS,
     "usd": AMOUNT_BASIS,
 }
-#: The metadata the national basis rule reads; a ledger row lacking either
-#: would fall to "amount" by default, so the ACS local mapping refuses it.
-_LEDGER_BASIS_KEYS = ("measure_mode", "source_measure_id")
 
 
 def acs_local_population_geography(spec) -> tuple[str, str] | None:
@@ -399,43 +414,27 @@ def acs_local_population_geography(spec) -> tuple[str, str] | None:
 
 
 def acs_local_target_value_basis(spec) -> str:
-    """The basis of one ACS local target, classified explicitly."""
+    """The basis of one ACS local target, classified explicitly.
+
+    A Census ladder population row is a count. A ledger row takes the basis
+    of its ``ledger_measure_unit``, as under the national mapping. Any other
+    row, or a unit with no basis, is refused.
+    """
 
     if acs_local_population_geography(spec) is not None:
         return COUNT_BASIS
-    metadata = spec.metadata
-    unit = metadata.get("ledger_measure_unit")
+    unit = spec.metadata.get("ledger_measure_unit")
     if unit is None:
         raise ValueError(
             f"{spec.name} ({spec.family}): the ACS local loss weights classify "
             "ledger-compiled rows and Census ladder population rows only; "
             "this row is neither (it has no ledger_measure_unit)."
         )
-    expected = LEDGER_MEASURE_UNIT_BASIS.get(unit)
-    if expected is None:
+    basis = LEDGER_MEASURE_UNIT_BASIS.get(unit)
+    if basis is None:
         raise ValueError(
             f"{spec.name}: ledger_measure_unit {unit!r} has no loss basis "
             f"(known: {sorted(LEDGER_MEASURE_UNIT_BASIS)})."
-        )
-    missing = [key for key in _LEDGER_BASIS_KEYS if key not in metadata]
-    if missing:
-        raise ValueError(
-            f"{spec.name}: a ledger row needs {missing} to take the national "
-            "loss basis."
-        )
-    override = ACS_LOCAL_LEDGER_BASIS_OVERRIDES.get(metadata["source_measure_id"])
-    if override is not None:
-        if override[0] != expected:
-            raise ValueError(
-                f"{spec.name}: the basis override {override[0]!r} disagrees "
-                f"with its ledger_measure_unit {unit!r}."
-            )
-        return override[0]
-    basis = fiscal_target_value_basis(spec)
-    if basis != expected:
-        raise ValueError(
-            f"{spec.name}: the national loss basis says {basis!r} but its "
-            f"ledger_measure_unit {unit!r} says {expected!r}."
         )
     return basis
 
@@ -526,7 +525,7 @@ def validate_acs_local_concept_groups(
       per-district metadata key reaching the key would split them into one
       group per district, whatever the SOI mode.
     - Each ``state_cd`` reconciliation block (the district rows sharing one
-      ``state_cd_parent_target_name``) must be exactly one concept group, and
+      ``cross_grain_parent``) must be exactly one concept group, and
       no group may hold two blocks.
     - Each district group must lie in one state.
     """
@@ -548,7 +547,7 @@ def validate_acs_local_concept_groups(
             continue
         states_of_group.setdefault(key, set()).add(str(metadata.get("state_fips")))
         groups_of_identity.setdefault(district_concept_identity(spec), set()).add(key)
-        parent = metadata.get("state_cd_parent_target_name")
+        parent = metadata.get(PARENT_KEY)
         if parent:
             group_of_parent.setdefault(str(parent), set()).add(key)
             parent_of_group.setdefault(key, set()).add(str(parent))
@@ -608,8 +607,15 @@ def target_loss_weights(
     family_multipliers: Mapping[str, float] | None = None,
     *,
     row_mapping: TargetLossRowMapping = US_FISCAL_TARGET_LOSS_ROW_MAPPING,
+    rule: TargetWeightRule = US_FISCAL_TARGET_WEIGHT_RULE,
 ) -> np.ndarray:
-    """The formula's weights for ``specs``, row-aligned, under one mapping."""
+    """The weights ``rule`` gives ``specs``, row-aligned, under one mapping.
+
+    The mapping says what each row is (its basis and its concept budget
+    group); its level is :func:`target_geography_level`. ``rule`` is the
+    shared rule that turns those into weights, by default the formula of the
+    module docstring.
+    """
 
     specs = tuple(specs)
     bases = [row_mapping.value_basis(spec) for spec in specs]
@@ -622,6 +628,8 @@ def target_loss_weights(
         keys,
         [spec.family for spec in specs],
         family_multipliers,
+        rule=rule,
+        levels=[target_geography_level(spec) for spec in specs],
     )
 
 
@@ -653,9 +661,23 @@ def fiscal_target_concept_budget_weights(registry) -> np.ndarray:
     )
 
 
+def acs_local_target_weight_rule(name: str) -> TargetWeightRule:
+    """The ACS local release's declared weight rule of that name."""
+
+    try:
+        return US_ACS_LOCAL_TARGET_WEIGHT_RULES[name]
+    except KeyError:
+        raise ValueError(
+            "the ACS local target weight rule must be one of "
+            f"{sorted(US_ACS_LOCAL_TARGET_WEIGHT_RULES)}, got {name!r}."
+        ) from None
+
+
 def us_acs_local_target_loss_weights(
     specs: Iterable[Any],
     family_multipliers: Mapping[str, float] | None = None,
+    *,
+    rule: str = US_ACS_LOCAL_TARGET_WEIGHT_RULE,
 ) -> np.ndarray:
     """The ACS local release's weights for its training target specs."""
 
@@ -669,6 +691,7 @@ def us_acs_local_target_loss_weights(
         specs,
         family_multipliers,
         row_mapping=US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING,
+        rule=acs_local_target_weight_rule(rule),
     )
 
 
@@ -736,14 +759,14 @@ def target_loss_weights_sha256(names: Sequence[str], weights: np.ndarray) -> str
 
 
 def target_geography_level(spec) -> str:
-    """A spec's geography level for summaries (ledger or ladder metadata)."""
+    """A spec's geography level, by the level rule of ``us/spec/target_sets.yaml``.
 
-    metadata = spec.metadata
-    return str(
-        metadata.get("ledger_geography_level")
-        or metadata.get("geography_level")
-        or "unspecified"
-    )
+    The declared target sets place a target by the same rule
+    (:func:`~.target_sets.us_target_level`), so a US target has one level in
+    the selection, in the loss weights and in the summaries.
+    """
+
+    return us_target_level(spec)
 
 
 def target_loss_weight_distribution(
