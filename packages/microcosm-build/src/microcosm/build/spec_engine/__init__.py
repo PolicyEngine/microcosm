@@ -88,6 +88,7 @@ from .schemas import SchemaRegistry, load_schema_registry
 from .seeds import (
     F0_SEED_PROTOCOLS,
     LEGACY_V1_1_PROTOCOL,
+    LEGACY_V1_2_PROTOCOL,
     LEGACY_V1_PROTOCOL,
     DrawSiteProtocol,
     KernelAttestation,
@@ -120,6 +121,7 @@ __all__ = [
     "KernelRegistry",
     "KernelAttestation",
     "LEGACY_V1_1_PROTOCOL",
+    "LEGACY_V1_2_PROTOCOL",
     "LEGACY_V1_PROTOCOL",
     "LegacyFieldDiff",
     "LegacyPayloadMismatchError",

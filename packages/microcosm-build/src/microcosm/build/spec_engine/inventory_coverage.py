@@ -381,12 +381,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8",
     "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": 'a7a8b93e626b4ad2ee23f2998e0d6ada3c458719e76ded287e7e793af91e1ac2',
+    "full_checkpoint": 'af4778c31797460d2335a8b6e3aedd562e725039e13248c519d70e8c3ba0ae2c',
     "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
     "graph_nodes": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": 'c68a441dfdcd1d2ae222ef1928681b4ad057101e74e23eba365c528788b0461e',
+    "late_resource_semantics": 'ea7a51f2bb5f75e36bfb3deabe578dbe5081d599c817516c68d9febc8b6a82cc',
     "late_schedule": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -484,11 +484,11 @@ EXPECTED_HASHES = {
     # Counting a head's own children within person_household_id, not PH_SEQ,
     # moves both again: scf_wealth's and scf_auto_loans' attested bytes change,
     # and so do their draws for households whose PH_SEQ repeats.
-    "seed_map": 'cc310e7940101daf898b7d4f679fa2ae5f87687b6e58d5738b0dd863ce5c23a6',
-    "seed_protocol": '5059af0c9a6658bc53078cf5fec16d99ceb2f252629eef865f25b3e345aa37b5',
-    "source_manifest": 'd1f361305e1ee562eb861c4ddb61deb7a6a2ddd3673096f1f3add642141adafb',
+    "seed_map": '8c30c1851d19ccd54c5c320545f17882d9e987125fa206c2cc3ba3e7e975303a',
+    "seed_protocol": '95e8d65c01f40cd8087d48fb1406991b05ac4300a5a92e8e55248fe6717a11a4',
+    "source_manifest": '41de1775124ce42812fb816490da7c73241aed2c50def790d40b61b31655cf14',
     "take_up": 'a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab',
-    "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
+    "tail": 'cb782c95569eeedf667ebabd2dcffbbb8dfffe3f25ae3e663490948d52ef7d4e',
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1
@@ -568,7 +568,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
-    "tail_control_fields": 939,
+    "tail_control_fields": 923,
     "take_up_pipeline_steps": 37,
     "take_up_programs": 24,
     "typed_artifacts": 84,
@@ -1537,7 +1537,7 @@ def build_inventory_coverage(
     add(
         "capital_gains_tail_contract_exact",
         clauses={
-            "tail terminal field count differs": tail_count == 939,
+            "tail terminal field count differs": tail_count == 923,
             "resolved calibration tails differ": _json_equal(
                 legacy.get("calibration_tail_contracts"),
                 expected_legacy["calibration_tail_contracts"],
@@ -1565,7 +1565,7 @@ def build_inventory_coverage(
             "legacy_adapter.stacked_checkpoint_static_components",
         ),
         observed={"terminal_fields": tail_count, "sha256": sha256_json(tail_bundle)},
-        expected={"terminal_fields": 939, "sha256": EXPECTED_HASHES["tail"]},
+        expected={"terminal_fields": 923, "sha256": EXPECTED_HASHES["tail"]},
     )
 
     add(
@@ -1866,7 +1866,7 @@ def build_inventory_coverage(
         "seed_protocol_header_streams_exact",
         clauses={
             "seed protocol id differs": compiled.seed_stream_map.protocol_id
-            == "legacy-v1.1",
+            == "legacy-v1.2",
             "seed implementation id differs": compiled.seed_stream_map.implementation_id
             == protocol.implementation_id,
             "seed implementation digest differs": compiled.seed_stream_map.implementation_sha256
@@ -1882,7 +1882,7 @@ def build_inventory_coverage(
             "implementation_sha256": protocol.implementation_sha256,
         },
         expected={
-            "protocol": "legacy-v1.1",
+            "protocol": "legacy-v1.2",
             "streams": list(EXPECTED_SEED_STREAMS),
             "implementation_sha256": EXPECTED_HASHES["seed_protocol"],
         },

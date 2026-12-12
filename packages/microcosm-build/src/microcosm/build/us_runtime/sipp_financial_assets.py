@@ -581,7 +581,14 @@ def _recipient_is_married(person: pd.DataFrame) -> np.ndarray:
 
 
 def _household_head_mask(person: pd.DataFrame) -> np.ndarray:
-    household = pd.to_numeric(person[_HOUSEHOLD_ID_COLUMN], errors="coerce").to_numpy()
+    # Group by the ids' values without a numeric cast: pd.to_numeric promotes
+    # mixed object ids to float64, which merges ids past 2**53 (microcosm#49).
+    household = pd.factorize(person[_HOUSEHOLD_ID_COLUMN])[0]
+    if (household < 0).any():
+        # factorize gives every missing id one code, which would pool them.
+        raise ValueError(
+            f"SIPP financial-asset recipients have a missing {_HOUSEHOLD_ID_COLUMN!r}."
+        )
     if "A_LINENO" in person.columns:
         line = (
             pd.to_numeric(person["A_LINENO"], errors="coerce").fillna(9_999).to_numpy()
@@ -604,7 +611,11 @@ def recipient_household_snap_reported(person: pd.DataFrame) -> np.ndarray:
 
     The SPM-unit reading is the take-up anchor's (positive annual
     ``SPM_SNAPSUB``); a household reports when any of its SPM units does,
-    matching the donor's household-level ``RSNAP_YRYN`` flag.
+    matching the donor's household-level ``RSNAP_YRYN`` flag. SPM units are
+    grouped by their ids' values, so ids past 2**53 stay apart. A person with
+    a missing SPM id belongs to no unit, so their own ``SPM_SNAPSUB`` counts
+    for no unit; they still read as reporting when another unit in their
+    household reports.
     """
 
     from microcosm.build.us_runtime.cps_carried import (
@@ -616,6 +627,13 @@ def recipient_household_snap_reported(person: pd.DataFrame) -> np.ndarray:
             "Household SNAP receipt requires the person column "
             f"{_HOUSEHOLD_ID_COLUMN!r}."
         )
+    if "person_spm_unit_id" in person.columns:
+        # The shared helper's groupby can rebuild mixed object ids as a
+        # float64 index, which merges ids past 2**53 and breaks the map below
+        # (microcosm#49). Group by value codes instead; a missing id keeps
+        # NaN rather than code -1, so missing ids are not pooled into a unit.
+        codes = pd.factorize(person["person_spm_unit_id"])[0]
+        person = person.assign(person_spm_unit_id=np.where(codes >= 0, codes, np.nan))
     by_unit = reported_snap_receipt_by_spm_unit(person)
     person_reports = (
         person["person_spm_unit_id"].map(by_unit).fillna(False).astype(bool)

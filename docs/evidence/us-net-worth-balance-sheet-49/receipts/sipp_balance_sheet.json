@@ -1,0 +1,581 @@
+{
+ "december_person_rows": 39513,
+ "th_columns_not_constant_within_household": {
+  "THDEBT_AST": 42,
+  "THDEBT_BUS": 3,
+  "THDEBT_CC": 22,
+  "THDEBT_ED": 15,
+  "THDEBT_HOME": 19,
+  "THDEBT_OT": 11,
+  "THDEBT_RE": 2,
+  "THDEBT_SEC": 27,
+  "THDEBT_USEC": 37,
+  "THDEBT_VEH": 17,
+  "THEQ_BUS": 8,
+  "THEQ_HOME": 29,
+  "THEQ_RE": 2,
+  "THEQ_RENT": 4,
+  "THEQ_VEH": 38,
+  "THNETWORTH": 45,
+  "THVAL_AST": 45,
+  "THVAL_BANK": 45,
+  "THVAL_BOND": 1,
+  "THVAL_BUS": 9,
+  "THVAL_ESAV": 4,
+  "THVAL_HOME": 28,
+  "THVAL_OTH": 11,
+  "THVAL_RE": 2,
+  "THVAL_RENT": 4,
+  "THVAL_RET": 27,
+  "THVAL_RMU": 45,
+  "THVAL_STMF": 9,
+  "THVAL_VEH": 38
+ },
+ "households_with_reference_person": 17540,
+ "households_total": 17646,
+ "households_with_multiple_reference_rows": 43,
+ "missing_th_networth_rows": 0,
+ "households_checked": 17532,
+ "identities": {
+  "networth_eq_ast_minus_debt": {
+   "max_abs": 0.0,
+   "share_rows_over_1": 0.0
+  },
+  "ast_eq_sum_11": {
+   "max_abs": 50000.0,
+   "share_rows_over_1": 0.0014259639516313028
+  },
+  "ast_eq_sum_11_plus_rmu": {
+   "max_abs": 202000.0,
+   "share_rows_over_1": 0.9895049053159937
+  },
+  "debt_eq_sec_plus_usec": {
+   "max_abs": 0.0,
+   "share_rows_over_1": 0.0
+  },
+  "sec_eq_sum_5": {
+   "max_abs": 14000.0,
+   "share_rows_over_1": 0.0003992699064567648
+  },
+  "usec_eq_cc_ed_ot": {
+   "max_abs": 1172000.0,
+   "share_rows_over_1": 0.13010495094684008
+  },
+  "usec_eq_cc_ed_ot_plus_med": {
+   "max_abs": 318000.0,
+   "share_rows_over_1": 0.0013118868355007985
+  },
+  "usec_eq_cc_ed_ot_plus_reference_person_med": {
+   "max_abs": 930000.0,
+   "share_rows_over_1": 0.0513347022587269
+  },
+  "eq_HOME": {
+   "max_abs": 0.0,
+   "share_rows_over_1": 0.0
+  },
+  "eq_VEH": {
+   "max_abs": 0.0,
+   "share_rows_over_1": 0.0
+  },
+  "eq_RENT": {
+   "max_abs": 0.0,
+   "share_rows_over_1": 0.0
+  },
+  "eq_RE": {
+   "max_abs": 0.0,
+   "share_rows_over_1": 0.0
+  },
+  "eq_BUS": {
+   "max_abs": 0.0,
+   "share_rows_over_1": 0.0
+  },
+  "bank_eq_person_sum": {
+   "max_abs": 140700.0,
+   "share_rows_over_1": 0.005589778690394707
+  },
+  "stmf_eq_person_sum": {
+   "max_abs": 2950000.0,
+   "share_rows_over_1": 0.0006844626967830253
+  },
+  "bond_eq_person_sum": {
+   "max_abs": 20000.0,
+   "share_rows_over_1": 0.0002851927903262606
+  }
+ },
+ "signed_columns_min": {
+  "THEQ_BUS": -10299999.0,
+  "THEQ_HOME": -1050000.0,
+  "THEQ_RE": -942000.0,
+  "THEQ_RENT": -2100000.0,
+  "THEQ_VEH": -94900.0,
+  "THNETWORTH": -9303200.0
+ },
+ "sipp_net_worth": {
+  "households_millions": 134.61296489451186,
+  "quantiles": {
+   "p1": -109000.0,
+   "p5": -13870.0,
+   "p10": 0.0,
+   "p25": 17365.0,
+   "p50": 174360.0,
+   "p75": 612260.0,
+   "p90": 1595001.0,
+   "p95": 2929700.0,
+   "p99": 7547580.0,
+   "p99.9": 25523395.0
+  },
+  "share_negative": 0.09397397332056716,
+  "share_zero": 0.0180749426314753,
+  "share_above_1m": 0.16424263955055907,
+  "share_above_10m": 0.005963818621086328,
+  "weighted_mean": 688798.630600406,
+  "total_trillions": 92.72122588040028,
+  "top_1pct": 0.2259877437168703,
+  "top_10pct": 0.6356795946948339,
+  "bottom_50pct": 0.021565265664405114,
+  "max": 87746150.0
+ },
+ "sipp_liquid_vs_nw": {
+  "share_liquid_gt_nw": 0.11943641198011964,
+  "share_liquid_gt_nw_and_nw_positive": 0.025356193193318177
+ },
+ "sipp_component_totals_billions": {
+  "THDEBT_AST": 16206.78637053861,
+  "THDEBT_BUS": 1488.1276528101293,
+  "THDEBT_CC": 460.95283885022326,
+  "THDEBT_ED": 993.365245290707,
+  "THDEBT_HOME": 9818.816918337387,
+  "THDEBT_OT": 284.7913451067573,
+  "THDEBT_RE": 697.1399951310002,
+  "THDEBT_RENT": 1252.4586389360284,
+  "THDEBT_SEC": 14155.224693257927,
+  "THDEBT_USEC": 2051.561677280681,
+  "THDEBT_VEH": 899.3200596599727,
+  "THEQ_BUS": 12676.57789307821,
+  "THEQ_HOME": 24210.87935887215,
+  "THEQ_RE": 2917.647784007706,
+  "THEQ_RENT": 3868.856374953449,
+  "THEQ_VEH": 2122.4175530508555,
+  "THNETWORTH": 92721.22588040028,
+  "THVAL_AST": 108928.0122509389,
+  "THVAL_BANK": 7307.424142932919,
+  "THVAL_BOND": 1143.8820873738516,
+  "THVAL_BUS": 14164.705545888342,
+  "THVAL_ESAV": 303.05079319931184,
+  "THVAL_HOME": 34029.696277209536,
+  "THVAL_OTH": 3948.0428664345586,
+  "THVAL_RE": 3614.787779138706,
+  "THVAL_RENT": 5121.315013889477,
+  "THVAL_RET": 25932.28063742668,
+  "THVAL_RMU": 300.89794208644764,
+  "THVAL_STMF": 10344.998785311305,
+  "THVAL_VEH": 3021.737612710828
+ },
+ "sipp_component_nonzero_share": {
+  "THDEBT_AST": 0.7165279363402692,
+  "THDEBT_BUS": 0.03499376398466394,
+  "THDEBT_CC": 0.3937840436793734,
+  "THDEBT_ED": 0.15968651510740092,
+  "THDEBT_HOME": 0.3549691362295495,
+  "THDEBT_OT": 0.07823330704506425,
+  "THDEBT_RE": 0.02251888412359631,
+  "THDEBT_RENT": 0.03132809575036173,
+  "THDEBT_SEC": 0.5274184329688127,
+  "THDEBT_USEC": 0.5193382012430254,
+  "THDEBT_VEH": 0.3115913838114628,
+  "THEQ_BUS": 0.1405862557020438,
+  "THEQ_HOME": 0.6113878536970545,
+  "THEQ_RE": 0.07166575201164269,
+  "THEQ_RENT": 0.05993660452507492,
+  "THEQ_VEH": 0.8199898160278138,
+  "THNETWORTH": 0.9819250573685246,
+  "THVAL_AST": 0.9770788405049387,
+  "THVAL_BANK": 0.9398250517145069,
+  "THVAL_BOND": 0.08287821450699774,
+  "THVAL_BUS": 0.1438231460886619,
+  "THVAL_ESAV": 0.044282585757914314,
+  "THVAL_HOME": 0.613948610772716,
+  "THVAL_OTH": 0.21528073486162036,
+  "THVAL_RE": 0.07268321609045138,
+  "THVAL_RENT": 0.060315300426958124,
+  "THVAL_RET": 0.5914932499110376,
+  "THVAL_RMU": 0.9878527659685811,
+  "THVAL_STMF": 0.2591918428387058,
+  "THVAL_VEH": 0.8212857052389713
+ },
+ "scf_net_worth": {
+  "households_millions": 131.3063893834636,
+  "quantiles": {
+   "p1": -76699.99999999999,
+   "p5": -9800.0,
+   "p10": 450.0,
+   "p25": 27000.0,
+   "p50": 192700.0,
+   "p75": 659000.0,
+   "p90": 1936899.9999999998,
+   "p95": 3795600.0,
+   "p99": 13615400.0,
+   "p99.9": 62125129.99999999
+  },
+  "share_negative": 0.07542920228510855,
+  "share_zero": 0.00332152846438067,
+  "share_above_1m": 0.18037953353591055,
+  "share_above_10m": 0.016243355415602505,
+  "weighted_mean": 1059457.470450531,
+  "total_trillions": 139.11353515019678,
+  "top_1pct": 0.3511326332753643,
+  "top_10pct": 0.733676826161954,
+  "bottom_50pct": 0.021992833739714543,
+  "max": 2387780900.0
+ },
+ "sipp_vs_scf_totals": {
+  "bank (SIPP incl. CDs | SCF liq)": {
+   "sipp_trillions": 7.307424142932919,
+   "scf_trillions": 8.082036163817783,
+   "sipp_over_scf": 0.9041563282836198
+  },
+  "bank_plus_cds": {
+   "sipp_trillions": 7.307424142932919,
+   "scf_trillions": 8.923319723943122,
+   "sipp_over_scf": 0.8189131813046642
+  },
+  "stocks_mf": {
+   "sipp_trillions": 10.344998785311304,
+   "scf_trillions": 25.49661955248046,
+   "sipp_over_scf": 0.40574001443673274
+  },
+  "bonds": {
+   "sipp_trillions": 1.1438820873738516,
+   "scf_trillions": 1.6987282554868295,
+   "sipp_over_scf": 0.6733755582619849
+  },
+  "retirement": {
+   "sipp_trillions": 25.93228063742668,
+   "scf_trillions": 23.838344158680435,
+   "sipp_over_scf": 1.0878390069716215
+  },
+  "home": {
+   "sipp_trillions": 34.02969627720954,
+   "scf_trillions": 40.853950266892866,
+   "sipp_over_scf": 0.832959751869734
+  },
+  "home_debt": {
+   "sipp_trillions": 9.818816918337387,
+   "scf_trillions": 11.770754394807248,
+   "sipp_over_scf": 0.83417057131606
+  },
+  "other_re_incl_rental (SIPP RENT+RE | SCF oresre+nnresre gross)": {
+   "sipp_trillions": 8.736102793028184,
+   "scf_trillions": 12.438167818430902,
+   "sipp_over_scf": 0.7023625119515601
+  },
+  "business": {
+   "sipp_trillions": 14.164705545888342,
+   "scf_trillions": 30.772883985131383,
+   "sipp_over_scf": 0.4602982792491058
+  },
+  "vehicles": {
+   "sipp_trillions": 3.021737612710828,
+   "scf_trillions": 4.562961709597996,
+   "sipp_over_scf": 0.6622316392343884
+  },
+  "vehicle_debt": {
+   "sipp_trillions": 0.8993200596599726,
+   "scf_trillions": 0.9687189883374858,
+   "sipp_over_scf": 0.9283601028646961
+  },
+  "education_debt": {
+   "sipp_trillions": 0.993365245290707,
+   "scf_trillions": 1.3388255330242183,
+   "sipp_over_scf": 0.7419676580613419
+  },
+  "credit_card": {
+   "sipp_trillions": 0.46095283885022326,
+   "scf_trillions": 0.3634541945391558,
+   "sipp_over_scf": 1.2682556585560707
+  },
+  "assets": {
+   "sipp_trillions": 108.9280122509389,
+   "scf_trillions": 155.7715287175408,
+   "sipp_over_scf": 0.6992806268753846
+  },
+  "debts": {
+   "sipp_trillions": 16.20678637053861,
+   "scf_trillions": 16.657993567344032,
+   "sipp_over_scf": 0.9729134727432024
+  },
+  "net_worth": {
+   "sipp_trillions": 92.72122588040028,
+   "scf_trillions": 139.11353515019675,
+   "sipp_over_scf": 0.6665147699703837
+  }
+ },
+ "nonliquid_by_liquid_bin": {
+  "definition": "nonliquid = net worth - (bank + stocks/mutual funds + bonds); SIPP household recodes THVAL_BANK+THVAL_STMF+THVAL_BOND, SCF liq+stocks+nmmf+bond (the SCF side is production's leaves; the SIPP side is not)",
+  "sipp": {
+   "(-inf, 0]": {
+    "household_share": 0.05920369045016457,
+    "nonliquid_p25_p50_p75": [
+     0.0,
+     960.0,
+     28880.0
+    ],
+    "nonliquid_mean": 125264.6790287372,
+    "share_nonliquid_negative": 0.17583193401288696,
+    "homeowner_share": 0.2555864118421629
+   },
+   "(0, 1000]": {
+    "household_share": 0.16763495693201705,
+    "nonliquid_p25_p50_p75": [
+     0.0,
+     6340.0,
+     76100.0
+    ],
+    "nonliquid_mean": 80769.09357372015,
+    "share_nonliquid_negative": 0.23979019872284382,
+    "homeowner_share": 0.38226361329237674
+   },
+   "(1000, 5000]": {
+    "household_share": 0.15897050780143643,
+    "nonliquid_p25_p50_p75": [
+     2050.0,
+     48100.0,
+     199000.0
+    ],
+    "nonliquid_mean": 234067.64134637377,
+    "share_nonliquid_negative": 0.17298278439962703,
+    "homeowner_share": 0.5310463906036865
+   },
+   "(5000, 20000]": {
+    "household_share": 0.1931329852475791,
+    "nonliquid_p25_p50_p75": [
+     18000.0,
+     129770.0,
+     337900.0
+    ],
+    "nonliquid_mean": 328434.3612154234,
+    "share_nonliquid_negative": 0.11423964083641089,
+    "homeowner_share": 0.6304668638149933
+   },
+   "(20000, 100000]": {
+    "household_share": 0.2288337742787335,
+    "nonliquid_p25_p50_p75": [
+     79290.0,
+     287950.0,
+     653240.0
+    ],
+    "nonliquid_mean": 605106.643620585,
+    "share_nonliquid_negative": 0.06977285986896312,
+    "homeowner_share": 0.728551426672128
+   },
+   "(100000, 500000]": {
+    "household_share": 0.13503128876360965,
+    "nonliquid_p25_p50_p75": [
+     252100.0,
+     601330.0,
+     1269520.0
+    ],
+    "nonliquid_mean": 1052886.928259726,
+    "share_nonliquid_negative": 0.02172980989793465,
+    "homeowner_share": 0.8211460653761337
+   },
+   "(500000, inf]": {
+    "household_share": 0.05719279652645963,
+    "nonliquid_p25_p50_p75": [
+     676790.0,
+     1529762.0,
+     3072700.0
+    ],
+    "nonliquid_mean": 2568989.5236663157,
+    "share_nonliquid_negative": 0.006401119157883218,
+    "homeowner_share": 0.8909157206034514
+   }
+  },
+  "scf": {
+   "(-inf, 0]": {
+    "household_share": 0.012828934246966786,
+    "nonliquid_p25_p50_p75": [
+     0.0,
+     12100.0,
+     92500.0
+    ],
+    "nonliquid_mean": 91757.23644447268,
+    "share_nonliquid_negative": 0.11795223385576332,
+    "homeowner_share": 0.41684177688830876
+   },
+   "(0, 1000]": {
+    "household_share": 0.20068855636093705,
+    "nonliquid_p25_p50_p75": [
+     0.0,
+     11000.0,
+     86900.0
+    ],
+    "nonliquid_mean": 86624.34269467996,
+    "share_nonliquid_negative": 0.19942201874790383,
+    "homeowner_share": 0.3780713305945263
+   },
+   "(1000, 5000]": {
+    "household_share": 0.1948031149738175,
+    "nonliquid_p25_p50_p75": [
+     8000.0,
+     65730.0,
+     195000.0
+    ],
+    "nonliquid_mean": 168279.08469632472,
+    "share_nonliquid_negative": 0.12874665964009793,
+    "homeowner_share": 0.5632990504613341
+   },
+   "(5000, 20000]": {
+    "household_share": 0.2072818799075883,
+    "nonliquid_p25_p50_p75": [
+     29999.999999999993,
+     150000.0,
+     378999.99999999994
+    ],
+    "nonliquid_mean": 355460.34901170473,
+    "share_nonliquid_negative": 0.09681629901662452,
+    "homeowner_share": 0.663308128150408
+   },
+   "(20000, 100000]": {
+    "household_share": 0.20006663743421507,
+    "nonliquid_p25_p50_p75": [
+     141299.99999999997,
+     344999.99999999994,
+     691000.0
+    ],
+    "nonliquid_mean": 611345.6847042381,
+    "share_nonliquid_negative": 0.034463123259199,
+    "homeowner_share": 0.8390744019481257
+   },
+   "(100000, 500000]": {
+    "household_share": 0.11213821981376065,
+    "nonliquid_p25_p50_p75": [
+     389800.0,
+     818320.0,
+     1510529.9999999998
+    ],
+    "nonliquid_mean": 1531499.0024839276,
+    "share_nonliquid_negative": 0.01269108906347391,
+    "homeowner_share": 0.8837843076493663
+   },
+   "(500000, inf]": {
+    "household_share": 0.07219265726271445,
+    "nonliquid_p25_p50_p75": [
+     1041000.0000000002,
+     2208699.9999999995,
+     4777999.999999999
+    ],
+    "nonliquid_mean": 5180741.731843337,
+    "share_nonliquid_negative": 0.009230636198579206,
+    "homeowner_share": 0.9014342870365276
+   }
+  }
+ },
+ "nonliquid_by_reference_person_liquid_bin": {
+  "definition": "nonliquid = household net worth - household THVAL_BANK+THVAL_STMF+THVAL_BOND, binned on the reference person's own TVAL_BANK+TVAL_STMF+TVAL_BOND (closer to production's SIPP leaves; not the QRF draw)",
+  "sipp": {
+   "(-inf, 0]": {
+    "household_share": 0.08570817071335468,
+    "nonliquid_p25_p50_p75": [
+     0.0,
+     3310.0,
+     73700.0
+    ],
+    "nonliquid_mean": 183329.66448019745,
+    "share_nonliquid_negative": 0.18408535958289374,
+    "homeowner_share": 0.3189029281115421
+   },
+   "(0, 1000]": {
+    "household_share": 0.21290287411054365,
+    "nonliquid_p25_p50_p75": [
+     0.0,
+     11210.0,
+     117000.0
+    ],
+    "nonliquid_mean": 122892.31292430802,
+    "share_nonliquid_negative": 0.2174955473881847,
+    "homeowner_share": 0.43476641099698543
+   },
+   "(1000, 5000]": {
+    "household_share": 0.17801239591534374,
+    "nonliquid_p25_p50_p75": [
+     5100.0,
+     84628.0,
+     268020.0
+    ],
+    "nonliquid_mean": 306686.96447665105,
+    "share_nonliquid_negative": 0.15021450694795635,
+    "homeowner_share": 0.5890998204072493
+   },
+   "(5000, 20000]": {
+    "household_share": 0.19585748544523104,
+    "nonliquid_p25_p50_p75": [
+     30980.0,
+     186475.0,
+     478500.0
+    ],
+    "nonliquid_mean": 492765.3063138155,
+    "share_nonliquid_negative": 0.09614616642329196,
+    "homeowner_share": 0.6770468261962831
+   },
+   "(20000, 100000]": {
+    "household_share": 0.1882504909385392,
+    "nonliquid_p25_p50_p75": [
+     95590.0,
+     335700.0,
+     752435.0
+    ],
+    "nonliquid_mean": 692226.4068183715,
+    "share_nonliquid_negative": 0.05259050570184028,
+    "homeowner_share": 0.7391625220252247
+   },
+   "(100000, 500000]": {
+    "household_share": 0.10178931840960628,
+    "nonliquid_p25_p50_p75": [
+     282600.0,
+     706100.0,
+     1443550.0
+    ],
+    "nonliquid_mean": 1207890.7680758329,
+    "share_nonliquid_negative": 0.01748907224988333,
+    "homeowner_share": 0.8319394284207164
+   },
+   "(500000, inf]": {
+    "household_share": 0.03747926446738134,
+    "nonliquid_p25_p50_p75": [
+     687530.0,
+     1579500.0,
+     3456600.0
+    ],
+    "nonliquid_mean": 2746085.252294181,
+    "share_nonliquid_negative": 0.0027211173030387598,
+    "homeowner_share": 0.8738429572584547
+   }
+  }
+ },
+ "mixture_50_50_net_worth_scf_population": {
+  "households_millions": 131.30638938346357,
+  "quantiles": {
+   "p1": -92070.0,
+   "p5": -11258.0,
+   "p10": 50.0,
+   "p25": 21514.0,
+   "p50": 183300.0,
+   "p75": 635490.0,
+   "p90": 1715709.9999999998,
+   "p95": 3268500.0,
+   "p99": 10592480.0,
+   "p99.9": 43297999.99999999
+  },
+  "share_negative": 0.08470158780283787,
+  "share_zero": 0.010698235547927988,
+  "share_above_1m": 0.17231108654323482,
+  "share_above_10m": 0.011103587018344416,
+  "weighted_mean": 874128.0505254683,
+  "total_trillions": 114.77859817330506,
+  "top_1pct": 0.30997026327949134,
+  "top_10pct": 0.6958335806626994,
+  "bottom_50pct": 0.021781307957630926,
+  "max": 2387780900.0
+ }
+}

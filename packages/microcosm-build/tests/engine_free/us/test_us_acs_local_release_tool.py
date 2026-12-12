@@ -7866,6 +7866,10 @@ _REVIEWED_FILLS_ADDED_SINCE_767312D60 = {
     ("person", "federal_student_loan_graduate_share"),
     ("person", "is_income_based_repayment_new_borrower"),
     ("person", "weeks_worked"),
+    # microcosm#49: the SCF balance sheet's equity inputs, which ACS rows lack.
+    ("person", "home_equity"),
+    ("household", "household_business_assets_equity"),
+    ("household", "household_other_real_estate_equity"),
     # The tax-unit inputs policyengine-us 2.180.7 adds (microcosm#1985),
     # unsubsidized Marketplace take-up and the four price-response inputs,
     # are no reviewed fill: the ACS ACA stage assigns them at materialize

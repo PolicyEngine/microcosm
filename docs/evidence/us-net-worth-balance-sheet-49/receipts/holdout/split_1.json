@@ -1,0 +1,564 @@
+{
+ "split_seed": 1,
+ "n_estimators": 100,
+ "train_rows": 18380,
+ "holdout_rows": 4595,
+ "holdout_families": 919,
+ "holdout_weight_millions": 25.607197283714655,
+ "timing_s": {
+  "direct8": 3.8685719966888428,
+  "direct9": 3.773569107055664,
+  "assets9": 6.993711233139038,
+  "joint9": 46.079938650131226,
+  "cond9_tenure": 57.510939836502075
+ },
+ "lean": true,
+ "tenure_gate_disagreement_before_zeros": {
+  "owner_drawn_no_home": 0.0,
+  "nonowner_drawn_home": 0.0,
+  "mortgage_drawn_no_mortgage": 0.0,
+  "no_mortgage_drawn_mortgage": 0.0
+ },
+ "bank_home_rank_corr_owners": {
+  "truth": 0.545497851571538,
+  "cond9_tenure": 0.521754779220816
+ },
+ "net_worth": {
+  "truth": {
+   "quantiles": {
+    "p1": -65070.0,
+    "p5": -8720.0,
+    "p10": 370.0,
+    "p25": 20300.0,
+    "p50": 167300.0,
+    "p75": 567000.0,
+    "p90": 1982500.0,
+    "p95": 4130500.0,
+    "p99": 12858899.999999998,
+    "p99.9": 64047360.0
+   },
+   "share_negative": 0.07227286711751812,
+   "share_zero": 0.0019448867744650893,
+   "share_below_minus_10k": 0.04616552819869868,
+   "share_above_1m": 0.17210172311476896,
+   "share_above_10m": 0.01695546012156276,
+   "weighted_mean": 1040800.4736895261,
+   "total_trillions": 26.65198306275136,
+   "top_1pct": 0.3543515055175302,
+   "top_10pct": 0.7501550570855422,
+   "bottom_50pct": 0.01976840697179365,
+   "ks_vs_truth": 0.0,
+   "w1_asinh_vs_truth": 0.0
+  },
+  "direct8": {
+   "quantiles": {
+    "p1": -73000.0,
+    "p5": -7184.917186853239,
+    "p10": 559.9999999999999,
+    "p25": 27537.9334872956,
+    "p50": 190430.0,
+    "p75": 702200.0,
+    "p90": 2232814.8819255005,
+    "p95": 4974569.463129116,
+    "p99": 17795000.0,
+    "p99.9": 68588999.99999999
+   },
+   "share_negative": 0.06716279346935784,
+   "share_zero": 0.0020567805625811763,
+   "share_below_minus_10k": 0.04353010583932405,
+   "share_above_1m": 0.18676618467265388,
+   "share_above_10m": 0.022079907833497635,
+   "weighted_mean": 1313661.6524692317,
+   "total_trillions": 33.63919309883022,
+   "top_1pct": 0.3768120766982623,
+   "top_10pct": 0.7739719825066038,
+   "bottom_50pct": 0.018351549179138078,
+   "ks_vs_truth": 0.04091036863433423,
+   "w1_asinh_vs_truth": 0.1520344953932609
+  },
+  "direct9": {
+   "quantiles": {
+    "p1": -90529.99999999999,
+    "p5": -7439.237340806884,
+    "p10": 300.0,
+    "p25": 20979.999999999996,
+    "p50": 178946.76557880902,
+    "p75": 633400.0,
+    "p90": 2139259.9999999995,
+    "p95": 4113166.5695139365,
+    "p99": 15890259.524541505,
+    "p99.9": 68556000.0
+   },
+   "share_negative": 0.07168238315920399,
+   "share_zero": 0.007592692954815696,
+   "share_below_minus_10k": 0.04387937351688312,
+   "share_above_1m": 0.18612566240815803,
+   "share_above_10m": 0.019106234697732316,
+   "weighted_mean": 1248660.66131228,
+   "total_trillions": 31.974699894637165,
+   "top_1pct": 0.4137300028170877,
+   "top_10pct": 0.7762016521906207,
+   "bottom_50pct": 0.01583660906572738,
+   "ks_vs_truth": 0.0312036520978205,
+   "w1_asinh_vs_truth": 0.08636329305864786
+  },
+  "joint9": {
+   "quantiles": {
+    "p1": -70800.0,
+    "p5": -9780.0,
+    "p10": 500.0,
+    "p25": 25500.0,
+    "p50": 175562.9152025123,
+    "p75": 648301.0,
+    "p90": 2128100.682291083,
+    "p95": 4015200.0,
+    "p99": 16132867.090141695,
+    "p99.9": 70401698.58606887
+   },
+   "share_negative": 0.07922476459814844,
+   "share_zero": 0.0007186774651671142,
+   "share_below_minus_10k": 0.049164015716488124,
+   "share_above_1m": 0.18255838095544913,
+   "share_above_10m": 0.02112180500455854,
+   "weighted_mean": 1126953.1475818711,
+   "total_trillions": 28.858111579632173,
+   "top_1pct": 0.34998009991111606,
+   "top_10pct": 0.7521809500552789,
+   "bottom_50pct": 0.018678610130267746,
+   "ks_vs_truth": 0.03157789719690404,
+   "w1_asinh_vs_truth": 0.08416023727338943
+  },
+  "cond9_tenure": {
+   "quantiles": {
+    "p1": -71332.2153834897,
+    "p5": -7060.0,
+    "p10": 679.9999999999999,
+    "p25": 27220.0,
+    "p50": 172920.0,
+    "p75": 585600.0,
+    "p90": 1935636.414624957,
+    "p95": 3918711.768951727,
+    "p99": 14492780.0,
+    "p99.9": 61596827.651639
+   },
+   "share_negative": 0.0714765239064113,
+   "share_zero": 0.0006067001382933321,
+   "share_below_minus_10k": 0.04609244136987386,
+   "share_above_1m": 0.17718234191028276,
+   "share_above_10m": 0.016749761365833473,
+   "weighted_mean": 1005016.9230739623,
+   "total_trillions": 25.735666622626827,
+   "top_1pct": 0.30859356821143885,
+   "top_10pct": 0.7335369503802287,
+   "bottom_50pct": 0.020666927688250156,
+   "ks_vs_truth": 0.041138153117266596,
+   "w1_asinh_vs_truth": 0.07468658970466946
+  },
+  "hotdeck_uncond": {
+   "quantiles": {
+    "p1": -72700.0,
+    "p5": -11343.999999999998,
+    "p10": 189.99999999999997,
+    "p25": 27100.0,
+    "p50": 200499.99999999997,
+    "p75": 623499.9999999999,
+    "p90": 1851400.0,
+    "p95": 3913000.0,
+    "p99": 13124499.999999998,
+    "p99.9": 55985000.0
+   },
+   "share_negative": 0.0812494245916615,
+   "share_zero": 0.005166426201595061,
+   "share_below_minus_10k": 0.0533910124422024,
+   "share_above_1m": 0.17962734870696984,
+   "share_above_10m": 0.0148050615266132,
+   "weighted_mean": 926410.9022680025,
+   "total_trillions": 23.722786740160835,
+   "top_1pct": 0.27088747215761094,
+   "top_10pct": 0.6992344273174046,
+   "bottom_50pct": 0.026084374611988547,
+   "ks_vs_truth": 0.05248759030494504,
+   "w1_asinh_vs_truth": 0.12520762390167123
+  },
+  "train_truth_other_families": {
+   "quantiles": {
+    "p1": -76950.0,
+    "p5": -10150.0,
+    "p10": 460.0,
+    "p25": 28320.999999999996,
+    "p50": 200499.99999999997,
+    "p75": 677600.0,
+    "p90": 1933800.0,
+    "p95": 3697599.9999999995,
+    "p99": 13814500.0,
+    "p99.9": 59647800.0
+   },
+   "share_negative": 0.07619387130219754,
+   "share_zero": 0.003655040335591448,
+   "share_below_minus_10k": 0.05001686790758822,
+   "share_above_1m": 0.18238495590783685,
+   "share_above_10m": 0.016070837486846935,
+   "weighted_mean": 1063977.404683612,
+   "total_trillions": 112.46155208744541,
+   "top_1pct": 0.3508779533490671,
+   "top_10pct": 0.7298506146004488,
+   "bottom_50pct": 0.022660418588962415,
+   "ks_vs_truth": 0.05238177096420954,
+   "w1_asinh_vs_truth": 0.13840892916921985
+  }
+ },
+ "conditional_age_by_income_quintile": {
+  "direct8": {
+   "cells": 30,
+   "weighted_mean_ks": 0.19636464957902,
+   "weighted_mean_abs_asinh_median_error": 0.35722796126205886,
+   "weighted_mean_abs_mean_ratio_error": 1.3396679688986153
+  },
+  "direct9": {
+   "cells": 30,
+   "weighted_mean_ks": 0.19823506688094653,
+   "weighted_mean_abs_asinh_median_error": 0.42555316787497355,
+   "weighted_mean_abs_mean_ratio_error": 0.3420268973672863
+  },
+  "joint9": {
+   "cells": 30,
+   "weighted_mean_ks": 0.18790666679267126,
+   "weighted_mean_abs_asinh_median_error": 0.2905214700454171,
+   "weighted_mean_abs_mean_ratio_error": 0.2773049313229941
+  },
+  "cond9_tenure": {
+   "cells": 30,
+   "weighted_mean_ks": 0.18081314027537312,
+   "weighted_mean_abs_asinh_median_error": 0.28170022106887194,
+   "weighted_mean_abs_mean_ratio_error": 0.3369083310021204
+  },
+  "hotdeck_uncond": {
+   "cells": 30,
+   "weighted_mean_ks": 0.41212045066667996,
+   "weighted_mean_abs_asinh_median_error": 1.3509044713519913,
+   "weighted_mean_abs_mean_ratio_error": 4.848571532284399
+  }
+ },
+ "liquid_vs_net_worth": {
+  "truth": {
+   "share_liquid_gt_nw": 0.0944401494542951,
+   "share_liquid_gt_nw_and_nw_positive": 0.02216728233677697,
+   "mean_gap_where_liquid_gt_nw": 34044.920212720666
+  },
+  "today_assets9_plus_direct8": {
+   "share_liquid_gt_nw": 0.11953372125067059,
+   "share_liquid_gt_nw_and_nw_positive": 0.05040491576805759,
+   "mean_gap_where_liquid_gt_nw": 324020.864621778
+  },
+  "joint9": {
+   "share_liquid_gt_nw": 0.09580602455015436,
+   "share_liquid_gt_nw_and_nw_positive": 0.0159152801896188,
+   "mean_gap_where_liquid_gt_nw": 35290.969690773396
+  },
+  "cond9_tenure": {
+   "share_liquid_gt_nw": 0.08863396416768507,
+   "share_liquid_gt_nw_and_nw_positive": 0.017157440261273763,
+   "mean_gap_where_liquid_gt_nw": 45542.33685115427
+  },
+  "hotdeck_uncond": {
+   "share_liquid_gt_nw": 0.10129553562953729,
+   "share_liquid_gt_nw_and_nw_positive": 0.019232632682472408,
+   "mean_gap_where_liquid_gt_nw": 36492.60873214161
+  }
+ },
+ "liquid_prefix_identical_to_assets9": {
+  "bank_account_assets": true,
+  "stock_assets": true,
+  "bond_assets": true
+ },
+ "components": {
+  "truth": {
+   "bank_account_assets": {
+    "total_billions": 1441.827440705091,
+    "nonzero_share": 0.9867193754189549,
+    "negative_share": 0.0
+   },
+   "stock_assets": {
+    "total_billions": 5191.721861111891,
+    "nonzero_share": 0.23505027184530303,
+    "negative_share": 0.0
+   },
+   "bond_assets": {
+    "total_billions": 256.28382911885706,
+    "nonzero_share": 0.013158316497617843,
+    "negative_share": 0.0
+   },
+   "primary_residence_value": {
+    "total_billions": 8108.446436933144,
+    "nonzero_share": 0.6568426673890646,
+    "negative_share": 0.0
+   },
+   "primary_residence_debt": {
+    "total_billions": 2243.406085005105,
+    "nonzero_share": 0.444483771025319,
+    "negative_share": 0.0
+   },
+   "retirement_assets": {
+    "total_billions": 4564.926241081391,
+    "nonzero_share": 0.5233388098136763,
+    "negative_share": 0.0
+   },
+   "business_equity": {
+    "total_billions": 5219.312391367656,
+    "nonzero_share": 0.1118682161468113,
+    "negative_share": 0.0
+   },
+   "other_residential_real_estate_value": {
+    "total_billions": 1861.2414098484962,
+    "nonzero_share": 0.11702446065952143,
+    "negative_share": 0.0
+   },
+   "other_residential_real_estate_debt": {
+    "total_billions": 268.78808587875113,
+    "nonzero_share": 0.041506857797355835,
+    "negative_share": 0.0
+   },
+   "nonresidential_real_estate_equity": {
+    "total_billions": 750.8833572102236,
+    "nonzero_share": 0.049038772676582056,
+    "negative_share": 0.0016313299742737792
+   },
+   "household_vehicles_value": {
+    "total_billions": 851.3209119064448,
+    "nonzero_share": 0.8666537466817686,
+    "negative_share": 0.0
+   },
+   "vehicle_debt": {
+    "total_billions": 196.97509418791714,
+    "nonzero_share": 0.33852323003086715,
+    "negative_share": 0.0
+   },
+   "education_debt": {
+    "total_billions": 244.50405483458167,
+    "nonzero_share": 0.21046464201562906,
+    "negative_share": 0.0
+   },
+   "credit_card_debt": {
+    "total_billions": 62.26985961415748,
+    "nonzero_share": 0.41305433442244666,
+    "negative_share": 0.0
+   },
+   "other_financial_assets": {
+    "total_billions": 1385.7614579304172,
+    "nonzero_share": 0.311428361265428,
+    "negative_share": 0.0
+   },
+   "other_nonfinancial_assets": {
+    "total_billions": 152.81619525680895,
+    "nonzero_share": 0.11900672015287261,
+    "negative_share": 0.0
+   },
+   "other_debt": {
+    "total_billions": 116.61529019855074,
+    "nonzero_share": 0.23406528109884403,
+    "negative_share": 0.0
+   },
+   "logic": {
+    "mortgage_without_home": 0.0,
+    "home_with_mortgage": 0.444483771025319,
+    "negative_home_equity": 0.005895715254473409,
+    "vehicle_debt_without_vehicle": 0.0,
+    "vehicle_debt_above_value": 0.010577368937823479,
+    "other_re_debt_without_other_re": 0.0,
+    "home_equity_total_billions": 5865.040351928039
+   }
+  },
+  "joint9": {
+   "bank_account_assets": {
+    "total_billions": 1540.068154588636,
+    "nonzero_share": 0.9927683239743431,
+    "negative_share": 0.0
+   },
+   "stock_assets": {
+    "total_billions": 4969.411362866275,
+    "nonzero_share": 0.25414533157210134,
+    "negative_share": 0.0
+   },
+   "bond_assets": {
+    "total_billions": 146.6144497799244,
+    "nonzero_share": 0.005507658757614982,
+    "negative_share": 0.0
+   },
+   "primary_residence_value": {
+    "total_billions": 7942.894968691318,
+    "nonzero_share": 0.6518347474197933,
+    "negative_share": 0.0
+   },
+   "primary_residence_debt": {
+    "total_billions": 2237.6403419525036,
+    "nonzero_share": 0.41067620650392467,
+    "negative_share": 0.0
+   },
+   "retirement_assets": {
+    "total_billions": 4910.362796757058,
+    "nonzero_share": 0.5283727899184848,
+    "negative_share": 0.0
+   },
+   "business_equity": {
+    "total_billions": 7284.736975291693,
+    "nonzero_share": 0.12697407179704534,
+    "negative_share": 0.00014389532649280922
+   },
+   "other_residential_real_estate_value": {
+    "total_billions": 1587.3202194832706,
+    "nonzero_share": 0.11501590204047635,
+    "negative_share": 0.0
+   },
+   "other_residential_real_estate_debt": {
+    "total_billions": 283.51799037304437,
+    "nonzero_share": 0.043311451149763446,
+    "negative_share": 0.0
+   },
+   "nonresidential_real_estate_equity": {
+    "total_billions": 1014.5666846824231,
+    "nonzero_share": 0.05766081205948518,
+    "negative_share": 0.003937334076781317
+   },
+   "household_vehicles_value": {
+    "total_billions": 875.7449858221207,
+    "nonzero_share": 0.8733827502453344,
+    "negative_share": 0.0
+   },
+   "vehicle_debt": {
+    "total_billions": 166.27682083978323,
+    "nonzero_share": 0.33334825846965704,
+    "negative_share": 0.0
+   },
+   "education_debt": {
+    "total_billions": 235.1277232315836,
+    "nonzero_share": 0.19668214405187817,
+    "negative_share": 0.0
+   },
+   "credit_card_debt": {
+    "total_billions": 69.6621659046109,
+    "nonzero_share": 0.4348403233464323,
+    "negative_share": 0.0
+   },
+   "other_financial_assets": {
+    "total_billions": 1595.4851924624859,
+    "nonzero_share": 0.31786687418874215,
+    "negative_share": 0.0
+   },
+   "other_nonfinancial_assets": {
+    "total_billions": 118.85574838599842,
+    "nonzero_share": 0.056801570758733856,
+    "negative_share": 0.0
+   },
+   "other_debt": {
+    "total_billions": 135.7249168775091,
+    "nonzero_share": 0.19987198631874914,
+    "negative_share": 0.0
+   },
+   "logic": {
+    "mortgage_without_home": 0.0,
+    "home_with_mortgage": 0.41067620650392467,
+    "negative_home_equity": 0.005830254019239431,
+    "vehicle_debt_without_vehicle": 1.9308220020716783e-05,
+    "vehicle_debt_above_value": 0.010693276751215229,
+    "other_re_debt_without_other_re": 0.0,
+    "home_equity_total_billions": 5705.254626738815
+   }
+  },
+  "cond9_tenure": {
+   "bank_account_assets": {
+    "total_billions": 1540.068154588636,
+    "nonzero_share": 0.9927683239743431,
+    "negative_share": 0.0
+   },
+   "stock_assets": {
+    "total_billions": 4969.411362866275,
+    "nonzero_share": 0.25414533157210134,
+    "negative_share": 0.0
+   },
+   "bond_assets": {
+    "total_billions": 146.6144497799244,
+    "nonzero_share": 0.005507658757614982,
+    "negative_share": 0.0
+   },
+   "primary_residence_value": {
+    "total_billions": 7943.060089908222,
+    "nonzero_share": 0.6568426673890646,
+    "negative_share": 0.0
+   },
+   "primary_residence_debt": {
+    "total_billions": 2337.4515897046435,
+    "nonzero_share": 0.444483771025319,
+    "negative_share": 0.0
+   },
+   "retirement_assets": {
+    "total_billions": 4857.387583633629,
+    "nonzero_share": 0.5306805644266079,
+    "negative_share": 0.0
+   },
+   "business_equity": {
+    "total_billions": 5014.207892973808,
+    "nonzero_share": 0.1094003539499655,
+    "negative_share": 0.0025426729192053847
+   },
+   "other_residential_real_estate_value": {
+    "total_billions": 1591.4302464296727,
+    "nonzero_share": 0.10598697908430547,
+    "negative_share": 0.0
+   },
+   "other_residential_real_estate_debt": {
+    "total_billions": 281.43590740045255,
+    "nonzero_share": 0.03715218371159515,
+    "negative_share": 0.0
+   },
+   "nonresidential_real_estate_equity": {
+    "total_billions": 474.2837993187025,
+    "nonzero_share": 0.052857681925891194,
+    "negative_share": 0.0038883037617777447
+   },
+   "household_vehicles_value": {
+    "total_billions": 899.1503745431711,
+    "nonzero_share": 0.8785125696750518,
+    "negative_share": 0.0
+   },
+   "vehicle_debt": {
+    "total_billions": 188.75864950412702,
+    "nonzero_share": 0.3353325983189011,
+    "negative_share": 0.0
+   },
+   "education_debt": {
+    "total_billions": 206.7152815561153,
+    "nonzero_share": 0.19729991575145467,
+    "negative_share": 0.0
+   },
+   "credit_card_debt": {
+    "total_billions": 78.16359895264591,
+    "nonzero_share": 0.45238602745874495,
+    "negative_share": 0.0
+   },
+   "other_financial_assets": {
+    "total_billions": 1378.592203149468,
+    "nonzero_share": 0.3060205719159933,
+    "negative_share": 0.0
+   },
+   "other_nonfinancial_assets": {
+    "total_billions": 220.94842623915721,
+    "nonzero_share": 0.0617459891993175,
+    "negative_share": 0.0
+   },
+   "other_debt": {
+    "total_billions": 206.96293368585415,
+    "nonzero_share": 0.19368015890372808,
+    "negative_share": 0.0
+   },
+   "logic": {
+    "mortgage_without_home": 0.0,
+    "home_with_mortgage": 0.444483771025319,
+    "negative_home_equity": 0.004872968526193572,
+    "vehicle_debt_without_vehicle": 0.0,
+    "vehicle_debt_above_value": 0.012650572145291394,
+    "other_re_debt_without_other_re": 0.0,
+    "home_equity_total_billions": 5605.608500203578
+   }
+  }
+ }
+}

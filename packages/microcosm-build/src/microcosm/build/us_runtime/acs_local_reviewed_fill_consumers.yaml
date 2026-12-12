@@ -468,6 +468,19 @@ entries:
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
   - entity: person
+    column: home_equity
+    fill_value: "0"
+    spines: [acs_2024_1yr]
+    rows: "every ACS person"
+    summary: >-
+      Home value less home debt on the householder, which the national build draws
+      from the SCF balance sheet (scf_wealth, microcosm#49); the ACS records home value
+      (VALP) but no mortgage balance. Read only by the Medicaid long-term care
+      home-equity screen (is_medicaid_long_term_care_home_equity_eligible), which only
+      is_medicaid_long_term_care_eligible reads, and no variable reads that; inert.
+    consumers: []
+    notes: []
+  - entity: person
     column: is_enrolled_at_least_half_time_for_american_opportunity_credit
     fill_value: "False"
     spines: [acs_2024_1yr]
@@ -1088,6 +1101,52 @@ entries:
       limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
+  - entity: household
+    column: household_business_assets_equity
+    fill_value: "0"
+    spines: [acs_2024_1yr]
+    rows: "every ACS household"
+    summary: >-
+      Business equity from the national build's SCF balance sheet (scf_wealth,
+      microcosm#49); the ACS asks no wealth item. Read only by Montana LIHEAP's
+      business-equity resource test (mt_liheap_eligible), and LIHEAP payments (liheap)
+      do not yet enter household benefits or net income, so it reaches no means-tested
+      program. The test compares business equity alone with a positive limit, so a
+      negative value acts as 0, and the 0 overstates eligibility only for business
+      owners above the limit.
+    consumers: []
+    notes: []
+  - entity: household
+    column: household_other_real_estate_equity
+    fill_value: "0"
+    spines: [acs_2024_1yr]
+    rows: "every ACS household"
+    summary: >-
+      Equity in real estate other than the home, from the national build's SCF balance
+      sheet (scf_wealth, microcosm#49); the ACS asks no wealth item. Read by Montana
+      LIHEAP's non-business resource test (mt_liheap_eligible), which reaches no
+      means-tested program (see household_business_assets_equity), and by Massachusetts
+      EAEDC's countable assets (ma_eaedc_countable_assets), from which every program
+      below is reached. Montana's test adds the equity to cash assets signed, so the 0
+      can move Montana LIHEAP eligibility either way, for a unit that is not
+      categorically eligible, passes the income and business-equity tests and reports a
+      heating fuel and an obligation. It overstates eligibility where positive equity
+      would lift countable resources over the limit. It understates eligibility where
+      cash alone exceeds the limit and negative equity would bring the total under it.
+    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
+      tanf, wic]
+    notes:
+      - programs: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+          housing_assistance, lifeline, medicaid, school_meals, snap, ssi,
+          state_benefits, tanf, wic]
+        verdict: harmless
+        note: >-
+          Reached only through Massachusetts EAEDC's countable assets, which add the
+          household's non-home real-estate equity only for a unit in living arrangement E
+          (ma_eaedc_countable_assets). ma_eaedc_living_arrangement is an input no stage
+          writes, so every unit takes its default, arrangement A, and the equity never
+          enters EAEDC or anything EAEDC reaches; inert.
   - entity: household
     column: household_vehicles_owned
     fill_value: "0"

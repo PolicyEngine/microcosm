@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 33375
-EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18939
-EXPECTED_CONFIGURATION_FIELD_COUNT = 52314
+EXPECTED_AUTHORED_FIELD_COUNT = 33409
+EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18953
+EXPECTED_CONFIGURATION_FIELD_COUNT = 52362
 
 
 class FieldUsageError(AssertionError):
@@ -360,10 +360,7 @@ _PINS: dict[str, tuple[int, str]] = {
         1,
         "36564747627fb0058bb99e8e8c4397e41d8ecc472a20c49d4b6d7df1003a80ec",
     ),
-    "calibration": (
-        320,
-        "506aa3def1c3e1defecaf82552a3c257fcdacebfcbf51c3eed21856127c490d6",
-    ),
+    "calibration": (304, '1ce7204ca79d458b1515e9eaaa66bb9af7abe1c323590e0f7bea33973b3b5442'),
     "catalog_columns": (
         1638,
         "757b8220e32b4477daa819dc61dff54ab901969aee11dc8dd3ae981259f4cd0d",
@@ -448,10 +445,7 @@ _PINS: dict[str, tuple[int, str]] = {
         3,
         "6a781915fd491d2c4b16d2b7d482f69cf362c904130093c59f9629f7a319269b",
     ),
-    "resolved_seed_protocol": (
-        814,
-        "3edea89ca44c62e2b59e5bd7fee8d42798f65b7e2e96f146047a2cc257222270",
-    ),
+    "resolved_seed_protocol": (828, 'f1443ce2f9b61c2cf4bc533b3a5efaf1d7f6f94d9a95fbcac69dfc8c350a920f'),
     "resolved_seed_site_bindings": (
         274,
         "e528f7bb3b4f5768e52c990659e6039043c2dd8e916482f52618b2eaafdac422",
@@ -480,7 +474,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
-    "source_stages": (1992, '936cd28382d12cdd9064488218742cbb41a1c5d7544aed1b4d0eabd22963dae6'),
+    "source_stages": (2042, '1976e4ac13be6887cbda561ce38f5c31cbe5aaaa7e2b6300e8d4b397b8a9cdd6'),
     "spine_assembly_household_mass_shares": (
         2,
         "2ef5d8ca4955d8fa99c723192e4cd948adfc5cb6d05b0c1edef1e28d110cdb2f",

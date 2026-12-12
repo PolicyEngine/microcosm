@@ -1,0 +1,95 @@
+{
+ "release_file": "/Users/maxghenis/.cache/huggingface/hub/datasets--policyengine--populace-us/snapshots/f188b6a5f9277ee2cec8ce06043f9315cc9e4502/releases/microcosm-us-2024-national/populace-us-2024-b5db384-recert-pe-us-2.90.4-r085672fa9/microcosm_us_2024.h5",
+ "own_children_carried": true,
+ "income_predictor_columns_absent_read_as_zero": [
+  "tax_exempt_public_pension_income",
+  "taxable_public_pension_income"
+ ],
+ "households": 352932,
+ "release_liquid_total_trillions": 20.854986025739134,
+ "release_liquid_by_leaf_trillions": {
+  "bank_account_assets": 6.685632301924873,
+  "stock_assets": 13.57870978980525,
+  "bond_assets": 0.5906439340090109
+ },
+ "scf_leaves": {
+  "0": {
+   "leaves_s": 7.7248640060424805,
+   "chain_s": 50.157049894332886,
+   "sheet_liquid_matches_leaves": true,
+   "liquid_total_trillions": 29.859304375371973,
+   "liquid_by_leaf_trillions": {
+    "bank_account_assets": 7.817132102927461,
+    "stock_assets": 21.167755541098366,
+    "bond_assets": 0.8744167313461406
+   },
+   "components_net_trillions": 87.7680510325837,
+   "liquid_vs_nw": {
+    "share_liquid_gt_nw": 0.08937716122155008,
+    "share_liquid_gt_nw_and_nw_positive": 0.02104961723861016,
+    "share_liquid_gt_nw_and_nw_le_0": 0.06832754398293993,
+    "weighted_mean_gap_where_liquid_gt_nw": 34811.01236571813
+   },
+   "net_worth": {
+    "quantiles": {
+     "p1": -63900.0,
+     "p5": -5124.777929041185,
+     "p10": 1960.0,
+     "p25": 38330.0,
+     "p50": 188499.99999999997,
+     "p75": 579405.3457207712,
+     "p90": 1634588.1426975327,
+     "p95": 3039074.7539223074,
+     "p99": 11354775.129438525,
+     "p99.9": 46458384.783254586
+    },
+    "share_negative": 0.06811349413584432,
+    "share_zero": 0.0021565969525531425,
+    "weighted_mean": 851764.692803888,
+    "total_trillions": 117.62735540795566,
+    "top_1pct_share": 0.31808770641485956,
+    "top_10pct_share": 0.6972937133469814
+   }
+  },
+  "1": {
+   "leaves_s": 11.501639127731323,
+   "chain_s": 67.16768908500671,
+   "sheet_liquid_matches_leaves": true,
+   "liquid_total_trillions": 28.269126915887547,
+   "liquid_by_leaf_trillions": {
+    "bank_account_assets": 7.502139818396201,
+    "stock_assets": 20.08076021258701,
+    "bond_assets": 0.6862268849043353
+   },
+   "components_net_trillions": 83.98710064505285,
+   "liquid_vs_nw": {
+    "share_liquid_gt_nw": 0.0927534175272035,
+    "share_liquid_gt_nw_and_nw_positive": 0.021518945783391183,
+    "share_liquid_gt_nw_and_nw_le_0": 0.07123447174381232,
+    "weighted_mean_gap_where_liquid_gt_nw": 36490.59559126884
+   },
+   "net_worth": {
+    "quantiles": {
+     "p1": -69102.01199901148,
+     "p5": -6408.556690809195,
+     "p10": 1409.9999999999995,
+     "p25": 36819.31607635993,
+     "p50": 191353.7686184224,
+     "p75": 584150.0,
+     "p90": 1655579.2064735205,
+     "p95": 3064019.141085668,
+     "p99": 10590879.240830528,
+     "p99.9": 42852315.65126428
+    },
+    "share_negative": 0.07113815239154239,
+    "share_zero": 0.00209144950474848,
+    "weighted_mean": 812871.2139463845,
+    "total_trillions": 112.25622756094037,
+    "top_1pct_share": 0.29069402493622587,
+    "top_10pct_share": 0.680058198058126
+   }
+  }
+ },
+ "direct8_redraw": {},
+ "head_selector": "is_household_head"
+}

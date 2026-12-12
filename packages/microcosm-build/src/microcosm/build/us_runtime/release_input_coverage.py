@@ -109,7 +109,11 @@ from microcosm.build.us_runtime.retirement_distributions import (
 from microcosm.build.us_runtime.salt_refund_income import (
     US_SALT_REFUND_OUTPUT_COLUMNS,
 )
-from microcosm.build.us_runtime.scf_wealth import US_SCF_NET_WORTH_OUTPUT_COLUMNS
+from microcosm.build.us_runtime.scf_wealth import (
+    US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS,
+    US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS,
+    US_SCF_NET_WORTH_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.sipp_head_start import (
     US_SIPP_HEAD_START_OUTPUT_COLUMNS,
 )
@@ -246,6 +250,11 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = frozenset(
         # pensions back to zero.
         "taxable_public_pension_income",
         "tax_exempt_public_pension_income",
+        # PolicyEngine/microcosm#49: the equity inputs the scf_wealth stage's
+        # household balance sheet writes. Hard requirements so a release
+        # cannot ship net worth from the balance sheet without them.
+        *US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS,
+        *US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS,
     }
 )
 

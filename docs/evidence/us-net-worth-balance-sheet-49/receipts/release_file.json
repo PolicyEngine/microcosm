@@ -1,0 +1,12 @@
+{
+ "source": "huggingface.co/api/datasets/policyengine/populace-us/tree/f188b6a5f9277ee2cec8ce06043f9315cc9e4502/releases/microcosm-us-2024-national/populace-us-2024-b5db384-recert-pe-us-2.90.4-r085672fa9",
+ "read": "2026-12-12T05:07Z",
+ "path": "releases/microcosm-us-2024-national/populace-us-2024-b5db384-recert-pe-us-2.90.4-r085672fa9/microcosm_us_2024.h5",
+ "size": 2509287855,
+ "lfs": {
+  "oid": "2d9c8586c45c32e5ca27357317f4de93b526cc51dd28b15b71ed43e47e142e79",
+  "size": 2509287855,
+  "pointerSize": 135
+ },
+ "oid": "89524a6dd31072f2e99157e3edd6706508739be5"
+}

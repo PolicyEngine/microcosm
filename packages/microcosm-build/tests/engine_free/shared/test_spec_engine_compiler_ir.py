@@ -106,7 +106,7 @@ def test_us_seed_stream_map_is_complete_and_owner_typed(
     resolved_us: ResolvedSpec,
 ) -> None:
     seed_map = compiled_us.seed_stream_map
-    assert seed_map.protocol_id == "legacy-v1.1"
+    assert seed_map.protocol_id == "legacy-v1.2"
     assert len(seed_map.sites) == 52
     assert len(seed_map.owners) == 54
     assert sum(len(site.owners) for site in seed_map.sites) == 111

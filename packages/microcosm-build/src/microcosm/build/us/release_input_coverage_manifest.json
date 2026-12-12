@@ -163,6 +163,10 @@
   "health_savings_account_ald": {
    "status": "required"
   },
+  "home_equity": {
+   "note": "Primary-residence value less its mortgage and home-equity debt, on the household's reference person; read by the Medicaid long-term care home-equity limit. Written by the scf_wealth stage's household balance sheet (PolicyEngine/microcosm#49), whose net_worth is the signed sum of the same draw. Required with NO reviewed exclusion; absent on every artifact built before that stage change, the intended red gate until a build with it ships.",
+   "status": "required"
+  },
   "home_mortgage_interest": {
    "status": "required"
   },
@@ -170,6 +174,14 @@
    "status": "required"
   },
   "hours_worked_last_week": {
+   "status": "required"
+  },
+  "household_business_assets_equity": {
+   "note": "Net business equity (SCF bus); read by Montana LIHEAP's business equity limit. Written by the scf_wealth stage's household balance sheet (PolicyEngine/microcosm#49), whose net_worth is the signed sum of the same draw. Required with NO reviewed exclusion; absent on every artifact built before that stage change, the intended red gate until a build with it ships.",
+   "status": "required"
+  },
+  "household_other_real_estate_equity": {
+   "note": "Net equity in non-homestead real estate (SCF oresre - resdbt + nnresre); read by Montana LIHEAP's resource test and, for living arrangement E only, Massachusetts EAEDC's countable assets. Written by the scf_wealth stage's household balance sheet (PolicyEngine/microcosm#49), whose net_worth is the signed sum of the same draw. Required with NO reviewed exclusion; absent on every artifact built before that stage change, the intended red gate until a build with it ships.",
    "status": "required"
   },
   "household_vehicles_owned": {
@@ -564,11 +576,11 @@
   }
  },
  "counts": {
-  "required": 173,
+  "required": 176,
   "reviewed_exclusion": 5,
-  "total": 178
+  "total": 181
  },
- "derivation": "Required surface = input columns in the pinned, sha-verified ecps_parity_reference.json populated layers, plus the documented post-reference fsla_overtime_premium, qualified_passenger_vehicle_loan_interest, five desired retirement-contribution inputs, meets_ssi_disability_criteria required by shipped validation probes, the #282 Schedule-D capital-gain-distributions route leg schedule_d_capital_gain_distributions (PolicyEngine/microcosm#462), the three ASEC reported-receipt inputs receives_wic, receives_snap, receives_tanf that the ACS local-area transfer requires in its donor (PolicyEngine/microcosm#978 option 1), the work-experience inputs detailed_industry_recode, major_industry_recode, worked_last_year (PolicyEngine/microcosm#719), the public defined-benefit pension leaves taxable_public_pension_income and tax_exempt_public_pension_income (PolicyEngine/microcosm#1068), and the engine's declared dataset source input is_spm_independent_minor_role (the spm_independence_role base-builder stage; PolicyEngine/microcosm#893). status='reviewed_exclusion' for ecps_parity_known_gaps.json entries (reason+issue from that register); EXCEPT every primary-source restoration pinned by RESTORED_REFERENCE_ECPS_REQUIRED_INPUTS (including the Section 199A QBI family), and the SSI countable-resource asset inputs (bank_account_assets, stock_assets, bond_assets), which are status='required' with NO exclusion per PolicyEngine/microcosm#368 so the gate fails on today's artifacts and asset restoration (Deliverable 2) turns it green. All other populated layers are 'required'. Regenerate with tools/build_us_release_input_coverage_manifest.py.",
+ "derivation": "Required surface = input columns in the pinned, sha-verified ecps_parity_reference.json populated layers, plus the documented post-reference fsla_overtime_premium, qualified_passenger_vehicle_loan_interest, five desired retirement-contribution inputs, meets_ssi_disability_criteria required by shipped validation probes, the #282 Schedule-D capital-gain-distributions route leg schedule_d_capital_gain_distributions (PolicyEngine/microcosm#462), the three ASEC reported-receipt inputs receives_wic, receives_snap, receives_tanf that the ACS local-area transfer requires in its donor (PolicyEngine/microcosm#978 option 1), the work-experience inputs detailed_industry_recode, major_industry_recode, worked_last_year (PolicyEngine/microcosm#719), the public defined-benefit pension leaves taxable_public_pension_income and tax_exempt_public_pension_income (PolicyEngine/microcosm#1068), the scf_wealth balance-sheet inputs home_equity, household_business_assets_equity and household_other_real_estate_equity (PolicyEngine/microcosm#49), and the engine's declared dataset source input is_spm_independent_minor_role (the spm_independence_role base-builder stage; PolicyEngine/microcosm#893). status='reviewed_exclusion' for ecps_parity_known_gaps.json entries (reason+issue from that register); EXCEPT every primary-source restoration pinned by RESTORED_REFERENCE_ECPS_REQUIRED_INPUTS (including the Section 199A QBI family), and the SSI countable-resource asset inputs (bank_account_assets, stock_assets, bond_assets), which are status='required' with NO exclusion per PolicyEngine/microcosm#368 so the gate fails on today's artifacts and asset restoration (Deliverable 2) turns it green. All other populated layers are 'required'. Regenerate with tools/build_us_release_input_coverage_manifest.py.",
  "description": "Declared full-coverage contract for a US release: every input column the reference eCPS exports must be persisted as a key with non-default signal, or carry a reviewed exclusion. Enforced as a hard release gate (microcosm.build.us_runtime.release_input_coverage) that generalizes assert_required_us_release_source_columns from 5 columns to the full eCPS input surface. Its reform-coverage probes declare list-valued parameter changes as list_edits (items removed or added), resolved against the installed PolicyEngine-US baseline when each reform is built; schema_version 2 refuses a whole list pinned in parameter_changes.",
  "issue": "PolicyEngine/microcosm#368",
  "reference": {

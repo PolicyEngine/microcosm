@@ -496,3 +496,98 @@ def test_reported_snap_receipt_moves_the_asset_draw() -> None:
     head_bank = drawn["bank_account_assets"].to_numpy()
     assert np.median(head_bank[head & reports]) == 0.0
     assert np.median(head_bank[head & ~reports]) == 6_000.0
+
+
+def test_head_rule_reads_wide_household_ids_exactly() -> None:
+    """Object-stored ids past 2**53 stay apart (microcosm#49 review): a numeric
+    cast to float64 would merge 2**53 and 2**53 + 1 and drop one head."""
+
+    from microcosm.build.us_runtime.sipp_financial_assets import (
+        _household_head_mask,
+    )
+
+    person = _recipient(n_households=4)
+    wide = {3: 2**53, 4: 2**53 + 1}
+    person["person_household_id"] = pd.Series(
+        [wide.get(int(h), float(h)) for h in person["person_household_id"]],
+        dtype=object,
+    )
+    head = _household_head_mask(person)
+    assert int(head.sum()) == 4
+    assert person.loc[head, "A_LINENO"].eq(1).all()
+    drawn = impute_us_sipp_financial_assets(
+        person, _sipp_donor(), seed=23, n_estimators=12
+    )
+    for column in ("bank_account_assets", "stock_assets", "bond_assets"):
+        assert (drawn.loc[~head, column] == 0.0).all()
+
+
+def test_head_rule_refuses_missing_household_ids() -> None:
+    """Grouping by value would pool every missing id into one household."""
+
+    from microcosm.build.us_runtime.sipp_financial_assets import (
+        _household_head_mask,
+    )
+
+    person = _recipient(n_households=3)
+    person["person_household_id"] = person["person_household_id"].astype(float)
+    person.loc[person.index[-2:], "person_household_id"] = np.nan
+    with pytest.raises(ValueError, match="missing 'person_household_id'"):
+        _household_head_mask(person)
+
+
+def test_snap_flag_reads_wide_spm_unit_ids_exactly() -> None:
+    """Object-stored SPM ids past 2**53 stay apart (microcosm#49 review): the
+    shared helper's groupby rebuilt them as a float64 index with a duplicate
+    label, and mapping the units back raised."""
+
+    from microcosm.build.us_runtime.sipp_financial_assets import (
+        recipient_household_snap_reported,
+    )
+
+    exact = _recipient(n_households=4)
+    person = exact.copy()
+    wide = {3: 2**53, 4: 2**53 + 1}
+    person["person_spm_unit_id"] = pd.Series(
+        [wide.get(int(u), float(u)) for u in person["person_spm_unit_id"]],
+        dtype=object,
+    )
+    # Household 3 reports SNAP (3 % 3 == 0); household 4, on the next wide
+    # id, does not.
+    flags = recipient_household_snap_reported(person)
+    np.testing.assert_array_equal(flags, [0, 0, 0, 0, 1, 1, 0, 0])
+    np.testing.assert_array_equal(flags, recipient_household_snap_reported(exact))
+    pd.testing.assert_frame_equal(
+        impute_us_sipp_financial_assets(
+            person, _sipp_donor(), seed=23, n_estimators=12
+        ),
+        impute_us_sipp_financial_assets(exact, _sipp_donor(), seed=23, n_estimators=12),
+    )
+
+
+def test_snap_flag_keeps_missing_spm_unit_ids_apart() -> None:
+    """A missing SPM id belongs to no unit: it is not pooled with other missing
+    ids, so one person's report does not reach another household."""
+
+    from microcosm.build.us_runtime.sipp_financial_assets import (
+        recipient_household_snap_reported,
+    )
+
+    person = pd.DataFrame(
+        {
+            "person_household_id": [1, 2],
+            "person_spm_unit_id": [np.nan, np.nan],
+            "SPM_SNAPSUB": [900.0, 0.0],
+        }
+    )
+    np.testing.assert_array_equal(recipient_household_snap_reported(person), [0, 0])
+    # A member with no SPM id still reads as reporting when a household-mate's
+    # unit reports.
+    shared = pd.DataFrame(
+        {
+            "person_household_id": [1, 1],
+            "person_spm_unit_id": [10.0, np.nan],
+            "SPM_SNAPSUB": [900.0, 0.0],
+        }
+    )
+    np.testing.assert_array_equal(recipient_household_snap_reported(shared), [1, 1])
