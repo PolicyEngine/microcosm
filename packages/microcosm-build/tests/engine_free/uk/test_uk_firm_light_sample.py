@@ -55,6 +55,7 @@ from microcosm.build.uk_runtime.firm_rules import UKFirmRuleOutputs
 from microcosm.build.uk_runtime.firm_table import validate_uk_firm_table
 from microcosm.build.uk_runtime.firm_tax_doubles import uk_firm_tax_doubles
 from microcosm.calibrate.target import Target
+from microcosm.frame import EntitySchema
 from test_support.paths import paths_for
 
 PATHS = paths_for("microcosm-build")
@@ -771,3 +772,11 @@ def test_the_tool_checks_each_draw(drawn) -> None:
     assert not tool.check_draw(table.assign(firm_weight=raised), ROWS)["holds"]
     twice = table.assign(firm_id=table["firm_id"].iloc[0])
     assert not tool.check_draw(twice, ROWS)["holds"]
+
+
+def test_the_firm_frame_is_a_root_frame() -> None:
+    frame = uk_firm_frame({"firm_id": np.arange(1, 4), "x": np.ones(3)}, np.ones(3))
+    assert frame.schema == EntitySchema.root(UK_FIRM_ENTITY)
+    assert frame.schema.is_root
+    assert tuple(frame.entities) == (UK_FIRM_ENTITY,)
+    assert list(frame.table(UK_FIRM_ENTITY)) == ["firm_id", "x"]

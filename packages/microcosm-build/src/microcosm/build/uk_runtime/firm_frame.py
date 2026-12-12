@@ -1,12 +1,8 @@
 """The UK firm table as a ``Frame`` and its totals as ``Target``s (microcosm#1705).
 
-``EntitySchema`` describes persons who belong to groups, so it needs a person
-entity and at least one group. A firm table has neither. This adapter does
-what ``microcosm.calibrate.kernels`` and
-``microcosm.build.transport.terminal_kernels`` already do for a table with one
-entity: the firm stands in as the person entity, and a one-row dummy group
-supplies the link the schema asks for. Row order, columns and weights are the
-table's own, and the core schema is unchanged.
+The frame is a root frame: ``EntitySchema.root("firm")``, one entity and no
+groups (microcosm#2090, step B1). Row order, columns and weights are the
+table's own, and the firm carries its own weights.
 
 Two uses:
 
@@ -18,9 +14,10 @@ Two uses:
   function's, passed through. The default build does not call it: a ``Frame``
   copies its tables, and a full build is large.
 
-This is a stand-in, not a firm-only ``Frame``: the schema still calls the firm
-its person entity. It holds no link from firms to persons, and it does not
-settle how the core should describe a table with no persons in it.
+A root schema stores its one entity in the ``person_entity`` field, so a
+stored firm schema reads ``person_entity: "firm"``. The frame holds no link
+from firms to persons: a link needs two entities, so the jobs link (#2091,
+C13) needs a schema with both.
 """
 
 from __future__ import annotations
@@ -41,8 +38,7 @@ from microcosm.frame import EntitySchema, Frame
 from microcosm.frame.weights import WeightKind, Weights
 
 UK_FIRM_ENTITY = "firm"
-_GROUP = "uk_firm_table"
-_SCHEMA = EntitySchema(person_entity=UK_FIRM_ENTITY, group_entities=(_GROUP,))
+_SCHEMA = EntitySchema.root(UK_FIRM_ENTITY)
 
 
 def uk_firm_frame(
@@ -60,10 +56,8 @@ def uk_firm_frame(
     table = pd.DataFrame(dict(columns))
     if firm_id is not None:
         table["firm_id"] = np.asarray(firm_id)
-    table[_SCHEMA.membership_column(_GROUP)] = np.zeros(len(table), dtype=np.int8)
-    group = pd.DataFrame({_SCHEMA.id_column(_GROUP): np.zeros(1, dtype=np.int8)})
     return Frame(
-        {UK_FIRM_ENTITY: table, _GROUP: group},
+        {UK_FIRM_ENTITY: table},
         _SCHEMA,
         {UK_FIRM_ENTITY: Weights(weights, kind=kind)},
     )
