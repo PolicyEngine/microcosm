@@ -1111,7 +1111,9 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # policyengine-us 2.180.7 lock + PR MC1 (unsubsidized ACA take-up)
         # re-derives the pool engine contracts; pool_h5 and agreement remain
         # unchanged.
-        "manifest": "50bdd697061f2f0189e0d9c078e02462ca02cff0dd5d320e88f56e0f6fb1221a",
+        # Both checkpoint families now bind the ACS bedroom donor and draw
+        # contract. The legacy fixture's H5 and agreement bytes stay the same.
+        "manifest": "b340bd75eaca88d6ea511a70a8b41a59e867bf5b4f61393bc2cb50de3d82c84c",
     }
 
 

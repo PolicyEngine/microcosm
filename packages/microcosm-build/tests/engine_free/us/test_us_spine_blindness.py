@@ -74,6 +74,7 @@ _US_RUNTIME_IMPORT_PREFIX = "microcosm.build.us_runtime"
 _SPINE_BLIND_BUILD_TOOLS = (_REPOSITORY_ROOT / "tools" / "build_us_multispine_pool.py",)
 _REQUIRED_POOL_RUNTIME_MODULES = frozenset(
     {
+        "acs_bedrooms.py",
         "late_producer_dag.py",
         "multispine_pool.py",
         "puf_support.py",
@@ -4116,8 +4117,9 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # 88 adds pension_source.py, the ASEC PEN_SC1/2 + PEN_VAL1/2 pension
         # sidecar that cps_carried.py splits public and private pensions from
         # (#1068).
-        assert len(runtime_graph) == 88, (
-            f"{tool.name} must reach the pinned 88-module runtime graph; "
+        # 89 adds acs_bedrooms.py, which the pool calls before cloning.
+        assert len(runtime_graph) == 89, (
+            f"{tool.name} must reach the pinned 89-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

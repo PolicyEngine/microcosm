@@ -93,6 +93,7 @@ from microcosm.build.us_runtime.spine_agreement import (
 )
 from microcosm.build.us_runtime.spine_assembly import assemble_spines
 from microcosm.build.us_runtime.support_provenance import (
+    support_channel_column,
     support_clone_index_column,
     support_source_id_column,
 )

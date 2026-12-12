@@ -846,6 +846,26 @@ def _tail_support_contract(
     return deepcopy(dict(contract)), schema_version
 
 
+def _acs_bedroom_contract(pipeline: Mapping[str, object]) -> dict[str, object]:
+    """Restore the classifier's float settings for the legacy checkpoint."""
+    location = "spine/pipeline_contract/acs_bedroom_contract"
+    contract = deepcopy(
+        dict(_mapping(pipeline.get("acs_bedroom_contract"), location=location))
+    )
+    location += "/classifier"
+    classifier = dict(_mapping(contract.get("classifier"), location=location))
+    # Canonical JSON turns integral floats into integers. The checkpoint
+    # hashes the original JSON and its adapter compares exact scalar types.
+    for model, field in (("boosted", "l2_regularization"), ("logit", "penalty_c")):
+        settings = dict(_mapping(classifier.get(model), location=f"{location}/{model}"))
+        settings[field] = _finite_float(
+            settings.get(field), location=f"{location}/{model}/{field}"
+        )
+        classifier[model] = settings
+    contract["classifier"] = classifier
+    return contract
+
+
 def _acs_earnings_contract(imputation: Mapping[str, object]) -> dict[str, object]:
     graph = _mapping(
         imputation.get("producer_graph"), location="imputation/producer_graph"
@@ -1262,14 +1282,7 @@ def project_stacked_checkpoint_base_identity(
             "acs_pums_earnings_universe_contract": _acs_earnings_contract(
                 domains["imputation"]
             ),
-            "acs_bedroom_contract": deepcopy(
-                dict(
-                    _mapping(
-                        pipeline.get("acs_bedroom_contract"),
-                        location="spine/pipeline_contract/acs_bedroom_contract",
-                    )
-                )
-            ),
+            "acs_bedroom_contract": _acs_bedroom_contract(pipeline),
             "us_qbi_reconciliation_contract": deepcopy(
                 dict(
                     _mapping(
