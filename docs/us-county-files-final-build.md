@@ -135,6 +135,19 @@ uv run --no-sync python tools/build_us_acs_multispine_base.py \
   --hours-under15-policy us_hours_under15_zero_completion_v1
 ```
 
+The district build (microcosm#1730) runs this command with `--acs-share 0.8`
+(microcosm#1727). The County Files use 0.5, as written. R2 records the share
+without checking it, so for the district build, check it when R1 ends, before
+step 2. The check exits 1 unless the summary records 0.8:
+
+```bash
+uv run --no-sync python -c '
+import json, sys
+share = json.load(open(sys.argv[1]))["orchestration"]["acs_share"]
+sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sys.argv[2]}")
+' "$RUN/acs_multispine_staging.summary.json" 0.8
+```
+
 - `--location-rule legacy` keeps each donor's own `block_v1` tract, district,
   county and 2023 county. The ACS rows get the PUMA ladder's counties, as in
   the proof of concept. The summary records the donor's rule
@@ -153,7 +166,12 @@ uv run --no-sync python tools/build_us_acs_multispine_base.py \
   3 with 13, then 3 with 16 near the end of the fits.
 - R1 transfers the ESI premium onto ACS rows and draws their WIC take-up with
   the national generator before pooling (microcosm#1154); R2 draws the ACS
-  tax units' EITC take-up in its take-up stage. None of them needs a flag.
+  tax units' EITC take-up in its take-up stage. R1 also fits the shared
+  transfer's tax families on every donor row and reads the ACS retirement and
+  investment answers on the donor's scale, and it records the staging's start
+  by spine and by state (microcosm#2022). The summary carries both
+  (`acs_local_tax_scale_predictors`, `acs_local_start_receipts`). None of
+  them needs a flag.
 
 ### Step 2: the two checks (minutes)
 

@@ -73,6 +73,10 @@ from microcosm.build.us_runtime.acs_local_se_health_premiums import (
 from microcosm.build.us_runtime.acs_local_status_inputs import (
     map_acs_local_status_inputs,
 )
+from microcosm.build.us_runtime.acs_local_tax_scale_predictors import (
+    ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY,
+    transfer_acs_inputs_on_tax_scale,
+)
 from microcosm.build.us_runtime.acs_local_tips import with_acs_local_tips
 from microcosm.build.us_runtime.acs_local_weeks_deferrals import (
     with_acs_local_weeks_deferrals,
@@ -174,6 +178,7 @@ def build_optional_acs_multispine(
     native_receipt_anchors: bool = False,
     wic_take_up: bool = False,
     semp_covers_partnership_income: bool = False,
+    tax_scale_predictors: bool = False,
     tips_donor: AcsLocalDonor | None = None,
     overtime_donor: AcsLocalDonor | None = None,
     auto_loans_donor: AcsLocalDonor | None = None,
@@ -266,6 +271,20 @@ def build_optional_acs_multispine(
     :func:`~microcosm.build.us_runtime.acs_transfer.keep_semp_covered_partnership_income`).
     Only the shared call receives it; the hours, income and ESI passes do
     not draw ``partnership_income``.
+    ``tax_scale_predictors`` (the ACS local lane, microcosm#2022, tax-only)
+    makes the shared transfer two calls
+    (:func:`~microcosm.build.us_runtime.acs_local_tax_scale_predictors.transfer_acs_inputs_on_tax_scale`).
+    The tax call fits the plan's person and tax-unit ``puf_tax_itemization``
+    families on every donor row, the person family reading the ACS ``RETP``
+    and ``INTP`` answers on that donor's scale (by weighted rank within
+    state, age band and tax-unit role) in place of the shared retirement and
+    investment predictors. The other call fits every other family as without
+    the switch, on ``donor_channel`` with the shared predictors. The hours,
+    income and ESI passes before them and the weeks pass after them see the
+    frame they see without it, the temporary columns are dropped before the
+    other call, the receipt is ``provenance["acs_local_tax_scale_predictors"]``
+    and the tax call's resolved channel is
+    ``fit_configuration["tax_families_donor_channel"]``.
     ``tips_donor``, ``overtime_donor`` and ``auto_loans_donor`` (the ACS
     local lane, microcosm#1720) run the donor release's own SIPP tip, CPS ORG
     wage and FLSA premium, and SCF car-loan functions on the ACS rows, in
@@ -581,21 +600,43 @@ def build_optional_acs_multispine(
         esi_imputed_inputs = tuple(esi_transfer.imputed_inputs)
         esi_donor_channel = esi_transfer.resolved_donor_channel
         del esi_transfer, esi_donor
-    transferred = transfer_acs_inputs(
-        mapped_frame,
-        base,
-        target_families=target_families,
-        donor_spine=donor_spine,
-        donor_channel=donor_channel,
-        seed=seed,
-        n_estimators=n_estimators,
-        max_targets_per_fit=max_targets_per_fit,
-        **(
-            {"semp_covers_partnership_income": True}
-            if semp_covers_partnership_income
-            else {}
-        ),
-    )
+    tax_scale_receipt = None
+    if tax_scale_predictors:
+        # Local lane only (microcosm#2022, tax-only): the shared plan in two
+        # calls. Its tax families fit on every donor row and read the ACS
+        # answers on that donor's scale; every other family fits as without
+        # the switch, on donor_channel with the shared predictors. Every
+        # earlier pass has drawn, so its draws cannot move.
+        on_tax_scale = transfer_acs_inputs_on_tax_scale(
+            mapped_frame,
+            base,
+            seed=seed,
+            target_families=target_families,
+            donor_spine=donor_spine,
+            donor_channel=donor_channel,
+            n_estimators=n_estimators,
+            max_targets_per_fit=max_targets_per_fit,
+            semp_covers_partnership_income=semp_covers_partnership_income,
+        )
+        transferred = on_tax_scale.transfer
+        tax_scale_receipt = on_tax_scale.receipt
+        del on_tax_scale
+    else:
+        transferred = transfer_acs_inputs(
+            mapped_frame,
+            base,
+            target_families=target_families,
+            donor_spine=donor_spine,
+            donor_channel=donor_channel,
+            seed=seed,
+            n_estimators=n_estimators,
+            max_targets_per_fit=max_targets_per_fit,
+            **(
+                {"semp_covers_partnership_income": True}
+                if semp_covers_partnership_income
+                else {}
+            ),
+        )
     del mapped_frame
     adult_care_gate = _require_recipient_adult_care_structure(transferred.frame)
     weeks_deferrals_frame = None
@@ -849,6 +890,15 @@ def build_optional_acs_multispine(
             "resolved_donor_channel"
         ]
         provenance["acs_local_income_transfer"] = _json_ready_mapping(income_receipt)
+    if tax_scale_receipt is not None:
+        # The shared plan's tax families fit on their own donor rows; the
+        # resolved_donor_channel above is the other families' call.
+        provenance["fit_configuration"]["tax_families_donor_channel"] = (
+            tax_scale_receipt["split"]["tax"]["resolved_donor_channel"]
+        )
+        provenance[ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY] = _json_ready_mapping(
+            tax_scale_receipt
+        )
     if receipt_anchors is not None:
         provenance["acs_local_receipt_anchors"] = _json_ready_mapping(receipt_anchors)
     if work_disability is not None:

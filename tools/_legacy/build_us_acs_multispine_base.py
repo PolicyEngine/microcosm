@@ -154,6 +154,17 @@ from microcosm.build.us_runtime.acs_local_ssi_disability import (
     require_acs_local_ssi_disability_donor,
     with_acs_local_ssi_disability_criteria,
 )
+from microcosm.build.us_runtime.acs_local_start_receipts import (
+    ACS_LOCAL_START_RECEIPTS_ISSUE,
+    ACS_LOCAL_START_RECEIPTS_KEY,
+    acs_local_start_receipts,
+)
+from microcosm.build.us_runtime.acs_local_tax_scale_predictors import (
+    ACS_LOCAL_TAX_SCALE_PREDICTORS_ISSUE,
+    ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY,
+    acs_local_tax_scale_predictor_signal_gate,
+    acs_local_tax_scale_transfer_calls,
+)
 from microcosm.build.us_runtime.acs_local_tips import load_acs_local_tips_donor
 from microcosm.build.us_runtime.acs_local_voluntary_filing import (
     ACS_LOCAL_VOLUNTARY_FILING_ISSUE,
@@ -775,14 +786,13 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     allowance_options: dict[str, object] = {}
     if default_donor_allowances:
         allowance_options["allowed_default_columns"] = default_donor_allowances
-    allowed_default_columns = (
-        _require_dense_donor_coverage(
-            base,
-            donor_channel=args.donor_channel,
-            target_families=transfer_plan,
-            **allowance_options,
-        )
-        or {}
+    # microcosm#2022: the shared plan's tax families fit on every donor row,
+    # the rest on --donor-channel; each call is graded on the rows it fits.
+    allowed_default_columns = _require_dense_donor_coverage_by_call(
+        base,
+        donor_channel=args.donor_channel,
+        target_families=transfer_plan,
+        **allowance_options,
     )
     # microcosm#454: qualify the ESI employer premium's donor before the SIPP
     # donor load and the ACS fetch, so a donor that cannot carry the premium
@@ -865,6 +875,10 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         wic_take_up=True,
         # microcosm#1387: ACS SEMP already includes own-partnership income.
         semp_covers_partnership_income=True,
+        # microcosm#2022 (tax-only): the shared plan's tax families fit on
+        # every donor row and read RETP and INTP on that donor's scale; every
+        # other family fits as before, on --donor-channel.
+        tax_scale_predictors=True,
         # microcosm#1720: the donor's tip, overtime and car-loan models on
         # the ACS rows, after every other ACS-only step and before pooling.
         **obbba_input_donors,
@@ -917,6 +931,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     # microcosm#1022: the ACS rows' SNAP-relevant income leaves came from the
     # separate ASEC-channel pass; gate them before the input-null audit.
     income = _require_local_income_transfer(result)
+    # microcosm#2022: the shared transfer's aligned predictors kept every
+    # reporter and sign and left no temporary column on the frame.
+    tax_scale = _require_local_tax_scale_predictors(result, plan=transfer_plan)
     gc.collect()
     # microcosm#1022: run the donor's SIPP SSI disability-criteria model on
     # the ACS rows (it reads the income pass's disability_benefits) and gate
@@ -980,6 +997,11 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         )
     else:
         _write_dataset(result.frame, args.out_h5, period=args.period)
+    # microcosm#2022: the start receipts by spine and state, on the frame the
+    # staging H5 was written from. Recorded, never graded; an error is
+    # recorded in their place and the build goes on.
+    start_receipts = _local_start_receipts(result.frame)
+    gc.collect()
 
     summary = _build_summary(
         args=args,
@@ -1066,9 +1088,11 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     summary.update(immigration)
     summary.update(work_disability)
     summary.update(income)
+    summary.update(tax_scale)
     summary.update(ssi_disability)
     summary.update(voluntary_filing)
     summary["local_esi_premiums"] = local_esi_premiums
+    summary[ACS_LOCAL_START_RECEIPTS_KEY] = start_receipts
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n"
     summary_path.write_text(rendered, encoding="utf-8")
@@ -1318,6 +1342,31 @@ def _require_income_donor(base: Frame) -> None:
         ) from exc
 
 
+def _local_start_receipts(frame: Frame) -> dict[str, Any]:
+    """The start receipts by spine and state (microcosm#2022).
+
+    Recorded, never graded, and never required by the release. A receipt
+    must not cost a staging build: an error is recorded in the block's
+    place and the build goes on.
+    """
+
+    try:
+        return acs_local_start_receipts(
+            person=frame.table("person"),
+            tax_unit=frame.table("tax_unit"),
+            household=frame.table("household"),
+            household_weights=frame.weights_for("household").values,
+        )
+    except Exception as error:  # noqa: BLE001 - recorded, never raised
+        return {
+            "issue": ACS_LOCAL_START_RECEIPTS_ISSUE,
+            "status": "error",
+            "graded": False,
+            "required_by_release": False,
+            "error": f"{type(error).__name__}: {error}",
+        }
+
+
 def _require_local_income_transfer(result: AcsMultispineResult) -> dict[str, object]:
     """Gate the ACS local income transfer; return the summary entries.
 
@@ -1344,6 +1393,44 @@ def _require_local_income_transfer(result: AcsMultispineResult) -> dict[str, obj
     return {
         "acs_local_income_transfer": receipt,
         "acs_local_income_transfer_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_local_tax_scale_predictors(
+    result: AcsMultispineResult, *, plan: TargetFamilies
+) -> dict[str, object]:
+    """Gate the shared transfer's tax-scale predictors; return the summary entries.
+
+    ``build_optional_acs_multispine(tax_scale_predictors=True)`` records the
+    alignment's receipt in its provenance. The gate refuses a structural
+    break (a reporter lost, a sign changed, a blank filled, a value not from
+    the donor, a temporary column left on the frame) and other extension
+    definitions than the reviewed ones; shares and distances are recorded,
+    never graded. R2 requires neither entry.
+    """
+
+    receipt = result.provenance.get(ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY)
+    if not isinstance(receipt, dict):
+        raise SystemExit(
+            "ACS multispine recorded no tax-scale predictor receipt "
+            f"({ACS_LOCAL_TAX_SCALE_PREDICTORS_ISSUE}); the shared transfer read "
+            "the ACS answers on the survey's scale."
+        )
+    gate = acs_local_tax_scale_predictor_signal_gate(
+        result.frame, receipt=receipt, target_families=plan
+    )
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging tax-scale predictor gate failed: " + "; ".join(gate.failures)
+        )
+    return {
+        ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY: receipt,
+        f"{ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY}_gate": {
             "name": gate.name,
             "passed": gate.passed,
             "failures": list(gate.failures),
@@ -1757,6 +1844,95 @@ def _require_dense_donor_coverage(
         raise SystemExit(
             "Dense ASEC-by-PUF donor failed the hard ACS transfer-consumption "
             f"gate; selected channel={resolved_channel!r}:\n  " + "\n  ".join(failures)
+        )
+    return allowed
+
+
+def _require_dense_donor_coverage_by_call(
+    base: Frame,
+    engine: Any | None = None,
+    *,
+    donor_channel: str | None,
+    target_families: TargetFamilies,
+    allowed_default_columns: Mapping[str, str] | None = None,
+) -> dict[str, dict[str, object]]:
+    """:func:`_require_dense_donor_coverage` on each call of the shared plan.
+
+    Under the tax-scale predictors (microcosm#2022) the shared plan's tax
+    families fit on every donor row and the rest on ``donor_channel``
+    (:func:`acs_local_tax_scale_transfer_calls`), so each call's consumed
+    columns are graded on the rows that call fits. A plan with one call is
+    graded once, on that call's rows; an empty plan once, as before. With two
+    calls, an allowance goes to each call whose plan consumes the column, and
+    one that neither consumes goes to the last call, which refuses it. A
+    column that one call allows and whose donor rows for the other call carry
+    signal is refused there as stale: an allowance is reviewed for the
+    donor, not for one call. Returns the applied allowances of every call.
+    """
+
+    calls = (
+        acs_local_tax_scale_transfer_calls(target_families, donor_channel=donor_channel)
+        if target_families
+        else ()
+    )
+    allowances = dict(allowed_default_columns or {})
+    if len(calls) < 2:
+        channel = calls[0].donor_channel if calls else donor_channel
+        options: dict[str, Any] = {} if engine is None else {"engine": engine}
+        if allowances:
+            options["allowed_default_columns"] = allowances
+        return (
+            _require_dense_donor_coverage(
+                base,
+                donor_channel=channel,
+                target_families=target_families,
+                **options,
+            )
+            or {}
+        )
+    if engine is None:
+        from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
+
+        engine = PolicyEngineUSEngine()
+    shares: list[dict[str, str]] = [{} for _ in calls]
+    if allowances:
+        claimed: set[str] = set()
+        for call, share in zip(calls, shares, strict=True):
+            selected, _ = _coverage_donor_channel(base, call.donor_channel)
+            try:
+                requirements = acs_transfer_donor_requirements(
+                    selected, call.target_families
+                )
+            except ValueError:
+                # The gate below refuses this call with its own message.
+                requirements = {}
+            del selected
+            consumed = {
+                column for columns in requirements.values() for column in columns
+            }
+            share.update(
+                (column, reason)
+                for column, reason in allowances.items()
+                if column in consumed
+            )
+            claimed.update(share)
+        shares[-1].update(
+            (column, reason)
+            for column, reason in allowances.items()
+            if column not in claimed
+        )
+    allowed: dict[str, dict[str, object]] = {}
+    for call, share in zip(calls, shares, strict=True):
+        allowance_options = {"allowed_default_columns": share} if share else {}
+        allowed.update(
+            _require_dense_donor_coverage(
+                base,
+                engine=engine,
+                donor_channel=call.donor_channel,
+                target_families=call.target_families,
+                **allowance_options,
+            )
+            or {}
         )
     return allowed
 
