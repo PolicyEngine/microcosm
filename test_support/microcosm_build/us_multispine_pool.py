@@ -597,12 +597,14 @@ def _operator_mapping_structure(
                 None,
             )
             if local_wrapper is not None:
-                calls = [
-                    node
+                # A named wrapper's body remains visible to the orchestration
+                # allowlist, including the QBI receipt and transition checks.
+                wrapper_calls = [
+                    call_name(node)
                     for node in ast.walk(local_wrapper)
                     if isinstance(node, ast.Call)
                 ]
-                assert [call_name(call) for call in calls].count(operator_name) == 1
+                assert wrapper_calls.count(operator_name) == 1
         else:
             assert isinstance(value, ast.Lambda)
             assert [call_name(call) for call in calls] == [operator_name]

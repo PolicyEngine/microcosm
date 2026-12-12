@@ -132,6 +132,45 @@ def test_identity_contract_objects_are_closed_world(
 
 
 @pytest.mark.parametrize(
+    "section",
+    [
+        "donor",
+        "predictors",
+        "rent_rank",
+        "classifier",
+        "classifier.boosted",
+        "classifier.logit",
+        "draw",
+        "application",
+    ],
+)
+def test_bedroom_contract_rejects_unknown_nested_fields(
+    identity_documents: tuple[dict[str, object], list[dict[str, object]]], section: str
+) -> None:
+    spine, _ = identity_documents
+    mutated = copy.deepcopy(spine)
+    record = mutated["pipeline_contract"]["acs_bedroom_contract"]
+    for key in section.split("."):
+        record = record[key]
+    record["undeclared"] = True
+
+    with pytest.raises(SpecValidationError, match="undeclared"):
+        load_schema_registry().validate(mutated, "spine.schema.json")
+
+
+def test_bedroom_classifier_requires_numeric_predictor_scales(
+    identity_documents: tuple[dict[str, object], list[dict[str, object]]],
+) -> None:
+    spine, _ = identity_documents
+    mutated = copy.deepcopy(spine)
+    classifier = mutated["pipeline_contract"]["acs_bedroom_contract"]["classifier"]
+    classifier["arcsinh_scales"] = {"head_age": "one"}
+
+    with pytest.raises(SpecValidationError, match="head_age"):
+        load_schema_registry().validate(mutated, "spine.schema.json")
+
+
+@pytest.mark.parametrize(
     "field",
     ["donor", "predictors", "rent_rank", "classifier", "draw", "application"],
 )
