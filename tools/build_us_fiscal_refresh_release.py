@@ -728,7 +728,14 @@ from microcosm.diagnostics import (
     DiagnosticsWriteOutcome,
     DiagnosticsWriteSuccess,
 )
-from microcosm.frame import Frame, MassChange, WeightKind, Weights, read_frame_table
+from microcosm.frame import (
+    Frame,
+    MassChange,
+    MassChangeRecord,
+    WeightKind,
+    Weights,
+    read_frame_table,
+)
 from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSEngine,
     PolicyEngineUSVariableMetadataIndex,
@@ -4480,11 +4487,14 @@ def _read_target_frame_checkpoint(
             "than the staged frame, although its identity matches: it was "
             "changed after it was written. Delete it to recompute the targets."
         )
-    target_frame = Frame(
-        {entity: base_frame.table(entity) for entity in base_frame.entities},
-        US_SCHEMA,
-        {"household": household_weights},
-        base_frame.strata,
+    # The target frame shares every column with base_frame, as on a miss,
+    # and carries the household weights and the strata, and no mass log or
+    # metadata.
+    target_frame = _frame_with_replaced_tables(
+        base_frame,
+        {},
+        weights={"household": household_weights},
+        strata=base_frame.strata,
     )
     registry, compilation = _compile_materialized_target_registry(
         (*target_frame.table("household").columns, *rows.names),
@@ -4695,17 +4705,20 @@ def _load_frame(path: Path, *, expected_sha256: str | None = None) -> Frame:
     from policyengine_us.data import USSingleYearDataset
 
     dataset = USSingleYearDataset(file_path=str(path))
+    # Each table is a new DataFrame read from the H5 that only this local
+    # dataset object holds, so the frame takes the tables over instead of
+    # copying them.
     tables = {
-        "person": dataset.person.copy(),
-        "household": dataset.household.copy(),
-        "tax_unit": dataset.tax_unit.copy(),
-        "spm_unit": dataset.spm_unit.copy(),
-        "family": dataset.family.copy(),
-        "marital_unit": dataset.marital_unit.copy(),
+        "person": dataset.person,
+        "household": dataset.household,
+        "tax_unit": dataset.tax_unit,
+        "spm_unit": dataset.spm_unit,
+        "family": dataset.family,
+        "marital_unit": dataset.marital_unit,
     }
     weights = tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     assert_h5_unchanged(path, sha256, consumer=consumer)
-    frame = Frame(
+    frame = Frame.adopt(
         tables,
         US_SCHEMA,
         {"household": Weights(weights, WeightKind.CALIBRATED)},
@@ -6145,6 +6158,40 @@ def _aca_source_tax_unit_table(
     )
 
 
+def _frame_with_replaced_tables(
+    frame: Frame,
+    changed_tables: Mapping[str, pd.DataFrame],
+    *,
+    weights: Mapping[str, Weights],
+    strata: pd.Series,
+    mass_log: tuple[MassChangeRecord, ...] = (),
+) -> Frame:
+    """``frame`` with ``changed_tables`` swapped in, sharing every other table.
+
+    ``Frame.replace_tables`` builds a frame from shallow copies of ``frame``'s
+    tables and of ``changed_tables``, and records a SHA-256 digest of every
+    column of ``frame`` and of its strata for ``Frame.check_shared_columns``.
+    That frame carries ``frame``'s weights, mass log and metadata, so the
+    result is built with ``Frame.adopt`` from its tables and the ``weights``,
+    ``strata`` and ``mass_log`` given here, with no metadata. Under pandas
+    copy-on-write (always on from pandas 3) no table is copied; with it off,
+    ``replace_tables`` and ``adopt`` each deep-copy every table. The frame
+    from ``replace_tables`` is dropped on return, so the result is the only
+    frame holding those DataFrame objects.
+    """
+
+    replaced = frame.replace_tables(**changed_tables)
+    tables = {entity: replaced.table(entity) for entity in replaced.entities}
+    tables.update({name: replaced.link(name) for name in replaced.links})
+    return Frame.adopt(
+        tables,
+        replaced.schema,
+        weights,
+        strata,
+        mass_log=mass_log,
+    )
+
+
 def _with_aca_marketplace_source_outputs(
     frame: Frame,
     target_specs: tuple,
@@ -6237,7 +6284,9 @@ def _with_aca_marketplace_source_outputs(
             diagnostics_out.clear()
             diagnostics_out.update(diagnostics)
 
-    tax_unit = frame.table("tax_unit").copy()
+    # Setting the output columns on a shallow copy leaves ``frame``'s own
+    # tax-unit table unchanged.
+    tax_unit = frame.table("tax_unit").copy(deep=False)
     output_by_id = source_output.set_index("tax_unit_id")
     aligned = output_by_id.reindex(tax_unit["tax_unit_id"])
     if aligned[list(US_ACA_SOURCE_OUTPUT_COLUMNS)].isna().any().any():
@@ -6252,13 +6301,15 @@ def _with_aca_marketplace_source_outputs(
             values = values.astype(np.float32)
         tax_unit[column] = values
 
-    tables_out = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables_out["tax_unit"] = tax_unit
-    return Frame(
-        tables_out,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
+    # The result shares every other column with ``frame`` and carries
+    # neither its mass log nor its metadata.
+    return _frame_with_replaced_tables(
+        frame,
+        {"tax_unit": tax_unit},
+        weights={
+            entity: frame.weights_for(entity) for entity in frame.weighted_entities
+        },
+        strata=frame.strata,
     )
 
 
@@ -12428,11 +12479,14 @@ def _materialize_target_frame_and_rows(
         jct_reform_families_simulated = len(to_compile)
     rows = target_rows.finish()
 
-    target_frame = Frame(
-        {entity: base_frame.table(entity) for entity in base_frame.entities},
-        US_SCHEMA,
-        {"household": base_frame.weights_for("household")},
-        base_frame.strata,
+    # The target frame shares every column with base_frame, as a target cache
+    # hit's does, and carries the household weights and the strata, and no
+    # mass log or metadata.
+    target_frame = _frame_with_replaced_tables(
+        base_frame,
+        {},
+        weights={"household": base_frame.weights_for("household")},
+        strata=base_frame.strata,
     )
     registry, compilation = _compile_materialized_target_registry(
         (*target_frame.table("household").columns, *rows.names),
@@ -14179,7 +14233,9 @@ def _with_social_security_component_value_repair(
             f"{missing_targets}."
         )
 
-    person = frame.table("person").copy()
+    # Rescaling a column of a shallow copy leaves ``frame``'s own person
+    # table unchanged.
+    person = frame.table("person").copy(deep=False)
     person_weights = pd.Series(
         frame.resolve_weights("person").values, index=person.index
     )
@@ -14208,13 +14264,15 @@ def _with_social_security_component_value_repair(
             "repaired_estimate": initial * factor,
         }
 
-    tables_out = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables_out["person"] = person
-    repaired = Frame(
-        tables_out,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
+    # The result shares every other column with ``frame`` and carries its
+    # mass log but not its metadata.
+    repaired = _frame_with_replaced_tables(
+        frame,
+        {"person": person},
+        weights={
+            entity: frame.weights_for(entity) for entity in frame.weighted_entities
+        },
+        strata=frame.strata,
         mass_log=frame.mass_log,
     )
     return repaired, {
@@ -14272,7 +14330,9 @@ def _with_non_sch_d_cgd_value_repair(
             f"finite and positive; got {target!r}."
         )
 
-    person = frame.table("person").copy()
+    # Rescaling a column of a shallow copy leaves ``frame``'s own person
+    # table unchanged.
+    person = frame.table("person").copy(deep=False)
     if column not in person.columns:
         raise RuntimeError(
             f"non_sch_d capital-gain-distributions repair requires person "
@@ -14293,13 +14353,15 @@ def _with_non_sch_d_cgd_value_repair(
     if applied:
         person[column] = values.to_numpy(dtype=np.float64) * factor
 
-    tables_out = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables_out["person"] = person
-    repaired = Frame(
-        tables_out,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
+    # The result shares every other column with ``frame`` and carries its
+    # mass log but not its metadata.
+    repaired = _frame_with_replaced_tables(
+        frame,
+        {"person": person},
+        weights={
+            entity: frame.weights_for(entity) for entity in frame.weighted_entities
+        },
+        strata=frame.strata,
         mass_log=frame.mass_log,
     )
     return repaired, {
@@ -24505,6 +24567,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             progress_callback=(
                 telemetry.calibration_progress if telemetry is not None else None
             ),
+            # The export frame is built below from base_frame and these
+            # weights, so calibrate builds no calibrated frame.
+            return_frame=False,
         )
         default_dataset = {
             "method": "dense_no_l0",
@@ -24559,14 +24624,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "refit_final_loss": _finite_or_none(result.final_loss),
         }
     # A calibrated frame built from target_frame by Frame.with_weights (the
-    # dense result, an L0 selection) shares the target tables' memory with it,
-    # so the tables are freed only once both references are gone: drop the
-    # input now, and replace those result frames after building the clean
-    # export from base_frame and the calibrated weights below. The stored
-    # target rows go too; when a constraint matrix is the stored matrix itself
-    # (a solve on the whole pool whose targets read every stored row in
-    # stored order, none of them zero), without_constraint_matrix below drops
-    # the last reference.
+    # exact-k result, an L0 selection) shares the target tables' memory with
+    # it, so the tables are freed only once both references are gone: drop
+    # the input now, and replace those result frames after building the
+    # clean export from base_frame and the calibrated weights below. The
+    # dense calibration builds no calibrated frame. The stored target rows
+    # go too; when a constraint matrix is the stored matrix itself (a solve
+    # on the whole pool whose targets read every stored row in stored order,
+    # none of them zero), without_constraint_matrix below drops the last
+    # reference.
     del target_frame, target_rows, stored_target_rows
     if telemetry is not None:
         telemetry.stage(
