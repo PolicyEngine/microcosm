@@ -385,6 +385,7 @@ def scaling_static_aging(scale: Mapping[int, float] | float = 1.1):
                 {"base": [1.0], "target": [1.0], "achieved": [1.0]}
             ),
             nested_fit=(),
+            column_groups=(),
             fraction_within_10pct=1.0,
             bounds=None,
             person_distance=None,

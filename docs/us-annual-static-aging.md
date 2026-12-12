@@ -131,6 +131,49 @@ persons and is always zero here, is not written to the receipts. The SSA
 file's `Year` and `Age` labels are read as text and must be whole numbers
 written in digits, as CBO's are ([anchoring](static-aging.md#anchoring)).
 
+`--social-security-factor pooled`, the national line's default, gives the
+Social Security columns (retirement, disability, survivors and dependents) one
+shared factor over their sum ([column groups](static-aging.md#column-groups));
+`per_column`, a legacy option and the local-area line's default, solves each
+column's own factor, as earlier builds did. A stored `social_security` sum
+borrows the pooled factor; any other column the engine maps to the Social
+Security total fails the build until it is declared a member or a borrower.
+
+Before any calibration, a pooled build makes two more checks, each of which
+fails the build:
+
+- The installed engine must grow all four types and the `social_security`
+  sum by one national total, whichever of them the base stores. A
+  declaration split across totals, or a column with no series or an index,
+  fails, and the error names each column's series. Without this check, an
+  engine that moved one type to another total would let a base storing that
+  type pool it alone, while another type's reported twin kept a factor of
+  its own.
+- A stored `social_security` must equal the sum of the types the base
+  stores on every person, to a relative 1e-12 of the larger of the stored
+  sum's magnitude and the types' magnitudes summed (four float32 machine
+  epsilons, about 4.8e-7, when a column is float32). A float64 sum of four
+  values rounds by at most about 3.3e-16 of that scale on each side, so the
+  tolerance admits rounding and a few further float64 steps, and a person
+  whose types are all zero needs a sum of exactly zero. A person whose
+  stored sum and types are finite but whose magnitudes sum past float64's
+  largest value (about 1.8e308), as types of opposite signs near that value
+  can while their sum stays finite, also fails: no relative tolerance of an
+  infinite scale bounds the gap, so the check refuses rather than accept
+  any stored value. Each error names the column, the number of persons and
+  the first of them. A sum that also holds a type the base does not store
+  would take a factor solved without that type. Its weighted total would
+  then grow by the series' growth times its own weighted-total ratio over
+  the stored types' (each ratio is the total under the year's weights over
+  the total under the base weights, and the sum's is undefined when its
+  base-year total is zero; [column groups](static-aging.md#column-groups)),
+  so it would miss the series' growth, up or down, unless the two ratios
+  happen to match. With retirement `[100, 0]` alone beside a sum
+  `[100, 100]` and growth 1.2, weights moving from `[1, 1]` to `[2, 1]` give
+  the factor 0.6 and take the sum's weighted total from 200 to 180 instead
+  of 240; weights moving to `[1, 2]` give 1.2 and take it to 360. The check
+  reads no weights, so it refuses such a sum whichever way the weights move.
+
 `--demographic-source` names the file behind the age and sex cells and the
 marital split: `ssa` (default, `--ssa-csv`) or `cbo`, CBO's Social Security
 area population projection (`--cbo-csv` with `--cbo-sha256`; its `single`
@@ -280,6 +323,12 @@ It contains:
     each share 0), or that give a value a positive share below float64's
     smallest normal value, stop the build, naming the cause, rather than
     write a share of 0 or one that lost its digits.
+  - `column_groups` (with pooled Social Security factors): each group's
+    series growth, its shared factor, its borrowers and its pooled totals.
+  - `ungrouped_shared_series`: the national totals that more than one column
+    follows outside every group (such as wages and taxable pensions), with
+    those columns. Each still solves its own factor; grouping them is a
+    follow-up.
   - `vintages`: the population paths the year rests on.
     `demographic` is the file behind the weights' cells (path, SHA-256,
     source, its population in the year and its growth since the base year).

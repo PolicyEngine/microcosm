@@ -30,6 +30,7 @@ from hypothesis import strategies as st
 
 from microcosm.build import us_annual_static_aging as annual
 from microcosm.calibrate import (
+    ColumnGroup,
     DemographicProjection,
     RakingInfeasibleError,
     cbo_population_projection,
@@ -2752,3 +2753,551 @@ def test_the_runtime_record_hashes_the_pin_and_its_reader(monkeypatch):
         hashlib.sha256(pin).hexdigest()
     )
     assert sources["pinned_inputs.py"] == sha256(Path(pinned_inputs.__file__))
+
+
+# The pooled Social Security factor.
+
+#: One amount per default-household person (ages 40, 37, 9, 82, 91, 85, 26).
+_SOCIAL_SECURITY = {
+    "social_security_retirement": [0.0, 0.0, 0.0, 18_000.0, 24_000.0, 21_000.0, 0.0],
+    "social_security_disability": [9_000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 12_000.0],
+    "social_security_survivors": [0.0, 0.0, 0.0, 0.0, 0.0, 7_000.0, 0.0],
+    "social_security_dependents": [0.0, 0.0, 2_000.0, 0.0, 0.0, 0.0, 0.0],
+}
+
+
+def _with_social_security(columns, years, *, system):
+    """The stand-in map, with the benefit columns (and any stored sum or
+    other column below) following one total."""
+    totals, indices, mapping = uprating_map(columns, years, system=system)
+    totals = {
+        **totals,
+        "ss": {year: 50.0 * 1.06 ** (year - years[0]) for year in years},
+    }
+    followers = (
+        *_SOCIAL_SECURITY,
+        "social_security",
+        "social_security_lagged",
+        "social_security_retirement_reported",
+    )
+    benefits = {column: "ss" for column in followers if column in columns}
+    return totals, indices, {**mapping, **benefits}
+
+
+def _social_security_build(
+    tmp_path, monkeypatch, *, extra=None, **options
+) -> tuple[dict, dict]:
+    install_engine_stand_ins(monkeypatch)
+    monkeypatch.setattr(annual, "uprating_series", _with_social_security)
+    kwargs = local_build_kwargs(
+        tmp_path, person_columns={**_SOCIAL_SECURITY, **(extra or {})}
+    )
+    manifest = annual.build_annual_static_aging(**kwargs, years=[2026], **options)
+    return kwargs, manifest
+
+
+def test_pooled_social_security_columns_share_one_factor(tmp_path, monkeypatch):
+    kwargs, manifest = _social_security_build(
+        tmp_path, monkeypatch, social_security_factor="pooled"
+    )
+    members = list(annual.SOCIAL_SECURITY_COLUMNS)
+    assert manifest["settings"]["social_security_factor"] == "pooled"
+    assert manifest["settings"]["column_groups"] == {
+        "social_security": {"columns": members, "borrowers": []}
+    }
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    assert "ss" not in receipt["ungrouped_shared_series"]
+    (group,) = receipt["column_groups"]
+    assert (group["name"], group["columns"], group["series"]) == (
+        "social_security",
+        members,
+        "ss",
+    )
+    assert group["growth"] == pytest.approx(1.06**2)
+    assert group["factor"] == pytest.approx(
+        group["growth"] * group["base_positive"] / group["aged_positive"], rel=1e-15
+    )
+    assert {receipt["factors"][column] for column in members} == {group["factor"]}
+    # The other mapped columns keep their own factors.
+    assert "employment_income_before_lsr" in receipt["factors"]
+    written = read_tables(kwargs["output_dir"] / "microcosm_us_2026_acs_local.h5")
+    for column, values in _SOCIAL_SECURITY.items():
+        np.testing.assert_allclose(
+            written["person"][column], np.array(values) * group["factor"], rtol=1e-12
+        )
+
+
+def test_the_local_line_keeps_per_column_social_security_factors_by_default(
+    tmp_path, monkeypatch
+):
+    # A default local rebuild keeps the County Files line's values: the
+    # local-area line pools only when asked (design item 3).
+    calls: list = []
+    real_static_aging = annual.static_aging
+
+    def recording(frame, **options):
+        calls.append(options)
+        return real_static_aging(frame, **options)
+
+    (tmp_path / "default").mkdir()
+    (tmp_path / "per_column").mkdir()
+    monkeypatch.setattr(annual, "static_aging", recording)
+    default_kwargs, default_manifest = _social_security_build(
+        tmp_path / "default", monkeypatch
+    )
+    per_kwargs, _ = _social_security_build(
+        tmp_path / "per_column", monkeypatch, social_security_factor="per_column"
+    )
+    assert annual.DEFAULT_SOCIAL_SECURITY_FACTORS[annual.LOCAL_LINE] == "per_column"
+    assert default_manifest["settings"]["social_security_factor"] == "per_column"
+    assert "column_groups" not in default_manifest["settings"]
+    assert [call.get("column_groups") for call in calls] == [None, None]
+    receipts = [
+        json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+        for kwargs in (default_kwargs, per_kwargs)
+    ]
+    assert receipts[0]["factors"] == receipts[1]["factors"]
+    assert "column_groups" not in receipts[0]
+
+
+def test_per_column_social_security_factors_stay_ungrouped_with_the_same_weights(
+    tmp_path, monkeypatch
+):
+    """``per_column`` passes no group: each Social Security column keeps a
+    factor of its own, the receipt lists their total among the shared
+    series, and the weights equal a pooled build's, whose factor lies
+    between the columns' own."""
+    calls: list = []
+    real_static_aging = annual.static_aging
+
+    def recording(frame, **options):
+        calls.append(options)
+        return real_static_aging(frame, **options)
+
+    (tmp_path / "per_column").mkdir()
+    (tmp_path / "pooled").mkdir()
+    per_kwargs, per_manifest = _social_security_build(
+        tmp_path / "per_column", monkeypatch, social_security_factor="per_column"
+    )
+    monkeypatch.setattr(annual, "static_aging", recording)
+    pooled_kwargs, _ = _social_security_build(
+        tmp_path / "pooled", monkeypatch, social_security_factor="pooled"
+    )
+    assert per_manifest["settings"]["social_security_factor"] == "per_column"
+    assert "column_groups" not in per_manifest["settings"]
+    per = json.loads((per_kwargs["output_dir"] / "projection_2026.json").read_text())
+    pooled = json.loads(
+        (pooled_kwargs["output_dir"] / "projection_2026.json").read_text()
+    )
+    assert "column_groups" not in per
+    # Per-column factors leave Social Security among the shared series.
+    assert per["ungrouped_shared_series"]["ss"] == sorted(
+        annual.SOCIAL_SECURITY_COLUMNS
+    )
+    assert calls[0]["column_groups"] == {
+        "social_security": ColumnGroup(annual.SOCIAL_SECURITY_COLUMNS)
+    }
+    own = [per["factors"][column] for column in annual.SOCIAL_SECURITY_COLUMNS]
+    assert len(set(own)) > 1
+    # The pooled factor is a weighted mediant of the columns' own factors.
+    assert min(own) <= pooled["column_groups"][0]["factor"] <= max(own)
+    # The factor choice never reaches the weights.
+    written = {
+        name: read_tables(kwargs["output_dir"] / "microcosm_us_2026_acs_local.h5")
+        for name, kwargs in (("per", per_kwargs), ("pooled", pooled_kwargs))
+    }
+    np.testing.assert_array_equal(
+        written["per"]["household"]["household_weight"],
+        written["pooled"]["household"]["household_weight"],
+    )
+
+
+def test_a_stored_social_security_sum_borrows_the_pooled_factor(tmp_path, monkeypatch):
+    total = list(np.sum(list(_SOCIAL_SECURITY.values()), axis=0))
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "with_sum").mkdir()
+    plain_kwargs, _ = _social_security_build(
+        tmp_path / "plain", monkeypatch, social_security_factor="pooled"
+    )
+    kwargs, manifest = _social_security_build(
+        tmp_path / "with_sum",
+        monkeypatch,
+        extra={"social_security": total},
+        social_security_factor="pooled",
+    )
+    assert manifest["settings"]["column_groups"]["social_security"]["borrowers"] == [
+        "social_security"
+    ]
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    (group,) = receipt["column_groups"]
+    assert group["borrowers"] == ["social_security"]
+    assert receipt["factors"]["social_security"] == group["factor"]
+    # The sum adds nothing to the pooled totals: they and the factor are the
+    # four types' alone.
+    plain = json.loads(
+        (plain_kwargs["output_dir"] / "projection_2026.json").read_text()
+    )
+    (alone,) = plain["column_groups"]
+    for key in ("factor", "base_positive", "aged_positive"):
+        assert group[key] == alone[key]
+    written = read_tables(kwargs["output_dir"] / "microcosm_us_2026_acs_local.h5")
+    np.testing.assert_allclose(
+        written["person"]["social_security"],
+        np.array(total) * group["factor"],
+        rtol=1e-12,
+    )
+
+
+def test_an_undeclared_column_on_the_pooled_series_fails_the_build(
+    tmp_path, monkeypatch
+):
+    with pytest.raises(ValueError, match="member or a borrower"):
+        _social_security_build(
+            tmp_path,
+            monkeypatch,
+            extra={"social_security_lagged": [0.0] * 7},
+            social_security_factor="pooled",
+        )
+
+
+def test_a_pooled_build_whose_base_stores_no_member_refuses_the_followers(
+    tmp_path, monkeypatch
+):
+    install_engine_stand_ins(monkeypatch)
+    monkeypatch.setattr(annual, "uprating_series", _with_social_security)
+    kwargs = local_build_kwargs(
+        tmp_path,
+        person_columns={
+            "social_security_retirement_reported": _SOCIAL_SECURITY[
+                "social_security_retirement"
+            ]
+        },
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"\['social_security_retirement_reported'\] follow the Social "
+        "Security total, but the base stores none",
+    ):
+        annual.build_annual_static_aging(
+            **kwargs, years=[2026], social_security_factor="pooled"
+        )
+
+
+def _with_retirement_moved(columns, years, *, system):
+    """An engine that grows retirement by a national total of its own and
+    every other Social Security column, the reported disability twin
+    included, by the shared one."""
+    totals, indices, mapping = _with_social_security(columns, years, system=system)
+    totals = {**totals, "ss_retirement": dict(totals["ss"])}
+    mapping = dict(mapping)
+    if "social_security_disability_reported" in columns:
+        mapping["social_security_disability_reported"] = "ss"
+    if "social_security_retirement" in columns:
+        mapping["social_security_retirement"] = "ss_retirement"
+    return totals, indices, mapping
+
+
+@pytest.mark.parametrize(
+    "engine, stored, match",
+    [
+        # Sol review r1 of #1965: retirement moved to another total. Checking
+        # only the stored columns would pool retirement alone and leave the
+        # disability twin a factor of its own.
+        (
+            _with_retirement_moved,
+            {
+                "social_security_retirement": "social_security_retirement",
+                "social_security_disability_reported": "social_security_disability",
+            },
+            r"maps \{'social_security_retirement': 'ss_retirement \(national "
+            r"total\)', 'social_security_disability': 'ss \(national total\)'",
+        ),
+        # An engine that grows none of them by any series.
+        (
+            uprating_map,
+            {column: column for column in _SOCIAL_SECURITY},
+            r"'social_security_retirement': 'no uprating series'.*"
+            r"'social_security': 'no uprating series'",
+        ),
+    ],
+)
+def test_a_pooled_build_needs_the_whole_declaration_on_one_total(
+    tmp_path, monkeypatch, engine, stored, match
+):
+    install_engine_stand_ins(monkeypatch)
+    monkeypatch.setattr(annual, "uprating_series", engine)
+    kwargs = local_build_kwargs(
+        tmp_path,
+        person_columns={
+            column: _SOCIAL_SECURITY[source] for column, source in stored.items()
+        },
+    )
+    with pytest.raises(ValueError, match=match):
+        annual.build_annual_static_aging(
+            **kwargs, years=[2026], social_security_factor="pooled"
+        )
+    assert not kwargs["output_dir"].exists()
+
+
+def test_a_stored_sum_holding_a_type_the_base_does_not_store_fails_the_build(
+    tmp_path, monkeypatch
+):
+    """Sol review r1 of #1965: retirement [100, 0] is the only type stored,
+    beside a sum [100, 100] that also holds a benefit no stored type holds.
+    Lent the pooled factor under weights [1, 1] to [2, 1] and growth 1.2, the
+    sum would take 1.2 * 100 / 200 = 0.6 and its weighted total would fall
+    from 200 to 2 * 60 + 60 = 180 instead of growing to 240 [I]. The
+    contract verifier's weights [1, 1] to [1, 2] would give it 1.2 * 100 /
+    100 = 1.2 and take it to 120 + 2 * 120 = 360 [I]: the sum misses the
+    series either way. The check reads the stored values alone, before any
+    weights are solved, so these same values fail the build whichever way
+    the weights would move, and the error claims no direction."""
+    install_engine_stand_ins(monkeypatch)
+    monkeypatch.setattr(annual, "uprating_series", _with_social_security)
+    zeros = [0.0] * 5
+    kwargs = local_build_kwargs(
+        tmp_path,
+        person_columns={
+            "social_security_retirement": [100.0, 0.0, *zeros],
+            "social_security": [100.0, 100.0, *zeros],
+        },
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"stored 'social_security' borrows the pooled Social Security "
+        r"factor, .*\['social_security_retirement'\], record by record; 1 of 7 "
+        r"person records differ .* the first at row 1 \(social_security 100\.0, "
+        r"the types' sum 0\.0\)\. A sum holding anything else, such as a type "
+        r"the base does not store, takes a factor solved without it and need "
+        r"not grow by the series: ",
+    ):
+        annual.build_annual_static_aging(
+            **kwargs, years=[2026], social_security_factor="pooled"
+        )
+    assert not kwargs["output_dir"].exists()
+
+
+def test_the_sum_check_allows_float_rounding_and_nothing_more():
+    members = (
+        "social_security_retirement",
+        "social_security_disability",
+        "social_security_survivors",
+    )
+    zeros = [0.0] * 6
+    types = {
+        column: [value, *zeros]
+        for column, value in zip(members, (0.1, 0.2, 0.3), strict=True)
+    }
+    base = local_frame(default_households())
+
+    def check(total, dtype=np.float64):
+        frame = base.with_columns(
+            "person",
+            **{
+                column: np.array(values, dtype=dtype)
+                for column, values in types.items()
+            },
+            social_security=np.array(total, dtype=dtype),
+        )
+        annual.check_social_security_sums(frame, members, ("social_security",))
+
+    # 0.6 against ((0.1 + 0.2) + 0.3) = 0.6000000000000001, one unit in the
+    # last place apart: rounding, so it passes.
+    check([0.6, *zeros])
+    # A record whose types are all zero needs a sum of exactly zero.
+    with pytest.raises(ValueError, match=r"1 of 7 person records .* at row 3"):
+        check([0.6, 0.0, 0.0, 1e-300, 0.0, 0.0, 0.0])
+    # An extra cent on the first record is no rounding.
+    with pytest.raises(ValueError, match=r"1 of 7 person records .* at row 0"):
+        check([0.61, *zeros])
+    # A sum that is not a number never matches.
+    with pytest.raises(ValueError, match=r"1 of 7 person records .* at row 0"):
+        check([float("nan"), *zeros])
+    # Float32 columns: float32's own sum of the three types is float32(0.6),
+    # about 7.5e-9 from their float64 sum (relative 1.2e-8 [I]), within four
+    # float32 epsilons (4.8e-7) though far beyond 1e-12.
+    single = np.float32(0.1) + np.float32(0.2) + np.float32(0.3)
+    check([single, *zeros], dtype=np.float32)
+    # The sum and its types must sit on one entity.
+    split = base.with_columns(
+        "person", social_security_retirement=types["social_security_retirement"]
+    ).with_columns("household", social_security=[0.1, 0.0, 0.0, 0.0, 0.0])
+    with pytest.raises(
+        ValueError,
+        match=r"'social_security' sits on 'household' but members "
+        r"\{'social_security_retirement': 'person'\}",
+    ):
+        annual.check_social_security_sums(
+            split, ("social_security_retirement",), ("social_security",)
+        )
+
+
+def test_a_zero_float16_type_does_not_widen_the_sum_check() -> None:
+    """r2 of microcosm#1965, P0 3: the gap allowed was four epsilons of the
+    coarsest column times the record's scale, so a float16 type holding 0
+    let float64 amounts ``[20000, 20000]`` carry a sum ``[20000, 20070]``.
+    Each field now widens the gap only by its own amount's rounding."""
+    members = ("social_security_retirement", "social_security_disability")
+    zeros = [0.0] * 5
+    base = local_frame(default_households())
+
+    def check(retirement, disability, total):
+        frame = base.with_columns(
+            "person",
+            social_security_retirement=np.array([*retirement, *zeros]),
+            social_security_disability=np.array(
+                [*disability, *zeros], dtype=np.float16
+            ),
+            social_security=np.array([*total, *zeros]),
+        )
+        annual.check_social_security_sums(frame, members, ("social_security",))
+
+    check([20000.0, 20000.0], [0.0, 0.0], [20000.0, 20000.0])
+    with pytest.raises(ValueError, match=r"1 of 7 person records .* at row 1"):
+        check([20000.0, 20000.0], [0.0, 0.0], [20000.0, 20070.0])
+    # A float16 type holding 1000 widens the gap by its own rounding, about
+    # 3.9 (four float16 epsilons of 1000), and by no more.
+    check([19000.0, 20000.0], [1000.0, 0.0], [20003.0, 20000.0])
+    with pytest.raises(ValueError, match=r"1 of 7 person records .* at row 0"):
+        check([19000.0, 20000.0], [1000.0, 0.0], [20005.0, 20000.0])
+
+
+#: Three of the types, for the sum check's range tests.
+_SUMMED_TYPES = (
+    "social_security_retirement",
+    "social_security_disability",
+    "social_security_survivors",
+)
+
+
+def _check_first_person_sum(types: tuple[float, ...], total: float) -> None:
+    """Check a stored sum of ``total`` against ``types`` on the first person
+    of the default households; every other person holds zeros."""
+    zeros = [0.0] * 6
+    frame = local_frame(default_households()).with_columns(
+        "person",
+        **{
+            column: np.array([value, *zeros])
+            for column, value in zip(_SUMMED_TYPES, types, strict=True)
+        },
+        social_security=np.array([total, *zeros]),
+    )
+    annual.check_social_security_sums(frame, _SUMMED_TYPES, ("social_security",))
+
+
+@pytest.mark.parametrize(
+    "types, total",
+    [
+        # verify-R1a-numbers on #1965: types of opposite signs near float64's
+        # limit cancel to a finite sum, 1e308 - 1e308 + 0 = 0 in any order,
+        # while their magnitudes sum to 2e308, past float64's largest value
+        # (about 1.8e308) [I]. The scale was infinite, so a stored 12,345,
+        # 12,345 from the types' sum, passed.
+        ((1e308, -1e308, 0.0), 12_345.0),
+        # Types of one sign whose sum itself overflows: 1e308 + 1e308 = 2e308
+        # [I]. The infinite sum already refused this record, as a difference;
+        # it now fails as a sum float64 cannot hold.
+        ((1e308, 1e308, 0.0), 1.7e308),
+    ],
+)
+def test_the_sum_check_refuses_magnitudes_past_float64s_range(types, total):
+    with pytest.raises(
+        ValueError,
+        match=r"stored 'social_security' cannot be checked against the sum of "
+        r"the types .*: on 1 of 7 person records the magnitudes .* add up past "
+        r"float64's largest value, so no relative tolerance bounds their gap; "
+        r"the first is row 0 ",
+    ):
+        _check_first_person_sum(types, total)
+
+
+@pytest.mark.parametrize(
+    "types, total",
+    [
+        # One sign: 2**1022 + 2**1021 + 2**1020 = 7 * 2**1020, about 7.9e307,
+        # exact in float64 and below its largest value [I].
+        ((2.0**1022, 2.0**1021, 2.0**1020), 7 * 2.0**1020),
+        # Opposite signs whose magnitudes sum to 1.5 * 2**1023, about 1.3e308,
+        # still finite: 2**1023 - 2**1022 + 0 = 2**1022 exactly [I].
+        ((2.0**1023, -(2.0**1022), 0.0), 2.0**1022),
+    ],
+)
+def test_the_sum_check_passes_a_large_but_finite_sum(types, total):
+    _check_first_person_sum(types, total)
+
+
+def test_ungrouped_shared_series_lists_totals_several_columns_follow():
+    mapping = {
+        "wages": "soi.wages",
+        "wages_last_year": "soi.wages",
+        "pension": "soi.pension",
+        "a": "ss",
+        "b": "ss",
+        "c": "ss",
+        "rent": "cpi",
+        "hourly": "cpi",
+    }
+    totals = {"soi.wages": {}, "soi.pension": {}, "ss": {}}
+    groups = {"social_security": ColumnGroup(("a", "b"), ("c",))}
+    assert annual.ungrouped_shared_series(mapping, totals, groups) == {
+        "soi.wages": ["wages", "wages_last_year"]
+    }
+    assert annual.ungrouped_shared_series(mapping, totals, {}) == {
+        "soi.wages": ["wages", "wages_last_year"],
+        "ss": ["a", "b", "c"],
+    }
+
+
+def test_a_build_without_social_security_columns_passes_no_column_groups(
+    tmp_path, monkeypatch
+):
+    install_engine_stand_ins(monkeypatch)
+    # The engine grows the declared columns by one total, as policyengine-us
+    # does; the base stores none of them.
+    monkeypatch.setattr(annual, "uprating_series", _with_social_security)
+    calls: list = []
+    real_static_aging = annual.static_aging
+
+    def recording(frame, **options):
+        calls.append(options)
+        return real_static_aging(frame, **options)
+
+    monkeypatch.setattr(annual, "static_aging", recording)
+    kwargs = local_build_kwargs(tmp_path)
+    manifest = annual.build_annual_static_aging(
+        **kwargs, years=[2026], social_security_factor="pooled"
+    )
+    assert "column_groups" not in calls[0]
+    assert manifest["settings"]["social_security_factor"] == "pooled"
+    assert "column_groups" not in manifest["settings"]
+
+
+def test_an_unknown_social_security_factor_is_refused_before_work(
+    tmp_path, monkeypatch
+):
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    with pytest.raises(ValueError, match="social_security_factor must be one of"):
+        annual.build_annual_static_aging(
+            **kwargs, years=[2026], social_security_factor="joint"
+        )
+    assert not kwargs["output_dir"].exists()
+
+
+def test_the_social_security_factor_flag():
+    required = [
+        "--base-build-dir=base",
+        "--ssa-csv=ssa.csv",
+        f"--ssa-sha256={'b' * 64}",
+        "--model-source=model",
+        f"--model-commit={'c' * 40}",
+        "--model-version=2.2.1",
+        "--output-dir=candidate",
+    ]
+    parser = annual.command_parser()
+    # Unset, the builder takes the line's default.
+    assert parser.parse_args(required).social_security_factor is None
+    args = parser.parse_args([*required, "--social-security-factor=per_column"])
+    assert args.social_security_factor == "per_column"
+    with pytest.raises(SystemExit):
+        parser.parse_args([*required, "--social-security-factor=joint"])
