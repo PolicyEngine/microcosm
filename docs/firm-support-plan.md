@@ -360,6 +360,21 @@ on this branch. Each closed pull request keeps its step's code and results.
 T10p was pre-registered, but its design came after trial figures were seen, so
 it is also labelled post hoc.
 
+Light sample (opt-in). `uk_runtime/firm_light_sample.py` (`light_sample_rows`
+and `light_sample_seed`, or `tools/draw_uk_firm_light_sample.py` on a saved
+table) draws an exact number of firms after the last attribute is set, refits
+their weights to the full table's own totals, and writes a separate file. The
+firm table and its receipt do not change. The sample stands in for the full
+table, faults included; it is not evidence that the full table is right. The
+design was chosen on exploratory runs of an older full build.
+`tools/report_uk_firm_light_sample.py` holds the pre-registered rule it is
+judged by: 20 draws against the full table's own tax totals and reforms.
+
+`uk_runtime/firm_frame.py` puts the firm table in a `Frame`. The firm stands in
+as the person entity, with a one-row dummy group, so the core schema is
+unchanged. This is a stand-in: the default solve does not use a `Frame`, and
+how the core should describe a table with no persons stays open.
+
 The VAT formula that the report tools score with was written in steps 2 and 3.
 Those lines are kept, word for word, in
 `uk_runtime/firm_vat_liability_formula.py` and `tools/uk_firm_report_helpers.py`.
