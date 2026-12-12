@@ -673,7 +673,7 @@ from microcosm.calibrate.diagnostics import (
     target_surface_payload,
     write_calibration_diagnostics,
 )
-from microcosm.data import compatibility_recertification as recert
+from microcosm.data import us_engine_variables
 from microcosm.data.build_checks import (
     ALLOW_INCOMPLETE_REFORM_VALIDATION,
     ALLOW_MISSING_STAGING,
@@ -7335,9 +7335,9 @@ PostExportKey = tuple[str, int, str | None]
 #: detector, not a proof of household locality (microcosm#956).
 #: ``test_us_post_export_scoring.py`` exercises the post-export Medicaid
 #: refusal on a written fixture H5, and ``test_us_input_batch_loops.py`` the
-#: input-stage refusals. Shared with the recertification tool
-#: (microcosm#1585).
-US_POPULATION_AGGREGATE_VARIABLES = recert.POPULATION_AGGREGATE_VARIABLES
+#: input-stage refusals. Shared with the household batches through
+#: ``microcosm.data.us_engine_variables`` (microcosm#1585).
+US_POPULATION_AGGREGATE_VARIABLES = us_engine_variables.POPULATION_AGGREGATE_VARIABLES
 
 #: The pass that target compilation's refusals name, and how its
 #: population-aggregate refusal ends.
@@ -10739,7 +10739,7 @@ def _assert_supported_ledger_filter_metadata(
     )
 
 
-_signed_component = recert.signed_component
+_signed_component = us_engine_variables.signed_component
 
 
 def _soi_component_row(
@@ -11329,7 +11329,7 @@ def _base_simulation_household_columns(
     return columns
 
 
-_engine_known_periods = recert.engine_known_periods
+_engine_known_periods = us_engine_variables.engine_known_periods
 
 
 def _refuse_reform_moving_behavioral_responses(

@@ -48,12 +48,12 @@ ignore = ["E501"]
 [tool.ruff.lint.per-file-ignores]
 # TID251, huggingface_hub outside the emitter. Datasets and the release
 # metadata that selects and verifies them: the loader, the publisher's
-# listing of the repository (its parent and annual base checks, and its
+# listing of the repository (its annual base check, and its
 # refusal of any latest*.json pointer file in the repository), a UK
 # national build's reference build and releases.json (run_uk_cut.py also
 # fetches its build inputs), the build a US certification compares with and
-# releases.json, the policyengine.py certification, the US recertification
-# and the quick-start notebook. release.py's Hub error checks
+# releases.json, the policyengine.py certification and the quick-start
+# notebook. release.py's Hub error checks
 # (missing_on_hub, never_cached_offline), which the loader's releases.json
 # read uses, also import it.
 "packages/microcosm-data/src/microcosm/data/loader.py" = ["TID251"]
@@ -63,7 +63,6 @@ ignore = ["E501"]
 "packages/microcosm-build/src/microcosm/build/us_runtime/certification_comparison.py" = ["TID251"]
 "tools/run_uk_cut.py" = ["TID251"]
 "tools/certify_uk_cut_in_policyengine_py.py" = ["TID251"]
-"tools/build_us_compatibility_recertification.py" = ["TID251"]
 "examples/quickstart_us.ipynb" = ["TID251"]
 # TID251. Build inputs.
 "packages/microcosm-build/src/microcosm/build/us_runtime/asec_sources.py" = ["TID251"]

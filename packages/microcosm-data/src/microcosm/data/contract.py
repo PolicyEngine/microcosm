@@ -236,8 +236,9 @@ _ROLE_IDENTIFIER_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 #: The US repository's releases in the build-folder layout (microcosm#1570),
 #: each with its role in ``releases.json``: the national release, the
 #: repository's default, holds every national build however it was made
-#: (calibrated, SPM source enrichments, compatibility recertifications,
-#: exact-k builds); the local-area release holds the ACS builds; and
+#: (calibrated, SPM source enrichments, exact-k builds, and the one
+#: compatibility recertification published before Microcosm stopped making
+#: them); the local-area release holds the ACS builds; and
 #: receipt-qualified donors, evidence-tier builds, annual projections of a
 #: national build and annual projections of a local-area build (the County
 #: Files, microcosm#922) have releases of their own, which are never the
@@ -6750,8 +6751,8 @@ def _refuse_misplaced_annual_years(release_dir: Path, manifest: object) -> None:
     and each of them must
     (:func:`microcosm.data.annual_projections.annual_release_refusal`). It
     runs before a release's contract chooses its validator, so a source
-    enrichment, a recertification or an evidence-tier build is held to it
-    too. A tagged release keeps its optional annual family.
+    enrichment or an evidence-tier build is held to it too. A tagged release
+    keeps its optional annual family.
     """
     if not isinstance(manifest, Mapping):
         return
@@ -6771,8 +6772,8 @@ def _refuse_a_receipt_donor_that_is_not_an_enrichment(
     source enrichment.
 
     The release's role is ``national`` and its rule for the dataset is only a
-    file name, so without this a calibrated national build, or a
-    recertification, named after the donor's file would pass as a donor. The
+    file name, so without this a calibrated national build named after the
+    donor's file would pass as a donor. The
     source-enrichment contract then checks that the enrichment is a receipt
     enrichment.
     """
@@ -7911,7 +7912,6 @@ def validate_release_dir(
     parent_h5: Path | str | None = None,
     artifact_root: Path | str | None = None,
     compatibility_wheels: tuple[Path | str, ...] = (),
-    require_certification_record: bool = True,
     data_checks: bool = True,
 ) -> list[str]:
     """Check a local release directory against its dataset-role contract.
@@ -7945,6 +7945,9 @@ def validate_release_dir(
     loader checks. It requires ``parent_h5``, ``artifact_root``, and the tested
     ``compatibility_wheels``. Pending local candidates have a separate validator
     and cannot pass this publication gate. Ordinary calibration stays on schema 6.
+    ``release_type=compatibility_recertification`` is refused
+    (:data:`~microcosm.data.compatibility_recertification.NO_LONGER_PUBLISHED`):
+    Microcosm no longer publishes US compatibility recertifications.
 
     A build of the US national release ships the shared certification record,
     ``release_certification.json`` (tracker task 7b · 6), or, if it was
@@ -7963,8 +7966,8 @@ def validate_release_dir(
     a local-area release's check results in ``gate_summary.json``. The
     upload checks run either way: the required files, both manifests and
     the agreement the rest of the contract checks, and each file's SHA-256
-    value. A source enrichment, a compatibility recertification and a UK
-    dense release run their own contracts in full either way.
+    value. A source enrichment and a UK dense release run their own
+    contracts in full either way.
 
     TODO(#578 H5 household-count reconciliation): when the first modern UK
     exact-k release is actually cut, bind these manifest/diagnostic counts to
@@ -7974,11 +7977,6 @@ def validate_release_dir(
     Args:
         release_dir: The local ``releases/<build_id>`` directory about to be
             published.
-        require_certification_record: Whether a build of the US national
-            release must carry a certification. Only the replay of a
-            recertified parent's contract passes ``False``: a parent
-            published before either format existed carries neither. A record
-            that is present is checked either way.
 
     Returns:
         The contract's warnings, each a sentence naming the file, for the
@@ -8030,30 +8028,12 @@ def validate_release_dir(
                 )
                 return []
             from microcosm.data.compatibility_recertification import (
+                NO_LONGER_PUBLISHED,
                 RECERTIFICATION_RELEASE_TYPE,
-                validate_recertification_candidate,
             )
 
             if manifest_probe["release_type"] == RECERTIFICATION_RELEASE_TYPE:
-                # A published parent's bytes, re-measured under a newer
-                # engine: its own contract replays the parent's on the
-                # carried files. The child's H5 is the parent's, so it takes
-                # no parent_h5.
-                if parent_h5 is not None:
-                    raise ReleaseContractError(
-                        release_dir,
-                        [
-                            "a compatibility recertification republishes its "
-                            "parent's H5 unchanged and takes no parent_h5"
-                        ],
-                    )
-                validate_recertification_candidate(
-                    release_dir,
-                    artifact_root=artifact_root,
-                    require_compatibility=True,
-                    compatibility_wheels=compatibility_wheels,
-                )
-                return []
+                raise ReleaseContractError(release_dir, [NO_LONGER_PUBLISHED])
             if manifest_probe["release_type"] != "calibration":
                 raise ReleaseContractError(
                     release_dir,
@@ -8252,7 +8232,7 @@ def validate_release_dir(
                 evidence_release=False,
                 failures=failures,
             )
-    elif require_certification_record and release_id == US_NATIONAL_RELEASE_ID:
+    elif release_id == US_NATIONAL_RELEASE_ID:
         _check_old_format_us_certification(
             build_manifest, release_manifest, release_id=release_id, failures=failures
         )

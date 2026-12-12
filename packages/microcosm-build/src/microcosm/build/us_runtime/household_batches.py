@@ -34,7 +34,7 @@ what those passes share:
 
 A population-aggregate variable is a policyengine-us formula that sums or ranks
 over every person or household in its engine
-(:data:`microcosm.data.compatibility_recertification.POPULATION_AGGREGATE_VARIABLES`).
+(:data:`microcosm.data.us_engine_variables.POPULATION_AGGREGATE_VARIABLES`).
 A batch engine holds one batch, so it would compute that batch's value instead
 of the whole population's. The refusal is on by default when a pass has more
 than one batch. A caller that hands a pass only part of the population switches
@@ -54,7 +54,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
-from microcosm.data.compatibility_recertification import (
+from microcosm.data.us_engine_variables import (
     POPULATION_AGGREGATE_VARIABLES,
     engine_known_periods,
 )

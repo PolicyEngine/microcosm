@@ -22,7 +22,6 @@ import pandas as pd
 import pytest
 
 from microcosm.build import release_simulation, release_simulation_script
-from microcosm.data.compatibility_recertification import RECERTIFICATION_RELEASE_TYPE
 
 US_NATIONAL = "microcosm-us-2024-national"
 US_ANNUAL = "microcosm-us-2024-annual"
@@ -144,30 +143,6 @@ def test_a_be_build_skips_the_simulation_and_says_why() -> None:
     assert "EUROMOD" in plan.skipped
 
 
-def test_a_recertification_is_simulated_under_the_versions_it_claims() -> None:
-    receipt = {
-        "packages": {
-            "policyengine-us": {"version": "2.150.0"},
-            "policyengine-core": {"version": "3.37.0"},
-        }
-    }
-
-    plan = release_simulation.plan_simulation(
-        *_manifests(release_type=RECERTIFICATION_RELEASE_TYPE),
-        recertification_receipt=receipt,
-    )
-
-    assert plan.environment.model_version == "2.150.0"
-    assert plan.environment.core_version == "3.37.0"
-
-
-def test_a_recertification_without_its_loader_receipt_is_refused() -> None:
-    with pytest.raises(ValueError, match="compatibility_recertification_loader"):
-        release_simulation.plan_simulation(
-            *_manifests(release_type=RECERTIFICATION_RELEASE_TYPE)
-        )
-
-
 def test_an_annual_build_simulates_each_projected_year_and_not_its_base() -> None:
     family = "microcosm_us_2024"
     release_manifest, build_manifest = _manifests(
@@ -207,8 +182,8 @@ def test_a_build_without_a_dataset_file_is_refused() -> None:
 
 
 def test_a_build_recording_python_under_code_runtime_is_simulated_under_it() -> None:
-    """US source enrichments (SPM-role, receipt-donor) and compatibility
-    recertifications record Python only under ``code.runtime``."""
+    """US source enrichments (SPM-role, receipt-donor) record Python only
+    under ``code.runtime``."""
     release_manifest, _ = _manifests(release_type="source_enrichment")
     build_manifest = {
         "build": BUILD,
