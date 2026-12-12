@@ -16051,6 +16051,22 @@ def _assert_export_matches_calibration(
                 f"calibration final estimate {expected:.6g} by more than "
                 f"{tolerance:.6g}"
             )
+    # The caller treats any exception as a gate failure, even on a clean audit.
+    try:
+        try:
+            from tools.us_export_audit_shadow import log_export_audit
+        except ModuleNotFoundError:  # Direct invocation from the tools directory.
+            from us_export_audit_shadow import log_export_audit
+
+        log_export_audit(
+            targets,
+            exported_values,
+            result.diagnostics,
+            POST_EXPORT_RELATIVE_TOLERANCE,
+            POST_EXPORT_ABSOLUTE_TOLERANCE,
+        )
+    except Exception:
+        pass
     if failures:
         raise RuntimeError("Post-export sanity failed: " + "; ".join(failures))
 
