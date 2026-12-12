@@ -126,6 +126,7 @@ an unchanged frame writes the same values.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from importlib.resources import files
 from pathlib import Path
@@ -236,6 +237,22 @@ _LIQUID_LEAF_HEAD_CARRY: dict[str, object] = {
 #: The blend step's normative statement of the SNAP override (microcosm#1712):
 #: a household reporting SNAP takes the SIPP vector whatever its coin.
 _BLEND_SIPP_REQUIRED_WHEN = "household_reports_snap"
+#: Every normative field of the manifest's blend step, as the runtime applies
+#: it: a seeded coin per household (seeded by the build seed and the period),
+#: one source for all three leaves, and the SNAP override. The outputs keep
+#: the manifest's order.
+_SEEDED_HOUSEHOLD_BLEND_STEP: dict[str, object] = {
+    "outputs": ["bank_account_assets", "bond_assets", "stock_assets"],
+    "method": "seeded_household_source_block_blend",
+    "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
+    "one_source_per_household": True,
+    "seed_from_build_config": True,
+    "period_in_seed": True,
+    "sipp_required_when": _BLEND_SIPP_REQUIRED_WHEN,
+}
+#: Derive fields outside the spec's normative surface (``sources.schema.json``
+#: marks them ``documentation`` and ``operational``).
+_NON_NORMATIVE_DERIVE_FIELDS = frozenset({"notes", "source"})
 
 #: The Federal Reserve SCF 2022 public summary extract (SAS/Stata ``.dta``
 #: inside a zip). The stage is fit on this fixed-vintage public file; the
@@ -857,13 +874,18 @@ def us_scf_wealth_stage_spec() -> SourceStageSpec:
         if operation.kind == "derive"
         and operation.parameters.get("method") == "seeded_household_source_block_blend"
     ]
-    if (
-        len(blends) != 1
-        or blends[0].parameters.get("scf_probability")
-        != FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY
-        # The SNAP override (microcosm#1712) is part of the blend's rule.
-        or blends[0].parameters.get("sipp_required_when") != _BLEND_SIPP_REQUIRED_WHEN
-    ):
+    # The whole normative field set, so a dropped, added or changed field
+    # (the period in the seed, one source per household, the SNAP override of
+    # microcosm#1712, an output) cannot pass while the runtime keeps its rule.
+    # JSON text keeps true and 1 apart.
+    if len(blends) != 1 or json.dumps(
+        {
+            key: value
+            for key, value in blends[0].parameters.items()
+            if key not in _NON_NORMATIVE_DERIVE_FIELDS
+        },
+        sort_keys=True,
+    ) != json.dumps(_SEEDED_HOUSEHOLD_BLEND_STEP, sort_keys=True):
         raise ValueError(f"{US_SCF_WEALTH_STAGE_NAME!r} 50/50 block blend has drifted.")
     leaf_carries = [
         operation.parameters
@@ -2045,6 +2067,68 @@ def _financial_asset_blend_sha256(
     )
 
 
+def _audit_integer(audit: Mapping[str, object], key: str) -> int | None:
+    """The audit's ``key`` as an int, or None unless it is an integer (not a bool)."""
+
+    value = audit.get(key)
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        return None
+    return int(value)
+
+
+def _audit_real(audit: Mapping[str, object], key: str) -> float | None:
+    """The audit's ``key`` as a float, or None unless it is a real number (not a bool)."""
+
+    value = audit.get(key)
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        return None
+    return float(value)
+
+
+def _blend_audit_header_failures(
+    audit: Mapping[str, object],
+    *,
+    seed: int | None = None,
+    time_period: int | None = None,
+) -> list[str]:
+    """Why the blend audit is not this stage's draw (empty if it is).
+
+    The audit must come from this schema, SCF probability and predictor set,
+    with an integer seed and period, equal to ``seed`` and ``time_period``
+    when the caller knows them. The stage's carry check and the gate share
+    it (microcosm#49).
+    """
+
+    failures: list[str] = []
+    schema_version = _audit_integer(audit, "schema_version")
+    if schema_version != _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION:
+        failures.append(
+            f"schema_version is {audit.get('schema_version')!r}, not "
+            f"{_FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION}"
+        )
+    for key, expected in (("seed", seed), ("time_period", time_period)):
+        value = _audit_integer(audit, key)
+        if value is None:
+            failures.append(f"{key} {audit.get(key)!r} is not an integer")
+        elif expected is not None and value != int(expected):
+            failures.append(f"{key} is {value}, not {int(expected)}")
+    if _audit_real(audit, "scf_probability") != FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY:
+        failures.append(
+            f"scf_probability is {audit.get('scf_probability')!r}, not "
+            f"{FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY}"
+        )
+    predictors = audit.get("scf_predictors")
+    # A draw made with another SCF predictor set is stale (microcosm#1712).
+    if (
+        not isinstance(predictors, (list, tuple))
+        or tuple(predictors) != SCF_FINANCIAL_ASSET_PREDICTORS
+    ):
+        failures.append("scf_predictors are not this stage's SCF predictor set")
+    return failures
+
+
 def _blend_assignment_failure(
     person: pd.DataFrame,
     audit: Mapping[str, object],
@@ -2061,12 +2145,18 @@ def _blend_assignment_failure(
     recorded = audit.get("assignment_sha256")
     if not isinstance(recorded, str):
         return "the audit records no assignment digest"
+    seed = _audit_integer(audit, "seed")
+    time_period = _audit_integer(audit, "time_period")
+    if assignment is None and (seed is None or time_period is None):
+        return "the audit records no integer seed and period"
     try:
         head_mask, head_snap_reported, head_source_is_scf = (
             assignment
             if assignment is not None
             else _blend_source_assignment(
-                person, seed=int(audit["seed"]), time_period=int(audit["time_period"])
+                person,
+                seed=seed,  # type: ignore[arg-type]
+                time_period=time_period,  # type: ignore[arg-type]
             )
         )
         actual = _financial_asset_blend_sha256(
@@ -2100,6 +2190,11 @@ def impute_us_sipp_scf_financial_assets(
     :data:`FINANCIAL_ASSET_BLEND_AUDIT_KEY` let the release gate compare the
     shipped blend with its parallel SCF-only draw without persisting a
     policy-facing source-indicator column.
+
+    Raises:
+        ValueError: If a ``person_household_id`` or ``person_spm_unit_id`` is
+            missing, fractional, boolean, text or beyond int64: the blend
+            reads both exactly (:func:`_integral_ids`), so no two ids merge.
     """
 
     scf = impute_us_scf_financial_assets(
@@ -2299,7 +2394,8 @@ def _household_liquid_leaves(
 
     Raises:
         KeyError: If ``person_id``, the household id or a leaf is missing.
-        ValueError: If an id cannot be read exactly.
+        ValueError: If an id or a leaf cannot be read exactly
+            (:func:`_real_values`).
     """
 
     columns = list(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)
@@ -2309,11 +2405,7 @@ def _household_liquid_leaves(
     household_ids = _integral_ids(
         person[_HOUSEHOLD_ID_COLUMN], _HOUSEHOLD_ID_COLUMN, unique=False
     )
-    values = (
-        leaves.loc[:, columns]
-        .apply(pd.to_numeric, errors="coerce")
-        .to_numpy(dtype=np.float64, na_value=np.nan)
-    )
+    values = _real_values(leaves, US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)
     order = np.argsort(person_ids, kind="stable")
     return (
         pd.DataFrame(values[order], index=household_ids[order], columns=columns)
@@ -2410,14 +2502,7 @@ def impute_us_scf_balance_sheet(
     negative = {
         column: int(count)
         for column in liquid_columns
-        if (
-            count := np.count_nonzero(
-                pd.to_numeric(financial_assets[column], errors="coerce").to_numpy(
-                    dtype=np.float64, na_value=np.nan
-                )
-                < 0
-            )
-        )
+        if (count := np.count_nonzero(_real_values(financial_assets, (column,)) < 0))
     }
     if negative:
         raise ValueError(
@@ -2575,6 +2660,88 @@ def _with_exact_unit_ids(person: pd.DataFrame) -> pd.DataFrame:
     return person.assign(**exact)
 
 
+#: The largest magnitude up to which every integer has its own float64.
+_FLOAT64_EXACT_INTEGER_LIMIT = 2**53
+
+
+def _require_real_storage(values: pd.Series, name: str) -> None:
+    """Refuse a column whose float64 reading would change or drop a value.
+
+    Integer storage (signed, unsigned, nullable) must stay within ``2**53``;
+    float storage up to 64 bits is exact, and a wider float must round-trip.
+    Object storage is read value by value: missing values, integers within
+    ``2**53`` and floats pass. Booleans, complex numbers, text and every
+    other dtype are refused, so the digests and sums never read a real part
+    or a parsed string in place of the stored value (microcosm#49).
+
+    Raises:
+        ValueError: If the column holds a value float64 cannot hold exactly.
+    """
+
+    dtype = values.dtype
+    limit = _FLOAT64_EXACT_INTEGER_LIMIT
+    if pd.api.types.is_bool_dtype(dtype):
+        raise ValueError(f"{name} is stored as {dtype}, not as amounts.")
+    if pd.api.types.is_integer_dtype(dtype):
+        present = values.dropna()
+        if bool(((present > limit) | (present < -limit)).any()):
+            raise ValueError(
+                f"{name} holds an integer beyond 2**53, which float64 cannot "
+                "hold exactly."
+            )
+        return
+    if pd.api.types.is_float_dtype(dtype):
+        if isinstance(dtype, np.dtype) and dtype.itemsize > 8:
+            raw = values.to_numpy()
+            finite = raw[np.isfinite(raw)]
+            if (finite.astype(np.float64).astype(dtype) != finite).any():
+                raise ValueError(f"{name} holds a {dtype} that float64 would round.")
+        return
+    if not pd.api.types.is_object_dtype(dtype):
+        raise ValueError(f"{name} is stored as {dtype}, not as amounts.")
+    for value in values:
+        if value is None or value is pd.NA:
+            continue
+        if isinstance(value, (bool, np.bool_)):
+            raise ValueError(f"{name} holds the boolean {value!r}, not an amount.")
+        if isinstance(value, (int, np.integer)):
+            if abs(int(value)) > limit:
+                raise ValueError(
+                    f"{name} holds the integer {value!r}, beyond 2**53, which "
+                    "float64 cannot hold exactly."
+                )
+            continue
+        if isinstance(value, np.floating) and np.dtype(type(value)).itemsize > 8:
+            if np.isfinite(value) and np.float64(value) != value:
+                raise ValueError(f"{name} holds {value!r}, which float64 would round.")
+            continue
+        if isinstance(value, (float, np.floating)):
+            continue
+        raise ValueError(
+            f"{name} holds {type(value).__name__} {value!r}, not a real amount."
+        )
+
+
+def _real_values(table: pd.DataFrame, columns: tuple[str, ...]) -> np.ndarray:
+    """``columns`` as a float64 array (a missing value as NaN), read exactly.
+
+    Each column is checked first (:func:`_require_real_storage`); the reading
+    itself is unchanged, so float64 storage gives the same bits as before.
+
+    Raises:
+        KeyError: If a column is missing.
+        ValueError: If a column holds a value float64 cannot hold exactly.
+    """
+
+    for column in columns:
+        _require_real_storage(table[column], column)
+    return (
+        table.loc[:, list(columns)]
+        .apply(pd.to_numeric, errors="coerce")
+        .to_numpy(dtype=np.float64, na_value=np.nan)
+    )
+
+
 def _canonical_value_bytes(
     table: pd.DataFrame, columns: tuple[str, ...], order: np.ndarray
 ) -> bytes:
@@ -2583,14 +2750,12 @@ def _canonical_value_bytes(
     Each value becomes a kind code (finite, NaN, +inf, -inf) and a
     little-endian float64 (0 for a nonfinite value, and -0.0 as 0.0), so a
     NaN written over a 0 changes the bytes, while the same values stored as
-    another numeric dtype do not.
+    another numeric dtype do not. A value float64 cannot hold exactly (a
+    complex part, text, an integer past 2**53) raises ValueError
+    (:func:`_real_values`), so it cannot hash as the value it replaced.
     """
 
-    values = (
-        table.loc[:, list(columns)]
-        .apply(pd.to_numeric, errors="coerce")
-        .to_numpy(dtype=np.float64, na_value=np.nan)[order]
-    )
+    values = _real_values(table, columns)[order]
     kind = np.select(
         [np.isnan(values), np.isposinf(values), np.isneginf(values)],
         [1, 2, 3],
@@ -2745,9 +2910,11 @@ def _financial_assets_carry_signal(person: pd.DataFrame) -> bool:
 
     any_nonconstant = False
     for column in US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS:
-        values = pd.to_numeric(person[column], errors="coerce").to_numpy(
-            dtype=np.float64
-        )
+        try:
+            values = _real_values(person, (column,))[:, 0]
+        except ValueError:
+            # A value float64 would change is not a value the draw wrote.
+            return False
         if (
             len(values) != len(person)
             or not np.isfinite(values).all()
@@ -2768,13 +2935,9 @@ def _blend_audit_matches(
     audit = person.attrs.get(FINANCIAL_ASSET_BLEND_AUDIT_KEY)
     return (
         isinstance(audit, Mapping)
-        and audit.get("schema_version") == _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION
-        and audit.get("seed") == int(seed)
-        and audit.get("time_period") == int(time_period)
-        and audit.get("scf_probability") == FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY
-        # A draw made with another SCF predictor set is stale (microcosm#1712).
-        and isinstance(audit.get("scf_predictors"), (list, tuple))
-        and tuple(audit["scf_predictors"]) == SCF_FINANCIAL_ASSET_PREDICTORS
+        and not _blend_audit_header_failures(
+            audit, seed=int(seed), time_period=int(time_period)
+        )
         # Leaves carried past a changed SNAP report, or edited after the draw,
         # no longer match the draw's assignment, so they are redrawn.
         and _blend_assignment_failure(person, audit) is None
@@ -3112,14 +3275,57 @@ def _sums_agree(recorded: float, current: float) -> bool:
 
 
 def _frame_sum(table: pd.DataFrame, columns: tuple[str, ...]) -> float:
-    """The sum of ``columns`` over every row, NaN if any value is missing."""
+    """The sum of ``columns`` over every row, NaN if any value is missing.
 
-    return float(
-        table.loc[:, list(columns)]
-        .apply(pd.to_numeric, errors="coerce")
-        .to_numpy(dtype=np.float64, na_value=np.nan)
-        .sum()
-    )
+    A value float64 cannot hold exactly also gives NaN, so no sum agrees.
+    """
+
+    try:
+        return float(_real_values(table, columns).sum())
+    except ValueError:
+        return float("nan")
+
+
+def _liquid_leaf_placement_failures(person: pd.DataFrame) -> list[str]:
+    """Why the liquid leaves are not on one lowest-line-number member each.
+
+    The blend carries the three leaves to the lowest-line-number member
+    (:func:`_household_head_mask`, the manifest's ``lowest_line_number_member``)
+    and writes 0 for everyone else, so a person holding a nonzero leaf must
+    have the household's lowest line number (a missing one reads as 9,999,
+    as in the mask), and no household has two such people. Read this way,
+    line-number ties and row order cannot move the check (microcosm#49).
+    """
+
+    try:
+        household = _integral_ids(
+            person[_HOUSEHOLD_ID_COLUMN], _HOUSEHOLD_ID_COLUMN, unique=False
+        )
+        line_number = (
+            pd.to_numeric(person["A_LINENO"], errors="coerce")
+            .fillna(9_999)
+            .to_numpy(dtype=np.float64)
+        )
+        leaves = _real_values(person, US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)
+    except (KeyError, ValueError) as error:
+        return [f"Liquid-leaf carrier cannot be read: {error}"]
+    holds = (np.isfinite(leaves) & (leaves != 0)).any(axis=1)
+    lowest = pd.Series(line_number).groupby(household).transform("min").to_numpy()
+    failures: list[str] = []
+    off_carrier = int(np.count_nonzero(holds & (line_number != lowest)))
+    if off_carrier:
+        failures.append(
+            f"Liquid leaves are nonzero on {off_carrier} person(s) without their "
+            "household's lowest line number, the blend's carrier "
+            f"({_LIQUID_LEAF_CARRIER!r})."
+        )
+    shared = int(np.count_nonzero(pd.Series(holds).groupby(household).sum() > 1))
+    if shared:
+        failures.append(
+            f"Liquid leaves are nonzero on more than one person in {shared} "
+            "household(s); the blend writes them on one carrier."
+        )
+    return failures
 
 
 def _balance_sheet_frame_failures(frame: Frame) -> list[str]:
@@ -3132,18 +3338,24 @@ def _balance_sheet_frame_failures(frame: Frame) -> list[str]:
     (:func:`_balance_sheet_head`), it is 0 where the household's
     ``tenure_type`` is not an owner's, and it is not negative for an owner
     without a mortgage (the draw writes no mortgage debt there, and the
-    residence value is never negative). Without the audit nothing ties
-    ``net_worth`` or a mortgaged owner's equity to the draw: only placement,
-    tenure and these signs are checked.
+    residence value is never negative). The liquid leaves sit on one member
+    per household, who has its lowest line number
+    (:func:`_liquid_leaf_placement_failures`). Every value these checks read,
+    and ``net_worth``, must be one float64 holds exactly
+    (:func:`_real_values`). Without the audit nothing ties ``net_worth`` or a
+    mortgaged owner's equity to the draw: only placement, tenure, storage and
+    these signs are checked.
     """
 
     person = frame.table("person")
     household = frame.table("household")
     failures: list[str] = []
     for column in US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS:
-        values = pd.to_numeric(person[column], errors="coerce").to_numpy(
-            dtype=np.float64, na_value=np.nan
-        )
+        try:
+            values = _real_values(person, (column,))[:, 0]
+        except ValueError as error:
+            failures.append(f"{column}: {error}")
+            continue
         if not np.isfinite(values).all():
             failures.append(
                 f"{column}: {int(np.count_nonzero(~np.isfinite(values)))} "
@@ -3152,18 +3364,28 @@ def _balance_sheet_frame_failures(frame: Frame) -> list[str]:
         negative = int(np.count_nonzero(np.isfinite(values) & (values < 0)))
         if negative:
             failures.append(f"{column}: {negative} negative value(s).")
+    failures.extend(_liquid_leaf_placement_failures(person))
     for column in US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS:
-        values = pd.to_numeric(household[column], errors="coerce").to_numpy(
-            dtype=np.float64, na_value=np.nan
-        )
+        try:
+            values = _real_values(household, (column,))[:, 0]
+        except ValueError as error:
+            failures.append(f"{column}: {error}")
+            continue
         if not np.isfinite(values).all():
             failures.append(
                 f"{column}: {int(np.count_nonzero(~np.isfinite(values)))} "
                 "nonfinite value(s)."
             )
-    home_equity = pd.to_numeric(person["home_equity"], errors="coerce").to_numpy(
-        dtype=np.float64, na_value=np.nan
-    )
+    for column in US_SCF_NET_WORTH_OUTPUT_COLUMNS:
+        try:
+            _real_values(household, (column,))
+        except ValueError as error:
+            failures.append(f"{column}: {error}")
+    try:
+        home_equity = _real_values(person, ("home_equity",))[:, 0]
+    except ValueError as error:
+        failures.append(f"home_equity: {error}")
+        return failures
     finite = np.isfinite(home_equity)
     if not finite.all():
         failures.append(
@@ -3244,14 +3466,10 @@ def _balance_sheet_count_failures(
             .isin(_OWNER_TENURE_TYPES)
             .sum()
         )
+        net_worth = _real_values(household, ("net_worth",))[:, 0]
+        home_equity = _real_values(person, ("home_equity",))[:, 0]
     except (KeyError, ValueError) as error:
         return [f"Balance-sheet audit counts cannot be verified: {error}"]
-    net_worth = pd.to_numeric(household["net_worth"], errors="coerce").to_numpy(
-        dtype=np.float64, na_value=np.nan
-    )
-    home_equity = pd.to_numeric(person["home_equity"], errors="coerce").to_numpy(
-        dtype=np.float64, na_value=np.nan
-    )
     failures: list[str] = []
     for key, current in (
         ("household_count", len(household)),
@@ -3395,6 +3613,151 @@ def _balance_sheet_audit_failures(
     return failures
 
 
+def _blend_audit_failures(
+    person: pd.DataFrame, audit: Mapping[str, object]
+) -> list[str]:
+    """Why a required blend audit does not describe the frame (empty if it does).
+
+    The audit must be this stage's draw (:func:`_blend_audit_header_failures`),
+    and its digest must attest the frame's SNAP reports, sources and leaves.
+    Every field the gate publishes is then checked against the frame: the
+    source and SNAP counts, the two shares, the threshold, the bank medians
+    and the blended low tail. The SCF-only low tail needs the parallel draw,
+    so it is only required to be a share that the blend raised. A field of the
+    wrong type is a failure, not an exception (microcosm#49).
+    """
+
+    failures = [
+        f"SIPP/SCF blend audit {failure}."
+        for failure in _blend_audit_header_failures(audit)
+    ]
+    seed = _audit_integer(audit, "seed")
+    time_period = _audit_integer(audit, "time_period")
+    try:
+        if seed is None or time_period is None:
+            raise ValueError("the audit records no integer seed and period")
+        head_mask, head_sipp_required, expected_source_is_scf = (
+            _blend_source_assignment(person, seed=seed, time_period=time_period)
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        failures.append(f"SIPP/SCF blend audit cannot be verified: {error}")
+        expected_source_is_scf = np.asarray([], dtype=bool)
+        head_sipp_required = np.asarray([], dtype=bool)
+        head_mask = np.zeros(len(person), dtype=bool)
+    else:
+        assignment_failure = _blend_assignment_failure(
+            person,
+            audit,
+            assignment=(head_mask, head_sipp_required, expected_source_is_scf),
+        )
+        if assignment_failure is not None:
+            failures.append(
+                "SIPP/SCF blend audit does not attest this frame's SNAP "
+                f"reports, sources and liquid leaves: {assignment_failure}."
+            )
+    household_count = int(len(expected_source_is_scf))
+    scf_count = int(np.count_nonzero(expected_source_is_scf))
+    sipp_count = household_count - scf_count
+    snap_count = int(np.count_nonzero(head_sipp_required))
+    if household_count <= 0 or scf_count <= 0 or sipp_count <= 0:
+        failures.append(
+            "SIPP/SCF blend did not select both sources: "
+            f"households={household_count}, SCF={scf_count}, "
+            f"SIPP={sipp_count}."
+        )
+    count_keys = (
+        "household_count",
+        "scf_household_count",
+        "sipp_household_count",
+        "snap_reported_household_count",
+    )
+    recorded = {key: _audit_integer(audit, key) for key in count_keys}
+    untyped = [key for key, value in recorded.items() if value is None]
+    if untyped:
+        failures.append(
+            f"SIPP/SCF blend audit records no integer {untyped}: "
+            f"{[audit.get(key) for key in untyped]!r}."
+        )
+    recorded_counts = tuple(recorded[key] for key in count_keys[:3])
+    actual_counts = (household_count, scf_count, sipp_count)
+    if recorded_counts != actual_counts:
+        failures.append(
+            "SIPP/SCF blend audit source counts do not match the seeded "
+            f"household selector: recorded={recorded_counts}, "
+            f"actual={actual_counts}."
+        )
+    recorded_snap = recorded["snap_reported_household_count"]
+    if recorded_snap is not None and recorded_snap != snap_count:
+        failures.append(
+            "SIPP/SCF blend audit SNAP-reporting household count does not "
+            f"match the frame: recorded={recorded_snap}, actual={snap_count}."
+        )
+    # SNAP-reporting households always take SIPP (#1712), so the seeded
+    # 50/50 draw is tested on the households free to take either source.
+    unforced_count = household_count - snap_count
+    scf_share = float(scf_count / unforced_count) if unforced_count else float("nan")
+    low, high = _SCF_SOURCE_SHARE_BAND
+    if not np.isfinite(scf_share) or not low <= scf_share <= high:
+        failures.append(
+            f"SCF source share {scf_share:.3f} among households not "
+            f"reporting SNAP is outside the seeded blend band [{low}, {high}]."
+        )
+    try:
+        head_bank = _real_values(person.loc[head_mask], ("bank_account_assets",))[:, 0]
+    except (KeyError, ValueError):
+        # The frame checks name the column; no median or share can match.
+        head_bank = np.full(int(np.count_nonzero(head_mask)), np.nan)
+    actual_blended_low_tail = (
+        float(np.mean(head_bank <= _BANK_LOW_TAIL_THRESHOLD))
+        if household_count
+        else float("nan")
+    )
+    actual_reals: dict[str, float] = {
+        "scf_household_share": (
+            float(scf_count / household_count) if household_count else float("nan")
+        ),
+        "scf_share_among_households_not_reporting_snap": scf_share,
+        "bank_low_tail_threshold": _BANK_LOW_TAIL_THRESHOLD,
+        "blended_bank_low_tail_share": actual_blended_low_tail,
+    }
+    if scf_count > 0 and sipp_count > 0:
+        actual_reals["scf_selected_bank_median"] = float(
+            np.median(head_bank[expected_source_is_scf])
+        )
+        actual_reals["sipp_selected_bank_median"] = float(
+            np.median(head_bank[~expected_source_is_scf])
+        )
+    for key, actual in actual_reals.items():
+        value = _audit_real(audit, key)
+        if value is None or not np.isclose(value, actual, equal_nan=True):
+            failures.append(
+                f"SIPP/SCF blend audit {key} does not match the frame: "
+                f"recorded={audit.get(key)!r}, actual={actual:,.6g}."
+            )
+    actual_scf_median = actual_reals.get("scf_selected_bank_median", float("nan"))
+    actual_sipp_median = actual_reals.get("sipp_selected_bank_median", float("nan"))
+    if scf_count > 0 and sipp_count > 0 and not actual_sipp_median < actual_scf_median:
+        failures.append(
+            "SIPP-selected household bank median is not below the "
+            f"SCF-selected median: SIPP=${actual_sipp_median:,.2f}, "
+            f"SCF=${actual_scf_median:,.2f}."
+        )
+    scf_only_low_tail = _audit_real(audit, "scf_only_bank_low_tail_share")
+    if (
+        scf_only_low_tail is None
+        or not 0.0 <= scf_only_low_tail <= 1.0
+        or not np.isfinite(actual_blended_low_tail)
+        or actual_blended_low_tail <= scf_only_low_tail
+    ):
+        failures.append(
+            "Blended bank-asset low-tail share did not increase over "
+            f"SCF-only at ${_BANK_LOW_TAIL_THRESHOLD:,.0f}: "
+            f"blend={actual_blended_low_tail:.3f}, "
+            f"SCF-only={audit.get('scf_only_bank_low_tail_share')!r}."
+        )
+    return failures
+
+
 def us_scf_wealth_signal_gate(
     frame: Frame,
     *,
@@ -3409,18 +3772,20 @@ def us_scf_wealth_signal_gate(
     reforms silently score $0).
 
     The balance-sheet outputs must be finite and placed on householders of
-    owner households, and an owner without a mortgage may not hold negative
-    ``home_equity`` (:func:`_balance_sheet_frame_failures`), with or without
-    an audit. A balance-sheet audit in the household ``attrs`` must attest
+    owner households, an owner without a mortgage may not hold negative
+    ``home_equity``, the liquid leaves must sit on one lowest-line-number
+    member per household, and every value must be one float64 holds exactly
+    (:func:`_balance_sheet_frame_failures`), with or without an audit. A balance-sheet audit in the household ``attrs`` must attest
     the frame's balance sheet (microcosm#49; see
     :func:`_balance_sheet_audit_failures`). The H5 writer drops ``attrs``, so
     a missing audit fails only with ``require_balance_sheet_audit``, which
     defaults to ``require_sipp_blend``; the build passes that for the stage's
     own output frame, which carries both stage audits. A required audit must
     also come from a draw on ``is_household_head``. With
-    ``require_sipp_blend``, the blend audit's ``assignment_sha256`` must
-    match the frame's SNAP reports, sources and liquid leaves
-    (:func:`_blend_assignment_failure`).
+    ``require_sipp_blend``, the blend audit must be this stage's draw, its
+    ``assignment_sha256`` must match the frame's SNAP reports, sources and
+    liquid leaves, and every field it publishes must match the frame
+    (:func:`_blend_audit_failures`).
     """
 
     person = frame.table("person")
@@ -3532,129 +3897,7 @@ def us_scf_wealth_signal_gate(
                 "SIPP/SCF blend audit is missing; assets may still be SCF-only."
             )
         else:
-            try:
-                head_mask, head_sipp_required, expected_source_is_scf = (
-                    _blend_source_assignment(
-                        person,
-                        seed=int(audit["seed"]),
-                        time_period=int(audit["time_period"]),
-                    )
-                )
-            except (KeyError, TypeError, ValueError) as error:
-                failures.append(f"SIPP/SCF blend audit cannot be verified: {error}")
-                expected_source_is_scf = np.asarray([], dtype=bool)
-                head_sipp_required = np.asarray([], dtype=bool)
-                head_mask = np.zeros(len(person), dtype=bool)
-            else:
-                assignment_failure = _blend_assignment_failure(
-                    person,
-                    audit,
-                    assignment=(head_mask, head_sipp_required, expected_source_is_scf),
-                )
-                if assignment_failure is not None:
-                    failures.append(
-                        "SIPP/SCF blend audit does not attest this frame's SNAP "
-                        f"reports, sources and liquid leaves: {assignment_failure}."
-                    )
-            household_count = int(len(expected_source_is_scf))
-            scf_count = int(np.count_nonzero(expected_source_is_scf))
-            sipp_count = household_count - scf_count
-            if household_count <= 0 or scf_count <= 0 or sipp_count <= 0:
-                failures.append(
-                    "SIPP/SCF blend did not select both sources: "
-                    f"households={household_count}, SCF={scf_count}, "
-                    f"SIPP={sipp_count}."
-                )
-            recorded_counts = (
-                int(audit.get("household_count", 0)),
-                int(audit.get("scf_household_count", 0)),
-                int(audit.get("sipp_household_count", 0)),
-            )
-            actual_counts = (household_count, scf_count, sipp_count)
-            if recorded_counts != actual_counts:
-                failures.append(
-                    "SIPP/SCF blend audit source counts do not match the seeded "
-                    f"household selector: recorded={recorded_counts}, "
-                    f"actual={actual_counts}."
-                )
-            # SNAP-reporting households always take SIPP (#1712), so the
-            # seeded 50/50 draw is tested on the households free to take
-            # either source.
-            unforced_count = household_count - int(np.count_nonzero(head_sipp_required))
-            scf_share = (
-                float(scf_count / unforced_count) if unforced_count else float("nan")
-            )
-            low, high = _SCF_SOURCE_SHARE_BAND
-            if not np.isfinite(scf_share) or not low <= scf_share <= high:
-                failures.append(
-                    f"SCF source share {scf_share:.3f} among households not "
-                    f"reporting SNAP is outside the seeded blend band [{low}, {high}]."
-                )
-            head_bank = person.loc[head_mask, "bank_account_assets"].to_numpy(
-                dtype=np.float64
-            )
-            if scf_count > 0 and sipp_count > 0:
-                actual_scf_median = float(np.median(head_bank[expected_source_is_scf]))
-                actual_sipp_median = float(
-                    np.median(head_bank[~expected_source_is_scf])
-                )
-                recorded_scf_median = float(
-                    audit.get("scf_selected_bank_median", float("nan"))
-                )
-                recorded_sipp_median = float(
-                    audit.get("sipp_selected_bank_median", float("nan"))
-                )
-                if not np.isclose(recorded_scf_median, actual_scf_median):
-                    failures.append(
-                        "SIPP/SCF blend audit SCF bank median does not match "
-                        f"shipped SCF-selected heads: recorded="
-                        f"{recorded_scf_median:,.2f}, actual={actual_scf_median:,.2f}."
-                    )
-                if not np.isclose(recorded_sipp_median, actual_sipp_median):
-                    failures.append(
-                        "SIPP/SCF blend audit SIPP bank median does not match "
-                        f"shipped SIPP-selected heads: recorded="
-                        f"{recorded_sipp_median:,.2f}, "
-                        f"actual={actual_sipp_median:,.2f}."
-                    )
-                if actual_sipp_median >= actual_scf_median:
-                    failures.append(
-                        "SIPP-selected household bank median is not below the "
-                        f"SCF-selected median: SIPP=${actual_sipp_median:,.2f}, "
-                        f"SCF=${actual_scf_median:,.2f}."
-                    )
-            scf_only_low_tail = float(
-                audit.get("scf_only_bank_low_tail_share", float("nan"))
-            )
-            blended_low_tail = float(
-                audit.get("blended_bank_low_tail_share", float("nan"))
-            )
-            actual_blended_low_tail = (
-                float(np.mean(head_bank <= _BANK_LOW_TAIL_THRESHOLD))
-                if household_count
-                else float("nan")
-            )
-            if not np.isclose(
-                blended_low_tail,
-                actual_blended_low_tail,
-                equal_nan=False,
-            ):
-                failures.append(
-                    "SIPP/SCF blend audit low-tail share does not match the "
-                    f"shipped heads: recorded={blended_low_tail:.3f}, "
-                    f"actual={actual_blended_low_tail:.3f}."
-                )
-            if (
-                not np.isfinite(scf_only_low_tail)
-                or not np.isfinite(actual_blended_low_tail)
-                or actual_blended_low_tail <= scf_only_low_tail
-            ):
-                failures.append(
-                    "Blended bank-asset low-tail share did not increase over "
-                    f"SCF-only at ${_BANK_LOW_TAIL_THRESHOLD:,.0f}: "
-                    f"blend={actual_blended_low_tail:.3f}, "
-                    f"SCF-only={scf_only_low_tail:.3f}."
-                )
+            failures.extend(_blend_audit_failures(person, audit))
     return GateResult(
         name="scf_wealth_signal",
         passed=not failures,

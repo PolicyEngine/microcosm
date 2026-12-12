@@ -611,7 +611,9 @@ def recipient_household_snap_reported(person: pd.DataFrame) -> np.ndarray:
 
     The SPM-unit reading is the take-up anchor's (positive annual
     ``SPM_SNAPSUB``); a household reports when any of its SPM units does,
-    matching the donor's household-level ``RSNAP_YRYN`` flag.
+    matching the donor's household-level ``RSNAP_YRYN`` flag. SPM units are
+    grouped by their ids' values, so ids past 2**53 stay apart, and a person
+    with a missing SPM id belongs to no unit and reads as not reporting.
     """
 
     from microcosm.build.us_runtime.cps_carried import (
@@ -623,6 +625,13 @@ def recipient_household_snap_reported(person: pd.DataFrame) -> np.ndarray:
             "Household SNAP receipt requires the person column "
             f"{_HOUSEHOLD_ID_COLUMN!r}."
         )
+    if "person_spm_unit_id" in person.columns:
+        # The shared helper's groupby can rebuild mixed object ids as a
+        # float64 index, which merges ids past 2**53 and breaks the map below
+        # (microcosm#49). Group by value codes instead; a missing id keeps
+        # NaN rather than code -1, so missing ids are not pooled into a unit.
+        codes = pd.factorize(person["person_spm_unit_id"])[0]
+        person = person.assign(person_spm_unit_id=np.where(codes >= 0, codes, np.nan))
     by_unit = reported_snap_receipt_by_spm_unit(person)
     person_reports = (
         person["person_spm_unit_id"].map(by_unit).fillna(False).astype(bool)
