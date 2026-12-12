@@ -1,0 +1,31 @@
+{
+ "policyengine_us": "2.180.7",
+ "readers": {
+  "net_worth": [],
+  "home_equity": [
+   "variables/gov/hhs/medicaid/eligibility/is_medicaid_long_term_care_home_equity_eligible.py"
+  ],
+  "household_business_assets_equity": [
+   "variables/gov/states/mt/dphhs/liheap/eligibility/mt_liheap_eligible.py"
+  ],
+  "household_other_real_estate_equity": [
+   "variables/gov/states/ma/dta/tcap/eaedc/ma_eaedc_countable_assets.py",
+   "variables/gov/states/mt/dphhs/liheap/eligibility/mt_liheap_eligible.py"
+  ],
+  "household_rental_property_equity": [
+   "variables/gov/states/ma/dta/tcap/eaedc/ma_eaedc_countable_assets.py",
+   "variables/gov/states/mt/dphhs/liheap/eligibility/mt_liheap_eligible.py"
+  ],
+  "household_vehicles_equity": [
+   "variables/gov/states/in/fssa/tanf/resources/in_tanf_countable_resources.py"
+  ],
+  "spm_unit_assets": [
+   "variables/gov/hhs/ccdf/is_ccdf_asset_eligible.py",
+   "variables/gov/states/ia/hhs/cca/eligibility/ia_cca_asset_eligible.py",
+   "variables/gov/states/il/hfs/hbi/eligibility/il_hbi_resource_eligible.py",
+   "variables/gov/states/in/fssa/ccdf/eligibility/in_ccdf_asset_eligible.py",
+   "variables/gov/states/ma/eec/ccfa/eligibility/ma_ccfa_asset_eligible.py",
+   "variables/gov/states/tx/twc/ccs/eligibility/tx_ccs_asset_eligible.py"
+  ]
+ }
+}

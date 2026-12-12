@@ -1,0 +1,7 @@
+{
+  "source": "https://fred.stlouisfed.org/series/BOGZ1FL192090005Q",
+  "read": "2026-12-10, series page via a fetch agent (page updated 2026-09-11; next release 2026-12-10)",
+  "title": "Households; Net Worth, Level (BOGZ1FL192090005Q)",
+  "units": "Millions of U.S. Dollars, Not Seasonally Adjusted; quarterly, end of period",
+  "observations_millions": {"2025-Q2": 165847726, "2025-Q3": 170779364, "2025-Q4": 172465902, "2026-Q1": 173120518, "2026-Q2": 185651024}
+}

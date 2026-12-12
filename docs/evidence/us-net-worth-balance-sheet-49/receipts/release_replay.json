@@ -1,0 +1,210 @@
+{
+ "release_file": "/Users/maxghenis/.cache/huggingface/hub/datasets--policyengine--populace-us/snapshots/f188b6a5f9277ee2cec8ce06043f9315cc9e4502/releases/microcosm-us-2024-national/populace-us-2024-b5db384-recert-pe-us-2.90.4-r085672fa9/microcosm_us_2024.h5",
+ "own_children_carried": true,
+ "income_predictor_columns_absent_read_as_zero": [
+  "tax_exempt_public_pension_income",
+  "taxable_public_pension_income"
+ ],
+ "persons": 907863,
+ "households": 352932,
+ "spm_units": 367306,
+ "tenure_type_counts": {
+  "OWNED_WITH_MORTGAGE": 240231,
+  "RENTED": 108643,
+  "NONE": 4058
+ },
+ "spm_unit_tenure_counts": {
+  "OWNER_WITH_MORTGAGE": 138326,
+  "RENTER": 118424,
+  "OWNER_WITHOUT_MORTGAGE": 110556
+ },
+ "load_s": 2.5966429710388184,
+ "head_rules": {
+  "households": 352932,
+  "declared_heads_per_household": {
+   "1": 352932
+  },
+  "households_where_rules_differ": 1382,
+  "weighted_households_where_rules_differ": 540938.9734304792,
+  "declared_head_line_where_rules_differ": {
+   "2.0": 791,
+   "3.0": 314,
+   "4.0": 144,
+   "5.0": 72,
+   "6.0": 21,
+   "7.0": 20,
+   "8.0": 12,
+   "9.0": 4,
+   "10.0": 2,
+   "11.0": 2
+  },
+  "households_with_declared_head_not_on_line_1": 4726
+ },
+ "release_draw": {
+  "liquid_vs_nw": {
+   "share_liquid_gt_nw": 0.1273837649382423,
+   "share_liquid_gt_nw_and_nw_positive": 0.052596133109975234,
+   "share_liquid_gt_nw_and_nw_le_0": 0.07478763182826709,
+   "weighted_mean_gap_where_liquid_gt_nw": 243780.49794808615
+  },
+  "net_worth": {
+   "quantiles": {
+    "p1": -72700.0,
+    "p5": -10274.590033449758,
+    "p10": 550.0,
+    "p25": 23800.0,
+    "p50": 224690.7102442477,
+    "p75": 807390.0,
+    "p90": 2382600.0,
+    "p95": 4472700.0,
+    "p99": 15746800.0,
+    "p99.9": 62805900.0
+   },
+   "share_negative": 0.07292361396124714,
+   "share_zero": 0.002660225342024185,
+   "weighted_mean": 1229193.3852503265,
+   "total_trillions": 169.74966022128632,
+   "top_1pct_share": 0.3423701643666141,
+   "top_10pct_share": 0.7198138644202116
+  }
+ },
+ "seeds": {
+  "0": {
+   "draw_s": 44.25230288505554,
+   "liquid_matches_release": true,
+   "liquid_vs_nw": {
+    "share_liquid_gt_nw": 0.09000897218111643,
+    "share_liquid_gt_nw_and_nw_positive": 0.017965183358381938,
+    "share_liquid_gt_nw_and_nw_le_0": 0.07204378882273449,
+    "weighted_mean_gap_where_liquid_gt_nw": 34859.03470008089
+   },
+   "net_worth": {
+    "quantiles": {
+     "p1": -70111.92786218405,
+     "p5": -6475.523750915397,
+     "p10": 750.0,
+     "p25": 33140.0,
+     "p50": 174760.36841711146,
+     "p75": 530000.0,
+     "p90": 1474931.1202542647,
+     "p95": 2772161.058549055,
+     "p99": 10456864.143725764,
+     "p99.9": 44577000.0
+    },
+    "share_negative": 0.0718357317626777,
+    "share_zero": 0.010450156265356442,
+    "weighted_mean": 770524.5014154969,
+    "total_trillions": 106.40821361141629,
+    "top_1pct_share": 0.31624982227221404,
+    "top_10pct_share": 0.6941129277679469
+   },
+   "record_nonzero_share": {
+    "net_worth": 0.990893429895844,
+    "household_business_assets_equity": 0.09247107091451044,
+    "household_other_real_estate_equity": 0.12001462038012989,
+    "home_equity": 0.26421277219139894
+   },
+   "weighted_nonzero_share": {
+    "net_worth": 0.9895498437346436,
+    "household_business_assets_equity": 0.11425122157821588,
+    "household_other_real_estate_equity": 0.12288057574455438,
+    "home_equity_households": 0.6524421223006406
+   },
+   "tail_top100_share_all_columns": {
+    "home_equity": 0.05095081046146789,
+    "household_business_assets_equity": 0.3772525354042344,
+    "household_other_real_estate_equity": 0.24423474909044995,
+    "net_worth": 0.13212355727927813
+   },
+   "component_totals_trillions": {
+    "scf_primary_residence_value": 35.55412392483293,
+    "scf_primary_residence_debt": 8.983133824984764,
+    "scf_retirement_assets": 17.749795279539477,
+    "scf_business_equity": 25.8787123908475,
+    "scf_other_residential_real_estate_value": 6.817129696044834,
+    "scf_other_residential_real_estate_debt": 0.9325207563222195,
+    "scf_nonresidential_real_estate_equity": 1.1414600984282812,
+    "scf_vehicles_value": 4.087730579459737,
+    "scf_vehicle_debt": 0.7913573164882132,
+    "scf_education_debt": 1.0824274221991588,
+    "scf_credit_card_debt": 0.3496844945349501,
+    "scf_other_financial_assets": 6.59339361947218,
+    "scf_other_nonfinancial_assets": 0.46864550076002837,
+    "scf_other_debt": 0.5986396891785049
+   },
+   "home_equity_total_trillions": 26.570990099848164,
+   "owner_share": 0.6524761752049776,
+   "renters_with_home_value": 0,
+   "identity_max_gap": 0.0
+  },
+  "1": {
+   "draw_s": 43.5897171497345,
+   "liquid_matches_release": true,
+   "liquid_vs_nw": {
+    "share_liquid_gt_nw": 0.09168711772419566,
+    "share_liquid_gt_nw_and_nw_positive": 0.017812861909795533,
+    "share_liquid_gt_nw_and_nw_le_0": 0.07387425581440013,
+    "weighted_mean_gap_where_liquid_gt_nw": 37607.28151853432
+   },
+   "net_worth": {
+    "quantiles": {
+     "p1": -68115.06924453471,
+     "p5": -7599.999999999998,
+     "p10": 591.0,
+     "p25": 33317.385577498586,
+     "p50": 179370.0,
+     "p75": 540126.8529319231,
+     "p90": 1501412.075035383,
+     "p95": 2775787.5388709325,
+     "p99": 9892000.0,
+     "p99.9": 42889172.65704875
+    },
+    "share_negative": 0.07371138843364648,
+    "share_zero": 0.010311686891118917,
+    "weighted_mean": 758127.0329765812,
+    "total_trillions": 104.69614284992136,
+    "top_1pct_share": 0.3027280447889006,
+    "top_10pct_share": 0.6846698983914128
+   },
+   "record_nonzero_share": {
+    "net_worth": 0.9909670984778938,
+    "household_business_assets_equity": 0.09234356759942425,
+    "household_other_real_estate_equity": 0.11887842417236182,
+    "home_equity": 0.2642039602891626
+   },
+   "weighted_nonzero_share": {
+    "net_worth": 0.9896883131088811,
+    "household_business_assets_equity": 0.11245565150399783,
+    "household_other_real_estate_equity": 0.12340148077072334,
+    "home_equity_households": 0.6524376350738413
+   },
+   "tail_top100_share_all_columns": {
+    "home_equity": 0.0439158786096324,
+    "household_business_assets_equity": 0.3587322996438735,
+    "household_other_real_estate_equity": 0.21692495056539668,
+    "net_worth": 0.11983949152422096
+   },
+   "component_totals_trillions": {
+    "scf_primary_residence_value": 35.16872968240734,
+    "scf_primary_residence_debt": 8.835890480939177,
+    "scf_retirement_assets": 17.702549589936762,
+    "scf_business_equity": 23.97768587769387,
+    "scf_other_residential_real_estate_value": 6.781623074005715,
+    "scf_other_residential_real_estate_debt": 0.9885935297202695,
+    "scf_nonresidential_real_estate_equity": 1.4719129056394622,
+    "scf_vehicles_value": 4.009478231964388,
+    "scf_vehicle_debt": 0.8113865188310623,
+    "scf_education_debt": 1.0619667343150088,
+    "scf_credit_card_debt": 0.35594088587028283,
+    "scf_other_financial_assets": 7.012837909180238,
+    "scf_other_nonfinancial_assets": 0.4743403520930893,
+    "scf_other_debt": 0.7042226490628526
+   },
+   "home_equity_total_trillions": 26.33283920146816,
+   "owner_share": 0.6524761752049776,
+   "renters_with_home_value": 0,
+   "identity_max_gap": 0.0
+  }
+ },
+ "head_selector": "is_household_head"
+}
