@@ -520,3 +520,17 @@ def test_head_rule_reads_wide_household_ids_exactly() -> None:
     )
     for column in ("bank_account_assets", "stock_assets", "bond_assets"):
         assert (drawn.loc[~head, column] == 0.0).all()
+
+
+def test_head_rule_refuses_missing_household_ids() -> None:
+    """Grouping by value would pool every missing id into one household."""
+
+    from microcosm.build.us_runtime.sipp_financial_assets import (
+        _household_head_mask,
+    )
+
+    person = _recipient(n_households=3)
+    person["person_household_id"] = person["person_household_id"].astype(float)
+    person.loc[person.index[-2:], "person_household_id"] = np.nan
+    with pytest.raises(ValueError, match="missing 'person_household_id'"):
+        _household_head_mask(person)

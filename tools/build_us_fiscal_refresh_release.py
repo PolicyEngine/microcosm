@@ -2484,10 +2484,14 @@ def _scf_wealth_gate_record(
     coin. The coin is not yet the source: a household with any SPM unit
     reporting SNAP at the blend stage (a member's ``SPM_SNAPSUB`` > 0) takes
     SIPP whatever its coin (microcosm#1712), so the sources also need those
-    reports. The audit's ``assignment_sha256`` digests, for every person, the
-    household, whether they carry the leaves (the lowest line number), the
-    household's SNAP report and source, and the three leaves, so a frame at
-    the blend stage can be checked against it (microcosm#49). A subset release (L0, exact-k) exports part of the set and cannot
+    reports. The audit's ``assignment_sha256``, which this record keeps in
+    ``details["financial_asset_blend"]``, digests the persons in
+    ``person_id`` order: each person's id and household id, whether they
+    carry the leaves (the lowest line number), the household's SNAP report
+    and source on that carrier only, and the three leaves (microcosm#49).
+    A frame at the blend stage can be checked against it.
+
+    A subset release (L0, exact-k) exports part of the set and cannot
     be audited that way from the file alone. A ``Series`` of ids is read as
     the stage reads it (:func:`~microcosm.build.us_runtime.scf_wealth._integral_ids`,
     exact int64 even for object-stored ids past 2**53), so the pinned set is

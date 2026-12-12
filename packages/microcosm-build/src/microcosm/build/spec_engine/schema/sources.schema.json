@@ -1585,6 +1585,12 @@
       "seed_from_build_config": {
        "type": "boolean"
       },
+      "sipp_required_when": {
+       "type": "string",
+       "enum": [
+        "household_reports_snap"
+       ]
+      },
       "source": {
        "type": "string",
        "x-spec-surface": "operational"

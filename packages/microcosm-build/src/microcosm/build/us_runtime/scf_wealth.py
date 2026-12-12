@@ -226,6 +226,16 @@ _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION = 4
 #: (:func:`_household_head_mask`). ``home_equity`` sits on the householder
 #: (:func:`_balance_sheet_head`) instead.
 _LIQUID_LEAF_CARRIER = "lowest_line_number_member"
+#: The manifest step that puts the three liquid leaves on that member.
+_LIQUID_LEAF_HEAD_CARRY: dict[str, object] = {
+    "from_entity": "household",
+    "to_entity": "person",
+    "condition": _LIQUID_LEAF_CARRIER,
+    "outputs": ["bank_account_assets", "bond_assets", "stock_assets"],
+}
+#: The blend step's normative statement of the SNAP override (microcosm#1712):
+#: a household reporting SNAP takes the SIPP vector whatever its coin.
+_BLEND_SIPP_REQUIRED_WHEN = "household_reports_snap"
 
 #: The Federal Reserve SCF 2022 public summary extract (SAS/Stata ``.dta``
 #: inside a zip). The stage is fit on this fixed-vintage public file; the
@@ -852,7 +862,7 @@ def us_scf_wealth_stage_spec() -> SourceStageSpec:
         or blends[0].parameters.get("scf_probability")
         != FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY
         # The SNAP override (microcosm#1712) is part of the blend's rule.
-        or "SPM_SNAPSUB" not in str(blends[0].parameters.get("notes", ""))
+        or blends[0].parameters.get("sipp_required_when") != _BLEND_SIPP_REQUIRED_WHEN
     ):
         raise ValueError(f"{US_SCF_WEALTH_STAGE_NAME!r} 50/50 block blend has drifted.")
     leaf_carries = [
@@ -860,15 +870,16 @@ def us_scf_wealth_stage_spec() -> SourceStageSpec:
         for operation in spec.operations
         if operation.kind == "head_carry"
         and set(operation.parameters.get("outputs", ()))
-        == set(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)
+        & set(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)
     ]
     if (
         len(leaf_carries) != 1
-        or leaf_carries[0].get("condition") != _LIQUID_LEAF_CARRIER
+        or {key: leaf_carries[0].get(key) for key in _LIQUID_LEAF_HEAD_CARRY}
+        != _LIQUID_LEAF_HEAD_CARRY
     ):
         raise ValueError(
-            f"{US_SCF_WEALTH_STAGE_NAME!r} liquid-leaf carry has drifted: the "
-            f"leaves sit on the {_LIQUID_LEAF_CARRIER!r}."
+            f"{US_SCF_WEALTH_STAGE_NAME!r} liquid-leaf carry has drifted: one "
+            f"step carries the three leaves to the {_LIQUID_LEAF_CARRIER!r}."
         )
     return spec
 
@@ -1997,7 +2008,9 @@ def _financial_asset_blend_sha256(
     the carrier), and the three leaves from ``leaves`` (row-aligned with
     ``person``). A changed SNAP report, a moved person, another carrier or
     any changed leaf value changes the digest; reordering rows or storing the
-    same values as another numeric dtype does not.
+    same values as another numeric dtype does not, unless two members of a
+    household share the lowest ``A_LINENO`` (or both lack one), when row
+    order picks the carrier (:func:`_household_head_mask`).
 
     Raises:
         KeyError: If an id or leaf column is missing.
@@ -2033,20 +2046,28 @@ def _financial_asset_blend_sha256(
 
 
 def _blend_assignment_failure(
-    person: pd.DataFrame, audit: Mapping[str, object]
+    person: pd.DataFrame,
+    audit: Mapping[str, object],
+    *,
+    assignment: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
 ) -> str | None:
     """Why the blend audit does not attest the frame's assignment (None if it does).
 
     Recomputes :func:`_blend_source_assignment` with the audit's seed and
-    period and digests it with the frame's leaves.
+    period, unless the caller passes that result as ``assignment``, and
+    digests it with the frame's leaves.
     """
 
     recorded = audit.get("assignment_sha256")
     if not isinstance(recorded, str):
         return "the audit records no assignment digest"
     try:
-        head_mask, head_snap_reported, head_source_is_scf = _blend_source_assignment(
-            person, seed=int(audit["seed"]), time_period=int(audit["time_period"])
+        head_mask, head_snap_reported, head_source_is_scf = (
+            assignment
+            if assignment is not None
+            else _blend_source_assignment(
+                person, seed=int(audit["seed"]), time_period=int(audit["time_period"])
+            )
         )
         actual = _financial_asset_blend_sha256(
             person,
@@ -2058,10 +2079,7 @@ def _blend_assignment_failure(
     except (KeyError, TypeError, ValueError) as error:
         return f"the assignment cannot be recomputed: {error}"
     if actual != recorded:
-        return (
-            "the frame's SNAP reports, sources or liquid leaves are not the ones "
-            "the blend drew"
-        )
+        return "its digest differs from this frame's"
     return None
 
 
@@ -2802,10 +2820,14 @@ def with_us_scf_wealth_inputs(
         ValueError: If the frame is not US-schema, or if a ``person_id``,
             ``person_household_id``, ``household_id``, ``person_spm_unit_id``
             or ``spm_unit_id`` is missing, fractional, boolean, text or
-            beyond int64, or a ``person_id``, ``household_id`` or
-            ``spm_unit_id`` repeats. The stage reads ids exactly
-            (:func:`_integral_ids`); every frame microcosm builds carries
-            integer ids.
+            beyond int64 (a float-stored id must be integral and within
+            2**53), or a ``person_id``, ``household_id`` or ``spm_unit_id``
+            repeats. The stage reads ids exactly (:func:`_integral_ids`);
+            every frame microcosm builds carries integer ids. It also refuses
+            a null or unknown tenure, a household without exactly one
+            householder, missing recipient or donor columns, a nonfinite or
+            wrongly signed donor value, a drifted manifest, and a draw that
+            is nonfinite or misses a household.
     """
 
     if frame.schema != US_SCHEMA:
@@ -3387,14 +3409,18 @@ def us_scf_wealth_signal_gate(
     reforms silently score $0).
 
     The balance-sheet outputs must be finite and placed on householders of
-    owner households (:func:`_balance_sheet_frame_failures`), with or without
+    owner households, and an owner without a mortgage may not hold negative
+    ``home_equity`` (:func:`_balance_sheet_frame_failures`), with or without
     an audit. A balance-sheet audit in the household ``attrs`` must attest
     the frame's balance sheet (microcosm#49; see
     :func:`_balance_sheet_audit_failures`). The H5 writer drops ``attrs``, so
     a missing audit fails only with ``require_balance_sheet_audit``, which
     defaults to ``require_sipp_blend``; the build passes that for the stage's
     own output frame, which carries both stage audits. A required audit must
-    also come from a draw on ``is_household_head``.
+    also come from a draw on ``is_household_head``. With
+    ``require_sipp_blend``, the blend audit's ``assignment_sha256`` must
+    match the frame's SNAP reports, sources and liquid leaves
+    (:func:`_blend_assignment_failure`).
     """
 
     person = frame.table("person")
@@ -3520,7 +3546,11 @@ def us_scf_wealth_signal_gate(
                 head_sipp_required = np.asarray([], dtype=bool)
                 head_mask = np.zeros(len(person), dtype=bool)
             else:
-                assignment_failure = _blend_assignment_failure(person, audit)
+                assignment_failure = _blend_assignment_failure(
+                    person,
+                    audit,
+                    assignment=(head_mask, head_sipp_required, expected_source_is_scf),
+                )
                 if assignment_failure is not None:
                     failures.append(
                         "SIPP/SCF blend audit does not attest this frame's SNAP "

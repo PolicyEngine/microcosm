@@ -584,6 +584,11 @@ def _household_head_mask(person: pd.DataFrame) -> np.ndarray:
     # Group by the ids' values without a numeric cast: pd.to_numeric promotes
     # mixed object ids to float64, which merges ids past 2**53 (microcosm#49).
     household = pd.factorize(person[_HOUSEHOLD_ID_COLUMN])[0]
+    if (household < 0).any():
+        # factorize gives every missing id one code, which would pool them.
+        raise ValueError(
+            f"SIPP financial-asset recipients have a missing {_HOUSEHOLD_ID_COLUMN!r}."
+        )
     if "A_LINENO" in person.columns:
         line = (
             pd.to_numeric(person["A_LINENO"], errors="coerce").fillna(9_999).to_numpy()
