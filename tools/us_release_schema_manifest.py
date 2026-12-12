@@ -136,6 +136,11 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _check_file_unchanged(path: Path, initial_sha256: str) -> None:
+    if sha256_file(path) != initial_sha256:
+        raise ManifestError(f"{path} changed while reading its schema.")
+
+
 class _ColumnTally:
     """Accumulates one table's per-column dtypes and null counts over chunks.
 
@@ -307,11 +312,11 @@ def describe_h5(
             if pandas_type not in TABLE_PANDAS_TYPES or key.startswith("_"):
                 other_keys.append(_other_key(store, path, key, pandas_type, nrows))
                 continue
-            step = chunk_rows or _chunk_rows(store, key, storer, chunk_bytes)
             tally = _ColumnTally(key)
             if pandas_type == "frame":
                 tally.add(store.select(key))
             else:
+                step = chunk_rows or _chunk_rows(store, key, storer, chunk_bytes)
                 tally.add(store.select(key, start=0, stop=0))
                 for start in range(0, nrows, step):
                     tally.add(
@@ -331,6 +336,7 @@ def describe_h5(
                     logical=_codec_columns(storer, key),
                 )
             )
+    _check_file_unchanged(path, sha256)
     return {
         "name": path.name,
         "format": "hdf5",
@@ -409,6 +415,7 @@ def describe_csv(
     with pd.read_csv(path, **options) as reader:
         for chunk in reader:
             tally.add(chunk)
+    _check_file_unchanged(path, sha256)
     if tally.columns is None:
         raise ManifestError(f"{path} has no header row.")
     return {
