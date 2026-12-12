@@ -1953,17 +1953,9 @@ def impute_us_sipp_scf_financial_assets(
         seed=int(seed),
         n_estimators=int(n_estimators),
     )
-    # The SIPP model reads household ids with pd.to_numeric, exact for integer
-    # storage but lossy past 2**53 in float or mixed object storage, so it
-    # gets them as read here; integer storage is unchanged.
+    exact = _with_exact_unit_ids(person)
     sipp = impute_us_sipp_financial_assets(
-        person.assign(
-            **{
-                _HOUSEHOLD_ID_COLUMN: _integral_ids(
-                    person[_HOUSEHOLD_ID_COLUMN], _HOUSEHOLD_ID_COLUMN, unique=False
-                )
-            }
-        ),
+        exact,
         sipp_donor,
         seed=int(seed),
         n_estimators=int(n_estimators),
@@ -1971,7 +1963,7 @@ def impute_us_sipp_scf_financial_assets(
     head_mask = _household_head_mask(person)
     head_positions = np.flatnonzero(head_mask)
     head_household_ids = person.loc[head_mask, _HOUSEHOLD_ID_COLUMN]
-    head_snap_reported = recipient_household_snap_reported(person)[head_mask].astype(
+    head_snap_reported = recipient_household_snap_reported(exact)[head_mask].astype(
         bool
     )
     head_source_is_scf = financial_asset_source_is_scf(
@@ -2409,6 +2401,24 @@ def _integral_ids(values: pd.Series, name: str, *, unique: bool) -> np.ndarray:
                 f"US SCF balance sheet found duplicate {name} value(s) {duplicated}."
             )
     return ids
+
+
+def _with_exact_unit_ids(person: pd.DataFrame) -> pd.DataFrame:
+    """The person table with household and SPM-unit ids read exactly as int64.
+
+    The SIPP model and the SNAP-receipt flag (microcosm#1712) group and map on
+    these ids with pandas, which is exact for integer storage but lossy past
+    ``2**53`` in float or mixed object storage, where two ids can merge. So
+    both get the ids as :func:`_integral_ids` reads them; integer values are
+    unchanged. A missing column is left for the reader to refuse.
+    """
+
+    exact = {
+        column: _integral_ids(person[column], column, unique=False)
+        for column in (_HOUSEHOLD_ID_COLUMN, "person_spm_unit_id")
+        if column in person.columns
+    }
+    return person.assign(**exact)
 
 
 def _canonical_value_bytes(
@@ -3335,9 +3345,9 @@ def us_scf_wealth_signal_gate(
         else:
             try:
                 head_mask = _household_head_mask(person)
-                head_sipp_required = recipient_household_snap_reported(person)[
-                    head_mask
-                ].astype(bool)
+                head_sipp_required = recipient_household_snap_reported(
+                    _with_exact_unit_ids(person)
+                )[head_mask].astype(bool)
                 expected_source_is_scf = financial_asset_source_is_scf(
                     person.loc[head_mask, _HOUSEHOLD_ID_COLUMN],
                     seed=int(audit["seed"]),

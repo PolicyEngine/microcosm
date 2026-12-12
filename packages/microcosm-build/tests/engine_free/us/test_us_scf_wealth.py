@@ -2665,9 +2665,12 @@ def test_signal_gate_refuses_a_blend_that_gave_a_snap_reporter_scf(
     for column in US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS:
         tables["person"][column] = blended[column].to_numpy(dtype=np.float64)
     tables["person"].attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = audit
-    net_worth = np.linspace(10_000.0, 250_000.0, len(tables["household"]))
-    net_worth[:24] *= -1.0
-    tables["household"]["net_worth"] = net_worth
+    scf_wealth_runtime._write_balance_sheet(
+        tables,
+        sipp_scf_blend_case["scf_donor"],
+        seed=int(sipp_scf_blend_case["seed"]),
+        n_estimators=int(sipp_scf_blend_case["n_estimators"]),
+    )
     frame = Frame(
         tables,
         base.schema,
@@ -2727,12 +2730,19 @@ def test_with_inputs_redraws_a_blend_audited_before_snap_conditioning(
         frame,
         seed=23,
         time_period=TIME_PERIOD,
-        scf_donor=pd.DataFrame(),
+        # The balance sheet is drawn on every call, so it needs the donor.
+        scf_donor=_donor_table(),
         sipp_donor=pd.DataFrame(),
     )
 
     assert calls == [23]
     assert (out.table("person").loc[head_mask, "bank_account_assets"] == 7.0).all()
+    # The balance sheet is redrawn on the new leaves.
+    household = out.table("household")
+    assert household.attrs[BALANCE_SHEET_AUDIT_KEY]["liquid_sum"] == pytest.approx(
+        60 * 3 * 7.0
+    )
+    assert not np.array_equal(household["net_worth"].to_numpy(), net_worth)
 
 
 @pytest.mark.parametrize("case", sorted(_PIN_BY_READ_CASE))
@@ -3742,8 +3752,17 @@ def test_blend_gives_the_sipp_model_exact_household_ids(monkeypatch) -> None:
         sipp_donor=_sipp_donor_table(),
     )
     assert heads == [240]
+    # Every fourth household reports SNAP: 60 of 240. Read lossily, the two
+    # wide SPM-unit ids collide and the SNAP flag cannot be mapped.
+    blend_audit = out.table("person").attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]
+    assert blend_audit["snap_reported_household_count"] == 60
     gate = us_scf_wealth_signal_gate(out, require_balance_sheet_audit=True)
     assert gate.passed, gate.failures
+    blend_gate = us_scf_wealth_signal_gate(out, require_sipp_blend=True)
+    assert not any(
+        "cannot be verified" in failure or "source counts" in failure
+        for failure in blend_gate.failures
+    ), blend_gate.failures
 
 
 def _first_zero_non_head(person: pd.DataFrame, column: str) -> int:
