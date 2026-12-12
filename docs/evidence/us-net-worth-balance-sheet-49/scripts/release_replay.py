@@ -257,6 +257,7 @@ def main() -> None:
                 **{
                     k: float(np.sum(w * (v != 0)) / w.sum()) for k, v in cols_hh.items()
                 },
+                # Counts nonzero residence value, not equity; see the README errata.
                 "home_equity_households": float(
                     np.sum(
                         w * (hh_res["scf_primary_residence_value"].to_numpy(float) != 0)

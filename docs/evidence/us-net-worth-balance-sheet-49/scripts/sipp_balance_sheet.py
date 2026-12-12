@@ -234,6 +234,7 @@ def main() -> None:
         "retirement": ("THVAL_RET", sc("retqliq")),
         "home": ("THVAL_HOME", sc("houses")),
         "home_debt": ("THDEBT_HOME", sc("mrthel")),
+        # nnresre is net nonresidential equity, not gross; see the README errata.
         "other_re_incl_rental (SIPP RENT+RE | SCF oresre+nnresre gross)": (
             None,
             sc("oresre") + sc("nnresre"),
@@ -281,6 +282,7 @@ def main() -> None:
     # reference person's own TVAL_* sit closer to that grain; this is still the survey,
     # not the QRF draw.
     r_liq = f("TVAL_BANK") + f("TVAL_STMF") + f("TVAL_BOND")
+    # The definition means net worth - (BANK + STMF + BOND); see the README errata.
     res["nonliquid_by_reference_person_liquid_bin"] = {
         "definition": "nonliquid = household net worth - household THVAL_BANK+THVAL_STMF+THVAL_BOND, "
         "binned on the reference person's own TVAL_BANK+TVAL_STMF+TVAL_BOND "
