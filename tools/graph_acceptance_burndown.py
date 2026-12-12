@@ -29,10 +29,12 @@ import argparse
 import ast
 import fnmatch
 import json
+import os
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -496,11 +498,40 @@ def charter_ids(text: str) -> tuple[str, ...]:
     return tuple(ids)
 
 
+@cache
+def _git_repository_variables() -> frozenset[str]:
+    """Cache Git's list of names, never the caller's environment."""
+    listed = subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    # Match test_support.git_isolation without importing it: the tool also
+    # runs as a standalone script. Keep git -c options across repositories.
+    carriers = {"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+    return (frozenset(listed) - carriers) | {"GIT_QUARANTINE_PATH"}
+
+
+def _git_environment() -> dict[str, str]:
+    """Keep a hook's GIT_DIR and other repository settings from overriding ROOT."""
+    env = os.environ.copy()
+    try:
+        local = _git_repository_variables()
+    except (OSError, subprocess.CalledProcessError):
+        return env
+    for name in local:
+        env.pop(name, None)
+    return env
+
+
 def suite_files() -> tuple[str, ...]:
     """Tracked acceptance files, plus any not yet added to the index."""
     result = subprocess.run(
         ["git", "ls-files", "--", str(SUITE_ROOT)],
         cwd=ROOT,
+        env=_git_environment(),
         check=True,
         text=True,
         stdout=subprocess.PIPE,
@@ -541,6 +572,7 @@ def baseline_suite_files(ref: str) -> tuple[str, ...]:
             str(SUITE_ROOT),
         ],
         cwd=ROOT,
+        env=_git_environment(),
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -561,6 +593,7 @@ def baseline_source(ref: str, file: str) -> str | None:
     result = subprocess.run(
         ["git", "show", f"{ref}:{file}"],
         cwd=ROOT,
+        env=_git_environment(),
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -573,6 +606,7 @@ def have_ref(ref: str) -> bool:
         subprocess.run(
             ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
             cwd=ROOT,
+            env=_git_environment(),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         ).returncode
@@ -592,6 +626,7 @@ def fetch_baseline(ref: str) -> bool:
     subprocess.run(
         ["git", "fetch", "--no-tags", "--depth=1", "origin", BASELINE_REFSPEC],
         cwd=ROOT,
+        env=_git_environment(),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
