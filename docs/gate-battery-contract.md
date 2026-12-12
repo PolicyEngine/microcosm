@@ -418,15 +418,19 @@ A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
 scope owns the entries whose id starts with its name, checked
 closed-world.
 
-One tool has switched: Route A's base (`tools/build_us_puf_support_base.py`),
-whose `us_base` gates the battery **decides**
-(`us_runtime/gate_enforcement.py`). Each gate site evaluates its entry
-through the scope's `GateBatteryRun` where the gate ran before, and a gate
-stops the base only where the battery's rule blocks: a `release_blocking`
-failure in every posture, and an entry without an outcome on a release
-candidate. A full base is a release candidate; a sample base
-(`--asec-max-households`) is not. Moving an entry to `diagnostic` in
-`us/gates.json` is then the whole switch for it. The geography ladder
+Two tools have switched, and the battery **decides** their scopes' gates
+(`us_runtime/gate_enforcement.py`): Route A's base
+(`tools/build_us_puf_support_base.py`, `us_base`) and the ACS local release
+(`tools/build_us_acs_local_release.py`, `us_local`). Each gate site
+evaluates its entry through the scope's `GateBatteryRun` where the gate ran
+before, and a gate stops its tool where the battery's rule blocks: a
+`release_blocking` failure in every posture, and an entry without an
+outcome on a release candidate. Moving an entry to `diagnostic` in
+`us/gates.json` is then the whole switch for it. The paragraphs on each
+tool below name any stop it keeps in its own code beside the battery's.
+
+A full base is a release candidate; a sample base
+(`--asec-max-households`) is not. The geography ladder
 applies when the run assigns one (`block_ladder_artifact`) and the
 block-location check on `--location-rule block_v1` runs
 (`location_rule_block_v1`). Both are declared `waivable`, and the base
@@ -455,7 +459,48 @@ does not declare: the capital-gains tail transfer stops the base when it
 does not clear its declared five-times positive-mass target
 (`_capital_gains_tail_transfer_stage`).
 
-For the other three scopes the battery still runs **in shadow**: each tool
+A full ACS local build is a release candidate; a sample build (a
+`--sample-fraction` below 1, or staging built with `--max-households`) is
+not. The block-location check applies on `block_v1` staging
+(`staging_location_rule_block_v1`, from the location rule the staging
+summary records), and the two ESI premium entries are declared
+`waivable`, which `--allow-esi-premium-gaps` waives. Materialize,
+calibrate, finalize and package each arm their own battery, whether they
+run as separate processes or in one. Each first loads the outcomes the
+earlier stages saved in `<checkpoint dir>/gate_battery/<stage>.outcomes.json`,
+which its run holds as its own (`carry_outcomes`), and notes any that are
+missing or unreadable, whose entries are then `evidence_absent`. Each but
+package saves its own before it returns.
+Finalize evaluates its entries without stopping, writes its gate summary,
+then blocks on them together (`USGateEnforcement.enforce_stage`). Package
+records the last phases and writes the report,
+`<checkpoint dir>/gate_battery/us_local.gate_battery_report.json`, before
+it writes the release, never inside it.
+
+The ACS local release keeps one stop of its own for a gate: under
+`--district-ess-gate-blocking`, its own code stops finalize when the
+district ESS gate fails at the floors the flags set
+(`--district-ess-relative-floor`, `--district-ess-floor`), and package
+refuses a gate summary in which that gate did not pass as blocking at the
+same floors. The battery records the district ESS entry, which is
+`diagnostic`, and never stops on it. Every other entry of the scope stops
+the release only through the battery, at its site. Its other refusals stop
+it as before, such as a checkpoint or input whose digest does not match, a
+sample build at package, a stage's own contract, or a finalize gate
+summary that does not vouch for the bytes package ships (each verdict
+there, bound to those bytes and passing, or, for an ESI premium check
+under the flag, waived by finalize). Two of them are finalize's own
+checks, recorded in its gate summary, that `us/gates.json` does not
+declare (`do_finalize`). One checks a measured result: `calibration` stops
+finalize unless the solve's final loss is below its target loss cap and
+its initial loss and the calibrated weights keep the design weights' total
+to within 0.1%. The other, `consumer_ready`, stops it unless calibrate's
+export applied the engine-pass contract to the artifact and the QA probe
+loaded those bytes plain.
+
+For the other two scopes, the multispine pool's (`us_pool`) and the
+national release's (`us_national`), the battery still runs **in shadow**:
+each tool
 still gates as it did, and beside each gate it evaluates the declared entry
 through its scope's `GateBatteryRun` on the same evidence, with the
 record-without-enforce posture, then compares the verdicts
@@ -472,9 +517,9 @@ written, the warning says so and still lists the differences. When today's code 
 only if every entry there without an outcome is one today's code never
 reached. The run refuses a phase that marks unreached an entry it
 evaluated, but a scope rebuilt from stages run as separate processes
-(ACS local) holds only their outcomes, so each stage's saved observations
-also name every entry it reached, and a stage that ran and saved none
-leaves the stopped phase unrecorded. A finished run names that stage where
+holds only their outcomes, so each stage's saved observations also name
+every entry it reached, and a stage that ran and saved none leaves the
+stopped phase unrecorded. A finished run names that stage where
 it would otherwise call an unobserved entry unwired. The national
 release's shadow is armed before its preflight gates, which run ahead of
 the refusal to reuse a certified release directory, so it holds its files
@@ -493,7 +538,14 @@ where the site runs, so a test that patches one reaches both verdicts. A
 threshold the gate takes as a keyword is routed from the entry; one it
 reads from a module constant is declared at today's value and pinned equal
 to it, so an entry whose constant moves fails closed until the two agree.
-The other three scopes' switches, the verifier and head-to-head
+The ACS local release's own thresholds, which no other tool's code reads
+(those of its take-up, SSI and Medicaid take-up, and ACA take-up checks),
+have no constant left: the entry is their only source, the gates take them
+as keywords without a default, and materialize reads the ones its receipts
+record from the same entries. A threshold the local gates share with
+another tool's code (the national or pool tools', or the deprecated ACS
+staging builder's) stays pinned until no tool reads it in code.
+The other two scopes' switches, the verifier and head-to-head
 certification are the next steps.
 
 ## The reference rule

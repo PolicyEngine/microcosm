@@ -48,6 +48,9 @@ from microcosm.build.us_runtime.local_materialize_pool import (
 )
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_NAME
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    passing_self_employment_identity,
+)
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
 )
@@ -932,7 +935,6 @@ def test_materialize_binds_age_groups_and_census_state_totals(
     )
     for name in (
         "_require_local_hours",
-        "_require_acs_self_employment_identity",
         "_require_local_immigration",
         "_require_local_work_disability",
         "_require_local_income_transfer",
@@ -944,6 +946,11 @@ def test_materialize_binds_age_groups_and_census_state_totals(
         "log",
     ):
         monkeypatch.setattr(module, name, lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        module,
+        "_require_acs_self_employment_identity",
+        passing_self_employment_identity,
+    )
     monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
     monkeypatch.setattr(
         module,

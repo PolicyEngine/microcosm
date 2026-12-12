@@ -9,19 +9,37 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime import (
+    acs_local_ssi_medicaid_take_up as ssi_medicaid_stage,
+)
 from microcosm.build.us_runtime.acs_local_ssi_medicaid_take_up import (
-    ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE,
     ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME,
     ACS_LOCAL_SSI_MEDICAID_TAKE_UP_ISSUE,
     acs_local_ssi_medicaid_take_up_assignment,
-    acs_local_ssi_medicaid_take_up_signal_gate,
-    with_acs_local_ssi_medicaid_take_up,
     with_recorded_acs_local_ssi_medicaid_take_up,
 )
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_local_gate_thresholds import (
+    declared_thresholds,
+    with_declared_thresholds,
+)
+
+#: The stage and its gate at the tolerances the materialize entry of
+#: us/gates.json declares, their only source.
+_ENTRY = "us_local_ssi_medicaid_take_up_materialize"
+with_acs_local_ssi_medicaid_take_up = with_declared_thresholds(
+    ssi_medicaid_stage.with_acs_local_ssi_medicaid_take_up, _ENTRY
+)
+acs_local_ssi_medicaid_take_up_signal_gate = with_declared_thresholds(
+    ssi_medicaid_stage.acs_local_ssi_medicaid_take_up_signal_gate, _ENTRY
+)
+#: An enforced band's delivery tolerance around its residual.
+SSI_BAND_RELATIVE_TOLERANCE = declared_thresholds(_ENTRY)[
+    "acs_local_ssi_band_relative_tolerance"
+]
 
 SSI = "takes_up_ssi_if_eligible"
 MEDICAID = "takes_up_medicaid_if_eligible"
@@ -368,13 +386,11 @@ def test_ssi_reporters_take_up_and_enforced_bands_hit_their_donor_residuals(
         assert row["residual_target"] == pytest.approx(targets[band] - donor_ssi[band])
         delivered = weights[acs & in_band & masks["candidate"] & ssi].sum()
         assert row["selected_recipient_weight"] == pytest.approx(delivered)
-        assert abs(row["relative_error"]) <= ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE
+        assert abs(row["relative_error"]) <= SSI_BAND_RELATIVE_TOLERANCE
         # Donor plus ACS carries the SSA count before calibration moves weight.
         pooled = weights[in_band & masks["candidate"] & ssi].sum()
         assert row["pooled_recipient_weight"] == pytest.approx(pooled)
-        assert pooled == pytest.approx(
-            targets[band], rel=ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE
-        )
+        assert pooled == pytest.approx(targets[band], rel=SSI_BAND_RELATIVE_TOLERANCE)
         assert 0.0 < row["assignment_prior"] < 1.0
         assert not row["saturated"]
         assert row["capacity_shortfall"] == 0.0
@@ -451,9 +467,7 @@ def test_review_example_pools_to_the_count_not_above_it() -> None:
     assert weights[acs & band].sum() / weights[band].sum() == pytest.approx(2 / 3)
     assert weights[acs].sum() / weights.sum() == pytest.approx(2 / 3)
     share_scaled_pool = 50.0 + EXAMPLE_COUNT * 2 / 3
-    assert share_scaled_pool > EXAMPLE_COUNT * (
-        1 + ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE
-    )
+    assert share_scaled_pool > EXAMPLE_COUNT * (1 + SSI_BAND_RELATIVE_TOLERANCE)
 
     result, receipt = _assign_to(frame, EXAMPLE_SSI, _example_medicaid())
     after = result.table("person")
@@ -464,13 +478,11 @@ def test_review_example_pools_to_the_count_not_above_it() -> None:
     assert row["residual_target"] == pytest.approx(50.0)
     pooled = weights[band & masks["candidate"] & ssi].sum()
     assert row["pooled_recipient_weight"] == pytest.approx(pooled)
-    assert pooled == pytest.approx(
-        EXAMPLE_COUNT, rel=ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE
-    )
+    assert pooled == pytest.approx(EXAMPLE_COUNT, rel=SSI_BAND_RELATIVE_TOLERANCE)
     aged = _band(receipt, "65_plus")
     assert aged["donor_recipient_weight"] == pytest.approx(10.0)
     assert weights[masks["65_plus"] & masks["candidate"] & ssi].sum() == (
-        pytest.approx(40.0, rel=ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE)
+        pytest.approx(40.0, rel=SSI_BAND_RELATIVE_TOLERANCE)
     )
 
     medicaid = after[MEDICAID].to_numpy(dtype=bool)

@@ -1,15 +1,18 @@
 """US gate scopes and bindings over today's gates (microcosm#1585 item 11).
 
 ``us/gates.json`` declares every US gate the four build tools evaluate; the
-battery decides the base builder's (PR 3b) and runs beside the other three
-tools' own gates in shadow (PR 2). These tests hold the spec to today's
-code. Each scope is a closed-world share of the spec with pinned digests;
-every declared threshold equals the constant or keyword default today's gate
-uses; every declared entry is wired at a site in its tool, a shadow site
-calling the gate its binding calls; and a fault injected into a shadowed gate
-fails it identically in today's code and in the battery, in the entry's own
-phase. The base builder's own fault injection, where the battery blocks, is
-in ``test_us_puf_support_base_gate_battery.py``.
+battery decides the base builder's (PR 3b) and the ACS local release tool's
+(PR 3c), and runs beside the other two tools' own gates in shadow (PR 2).
+These tests hold the spec to today's code. Each scope is a closed-world share
+of the spec with pinned digests; every declared threshold equals the
+constant or keyword default today's gate uses, but for the ACS local
+release's own thresholds, which only the spec holds; every declared entry is
+wired at a site in its tool, a shadow site calling the gate its binding calls; and
+a fault injected into a shadowed gate fails it identically in today's code
+and in the battery, in the entry's own phase. The fault injection of the
+tools whose gates the battery decides, where it blocks, is in
+``test_us_puf_support_base_gate_battery.py`` and
+``test_us_acs_local_gate_battery.py``.
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ from microcosm.build.us_runtime.battery_bindings import (
     USCheckBinding,
     declared_value,
     resolve_reference,
+    us_entry_thresholds,
     us_gate_registry,
     us_gate_specs,
 )
@@ -61,8 +65,9 @@ from test_support.microcosm_build.us_gate_shadow import (
 
 #: The scopes PR 2 has declared so far, each wired in its tool.
 WIRED_SCOPES = ("us_base", "us_pool", "us_national", "us_local")
-#: The scopes their tools still run in shadow; the battery decides us_base's.
-SHADOW_SCOPES = ("us_pool", "us_national", "us_local")
+#: The scopes their tools still run in shadow; the battery decides us_base's
+#: and us_local's.
+SHADOW_SCOPES = ("us_pool", "us_national")
 
 #: Each scope's pinned digests. They move only when the scope's entries,
 #: parameters, phases or the manifest's policy line do. The policy line's
@@ -119,18 +124,50 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # Moved by the entries that pin the thresholds they compare against
         # (review of #1635, rounds 1 and 2), then by the lane's two ESI
         # premium entries (microcosm#454, d2283 PR 0), then by the ACA
-        # take-up stage's diagnostic entry (microcosm#1720).
+        # take-up stage's diagnostic entry (microcosm#1720), then by the block
+        # location's run condition, the two ESI entries' waivability and the
+        # notes of those three and the district ESS entry (#1585 item 11,
+        # PR 3c).
         # Moved by the policy text's rewrite (review of #2023).
         "gates_manifest_sha256": (
-            "127e036dd1dcd0451c19f8c27d77f67f8a2d15cce9e92dd9a5697744c7d20026"
+            "648b83e2fb72c6350d052a9d053958a30259582939759787e7ac70abc01396f3"
         ),
         "policy_sha256": (
-            "cb21d4dfa9a779fd680a7dabe97210886fd3b0fe9feb706f8f95f1329b2b8759"
+            "9e9eb0c20f73f0767b2c8d1612025033e9a293ee51c1e57f73e9e5525277f06c"
         ),
         "spec_fingerprint": (
-            "5e6f22c5d4522fa9307bb293573187468413c0015c361f73e597572bdea6b010"
+            "a422257c1dc91fd28749da22580ea69792f4af2ec410ced84b76f0ab3e3481c0"
         ),
     },
+}
+
+#: The ACS local release's own thresholds, by check: no other tool's code
+#: reads them, so their gates take them as keywords without a default and the
+#: check file is their only source (#1585 item 11, PR 3c). The thresholds the
+#: local gates share with another tool's code stay pinned.
+CHECK_FILE_ONLY_THRESHOLDS: dict[str, frozenset[str]] = {
+    "take_up_signal": frozenset(
+        {
+            "share_bands",
+            "discretionary_share_factors",
+            "medicare_aged_share_floor",
+            "head_start_share_factors",
+        }
+    ),
+    "ssi_medicaid_take_up_signal": frozenset(
+        {
+            "residual_relative_tolerance",
+            "saturated_relative_tolerance",
+            "acs_local_ssi_band_relative_tolerance",
+        }
+    ),
+    "aca_take_up_signal": frozenset(
+        {
+            "residual_relative_tolerance",
+            "saturated_relative_tolerance",
+            "acs_local_aca_returns_relative_tolerance",
+        }
+    ),
 }
 
 #: The arguments each tool's parser needs to report its defaults.
@@ -248,12 +285,73 @@ def test_every_routed_threshold_equals_todays_default(scope) -> None:
             binding.tool["_parse_args"](MINIMAL_ARGV[scope]) if spec.flags else None
         )
         for key in spec.parameters:
-            today = (
-                getattr(parsed, spec.flags[key])
-                if key in spec.flags
-                else defaults[key].default
-            )
+            if key in spec.flags:
+                today = getattr(parsed, spec.flags[key])
+            elif defaults[key].default is inspect.Parameter.empty:
+                # No value in code: the check file is the only source.
+                assert scope == "us_local", (entry.id, key)
+                assert key in CHECK_FILE_ONLY_THRESHOLDS[spec.check], (entry.id, key)
+                continue
+            else:
+                today = defaults[key].default
             assert _same(entry.parameters[key], today), (entry.id, key)
+
+
+def test_the_local_releases_own_thresholds_have_no_value_in_code() -> None:
+    binding = _check_binding("us_local")
+    for check, keys in CHECK_FILE_ONLY_THRESHOLDS.items():
+        spec = binding.checks[check]
+        assert keys <= spec.parameters, check
+        assert not keys & set(spec.pinned), check
+        gate = resolve_reference(spec.gate, tool=binding.tool)
+        parameters = inspect.signature(gate).parameters
+        for key in keys:
+            assert parameters[key].kind is inspect.Parameter.KEYWORD_ONLY, key
+            assert parameters[key].default is inspect.Parameter.empty, key
+
+
+def test_a_declared_local_threshold_is_the_one_its_gate_grades_with(
+    tmp_path, monkeypatch
+) -> None:
+    # Where a pinned threshold off today's constant fails its entry closed
+    # (below), the lane's own thresholds reach the gate as declared.
+    tool = load_us_gate_tool("us_local")
+    received: dict[str, object] = {}
+
+    def gate(frame, **thresholds):
+        received.update(thresholds)
+        return GateResult(name="acs_local_take_up_signal", passed=True)
+
+    monkeypatch.setattr(tool, "acs_local_take_up_signal_gate", gate)
+    scoped = us_scoped_gate_manifest("us_local")
+    altered = replace(
+        scoped,
+        gates=tuple(
+            replace(
+                entry,
+                parameters={**entry.parameters, "medicare_aged_share_floor": 0.5},
+            )
+            if entry.id == "us_local_take_up"
+            else entry
+            for entry in scoped.gates
+        ),
+    )
+    battery = USGateEnforcement(
+        altered,
+        scope="us_local",
+        release_id="us_local-declared-threshold",
+        report_path=tmp_path / "us_local.gate_battery_report.json",
+        registry=us_gate_registry("us_local", tool=vars(tool)),
+        release_candidate=True,
+        conditions={"staging_location_rule_block_v1": False},
+    )
+    battery.gate(["us_local_take_up"], EvidenceContext(frame=object()))
+    assert battery.outcome("us_local_take_up").status is GateStatus.PASSED
+    declared = us_entry_thresholds(altered, "us_local_take_up")
+    assert received == {
+        key: declared[key] for key in CHECK_FILE_ONLY_THRESHOLDS["take_up_signal"]
+    }
+    assert received["medicare_aged_share_floor"] == 0.5
 
 
 @pytest.mark.parametrize("scope", WIRED_SCOPES)
@@ -476,48 +574,58 @@ def test_a_declared_threshold_off_todays_constant_fails_closed_and_blocks(
     assert "differs from today's" in outcome.result.failures[0]
 
 
-def test_a_blocking_district_collapse_fails_both_verdicts_on_one_line(
+def _local_battery(tmp_path, *, release_candidate: bool = True) -> USGateEnforcement:
+    return USGateEnforcement(
+        us_scoped_gate_manifest("us_local"),
+        scope="us_local",
+        release_id="us_local-district-ess",
+        report_path=tmp_path / "us_local.gate_battery_report.json",
+        registry=_registry("us_local"),
+        release_candidate=release_candidate,
+        conditions={"staging_location_rule_block_v1": False},
+    )
+
+
+def test_a_blocking_district_collapse_fails_on_one_line_and_does_not_block(
     tmp_path,
 ) -> None:
     # The district ESS gate fails a blocking collapse on its counts, with no
-    # failure line, and a result that fails must name why. Both verdicts read
-    # the line district_ess_collapse_failures makes from the counts; before,
-    # the battery recorded an evaluation error and today's verdict a pass.
+    # failure line, and a result that fails must name why: the binding reads
+    # the line district_ess_collapse_failures makes from the counts. The
+    # entry is diagnostic, so the battery records the failure and does not
+    # stop; under --district-ess-gate-blocking the tool's own code does.
     tool = vars(load_us_gate_tool("us_local"))
-    shadow = _shadow(tmp_path, "us_local")
+    battery = _local_battery(tmp_path)
     origin = {
         "design": {"effective_sample_size_by_district": {"0601": 100.0, "0602": 80.0}},
         "calibrated": {
             "effective_sample_size_by_district": {"0601": 20.0, "0602": 60.0}
         },
     }
-    with active_gate_shadow(shadow):
-        entry = shadow_value(
-            "us_local_district_ess_collapse",
-            lambda: tool["district_ess_collapse_gate"](
-                origin, relative_floor=0.25, absolute_floor=15.0, blocking=True
-            ),
-            EvidenceContext(
-                artifacts={"weight_origin": origin, "district_ess_blocking": True}
-            ),
-            verdict=tool["_legacy_district_ess_verdict"],
-        )
-    # Today's entry is written as before: failing, with its counts only.
+    # The tool's own entry is written as before: failing, with its counts only.
+    entry = tool["district_ess_collapse_gate"](
+        origin, relative_floor=0.25, absolute_floor=15.0, blocking=True
+    )
     assert (entry["passed"], entry["failures"], entry["n_collapsed"]) == (
         False,
         [],
         1,
+    )
+    (outcome,) = battery.gate(
+        ["us_local_district_ess_collapse"],
+        EvidenceContext(
+            artifacts={"weight_origin": origin, "district_ess_blocking": True}
+        ),
     )
     line = (
         "blocking district ESS gate: congressional districts with a calibrated "
         "Kish ESS 1 of 2 below 0.25 x their design-weight Kish ESS; 0 of 2 "
         "below 15"
     )
-    outcome = shadow.outcome("us_local_district_ess_collapse")
-    assert outcome is not None and outcome.status is GateStatus.FAILED
+    assert outcome.status is GateStatus.FAILED
     assert outcome.result.failures == (line,)
-    assert tool["_legacy_district_ess_verdict"](entry).failures == (line,)
-    assert shadow.differences() == ()
+    assert tool["district_ess_collapse_failures"](entry) == [line]
+    assert battery.blocked_at_phase is None
 
 
 @pytest.mark.parametrize(
@@ -533,37 +641,31 @@ def test_a_blocking_district_collapse_fails_both_verdicts_on_one_line(
         ),
     ],
 )
-def test_a_report_only_district_entry_it_cannot_evaluate_passes_both_verdicts(
+def test_a_report_only_district_entry_it_cannot_evaluate_passes(
     tmp_path, origin
 ) -> None:
     # Report-only, the district ESS gate passes an entry it cannot evaluate
     # and keeps the reason as a failure line. A result that passes must name
     # nothing, so the binding reads district_ess_collapse_failures, which
-    # gives no line for a passing entry, as today's verdict does; before,
-    # the binding kept the entry's line and GateResult refused it, which the
-    # shadow recorded as a difference (review of #1635).
+    # gives no line for a passing entry; before, the binding kept the entry's
+    # line and GateResult refused it (review of #1635).
     tool = vars(load_us_gate_tool("us_local"))
-    shadow = _shadow(tmp_path, "us_local")
-    with active_gate_shadow(shadow):
-        entry = shadow_value(
-            "us_local_district_ess_collapse",
-            lambda: tool["district_ess_collapse_gate"](
-                origin, relative_floor=0.25, absolute_floor=15.0, blocking=False
-            ),
-            EvidenceContext(
-                artifacts={"weight_origin": origin, "district_ess_blocking": False}
-            ),
-            verdict=tool["_legacy_district_ess_verdict"],
-        )
-    # Today's entry is written as before: passing, with its reason.
+    battery = _local_battery(tmp_path)
+    # The tool's own entry is written as before: passing, with its reason.
+    entry = tool["district_ess_collapse_gate"](
+        origin, relative_floor=0.25, absolute_floor=15.0, blocking=False
+    )
     assert entry["passed"] is True and entry["criteria_met"] is None
     assert len(entry["failures"]) == 1
-    outcome = shadow.outcome("us_local_district_ess_collapse")
-    assert outcome is not None and outcome.status is GateStatus.PASSED
+    (outcome,) = battery.gate(
+        ["us_local_district_ess_collapse"],
+        EvidenceContext(
+            artifacts={"weight_origin": origin, "district_ess_blocking": False}
+        ),
+    )
+    assert outcome.status is GateStatus.PASSED
     assert outcome.result.failures == ()
-    assert tool["_legacy_district_ess_verdict"](entry).failures == ()
-    # Differences include the shadow's own errors, such as a refused result.
-    assert shadow.differences() == ()
+    assert tool["district_ess_collapse_failures"](entry) == []
 
 
 def test_only_a_mapping_gate_takes_a_failure_line_maker() -> None:

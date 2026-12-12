@@ -25,6 +25,7 @@ from test_support.microcosm_build.us_acs_local_esi_premiums import (
     raw_acs,
 )
 from test_support.microcosm_build.us_acs_local_release_tool import (
+    armed_local_gate_battery,
     load_staging_builder_module,
     load_tool_module,
 )
@@ -110,13 +111,16 @@ def test_the_stage_runs_on_the_real_engine_and_meets_the_cms_residuals(
     # unit takes up, which measures each state's donor contribution and ACS
     # capacity with the engine.
     huge = _tables(staged, {CMS: 1e9})
-    _saturated, measured = tool._with_local_aca_take_up(
-        staged,
-        seed=3,
-        targets={"target_tables": huge},
-        summary_path=summary,
-        hh_chunk=60,
-    )
+    # Materialize arms the gate battery the stage's grade goes through
+    # (microcosm#1585 item 11); each run here arms its own.
+    with armed_local_gate_battery(tool, tmp_path / "saturated"):
+        _saturated, measured = tool._with_local_aca_take_up(
+            staged,
+            seed=3,
+            targets={"target_tables": huge},
+            summary_path=summary,
+            hh_chunk=60,
+        )
     assert measured["engine_prepass"]["acs_eligible_tax_units"] > 0
     assert measured["engine_prepass"]["donor"]["eligible_tax_units"] > 0
     rows = {
@@ -138,13 +142,14 @@ def test_the_stage_runs_on_the_real_engine_and_meets_the_cms_residuals(
         for name, by_state in rows.items()
     }
     # One batch this time: the donor contributions must not depend on it.
-    result, receipt = tool._with_local_aca_take_up(
-        staged,
-        seed=3,
-        targets={"target_tables": tables},
-        summary_path=summary,
-        hh_chunk=1_000,
-    )
+    with armed_local_gate_battery(tool, tmp_path / "measured"):
+        result, receipt = tool._with_local_aca_take_up(
+            staged,
+            seed=3,
+            targets={"target_tables": tables},
+            summary_path=summary,
+            hh_chunk=1_000,
+        )
 
     assert receipt["binding_table"] == CMS
     assert receipt["stop_after"] == "support_clip"

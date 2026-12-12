@@ -100,11 +100,18 @@ take-up and the Marketplace plan ratio after one more by
 :mod:`~microcosm.build.us_runtime.acs_local_aca_take_up` (microcosm#1720),
 and Early Head Start and the rest still ship at the engine default
 (microcosm#1022); the gate here does not grade them.
+
+The gate's thresholds (the SNAP and TANF share bands, the discretionary and
+Head Start share factors, and the Medicare share floor at 65+) are the
+take-up entry's in ``us/gates.json``, their only source (microcosm#1585 item
+11). The stage takes the ones its receipt records as keywords, which the
+release tool reads from the same entry.
 """
 
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 
 import numpy as np
 import pandas as pd
@@ -137,9 +144,6 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
     _exemption_rate,
     _stable_person_draws,
     us_snap_discretionary_exemption_stage_spec,
-)
-from microcosm.build.us_runtime.snap_take_up import (
-    _TAKE_UP_SHARE_BAND as _SNAP_TAKE_UP_SHARE_BAND,
 )
 from microcosm.build.us_runtime.snap_take_up import (
     US_SNAP_TAKE_UP_OUTPUT_COLUMN,
@@ -217,10 +221,6 @@ _REPORTED_SNAP_COLUMN = "receives_snap"
 #: for the TANF draw; the receipt only cross-tabs it against that draw.
 _REPORTED_TANF_COLUMN = "receives_tanf"
 _SNAP_OPERATION = "derive_snap_take_up"
-_SHARE_BANDS: dict[str, tuple[float, float]] = {
-    US_SNAP_TAKE_UP_OUTPUT_COLUMN: _SNAP_TAKE_UP_SHARE_BAND,
-    US_TANF_TAKE_UP_OUTPUT_COLUMN: US_TAKE_UP_SHARE_BAND[US_TANF_TAKE_UP_OUTPUT_COLUMN],
-}
 #: The weighted ACS share band of the EITC take-up flag the gate grades beside
 #: the SPM-unit flags: the contract's band. WIC take-up has none here: the
 #: national generator draws it at its category rates and staging records the
@@ -231,9 +231,6 @@ _EITC_CHILD_BINS = ("0", "1", "2", "3+")
 
 _AGE_COLUMN = "age"
 _DISCRETIONARY_OPERATION = "derive_snap_abawd_discretionary_exemption"
-#: The weighted exempt share of ACS persons aged 18-64 must stay within these
-#: multiples of the manifest rate ([0.04, 0.12] at the 8% cap).
-_DISCRETIONARY_SHARE_FACTORS = (0.5, 1.5)
 _DRAW_KEY_FORMAT = f"{ACS_2024_1YR_SPINE}:SERIALNO:SPORDER"
 
 #: The transferred SPM-unit flag the housing receipt copies.
@@ -248,9 +245,6 @@ _MEDICARE_COVERAGE = "HINS3"
 _MEDICARE_COVERED = 1
 _MEDICARE_CODES = (1, 2)
 _MEDICARE_AGE = 65
-#: Weighted Medicare take-up among ACS persons 65+ must reach this floor; ACS
-#: coverage runs well above 90% there, so a lower share means a miscoded item.
-_MEDICARE_AGED_SHARE_FLOOR = 0.8
 
 #: What the engine default would do to each column, for gate failures.
 _ENGINE_DEFAULT_EFFECT = {
@@ -301,8 +295,10 @@ def _discretionary_rate() -> tuple[float, str]:
     return rate, str(operations[0].parameters["exemption_rate"]["source"])
 
 
-def _discretionary_share_band(rate: float) -> tuple[float, float]:
-    low, high = _DISCRETIONARY_SHARE_FACTORS
+def _discretionary_share_band(
+    rate: float, factors: tuple[float, float]
+) -> tuple[float, float]:
+    low, high = factors
     return rate * low, rate * high
 
 
@@ -501,7 +497,11 @@ def _unit_household_kinds(frame: Frame) -> np.ndarray:
 
 
 def _discretionary_fill(
-    frame: Frame, acs_persons: np.ndarray, *, seed: int
+    frame: Frame,
+    acs_persons: np.ndarray,
+    *,
+    seed: int,
+    discretionary_share_factors: tuple[float, float],
 ) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
     """Missing ACS cells, their seeded flags, and the receipt entry."""
     person = frame.table("person")
@@ -543,7 +543,9 @@ def _discretionary_fill(
             "preserved_rows": int((acs_persons & present).sum()),
             "covered_filled_rows": int(drawn.sum()),
             "exempt_filled_rows": int(assigned.sum()),
-            "share_band": list(_discretionary_share_band(rate)),
+            "share_band": list(
+                _discretionary_share_band(rate, discretionary_share_factors)
+            ),
         },
     )
 
@@ -595,7 +597,7 @@ def _housing_fill(
 
 
 def _medicare_fill(
-    frame: Frame, acs_persons: np.ndarray
+    frame: Frame, acs_persons: np.ndarray, *, medicare_aged_share_floor: float
 ) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
     """Missing ACS Medicare cells, their native flags, and the receipt entry."""
     person = frame.table("person")
@@ -615,7 +617,7 @@ def _medicare_fill(
             "filled_rows": int(missing.sum()),
             "preserved_rows": int((acs_persons & present).sum()),
             "blank_coverage_rows_as_false": int((missing & np.isnan(coverage)).sum()),
-            "aged_share_floor": _MEDICARE_AGED_SHARE_FLOOR,
+            "aged_share_floor": medicare_aged_share_floor,
         },
     )
 
@@ -668,9 +670,18 @@ def _assignment_sha256(
 
 
 def with_acs_local_take_up_inputs(
-    frame: Frame, *, seed: int
+    frame: Frame,
+    *,
+    seed: int,
+    discretionary_share_factors: tuple[float, float],
+    medicare_aged_share_floor: float,
+    head_start_share_factors: tuple[float, float],
 ) -> tuple[Frame, dict[str, object]]:
     """Fill missing ACS-row take-up and default-fill inputs; keep every other cell.
+
+    The three thresholds are the ones the gate grades the fills against, as
+    the take-up entry of ``us/gates.json`` declares them; the receipt records
+    them with each fill. They move no draw.
 
     Args:
         frame: The local lane's multispine US frame. Its spm_unit and person
@@ -687,6 +698,14 @@ def with_acs_local_take_up_inputs(
             origin tags. Filling a discretionary or Head Start cell also
             needs household ``SERIALNO`` and person ``SPORDER``.
         seed: The build seed for the draws.
+        discretionary_share_factors: The multiples of the manifest exemption
+            rate that bound the weighted exempt share of ACS persons aged
+            18-64.
+        medicare_aged_share_floor: The weighted Medicare take-up share ACS
+            persons 65+ must reach. ACS coverage runs well above 90% there,
+            so a lower share means a miscoded item.
+        head_start_share_factors: The multiples of the donor spine's Head
+            Start take-up share that bound the ACS share among ages 3-5.
 
     Returns:
         The frame with filled ACS cells (unchanged if none were missing) and
@@ -833,10 +852,15 @@ def with_acs_local_take_up_inputs(
 
     # microcosm#1022: the engine-free fills.
     discretionary_missing, discretionary_assigned, discretionary = _discretionary_fill(
-        frame, acs_persons, seed=int(seed)
+        frame,
+        acs_persons,
+        seed=int(seed),
+        discretionary_share_factors=discretionary_share_factors,
     )
     housing_missing, housing_assigned, housing = _housing_fill(frame, acs)
-    medicare_missing, medicare_assigned, medicare = _medicare_fill(frame, acs_persons)
+    medicare_missing, medicare_assigned, medicare = _medicare_fill(
+        frame, acs_persons, medicare_aged_share_floor=medicare_aged_share_floor
+    )
     household_weights = np.asarray(
         frame.resolve_weights("household").values, dtype=np.float64
     )
@@ -854,6 +878,7 @@ def with_acs_local_take_up_inputs(
         draw_keys=lambda rows: _acs_person_draw_keys(
             frame, rows, purpose="Head Start take-up"
         ),
+        head_start_share_factors=head_start_share_factors,
     )
 
     result = frame
@@ -1067,6 +1092,9 @@ def _engine_free_fill_grades(
     head_start_donor_share: float | None,
     graded: bool,
     columns: dict[str, object],
+    discretionary_share_factors: tuple[float, float],
+    medicare_aged_share_floor: float,
+    head_start_share_factors: tuple[float, float],
 ) -> list[str]:
     """Grade the #1022 columns on one spine's rows; record entries in ``columns``.
 
@@ -1092,7 +1120,12 @@ def _engine_free_fill_grades(
     )
     if graded_flags is not None:
         failures += _grade_discretionary(
-            person, graded_flags[0], person_weights, graded_flags[1], graded=graded
+            person,
+            graded_flags[0],
+            person_weights,
+            graded_flags[1],
+            graded=graded,
+            discretionary_share_factors=discretionary_share_factors,
         )
     graded_flags = _complete_flags(
         spm_unit, _HOUSING, unit_weights, entity="spm_unit", **recorded
@@ -1110,7 +1143,12 @@ def _engine_free_fill_grades(
     )
     if graded_flags is not None:
         failures += _grade_medicare(
-            person, graded_flags[0], person_weights, graded_flags[1], graded=graded
+            person,
+            graded_flags[0],
+            person_weights,
+            graded_flags[1],
+            graded=graded,
+            medicare_aged_share_floor=medicare_aged_share_floor,
         )
     vehicles: dict[str, object] = {"entity": "household"}
     if _VEHICLES_OWNED not in household:
@@ -1131,6 +1169,7 @@ def _engine_free_fill_grades(
             graded_flags[1],
             donor_share=head_start_donor_share,
             graded=graded,
+            head_start_share_factors=head_start_share_factors,
         )
     return failures
 
@@ -1142,11 +1181,12 @@ def _grade_discretionary(
     entry: dict[str, object],
     *,
     graded: bool,
+    discretionary_share_factors: tuple[float, float],
 ) -> list[str]:
     if _AGE_COLUMN not in person:
         return [f"missing {_AGE_COLUMN}; the exempt share cannot be scoped."]
     rate, _ = _discretionary_rate()
-    low, high = _discretionary_share_band(rate)
+    low, high = _discretionary_share_band(rate, discretionary_share_factors)
     covered = _covered_age(_numeric(person[_AGE_COLUMN]))
     share = _share(weights[covered], flags[covered])
     outside = int((flags & ~covered).sum())
@@ -1218,6 +1258,7 @@ def _grade_medicare(
     entry: dict[str, object],
     *,
     graded: bool,
+    medicare_aged_share_floor: float,
 ) -> list[str]:
     if not graded:
         return []
@@ -1245,10 +1286,10 @@ def _grade_medicare(
     if aged.any():
         share = _share(weights[aged], flags[aged])
         entry["aged_take_up_share"] = share
-        if share < _MEDICARE_AGED_SHARE_FLOOR:
+        if share < medicare_aged_share_floor:
             failures.append(
                 f"{_MEDICARE} share among ages {_MEDICARE_AGE}+ is {share:.3f}, "
-                f"below {_MEDICARE_AGED_SHARE_FLOOR}."
+                f"below {medicare_aged_share_floor}."
             )
     return failures
 
@@ -1300,7 +1341,14 @@ def _grade_take_up_flag(
     return failures
 
 
-def acs_local_take_up_signal_gate(frame: Frame) -> GateResult:
+def acs_local_take_up_signal_gate(
+    frame: Frame,
+    *,
+    share_bands: Mapping[str, tuple[float, float]],
+    discretionary_share_factors: tuple[float, float],
+    medicare_aged_share_floor: float,
+    head_start_share_factors: tuple[float, float],
+) -> GateResult:
     """Require complete, anchored, plausible ACS-lane runtime inputs per origin.
 
     For each spine, fails when a flag is missing, has missing cells, or is
@@ -1326,6 +1374,14 @@ def acs_local_take_up_signal_gate(frame: Frame) -> GateResult:
     not graded: those cells come from the donor release, whose own gates
     graded them. Other ``takes_up_*`` columns are not graded
     (microcosm#1022).
+
+    The thresholds are the take-up entry's in ``us/gates.json``, their only
+    source (microcosm#1585 item 11): ``share_bands`` holds the SNAP and TANF
+    share bands by column, one for each of :data:`ACS_LOCAL_TAKE_UP_COLUMNS`;
+    ``discretionary_share_factors`` and ``head_start_share_factors`` are the
+    multiples of the manifest exemption rate and of the donor spine's Head
+    Start share that bound those shares; ``medicare_aged_share_floor`` is the
+    Medicare share at 65+ that ACS coverage must reach.
     """
     spm_unit = frame.table("spm_unit")
     person = frame.table("person")
@@ -1377,7 +1433,8 @@ def acs_local_take_up_signal_gate(frame: Frame) -> GateResult:
             if not selected.any():
                 failures.append(f"{spine}: no spm_unit rows.")
                 continue
-            for column, (low, high) in _SHARE_BANDS.items():
+            for column in ACS_LOCAL_TAKE_UP_COLUMNS:
+                low, high = share_bands[column]
                 if column not in spm_unit:
                     failures.append(f"{spine}: missing {column}.")
                     continue
@@ -1435,6 +1492,9 @@ def acs_local_take_up_signal_gate(frame: Frame) -> GateResult:
                     head_start_donor_share=head_start_share,
                     graded=graded,
                     columns=columns,
+                    discretionary_share_factors=discretionary_share_factors,
+                    medicare_aged_share_floor=medicare_aged_share_floor,
+                    head_start_share_factors=head_start_share_factors,
                 )
             ]
             for table, entity, selected_rows, entity_weights, column, band in (

@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 import microcosm.build.us_runtime as us_runtime
+from microcosm.build.us_runtime import acs_local_aca_take_up as aca_stage
 from microcosm.build.us_runtime.aca_take_up import classify_aca_fpl_band
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
     ACS_LOCAL_ACA_STAGE,
@@ -19,7 +20,6 @@ from microcosm.build.us_runtime.acs_local_aca_take_up import (
     ACS_LOCAL_ACA_TAKE_UP_GATE_NAME,
     ACS_LOCAL_ACA_TAKE_UP_ISSUE,
     acs_local_aca_take_up_assignment,
-    acs_local_aca_take_up_signal_gate,
     with_acs_local_aca_take_up,
     with_recorded_acs_local_aca_take_up,
 )
@@ -27,6 +27,15 @@ from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_local_gate_thresholds import (
+    with_declared_thresholds,
+)
+
+#: The gate at the tolerances the ACA take-up entry of us/gates.json
+#: declares, their only source.
+acs_local_aca_take_up_signal_gate = with_declared_thresholds(
+    aca_stage.acs_local_aca_take_up_signal_gate, "us_local_aca_take_up_materialize"
+)
 
 TAKE_UP = "takes_up_aca_if_eligible"
 RATIO = "selected_marketplace_plan_benchmark_ratio"

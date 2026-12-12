@@ -13,21 +13,30 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime import acs_local_vehicles_head_start as helpers
 from microcosm.build.us_runtime.acs_local_vehicles_head_start import (
     HEAD_START_AGES,
     US_HEAD_START_TAKE_UP_COLUMN,
     US_VEHICLES_OWNED_COLUMN,
     US_VEHICLES_VALUE_COLUMN,
     donor_head_start_share,
-    grade_head_start,
     grade_vehicles_owned,
-    head_start_fill,
     vehicles_available_summary,
 )
 from microcosm.build.us_runtime.sipp_head_start import (
     US_SIPP_HEAD_START_OUTPUT_COLUMNS,
 )
 from microcosm.build.us_runtime.sipp_vehicles import US_SIPP_VEHICLE_OUTPUT_COLUMNS
+from test_support.microcosm_build.us_local_gate_thresholds import (
+    with_declared_thresholds,
+)
+
+#: The Head Start fill and grade at the share factors the take-up entry of
+#: us/gates.json declares, their only source.
+head_start_fill = with_declared_thresholds(helpers.head_start_fill, "us_local_take_up")
+grade_head_start = with_declared_thresholds(
+    helpers.grade_head_start, "us_local_take_up"
+)
 
 OWNED = US_VEHICLES_OWNED_COLUMN
 HEAD_START = US_HEAD_START_TAKE_UP_COLUMN

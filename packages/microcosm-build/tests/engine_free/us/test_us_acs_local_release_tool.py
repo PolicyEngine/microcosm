@@ -36,8 +36,13 @@ from microcosm.build.us_runtime.org_wages import (
 from microcosm.data import stored_inputs
 from microcosm.data.build_folder_manifests import publication_commands
 from test_support.microcosm_build.us_acs_local_release_tool import (
+    armed_local_gate_battery,
     load_staging_builder_module,
     load_tool_module,
+    save_passing_local_gate_outcomes,
+)
+from test_support.microcosm_build.us_local_gate_thresholds import (
+    with_declared_thresholds,
 )
 from test_support.paths import paths_for
 
@@ -1849,12 +1854,15 @@ def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
     assert all(any(load is frame for frame in checked_frames) for load in loads)
 
     simple_statements = (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign)
-    for stage in (module._checked_staging_rung, module._write_calibrated_artifact):
-        # Each check may run inside the lambda its gate battery shadow site
-        # evaluates at once (microcosm#1585 item 11), so the statements are
-        # compared, not the lines. The statements may sit in a nested block
-        # (the calibrated write runs them inside the try that closes the
-        # staging H5), so every block of the function is searched.
+    for stage, step in (
+        (module._checked_staging_rung, "materialize"),
+        (module._write_calibrated_artifact, "calibrate"),
+    ):
+        # Each check is its stage's gate battery entry (microcosm#1585 item
+        # 11), evaluated on the frame just loaded: the hours entry, then the
+        # self-employment one. The statements may sit in a nested block (the
+        # calibrated write runs them inside the try that closes the staging
+        # H5), so every block of the function is searched.
         (function,) = ast.parse(textwrap.dedent(inspect.getsource(stage))).body
         checked = 0
         for node in ast.walk(function):
@@ -1863,12 +1871,15 @@ def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
                 if not isinstance(block, list):
                     continue
                 for index, statement in enumerate(block):
+                    text = ast.unparse(statement)
                     if isinstance(statement, simple_statements) and (
-                        "_require_local_hours(frame" in ast.unparse(statement)
+                        f"_battery_gate('us_local_hours_{step}'" in text
                     ):
-                        assert "_require_acs_self_employment_identity(frame)" in (
-                            ast.unparse(block[index + 1])
-                        )
+                        assert "EvidenceContext(frame=frame" in text
+                        assert (
+                            "_battery_frame_gate("
+                            f"'us_local_self_employment_identity_{step}', frame)"
+                        ) in ast.unparse(block[index + 1])
                         checked += 1
         assert checked == 1, stage.__name__
 
@@ -3297,8 +3308,13 @@ def test_aca_consumers_accept_a_checkpoint_whose_report_only_grade_failed(
     assert path == tmp_path / module.ACS_ACA_TAKE_UP_FILENAME
 
 
-def test_the_aca_stage_records_a_failed_grade_and_goes_on(monkeypatch) -> None:
-    """microcosm#1720: materialize never stops on the ACA grade."""
+def test_the_aca_stage_records_a_failed_grade_and_goes_on(
+    tmp_path, monkeypatch
+) -> None:
+    """microcosm#1720: materialize never stops on the ACA grade, whose gate
+    battery entry is diagnostic, not even in a full build."""
+
+    from microcosm.build.gate_battery import GateStatus
 
     module = _load_tool_module()
     receipt = {
@@ -3318,16 +3334,19 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(monkeypatch) -> None:
     monkeypatch.setattr(
         module,
         "acs_local_aca_take_up_signal_gate",
-        lambda frame, *, receipt: GateResult(
+        lambda frame, *, receipt, **_thresholds: GateResult(
             name="acs_local_aca_take_up_signal",
             passed=False,
             failures=("state 06: invented miss.",),
         ),
     )
     targets = {"target_tables": {}}
-    frame, recorded = module._with_local_aca_take_up(
-        "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
-    )
+    with armed_local_gate_battery(module, tmp_path, release_candidate=True) as battery:
+        frame, recorded = module._with_local_aca_take_up(
+            "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
+        )
+        outcome = battery.outcome("us_local_aca_take_up_materialize")
+    assert outcome.status is GateStatus.FAILED
     assert frame == "frame"
     assert recorded["gate"] == {
         "name": "acs_local_aca_take_up_signal",
@@ -3337,15 +3356,19 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(monkeypatch) -> None:
     }
     assert recorded["engine_prepass"]["hh_chunk"] == 10
 
-    def broken(frame, *, receipt):
+    def broken(frame, *, receipt, **_thresholds):
         raise KeyError("tables")
 
     monkeypatch.setattr(module, "acs_local_aca_take_up_signal_gate", broken)
-    _frame, recorded = module._with_local_aca_take_up(
-        "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
-    )
+    # A battery evaluates each entry once, so the second call arms its own.
+    with armed_local_gate_battery(module, tmp_path, release_candidate=True):
+        _frame, recorded = module._with_local_aca_take_up(
+            "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
+        )
     assert recorded["gate"]["passed"] is False
-    assert "the grade could not run" in recorded["gate"]["failures"][0]
+    assert recorded["gate"]["failures"][0].startswith(
+        "Gate evaluation failed closed with KeyError"
+    )
 
     def unreadable(frame, **_k):
         raise ValueError("no SERIALNO")
@@ -3654,17 +3677,18 @@ def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
     calls: list = []
     _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls)
     summary = tmp_path / "staging.summary.json"
-    result, receipt = module._with_local_ssi_medicaid_take_up(
-        frame,
-        seed=5,
-        targets={
-            "ssi_band_targets": ssi,
-            "medicaid_state_targets": medicaid,
-            "medicaid_substitutions": [],
-        },
-        summary_path=summary,
-        hh_chunk=100,
-    )
+    with armed_local_gate_battery(module, tmp_path, release_candidate=True):
+        result, receipt = module._with_local_ssi_medicaid_take_up(
+            frame,
+            seed=5,
+            targets={
+                "ssi_band_targets": ssi,
+                "medicaid_state_targets": medicaid,
+                "medicaid_substitutions": [],
+            },
+            summary_path=summary,
+            hh_chunk=100,
+        )
     assert calls == [
         ("project",),
         ("fill", summary),
@@ -3710,7 +3734,12 @@ def test_ssi_medicaid_stage_failure_stops_materialize(tmp_path, monkeypatch) -> 
         [],
         eligible=lambda values: np.zeros(len(values), dtype=bool),
     )
-    with pytest.raises(SystemExit, match="SSI/Medicaid take-up gate failed"):
+    with (
+        armed_local_gate_battery(module, tmp_path),
+        pytest.raises(
+            SystemExit, match=r"\[us_local_ssi_medicaid_take_up_materialize\]"
+        ),
+    ):
         module._with_local_ssi_medicaid_take_up(
             frame,
             seed=5,
@@ -3926,6 +3955,9 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
 
     ckpt = tmp_path / "ckpt"
     ckpt.mkdir()
+    # The gate outcomes materialize, calibrate and finalize saved, which the
+    # package stage's gate battery records (microcosm#1585 item 11).
+    save_passing_local_gate_outcomes(ckpt)
     staging = tmp_path / "staging.h5"
     staging.write_bytes(b"staging")
     (tmp_path / "staging.summary.json").write_text(
@@ -4462,7 +4494,7 @@ def test_package_refuses_when_the_packaged_bytes_fail_the_hours_gate(
         ),
     )
     with pytest.raises(
-        SystemExit, match="Local hours coverage failed: acs_2024_1yr: invented"
+        SystemExit, match=r"\[us_local_hours_package\] acs_2024_1yr: invented"
     ):
         module.do_package(args)
     assert loaded == [Path(args.out_h5)]
@@ -4485,6 +4517,8 @@ def _package_args_before_evidence(
     """
     ckpt = tmp_path / "ckpt"
     ckpt.mkdir()
+    # The gate outcomes the earlier stages saved (microcosm#1585 item 11).
+    save_passing_local_gate_outcomes(ckpt)
     if soi_mode is not _UNSET:
         (ckpt / "materialize_rss.json").write_text(json.dumps({"soi_mode": soi_mode}))
     staging = tmp_path / "staging.h5"
@@ -5089,6 +5123,9 @@ def _finalize_args(module, tmp_path: Path):
     (tmp_path / "out.h5").write_bytes(b"invented-finalize-artifact")
     ckpt = tmp_path / "ckpt"
     ckpt.mkdir(exist_ok=True)
+    # The gate outcomes materialize and calibrate saved, which finalize's gate
+    # battery records with its own when it blocks (microcosm#1585 item 11).
+    save_passing_local_gate_outcomes(ckpt, ("materialize", "calibrate"))
     (ckpt / "calibration_summary.json").write_text(
         json.dumps(
             {
@@ -5151,7 +5188,7 @@ def _stub_local_take_up_gate(module, monkeypatch, *, passed=True) -> None:
     monkeypatch.setattr(
         module,
         "acs_local_take_up_signal_gate",
-        lambda frame: GateResult(
+        lambda frame, **_thresholds: GateResult(
             name="acs_local_take_up_signal",
             passed=passed,
             failures=() if passed else ("acs_2024_1yr: invented constant take-up",),
@@ -5247,7 +5284,7 @@ def _stub_local_ssi_medicaid_take_up_gate(
 
     from microcosm.build.gates import GateResult
 
-    def gate(frame, *, receipt):
+    def gate(frame, *, receipt, **_thresholds):
         if receipts is not None:
             receipts.append(receipt)
         return GateResult(
@@ -6551,6 +6588,7 @@ def _package_args_with_hours(
 
     _stub_local_hours_gate(module, monkeypatch)
     args = _finalize_args(module, tmp_path)
+    save_passing_local_gate_outcomes(args.checkpoint_dir, ("finalize",))
     args.out = tmp_path / "release"
     args.allow_dirty = True
     _write_frame_h5(args.out_h5, _plausible_hours_frame())
@@ -6855,7 +6893,14 @@ def test_package_refuses_historical_staging_with_incomplete_work_experience(
     identity_path.write_text(json.dumps(identity))
     _refresh_package_evidence_bindings(module, args)
 
-    with pytest.raises(SystemExit, match="Refusing to package:.*work-experience"):
+    with pytest.raises(
+        SystemExit,
+        match=(
+            r"(?s)\[us_local_work_experience_inputs\] .*\nRebuild staging with a "
+            r"complete ASEC donor and the native ACS occupation/work-experience "
+            r"mapping\.$"
+        ),
+    ):
         module.do_package(args)
     assert not (args.out / "releases").exists()
     assert not (args.out / "package_result.json").exists()
@@ -7321,7 +7366,11 @@ def test_package_refuses_an_unmeasurable_release_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Refusing to package: the SPM measurement gate failed")
+    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert (
+        "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
+        "failed"
+    ) in message
     assert "1 of 8 SPM units" in message
     assert "0 inside the source SPM universe and 1 outside it" in message
     assert not (args.out / "releases").exists()
@@ -7356,7 +7405,11 @@ def test_package_refuses_a_complex_role_after_the_h5_round_trip(tmp_path, monkey
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Refusing to package: the SPM measurement gate failed")
+    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert (
+        "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
+        "failed"
+    ) in message
     assert "8 person row(s)" in message
     assert "complex" in message
     assert not (args.out / "releases").exists()
@@ -7579,10 +7632,11 @@ def test_package_refuses_a_stale_stored_input_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith(
-        "Refusing to package: stored-input contract refused the release: "
-        "stored column 'would_claim_wic' (person table)"
-    )
+    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert (
+        "[us_local_stored_inputs] Refusing to package: stored-input contract "
+        "refused the release: stored column 'would_claim_wic' (person table)"
+    ) in message
     assert "policyengine-us 2.2.1" in message
     assert "Rename it to the live input" in message
     assert not (args.out / "releases").exists()
@@ -8021,7 +8075,7 @@ def test_package_regrades_the_packaged_fill_manifests(tmp_path, monkeypatch):
     )
     with pytest.raises(
         SystemExit,
-        match="reviewed default fills without their means-tested consumer notes",
+        match=r"\[us_local_reviewed_fill_consumers_package\] .*invented_input",
     ):
         module.do_package(args)
     assert not (args.out / "package_result.json").exists()
@@ -8439,7 +8493,11 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
         module, "_staging_frame_for_calibrated_write", lambda staging: frame
     )
     monkeypatch.setattr(module, "_require_local_hours", lambda *a: None)
-    monkeypatch.setattr(module, "_require_acs_self_employment_identity", lambda f: None)
+    monkeypatch.setattr(
+        module,
+        "_require_acs_self_employment_identity",
+        lambda f: GateResult(name="acs_self_employment_identity", passed=True),
+    )
     monkeypatch.setattr(
         module,
         "_with_local_take_up",
@@ -9198,9 +9256,13 @@ def _write_calibrated(
         "_require_local_income_transfer",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
-        "_require_acs_self_employment_identity",
     ):
         monkeypatch.setattr(module, name, lambda *a, **k: None)
+    monkeypatch.setattr(
+        module,
+        "_require_acs_self_employment_identity",
+        lambda *a, **k: GateResult(name="acs_self_employment_identity", passed=True),
+    )
     monkeypatch.setattr(
         module, "_recorded_take_up", lambda identity: {"seed": 0, "assigned_sha256": ""}
     )
@@ -9235,9 +9297,10 @@ def _write_calibrated(
         code = module._repo_code_identity(allow_dirty=True)
     # The run identity materialize records for this staging H5.
     identity = {"staging_sha256": module._sha256(args.staging_h5)}
-    module._write_calibrated_artifact(
-        args, frame.weights_for("household").values.copy(), identity, {}, code=code
-    )
+    with armed_local_gate_battery(module, tmp_path):
+        module._write_calibrated_artifact(
+            args, frame.weights_for("household").values.copy(), identity, {}, code=code
+        )
     export = json.loads((args.checkpoint_dir / "consumer_export.json").read_text())
     assert export["code"] == code
     with pd.HDFStore(args.out_h5, mode="r") as store:
@@ -9328,6 +9391,8 @@ def test_package_of_a_block_v1_staging_run_records_its_location_rule(
     )
     ladder_path, _ = _block_located_hours_frame(tmp_path)
     _mark_staging_block_v1(module, args, ladder_path)
+    # On block_v1 staging finalize also evaluated the block location.
+    save_passing_local_gate_outcomes(args.checkpoint_dir, ("finalize",), block_v1=True)
     result = module.do_package(args)
     build_manifest = json.loads(
         (Path(result["release_dir"]) / "build_manifest.json").read_text()
@@ -9564,15 +9629,33 @@ def test_finalize_hard_fails_on_a_red_esi_premium_gate(
 def test_finalize_records_a_waived_esi_premium_gate_without_failing_on_it(
     tmp_path, monkeypatch, esi_lane_frame
 ) -> None:
+    from microcosm.build.gate_battery import GateBatteryBlockedError
+
     module = _load_tool_module()
     args = _finalize_args(module, tmp_path)
     args.allow_esi_premium_gaps = True
     frame = _with_acs_premium_scaled(esi_lane_frame, 1.4)
+    _patch_esi_finalize(module, monkeypatch, args, frame)
 
-    message, report = _run_esi_finalize(module, monkeypatch, args, frame)
+    with pytest.raises(SystemExit) as exc:
+        module.do_finalize(args)
+    report = json.loads(args.gate_report.read_text())
 
-    # Finalize still fails here on the fixture's other evidence, not on this.
-    assert "esi_premiums" not in message
+    # Finalize still fails here on the fixture's other evidence, not on this:
+    # the gate battery records the waived failure, beside the flag, and stops
+    # on the others. Its message lists every failure line of the phase.
+    blocked = exc.value.__cause__
+    assert isinstance(blocked, GateBatteryBlockedError)
+    esi_entries = {f"us_local_{name}" for name in module.ESI_PREMIUM_GATE_NAMES}
+    assert "us_local_hours_worked" in blocked.blocking_gate_ids
+    assert not esi_entries & set(blocked.blocking_gate_ids)
+    assert "esi_premiums" not in str(exc.value).splitlines()[-1]
+    battery = json.loads(module._local_gate_battery_report_path(args).read_text())
+    assert battery["blocked_at_phase"] == "terminal"
+    assert battery["waivers"] == {
+        entry_id: ["--allow-esi-premium-gaps"] for entry_id in esi_entries
+    }
+    assert battery["gates"]["us_local_esi_premiums_anchor"]["status"] == "failed"
     anchor = report["gates"]["esi_premiums_anchor"]
     assert anchor["passed"] is False
     assert anchor["enforced"] is False
@@ -9626,71 +9709,46 @@ def test_the_gate_battery_grades_the_esi_premium_as_finalize_does(
 
 
 @pytest.mark.parametrize("factor", [1.0, 0.0, 1.4])
-def test_finalize_with_the_shadow_armed_records_the_esi_verdicts_it_enforces(
+def test_finalize_reports_each_esi_verdict_as_the_gate_battery_graded_it(
     tmp_path, monkeypatch, esi_lane_frame, factor
 ) -> None:
-    """A real build arms the gate battery's shadow (microcosm#1585 item 11),
-    which the test suite turns off. Armed, finalize still enforces the ESI
-    verdicts, and the shadow's us_local comparison records each ESI entry as
-    a match: the battery, given each site's evidence, grades as finalize
-    does, line for line."""
+    """Finalize evaluates each ESI premium entry through the gate battery
+    (microcosm#1585 item 11), and its gate report records the battery's
+    verdict line for line. A red verdict stops finalize with the battery's
+    message, after the report is written."""
 
-    import hashlib
+    from microcosm.build.gate_battery import GateStatus
 
-    from microcosm.build.us_runtime.gate_shadow import shadow_file_paths
-    from test_support.microcosm_build.us_gate_shadow import arm_us_tool_gate_shadows
-
-    arm_us_tool_gate_shadows(monkeypatch)
     module = _load_tool_module()
-    assert module.tool_gate_shadows_enabled()
     args = _finalize_args(module, tmp_path)
     _patch_esi_finalize(
         module, monkeypatch, args, _with_acs_premium_scaled(esi_lane_frame, factor)
     )
 
-    with pytest.raises(SystemExit) as exc:
-        with module._local_gate_shadow_stage(args, "finalize"):
-            module.do_finalize(args)
+    with armed_local_gate_battery(module, tmp_path) as battery:
+        with pytest.raises(SystemExit) as exc:
+            module.do_finalize.__wrapped__(args)
+        outcomes = {
+            name: battery.outcome("us_local_" + name)
+            for name in module.ESI_PREMIUM_GATE_NAMES
+        }
 
     message = str(exc.value)
     gates = json.loads(args.gate_report.read_text())["gates"]
+    for name, outcome in outcomes.items():
+        assert gates[name]["passed"] is (outcome.status is GateStatus.PASSED)
+        assert gates[name]["failures"] == list(outcome.result.failures)
+        assert gates[name]["enforced"] is True
     if factor == 1.0:
         # Finalize fails on the fixture's other evidence, not on the premium.
         assert "esi_premiums" not in message
         assert all(gates[name]["passed"] for name in module.ESI_PREMIUM_GATE_NAMES)
     else:
         red = "esi_premiums_signal" if factor == 0.0 else "esi_premiums_anchor"
-        assert red in message
+        assert message.startswith("Gate battery blocked at phase 'terminal'")
+        assert f"[us_local_{red}]" in message
         assert gates[red]["passed"] is False
-        assert gates[red]["enforced"] is True
         assert gates["input_coverage"]["passed"] is False
-    _, comparison_path = shadow_file_paths(
-        module._local_gate_shadow_directory(args), "us_local"
-    )
-    entries = {
-        entry["id"]: entry
-        for entry in json.loads(comparison_path.read_text())["entries"]
-    }
-    for name in module.ESI_PREMIUM_GATE_NAMES:
-        entry = entries["us_local_" + name]
-        today = gates[name]
-        status = "passed" if today["passed"] else "failed"
-        assert entry["match"] is True, entry["difference"]
-        assert entry["legacy"]["status"] == status
-        assert entry["legacy"]["failures"] == today["failures"]
-        assert entry["battery"]["status"] == status, entry["battery"]
-        assert entry["battery"]["failures"] == today["failures"]
-    # Finalize's waiver record names the report this run wrote, so package
-    # attaches it only to that report.
-    record = json.loads(
-        (
-            module._local_gate_shadow_directory(args) / "finalize.waivers.json"
-        ).read_text()
-    )
-    assert record == {
-        "gate_report_sha256": hashlib.sha256(args.gate_report.read_bytes()).hexdigest(),
-        "waivers": {},
-    }
 
 
 def test_finalize_on_an_artifact_without_the_premium_is_red_on_both_gates(
@@ -9837,67 +9895,6 @@ def test_package_ships_a_red_esi_premium_gate_only_as_a_recorded_waiver(
         "person column missing: employer_sponsored_insurance_premiums."
     ]
     assert shipped["esi_premiums_anchor"]["passed"] is True
-
-
-def test_package_with_the_shadow_armed_matches_the_waiver_to_the_report_it_read(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """Package reads the gate report once, and the shadow matches finalize's
-    waiver record to the bytes package read. Here another finalize run's
-    report, whose record carries the waiver, replaces the file after package
-    reads it: the release ships the report package read, so the shadow
-    records the ESI waiver as unknown, not as taken."""
-
-    import hashlib
-
-    from microcosm.build.us_runtime.gate_shadow import shadow_file_paths
-    from test_support.microcosm_build.us_gate_shadow import arm_us_tool_gate_shadows
-
-    arm_us_tool_gate_shadows(monkeypatch)
-    module = _load_tool_module()
-    args = _package_evidence_args(
-        module,
-        tmp_path,
-        monkeypatch,
-        hours_report={"passed": True, "failures": [], "detail": {}},
-    )
-    read = args.gate_report.read_bytes()
-    replacement = json.dumps({**json.loads(read), "run": "replacement"}).encode()
-    args.allow_esi_premium_gaps = True
-    module._save_local_stage_waivers(
-        args,
-        "finalize",
-        gate_report_sha256=hashlib.sha256(replacement).hexdigest(),
-    )
-    args.allow_esi_premium_gaps = False
-    verify_run_identity = module._verify_run_identity
-
-    def replaced_after_the_read(args):
-        args.gate_report.write_bytes(replacement)
-        return verify_run_identity(args)
-
-    monkeypatch.setattr(module, "_verify_run_identity", replaced_after_the_read)
-
-    with module._local_gate_shadow_stage(args, "package"):
-        result = module.do_package(args)
-
-    assert args.gate_report.read_bytes() == replacement
-    shipped = json.loads(
-        (Path(result["release_dir"]) / "gate_summary.json").read_text()
-    )
-    assert "run" not in shipped
-    _, comparison_path = shadow_file_paths(
-        module._local_gate_shadow_directory(args), "us_local"
-    )
-    mismatch = [
-        "unknown: the finalize stage's waiver record belongs to gate report "
-        f"{hashlib.sha256(replacement).hexdigest()}, not to the selected gate "
-        f"report {hashlib.sha256(read).hexdigest()}"
-    ]
-    assert json.loads(comparison_path.read_text())["waivers"] == {
-        "us_local_esi_premiums_signal": mismatch,
-        "us_local_esi_premiums_anchor": mismatch,
-    }
 
 
 def test_the_esi_premium_waiver_is_off_by_default(tmp_path: Path) -> None:
@@ -10181,7 +10178,9 @@ def _finalize_checks(module):
         "hours worked": lambda frame: us_hours_worked_signal_gate(
             frame, required_columns=US_HOURS_WORKED_POOL_OUTPUT_COLUMNS
         ),
-        "take-up": lambda frame: module.acs_local_take_up_signal_gate(frame),
+        "take-up": lambda frame: with_declared_thresholds(
+            module.acs_local_take_up_signal_gate, "us_local_take_up"
+        )(frame),
         "immigration": lambda frame: module.acs_local_immigration_signal_gate(frame),
         "work disability": lambda frame: module.acs_local_work_disability_signal_gate(
             frame, receipt=None, require_weeks_worked=False
@@ -10193,9 +10192,10 @@ def _finalize_checks(module):
             frame, receipt=None
         ),
         "SSI and Medicaid take-up": (
-            lambda frame: module.acs_local_ssi_medicaid_take_up_signal_gate(
-                frame, receipt=None
-            )
+            lambda frame: with_declared_thresholds(
+                module.acs_local_ssi_medicaid_take_up_signal_gate,
+                "us_local_ssi_medicaid_take_up_finalize",
+            )(frame, receipt=None)
         ),
         "receipt anchors": lambda frame: module.acs_local_receipt_anchor_signal_gate(
             frame, receipt=None
@@ -10432,7 +10432,6 @@ def _local_stage_entry(stage_id: str, run_id: str = "earlier-run") -> dict:
 
 def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages):
     """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
-    import contextlib
 
     # hh_chunk, sample_fraction and the staging file (whose summary records
     # any household cap), which the parser always gives, size the run's
@@ -10456,11 +10455,6 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
         # The package stage is also handed the resource plans its manifests
         # record.
         monkeypatch.setattr(module, name, lambda stage_args, **options: None)
-    monkeypatch.setattr(
-        module,
-        "_local_gate_shadow_stage",
-        lambda stage_args, stage: contextlib.nullcontext(),
-    )
     return module.main([])
 
 
