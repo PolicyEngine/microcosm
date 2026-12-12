@@ -411,6 +411,32 @@ def test_blend_audit_names_the_scf_predictors(sipp_scf_blend_case) -> None:
     assert audit["scf_predictors"] == list(SCF_FINANCIAL_ASSET_PREDICTORS)
 
 
+def _blend_with_fixed_leaves(
+    monkeypatch,
+    person: pd.DataFrame,
+    leaves: pd.DataFrame,
+    *,
+    seed: int,
+    time_period: int,
+) -> pd.DataFrame:
+    """Give both sources the same leaves so the real blend writes their audit."""
+
+    def fixed_draw(*args, **kwargs):
+        return leaves
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scf_wealth_runtime, "impute_us_scf_financial_assets", fixed_draw)
+        patch.setattr(scf_wealth_runtime, "impute_us_sipp_financial_assets", fixed_draw)
+        # The tests spy on the module's blend function. Call the original here.
+        return impute_us_sipp_scf_financial_assets(
+            person,
+            scf_donor=pd.DataFrame(),
+            sipp_donor=pd.DataFrame(),
+            seed=seed,
+            time_period=time_period,
+        )
+
+
 @pytest.mark.parametrize(
     "stale",
     [
@@ -435,23 +461,12 @@ def test_with_inputs_redraws_a_blend_made_with_other_predictors_or_audit_version
     # The audit attests these leaves (a valid digest), so each case below
     # redraws only through the field it changes; "current" carries them.
     staged = _us_frame(person).table("person")
-    carrier, snap, scf = scf_wealth_runtime._blend_source_assignment(
-        staged, seed=23, time_period=TIME_PERIOD
+    blended = _blend_with_fixed_leaves(
+        monkeypatch, staged, staged, seed=23, time_period=TIME_PERIOD
     )
-    person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
-        "schema_version": _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION,
-        "seed": 23,
-        "time_period": TIME_PERIOD,
-        "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
-        "scf_predictors": list(SCF_FINANCIAL_ASSET_PREDICTORS),
-        "assignment_sha256": scf_wealth_runtime._financial_asset_blend_sha256(
-            staged,
-            staged,
-            head_mask=carrier,
-            head_snap_reported=snap,
-            head_source_is_scf=scf,
-        ),
-    }
+    person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = dict(
+        blended.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]
+    )
     if stale == "missing":
         del person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]["scf_predictors"]
     if stale == "seed":
@@ -493,14 +508,9 @@ def test_with_inputs_redraws_a_blend_made_with_other_predictors_or_audit_version
             },
             index=recipient.index,
         )
-        result.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
-            "schema_version": _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION,
-            "seed": seed,
-            "time_period": time_period,
-            "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
-            "scf_predictors": list(SCF_FINANCIAL_ASSET_PREDICTORS),
-        }
-        return result
+        return _blend_with_fixed_leaves(
+            monkeypatch, recipient, result, seed=seed, time_period=time_period
+        )
 
     monkeypatch.setattr(
         scf_wealth_runtime, "impute_us_sipp_scf_financial_assets", fake_blend
@@ -1131,24 +1141,9 @@ def test_with_inputs_sipp_donor_heals_scf_only_surface_and_preserves_audit(
             },
             index=recipient.index,
         )
-        carrier, snap, scf = scf_wealth_runtime._blend_source_assignment(
-            recipient, seed=seed, time_period=time_period
+        return _blend_with_fixed_leaves(
+            monkeypatch, recipient, result, seed=seed, time_period=time_period
         )
-        result.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
-            "schema_version": _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION,
-            "seed": seed,
-            "time_period": time_period,
-            "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
-            "scf_predictors": list(SCF_FINANCIAL_ASSET_PREDICTORS),
-            "assignment_sha256": scf_wealth_runtime._financial_asset_blend_sha256(
-                recipient,
-                result,
-                head_mask=carrier,
-                head_snap_reported=snap,
-                head_source_is_scf=scf,
-            ),
-        }
-        return result
 
     monkeypatch.setattr(
         scf_wealth_runtime,
