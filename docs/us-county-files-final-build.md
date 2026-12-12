@@ -306,10 +306,12 @@ R2 can run again on a staging R1 has already written:
    `--target-family-loss-multiplier ssa=<value>`, then qa, finalize and
    package: about 3 hours, with no new materialize.
 
-The staging has to come from an R1 with microcosm#1720's staging stages. The
-5 December staging predates them: 25 columns they fill are null on its ACS
-rows, so the reviewed-fill check of step 2 refuses it, as materialize would
-(`NEVER_DEFAULT_FILLED`).
+The staging has to come from an R1 with microcosm#1720's staging stages, on
+this commit's engine. The 5 December staging predates both: 25 columns those
+stages fill are null on its ACS rows (`NEVER_DEFAULT_FILLED`), and it ran
+policyengine-us 2.145.3, where this commit runs 2.180.7 (microcosm#1985). So
+the reviewed-fill check of step 2 refuses it on both counts, as materialize
+would.
 
 ## 5. The rehearsal, before certification ends (files only)
 
