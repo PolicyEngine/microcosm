@@ -175,6 +175,7 @@ def main() -> None:
     w = hh["WPFINWGT"].to_numpy(float)
     res["missing_th_networth_rows"] = int(hh["THNETWORTH"].isna().sum())
     hh = hh.loc[hh["THNETWORTH"].notna() & (hh["WPFINWGT"] > 0)]
+    res["households_checked"] = int(len(hh))
     w = hh["WPFINWGT"].to_numpy(float)
     f = lambda c: hh[c].fillna(0.0).to_numpy(float)  # noqa: E731
 
@@ -192,12 +193,15 @@ def main() -> None:
         "sec_eq_sum_5": maxdiff(f("THDEBT_SEC"), sum(f(c) for c in SEC)),
         "usec_eq_cc_ed_ot": maxdiff(f("THDEBT_USEC"), sum(f(c) for c in USEC)),
         "usec_eq_cc_ed_ot_plus_med": maxdiff(
+            f("THDEBT_USEC"), sum(f(c) for c in USEC) + f("TMED_AMT_sum")
+        ),
+        "usec_eq_cc_ed_ot_plus_reference_person_med": maxdiff(
             f("THDEBT_USEC"), sum(f(c) for c in USEC) + f("TMED_AMT")
         ),
         **{f"eq_{k}": maxdiff(f(e), f(v) - f(d)) for k, (v, d, e) in EQ.items()},
-        "bank_eq_person_sum": maxdiff(f("THVAL_BANK"), f("TVAL_BANK")),
-        "stmf_eq_person_sum": maxdiff(f("THVAL_STMF"), f("TVAL_STMF")),
-        "bond_eq_person_sum": maxdiff(f("THVAL_BOND"), f("TVAL_BOND")),
+        "bank_eq_person_sum": maxdiff(f("THVAL_BANK"), f("TVAL_BANK_sum")),
+        "stmf_eq_person_sum": maxdiff(f("THVAL_STMF"), f("TVAL_STMF_sum")),
+        "bond_eq_person_sum": maxdiff(f("THVAL_BOND"), f("TVAL_BOND_sum")),
     }
     res["signed_columns_min"] = {
         c: float(np.nanmin(hh[c])) for c in TH if np.nanmin(hh[c]) < 0
@@ -266,9 +270,21 @@ def main() -> None:
     c_liq = sc("liq") + sc("stocks") + sc("nmmf") + sc("bond")
     res["nonliquid_by_liquid_bin"] = {
         "definition": "nonliquid = net worth - (bank + stocks/mutual funds + bonds); "
-        "SIPP THVAL_BANK+THVAL_STMF+THVAL_BOND, SCF liq+stocks+nmmf+bond (production leaves)",
+        "SIPP household recodes THVAL_BANK+THVAL_STMF+THVAL_BOND, SCF liq+stocks+nmmf+bond "
+        "(the SCF side is production's leaves; the SIPP side is not)",
         "sipp": by_liquid_bin(s_liq, nw - s_liq, f("THVAL_HOME") > 0, w),
         "scf": by_liquid_bin(c_liq, snw - c_liq, sc("houses") > 0, sw),
+    }
+    # Production's SIPP leaves are one person's holdings (the model fits person TVAL_*
+    # and writes the draw on the lowest-line member), not the household recodes. The
+    # reference person's own TVAL_* sit closer to that grain; this is still the survey,
+    # not the QRF draw.
+    r_liq = f("TVAL_BANK") + f("TVAL_STMF") + f("TVAL_BOND")
+    res["nonliquid_by_reference_person_liquid_bin"] = {
+        "definition": "nonliquid = household net worth - household THVAL_BANK+THVAL_STMF+THVAL_BOND, "
+        "binned on the reference person's own TVAL_BANK+TVAL_STMF+TVAL_BOND "
+        "(closer to production's SIPP leaves; not the QRF draw)",
+        "sipp": by_liquid_bin(r_liq, nw - s_liq, f("THVAL_HOME") > 0, w),
     }
 
     # 50/50 mixture of the two household distributions, each normalised to its own population.

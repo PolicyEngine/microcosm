@@ -35,6 +35,7 @@
  "households_total": 17646,
  "households_with_multiple_reference_rows": 43,
  "missing_th_networth_rows": 0,
+ "households_checked": 17532,
  "identities": {
   "networth_eq_ast_minus_debt": {
    "max_abs": 0.0,
@@ -61,6 +62,10 @@
    "share_rows_over_1": 0.13010495094684008
   },
   "usec_eq_cc_ed_ot_plus_med": {
+   "max_abs": 318000.0,
+   "share_rows_over_1": 0.0013118868355007985
+  },
+  "usec_eq_cc_ed_ot_plus_reference_person_med": {
    "max_abs": 930000.0,
    "share_rows_over_1": 0.0513347022587269
   },
@@ -85,16 +90,16 @@
    "share_rows_over_1": 0.0
   },
   "bank_eq_person_sum": {
-   "max_abs": 1921000.0,
-   "share_rows_over_1": 0.5474560803102898
+   "max_abs": 140700.0,
+   "share_rows_over_1": 0.005589778690394707
   },
   "stmf_eq_person_sum": {
-   "max_abs": 6166000.0,
-   "share_rows_over_1": 0.1258840976500114
+   "max_abs": 2950000.0,
+   "share_rows_over_1": 0.0006844626967830253
   },
   "bond_eq_person_sum": {
-   "max_abs": 3200000.0,
-   "share_rows_over_1": 0.03912845083276295
+   "max_abs": 20000.0,
+   "share_rows_over_1": 0.0002851927903262606
   }
  },
  "signed_columns_min": {
@@ -306,7 +311,7 @@
   }
  },
  "nonliquid_by_liquid_bin": {
-  "definition": "nonliquid = net worth - (bank + stocks/mutual funds + bonds); SIPP THVAL_BANK+THVAL_STMF+THVAL_BOND, SCF liq+stocks+nmmf+bond (production leaves)",
+  "definition": "nonliquid = net worth - (bank + stocks/mutual funds + bonds); SIPP household recodes THVAL_BANK+THVAL_STMF+THVAL_BOND, SCF liq+stocks+nmmf+bond (the SCF side is production's leaves; the SIPP side is not)",
   "sipp": {
    "(-inf, 0]": {
     "household_share": 0.05920369045016457,
@@ -463,6 +468,88 @@
     "nonliquid_mean": 5180741.731843337,
     "share_nonliquid_negative": 0.009230636198579206,
     "homeowner_share": 0.9014342870365276
+   }
+  }
+ },
+ "nonliquid_by_reference_person_liquid_bin": {
+  "definition": "nonliquid = household net worth - household THVAL_BANK+THVAL_STMF+THVAL_BOND, binned on the reference person's own TVAL_BANK+TVAL_STMF+TVAL_BOND (closer to production's SIPP leaves; not the QRF draw)",
+  "sipp": {
+   "(-inf, 0]": {
+    "household_share": 0.08570817071335468,
+    "nonliquid_p25_p50_p75": [
+     0.0,
+     3310.0,
+     73700.0
+    ],
+    "nonliquid_mean": 183329.66448019745,
+    "share_nonliquid_negative": 0.18408535958289374,
+    "homeowner_share": 0.3189029281115421
+   },
+   "(0, 1000]": {
+    "household_share": 0.21290287411054365,
+    "nonliquid_p25_p50_p75": [
+     0.0,
+     11210.0,
+     117000.0
+    ],
+    "nonliquid_mean": 122892.31292430802,
+    "share_nonliquid_negative": 0.2174955473881847,
+    "homeowner_share": 0.43476641099698543
+   },
+   "(1000, 5000]": {
+    "household_share": 0.17801239591534374,
+    "nonliquid_p25_p50_p75": [
+     5100.0,
+     84628.0,
+     268020.0
+    ],
+    "nonliquid_mean": 306686.96447665105,
+    "share_nonliquid_negative": 0.15021450694795635,
+    "homeowner_share": 0.5890998204072493
+   },
+   "(5000, 20000]": {
+    "household_share": 0.19585748544523104,
+    "nonliquid_p25_p50_p75": [
+     30980.0,
+     186475.0,
+     478500.0
+    ],
+    "nonliquid_mean": 492765.3063138155,
+    "share_nonliquid_negative": 0.09614616642329196,
+    "homeowner_share": 0.6770468261962831
+   },
+   "(20000, 100000]": {
+    "household_share": 0.1882504909385392,
+    "nonliquid_p25_p50_p75": [
+     95590.0,
+     335700.0,
+     752435.0
+    ],
+    "nonliquid_mean": 692226.4068183715,
+    "share_nonliquid_negative": 0.05259050570184028,
+    "homeowner_share": 0.7391625220252247
+   },
+   "(100000, 500000]": {
+    "household_share": 0.10178931840960628,
+    "nonliquid_p25_p50_p75": [
+     282600.0,
+     706100.0,
+     1443550.0
+    ],
+    "nonliquid_mean": 1207890.7680758329,
+    "share_nonliquid_negative": 0.01748907224988333,
+    "homeowner_share": 0.8319394284207164
+   },
+   "(500000, inf]": {
+    "household_share": 0.03747926446738134,
+    "nonliquid_p25_p50_p75": [
+     687530.0,
+     1579500.0,
+     3456600.0
+    ],
+    "nonliquid_mean": 2746085.252294181,
+    "share_nonliquid_negative": 0.0027211173030387598,
+    "homeowner_share": 0.8738429572584547
    }
   }
  },
