@@ -154,21 +154,6 @@ _QBI_UNDECLARED_DRIVER_PERSON_COLUMNS: tuple[str, ...] = (
     "person_support_clone_index",
     "person_source_id",
 )
-_BOOLEAN_SHARE_BANDS: dict[str, tuple[float, float]] = {
-    "business_is_sstb": (0.001, 0.25),
-    **{column: (0.01, 0.9999) for column in _GENERAL_QUALIFICATION_FLAGS},
-    _SSTB_QUALIFICATION_FLAG: (0.0001, 0.25),
-}
-_NUMERIC_NONZERO_SHARE_BANDS: dict[str, tuple[float, float]] = {
-    "qualified_bdc_income": (0.0001, 0.15),
-    "qualified_reit_and_ptp_income": (0.001, 0.35),
-    _SSTB_SELF_EMPLOYMENT_COLUMN: (0.0001, 0.25),
-    "sstb_unadjusted_basis_qualified_property": (0.0001, 0.25),
-    "sstb_w2_wages_from_qualified_business": (0.0001, 0.20),
-    "unadjusted_basis_qualified_property": (0.001, 0.45),
-    "w2_wages_from_qualified_business": (0.001, 0.35),
-}
-_INVARIANT_ATOL = 1e-8
 _QBI_RECONCILIATION_RECEIPT_VERSION = 2
 _QBI_TRANSITION_AUTHORITY_METADATA_KEY = "us_qbi_reconciliation_transition_authority"
 _QBI_RECONCILIATION_OPERATION = "shared_all_or_nothing_identity_reconciliation"
@@ -1390,7 +1375,13 @@ def with_us_qbi_input_reconciliation(frame: Frame) -> Frame:
     )
 
 
-def us_qbi_inputs_summary(frame: Frame) -> dict[str, object]:
+def us_qbi_inputs_summary(
+    frame: Frame,
+    *,
+    boolean_share_bands: Mapping[str, tuple[float, float]],
+    invariant_atol: float,
+    numeric_nonzero_share_bands: Mapping[str, tuple[float, float]],
+) -> dict[str, object]:
     """Return weighted signal, validity, and split-identity diagnostics."""
 
     person = frame.table("person")
@@ -1409,9 +1400,9 @@ def us_qbi_inputs_summary(frame: Frame) -> dict[str, object]:
             float(weights[nonzero].sum()) / total_weight if total_weight > 0.0 else 0.0
         )
         band = (
-            _BOOLEAN_SHARE_BANDS[column]
-            if column in _BOOLEAN_SHARE_BANDS
-            else _NUMERIC_NONZERO_SHARE_BANDS[column]
+            boolean_share_bands[column]
+            if column in boolean_share_bands
+            else numeric_nonzero_share_bands[column]
         )
         columns[column] = {
             "nonzero_share": nonzero_share,
@@ -1474,14 +1465,14 @@ def us_qbi_inputs_summary(frame: Frame) -> dict[str, object]:
             ~np.isclose(
                 sstb_w2,
                 np.where(business, w2, 0.0),
-                atol=_INVARIANT_ATOL,
+                atol=invariant_atol,
             )
         ),
         "sstb_ubia_split_mismatches": scoped_count(
             ~np.isclose(
                 sstb_ubia,
                 np.where(business, ubia, 0.0),
-                atol=_INVARIANT_ATOL,
+                atol=invariant_atol,
             )
         ),
         "self_employment_qualification_overlap": scoped_count(
@@ -1492,13 +1483,13 @@ def us_qbi_inputs_summary(frame: Frame) -> dict[str, object]:
             self_qualified & business
         ),
         "qualified_bdc_exposure_mismatches": scoped_count(
-            qualified_bdc_income > non_qualified_dividends + _INVARIANT_ATOL
+            qualified_bdc_income > non_qualified_dividends + invariant_atol
         ),
         "qualified_reit_ptp_exposure_mismatches": scoped_count(
             qualified_reit_and_ptp_income
             > non_qualified_dividends
             + np.maximum(partnership_s_corp_income, 0.0)
-            + _INVARIANT_ATOL
+            + invariant_atol
         ),
     }
     return {
@@ -1508,7 +1499,13 @@ def us_qbi_inputs_summary(frame: Frame) -> dict[str, object]:
     }
 
 
-def us_qbi_inputs_signal_gate(frame: Frame) -> GateResult:
+def us_qbi_inputs_signal_gate(
+    frame: Frame,
+    *,
+    boolean_share_bands: Mapping[str, tuple[float, float]],
+    invariant_atol: float,
+    numeric_nonzero_share_bands: Mapping[str, tuple[float, float]],
+) -> GateResult:
     """Require nondefault QBI signal and archived SSTB split identities."""
 
     person = frame.table("person")
@@ -1523,7 +1520,12 @@ def us_qbi_inputs_signal_gate(frame: Frame) -> GateResult:
             details={"missing": missing},
         )
 
-    summary = us_qbi_inputs_summary(frame)
+    summary = us_qbi_inputs_summary(
+        frame,
+        boolean_share_bands=boolean_share_bands,
+        invariant_atol=invariant_atol,
+        numeric_nonzero_share_bands=numeric_nonzero_share_bands,
+    )
     failures: list[str] = []
     for column, details in summary["columns"].items():
         if details["nonfinite"]:

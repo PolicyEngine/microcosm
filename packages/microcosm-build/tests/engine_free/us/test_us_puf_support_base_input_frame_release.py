@@ -234,7 +234,9 @@ def _patch_step(
             builder, "us_wic_claim_signal_gate", lambda _frame: _PASSING_GATE
         )
         monkeypatch.setattr(
-            builder, "us_medicare_take_up_signal_gate", lambda _frame: _PASSING_GATE
+            builder,
+            "us_medicare_take_up_signal_gate",
+            lambda _frame, **_thresholds: _PASSING_GATE,
         )
     elif stage == builder.HOUSEHOLD_LOCATION_STAGE_NAME:
         monkeypatch.setattr(

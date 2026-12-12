@@ -43,6 +43,15 @@ from microcosm.build.us_runtime.sipp_vehicles import (
     with_us_sipp_vehicle_inputs,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+
+# The battery calls these at the thresholds us/gates.json declares.
+us_sipp_vehicles_signal_gate = at_declared_thresholds(
+    us_sipp_vehicles_signal_gate, "us_national_sipp_vehicles"
+)
+us_sipp_vehicles_summary = at_declared_thresholds(
+    us_sipp_vehicles_summary, "us_national_sipp_vehicles"
+)
 
 TIME_PERIOD = 2026
 

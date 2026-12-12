@@ -43,6 +43,12 @@ from microcosm.build.us_runtime.release_input_coverage import (
     us_release_reform_coverage_probes,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+
+# The battery calls these at the thresholds us/gates.json declares.
+us_form_4952_election_signal_gate = at_declared_thresholds(
+    us_form_4952_election_signal_gate, "us_national_form_4952_election"
+)
 
 
 class _ResolvedWeights:

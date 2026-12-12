@@ -48,6 +48,7 @@ import numpy as np
 import pandas as pd
 
 import microcosm.build.us_runtime.scf_education_debt as education_debt
+from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
 from microcosm.build.us_runtime.scf_education_debt import (
     SCF_2025_FULL_EXTRACT,
     SCF_2025_SUMMARY_EXTRACT,
@@ -1833,7 +1834,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             scf_education_debt_donor=donor,
             n_estimators=args.n_estimators,
         )
-        gate = us_scf_education_debt_signal_gate(frame)
+        gate = us_scf_education_debt_signal_gate(
+            frame, **us_declared_thresholds("us_national_scf_education_debt")
+        )
         host_fit = us_scf_education_debt_fit_table(frame)
         # The same draw, repeated for its record of the child shares moved in
         # households without an adult child. The check compares its weighted

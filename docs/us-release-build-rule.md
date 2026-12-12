@@ -282,8 +282,10 @@ A US national build and its certification are two steps (microcosm#1585 item
   build or its staging run, whose files a reopened run would start afresh.
 - **A failed release gate.** A build whose terminal gates fail still writes
   its H5, its calibration weights, its #568 weight evidence and its record,
-  so it can be evaluated, and exits with the same "Release gates failed" error
-  once its record is written, with exit status 3, so a driver can tell it from
+  so it can be evaluated, and exits with the gate battery's message (each
+  blocked entry's id and lines, and the battery report's path) followed by
+  the "Release gates failed" line, once its record is written, with exit
+  status 3, so a driver can tell it from
   a refusal or a crash and keep it. Certification at the certified tier
   refuses a record that carries release-gate failures and any build whose
   directory holds the #568 weight evidence, which only a failed build writes;
@@ -1324,8 +1326,8 @@ It differs from a full build in these ways:
   full build's default and a third of the sampled households, so every
   batched step runs in at least three batches. An explicit value above that
   third, or `0`, is refused.
-- Checks. 35 checks are recorded as information instead of failing the
-  build: the 25 whose verdict can change with about twenty times fewer
+- Checks. 34 checks are recorded as information instead of failing the
+  build: the 24 whose verdict can change with about twenty times fewer
   households, and the 10 whose dependence on the household count the code
   does not settle (the full-file value that decides them is not recorded).
   `US_SAMPLE_INFORMATIONAL_CHECKS` in the release tool lists them, each with
@@ -1348,8 +1350,8 @@ It differs from a full build in these ways:
   (`qrf_tail_register`, `export_input_mass`, `degenerate_input_register`,
   `ecps_parity_register`, `input_coverage_register` and
   `zero_support_preview`) hold only recorded checks. The recorded
-  reported-coverage vintage and input-mass reference results leave
-  `pre_solve_battery` for `pre_solve_battery_recorded_on_sample`, and the
+  reported-coverage vintage result leaves `pre_solve_battery` for
+  `pre_solve_battery_recorded_on_sample`, and the
   export re-grade of the reported-coverage vintage leaves
   `export_signal_regrades` for `export_signal_regrades_recorded_on_sample`.
   A check the dry run could not evaluate, or a QRF tail register it could
@@ -1381,8 +1383,8 @@ calibrate a sample under an ID that claims none. The release refuses any
 file under its `--out` as `--base-h5` (even beside
 `--export-input-mass-reference-h5`), `--selection-source-h5`,
 `--selection-source-manifest`, `--warm-start-calibration-npz`,
-`--ssi-take-up-prior-weight-basis`, `--input-mass-reference-h5`,
-`--export-input-mass-reference-h5` or `--incumbent-diagnostics`. The
+`--ssi-take-up-prior-weight-basis`, `--export-input-mass-reference-h5` or
+`--incumbent-diagnostics`. The
 preflight (`tools/preflight_us_release_gates.py`) refuses its H5 as
 `--export-input-mass-reference-h5`, and the probe
 (`tools/probe_us_post_export.py`) refuses its directories and files as the

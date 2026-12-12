@@ -15,6 +15,7 @@ Massachusetts tax formulas; this module only carries and validates the inputs.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from importlib.resources import files
 
 import numpy as np
@@ -81,16 +82,6 @@ US_CAPITAL_GAIN_DETAILS_OUTPUT_COLUMNS = (
 
 _BASE_ASEC_SUPPORT_CHANNEL = "asec"
 _PUF_TAX_DETAIL_SUPPORT_CHANNEL = "puf_tax_detail"
-_SIGNAL_BANDS = {
-    "long_term_capital_gains_on_collectibles": {
-        "overall": (0.00001, 0.005),
-        "puf": (0.00002, 0.01),
-    },
-    "unrecaptured_section_1250_gain": {
-        "overall": (0.0005, 0.03),
-        "puf": (0.001, 0.06),
-    },
-}
 
 
 def us_capital_gain_details_stage_spec() -> SourceStageSpec:
@@ -154,6 +145,7 @@ def _column_summary(
     *,
     entity: str,
     output: str,
+    signal_bands: Mapping[str, Mapping[str, tuple[float, float]]],
 ) -> dict[str, object]:
     table = frame.table(entity)
     values = pd.to_numeric(table[output], errors="coerce").to_numpy(dtype=np.float64)
@@ -165,7 +157,7 @@ def _column_summary(
         "positive_share": (
             float(weights[positive].sum()) / total_weight if total_weight > 0.0 else 0.0
         ),
-        "positive_share_band": list(_SIGNAL_BANDS[output]["overall"]),
+        "positive_share_band": list(signal_bands[output]["overall"]),
         "weighted_total": float((np.nan_to_num(values) * weights).sum()),
         "nonfinite": int(np.count_nonzero(~finite)),
         "negative": int(np.count_nonzero(finite & (values < 0.0))),
@@ -192,7 +184,9 @@ def _column_summary(
     return summary
 
 
-def us_capital_gain_details_summary(frame: Frame) -> dict[str, dict[str, object]]:
+def us_capital_gain_details_summary(
+    frame: Frame, *, signal_bands: Mapping[str, Mapping[str, tuple[float, float]]]
+) -> dict[str, dict[str, object]]:
     """Return weighted signal, support-channel, and validity diagnostics."""
 
     return {
@@ -200,16 +194,20 @@ def us_capital_gain_details_summary(frame: Frame) -> dict[str, dict[str, object]
             frame,
             entity="person",
             output="long_term_capital_gains_on_collectibles",
+            signal_bands=signal_bands,
         ),
         "unrecaptured_section_1250_gain": _column_summary(
             frame,
             entity="tax_unit",
             output="unrecaptured_section_1250_gain",
+            signal_bands=signal_bands,
         ),
     }
 
 
-def us_capital_gain_details_signal_gate(frame: Frame) -> GateResult:
+def us_capital_gain_details_signal_gate(
+    frame: Frame, *, signal_bands: Mapping[str, Mapping[str, tuple[float, float]]]
+) -> GateResult:
     """Require finite, nonnegative, source-aligned signal in both PUF leaves."""
 
     entity_outputs = {
@@ -229,7 +227,7 @@ def us_capital_gain_details_signal_gate(frame: Frame) -> GateResult:
             details={"missing": missing},
         )
 
-    summary = us_capital_gain_details_summary(frame)
+    summary = us_capital_gain_details_summary(frame, signal_bands=signal_bands)
     failures: list[str] = []
     for output, details in summary.items():
         if details["nonfinite"]:
@@ -258,7 +256,7 @@ def us_capital_gain_details_signal_gate(frame: Frame) -> GateResult:
             failures.append(f"{output} is missing the PUF tax-detail channel.")
         else:
             puf_share = float(puf["positive_share"])
-            puf_low, puf_high = _SIGNAL_BANDS[output]["puf"]
+            puf_low, puf_high = signal_bands[output]["puf"]
             if not (puf_low <= puf_share <= puf_high):
                 failures.append(
                     f"PUF {output} positive share {puf_share:.6f} outside "

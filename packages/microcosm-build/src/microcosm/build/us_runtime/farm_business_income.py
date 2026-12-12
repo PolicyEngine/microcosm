@@ -19,6 +19,7 @@ source-preserving support design never overwrites measured ASEC observations.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from importlib.resources import files
 
 import numpy as np
@@ -87,10 +88,6 @@ US_FARM_BUSINESS_INCOME_NONCONSTANT_PERSON_COLUMNS = (
 
 _OPERATIONS_OUTPUT, _RENT_OUTPUT = US_FARM_BUSINESS_INCOME_OUTPUT_COLUMNS
 _SOURCE_COLUMNS = ("E02100", "E27200")
-_NONZERO_SHARE_BANDS: dict[str, tuple[float, float]] = {
-    _OPERATIONS_OUTPUT: (0.0001, 0.20),
-    _RENT_OUTPUT: (0.00001, 0.20),
-}
 
 
 def us_farm_business_income_stage_spec() -> SourceStageSpec:
@@ -150,7 +147,9 @@ def derive_us_farm_business_income_from_puf(
     return result
 
 
-def us_farm_business_income_summary(frame: Frame) -> dict[str, object]:
+def us_farm_business_income_summary(
+    frame: Frame, *, nonzero_share_bands: Mapping[str, tuple[float, float]]
+) -> dict[str, object]:
     """Return signed, weighted, and support-channel signal diagnostics."""
 
     person = frame.table("person")
@@ -176,7 +175,7 @@ def us_farm_business_income_summary(frame: Frame) -> dict[str, object]:
                 if total_weight > 0.0
                 else 0.0
             ),
-            "nonzero_share_band": list(_NONZERO_SHARE_BANDS[output]),
+            "nonzero_share_band": list(nonzero_share_bands[output]),
             "positive_share": (
                 float(weights[positive].sum()) / total_weight
                 if total_weight > 0.0
@@ -222,7 +221,9 @@ def us_farm_business_income_summary(frame: Frame) -> dict[str, object]:
     return {"columns": columns}
 
 
-def us_farm_business_income_signal_gate(frame: Frame) -> GateResult:
+def us_farm_business_income_signal_gate(
+    frame: Frame, *, nonzero_share_bands: Mapping[str, tuple[float, float]]
+) -> GateResult:
     """Require finite signed signal on each source-backed support channel."""
 
     person = frame.table("person")
@@ -239,7 +240,9 @@ def us_farm_business_income_signal_gate(frame: Frame) -> GateResult:
             details={"missing": missing},
         )
 
-    summary = us_farm_business_income_summary(frame)
+    summary = us_farm_business_income_summary(
+        frame, nonzero_share_bands=nonzero_share_bands
+    )
     failures: list[str] = []
     columns = summary["columns"]
     for output in US_FARM_BUSINESS_INCOME_OUTPUT_COLUMNS:

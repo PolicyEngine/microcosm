@@ -71,12 +71,6 @@ _OUTPUT = US_SALT_REFUND_OUTPUT_COLUMNS[0]
 _BASE_ASEC_SUPPORT_CHANNEL = "asec"
 _PUF_TAX_DETAIL_SUPPORT_CHANNEL = "puf_tax_detail"
 
-# The pinned processed PUF donor has a 10.74% weighted positive person share
-# (13.58% at tax-unit grain).  The broad bounds reject a default-only column
-# and QRF smearing while allowing support sampling and composition changes.
-_OVERALL_POSITIVE_SHARE_BAND = (0.005, 0.20)
-_PUF_POSITIVE_SHARE_BAND = (0.01, 0.40)
-
 
 def us_salt_refund_income_stage_spec() -> SourceStageSpec:
     """Load and validate the shared PUF tax-detail stage declaration."""
@@ -127,7 +121,9 @@ def derive_us_salt_refund_income_from_puf(
     return result
 
 
-def us_salt_refund_income_summary(frame: Frame) -> dict[str, object]:
+def us_salt_refund_income_summary(
+    frame: Frame, *, overall_positive_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Return weighted signal, support-channel, and validity diagnostics."""
 
     person = frame.table("person")
@@ -140,7 +136,7 @@ def us_salt_refund_income_summary(frame: Frame) -> dict[str, object]:
         "positive_share": (
             float(weights[positive].sum()) / total_weight if total_weight > 0.0 else 0.0
         ),
-        "positive_share_band": list(_OVERALL_POSITIVE_SHARE_BAND),
+        "positive_share_band": list(overall_positive_share_band),
         "weighted_total": float((np.nan_to_num(values) * weights).sum()),
         "nonfinite": int(np.count_nonzero(~finite)),
         "negative": int(np.count_nonzero(finite & (values < 0.0))),
@@ -167,7 +163,17 @@ def us_salt_refund_income_summary(frame: Frame) -> dict[str, object]:
     return summary
 
 
-def us_salt_refund_income_signal_gate(frame: Frame) -> GateResult:
+# The gate takes ``overall_positive_share_band`` and
+# ``puf_positive_share_band`` from its entry in us/gates.json.
+# The pinned processed PUF donor has a 10.74% weighted positive person share
+# (13.58% at tax-unit grain).  The broad bounds reject a default-only column
+# and QRF smearing while allowing support sampling and composition changes.
+def us_salt_refund_income_signal_gate(
+    frame: Frame,
+    *,
+    overall_positive_share_band: tuple[float, float],
+    puf_positive_share_band: tuple[float, float],
+) -> GateResult:
     """Require finite, nonnegative, source-aligned SALT-refund signal."""
 
     person = frame.table("person")
@@ -182,7 +188,9 @@ def us_salt_refund_income_signal_gate(frame: Frame) -> GateResult:
             details={"missing": missing},
         )
 
-    summary = us_salt_refund_income_summary(frame)
+    summary = us_salt_refund_income_summary(
+        frame, overall_positive_share_band=overall_positive_share_band
+    )
     failures: list[str] = []
     if summary["nonfinite"]:
         failures.append(f"{_OUTPUT} nonfinite values: {int(summary['nonfinite'])}.")
@@ -213,7 +221,7 @@ def us_salt_refund_income_signal_gate(frame: Frame) -> GateResult:
             )
         else:
             puf_share = float(puf["positive_share"])
-            puf_low, puf_high = _PUF_POSITIVE_SHARE_BAND
+            puf_low, puf_high = puf_positive_share_band
             if not (puf_low <= puf_share <= puf_high):
                 failures.append(
                     f"PUF SALT-refund positive share {puf_share:.6f} outside "

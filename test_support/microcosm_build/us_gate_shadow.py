@@ -3,7 +3,8 @@
 Each US scope is evaluated by one build tool whose gate functions the
 bindings call through the tool's own globals, so the tests load the tools
 the way their own tests do: by path, without engines. The base builder's
-gates are the battery's; the other tools still run it in shadow.
+and the national release's gates are the battery's; the other tools still
+run it in shadow.
 """
 
 from __future__ import annotations
@@ -90,6 +91,12 @@ _HELPERS = frozenset(
         "_battery_gate",
         "_battery_gates",
         "_battery_frame_gate",
+        # The national release's sites, where the battery decides.
+        "_national_gate",
+        "_national_gates",
+        "_national_frame_gate",
+        "_national_batched_gate",
+        "_national_tail_survival",
         # The shadow sites.
         "shadow_gate",
         "shadow_failures",
@@ -152,7 +159,8 @@ def shadow_wiring(scope: str) -> list[tuple[str, str | None, str]]:
     of them. The gate reference names the function today's lambda calls at
     a shadow site, as a binding names it (``tool:<name>`` in the tool,
     ``<module>:<name>`` in a runtime module), when the site has one; a
-    battery site has none, since the battery's binding calls the gate.
+    battery site (the base builder's or the national release's) has none,
+    since the battery's binding calls the gate.
     """
 
     sites = _sites(us_gate_tool_path(scope), "tool")

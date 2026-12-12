@@ -1,6 +1,8 @@
 """Tests split from packages/microcosm-build/tests/test_us_workers_compensation.py."""
 
 # ruff: noqa: F403, F405
+import re
+
 from test_support.microcosm_build.us_workers_compensation import *
 
 
@@ -421,7 +423,12 @@ def test_release_promotion_plan_builders_and_probe_are_wired() -> None:
     # The base's gate battery runs the gate (microcosm#1585 item 11), in the
     # single-process and the checkpointed pipelines.
     assert support_builder.count('"us_base_workers_compensation"') == 2
-    assert "us_workers_compensation_signal_gate(" in fiscal_builder
+    # The national release's gate battery runs it at the base frame's site
+    # (microcosm#1585 item 11).
+    assert re.search(
+        r'_national_frame_gate\(\s*"us_national_workers_compensation",',
+        fiscal_builder,
+    )
     assert f'"{_OUTPUT}"' in cache_driver
 
 

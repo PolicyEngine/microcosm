@@ -424,26 +424,29 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    base before it writes, and the battery's report is in
    `base-out/gate_battery/`. The dry run grades every data-dependent
    register at base weights: exit 0 (clean) or 2 (at risk only) passes, and
-   exit 1, a certain failure, stops the run with `ROUTE_A_FAILED`. Beside
-   each of its checks it runs the same check from `gates.json` and records
-   every difference in a comparison file (`gate_battery_shadow/`); that
-   comparison never stops a run. A check whose stage the build doesn't run
-   is recorded as not run, so it is observed: the CPS educational-attainment
-   entry (`us_national_cps_educational_attainment`), for one, without
+   exit 1, a certain failure, stops the run with `ROUTE_A_FAILED`. The
+   build's checks before the solve are the ones `gates.json` declares for
+   it, which the gate battery decides: the dry run stops where a build
+   would stop, and its battery records every phase without stopping it, in
+   `release-dry-run.gate_battery/`. A check whose stage the build doesn't
+   run is `not_applicable` where `gates.json` names the argument that runs
+   it: the CPS educational-attainment entry
+   (`us_national_cps_educational_attainment`), for one, without
    `--cps-educational-attainment`.
 3. **Read the quick check** (minutes): the dry run's verdict is in
    `run-<12-character commit>/release-dry-run-sup/ACCEPTED`, the base's
    battery report in `base-out/gate_battery/us_base.gate_battery_report.json`,
-   and the dry run's comparison in
-   `release-dry-run.gate_battery_shadow/us_national.gate_battery_shadow_comparison.json`.
+   and the dry run's in
+   `release-dry-run.gate_battery/us_national.gate_battery_report.json`.
    Go on when the dry run passed, the base's report says `shippable`, and
-   the comparison records no difference, error or (before the solve)
-   unobserved check; otherwise send the evidence (below) to the release's
-   owner and wait. A failure an allow flag waived still ships: the report
-   records it `failed` and lists its entry under `waivers`, so `shippable`
-   beside a waiver is expected. The driver passes the base no allow flag,
-   so a base it builds lists none. The script in
-   [Reading the quick check](#reading-the-quick-check) applies these rules.
+   the dry run's report records both phases before the solve with every
+   check of theirs evaluated (none `evidence_absent`); otherwise send the
+   evidence (below) to the release's owner and wait. A failure an allow flag
+   waived still ships: the base's report records it `failed` and lists its
+   entry under `waivers`, so `shippable` beside a waiver is expected. The
+   driver passes the base no allow flag, so a base it builds lists none. The
+   script in [Reading the quick check](#reading-the-quick-check) applies
+   these rules.
 4. **Build** (about 7 to 9 hours): `bash tools/route_a/route_a.sh`. It keeps
    the accepted base, preflight and dry run, and runs calibration, the export
    and the build's checks. If a stage stops, `ROUTE_A_FAILED` in `RUN_ROOT`
@@ -485,10 +488,9 @@ prints `QUICK CHECK CLEAN` or `QUICK CHECK FOUND` with what it found. The base's
 battery report must be shippable and not blocked. A failure an allow flag
 waived is recorded `failed`, listed under the report's `waivers`, and still
 ships, so the script prints each waived entry with its status and does not
-count it as a problem. The dry run's comparison is
-a run that stops on purpose: no difference or error, `preflight` and
-`assembled` among its recorded phases, and no check of those two phases
-unobserved.
+count it as a problem. The dry run's report is of a run that stops on
+purpose: `preflight` and `assembled` among its recorded phases, and no check
+of those two phases without an outcome.
 
 ```bash
 ( . tools/route_a/route_a.env && C=$(git -C "$MAIN" rev-parse "$COMMIT^{commit}") && cd "$RUN_ROOT/run-${C:0:12}" && "$PYTHON" - "$MAIN" "$C" <<'EOF'
@@ -515,19 +517,16 @@ base = read("base-out/gate_battery/us_base.gate_battery_report.json")
 if base and (base.get("shippable") is not True or base.get("blocked_at_phase") is not None):
     problems.append(f"base gate battery: not shippable (blocked at {base.get('blocked_at_phase')})")
 waived = base.get("waivers") or {}
-dry = read("release-dry-run.gate_battery_shadow/us_national.gate_battery_shadow_comparison.json")
-for key in ("differences", "shadow_errors"):
-    if dry.get(key):
-        problems.append(f"dry run shadow {key}: {dry[key]}")
+dry = read("release-dry-run.gate_battery/us_national.gate_battery_report.json")
 manifest = "packages/microcosm-build/src/microcosm/build/us/gates.json"
 shown = subprocess.run(["git", "-C", main, "show", f"{commit}:{manifest}"], capture_output=True, text=True, check=True)
 phase = {gate["id"]: gate["phase"] for gate in json.loads(shown.stdout)["gates"]}
 before_solve = ("preflight", "assembled")
-if dry and not set(before_solve) <= set(dry.get("phases_recorded") or ()):
-    problems.append(f"dry run shadow phases_recorded: {dry.get('phases_recorded')}")
-unseen = [entry for entry in dry.get("not_observed") or () if phase.get(entry) in before_solve]
+if dry and not set(before_solve) <= set(dry.get("phases_evaluated") or ()):
+    problems.append(f"dry run gate battery phases_evaluated: {dry.get('phases_evaluated')}")
+unseen = [entry for entry, row in (dry.get("gates") or {}).items() if phase.get(entry) in before_solve and row.get("status") == "evidence_absent"]
 if unseen:
-    problems.append(f"dry run shadow, not observed before the solve: {unseen}")
+    problems.append(f"dry run gate battery, not evaluated before the solve: {unseen}")
 print(f"dry run of the build's checks: {verdict}")
 for entry, flags in sorted(waived.items()):
     status = base.get("gates", {}).get(entry, {}).get("status")

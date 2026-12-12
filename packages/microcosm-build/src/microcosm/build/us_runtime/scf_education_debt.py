@@ -675,10 +675,6 @@ _OPTIONAL_PARTNER_COLUMN = "PECOHAB"
 #: Age from which a CPS child of the reference person or partner is an adult.
 _ADULT_AGE = 18.0
 
-#: Weighted share of households holding federal education debt allowed by the
-#: signal gate. The SCF 2025 share holding any education debt is 19.9%.
-_BORROWER_HOUSEHOLD_SHARE_BAND = (0.08, 0.35)
-
 
 # --------------------------------------------------------------------------- #
 # Source files                                                                  #
@@ -2466,7 +2462,9 @@ def us_scf_education_debt_fit_table(
     )
 
 
-def us_scf_education_debt_summary(frame: Frame) -> dict[str, object]:
+def us_scf_education_debt_summary(
+    frame: Frame, *, borrower_household_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Weighted signal and consistency diagnostics for the four columns."""
 
     person = frame.table("person")
@@ -2476,7 +2474,7 @@ def us_scf_education_debt_summary(frame: Frame) -> dict[str, object]:
         "household_income_columns_present": [
             c for c in _RECIPIENT_HOUSEHOLD_INCOME_COLUMNS if c in person.columns
         ],
-        "borrower_household_share_band": list(_BORROWER_HOUSEHOLD_SHARE_BAND),
+        "borrower_household_share_band": list(borrower_household_share_band),
     }
     if len(present) != len(US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS):
         return summary
@@ -2543,10 +2541,18 @@ def us_scf_education_debt_summary(frame: Frame) -> dict[str, object]:
     return summary
 
 
-def us_scf_education_debt_signal_gate(frame: Frame) -> GateResult:
+# The gate takes ``borrower_household_share_band`` from its entry in
+# us/gates.json.
+# Weighted share of households holding federal education debt allowed by the
+# signal gate. The SCF 2025 share holding any education debt is 19.9%.
+def us_scf_education_debt_signal_gate(
+    frame: Frame, *, borrower_household_share_band: tuple[float, float]
+) -> GateResult:
     """Require finite, nonnegative, nonconstant and coherent education debt."""
 
-    summary = us_scf_education_debt_summary(frame)
+    summary = us_scf_education_debt_summary(
+        frame, borrower_household_share_band=borrower_household_share_band
+    )
     missing = sorted(
         set(US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS) - set(summary["present_columns"])
     )
@@ -2587,7 +2593,7 @@ def us_scf_education_debt_signal_gate(frame: Frame) -> GateResult:
             "federal balance."
         )
     share = float(summary["borrower_household_share"])
-    low, high = _BORROWER_HOUSEHOLD_SHARE_BAND
+    low, high = borrower_household_share_band
     if not low <= share <= high:
         failures.append(
             f"federal education-debt household share {share:.3f} outside "

@@ -20,6 +20,7 @@ import h5py
 import numpy as np
 import pandas as pd
 
+from microcosm.build.gate_battery import EvidenceContext
 from microcosm.calibrate import score_targets
 from microcosm.calibrate.diagnostics import write_calibration_diagnostics
 from microcosm.calibrate.solve import CalibrationResult
@@ -428,9 +429,17 @@ def score_frame(
     )
     target_specs = target_registry.specs
 
-    target_profile_gate = release.target_profile_coverage_gate(
-        target_specs,
-        release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
+    # The release's gates, through the gate battery's bindings.
+    target_profile_gate = release._national_gate_verdict(
+        "us_national_target_profile_coverage",
+        EvidenceContext(
+            artifacts={
+                "target_specs": target_specs,
+                "target_coverage_requirements": (
+                    release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS
+                ),
+            }
+        ),
     )
     legacy_h5_layout: dict[str, object] = {}
     if legacy_pe_flat_h5:
@@ -445,11 +454,16 @@ def score_frame(
     base_frame, base_population_repair = release._with_base_population_mass_repair(
         base_frame
     )
-    base_population_gate = release._base_population_scale_gate(
-        base_frame,
-        mass_repair=base_population_repair,
+    base_population_gate = release._national_gate_verdict(
+        "us_national_base_population_scale",
+        EvidenceContext(
+            frame=base_frame,
+            artifacts={"base_population_mass_repair": base_population_repair},
+        ),
     )
-    health_input_gate = release._health_input_signal_gate(base_frame)
+    health_input_gate = release._national_gate_verdict(
+        "us_national_health_input", EvidenceContext(frame=base_frame)
+    )
     target_materialization_cache_context = (
         {
             "base_dataset_sha256": release._sha256(h5),

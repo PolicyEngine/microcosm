@@ -375,7 +375,7 @@ def test_signal_gate_requires_exact_asec_and_nondefault_integer_both_channels() 
 
 def test_signal_gate_derives_legacy_asec_puf_roster_and_constraint_scope() -> None:
     frame = _gate_frame()
-    summary = module.us_weeks_unemployed_summary(frame)
+    summary = us_weeks_unemployed_summary(frame)
 
     assert summary["channel_roster"] == ["asec", "puf_tax_detail"]
     assert summary["source_rows"] == 1_000

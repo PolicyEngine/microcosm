@@ -16,6 +16,10 @@ consumers, writers and file names:
 2. ``qrf_tail_concentration``: the terminal QRF tail gate and register
    (``_qrf_tail_concentration_gate``, ``_qrf_tail_gate_lines``), which the
    release runs on the export frame just before the write.
+
+Both gates run through their gate battery bindings
+(``_national_gate_value``), with the thresholds the release's battery
+measures with.
 3. ``take_up_participation``: ``us_take_up_participation_diagnostics`` and the
    stale count-calibrated check ``_main`` raises on.
 4. ``reform_coverage_smoke``: the release's smoke consumer on the
@@ -2305,8 +2309,11 @@ class ExportProbe:
 
     def _stored_inputs(self) -> dict[str, Any]:
         builder = self.builder
-        failures, details = builder._stored_input_gate_failures(
-            self.frame, stage="export frame"
+        failures, details = builder._national_gate_value(
+            "us_national_stored_inputs",
+            builder.EvidenceContext(
+                frame=self.frame, artifacts={"stored_inputs_stage": "export frame"}
+            ),
         )
         self._add(
             "stored_inputs",
@@ -2347,8 +2354,11 @@ class ExportProbe:
         )
 
         def evaluate(frame) -> dict[str, Any]:
-            gate, surface = builder._qrf_tail_concentration_gate(
-                frame, reviewed_exclusions=register
+            gate, surface = builder._national_gate_value(
+                "us_national_qrf_tail_concentration",
+                builder.EvidenceContext(
+                    frame=frame, artifacts={"qrf_tail_reviewed_exclusions": register}
+                ),
             )
             mismatch = builder._qrf_tail_register_mismatch(register, gate)
             # The release's own terminal lines (no --allow-qrf-tail-concentration).

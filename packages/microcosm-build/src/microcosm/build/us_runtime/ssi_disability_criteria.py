@@ -262,7 +262,6 @@ _RECIPIENT_DIVIDEND_COMPONENT_COLUMNS = (
     "qualified_dividend_income",
     "non_qualified_dividend_income",
 )
-_TRUE_SHARE_BAND = (0.001, 0.25)
 _OBSERVED_ALLOCATION_VALUES = frozenset((0, 1, 9))
 
 _PINNED_DECEMBER_ROWS = 39_513
@@ -1154,7 +1153,9 @@ def with_us_ssi_disability_criteria(
     )
 
 
-def us_ssi_disability_criteria_summary(frame: Frame) -> dict[str, object]:
+def us_ssi_disability_criteria_summary(
+    frame: Frame, *, true_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Return weighted incidence, channel signal, and source-anchor diagnostics."""
 
     person = frame.table("person")
@@ -1232,7 +1233,7 @@ def us_ssi_disability_criteria_summary(frame: Frame) -> dict[str, object]:
         "weighted_true_share": float(weights[positive].sum()) / total_weight,
         "weighted_true_total": float(weights[positive].sum()),
         "weighted_false_total": float(weights[boolean & ~positive].sum()),
-        "true_share_band": list(_TRUE_SHARE_BAND),
+        "true_share_band": list(true_share_band),
         "unique_count": int(pd.Series(values[finite]).nunique()),
         "missing_or_nonfinite_count": int((~finite).sum()),
         "invalid_boolean_count": int((finite & ~boolean).sum()),
@@ -1243,7 +1244,9 @@ def us_ssi_disability_criteria_summary(frame: Frame) -> dict[str, object]:
     }
 
 
-def us_ssi_disability_criteria_signal_gate(frame: Frame) -> GateResult:
+def us_ssi_disability_criteria_signal_gate(
+    frame: Frame, *, true_share_band: tuple[float, float]
+) -> GateResult:
     """Require a valid, nonconstant signal in ASEC and PUF support channels."""
 
     person = frame.table("person")
@@ -1254,7 +1257,7 @@ def us_ssi_disability_criteria_signal_gate(frame: Frame) -> GateResult:
             failures=(f"person column missing: {_OUTPUT!r}.",),
             details={"missing": [_OUTPUT]},
         )
-    summary = us_ssi_disability_criteria_summary(frame)
+    summary = us_ssi_disability_criteria_summary(frame, true_share_band=true_share_band)
     failures: list[str] = []
     if summary["missing_or_nonfinite_count"]:
         failures.append(

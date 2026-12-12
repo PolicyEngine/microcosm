@@ -1498,7 +1498,6 @@ def test_pre_solve_lines_are_the_head_of_the_release_gate_failures(builder) -> N
         "pregnancy_gate",
         "reported_coverage_vintage_gate",
         "snap_discretionary_exemption_gate",
-        "input_mass_reference_gate",
         "degenerate_input_gate",
         "ecps_parity_gate",
     )
@@ -1623,7 +1622,6 @@ def _release_dry_run_checks(builder, tail_frame, monkeypatch, *extra_args):
         ],
         early_terminal_gate_failures=early,
         pre_solve_gates={"pregnancy_gate": failing_pregnancy},
-        input_mass_reference_gate=None,
         degenerate_input_gate=GateResult(
             name="degenerate_input_signal",
             passed=True,
@@ -1774,7 +1772,6 @@ def test_release_dry_run_checks_evidence_tier_missing_register_and_l0(
         target_specs=[],
         early_terminal_gate_failures=[],
         pre_solve_gates={},
-        input_mass_reference_gate=None,
         degenerate_input_gate=GateResult(name="degenerate_input_signal", passed=True),
         ecps_parity_gate=GateResult(name="parity", passed=True),
     )
@@ -1878,7 +1875,6 @@ def test_evidence_tier_never_owns_a_refusal_made_before_the_solve(
                 target_specs=[],
                 early_terminal_gate_failures=early,
                 pre_solve_gates={},
-                input_mass_reference_gate=None,
                 degenerate_input_gate=failing,
                 ecps_parity_gate=GateResult(name="parity", passed=True),
                 evidence_owner_patterns=owners,
@@ -2206,9 +2202,6 @@ def _sample_dry_run_checks(
             ),
             **(pre_solve_gates or {}),
         },
-        input_mass_reference_gate=GateResult(
-            name="input_mass_reference", passed=False, failures=("mass fixture",)
-        ),
         degenerate_input_gate=GateResult(
             name="degenerate_input_signal",
             passed=False,
@@ -2231,7 +2224,7 @@ def _sample_dry_run_checks(
 def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
     builder, tail_frame, monkeypatch
 ) -> None:
-    """A sample build records 35 checks as information instead of failing on
+    """A sample build records 34 checks as information instead of failing on
     them; its dry run still grades them and keeps every verdict and line, but
     marks them SKIPPED, so its exit code reflects only the checks that fail a
     sample build."""
@@ -2258,8 +2251,8 @@ def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
         ), name
     for name in ("stored_inputs", "spm_composition", "not_previewable"):
         assert sampled[name] == full[name], name
-    # The pre-solve group mixes the two: the reported-coverage vintage and
-    # input-mass reference lines move to a group of their own.
+    # The pre-solve group mixes the two: the reported-coverage vintage
+    # lines move to a group of their own.
     assert full["pre_solve_battery"].status == "FAIL"
     assert sampled["pre_solve_battery"].status == "PASS"
     recorded_pre_solve = sampled["pre_solve_battery_recorded_on_sample"]
@@ -2273,11 +2266,11 @@ def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
 def test_a_sample_dry_run_fails_on_the_checks_a_sample_build_fails_on(
     builder, tail_frame, monkeypatch
 ) -> None:
-    """Every check outside the recorded 35 counts in a sample build's dry run
+    """Every check outside the recorded 34 counts in a sample build's dry run
     as in a full build's."""
 
     # An early failure of a check a sample build enforces (hours worked is
-    # not among the recorded 35).
+    # not among the recorded 34).
     early = ["Hours-worked signal failed: fixture early failure"]
     checks = _sample_dry_run_checks(
         builder,
@@ -2319,7 +2312,7 @@ def test_a_sample_dry_run_report_names_the_sample_and_its_recorded_checks(
         ]
     )
     recorded = builder._SampleInformationalChecks(enabled=True)
-    recorded.fails(
+    recorded.note(
         "us_national_qbi_inputs",
         GateResult(name="qbi_inputs", passed=False, failures=("qbi fixture",)),
     )
