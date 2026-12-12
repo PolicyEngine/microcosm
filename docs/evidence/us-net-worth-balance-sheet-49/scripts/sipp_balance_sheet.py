@@ -13,6 +13,7 @@ same basis as the SCF 2022 columns scf_load.load() returns.
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 import numpy as np
@@ -20,10 +21,10 @@ import pandas as pd
 
 sys.path.insert(0, "/Users/maxghenis/reviews/net-worth-components/scripts")
 
-SIPP = (
-    "/Users/maxghenis/.cache/huggingface/hub/models--PolicyEngine--policyengine-us-data/"
-    "snapshots/21280dca5995e978d706740a8a4b9b7860cfd7b6/pu2023.csv"
-)
+# The SIPP 2023 public-use file the build pins as its asset donor, pu2023.csv
+# at revision 21280dca5995e978d706740a8a4b9b7860cfd7b6
+# (SIPP_2023_FINANCIAL_ASSET_DONOR_REVISION); the run read a local cached copy.
+SIPP = os.environ["SIPP_PU2023_CSV"]
 ASSET = [
     "THVAL_BANK",
     "THVAL_STMF",

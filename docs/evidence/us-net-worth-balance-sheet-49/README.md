@@ -55,7 +55,7 @@ python $S/eaedc_subgraph.py $R/eaedc_subgraph.json
 python -I $S/engine_readers.py $R/engine_readers.json
 python $S/equity_readers.py $R/equity_readers.json
 python $S/property_value_consumers.py $R/property_value_consumers.json
-python $S/sipp_balance_sheet.py $R/sipp_balance_sheet.json
+SIPP_PU2023_CSV=<path to pu2023.csv> python $S/sipp_balance_sheet.py $R/sipp_balance_sheet.json
 python $S/release_liquid_vs_nw.py <release h5> $R/release_liquid_vs_nw.json
 # From scripts/
 python release_replay.py $R/release_replay.json 0 1
@@ -68,3 +68,4 @@ python release_control.py $R/release_control.json 0 1 2 3 4
 - `release_control.py`'s docstring calls the gap between the control and the release's own draw the weight-selection effect. The control also differs from that draw in the child count, two public-pension inputs the release file lacks (read as 0) and the code and libraries it ran with; the note's Measurements section says what the replay can separate.
 - `scf_identities_output.txt` line 11 says to divide by 5. Do not: the extract's `wgt` already sums to 131.3M families over all five implicates (the file's last line), so the totals it prints are population totals ($139.1T net worth).
 - `sipp_balance_sheet.py` first ran on 2026-12-10 with its three `*_eq_person_sum` checks and its medical-debt check reading the reference person's own fields instead of the household sums it joins, and with the SIPP side of its bins labelled production leaves. The receipt here is the corrected script's rerun at `28f2170172` on 2026-12-12. The four corrected checks change: the bank, stock-and-fund and bond recodes miss their members' sums by over $1 for 0.56%, 0.07% and 0.03% of households, where the first run's comparison with one person's figure gave 55%, 13% and 4%, and unsecured debt plus medical debt misses for 0.13% instead of 5.1%. The bins' definition string changes too. It adds `households_checked`, the medical-debt check on the reference person's own figure (5.1%), and non-liquid wealth by the reference person's own liquid holdings; every other value is unchanged.
+- `sipp_balance_sheet.py` ran with the cached file's absolute path written into the script. That path names the retired data package's Hugging Face repository, which the repo's live-tree check forbids, so the copy here reads the same path from `SIPP_PU2023_CSV`. Nothing else in the script changed.
