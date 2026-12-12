@@ -140,14 +140,15 @@ PINNED_REGISTERS = {
 #: two Table 4.3 rows) and five more pairs (in place of five Historic Table 2
 #: US rows). No count moves; the state, band and district rows of the seven
 #: quantities take the level of their Table 1.4 rows.
-#: Measured again for the merge of microcosm#880 (microcosm#1610) on its feed,
-#: Chronicle 00151520 with the household-type and filing-status pairs (27,339
-#: and 27,469 before): 74 rows more under each flag set. 22 are the merge's:
-#: the 8 national ACS household-type rows and the 16 Table 1.3 cells come in,
-#: and the 2 Historic Table 2 US credit rows that Table 1.3 supersedes go out.
-#: 52 are the SNAP persons rows of microcosm#1843 (1 US, 51 state), which these
-#: pins never counted: the compile refused them until their state rows declared
-#: their relation to the US row (``us/cross_grain_declarations.json``).
+#: Measured again for the FNS average monthly SNAP persons of microcosm#1850
+#: (27,339 and 27,469 before): its 51 state rows and its US row join under
+#: each flag set, tied by the subset relation that
+#: ``us/cross_grain_declarations.json`` declares for them.
+#: Measured again for the household-type and filing-status targets of
+#: microcosm#880 (27,391 and 27,521 before), on its feed, Chronicle 00151520
+#: with their pairs: 22 rows more under each flag set. The 8 national ACS
+#: household-type rows and the 16 Table 1.3 cells come in, and the 2 Historic
+#: Table 2 US credit rows that Table 1.3 supersedes go out.
 PINNED_COMPILES = {
     "unaged": (
         27_413,

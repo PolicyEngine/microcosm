@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 33320
+EXPECTED_AUTHORED_FIELD_COUNT = 33375
 EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18939
-EXPECTED_CONFIGURATION_FIELD_COUNT = 52259
+EXPECTED_CONFIGURATION_FIELD_COUNT = 52314
 
 
 class FieldUsageError(AssertionError):
@@ -480,10 +480,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
-    "source_stages": (
-        1983,
-        "b644142b2a03c6804f84a0cd063e5004b7e54b73d9c1ac63744d6ffd35c29abf",
-    ),
+    "source_stages": (1992, '936cd28382d12cdd9064488218742cbb41a1c5d7544aed1b4d0eabd22963dae6'),
     "spine_assembly_household_mass_shares": (
         2,
         "2ef5d8ca4955d8fa99c723192e4cd948adfc5cb6d05b0c1edef1e28d110cdb2f",
@@ -500,10 +497,7 @@ _PINS: dict[str, tuple[int, str]] = {
         7,
         "cf0000464013118955571dac2691d4cc1b900c97c6570349b489678cdf937649",
     ),
-    "spine_pipeline_contract": (
-        88,
-        "ae011455154bae0df3913ca9a056058a909d913439b292cb46c11f63c7d0d9a3",
-    ),
+    "spine_pipeline_contract": (148, '0096fbfaa213bed8205f3fed547ff5ff273d76795bd3fdb75dbe0b115620e0ae'),
     "spine_sampling": (
         17,
         "29c6c1b3243e178783e7ab139993ba3a9b42d62edd4e9e4e1f3b28688daf2c6d",
@@ -528,10 +522,7 @@ _PINS: dict[str, tuple[int, str]] = {
         404,
         "3706fdf207bed33d91da6120c0d22026b6084cad50ae26d48a9853d32a083736",
     ),
-    "target_sets": (
-        223,
-        "bedefc3c5d267367b0d7b8ee4a65a5c5fd2ced77b11e76d8dc4f20677699914b",
-    ),
+    "target_sets": (209, '8b1112ac316449dccd6ef407615c08a1458cc2e4f0a5996ef766f245e6234289'),
     "vintage_records": (
         120,
         "825b4ab09602353fc4d6c24b6f7654f7582502c7acf963b7ff6c117b07208eb4",

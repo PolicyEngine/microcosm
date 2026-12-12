@@ -12,7 +12,10 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
+import shutil
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,6 +23,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from test_support.git_repositories import NO_BACKGROUND_MAINTENANCE
 from tools import refresh_axiom_input_surface as refresh
 
 _STAND_IN = """\
@@ -123,6 +127,47 @@ def _rulespec_root(tmp_path: Path) -> Path:
     module.parent.mkdir(parents=True)
     module.write_bytes(_MODULE_TEXT)
     return tmp_path / "rulespec"
+
+
+def test_verify_rulespec_tree_ignores_inherited_git_dir(tmp_path, monkeypatch) -> None:
+    repo = _rulespec_root(tmp_path)
+    archive = shutil.copytree(repo, tmp_path / "archive")
+    bystander = tmp_path / "bystander"
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *NO_BACKGROUND_MAINTENANCE, *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    git("init", "--quiet")
+    git("add", ".")
+    git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "-m",
+        "fixture",
+    )
+    commit = git("rev-parse", "HEAD")
+    git("init", "--quiet", str(bystander))
+
+    monkeypatch.setenv("GIT_DIR", str(bystander / ".git"))
+    before = os.environ.copy()
+    assert refresh.verify_rulespec_tree(archive, repo, commit) == 1
+    (archive / "nz" / "m.yaml").write_bytes(_MODULE_TEXT + b"!")
+    with pytest.raises(refresh.SurfaceError, match=r"changed \['nz/m\.yaml'\]"):
+        refresh.verify_rulespec_tree(archive, repo, commit)
+    # Keep environment values out of pytest's assertion output.
+    unchanged = os.environ == before
+    assert unchanged
 
 
 def _snapshot(tmp_path: Path, artifact: dict) -> dict:

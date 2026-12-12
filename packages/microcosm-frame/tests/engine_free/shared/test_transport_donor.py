@@ -87,6 +87,22 @@ def _fake_donor(monkeypatch, tmp_path, tables):
     return read_populace_us_donor(path, **_pin(path))
 
 
+@pytest.mark.parametrize(
+    "column", ["pre_subsidy_rent", "home_mortgage_interest", "real_estate_taxes"]
+)
+@pytest.mark.parametrize("cost", [np.inf, -np.inf, 1 + 2j])
+def test_reader_refuses_infinite_or_complex_household_costs(
+    tmp_path, monkeypatch, column, cost
+):
+    tables = _tables()
+    person = tables["person"]
+    costs = np.zeros(len(person), dtype=type(cost))
+    costs[0] = cost
+    person[column] = costs
+    with pytest.raises(ValueError, match=column):
+        _fake_donor(monkeypatch, tmp_path, tables)
+
+
 def test_synthetic_donor_matches_decode_and_exact_fixture(tmp_path, monkeypatch):
     raw = _tables()
     path = tmp_path / "synthetic.h5"
