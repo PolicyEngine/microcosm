@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 5212d384f28b947a91aa6210da3ecee032f9dad2c25ff40f90125a60e4f39c01
+  sha256: 3b6d5afa43fabb8d7f931f85d5525e7ce2410ac19b8894099e006767331d52f1
 stage_manifest:
   version: 1
   country: us
@@ -1219,10 +1219,15 @@ stages:
     one_source_per_household: true
     seed_from_build_config: true
     period_in_seed: true
+    sipp_required_when: household_reports_snap
+    notes: A household with any SPM unit reporting SNAP at this stage (a member's SPM_SNAPSUB > 0) takes
+      the SIPP vector whatever its coin (microcosm#1712); the seeded coin over the sorted household ids
+      decides the rest. The blend audit digests each person's household, the leaf carrier, its SNAP report
+      and source, and the leaves (assignment_sha256, microcosm#49).
   - kind: head_carry
     from_entity: household
     to_entity: person
-    condition: is_household_head
+    condition: lowest_line_number_member
     outputs:
     - bank_account_assets
     - bond_assets
@@ -1522,21 +1527,22 @@ stages:
   - federal_parent_plus_loan_balance
   - federal_student_loan_graduate_share
   notes: 'Microcosm #374 restores the retired 50/50 SIPP/SCF financial-asset blend: a seeded recipient-household
-    draw selects one complete three-leaf vector, and the household''s lowest-line-number member (main''s
-    reference-person rule) carries it while all other people receive zero. The SIPP mapping matches archived
-    commit 42ed5d45''s final 13-predictor asset QRF, while the explicitly requested immutable pu2023.csv
-    artifact replaces that commit''s later pu2024 default. The full SCF joins all five implicates to the
-    summary extract on (y1, yy1). Household net_worth is the signed sum of a drawn balance sheet (microcosm#49):
-    after the blend picks the liquid leaves, one chained SCF QRF draws the 14 other components of the
-    summary extract''s networth identity, conditioned on the householder''s nine asset predictors, the
-    household''s owner flag, the householder''s SPM-unit mortgage flag and the household''s blended liquid
-    leaves; a non-owner gets no home value or mortgage and an owner without a mortgage gets no mortgage.
-    The householder is the CPS P_SEQ == 1 person marked is_household_head (the relationship-inputs stage
-    writes it on the CPS arm), who is not always on line 1; a frame without that column falls back to
-    the lowest line number, and the build''s gate refuses a sheet drawn that way. A null or unknown tenure
-    is refused. The networth terms are fully imputed signed dollars, not missing-data codes, so the stage-level
-    replace_sentinels step (not-applicable or missing fields) leaves them as reported, and their own step
-    reads them without replacement. The stage writes home_equity on the householder and household_business_assets_equity
+    draw selects one complete three-leaf vector (a household reporting SNAP always takes the SIPP vector,
+    microcosm#1712), and the household''s lowest-line-number member (main''s reference-person rule) carries
+    it while all other people receive zero. The SIPP mapping matches archived commit 42ed5d45''s final
+    13-predictor asset QRF, while the explicitly requested immutable pu2023.csv artifact replaces that
+    commit''s later pu2024 default. The full SCF joins all five implicates to the summary extract on (y1,
+    yy1). Household net_worth is the signed sum of a drawn balance sheet (microcosm#49): after the blend
+    picks the liquid leaves, one chained SCF QRF draws the 14 other components of the summary extract''s
+    networth identity, conditioned on the householder''s nine asset predictors, the household''s owner
+    flag, the householder''s SPM-unit mortgage flag and the household''s blended liquid leaves; a non-owner
+    gets no home value or mortgage and an owner without a mortgage gets no mortgage. The householder is
+    the CPS P_SEQ == 1 person marked is_household_head (the relationship-inputs stage writes it on the
+    CPS arm), who is not always on line 1; a frame without that column falls back to the lowest line number,
+    and the build''s gate refuses a sheet drawn that way. A null or unknown tenure is refused. The networth
+    terms are fully imputed signed dollars, not missing-data codes, so the stage-level replace_sentinels
+    step (not-applicable or missing fields) leaves them as reported, and their own step reads them without
+    replacement. The stage writes home_equity on the householder and household_business_assets_equity
     and household_other_real_estate_equity; the residence value, vehicle, education-debt and residual
     terms stay inside net_worth, because the vehicle, student-loan and PUF mortgage stages own those inputs
     and the residual terms have no PolicyEngine-US variable. Archived commit 42ed5d45 instead drew networth
