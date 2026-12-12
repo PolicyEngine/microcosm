@@ -483,8 +483,8 @@ EXPECTED_HASHES = {
     # Counting a head's own children within person_household_id, not PH_SEQ,
     # moves both again: scf_wealth's and scf_auto_loans' attested bytes change,
     # and so do their draws for households whose PH_SEQ repeats.
-    "seed_map": 'cc310e7940101daf898b7d4f679fa2ae5f87687b6e58d5738b0dd863ce5c23a6',
-    "seed_protocol": '5059af0c9a6658bc53078cf5fec16d99ceb2f252629eef865f25b3e345aa37b5',
+    "seed_map": '2bda8acde1a7fa42593d42dba2674cb2dbd1fd6ea8be608070d66e2d4e35e240',
+    "seed_protocol": 'd4c261ff1c772cd1acba710fe4b8b5e9f6f06a396258bb57da545980e4888148',
     "source_manifest": 'd1f361305e1ee562eb861c4ddb61deb7a6a2ddd3673096f1f3add642141adafb',
     "take_up": 'a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
