@@ -97,6 +97,7 @@ __all__ = [
     "RELEASE_ROLES",
     "REQUIRED_RELEASE_FILES",
     "RETIRED_BUILD_FIELDS",
+    "TRANSPORT_DONOR_EVIDENCE_RELEASES",
     "US_ANNUAL_BASE_DATASET_FILES",
     "US_ANNUAL_BASE_RELEASES",
     "US_ANNUAL_RELEASE_ID",
@@ -319,6 +320,12 @@ def is_us_release(release_id: str) -> bool:
 BE_RELEASES: frozenset[str] = frozenset(
     {"microcosm-be-2025-national", "microcosm-be-2026-national"}
 )
+#: Draft publication-only policy (#2043), independent of folder claims.
+#: Registration owners enable exact identities only after producer binding and
+#: legacy-route migration are reviewed. BE's existing IDs also serve graphless
+#: builds; do not silently enable them. This does not register any release.
+#: See docs/release-donor-evidence-draft.md.
+TRANSPORT_DONOR_EVIDENCE_RELEASES: frozenset[str] = frozenset()
 #: The files BE's release contract adds to the base set
 #: (``microcosm/build/be/release_contract.json`` in the build shard, which
 #: this shard cannot import), each by the artifact key a BE build declares it
