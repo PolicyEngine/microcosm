@@ -8,8 +8,10 @@ import hashlib
 import importlib.util
 import json
 import math
+import os
 import shlex
 from functools import lru_cache
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -1739,6 +1741,17 @@ def test_a_pinned_county_facts_run_parses(tmp_path) -> None:
 
 
 _NYC = (36005, 36047, 36061, 36081, 36085)
+_NY_COUNTIES = range(36001, 36124, 2)
+_DTF_RECORD_SET_PREFIX = "ny_dtf.ty2024.pit_summary_dataset_2.full_year_resident."
+_DTF_RANGES_BY_HT2_LOWER = {
+    200_000: ("200000_to_249999", "250000_to_499999"),
+    500_000: ("500000_to_999999",),
+    1_000_000: ("1000000_and_over",),
+}
+_HT2_DTF_MEASURES = {
+    "return_count": "return_count",
+    "adjusted_gross_income": "federal_adjusted_gross_income",
+}
 
 
 def _ny_band_parents(parent_value=1000.0):
@@ -1768,25 +1781,29 @@ def _ny_band_parents(parent_value=1000.0):
 
 
 def _ny_dtf_facts(borough_value=10, rest_value=50):
-    for band_index, band in enumerate(
-        (
-            "200000_to_249999",
-            "250000_to_499999",
-            "500000_to_999999",
-            "1000000_and_over",
-        ),
-        1,
-    ):
-        for measure, scale in (
-            ("return_count", 1),
-            ("federal_adjusted_gross_income", 500_000),
-            ("federal_amount_of_ny_adjusted_gross_income", 600_000),
-            ("taxable_income", 400_000),
+    bands = [band for group in _DTF_RANGES_BY_HT2_LOWER.values() for band in group]
+    for band_index, band in enumerate(bands, 1):
+        for measure, city_scale, borough_step, rest_scale in (
+            ("return_count", 1, 2, 1),
+            ("federal_adjusted_gross_income", 3_500_000, 200_000, 10_000_000),
+            (
+                "federal_amount_of_ny_adjusted_gross_income",
+                7_300_000,
+                300_000,
+                30_000_000,
+            ),
+            ("taxable_income", 1_300_000, 100_000, 100_000_000),
         ):
+            first = band_index * (borough_value * city_scale + 5 * borough_step)
+            boroughs = {
+                f"0500000US{code}": first + index * borough_step
+                for index, code in enumerate(_NYC)
+            }
+            rest = rest_value * rest_scale * band_index**2
             for area, value in (
-                ("0400000US36", 5 * borough_value + rest_value + band_index),
-                *((f"0500000US{code}", borough_value) for code in _NYC),
-                ("0500000US36001", rest_value),
+                ("0400000US36", sum(boroughs.values()) + rest + band_index),
+                *boroughs.items(),
+                ("0500000US36001", rest),
             ):
                 yield {
                     "schema_version": "chronicle.consumer_fact.v5",
@@ -1795,14 +1812,87 @@ def _ny_dtf_facts(borough_value=10, rest_value=50):
                         "level": "state" if area == "0400000US36" else "county",
                         "vintage": "2024",
                     },
-                    "layout": {
-                        "record_set_id": "ny_dtf.ty2024.pit_summary_dataset_2."
-                        f"full_year_resident.{band}"
-                    },
+                    "layout": {"record_set_id": _DTF_RECORD_SET_PREFIX + band},
                     "period": {"type": "tax_year", "value": 2024},
                     "observed_measure": {"source_measure_id": measure},
-                    "value": value * scale,
+                    "value": value,
                 }
+
+
+def _ny_dtf_city_and_state(facts, ht2_lower, measure):
+    record_sets = {
+        _DTF_RECORD_SET_PREFIX + band for band in _DTF_RANGES_BY_HT2_LOWER[ht2_lower]
+    }
+    city_geoids = {f"0500000US{county}" for county in _NYC}
+    city = state = 0
+    for fact in facts:
+        if (
+            fact["layout"]["record_set_id"] not in record_sets
+            or fact["observed_measure"]["source_measure_id"] != measure
+        ):
+            continue
+        area = fact["geography"]["id"]
+        if area in city_geoids:
+            city += fact["value"]
+        elif area == "0400000US36":
+            state += fact["value"]
+    return city, state
+
+
+def test_ny_place_shares_read_the_correct_dtf_measure_in_each_band():
+    facts = list(_ny_dtf_facts())
+    parents = _ny_band_parents()
+    surface = target_nesting.ny_place_share_surface(
+        parents, facts, dict.fromkeys(_NY_COUNTIES, 100.0)
+    )
+    for parent, block in zip(parents, surface.receipt["blocks"], strict=True):
+        lower = float(parent.metadata["agi_lower_bound"])
+        measure = _HT2_DTF_MEASURES[parent.metadata["source_measure_id"]]
+        assert block["parent"] == parent.name
+        assert block["dtf_measure"] == measure
+        city, state = _ny_dtf_city_and_state(facts, lower, measure)
+        city_child, rest_child = block["children"]
+        assert city_child["name"] == f"nyc__{parent.name}"
+        assert rest_child["name"] == f"rest_of_ny__{parent.name}"
+        assert list(block["dtf_record_sets"]) == [
+            _DTF_RECORD_SET_PREFIX + band for band in _DTF_RANGES_BY_HT2_LOWER[lower]
+        ]
+        assert city_child["source_value"] == city
+        assert block["dtf_all_places"] == state
+        assert city_child["share"] == pytest.approx(city / state)
+        assert rest_child["share"] == pytest.approx((state - city) / state)
+        alternatives = set(_HT2_DTF_MEASURES.values()) | {
+            "federal_amount_of_ny_adjusted_gross_income",
+            "taxable_income",
+        }
+        for other in alternatives - {measure}:
+            other_city, other_state = _ny_dtf_city_and_state(facts, lower, other)
+            assert city / state != pytest.approx(other_city / other_state)
+
+
+def test_the_pinned_dtf_facts_give_the_six_city_and_state_totals():
+    path = os.environ.get("MICROCOSM_US_NY_PLACE_SHARE_FACTS")
+    if not path:
+        pytest.skip("set MICROCOSM_US_NY_PLACE_SHARE_FACTS to the pinned DTF facts")
+    facts, _ = ny_place_share_facts.load_ny_place_share_facts(Path(path))
+    surface = target_nesting.ny_place_share_surface(
+        _ny_band_parents(), facts, dict.fromkeys(_NY_COUNTIES, 100.0)
+    )
+    totals = {}
+    for block in surface.receipt["blocks"]:
+        assert block["children"][0]["name"] == f"nyc__{block['parent']}"
+        city = block["children"][0]["source_value"]
+        state = block["dtf_all_places"]
+        assert type(city) is int and type(state) is int
+        totals.setdefault(block["dtf_measure"], []).append((city, state))
+    assert totals == {
+        "return_count": [(272_831, 674_213), (64_447, 136_404), (41_322, 80_108)],
+        "federal_adjusted_gross_income": [
+            (83_004_238_513, 203_432_240_853),
+            (44_322_640_871, 93_956_774_606),
+            (181_251_653_047, 302_555_462_144),
+        ],
+    }
 
 
 @pytest.mark.parametrize(
@@ -1812,16 +1902,22 @@ def _ny_dtf_facts(borough_value=10, rest_value=50):
         ("duplicate borough", "Duplicate New York DTF fact.*36005"),
         ("negative borough", "nonnegative integer"),
         ("suppressed borough", "cannot be suppressed"),
+        ("wrong geography level", "invalid geography.*36005"),
         ("missing state", "Missing New York DTF state fact"),
         ("zero share", r"must be in \(0, 1\)"),
         ("whole share", r"must be in \(0, 1\)"),
         ("above one", r"must be in \(0, 1\)"),
         ("missing parent", "has no state parent"),
+        ("unmapped band", "No New York DTF band matches Historic Table 2"),
+        ("duplicate parent", "Duplicate New York Historic Table 2 state parent"),
+        ("short ladder", "require the ladder's 62 counties"),
+        ("ladder missing a borough", "including all five boroughs"),
     ],
 )
 def test_ny_place_shares_refuse_an_incomplete_or_invalid_block(case, message):
     parents = _ny_band_parents()
     facts = list(_ny_dtf_facts())
+    populations = dict.fromkeys(_NY_COUNTIES, 100.0)
     if case == "missing borough":
         del facts[1]
     elif case == "duplicate borough":
@@ -1830,6 +1926,8 @@ def test_ny_place_shares_refuse_an_incomplete_or_invalid_block(case, message):
         facts[1]["value"] = -1
     elif case == "suppressed borough":
         facts[1]["value_type"] = "suppressed"
+    elif case == "wrong geography level":
+        facts[1]["geography"]["level"] = "state"
     elif case == "missing state":
         del facts[0]
     elif case == "zero share":
@@ -1837,27 +1935,29 @@ def test_ny_place_shares_refuse_an_incomplete_or_invalid_block(case, message):
             if fact["geography"]["id"] in {f"0500000US{code}" for code in _NYC}:
                 fact["value"] = 0
     elif case in {"whole share", "above one"}:
-        for fact in facts:
-            if fact["geography"]["id"] == "0400000US36":
-                fact["value"] = 50 if case == "whole share" else 49
+        state, *boroughs, _rest = [
+            fact
+            for fact in facts
+            if fact["layout"]["record_set_id"].endswith(".1000000_and_over")
+            and fact["observed_measure"]["source_measure_id"] == "return_count"
+        ]
+        state["value"] = sum(fact["value"] for fact in boroughs) - (case == "above one")
     elif case == "missing parent":
         parents.pop()
-    with pytest.raises(ValueError, match=message):
-        target_nesting.ny_place_share_surface(
-            parents, facts, dict.fromkeys(range(36001, 36124, 2), 100.0)
+    elif case == "unmapped band":
+        parent = parents[0]
+        parents[0] = dataclasses.replace(
+            parent, metadata={**parent.metadata, "agi_upper_bound": "300000"}
         )
-
-
-@pytest.mark.parametrize("failure", ["SHA-256", "rows"])
-def test_ny_place_facts_must_match_their_pin(tmp_path, failure):
-    pin = load_us_chronicle_ny_place_share_facts_pin()
-    payload = b"invalid JSON\n"
-    path = tmp_path / "ny-dtf.jsonl"
-    path.write_bytes(payload)
-    if failure == "rows":
-        pin = dataclasses.replace(pin, facts_sha256=hashlib.sha256(payload).hexdigest())
-    with pytest.raises(ValueError, match=failure):
-        ny_place_share_facts.load_ny_place_share_facts(path, pin=pin)
+    elif case == "duplicate parent":
+        parents.append(dataclasses.replace(parents[0], name="second_parent"))
+    elif case == "short ladder":
+        del populations[36123]
+    elif case == "ladder missing a borough":
+        del populations[_NYC[0]]
+        populations[36125] = 100.0
+    with pytest.raises(ValueError, match=message):
+        target_nesting.ny_place_share_surface(parents, facts, populations)
 
 
 @pytest.mark.parametrize(
@@ -1880,9 +1980,37 @@ def test_ny_place_facts_arguments(
     assert message in capsys.readouterr().err
 
 
-def test_ny_place_shares_reach_the_checkpoint_and_keep_existing_rows(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize("stage", ["calibrate", "qa", "finalize", "package"])
+def test_later_stages_refuse_place_shares_on_a_checkpoint_materialized_without_them(
+    monkeypatch, tmp_path, stage
 ):
+    module = _release()
+    argv = _county_argv(
+        tmp_path,
+        "--families",
+        "soi, ny_place_shares",
+        "--out-h5",
+        str(tmp_path / "calibrated.h5"),
+        "--out",
+        str(tmp_path / "release"),
+    )
+    argv[1] = stage
+    args = module._parse_args(argv)
+    args.checkpoint_dir.mkdir()
+    (args.checkpoint_dir / "run_identity.json").write_text(
+        json.dumps({"staging_sha256": module._sha256(args.staging_h5)})
+    )
+    (args.checkpoint_dir / "calibration_summary.json").write_text(
+        json.dumps({"calibration_diagnostics": {"status": "available"}})
+    )
+    monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda *_: None)
+    with pytest.raises(
+        SystemExit, match="checkpoint was materialized without ny_place_shares"
+    ):
+        getattr(module, f"do_{stage}")(args)
+
+
+def test_new_york_county_checkpoint_keeps_existing_rows(monkeypatch, tmp_path):
     off, on = tmp_path / "off", tmp_path / "on"
     off.mkdir()
     on.mkdir()
@@ -1905,16 +2033,61 @@ def test_ny_place_shares_reach_the_checkpoint_and_keep_existing_rows(
         ny_place_share_facts, "load_us_chronicle_ny_place_share_facts_pin", load_pin
     )
     results = []
+    reliability = []
     for directory, place_facts_path in ((off, None), (on, path)):
         run = _materialize_county_fixture(
             monkeypatch, directory, new_york=True, place_facts_path=place_facts_path
         )
         checkpoint = run.args.checkpoint_dir
         identity = json.loads((checkpoint / "run_identity.json").read_text())
-        _, _, registry, roles, matrix = run.module.load_checkpoint_surface(
+        frame, design, registry, roles, matrix = run.module.load_checkpoint_surface(
             checkpoint, identity
         )
         results.append((identity, registry, roles, matrix))
+        evidence = run.module.calibration_evidence(
+            frame=frame,
+            roles=roles,
+            matrix=matrix,
+            design_weights=design,
+            weights=design,
+            target_loss_cap=1.0,
+            checkpoint_dir=checkpoint,
+            identity=identity,
+        )
+        reliability.append(evidence["county_reliability"])
+        run.county.write_reports(checkpoint, evidence, identity=identity)
+        # The family, its bridge and its lower targets each have their own
+        # name. The files record absolute paths, so the test's own folder is
+        # left out of the search.
+        folders = {str(tmp_path), str(tmp_path.resolve())}
+        mentions = set()
+        for file in checkpoint.rglob("*.json"):
+            text = file.read_text()
+            for folder in folders:
+                text = text.replace(folder, "")
+            if any(
+                token in text for token in ("ny_place", "ny_dtf", "historic_table_2_ny")
+            ):
+                mentions.add(file.relative_to(checkpoint).as_posix())
+        passes = [
+            entry["pass"]
+            for entry in json.loads((checkpoint / "target_nesting.json").read_text())[
+                "passes"
+            ]
+        ]
+        if place_facts_path is None:
+            assert mentions == set()
+            assert "historic_table_2_ny_vs_dtf_places" not in passes
+        else:
+            assert {
+                "run_identity.json",
+                "materialize_rss.json",
+                "county_surface.json",
+                "target_registry.json",
+                "target_roles.json",
+                "target_nesting.json",
+            } <= mentions
+            assert passes.count("historic_table_2_ny_vs_dtf_places") == 1
     (
         (previous, old_registry, old_roles, old_matrix),
         (identity, registry, roles, matrix),
@@ -1924,6 +2097,18 @@ def test_ny_place_shares_reach_the_checkpoint_and_keep_existing_rows(
     assert identity["families"] == ["soi", "ny_place_shares"]
     assert identity["ny_place_share_facts"]["facts_sha256"] == pin.facts_sha256
     assert identity["ny_place_share_facts"]["path"] == str(path)
+    # A later stage that names the family is let through on this checkpoint,
+    # which has the facts receipt.
+    assert run.module._verify_run_identity(run.args) == identity
+    run.county.refuse_unmaterialized_ny_place_shares(run.args, identity)
+    # A later stage can leave the family out of --families. It is not
+    # refused, and calibrate records the identity's families, not the flag's.
+    later_args = argparse.Namespace(
+        **{**vars(run.args), "families": "soi", "ny_place_share_facts": None}
+    )
+    assert run.module._verify_run_identity(later_args) == identity
+    assert run.module.run_families(later_args, identity) == "soi,ny_place_shares"
+    assert run.module.run_families(later_args, previous) == "soi"
     assert identity["county_holdout"] == previous["county_holdout"]
     assert identity["county_holdout"]["held_unit_cap"]["max_held_units"] == 1
     assert identity["county_holdout"]["held_units"] == 1
@@ -1936,6 +2121,11 @@ def test_ny_place_shares_reach_the_checkpoint_and_keep_existing_rows(
     np.testing.assert_array_equal(matrix[keep].toarray(), old_matrix.toarray())
     children = [row for row in roles if row["family"] == "ny_place_shares"]
     assert len(children) == 12
+    off_report, on_report = reliability
+    assert set(on_report["counties"]) == {str(code) for code in _NY_COUNTIES}
+    # Without the skip in reliability_report each New York county would grade
+    # six more training rows, and the two reports would differ.
+    assert on_report == off_report
     assert {row["role"] for row in children} == {"train"}
     assert {row["holdout_unit"] for row in children} == {None}
     assert {row["source_measure_id"] for row in children} == {

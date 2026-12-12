@@ -50,8 +50,10 @@ def _compile_entries() -> list:
 
 def test_each_row_of_the_issue_has_one_entry() -> None:
     declared = _declared()
-    # The pass from the issue's list of rows that did not nest
-    # (microcosm#1243) has no row number.
+    # Two passes have no row number: the one from the issue's list of rows
+    # that did not nest (microcosm#1243), checked below, and the New York
+    # place-share bridge (microcosm#1995), which the declarations inventory
+    # lists.
     passes = {
         entry["issue_row"]: section
         for section in ("bridge_selectors", "derived_controls", "same_measurement")

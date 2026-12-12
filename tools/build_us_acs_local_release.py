@@ -4816,6 +4816,19 @@ def do_materialize(args) -> None:
     log(f"materialize stage complete, peak RSS {rss():.2f}GB")
 
 
+def run_families(args, identity) -> str:
+    """The families a calibrate stage records: the run identity's, when it has them.
+
+    A materialize that turned an opt-in family on writes its families to the
+    run identity, and they stand whatever ``--families`` a later invocation
+    passes. An identity without the key leaves ``--families`` as it is.
+    """
+
+    if "families" in identity:
+        return ",".join(identity["families"])
+    return args.families
+
+
 def _verify_run_identity(args, *, require: bool = True) -> dict:
     """Load and re-verify the materialize-time run identity."""
 
@@ -4829,6 +4842,7 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
         return {}
     # microcosm#1661: before hashing the staging file or any later work.
     county_surface.refuse_dropped_soi_rows(identity)
+    county_surface.refuse_unmaterialized_ny_place_shares(args, identity)
     staging_sha = _sha256(args.staging_h5)
     if staging_sha != identity.get("staging_sha256"):
         raise SystemExit(
@@ -5784,9 +5798,7 @@ def do_calibrate(args) -> None:
             "measures or the targets before shipping."
         )
     caps_receipt = target_loss_caps_receipt(solver_loss, result)
-    families = (
-        ",".join(identity["families"]) if "families" in identity else args.families
-    )
+    families = run_families(args, identity)
     summary = {
         "run_identity_sha256": stamp,
         "solver_settings": settings,
@@ -7280,6 +7292,13 @@ def do_qa(args) -> None:
     leaving it refuses a file that changed while qa read it.
     """
 
+    # Read, not re-verified: finalize and package verify the identity. Only
+    # the place-share refusal is checked here, on a checkpoint that has an
+    # identity, before any engine import.
+    qa_identity = _load_json(args.checkpoint_dir / "run_identity.json")
+    if qa_identity:
+        county_surface.refuse_unmaterialized_ny_place_shares(args, qa_identity)
+
     from microcosm.build.us_runtime.base_pool import spine_column
     from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
@@ -7349,8 +7368,6 @@ def do_qa(args) -> None:
             if entry["person_weight"]
             else 0.0
         )
-    # Recorded, not re-verified: finalize and package verify the identity.
-    qa_identity = _load_json(args.checkpoint_dir / "run_identity.json")
     roles_path = args.checkpoint_dir / TARGET_ROLES_FILENAME
     roles = json.loads(roles_path.read_text()) if roles_path.exists() else []
     take_up = qa_identity.get("acs_local_ssi_medicaid_take_up") or {}

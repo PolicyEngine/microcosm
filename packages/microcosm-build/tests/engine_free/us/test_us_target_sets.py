@@ -20,7 +20,6 @@ import hashlib
 import importlib.util
 import os
 from collections import Counter
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -444,22 +443,10 @@ def _row(name: str, family: str, **metadata):
     return SimpleNamespace(name=name, family=family, metadata=metadata)
 
 
-def test_county_compiled_selection_is_identical_with_ny_place_shares_off(local_tool):
-    mode = "state_county"
-    declared = us_target_set_declaration(LOCAL_PRODUCT, mode)
-    previous = replace(
-        declared,
-        compiled=tuple(
-            clause
-            for clause in declared.compiled
-            if clause.clause_id != "ny_place_shares"
-        ),
-        built=tuple(
-            entry
-            for entry in declared.built
-            if entry.built_id != "ny_place_share_cells"
-        ),
-    )
+def test_county_compiled_selection_requires_the_place_share_family(local_tool):
+    """A clause selects rows only when it is named in --families."""
+
+    declared = us_target_set_declaration(LOCAL_PRODUCT, "state_county")
     rows = (
         _row("snap", "usda_snap", ledger_geography_level="state", state_fips="36"),
         _row(
@@ -470,12 +457,14 @@ def test_county_compiled_selection_is_identical_with_ny_place_shares_off(local_t
             ledger_layout_record_set_spec_id="irs_soi.historic_table_2.state_agi.v1",
         ),
         _row("left-out-soi", "irs_soi", ledger_geography_level="country"),
+        _row("place-share", "ny_place_shares", ledger_geography_level="county"),
     )
     families = local_tool.DEFAULT_FAMILIES.split(",")
-    before = select_target_set(previous, rows, clause_ids=families)
-    after = select_target_set(declared, rows, clause_ids=families)
-    assert before.specs == after.specs == rows[:2]
-    assert before.left_out_by_level == after.left_out_by_level
+    off = select_target_set(declared, rows, clause_ids=families)
+    on = select_target_set(declared, rows, clause_ids=[*families, "ny_place_shares"])
+    assert off.specs == rows[:2]
+    assert on.specs == (*off.specs, rows[-1])
+    assert off.left_out_by_level == on.left_out_by_level == {("irs_soi", "country"): 1}
 
 
 def test_the_level_check_of_the_compile_takes_the_four_us_levels() -> None:

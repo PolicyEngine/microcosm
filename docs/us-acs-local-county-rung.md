@@ -219,17 +219,71 @@ bands on federal AGI, so the mapping is approximate.
 For each band, the city takes the five boroughs' sum divided by the
 published All Places total, separately for return count and federal AGI.
 The remainder includes DTF's Other Places and suppressed non-borough
-cells. New York AGI amounts are outside this target family, and taxable
-income remains available as an independent check.
+cells. The facts file also holds New York AGI amounts and taxable income.
+No target and no check reads them.
 
 The two children are county-rung cells. Their `cross_grain_members` list
 contains the five borough FIPS codes (36005, 36047, 36061, 36081, 36085) or
 all other New York county codes from the ladder. The matrix splits the
 existing state rows using these lists, so it needs no additional engine
-columns. The two cells share a loss budget per band and measure in their
-own family. Both train and stay out of the county holdout draw and cap.
+columns. Under the default loss rule the two cells share a loss budget per
+band and measure in their own family. Both train and stay out of the county
+holdout draw and cap.
 `county_surface.json` records the shares and `run_identity.json` records
 the selected families and the DTF pin receipt when enabled.
+
+### The place-share facts file
+
+`--ny-place-share-facts` takes a facts file built with the feed builder and
+the place-share scope, `us/chronicle_ny_place_share_facts_scope.json` (scope
+name `us_ny_place_share_facts`):
+
+```bash
+uv run python tools/build_us_chronicle_feed.py --scope packages/microcosm-build/src/microcosm/build/us/chronicle_ny_place_share_facts_scope.json --chronicle-root <clean Chronicle checkout at the scope's commit> --chronicle-command "uv run --frozen --python 3.13 chronicle" --out <dir> --skip-artifact
+```
+
+The build writes `<dir>/consumer_facts.jsonl`: 992 rows, SHA256
+`cea379f20753d901c29001795d618cc3377bece6ae1bb97ae5e553852591b4e6`. The pin
+beside the scope, `us/chronicle_ny_place_share_facts.json`, names those
+bytes, the row count and the Chronicle commit. The tool takes no digest flag
+for this file: `load_ny_place_share_facts` refuses a file whose digest or row
+count is not the pin's before it parses a row, then refuses a row outside the
+scope's four (record set, period) pairs or on a row contract the pin does not
+name.
+[The re-pin notes](us-chronicle-feed-repin.md#the-new-york-place-share-facts-pin-microcosm1995)
+say why the file is separate and how it relates to the main feed pin.
+
+### What the family changes in a run that turns it on
+
+- **Later stages.** Only materialize reads `--ny-place-share-facts`. It
+  writes the families and the facts receipt to the run identity and the
+  twelve rows to the checkpoint. Calibrate solves the checkpoint's rows and
+  records the identity's families, whatever `--families` it is passed.
+  Calibrate, qa, finalize and package refuse `ny_place_shares` in
+  `--families` on a checkpoint materialized without the family. The refresh
+  recipe carries `--ny-place-share-facts <ny-place-share-facts.jsonl>`, a
+  placeholder like `<county-facts.jsonl>`.
+- **Loss weights.** Under the default `--target-weight-rule concept_budget`,
+  each band and measure has one budget, shared by its two cells. Under
+  `level_family_equal_sqrt_count` the twelve rows are a fourth county-level
+  family beside `irs_soi`, `acs_households` and `census_population`. That
+  rule gives every family of a level the same share of the loss, so each of
+  the three existing county families loses a quarter of its share and the
+  twelve rows together take a share equal to each of theirs. No run has
+  measured that combination.
+- **Loss cap.** Under the default `--county-target-loss-cap-scope run` every
+  row has the same cap. Under `county_rows` the twelve rows take the county
+  rows' cap, while the state band rows they split keep `--target-loss-cap`.
+- **Holdout.** The twelve rows train under every salt. Under the default
+  salt and holdout fraction New York's held block is `acs_households`, with
+  or without this family. A salt that holds New York's `return` or
+  `adjusted_gross_income` block scores those held county rows against
+  weights that trained on the city split of the same measure's state band
+  rows from $200,000 up. Those band rows are part of the state total that
+  the held rows divide.
+- **Reliability grades.** A cell covers five counties or 57, so its
+  training error says nothing about one county. The reliability report
+  leaves the twelve rows out of each county's graded rows.
 
 ## ACS county families (microcosm#922)
 

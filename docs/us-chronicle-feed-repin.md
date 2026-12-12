@@ -107,9 +107,66 @@ the county pin in the same change.
 
 The two pins move together: a change that re-pins the main feed at a
 Chronicle commit also rebuilds the county facts at that commit and re-pins
-them, so a US build reads one Chronicle base. Both are at `13294b93` since the
+them, so a US build reads one Chronicle base. The one exception is a run that
+turns on the opt-in New York place shares, which also reads the
+[place-share facts](#the-new-york-place-share-facts-pin-microcosm1995) at
+their own commit. Both are at `13294b93` since the
 re-pin of 30 November 2026 (below); the county facts built there have the
 bytes of the `3e9d3a0` build, so only their commit and scope digest moved.
+
+## The New York place-share facts pin (microcosm#1995)
+
+The opt-in `ny_place_shares` family of the ACS-local county rung reads New
+York Department of Taxation and Finance facts: the Personal Income Tax Filers
+Summary Dataset 2 for tax year 2024, full-year residents, in the four New
+York AGI ranges from $200,000 up. They have their own pin,
+`us/chronicle_ny_place_share_facts.json`, with scope
+`us/chronicle_ny_place_share_facts_scope.json` (scope name
+`us_ny_place_share_facts`), beside the main feed's and the county facts'.
+
+- **Why separate.** No fiscal compile reads the rows and only the opt-in
+  family does. In a file of their own they leave the main feed's bytes and
+  the county facts' bytes as they were, so a run without the family reads
+  what it read before.
+- **Chronicle commit.** `dc974d9e857ab5133e7d5e226276b617033c8fc8`, where
+  chronicle#475 added `packages/ny_dtf/pit_summary_dataset_2`. The main feed
+  and county pins are at `13294b93`, from before that package. The rule that
+  those two pins move together does not cover this one: a main re-pin leaves
+  it where it is. A run with the family therefore reads facts from two
+  Chronicle commits.
+- **Pairs.** 4 (record set, period) pairs from that one package, built at
+  2024: the full-year-resident record sets for $200,000–$249,999,
+  $250,000–$499,999, $500,000–$999,999 and $1,000,000 and over, at tax year
+  2024. The package's other record sets (the lower ranges and the all-ranges
+  total) stay out of the scope.
+- **Build.** The same builder with the place-share scope:
+
+  ```bash
+  uv run python tools/build_us_chronicle_feed.py --scope packages/microcosm-build/src/microcosm/build/us/chronicle_ny_place_share_facts_scope.json --chronicle-root <clean Chronicle checkout at the scope's commit> --chronicle-command "uv run --frozen --python 3.13 chronicle" --out <dir> --skip-artifact
+  ```
+
+  The build at that commit wrote 992 rows, SHA256
+  `cea379f20753d901c29001795d618cc3377bece6ae1bb97ae5e553852591b4e6`, on the
+  `chronicle.consumer_fact.v5` contract. The builder also leaves about
+  1.0 GB of Chronicle bundle under `<dir>/bundles/2024`; delete it once
+  `consumer_facts.jsonl` is in place.
+- **Reading it.** `us_runtime/ny_place_share_facts.load_ny_place_share_facts`
+  hashes the file and refuses it unless its digest and row count are the
+  pin's, before it parses a row. It then refuses a row outside the scope's
+  four pairs or on a row contract the pin does not name, and names the row.
+- **Tool flag.** A materialize with `ny_place_shares` in `--families` passes
+  `--ny-place-share-facts <file>`. There is no digest flag: the pin's digest
+  is the only one accepted. The run identity and `materialize_rss.json`
+  record the receipt under `ny_place_share_facts`.
+- **What it holds.** For each range, four measures (`return_count`,
+  `federal_adjusted_gross_income`,
+  `federal_amount_of_ny_adjusted_gross_income` and `taxable_income`) for the
+  state's All Places row and for New York's counties. The $250,000–$499,999
+  and $500,000–$999,999 ranges have all 62 counties; the other two ranges
+  have 60, without Hamilton (36041) and Schuyler (36097). All five boroughs
+  are in every range. The family reads the return
+  count and federal AGI of the boroughs and of All Places, so the rest of the
+  state is the remainder and needs no row of its own.
 
 ## A re-pin onto a newer row contract
 

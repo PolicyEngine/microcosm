@@ -1328,6 +1328,10 @@ def reliability_report(
     estimates = sparse.csr_array(matrix).astype(float) @ weights
     by_county = defaultdict(list)
     for index, record in enumerate(records):
+        # The New York place shares measure groups of counties. Their errors
+        # give no evidence about the fit in any one member county.
+        if record.get("family") == NY_PLACE_SHARES_FAMILY:
+            continue
         if record.get("geography_level") == "county":
             for code in record_counties(record):
                 by_county[code].append(index)
@@ -2359,6 +2363,26 @@ def _families(args):
         for item in getattr(args, "families", "").split(",")
         if item.strip()
     ]
+
+
+def refuse_unmaterialized_ny_place_shares(args, identity):
+    """Refuse a later stage that asks for place shares the checkpoint lacks.
+
+    Only materialize reads the DTF facts and makes the twelve rows. A stage
+    after it that names ``ny_place_shares`` in ``--families`` on a run
+    identity without the facts receipt would label a run with a family it
+    never trained. A stage that leaves the family out of ``--families`` is
+    not refused: the identity's own record stands.
+    """
+
+    if NY_PLACE_SHARES_FAMILY in _families(args) and not identity.get(
+        "ny_place_share_facts"
+    ):
+        raise SystemExit(
+            "The checkpoint was materialized without ny_place_shares. "
+            "Remove ny_place_shares from --families or re-run --stage "
+            "materialize with the family and --ny-place-share-facts."
+        )
 
 
 def prepare_run(args, geographies, populations, *, surface=None):

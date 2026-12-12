@@ -192,11 +192,12 @@ def test_ny_place_cells_preserve_each_parent(parent_value, borough_value, rest_v
     fixtures = _fixtures()
     county = fixtures._county()
     parents = fixtures._ny_band_parents(float(parent_value))
+    facts = list(fixtures._ny_dtf_facts(borough_value, rest_value))
     codes = np.arange(36001, 36124, 2)
     city_codes = {36005, 36047, 36061, 36081, 36085}
     surface = fixtures.target_nesting.ny_place_share_surface(
         parents,
-        fixtures._ny_dtf_facts(borough_value, rest_value),
+        facts,
         dict.fromkeys(codes, 100.0),
     )
     matrix = np.broadcast_to(np.arange(1, len(codes) + 1), (len(parents), len(codes)))
@@ -208,10 +209,7 @@ def test_ny_place_cells_preserve_each_parent(parent_value, borough_value, rest_v
     ).toarray()
     city_mask = np.isin(codes, sorted(city_codes))
     assert len(surface.specs) == len(parents) * 2
-    # The first HT2 band has two DTF rows; the others have one each.
-    for index, (parent, published_offset) in enumerate(
-        zip(parents, (1.5, 1.5, 3, 3, 4, 4), strict=True)
-    ):
+    for index, parent in enumerate(parents):
         city, rest = surface.specs[2 * index : 2 * index + 2]
         assert set(county.cell_members(city.metadata)) == city_codes
         assert set(county.cell_members(rest.metadata)) == set(codes) - city_codes
@@ -220,9 +218,12 @@ def test_ny_place_cells_preserve_each_parent(parent_value, borough_value, rest_v
         )
         assert 0 < city.value / parent.value < 1
         assert 0 < rest.value / parent.value < 1
-        expected_share = (
-            5 * borough_value / (5 * borough_value + rest_value + published_offset)
+        city_value, state_value = fixtures._ny_dtf_city_and_state(
+            facts,
+            float(parent.metadata["agi_lower_bound"]),
+            fixtures._HT2_DTF_MEASURES[parent.metadata["source_measure_id"]],
         )
+        expected_share = city_value / state_value
         assert city.value / parent.value == pytest.approx(expected_share, rel=1e-12)
         assert math.fsum((city.value, rest.value)) == pytest.approx(
             parent.value, rel=1e-9
