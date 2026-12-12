@@ -32,22 +32,32 @@ chain and every other draw are unchanged.
   by age band (under 65, 65 and over: at 65+ direct purchase is mostly
   Medigap). The draw is keyed on ``acs_2024_1yr:SERIALNO:SPORDER`` and the
   build seed. Code 2 cannot tell Marketplace coverage at full price from
-  other direct purchase, and code 0's universe is not documented, so no rule
-  reads either. This choice among direct purchasers is one function,
+  other direct purchase, and code 0's universe is not documented, so neither
+  sets a direct-purchase flag; code 2 feeds only the unsubsidized anchor
+  (below). This choice among direct purchasers is one function,
   :func:`choose_acs_direct_purchase_types`.
 - **Blanks.** The 2024 PUMS dictionary lists no blank code for HINS1, HINS2
   or HIMRKS; a blank that arrives anyway keeps the earlier rule and is
   counted.
-- **The ACA anchor** (ruled 25 Nov 2026, "Yes, with thinning"). The stage
-  writes the ACA manifest stage's own anchor column,
-  ``reported_has_subsidized_marketplace_health_coverage_at_interview`` (read
-  from the manifest's ``reported_true_anchor``), on the ACS rows: True where
-  ``HINS2 == 1`` and HIMRKS is 1, allocated values included; False on every
-  other ACS row. Donor rows are not written: the donor reads no subsidized
-  item (``NOW_MRKS`` is unread), and the national tool reads the absent
-  column as False there. The release's ACA stage thins anchors above a
-  state's residual. ``HIMRKS`` also stays on the staged ACS rows as a raw
-  source item.
+- **The ACA anchors.** The stage writes the ACA manifest stage's own anchor
+  columns on the ACS rows, each read from the ``reported_true_anchor`` of
+  the manifest's assignment of its flag. Subsidized take-up
+  (``takes_up_aca_if_eligible``, ruled 25 Nov 2026, "Yes, with thinning"):
+  ``reported_has_subsidized_marketplace_health_coverage_at_interview`` is
+  True where ``HINS2 == 1`` and HIMRKS is 1. Unsubsidized Marketplace
+  take-up (``takes_up_unsubsidized_aca_marketplace``, new with
+  policyengine-us 2.180.7 in microcosm#1985; ruled 10 Dec 2026):
+  ``reported_has_unsubsidized_marketplace_health_coverage_at_interview`` is
+  True where ``HINS2 == 1``, HIMRKS is 2 and the Marketplace flag this step
+  leaves is True, since code 2 alone cannot tell full-price Marketplace
+  coverage from other direct purchase. Allocated values are included; both
+  columns are False on every other ACS row. Donor rows are not written, so
+  they carry both columns missing in the staged file, although the donor's
+  own ACA stage derives its anchors from ASEC ``NOW_MRKS`` and, since
+  microcosm#1985, ``NOW_MRKUN``; the national tool reads an absent column as
+  False there. The release's ACA stage thins
+  each set of anchors above a state's residual. ``HIMRKS`` also stays on the
+  staged ACS rows as a raw source item.
 
 The step must run before the self-employed premium attribution
 (:mod:`~microcosm.build.us_runtime.acs_local_se_health_premiums`), which
@@ -146,22 +156,34 @@ _SOURCE_LABELS: Mapping[str, str] = {
 _NOT_USED: Mapping[str, str] = {
     "HIMRKS code 0": "its universe is not documented; no rule reads it",
     "HIMRKS code 2": (
-        "direct purchase without a subsidy can be on or off the Marketplace; "
-        "the earlier rule applies"
+        "direct purchase without a subsidy can be on or off the Marketplace, "
+        "so it sets no direct-purchase flag (the earlier rule applies); it "
+        "anchors unsubsidized take-up only where that rule leaves the "
+        "Marketplace flag True (aca_unsubsidized_anchor)"
     ),
 }
 #: The US manifest stage whose own anchor column the stage writes.
 _ACA_STAGE = "aca_marketplace_inputs"
 _ANCHOR_PARAMETER = "reported_true_anchor"
+#: The outputs of the assignments whose anchors the stage writes: subsidized
+#: take-up, and from policyengine-us 2.180.7 unsubsidized Marketplace
+#: take-up, on its own anchor (microcosm#1985).
+_ANCHOR_OUTPUT = "takes_up_aca_if_eligible"
+_UNSUBSIDIZED_OUTPUT = "takes_up_unsubsidized_aca_marketplace"
+#: HIMRKS 2: direct purchase coverage, without premium subsidy.
+_UNSUBSIDIZED_CODE = 2
 
 
 @cache
-def acs_local_aca_reported_true_anchor() -> str:
-    """The ACA manifest stage's own anchor column, from the US manifest.
+def acs_local_aca_reported_true_anchor(output: str = _ANCHOR_OUTPUT) -> str:
+    """The ACA manifest stage's anchor for ``output``, from the US manifest.
+
+    ``output`` is the flag the anchored assignment writes: subsidized take-up
+    by default, or ``takes_up_unsubsidized_aca_marketplace``.
 
     Raises:
-        ValueError: If the manifest has no ACA stage or not exactly one
-            anchor column.
+        ValueError: If the manifest has no ACA stage, or not exactly one
+            assignment of ``output`` with an anchor column.
     """
 
     stage = (
@@ -174,17 +196,28 @@ def acs_local_aca_reported_true_anchor() -> str:
             f"The US source manifest declares no {_ACA_STAGE!r} stage "
             f"({ACS_LOCAL_COVERAGE_ANCHORS_ISSUE})."
         )
-    anchors = {
+    return _aca_take_up_anchor(stage, output)
+
+
+def _aca_take_up_anchor(stage: Any, output: str = _ANCHOR_OUTPUT) -> str:
+    """The anchor of the stage's one assignment of ``output``.
+
+    Only that assignment's anchor counts: each flag of the stage has its own.
+    """
+
+    anchors = [
         str(operation.parameters[_ANCHOR_PARAMETER])
         for operation in stage.operations
         if _ANCHOR_PARAMETER in operation.parameters
-    }
+        and operation.parameters.get("output") == output
+    ]
     if len(anchors) != 1:
         raise ValueError(
-            f"The {_ACA_STAGE!r} stage must declare one {_ANCHOR_PARAMETER}, "
-            f"got {sorted(anchors)} ({ACS_LOCAL_COVERAGE_ANCHORS_ISSUE})."
+            f"The {_ACA_STAGE!r} stage must declare one {_ANCHOR_PARAMETER} "
+            f"for {output}, got {sorted(anchors)} "
+            f"({ACS_LOCAL_COVERAGE_ANCHORS_ISSUE})."
         )
-    return anchors.pop()
+    return anchors[0]
 
 
 def _flags(values: pd.Series, column: str) -> np.ndarray:
@@ -538,10 +571,15 @@ def with_acs_local_coverage_anchors(
     )
     marketplace[yes_rows] = chosen_marketplace
     other[yes_rows] = chosen_other
-    # The ACA stage's fixed points: direct purchase with a premium subsidy.
+    # The ACA stage's fixed points: direct purchase with a premium subsidy,
+    # and, for unsubsidized take-up, direct purchase without one where the
+    # Marketplace flag stands (ruled 10 Dec 2026).
     anchor_column = acs_local_aca_reported_true_anchor()
     subsidized = subsidy.eq(_SUBSIDIZED_CODE).to_numpy(dtype=bool)
     anchor = yes_direct & subsidized
+    unsubsidized_column = acs_local_aca_reported_true_anchor(_UNSUBSIDIZED_OUTPUT)
+    unsubsidized = subsidy.eq(_UNSUBSIDIZED_CODE).to_numpy(dtype=bool)
+    unsubsidized_anchor = yes_direct & unsubsidized & marketplace
 
     tables = {entity: frame.table(entity) for entity in frame.entities}
     tables.update({name: frame.link(name) for name in frame.links})
@@ -550,6 +588,7 @@ def with_acs_local_coverage_anchors(
     updated[_MARKETPLACE] = marketplace.astype(bool)
     updated[_OTHER_DIRECT] = other.astype(bool)
     updated[anchor_column] = anchor.astype(bool)
+    updated[unsubsidized_column] = unsubsidized_anchor.astype(bool)
     tables["person"] = updated
     result = Frame(
         tables,
@@ -650,6 +689,31 @@ def with_acs_local_coverage_anchors(
                     (direct.isna().to_numpy() & subsidized).sum()
                 ),
             },
+        },
+        "aca_unsubsidized_anchor": {
+            "column": unsubsidized_column,
+            "manifest_stage": _ACA_STAGE,
+            "rule": (
+                "HINS2 == 1, HIMRKS == 2 and the Marketplace flag True, "
+                "allocated values included; False on every other ACS row; "
+                "donor rows are not written (ruled 10 Dec 2026)"
+            ),
+            "replaced_existing_column": unsubsidized_column in person,
+            "true_rows": int(unsubsidized_anchor.sum()),
+            "weighted_share": _weighted_share(weights, unsubsidized_anchor),
+            "allocated_true_rows": (
+                int((unsubsidized_anchor & allocated).sum())
+                if allocated is not None
+                else None
+            ),
+            # HIMRKS 2 with HINS2 1 where the Marketplace flag is False: the
+            # direct purchase is off the Marketplace; no anchor, counted.
+            "himrks_2_off_marketplace_rows": int(
+                (yes_direct & unsubsidized & ~marketplace).sum()
+            ),
+            "himrks_2_off_marketplace_weighted_share": _weighted_share(
+                weights, yes_direct & unsubsidized & ~marketplace
+            ),
         },
         "not_used": dict(_NOT_USED),
     }

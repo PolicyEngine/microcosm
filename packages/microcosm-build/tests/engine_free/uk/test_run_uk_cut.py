@@ -37,6 +37,8 @@ def _sha(data: bytes) -> str:
 def test_every_declared_input_resolves_to_a_committed_pin():
     sources = {source.key: source for source in cut.load_input_sources()}
     assert set(sources) == {
+        "frs_2022_23",
+        "frs_2023_24",
         "frs_2024_25",
         "spi_2022_23",
         "was_round_8",
@@ -77,13 +79,19 @@ def test_the_runner_pins_are_the_build_pins():
     assert (
         sources["chronicle_uk"].path_in_repo == f"chronicle-uk/{feed['source_commit']}"
     )
-    frs = json.loads((cut.UK_DIR / "frs_release.json").read_text())["acquisition"]
-    assert sources["frs_2024_25"].revision == frs["huggingface_revision"]
-    assert sources["frs_2024_25"].archive_sha256 == frs["zip_sha256"]
-    assert sources["frs_2024_25"].filename == frs["zip_filename"]
+    releases = json.loads((cut.UK_DIR / "frs_release.json").read_text())["releases"]
+    frs_keys = []
+    for release in releases:
+        key = f"frs_{release['vintage']}"
+        frs_keys.append(key)
+        frs = release["acquisition"]
+        assert sources[key].revision == frs["huggingface_revision"]
+        assert sources[key].archive_sha256 == frs["zip_sha256"]
+        assert sources[key].filename == frs["zip_filename"]
+    assert frs_keys == ["frs_2022_23", "frs_2023_24", "frs_2024_25"]
     stage_pins = cut.committed_source_pins()
     for key in (
-        "frs_2024_25",
+        *frs_keys,
         "spi_2022_23",
         "was_round_8",
         "etb_1977_2024",
@@ -91,9 +99,12 @@ def test_the_runner_pins_are_the_build_pins():
         "lcfs_2024_25",
         "aps_2024_25",
     ):
+        # An FRS tab's pin is named under its vintage (microcosm#1765).
+        vintage = key.removeprefix("frs_") if key in frs_keys else None
         for pin in sources[key].files:
-            assert pin.sha256 == stage_pins[pin.name]["sha256"]
-            assert pin.size_bytes == stage_pins[pin.name]["size_bytes"]
+            name = f"{vintage}/{pin.name}" if vintage else pin.name
+            assert pin.sha256 == stage_pins[name]["sha256"]
+            assert pin.size_bytes == stage_pins[name]["size_bytes"]
 
 
 def test_the_conditioned_supports_are_pinned_to_the_register_the_spine_reads():
@@ -2304,3 +2315,50 @@ def test_the_dense_spine_command_fetches_only_the_spine_inputs(tmp_path, monkeyp
     assert cut.main(["dense-spine", *work, "--only", "spi_2022_23"]) == 0
     assert seen["only"] == {"spi_2022_23"}
     assert cut.main(["dense-spine", *work, "--only", "chronicle_uk"]) == 2
+
+
+def test_the_national_cut_fetches_its_recipes_frs_year_alone(tmp_path, monkeypatch):
+    """fetch and all read the national recipe, the anchor's FRS year alone, so
+    an older year's zip is never fetched and cannot stop a national cut; the
+    dense spine fetches its recipe's three years; --only still fetches any
+    input it names (microcosm#1765)."""
+    seen = {}
+
+    def fetch(sources, inputs_dir, *, downloader, reverify, only):
+        seen["only"] = only
+        return []
+
+    monkeypatch.setattr(cut, "fetch_inputs", fetch)
+    work = ["--work-dir", str(tmp_path)]
+    older = {"frs_2022_23", "frs_2023_24"}
+    assert cut.main(["fetch", *work]) == 0
+    assert "frs_2024_25" in seen["only"]
+    assert not older & seen["only"]
+    sources = {source.key: source for source in cut.load_input_sources()}
+    assert seen["only"] == set(sources) - older
+    assert cut.main(["fetch", *work, "--only", "frs_2022_23"]) == 0
+    assert seen["only"] == {"frs_2022_23"}
+    assert older | {"frs_2024_25"} <= cut.recipe_input_keys(
+        sources.values(), ("2022_23", "2023_24", "2024_25")
+    )
+
+
+def test_the_spine_command_names_pooled_years_and_each_years_directory():
+    """The national cut's spine reads the anchor FRS year alone, as before;
+    the dense spine reads the local recipe's three years at its K, each older
+    year from its own inputs directory (microcosm#1765)."""
+
+    paths = cut.CutPaths(Path("/w"), "t", "0" * 40)
+    national = cut.spine_argv(paths, python="py", staging_local_only=True)
+    assert "--frs-years" not in national
+    assert national[national.index("--frs-raw-dir") + 1] == "/w/inputs/frs_2024_25"
+
+    dense = cut.dense_spine_argv(paths, python="py")
+
+    assert dense[dense.index("--n-clones") + 1] == "5"
+
+    start = dense.index("--frs-years")
+    assert dense[start + 1 : start + 4] == ["2022_23", "2023_24", "2024_25"]
+    assert "--frs-raw-dir=2022_23=/w/inputs/frs_2022_23" in dense
+    assert "--frs-raw-dir=2023_24=/w/inputs/frs_2023_24" in dense
+    assert dense[dense.index("--frs-raw-dir") + 1] == "/w/inputs/frs_2024_25"

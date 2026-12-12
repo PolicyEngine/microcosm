@@ -5,10 +5,11 @@ Invariants, each for every input Hypothesis draws:
 1. Sparse and dense compile agree on every target: the kernel compiles the
    identical constraint row from a CSR row (callable measure) as from the
    same values stored as a dense float32 household column.
-2. District targets add up to their state target: after ``state_cd``
-   reconciliation every district block sums to its bound state parent within
-   ``RECONCILIATION_RTOL``, each state concept is bound once, and a rebase
-   only rescales a block (district shares are kept).
+2. District targets add up to their state target: after the district tier
+   of the compile's one call (``target_nesting.district_soi_surface`` runs it
+   alone, microcosm#1760) every district block sums to its bound state parent
+   within ``RECONCILIATION_RTOL``, each state concept is bound once, and a
+   rebase only rescales a block (district shares are kept).
 3. Held-out targets never reach the calibrator, and the hash holdout is
    deterministic, order-free and nested in its fraction.
 4. ESS over distinct households never exceeds row ESS; a pro-rata block sums
@@ -27,6 +28,7 @@ import pytest
 from scipy import sparse
 
 from microcosm.build.holdout import hash_holdout_uniform, hash_holdout_unit
+from microcosm.build.us_runtime import target_nesting
 from microcosm.calibrate import TargetSpec
 from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.calibrate.target import Target, TargetSet
@@ -268,7 +270,7 @@ def _state_cd_inputs(draw):
 @given(_state_cd_inputs())
 def test_district_targets_add_up_to_one_state_vintage(inputs) -> None:
     specs, crosswalk, layout = inputs
-    surface = _CD.state_cd_soi_surface(
+    surface = target_nesting.district_soi_surface(
         specs,
         state_surface_predicate=_TOOL.soi_surface_predicate("state"),
         crosswalk=crosswalk,
@@ -366,13 +368,13 @@ def test_an_incomplete_or_unabsorbable_district_block_is_refused() -> None:
         ValueError,
         match=r"leg 'state:10': missing \['congressional_district:1002'\]",
     ):
-        _CD.state_cd_soi_surface(
+        target_nesting.district_soi_surface(
             [parent, district(1, 5.0)],
             state_surface_predicate=predicate,
             crosswalk=crosswalk,
         )
     with pytest.raises(ValueError, match="vanishing lower-leg total"):
-        _CD.state_cd_soi_surface(
+        target_nesting.district_soi_surface(
             [parent, district(1, 0.0), district(2, 0.0)],
             state_surface_predicate=predicate,
             crosswalk=crosswalk,
@@ -388,21 +390,21 @@ def test_an_incomplete_or_unabsorbable_district_block_is_refused() -> None:
         state="10",
     )
     with pytest.raises(ValueError, match=r"vanishing lower-leg total 2\.0"):
-        _CD.state_cd_soi_surface(
+        target_nesting.district_soi_surface(
             [large_parent, district(1, 1.0), district(2, 1.0)],
             state_surface_predicate=predicate,
             crosswalk=crosswalk,
             factor_band=math.inf,
         )
     with pytest.raises(ValueError, match="opposite-signed lower and control"):
-        _CD.state_cd_soi_surface(
+        target_nesting.district_soi_surface(
             [parent, district(1, -5.0), district(2, -1.0)],
             state_surface_predicate=predicate,
             crosswalk=crosswalk,
         )
-    # The builder re-checks its own output: a block that failed to add up
-    # (here reported so by a stubbed reconciliation) is refused, not bound.
-    surface = _CD.state_cd_soi_surface(
+    # The call re-checks its own output: a block that failed to add up (here
+    # reported so by a stubbed closure report) is refused, not bound.
+    surface = target_nesting.district_soi_surface(
         [parent, district(1, 5.0), district(2, 15.0)],
         state_surface_predicate=predicate,
         crosswalk=crosswalk,
@@ -410,19 +412,16 @@ def test_an_incomplete_or_unabsorbable_district_block_is_refused() -> None:
     assert [
         block["ok"] for block in _CD.state_parent_reconciliation(surface.specs)
     ] == [True]
-    real = _CD.state_parent_reconciliation
-    try:
-        _CD.state_parent_reconciliation = lambda specs: [
-            {**block, "ok": False} for block in real(specs)
-        ]
-        with pytest.raises(ValueError, match="do not add up"):
-            _CD.state_cd_soi_surface(
-                [parent, district(1, 5.0), district(2, 15.0)],
-                state_surface_predicate=predicate,
-                crosswalk=crosswalk,
-            )
-    finally:
-        _CD.state_parent_reconciliation = real
+    with pytest.raises(ValueError, match="do not add up"):
+        target_nesting.district_soi_surface(
+            [parent, district(1, 5.0), district(2, 15.0)],
+            state_surface_predicate=predicate,
+            crosswalk=crosswalk,
+            closure_report=lambda specs: [
+                {**block, "ok": False}
+                for block in _CD.state_parent_reconciliation(specs)
+            ],
+        )
 
 
 @st.composite
@@ -667,7 +666,7 @@ def test_blocks_off_their_concepts_median_ratio_are_dropped_and_recorded(
 
     specs, crosswalk, jitters, median = inputs
     band = _CD.STATE_CD_FACTOR_BAND
-    surface = _CD.state_cd_soi_surface(
+    surface = target_nesting.district_soi_surface(
         specs,
         state_surface_predicate=_TOOL.soi_surface_predicate("state"),
         crosswalk=crosswalk,
@@ -758,7 +757,7 @@ def _bridge_world(ratios: dict[str, float], at_large: dict[str, float]):
 
 def _bridge_surface(ratios, at_large=None):
     specs, crosswalk = _bridge_world(ratios, at_large or {})
-    return _CD.state_cd_soi_surface(
+    return target_nesting.district_soi_surface(
         specs,
         state_surface_predicate=_TOOL.soi_surface_predicate("state"),
         crosswalk=crosswalk,
@@ -812,7 +811,7 @@ def test_a_sign_conflict_is_refused() -> None:
 
     specs, crosswalk = _bridge_world({"10": 1.0, "11": 1.0, "12": -1.0}, {})
     with pytest.raises(ValueError, match="opposite-signed"):
-        _CD.state_cd_soi_surface(
+        target_nesting.district_soi_surface(
             specs,
             state_surface_predicate=_TOOL.soi_surface_predicate("state"),
             crosswalk=crosswalk,
@@ -835,7 +834,7 @@ def test_a_concept_with_two_parent_sources_is_refused() -> None:
         ),
     ]
     with pytest.raises(ValueError, match="one concept has one parent source"):
-        _CD.state_cd_soi_surface(
+        target_nesting.district_soi_surface(
             mixed,
             state_surface_predicate=_TOOL.soi_surface_predicate("state"),
             crosswalk=crosswalk,
@@ -849,7 +848,7 @@ def test_an_incomplete_block_is_refused() -> None:
     specs, crosswalk = _bridge_world(ratios, {})
 
     def surface(candidates):
-        return _CD.state_cd_soi_surface(
+        return target_nesting.district_soi_surface(
             candidates,
             state_surface_predicate=_TOOL.soi_surface_predicate("state"),
             crosswalk=crosswalk,
@@ -870,7 +869,7 @@ def test_a_district_row_that_appears_twice_is_refused() -> None:
     twin = next(spec for spec in specs if spec.name == "cdfile.1001.return_count")
     twice = [*specs, dataclasses.replace(twin, name="cdfile.1001.return_count.copy")]
     with pytest.raises(ValueError, match=r"repeated \['congressional_district:1001'\]"):
-        _CD.state_cd_soi_surface(
+        target_nesting.district_soi_surface(
             twice,
             state_surface_predicate=_TOOL.soi_surface_predicate("state"),
             crosswalk=crosswalk,

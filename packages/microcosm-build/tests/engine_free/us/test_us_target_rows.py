@@ -18,6 +18,7 @@ from microcosm.build.us_runtime.target_rows import (
     TargetRowAssembler,
     TargetRows,
     constraint_matrix_for_targets,
+    household_values,
     read_target_rows,
     target_rows_from_household_columns,
     write_target_rows,
@@ -648,3 +649,56 @@ def test_rows_read_from_hdf5_in_another_layout_are_refused(
 
     with h5py.File(path, "r") as h5, pytest.raises(error, match=message):
         read_target_rows(h5["rows"])
+
+
+# ---------------------------------------------------------------------------
+# One measure laid out over every household
+# ---------------------------------------------------------------------------
+
+
+def _laid_out(column: np.ndarray) -> np.ndarray:
+    """``column`` as its row gives it back: each zero of either sign as +0.0."""
+
+    return np.where(column == 0.0, 0.0, column)
+
+
+def test_household_values_lay_each_row_out_over_every_household() -> None:
+    rows = _assembler(batch_bounds=BATCH_BOUNDS["uneven batches"]).finish()
+
+    for name, column in COLUMNS.items():
+        values = household_values(rows, name)
+        assert values.dtype == np.float64
+        assert values.shape == (len(HOUSEHOLD_IDS),)
+        np.testing.assert_array_equal(_bits(values), _bits(_laid_out(column)), name)
+
+
+def test_household_values_read_a_household_column_no_row_holds() -> None:
+    rows = _assembler().finish()
+    household = pd.DataFrame(
+        {
+            "household_id": HOUSEHOLD_IDS,
+            "household_input": np.arange(7, dtype=np.int64),
+            "agi_amount": np.full(7, 9.0),
+        }
+    )
+
+    from_input = household_values(rows, "household_input", household=household)
+    assert from_input.dtype == np.float64
+    np.testing.assert_array_equal(from_input, np.arange(7, dtype=np.float64))
+    # A stored row is read before a household column of its name.
+    np.testing.assert_array_equal(
+        _bits(household_values(rows, "agi_amount", household=household)),
+        _bits(_laid_out(COLUMNS["agi_amount"])),
+    )
+    with pytest.raises(KeyError, match="no_such_measure"):
+        household_values(rows, "no_such_measure", household=household)
+    with pytest.raises(KeyError, match="household_input"):
+        household_values(rows, "household_input")
+
+
+def test_household_values_refuse_a_household_table_in_another_order() -> None:
+    rows = _assembler().finish()
+    household = pd.DataFrame({"household_id": HOUSEHOLD_IDS[::-1].copy()})
+
+    with pytest.raises(ValueError, match="households differ"):
+        household_values(rows, "agi_amount", household=household)

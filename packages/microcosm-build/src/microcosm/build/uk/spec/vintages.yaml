@@ -1,4 +1,24 @@
 records:
+- id: uk_frs_2022_23
+  kind: survey_period_ref
+  authority_ref:
+    kind: source_record
+    source: source:frs_2022_23_adult
+    authority: uk_frs_2022_23
+  compatible_with:
+  - vintage:uk_frs_2023_24
+  - vintage:uk_frs_2024_25
+  - vintage:uk_target_2025
+- id: uk_frs_2023_24
+  kind: survey_period_ref
+  authority_ref:
+    kind: source_record
+    source: source:frs_2023_24_adult
+    authority: uk_frs_2023_24
+  compatible_with:
+  - vintage:uk_frs_2022_23
+  - vintage:uk_frs_2024_25
+  - vintage:uk_target_2025
 - id: uk_frs_2024_25
   kind: survey_period_ref
   authority_ref:
@@ -6,6 +26,8 @@ records:
     source: source:frs_adult
     authority: uk_frs_2024_25
   compatible_with:
+  - vintage:uk_frs_2022_23
+  - vintage:uk_frs_2023_24
   - vintage:uk_target_2025
 - id: uk_target_2025
   kind: target_period_ref
@@ -13,6 +35,8 @@ records:
     kind: dataset_run
     pointer: /dataset_run/target_period
   compatible_with:
+  - vintage:uk_frs_2022_23
+  - vintage:uk_frs_2023_24
   - vintage:uk_frs_2024_25
 - id: uk_ca_2019
   kind: geography_vintage_ref

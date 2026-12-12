@@ -3,7 +3,7 @@
 This runbook is for the operator who runs the final County Files build: the
 ACS staging (R1), the 2024 county release (R2), then the projection to 2026
 and 2027. It runs on the next US national build as its donor, on
-policyengine-us 2.145.3 (microcosm#1676). The proof of concept (#1660,
+policyengine-us 2.180.7 (microcosm#1985). The proof of concept (#1660,
 #1647) ran with a temporary setup. None of it is used here: no patched donor,
 no `--allow-default-donor-column`, and a published donor manifest.
 
@@ -31,7 +31,7 @@ Before that, the same commands run files-only as a rehearsal (section 5).
 - Checkout: a clean worktree at the commit María names, outside which `$RUN`
   and every log live. R2 records the commit, and package refuses a dirty tree
   (an untracked file counts). Run `uv sync --python 3.14 --all-packages
-  --locked --extra us` there (policyengine-us 2.145.3), then
+  --locked --extra us` there (policyengine-us 2.180.7), then
   `uv run --no-sync` for every command.
 
 ## 2. Inputs
@@ -42,10 +42,10 @@ export ACS_INPUTS=/abs/path/acs-pums-archives              # outside the checkou
 export DONOR_H5=/abs/path/microcosm_us_2024.h5              # the national build's H5
 export DONOR_MANIFEST=/abs/path/release_manifest.json       # its certified release manifest
 export LADDER=/abs/path/us_puma_ladder_2020.npz             # SHA-256 39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8
-export FEED=/abs/path/us-chronicle-feed-13294b93/consumer_facts.jsonl
-export FEED_SHA256=9a5b1f9652fbef115e416cee9c263f9a0dff205fc7bad51e16758bb9ed29fac2
-export COUNTY_FACTS=/abs/path/consumer_facts_us_county_3e9d3a0.jsonl
-export COUNTY_FACTS_SHA256=67b0998aa2ee1aeed6637dab6a846f405246706508074b1c1b5bab7bd98c8bea
+export FEED=/abs/path/us-chronicle-feed-00151520/consumer_facts.jsonl
+export FEED_SHA256=6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5
+export COUNTY_FACTS=/abs/path/us-chronicle-county-facts-00151520/consumer_facts.jsonl
+export COUNTY_FACTS_SHA256=d5c7b63e57b2ad7d8f2da84b1ccc9703f641052aa4e6eb766b7d08cd2a10abfa
 export PYTHONUNBUFFERED=1
 ```
 
@@ -57,22 +57,23 @@ export PYTHONUNBUFFERED=1
   `policyengine/populace-us-staging` dataset at
   `inputs/us-puma-ladder/39a2ab2a/`.
 - The feed is the pin in `us/chronicle_feed.json`: Chronicle
-  `13294b93baf9f18d347312827de2f95e8c14a62d`, 63,084 rows, the Census
-  Vintage 2025 state age groups included (microcosm#1528). A feed built at
-  `13294b93` before them has 62,268 rows and another digest, and materialize
-  refuses it: build it again. Build it with
-  `uv run --no-sync python tools/build_us_chronicle_feed.py --chronicle-root
-  <a clean Chronicle checkout at 13294b93> --out <dir> --skip-artifact`
-  ([the re-pin guide](us-chronicle-feed-repin.md)). `$FEED` is the
-  `consumer_facts.jsonl` it writes, and materialize checks its bytes against
-  `$FEED_SHA256`, the pin's `facts_sha256`. It is not the national build's
-  feed: the national built at `12693b9db` was calibrated on the feed at
-  Chronicle `41b2fb2`, which this commit's compile refuses
-  (`UnreviewedRestampError`).
-- Build the county facts at Chronicle
-  `3e9d3a0694e8ca7e31ed5319c3ceb1bde92b12e0` (about 8 minutes), or copy them
-  from the staging dataset's `inputs/`. Either way the loader checks the
-  digest.
+  `00151520f356529d93725ccda1167d9fa2cb6454` (microcosm#1760), 64,347 rows,
+  the Census Vintage 2025 state age groups included (microcosm#1528). Build it
+  with `uv run --no-sync python tools/build_us_chronicle_feed.py
+  --chronicle-root <a clean Chronicle checkout at 00151520> --out <dir>
+  --skip-artifact` ([the re-pin guide](us-chronicle-feed-repin.md)). `$FEED`
+  is the `consumer_facts.jsonl` it writes. Materialize checks its bytes
+  against `$FEED_SHA256`, the pin's `facts_sha256`, so it refuses a feed
+  built at another commit or scope. It is not the national build's feed: the
+  national built at `12693b9db` was calibrated on the feed at Chronicle
+  `41b2fb2`, which this commit's compile refuses (`UnreviewedRestampError`).
+- The county facts are the pin in `us/chronicle_county_facts.json`, at the
+  same Chronicle commit: 180,326 rows. Build them with the same tool and
+  `--scope packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts_scope.json`
+  (about 8 minutes; [the re-pin guide](us-chronicle-feed-repin.md) gives the
+  whole command). The loader refuses a file whose digest or row count is not
+  the pin's, such as the 5 December build's county facts, built at Chronicle
+  `3e9d3a0`.
 - R1 fetches the pinned ACS PUMS archives into `$ACS_INPUTS` (its
   `--inputs-dir`) and the pinned SIPP 2023 file (3.73 GB) into its cache
   under `~/.cache/microcosm` on first use. Keep `$ACS_INPUTS` outside the
@@ -87,7 +88,7 @@ calibrate starts. Calibrate fixes the commit that package accepts, so commit
 them before calibrate, never while it runs. Both are in for the published
 national `populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`:
 
-- the reviewed-fill register re-reviewed on 2.145.3 (microcosm#1675),
+- the reviewed-fill register re-reviewed on 2.180.7 (microcosm#1985),
   with `reviewed_against` at the installed engine. Finalize refuses without
   it.
 - the national donor's entry in `REVIEWED_DONOR_LINEAGES`
@@ -141,6 +142,19 @@ uv run --no-sync python tools/build_us_acs_multispine_base.py \
   --hours-under15-policy us_hours_under15_zero_completion_v1
 ```
 
+The district build (microcosm#1730) runs this command with `--acs-share 0.8`
+(microcosm#1727). The County Files use 0.5, as written. R2 records the share
+without checking it, so for the district build, check it when R1 ends, before
+step 2. The check exits 1 unless the summary records 0.8:
+
+```bash
+uv run --no-sync python -c '
+import json, sys
+share = json.load(open(sys.argv[1]))["orchestration"]["acs_share"]
+sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sys.argv[2]}")
+' "$RUN/acs_multispine_staging.summary.json" 0.8
+```
+
 - `--location-rule legacy` keeps each donor's own `block_v1` tract, district,
   county and 2023 county. The ACS rows get the PUMA ladder's counties, as in
   the proof of concept. The summary records the donor's rule
@@ -159,7 +173,12 @@ uv run --no-sync python tools/build_us_acs_multispine_base.py \
   3 with 13, then 3 with 16 near the end of the fits.
 - R1 transfers the ESI premium onto ACS rows and draws their WIC take-up with
   the national generator before pooling (microcosm#1154); R2 draws the ACS
-  tax units' EITC take-up in its take-up stage. None of them needs a flag.
+  tax units' EITC take-up in its take-up stage. R1 also fits the shared
+  transfer's tax families on every donor row and reads the ACS retirement and
+  investment answers on the donor's scale, and it records the staging's start
+  by spine and by state (microcosm#2022). The summary carries both
+  (`acs_local_tax_scale_predictors`, `acs_local_start_receipts`). None of
+  them needs a flag.
 
 ### Step 2: the two checks (minutes)
 
@@ -188,7 +207,7 @@ r2() {
     --staging-summary "$RUN/acs_multispine_staging.summary.json" \
     --checkpoint-dir "$RUN/checkpoints" --ladder "$LADDER" \
     --out-h5 "$RUN/populace_us_2024_acs_local.h5" \
-    --families snap,medicaid,soi,age,ssa --geographies state,cd,county --soi-mode state_county \
+    --families snap,medicaid,soi,age,aca,ssa --geographies state,cd,county --soi-mode state_county \
     --county-column county_fips_2023 --county-holdout-fraction 0.1 \
     --county-holdout-salt acs-local-county-v1 --county-min-support 3 \
     --county-target-loss-cap 10 --county-max-weight-ratio 5 --hh-chunk 20000 --seed 0
@@ -221,6 +240,10 @@ clean && r2 --stage package --out "$RUN/release"
   in each state and DC, and moves each state's population total to the same
   estimates; the district and county totals keep their ladder shares of it
   (microcosm#1528; [the state age groups](us-acs-local-state-age.md)).
+- `aca` in `--families` adds the CMS 2024 Marketplace APTC recipients of each
+  state and DC, 51 rows: the counts the ACA take-up above aims at, so the
+  solve targets them too instead of being free to move the takers' weights
+  away from them (microcosm#1994; [the target sets](us-target-sets.md)).
 - `ssa` in `--families` adds SSA's state SSI rows to the targets: 51
   recipient counts and 51 payment totals, without the age bands
   (microcosm#1973; [the target sets](us-target-sets.md)). qa records SSI
@@ -263,7 +286,7 @@ uv run --no-sync microcosm-publish-release-build "$RUN/release/releases/microcos
 ### Step 5: the projection to 2026 and 2027
 
 Follow [the projection guide](us-local-annual-projection.md#running-it-on-the-2024-county-build)
-with `$PKG=$RUN/release`, on policyengine-us 2.145.3 (the build's
+with `$PKG=$RUN/release`, on policyengine-us 2.180.7 (the build's
 `built_with_model_package`). Two of its steps are not automated (#1627):
 step 3, each projected year's household measures, and step 4, the acceptance
 report. The report needs six passing checks per year (schema, source
@@ -288,10 +311,12 @@ R2 can run again on a staging R1 has already written:
    `--target-family-loss-multiplier ssa=<value>`, then qa, finalize and
    package: about 3 hours, with no new materialize.
 
-The staging has to come from an R1 with microcosm#1720's staging stages. The
-5 December staging predates them: 25 columns they fill are null on its ACS
-rows, so the reviewed-fill check of step 2 refuses it, as materialize would
-(`NEVER_DEFAULT_FILLED`).
+The staging has to come from an R1 with microcosm#1720's staging stages, on
+this commit's engine. The 5 December staging predates both: 25 columns those
+stages fill are null on its ACS rows (`NEVER_DEFAULT_FILLED`), and it ran
+policyengine-us 2.145.3, where this commit runs 2.180.7 (microcosm#1985). So
+the reviewed-fill check of step 2 refuses it on both counts, as materialize
+would.
 
 ## 5. The rehearsal, before certification ends (files only)
 

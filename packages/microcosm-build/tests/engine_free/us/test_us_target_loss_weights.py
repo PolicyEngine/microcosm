@@ -884,34 +884,11 @@ def test_a_district_group_holds_its_budget_however_many_districts() -> None:
             "neither",
         ),
         (_ledger("irs_soi.ca.agi_amount", unit="percent"), "has no loss basis"),
-        (
-            _ledger("irs_soi.ca.agi_amount", unit="count", measure_mode="sum"),
-            "national loss basis says 'amount'",
-        ),
-        (
-            dataclasses.replace(
-                _ledger("irs_soi.ca.agi_amount"),
-                metadata={
-                    key: value
-                    for key, value in _ledger("irs_soi.ca.agi_amount").metadata.items()
-                    if key != "measure_mode"
-                },
-            ),
-            r"needs \['measure_mode'\]",
-        ),
         (_population("pop_state_06", "county"), "geography_level state or"),
         (_population("pop_cd_06", "congressional_district"), "pop_cd_<4 FIPS"),
         (_population("pop_state_0601", "state"), "pop_state_<2 FIPS"),
         (_population("pop_cd_0601", "state"), "pop_state_<2 FIPS"),
         (_population("pop_cd_06AL", "congressional_district"), "pop_cd_<4 FIPS"),
-        (
-            _ledger(
-                "irs_soi.cd0601.tax_filer_individual_count",
-                unit="usd",
-                source_measure_id="tax_filer_individual_count",
-            ),
-            "basis override 'count' disagrees",
-        ),
     ],
 )
 def test_acs_local_mapping_refuses_what_it_cannot_classify(spec, message) -> None:
@@ -987,19 +964,51 @@ def test_acs_local_weights_do_not_depend_on_row_order(order) -> None:
     np.testing.assert_allclose(shuffled, weights[list(order)], rtol=1e-12)
 
 
-def test_a_measure_the_national_rule_misfiles_takes_its_reviewed_basis() -> None:
-    """``tax_filer_individual_count`` counts people; the national rule says amount."""
+#: What the name rules alone give a row in ``sum`` mode; any other mode is a
+#: count.
+_NAME_RULE_IN_SUM_MODE = {
+    "adjusted_gross_income": "amount",
+    "return_count": "count",
+    "tax_filer_individual_count": "amount",
+    "snap_recipients": "count",
+    "medicaid_enrollment": "count",
+}
+
+
+@_SETTINGS
+@given(
+    unit=st.sampled_from(sorted(lw.LEDGER_MEASURE_UNIT_BASIS)),
+    measure_mode=st.sampled_from(["sum", "indicator_sum", "less_than_indicator_sum"]),
+    measure=st.sampled_from(sorted(_NAME_RULE_IN_SUM_MODE)),
+    level=st.sampled_from(["country", "state", "congressional_district"]),
+)
+def test_a_ledger_row_takes_the_basis_of_its_unit(
+    unit, measure_mode, measure, level
+) -> None:
+    """Under both mappings a ledger row's unit is its basis, whatever its id
+    and mode say. The filer count (individuals on returns) is the case on
+    the pinned feed: a count in ``sum`` mode with no "return" in its id
+    (microcosm#1760). A row with no ledger unit keeps the name rules."""
 
     row = _ledger(
-        "irs_soi.cd0601.tax_filer_individual_count",
-        unit="count",
-        measure_mode="sum",
-        ledger_geography_level="congressional_district",
-        congressional_district_geoid="0601",
+        f"irs_soi.{level}.{measure}",
+        unit=unit,
+        measure_mode=measure_mode,
+        source_measure_id=measure,
+        ledger_geography_level=level,
     )
-    assert lw.fiscal_target_value_basis(row) == "amount"
-    assert lw.acs_local_target_value_basis(row) == "count"
-    assert "tax_filer_individual_count" in lw.ACS_LOCAL_LEDGER_BASIS_OVERRIDES
+    assert lw.fiscal_target_value_basis(row) == lw.LEDGER_MEASURE_UNIT_BASIS[unit]
+    assert lw.acs_local_target_value_basis(row) == lw.LEDGER_MEASURE_UNIT_BASIS[unit]
+    without_unit = dataclasses.replace(
+        row,
+        metadata={
+            key: value
+            for key, value in row.metadata.items()
+            if key != "ledger_measure_unit"
+        },
+    )
+    name_rule = _NAME_RULE_IN_SUM_MODE[measure] if measure_mode == "sum" else "count"
+    assert lw.fiscal_target_value_basis(without_unit) == name_rule
 
 
 def _raw_district(name, district, value, **metadata):

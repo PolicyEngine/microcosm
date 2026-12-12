@@ -25,12 +25,14 @@ import pandas as pd
 
 from microcosm.build.cross_grain import (
     EXACT_SIGNATURE_CONTROL,
+    CrossGrainPartition,
     CrossGrainRule,
     _contract_target_id,
     _control_grains,
     _inconsistency_identity,
     _measurement_signature,
     _row_legs,
+    apply_cross_grain_partitions,
     apply_cross_grain_reconciliation,
 )
 
@@ -61,9 +63,10 @@ class RowOutcome:
     :data:`UNBOUND` (its leg was out of the bound of a bridge that unbinds, so
     the row keeps its value and the caller takes it off its surface) or
     :data:`UNTOUCHED` (a control row, or a row that no group covers).
-    ``control`` is the bridge id, or ``exact_signature``. ``factor`` and
-    ``lower_total`` are those of the row's leg. ``parent`` is the position of
-    the control row, when the control is one row.
+    ``control`` is the bridge id, ``exact_signature``, or the id of the
+    partition whose member the row is. ``factor`` and ``lower_total`` are
+    those of the row's leg, or of its partition's cell. ``parent`` is the
+    position of the control row, when the control is one row.
     """
 
     value: float
@@ -82,20 +85,29 @@ def reconcile_rows(
     *,
     expected_members: Mapping[str, Mapping[str, frozenset[str]]] | None = None,
     licensed_empty_legs: Mapping[str, frozenset[str]] | None = None,
+    partitions: Sequence[CrossGrainPartition] = (),
 ) -> tuple[list[RowOutcome], dict[str, Any]]:
     """Run the operator on ``rows`` and say what it did with each row.
 
-    Returns one :class:`RowOutcome` for each row, in the order of ``rows``,
-    and the operator's pass receipt.
+    ``partitions`` run after the reconciliation, on its result
+    (:func:`microcosm.build.cross_grain.apply_cross_grain_partitions`): a
+    member takes the factor of its partition's cell, from the parent's value
+    as the reconciliation left it. Returns one :class:`RowOutcome` for each
+    row, in the order of ``rows``, and the operator's pass receipt, which
+    holds the partition receipt under ``partitions``,
+    ``parents_without_members`` and ``members_absent`` when partitions run.
 
-    Two shapes that the operator accepts are refused here, because the
+    Three shapes that the operator accepts are refused here, because the
     answer for a row would be wrong:
 
     - a leg whose id holds ``+``: the operator's receipt joins the legs of
       one control with ``+``, so such a leg cannot be found again;
     - a row that two groups reconcile (a lower target under a bridge and
       under a control of its own measurement): a row names one control and
-      one factor.
+      one factor;
+    - a partition member that a group or another partition also reconciles,
+      or the parent of a partition that is a member of one: a partition runs
+      after the reconciliation, so a second control would not be met.
     """
 
     for row in rows:
@@ -121,6 +133,28 @@ def reconcile_rows(
         expected_members=expected_members,
         licensed_empty_legs=licensed_empty_legs,
     )
+    partitions = tuple(partitions)
+    partition_receipt: dict[str, Any] | None = None
+    if partitions:
+        members = {
+            _contract_target_id(member)
+            for partition in partitions
+            for member in partition.member_target_ids
+        }
+        nested = sorted(
+            partition.partition_id
+            for partition in partitions
+            if _contract_target_id(partition.parent_target_id) in members
+        )
+        if nested:
+            raise ValueError(
+                f"cross-grain partition(s) {nested} have a parent that is a "
+                "member of a partition; a member's value is final only after "
+                "every partition ran."
+            )
+        reconciled, partition_receipt = apply_cross_grain_partitions(
+            frame, reconciled, partitions
+        )
     values = reconciled["value"].to_numpy(dtype=np.float64).tolist()
     control_grains = set(_control_grains(rule))
     target_ids = [_contract_target_id(row.target_id) for row in rows]
@@ -194,7 +228,39 @@ def reconcile_rows(
                 factor=float(leg["factor_on_input_totals"]),
                 parent=parent,
             )
-    return outcomes, receipt
+    if partition_receipt is None:
+        return outcomes, receipt
+    at_cell: dict[tuple[str, str, str], list[int]] = {}
+    for position, (row, target_id) in enumerate(zip(rows, target_ids, strict=True)):
+        at_cell.setdefault((target_id, row.grain, row.geography_id), []).append(
+            position
+        )
+    for partition, block in zip(
+        partitions, partition_receipt["partitions"], strict=True
+    ):
+        for cell in block["cells"]:
+            where = (str(cell["grain"]), str(cell["geography_id"]))
+            (parent,) = at_cell[
+                (_contract_target_id(partition.parent_target_id), *where)
+            ]
+            for member in partition.member_target_ids:
+                for position in at_cell.get((_contract_target_id(member), *where), ()):
+                    if outcomes[position].status != UNTOUCHED:
+                        raise ValueError(
+                            f"cross-grain row {position} of target {member!r} "
+                            f"is a member of partition {partition.partition_id!r} "
+                            f"and is reconciled by {outcomes[position].control!r}; "
+                            "a row names one control."
+                        )
+                    outcomes[position] = RowOutcome(
+                        value=values[position],
+                        status=RECONCILED,
+                        control=partition.partition_id,
+                        factor=float(cell["declared_factor"]),
+                        lower_total=float(cell["old_total"]),
+                        parent=parent,
+                    )
+    return outcomes, {**receipt, **partition_receipt}
 
 
 # ---------------------------------------------------------------------------

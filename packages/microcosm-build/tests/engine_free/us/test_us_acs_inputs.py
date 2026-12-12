@@ -9,6 +9,9 @@ from microcosm.build.us_runtime.acs_inputs import (
     map_acs_native_inputs,
     map_acs_weeks_worked,
 )
+from microcosm.build.us_runtime.operator_boundary import (
+    assert_operator_free_source_frame,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 
@@ -422,6 +425,127 @@ def test_acs_owner_property_tax_mapping_places_observed_amount_on_head() -> None
     ]
 
 
+def _bedrooms_frame(value: object, **columns: object) -> Frame:
+    frame = _acs_frame()
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    household = tables["household"]
+    household["BDSP"] = [value]
+    for column, source in columns.items():
+        household[column] = [source]
+    household.index = pd.Index([17])
+    return Frame(
+        tables,
+        frame.schema,
+        {"household": frame.weights_for("household")},
+        frame.strata,
+    )
+
+
+@pytest.mark.parametrize(
+    ("tenure", "bedrooms"),
+    [(1, 0), (2, 2), (3, 5), (4, 8), (1, 6), (2, 7), (3, 99)],
+)
+def test_acs_bedrooms_preserve_counts_and_native_lineage(tenure, bedrooms):
+    # Integer-valued CSV floats, including allocated values and state top
+    # codes, remain native counts for every tenure (TEN 4 is rent-free).
+    frame = _bedrooms_frame(float(bedrooms), TEN=tenure, FBDSP=1)
+    before = frame.table("household").copy()
+    result = map_acs_native_inputs(frame)
+    household = result.frame.table("household")
+
+    assert household["bedrooms"].tolist() == [bedrooms]
+    assert household["bedrooms"].dtype == np.float64
+    pd.testing.assert_index_equal(household.index, before.index)
+    pd.testing.assert_frame_equal(household[before.columns], before)
+    pd.testing.assert_frame_equal(frame.table("household"), before)
+    assert result.native_inputs["bedrooms"] == {
+        "entity": "household",
+        "source_columns": ["BDSP"],
+        "transformation": "ACS BDSP bedroom count; GQ blank stays missing",
+        "provenance": "acs_2024_1yr_native",
+        "observed_rows": 1,
+        "missing_rows": 0,
+    }
+    assert "FBDSP" not in result.native_inputs
+    assert_operator_free_source_frame(
+        result.frame, label="ACS bedrooms fixture", native_inputs=result.native_inputs
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid", [-1, 0.5, 2.5, 99.5, 100, np.inf, -np.inf, "bad", "NaN", ""]
+)
+def test_acs_bedrooms_reject_invalid_nonnull_counts(invalid):
+    with pytest.raises(ValueError, match="ACS BDSP must be an integer from 0 to 99"):
+        map_acs_native_inputs(_bedrooms_frame(invalid))
+
+
+@pytest.mark.parametrize("missing", [None, np.nan, pd.NA])
+@pytest.mark.parametrize("group_quarters", [2, 3])
+def test_acs_bedrooms_preserve_group_quarters_blanks(missing, group_quarters):
+    result = map_acs_native_inputs(
+        _bedrooms_frame(missing, TYPEHUGQ=group_quarters, TEN=np.nan)
+    )
+    bedrooms = result.frame.table("household")["bedrooms"]
+    assert bedrooms.isna().all()
+    assert bedrooms.dtype == np.float64
+    assert result.native_inputs["bedrooms"]["observed_rows"] == 0
+    assert result.native_inputs["bedrooms"]["missing_rows"] == 1
+    assert_operator_free_source_frame(
+        result.frame, label="ACS GQ fixture", native_inputs=result.native_inputs
+    )
+
+
+def test_acs_bedrooms_mapping_refuses_existing_output_collision():
+    with pytest.raises(ValueError, match="refuses to overwrite.*bedrooms"):
+        map_acs_native_inputs(_bedrooms_frame(2, bedrooms=9))
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_acs_bedrooms_absent_source_keeps_older_frame_behavior(stored):
+    frame = _acs_frame()
+    if stored:
+        frame = frame.with_columns("household", bedrooms=3.0)
+    result = map_acs_native_inputs(frame)
+    assert "bedrooms" not in result.native_inputs
+    if stored:
+        pd.testing.assert_series_equal(
+            result.frame.table("household")["bedrooms"],
+            frame.table("household")["bedrooms"],
+        )
+    else:
+        assert "bedrooms" not in result.frame.table("household")
+        assert_operator_free_source_frame(
+            result.frame,
+            label="ACS older fixture",
+            native_inputs=result.native_inputs,
+        )
+
+
+@pytest.mark.parametrize("tamper", ["raw_source", "source_columns", "row_counts"])
+def test_acs_bedrooms_boundary_refuses_invalid_lineage(tamper):
+    result = map_acs_native_inputs(_bedrooms_frame(2))
+    frame = result.frame
+    receipt = {name: dict(entry) for name, entry in result.native_inputs.items()}
+    if tamper == "raw_source":
+        tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+        tables["household"] = tables["household"].drop(columns="BDSP")
+        frame = Frame(
+            tables,
+            frame.schema,
+            {"household": frame.weights_for("household")},
+            frame.strata,
+        )
+    elif tamper == "source_columns":
+        receipt["bedrooms"]["source_columns"] = ["TEN"]
+    else:
+        receipt["bedrooms"]["observed_rows"] = 0
+    with pytest.raises(ValueError, match="native_inputs.*bedrooms"):
+        assert_operator_free_source_frame(
+            frame, label="ACS bedrooms fixture", native_inputs=receipt
+        )
+
+
 def test_acs_group_quarters_blank_tenure_is_not_synthesized() -> None:
     frame = _acs_frame()
     tables = {entity: frame.table(entity).copy() for entity in frame.entities}
@@ -521,10 +645,6 @@ def test_acs_parent_pointers_map_to_the_declared_unknown_sentinel() -> None:
 
 
 def test_acs_parent_pointer_receipt_satisfies_the_operator_boundary() -> None:
-    from microcosm.build.us_runtime.operator_boundary import (
-        assert_operator_free_source_frame,
-    )
-
     result = map_acs_native_inputs(_acs_frame())
     assert_operator_free_source_frame(
         result.frame,

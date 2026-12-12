@@ -29,10 +29,13 @@ RSS, read as the process's own peak (``_peak_rss_bytes``).
 Memory design, from measurements on the live incumbent (57,240 households,
 166,321 persons): the unbatched full-frame base microsimulation alone peaks
 at ~31 GiB (the federal income-tax DAG holds every intermediate array), and
-the materializer additionally emits one full-length float64 household
-column per registry spec (32,842 distinct measures post-#741, ~15 GB
-whole-registry). Neither fits the 20 GiB scoring budget, so both sides run
-the same two-axis decomposition through unmodified canonical calls:
+the materializer used to emit one full-length float64 household column per
+registry spec as well (32,842 distinct measures post-#741, ~15 GB
+whole-registry). It now stores each spec's values as a float64 sparse row
+(decision 1.1 · 3), which the scorer reads; the decomposition below was
+sized for the full-length columns and is kept unchanged, so its chunk and
+slice boundaries, and the output bytes, are as before. Both sides run the
+same two-axis decomposition through unmodified canonical calls:
 
 * households are sliced with the production reform-sweep batching machinery
   (`household_position_batches` + `select_households_by_position`,
@@ -127,6 +130,7 @@ from microcosm.build.us_runtime.support_provenance import (
 from microcosm.build.us_runtime.take_up_contract import (
     us_engine_abi_lock_check_environment,
 )
+from microcosm.build.us_runtime.target_rows import TargetRows
 from microcosm.build.worker_pool import (
     WorkerPool,
     WorkerPoolError,
@@ -949,8 +953,8 @@ def _score_household_slice(
         if full_slice
         else select_households_by_position(base_frame, positions)
     )
-    slice_target_frame, slice_registry, slice_compilation = (
-        release._materialize_target_frame(
+    slice_target_frame, slice_target_rows, slice_registry, slice_compilation = (
+        release._materialize_target_frame_and_rows(
             slice_frame,
             chunk_specs,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
@@ -985,10 +989,12 @@ def _score_household_slice(
         slice_target_frame,
         chunk_specs,
         artifact_name=f"{artifact_name} {slice_label}",
+        target_rows=slice_target_rows,
     )
     result = score_targets(
         slice_target_frame,
         slice_registry.to_target_set(),
+        target_rows=release._stored_target_rows(slice_target_rows),
         target_loss_weights=chunk_loss_weights,
         target_loss_cap=release.US_FISCAL_TARGET_LOSS_CAP,
         options={
@@ -1037,7 +1043,7 @@ def _score_household_slice(
         compilation_digest=compilation_digest,
         slice_size=len(positions),
     )
-    del slice_target_frame, slice_registry, result
+    del slice_target_frame, slice_target_rows, slice_registry, result
     if not full_slice:
         del slice_frame
     return scored_slice
@@ -1274,7 +1280,7 @@ def _spec_chunk_ranges(specs: Sequence) -> tuple[tuple[int, int], ...]:
     A chunk holds at most :data:`MATERIALIZE_SCORE_CHUNK_SPECS` specs, and the
     specs of at most one JCT tax-expenditure reform: materializing a chunk
     builds one reformed tax-benefit system for each reform among its specs
-    (``release._materialize_target_frame``), about 0.45 GB each that the
+    (``release._materialize_target_frame_and_rows``), about 0.45 GB each that the
     engine keeps registered until the slice is scored, so a chunk holding all
     of them would not fit the 6 GiB US certification plans for each
     post-export worker (microcosm#1889). A chunk ends before a spec of a
@@ -1489,8 +1495,16 @@ def scored_column_contract(
     specs: Sequence,
     *,
     artifact_name: str,
+    target_rows: TargetRows | None = None,
 ) -> tuple[tuple[str, str, str], ...]:
-    """Return and validate every entity/column/role used by the given specs."""
+    """Return and validate every entity/column/role used by the given specs.
+
+    A household measure is present when ``target_rows`` stores a row for it,
+    as target compilation stores the values it computes, or when it is a
+    column of the frame's household table; any other measure or filter must
+    be a column of the spec's entity table. The contract names each column
+    whichever holds it.
+    """
 
     contract: set[tuple[str, str, str]] = set()
     missing: list[str] = []
@@ -1501,7 +1515,13 @@ def scored_column_contract(
                 continue
             key = (spec.entity, str(column), role)
             contract.add(key)
-            if column not in table.columns:
+            stored_as_row = (
+                target_rows is not None
+                and role == "measure"
+                and spec.entity == "household"
+                and column in target_rows
+            )
+            if not stored_as_row and column not in table.columns:
                 missing.append(
                     f"{spec.name}@{spec.period}: {spec.entity}.{column} ({role})"
                 )

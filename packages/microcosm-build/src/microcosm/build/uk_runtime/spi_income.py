@@ -6,7 +6,7 @@ import hashlib
 import math
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, partial
 from importlib import import_module, metadata
 from pathlib import Path
 from typing import Any
@@ -50,6 +50,7 @@ from microcosm.build.uk_runtime.frs_spine import (
     WEEKS_IN_YEAR,
     uc_gainful_self_employment,
 )
+from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.hmrc_income import (
     LOSS_RELIEF_COLUMN,
     self_employment_income_after_loss_relief,
@@ -91,12 +92,14 @@ from microcosm.build.uk_runtime.spi_rank_transport import (
     SPI_TRANSPORT_FOLDS,
     SPI_TRANSPORT_KEY_COLUMN,
     SPI_TRANSPORT_SEED_OFFSET,
+    SPIDominantDrawRule,
     analogue_source_columns,
     analogue_targets,
     assert_analogue_map_covers,
     cell_fold_ids,
     cross_fit_transport,
     observed_analogues,
+    redraw_dominant_identity_draws,
 )
 from microcosm.build.uk_runtime.spi_support import (
     BASE_FRS_SUPPORT_CHANNEL,
@@ -1192,6 +1195,9 @@ class UKSPIIncomeImputationResult:
     #: How the FRS forests' geographic fold met their survey records
     #: (``household_lineage.geographic_fold_receipt``); None on one clone.
     geographic_fold: Mapping[str, object] | None = None
+    #: The dominant identity draws the stage drew again (microcosm#1765);
+    #: None where the stage declares no rule.
+    dominant_draw_redraw: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -1379,6 +1385,7 @@ def impute_uk_spi_income_support(
     stage2_gate_calibration: str = UK_DEFAULT_GATE_CALIBRATION,
     donor_frame_design: str = SPI_DONOR_FRAME_FACT_BOOTSTRAP,
     stage1_gate_level_columns: Sequence[str] = (),
+    dominant_draw_rule: SPIDominantDrawRule | None = None,
 ) -> UKSPIIncomeImputationResult:
     """Run strict SPI-income and FRS-only QRFs on rebuilt positive support.
 
@@ -1411,6 +1418,12 @@ def impute_uk_spi_income_support(
     forests take them too: a copy's sign uniform is located in its twin's
     reference gate, so the copies keep the tape gate's rate in a level only
     where the reference gate holds the FRS rows' rate there.
+    ``dominant_draw_rule`` draws again, right after the stage-1 draw, the
+    identity-drawn leaves of a copy that holds more than the declared share
+    of its geographic clone's drawn mass of a leaf
+    (:func:`~microcosm.build.uk_runtime.spi_rank_transport.
+    redraw_dominant_identity_draws`, microcosm#1765); ``None`` keeps every
+    draw.
     """
 
     if support.household_weight_kind is not WeightKind.IMPORTANCE:
@@ -1781,6 +1794,10 @@ def impute_uk_spi_income_support(
     # The transport's uniformity receipt reads geographic clone 0's recipients
     # and counts them in true source households (microcosm#931).
     recipient_rows = spi_people.to_numpy(dtype=bool)
+    recipient_sources = record_source_households(
+        lineage_tables, "person", stage="The SPI income stage"
+    )[recipient_rows]
+    recipient_counted = record_clone_zero_rows(lineage_tables, "person")[recipient_rows]
     transport = cross_fit_transport(
         fit_reference,
         training_predictors=reference_predictors,
@@ -1807,10 +1824,8 @@ def impute_uk_spi_income_support(
             fold.representative,
             recipient_identities,
         ),
-        sources=record_source_households(
-            lineage_tables, "person", stage="The SPI income stage"
-        )[recipient_rows],
-        counted=record_clone_zero_rows(lineage_tables, "person")[recipient_rows],
+        sources=recipient_sources,
+        counted=recipient_counted,
     )
     # The tape forest reads a located sign uniform as the reference's gate
     # wrote it only when both gates order the same classes (microcosm#840): a
@@ -1829,6 +1844,37 @@ def impute_uk_spi_income_support(
         quantiles=transport.quantiles,
         sign_uniforms=transport.sign_uniforms,
     )
+    dominant_draw_receipt = None
+    if dominant_draw_rule is not None:
+        # A leaf drawn at identity uniforms carries nothing of the twin, so a
+        # copy whose draw there holds most of its clone's mass of the leaf is
+        # drawn again at new identity uniforms (microcosm#1765). The band
+        # carriers' leaves are drawn again from the band pool below, so the
+        # rule leaves them out; the transport receipt keeps the first
+        # uniforms.
+        recipient_band_carrier = (
+            person.loc[spi_people, SPI_INCOME_BAND_CARRIER_COLUMN]
+            .astype(bool)
+            .to_numpy()
+            if SPI_INCOME_BAND_CARRIER_COLUMN in person.columns
+            else np.zeros(int(spi_people.sum()), dtype=bool)
+        )
+        stage1_draws, dominant_draw_receipt = redraw_dominant_identity_draws(
+            stage1_draws,
+            redraw=partial(_redraw_stage1_rows, stage1, encoded_recipient),
+            quantiles=transport.quantiles,
+            sign_uniforms=transport.sign_uniforms,
+            identities=recipient_identities,
+            weights=_person_household_weights(person, household).to_numpy(
+                dtype=np.float64
+            )[recipient_rows],
+            sources=recipient_sources,
+            clones=_person_geographic_clones(person, household)[recipient_rows],
+            eligible=~recipient_band_carrier,
+            seed=seed,
+            rule=dominant_draw_rule,
+            counted=recipient_counted,
+        )
     # Nothing draws from the stage-1 forests again, so they are freed before
     # stage 2 is fitted.
     stage1_evidence = _fit_gate_evidence(
@@ -2160,6 +2206,7 @@ def impute_uk_spi_income_support(
         gift_anchor=gift_anchor,
         employed_income_floor=employed_income_floor,
         donor_frame=donor_frame_receipt,
+        dominant_draw_redraw=dominant_draw_receipt,
         gate_outcomes={
             **gate_outcomes(SPI_DONOR_FIT_NAME, stage1_evidence),
             **pooled_gate_outcomes(SPI_TRANSPORT_FIT_NAME, reference_evidence),
@@ -4108,6 +4155,43 @@ def _anchor_spi_gifts_to_tape(
         "basis": SPI_GIFT_ANCHOR_BASIS,
         "factors": factors,
     }
+
+
+def _redraw_stage1_rows(
+    forest: Any,
+    encoded: pd.DataFrame,
+    rows: np.ndarray,
+    quantiles: Mapping[str, np.ndarray],
+    sign_uniforms: Mapping[str, np.ndarray],
+) -> pd.DataFrame:
+    """Draw the recipients ``rows`` selects through ``forest`` again, at the
+    uniforms given for them, in their order."""
+
+    return forest.predict_from_uniforms(
+        encoded.iloc[np.flatnonzero(rows)],
+        quantiles=dict(quantiles),
+        sign_uniforms=dict(sign_uniforms),
+    )
+
+
+def _person_geographic_clones(
+    person: pd.DataFrame,
+    household: pd.DataFrame,
+) -> np.ndarray:
+    """Each person's geographic clone: its household's clone index, or 0 on
+    a household table without the column (one clone, microcosm#931)."""
+
+    column = ladder_clone_index_column("household")
+    if column not in household.columns:
+        return np.zeros(len(person), dtype=np.int64)
+    mapped = person["person_household_id"].map(
+        household.set_index("household_id")[column]
+    )
+    if mapped.isna().any():
+        raise ValueError(
+            "Every person needs a household on the frame to read its geographic clone."
+        )
+    return mapped.to_numpy(dtype=np.int64)
 
 
 def _person_household_weights(

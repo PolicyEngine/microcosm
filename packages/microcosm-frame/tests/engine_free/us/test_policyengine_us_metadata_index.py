@@ -319,9 +319,9 @@ def test_generated_snapshot_covers_the_pinned_default_system() -> None:
         assert (metadata.entity, metadata.dtype, metadata.period) == expected
 
     index = module.PolicyEngineUSVariableMetadataIndex()
-    assert len(index._definitions) == 7_796
-    assert len(index.variables()) == 1_334
-    assert len(index.formula_owned_outputs(index._definitions)) == 6_462
+    assert len(index._definitions) == 8_103
+    assert len(index.variables()) == 1_421
+    assert len(index.formula_owned_outputs(index._definitions)) == 6_682
     assert index.formula_owned_outputs(["AK", "e00700", "ar_agi", "mi_surtax"]) == {
         "AK",
         "ar_agi",

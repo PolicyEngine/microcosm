@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
+from importlib.resources import files
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -10,7 +12,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.build.us_runtime import acs_multispine
+from microcosm.build.source_manifest import load_source_manifest
+from microcosm.build.us_runtime import acs_local_coverage_anchors, acs_multispine
 from microcosm.build.us_runtime.acs_local_coverage_anchors import (
     ACS_DIRECT_PURCHASE_CHOICE_SOURCE,
     ACS_DIRECT_PURCHASE_TYPES,
@@ -44,6 +47,10 @@ from microcosm.frame import (
 
 _ESI, _MARKETPLACE, _OTHER = ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS
 _ANCHOR = acs_local_aca_reported_true_anchor()
+_UNSUBSIDIZED = "takes_up_unsubsidized_aca_marketplace"
+_UNSUBSIDIZED_ANCHOR = acs_local_aca_reported_true_anchor(_UNSUBSIDIZED)
+#: The two ACA anchor columns the step writes on ACS rows.
+_ANCHORS = (_ANCHOR, _UNSUBSIDIZED_ANCHOR)
 TAG = spine_column("person")
 
 
@@ -163,12 +170,45 @@ def test_the_three_columns_are_shared_transfer_targets() -> None:
     assert set(ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS) <= required_acs_transfer_inputs()
 
 
-def test_the_aca_anchor_is_the_manifest_stages_own_column() -> None:
-    """The column the national tool reads as False when absent; not a
-    transfer target, so writing it moves no draw."""
+def test_the_aca_anchors_are_the_manifest_stages_own_columns() -> None:
+    """The columns the national tool reads as False when absent; not
+    transfer targets, so writing them moves no draw."""
 
     assert _ANCHOR == "reported_has_subsidized_marketplace_health_coverage_at_interview"
-    assert _ANCHOR not in required_acs_transfer_inputs()
+    assert _UNSUBSIDIZED_ANCHOR == (
+        "reported_has_unsubsidized_marketplace_health_coverage_at_interview"
+    )
+    for anchor in _ANCHORS:
+        assert anchor not in required_acs_transfer_inputs()
+
+
+def test_each_aca_anchor_is_its_own_assignments() -> None:
+    """From policyengine-us 2.180.7 the manifest stage assigns subsidized and
+    unsubsidized take-up, each on its own anchor (microcosm#1985); the step
+    stages each flag's anchor from that flag's one assignment."""
+
+    manifest = files("microcosm.build.us").joinpath("source_stages.json")
+    stage = load_source_manifest(manifest).stage_map()["aca_marketplace_inputs"]
+    ops = stage.operations
+    anchors = [op.parameters.get("reported_true_anchor") for op in ops]
+    assert {anchor for anchor in anchors if anchor is not None} == set(_ANCHORS)
+    outputs = [op.parameters.get("output") for op in ops]
+    for output, anchor in zip(
+        ("takes_up_aca_if_eligible", _UNSUBSIDIZED), _ANCHORS, strict=True
+    ):
+        assert acs_local_coverage_anchors._aca_take_up_anchor(stage, output) == anchor
+        assigned = outputs.index(output)
+        twice = dataclasses.replace(
+            stage, operations=(*ops[: assigned + 1], *ops[assigned:])
+        )
+        without = dataclasses.replace(
+            stage, operations=(*ops[:assigned], *ops[assigned + 1 :])
+        )
+        for changed in (twice, without):
+            with pytest.raises(
+                ValueError, match="must declare one reported_true_anchor"
+            ):
+                acs_local_coverage_anchors._aca_take_up_anchor(changed, output)
 
 
 def test_the_donor_shares_come_from_the_asec_role_by_age_band() -> None:
@@ -218,12 +258,13 @@ def test_the_acs_items_replace_the_draws() -> None:
         True,
     ]
     # HIMRKS is 0 on every row: no ACA anchor.
-    assert person[_ANCHOR].tolist() == [False] * 8
-    for column in (*ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS, _ANCHOR):
+    for anchor in _ANCHORS:
+        assert person[anchor].tolist() == [False] * 8, anchor
+    for column in (*ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS, *_ANCHORS):
         assert person[column].dtype == bool, column
     # Every other column, and the input frame, are untouched.
     other_columns = [
-        c for c in person if c not in (*ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS, _ANCHOR)
+        c for c in person if c not in (*ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS, *_ANCHORS)
     ]
     pd.testing.assert_frame_equal(
         person[other_columns], frame.table("person")[other_columns]
@@ -284,6 +325,42 @@ def test_the_acs_items_replace_the_draws() -> None:
         "himrks_1_hins2_blank_rows": 0,
     }
     assert anchor["replaced_existing_column"] is False
+    unsubsidized = receipt["aca_unsubsidized_anchor"]
+    assert unsubsidized["column"] == _UNSUBSIDIZED_ANCHOR
+    assert (unsubsidized["true_rows"], unsubsidized["weighted_share"]) == (0, 0.0)
+    assert unsubsidized["allocated_true_rows"] is None
+    assert unsubsidized["himrks_2_off_marketplace_rows"] == 0
+    assert unsubsidized["replaced_existing_column"] is False
+    json.dumps(receipt, allow_nan=False)
+
+
+def test_himrks_code_2_anchors_unsubsidized_take_up_on_the_marketplace() -> None:
+    """As ruled on 10 Dec 2026: the unsubsidized anchor is HINS2 1, HIMRKS 2
+    (direct purchase without a premium subsidy) and the Marketplace flag the
+    earlier rule leaves True; code 2 off the Marketplace is counted. Code 2
+    sets no direct-purchase flag and no subsidized anchor."""
+
+    frame = _acs_frame(ACS_HIMRKS=2, ACS_FHIMRKSP=[0, 0, 1, 0, 0, 0, 0, 0])
+    plain, _ = with_acs_local_coverage_anchors(_acs_frame(), _support_donor(), seed=7)
+    result, receipt = with_acs_local_coverage_anchors(frame, _support_donor(), seed=7)
+    person = result.table("person")
+    for column in ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS:
+        assert person[column].tolist() == plain.table("person")[column].tolist()
+    assert not person[_ANCHOR].any()
+    # Rows 3 and 4 buy on the Marketplace (a kept draw; the under-65 type);
+    # rows 5 and 6 buy off it (the 65+ type; a kept other draw); rows 1, 2
+    # and 7 have HINS2 2 and row 8 a blank HINS2.
+    expected = person["HINS2"].eq(1) & person[_MARKETPLACE]
+    assert expected.tolist() == [False, False, True, True, False, False, False, False]
+    assert person[_UNSUBSIDIZED_ANCHOR].tolist() == expected.tolist()
+    assert person[_UNSUBSIDIZED_ANCHOR].dtype == bool
+    entry = receipt["aca_unsubsidized_anchor"]
+    assert entry["manifest_stage"] == "aca_marketplace_inputs"
+    assert entry["true_rows"] == 2
+    assert entry["weighted_share"] == pytest.approx(2 / 8)
+    assert entry["allocated_true_rows"] == 1
+    assert entry["himrks_2_off_marketplace_rows"] == 2
+    assert entry["himrks_2_off_marketplace_weighted_share"] == pytest.approx(2 / 8)
     json.dumps(receipt, allow_nan=False)
 
 
@@ -803,9 +880,10 @@ def test_a_real_transfer_keeps_every_other_draw_and_takes_the_acs_items(
     without_step = _real_seam(monkeypatch, tmp_path, coverage_anchors=False)
 
     columns = list(ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS)
-    assert _ANCHOR not in without_step.frame.table("person")
+    for anchor in _ANCHORS:
+        assert anchor not in without_step.frame.table("person")
     pd.testing.assert_frame_equal(
-        with_step.frame.table("person").drop(columns=[*columns, _ANCHOR]),
+        with_step.frame.table("person").drop(columns=[*columns, *_ANCHORS]),
         without_step.frame.table("person").drop(columns=columns),
         check_like=True,
     )
@@ -831,9 +909,12 @@ def test_a_real_transfer_keeps_every_other_draw_and_takes_the_acs_items(
     assert subsidized.any() and acs.loc[subsidized, _MARKETPLACE].all()
     # The raw item stays on the staged ACS rows, for a later stage.
     assert acs["ACS_HIMRKS"].notna().all()
-    # The ACA anchor is written on ACS rows only; donor rows lack it.
+    # The ACA anchors are written on ACS rows only; donor rows lack them.
     assert acs[_ANCHOR].tolist() == (~no_direct & acs["ACS_HIMRKS"].eq(1)).tolist()
-    assert donor[_ANCHOR].isna().all()
+    unsubsidized = ~no_direct & acs["ACS_HIMRKS"].eq(2) & acs[_MARKETPLACE]
+    assert acs[_UNSUBSIDIZED_ANCHOR].tolist() == unsubsidized.tolist()
+    for anchor in _ANCHORS:
+        assert donor[anchor].isna().all(), anchor
     # Through the staging H5 boundary (R1 writes, R2 reads whole tables), ACS
     # rows keep their values and donor rows stay missing, never False.
     path = tmp_path / "staging.h5"
@@ -842,8 +923,9 @@ def test_a_real_transfer_keeps_every_other_draw_and_takes_the_acs_items(
     with pd.HDFStore(path, mode="r") as store:
         loaded = read_frame_table(store, "person")
     loaded_acs = loaded[TAG].eq(ACS_2024_1YR_SPINE)
-    assert loaded.loc[loaded_acs, _ANCHOR].tolist() == acs[_ANCHOR].tolist()
-    assert loaded.loc[~loaded_acs, _ANCHOR].isna().all()
+    for anchor in _ANCHORS:
+        assert loaded.loc[loaded_acs, anchor].tolist() == acs[anchor].tolist()
+        assert loaded.loc[~loaded_acs, anchor].isna().all()
     # Donor rows keep the donor release's values.
     for column in columns:
         assert donor[column].tolist() == donor_before[column].tolist(), column

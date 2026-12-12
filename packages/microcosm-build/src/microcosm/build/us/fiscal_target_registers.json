@@ -12,7 +12,10 @@
       "description": [
         "Facts the US compile drops, keyed by exact source_record_id, each with its reason.",
         "all_vintage_support_exclusions widens an entry to every vintage of its cell, and",
-        "exclusion_vintage_bypasses lists the reviewed exceptions to the vintage scope check."
+        "exclusion_vintage_bypasses lists the reviewed exceptions to the vintage scope check.",
+        "The 19 Historic Table 2 entries moved from their tax year 2022 cells to the tax year",
+        "2023 cells when the feed moved to tax year 2023 (microcosm#1760): each reason is about",
+        "the support of the base data, which does not depend on the tax year."
       ],
       "key": "source_record_id",
       "value": "reason",
@@ -42,27 +45,27 @@
           "reason": "Tennessee has no modeled 2024 state individual income tax support in PolicyEngine-US; this STC residual collection row cannot be estimated from the current state_income_tax variable."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.vt.under_1.taxable_interest_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.vt.under_1.taxable_interest_amount",
           "reason": "Current national CPS+PUF support has zero Vermont taxable-interest support in the under-$1 AGI slice; this narrow offset-income cell needs richer state/tail support before it can be calibrated. MEASURED on the Build P2 dense frame (base-P2 fca79b42, FULL 337,704-household pool, no selection, frame identity b54feb926c6e5396…, release populace-us-2024-buildp-dense-cae8640-20260728T050443Z): registry aggregates exactly 0.0 initial and final for both rows, household weights strictly positive (min 19.58), taxable_interest_income nonnegative with 201,242 positive person records (122,852 unique carrier households) pool-wide — the cell is unexpressible from the pool itself, not a sparse-selection artifact, which is the ia/nd class. A legacy Build P sparse-only register carried a redundant VT pair; this standing entry is now the sole surface-wide exclusion."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.vt.under_1.taxable_interest_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.vt.under_1.taxable_interest_returns",
           "reason": "Current national CPS+PUF support has zero Vermont taxable-interest support in the under-$1 AGI slice; this narrow offset-income cell needs richer state/tail support before it can be calibrated. MEASURED on the Build P2 dense frame (base-P2 fca79b42, FULL 337,704-household pool, no selection, frame identity b54feb926c6e5396…, release populace-us-2024-buildp-dense-cae8640-20260728T050443Z): registry aggregates exactly 0.0 initial and final for both rows, household weights strictly positive (min 19.58), taxable_interest_income nonnegative with 201,242 positive person records (122,852 unique carrier households) pool-wide — the cell is unexpressible from the pool itself, not a sparse-selection artifact, which is the ia/nd class. A legacy Build P sparse-only register carried a redundant VT pair; this standing entry is now the sole surface-wide exclusion."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.ia.under_1.taxable_interest_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.ia.under_1.taxable_interest_amount",
           "reason": "Current national CPS+PUF support has zero Iowa taxable-interest support in the under-$1 AGI slice; this narrow offset-income cell needs richer state/tail support before it can be calibrated."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.ia.under_1.taxable_interest_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.ia.under_1.taxable_interest_returns",
           "reason": "Current national CPS+PUF support has zero Iowa taxable-interest support in the under-$1 AGI slice; this narrow offset-income cell needs richer state/tail support before it can be calibrated."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.nd.under_1.taxable_interest_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.nd.under_1.taxable_interest_amount",
           "reason": "Current national CPS+PUF support has zero North Dakota taxable-interest support in the under-$1 AGI slice; this narrow offset-income cell needs richer state/tail support before it can be calibrated."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.nd.under_1.taxable_interest_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.nd.under_1.taxable_interest_returns",
           "reason": "Current national CPS+PUF support has zero North Dakota taxable-interest support in the under-$1 AGI slice; this narrow offset-income cell needs richer state/tail support before it can be calibrated."
         },
         {
@@ -158,55 +161,55 @@
           "reason": "Current 2024 base microdata have zero positive TANF benefit support in West Virginia under PolicyEngine-US state TANF formulas."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.ak.under_1.return_count",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.ak.under_1.return_count",
           "reason": "Current 2024 base microdata have zero Alaska return-count support in the SOI under-$1 AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.under_1.income_tax_before_credits_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.under_1.income_tax_before_credits_returns",
           "reason": "Current 2024 base microdata have zero positive income-tax-before-credits support in the SOI under-$1 AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.under_1.income_tax_before_credits_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.under_1.income_tax_before_credits_amount",
           "reason": "Current 2024 base microdata have zero income-tax-before-credits amount support in the SOI under-$1 AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.under_1.income_tax_liability_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.under_1.income_tax_liability_returns",
           "reason": "Current 2024 base microdata have zero positive income-tax-liability support in the SOI under-$1 AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.under_1.income_tax_liability_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.under_1.income_tax_liability_amount",
           "reason": "Current 2024 base microdata have zero income-tax-liability amount support in the SOI under-$1 AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.1_to_10k.taxable_income_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.1_to_10k.taxable_income_returns",
           "reason": "Current 2024 base microdata have zero positive taxable-income support in this SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.1_to_10k.taxable_income_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.1_to_10k.taxable_income_amount",
           "reason": "Current 2024 base microdata have zero taxable-income amount support in this SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.500k_to_1m.actc_claims",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.500k_to_1m.actc_claims",
           "reason": "Current-law PolicyEngine-US refundable CTC support is zero in this high-income SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.500k_to_1m.actc_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.500k_to_1m.actc_amount",
           "reason": "Current-law PolicyEngine-US refundable CTC amount support is zero in this high-income SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.500k_to_1m.medical_dental_expense_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.500k_to_1m.medical_dental_expense_returns",
           "reason": "Current 2024 base microdata have zero positive medical-expense deduction support in this SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.500k_to_1m.medical_dental_expense_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.500k_to_1m.medical_dental_expense_amount",
           "reason": "Current 2024 base microdata have zero medical-expense deduction amount support in this SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.1m_plus.medical_dental_expense_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.1m_plus.medical_dental_expense_returns",
           "reason": "Current 2024 base microdata have zero positive medical-expense deduction support in this SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.1m_plus.medical_dental_expense_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.1m_plus.medical_dental_expense_amount",
           "reason": "Current 2024 base microdata have zero medical-expense deduction amount support in this SOI AGI bin."
         }
       ]
@@ -401,6 +404,23 @@
         {
           "measure_id": "wages_salaries_returns",
           "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        }
+      ]
+    },
+    "partial_year_record_sets": {
+      "description": [
+        "IRS SOI record set families whose facts are running counts through",
+        "one week of a filing season, matched by the prefix of the family",
+        "at every week and vintage. They are a part of a year, so they",
+        "compile to no target at any level (fix 3 of the quantities bound",
+        "twice, ruled by María on 4 December 2026, microcosm#1760)."
+      ],
+      "key": "record_set_family_prefix",
+      "value": "reason",
+      "entries": [
+        {
+          "record_set_family_prefix": "filing_season_week",
+          "reason": "Filing Season Statistics Table 1 counts the returns that the IRS processed through one week of a filing season: on the pinned feed, week 47 of the 2025 season, for tax year 2024. Table 2.5 of tax year 2023 holds the national level of the earned income credit, aged to the build year, and its cells by AGI and qualifying children add up to it (microcosm#1760)."
         }
       ]
     },
@@ -1443,23 +1463,55 @@
           "family": "usda_snap",
           "metadata": {
             "target_role": "snap_households",
-            "fact_aggregation": "time_mean"
+            "fact_aggregation": "time_mean",
+            "indicator_months": "mean"
           },
           "note": [
-            "FNS reports fiscal-year average monthly caseloads. We proxy the",
-            "household caseload as an indicator sum over SPM units with positive",
-            "annual snap. The take-up assignment seeds takers to reproduce the FNS",
-            "participation rate, so the taker set is the model counterpart of the",
-            "average monthly caseload rather than an annual-ever count. Validated",
-            "on populace-us-2024-buildi-sparse-rmloss100: 21.89M weighted taker",
-            "units vs the 22.20M FY2024 FNS national average (-1.4%) with no",
-            "calibration pressure on counts.",
+            "FNS reports fiscal-year average monthly caseloads. We count each",
+            "SPM unit by the share of the year's months with positive snap",
+            "(indicator_months: mean, microcosm#1713), so a unit receiving for",
+            "three months counts as a quarter of a household, as in the FNS",
+            "average month. The take-up stage weighs units the same way. An",
+            "annual indicator over-counted part-year recipients: in",
+            "populace-us-2024-spm-20260915, 23.58M units had a positive annual",
+            "benefit against 22.50M in the average month.",
             "",
-            "average_monthly_persons is deliberately NOT mapped: the real SNAP",
-            "assistance unit is often a subset of the SPM unit (FY2024 FNS persons",
-            "per household is 1.88 vs 2.82 members per simulated taker unit), and",
-            "PolicyEngine-US does not model sub-unit participation, so a person",
-            "indicator overcounts by ~50% and would fight the household target."
+            "average_monthly_persons counts the members of these same units",
+            "(the entry below), so the two targets share one unit definition."
+          ]
+        },
+        {
+          "source": "usda_snap",
+          "measure_id": "average_monthly_persons",
+          "base_variables": "is_snap_excluded_member",
+          "family": "usda_snap",
+          "metadata": {
+            "target_role": "snap_persons",
+            "fact_aggregation": "time_mean",
+            "measure_mode": "less_than_indicator_sum",
+            "indicator_less_than": "1.0",
+            "indicator_map_to": "person",
+            "indicator_filter_variable": "snap",
+            "indicator_months": "mean"
+          },
+          "note": [
+            "FNS average monthly persons (microcosm#1843). In each month the",
+            "count is the people in SPM units with positive snap that month who",
+            "are not excluded from the SNAP unit (is_snap_excluded_member false:",
+            "ineligible students, ineligible immigrants, people failing the work",
+            "requirements), and the target averages the twelve months",
+            "(indicator_months: mean, microcosm#1713), as the household target",
+            "does. That is the sum of snap_unit_size over the units the household",
+            "target counts. snap is projected to person grain (indicator_map_to),",
+            "the pattern of the CMS APTC rows.",
+            "",
+            "PolicyEngine-US does not split an SPM unit into several SNAP",
+            "households, so where FNS counts adults sharing a home as separate",
+            "households the target is met by weight on small SPM units instead.",
+            "Before this target, the 27 November 2026 build had 2.53 SNAP-unit",
+            "members per recipient unit in January 2026 against 1.88 FNS persons",
+            "per household in FY2024; most of that gap is households with",
+            "children, which SNAP cannot split."
           ]
         },
         {

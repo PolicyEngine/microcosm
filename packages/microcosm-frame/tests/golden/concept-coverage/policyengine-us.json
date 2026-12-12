@@ -312,6 +312,10 @@
     "name": "takes_up_tanf_if_eligible"
    },
    {
+    "entity": "tax_unit",
+    "name": "takes_up_unsubsidized_aca_marketplace"
+   },
+   {
     "entity": "person",
     "name": "takes_up_wic_if_eligible"
    },
@@ -337,7 +341,7 @@
    }
   ]
  },
- "covered_count": 59,
+ "covered_count": 60,
  "covered_inputs": [
   {
    "entity": "person",
@@ -536,6 +540,10 @@
    "name": "takes_up_tanf_if_eligible"
   },
   {
+   "entity": "tax_unit",
+   "name": "takes_up_unsubsidized_aca_marketplace"
+  },
+  {
    "entity": "person",
    "name": "takes_up_wic_if_eligible"
   },
@@ -577,8 +585,8 @@
   }
  ],
  "engine": "policyengine-us",
- "engine_version": "2.145.3",
- "input_count": 1334,
+ "engine_version": "2.180.7",
+ "input_count": 1421,
  "schema_sha256": "5a55669d0447a686692911a6327ae298f19741dde29559f2654a75807878a141",
  "structural_inputs": [
   {
@@ -636,6 +644,22 @@
    "name": "able_contributions_person"
   },
   {
+   "entity": "tax_unit",
+   "name": "aca_take_up_draw"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "aca_take_up_reference_coshare"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "aca_take_up_reference_net_premium_share"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "aca_take_up_reference_probability"
+  },
+  {
    "entity": "person",
    "name": "adopted_this_year"
   },
@@ -666,6 +690,10 @@
   {
    "entity": "spm_unit",
    "name": "ak_hap_dwelling_type"
+  },
+  {
+   "entity": "person",
+   "name": "ak_medicaid_ltss_additional_csra_allowance"
   },
   {
    "entity": "person",
@@ -784,6 +812,10 @@
    "name": "ar_claim_of_right_repayment_excluded_from_income"
   },
   {
+   "entity": "person",
+   "name": "ar_medicaid_ltss_entry_month_explicit_marker"
+  },
+  {
    "entity": "spm_unit",
    "name": "ar_months_since_tea_exit"
   },
@@ -820,10 +852,6 @@
    "name": "auto_loan_interest"
   },
   {
-   "entity": "household",
-   "name": "average_home_energy_use_in_state"
-  },
-  {
    "entity": "person",
    "name": "az_530a_distribution"
   },
@@ -846,6 +874,10 @@
   {
    "entity": "tax_unit",
    "name": "az_charitable_contributions_to_qualifying_foster_care_organizations"
+  },
+  {
+   "entity": "person",
+   "name": "az_medicaid_ltss_pre_sept_30_1989_institutionalization"
   },
   {
    "entity": "tax_unit",
@@ -1100,6 +1132,10 @@
    "name": "co_leap_dwelling_type"
   },
   {
+   "entity": "person",
+   "name": "co_medicaid_ltss_prior_csra_award"
+  },
+  {
    "entity": "tax_unit",
    "name": "co_non_refundable_credits"
   },
@@ -1254,6 +1290,10 @@
   {
    "entity": "person",
    "name": "de_other_subtractions"
+  },
+  {
+   "entity": "person",
+   "name": "de_pension_exclusion_domicile_requirement_met"
   },
   {
    "entity": "spm_unit",
@@ -1697,6 +1737,10 @@
   },
   {
    "entity": "person",
+   "name": "federal_student_loan_is_consolidated"
+  },
+  {
+   "entity": "person",
    "name": "financial_assistance"
   },
   {
@@ -1710,6 +1754,14 @@
   {
    "entity": "tax_unit",
    "name": "first_home_non_acquisition_debt"
+  },
+  {
+   "entity": "person",
+   "name": "fl_medicaid_ltss_countable_interest_and_dividends"
+  },
+  {
+   "entity": "person",
+   "name": "fl_medicaid_ltss_other_excluded_income"
   },
   {
    "entity": "person",
@@ -1817,6 +1869,10 @@
   },
   {
    "entity": "person",
+   "name": "ga_unemployment_employer_first_covered_month"
+  },
+  {
+   "entity": "person",
    "name": "gambling_losses"
   },
   {
@@ -1866,6 +1922,10 @@
   {
    "entity": "person",
    "name": "has_chip_health_coverage_at_interview"
+  },
+  {
+   "entity": "person",
+   "name": "has_chronic_breathing_condition"
   },
   {
    "entity": "spm_unit",
@@ -1918,6 +1978,10 @@
   {
    "entity": "person",
    "name": "has_medicaid_health_coverage_at_interview"
+  },
+  {
+   "entity": "person",
+   "name": "has_medical_need_for_cooling"
   },
   {
    "entity": "person",
@@ -2012,6 +2076,10 @@
    "name": "hi_claim_of_right_repayment_excluded_from_income"
   },
   {
+   "entity": "spm_unit",
+   "name": "hi_liheap_photovoltaic_status"
+  },
+  {
    "entity": "person",
    "name": "hi_oss_care_facility_type"
   },
@@ -2022,6 +2090,10 @@
   {
    "entity": "tax_unit",
    "name": "hi_other_subtractions"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "hi_required_to_itemize"
   },
   {
    "entity": "tax_unit",
@@ -2196,6 +2268,14 @@
    "name": "id_iccp_provider_type"
   },
   {
+   "entity": "spm_unit",
+   "name": "id_liheap_electricity_provider"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "id_liheap_natural_gas_provider"
+  },
+  {
    "entity": "tax_unit",
    "name": "id_other_additions"
   },
@@ -2233,7 +2313,15 @@
   },
   {
    "entity": "spm_unit",
+   "name": "il_liheap_electricity_provider"
+  },
+  {
+   "entity": "spm_unit",
    "name": "il_liheap_eligible_for_crisis_assistance"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "il_liheap_natural_gas_provider"
   },
   {
    "entity": "tax_unit",
@@ -2294,6 +2382,10 @@
   {
    "entity": "tax_unit",
    "name": "in_homestead_referendum_property_tax"
+  },
+  {
+   "entity": "person",
+   "name": "in_is_first_year_child_other_reason"
   },
   {
    "entity": "tax_unit",
@@ -2601,6 +2693,10 @@
   },
   {
    "entity": "person",
+   "name": "is_service_connected_disabled_veteran"
+  },
+  {
+   "entity": "person",
    "name": "is_severely_disabled"
   },
   {
@@ -2669,6 +2765,10 @@
   },
   {
    "entity": "person",
+   "name": "is_va_100_percent_permanent_service_connected_disabled_veteran"
+  },
+  {
+   "entity": "person",
    "name": "is_wccc_enrolled"
   },
   {
@@ -2714,6 +2814,18 @@
   {
    "entity": "person",
    "name": "ky_ccap_provider_type"
+  },
+  {
+   "entity": "person",
+   "name": "ky_medicaid_ltss_institutional_separation_explicit_marker"
+  },
+  {
+   "entity": "person",
+   "name": "ky_medicaid_ltss_minor_separation_explicit_marker"
+  },
+  {
+   "entity": "marital_unit",
+   "name": "ky_medicaid_ltss_spouses_share_same_room"
   },
   {
    "entity": "person",
@@ -2844,6 +2956,14 @@
    "name": "ma_eaedc_living_arrangement"
   },
   {
+   "entity": "spm_unit",
+   "name": "ma_eaedc_reported_non_home_equity"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "ma_eaedc_rest_home_daily_rate"
+  },
+  {
    "entity": "household",
    "name": "ma_state_living_arrangement"
   },
@@ -2929,11 +3049,23 @@
   },
   {
    "entity": "person",
+   "name": "medicaid_community_engagement_review"
+  },
+  {
+   "entity": "person",
    "name": "medicaid_community_engagement_six_month_average_income"
   },
   {
    "entity": "person",
    "name": "medicaid_community_engagement_work_program_hours"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_applicant_separate_resources"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_community_spouse_refusal_exception"
   },
   {
    "entity": "person",
@@ -2949,7 +3081,31 @@
   },
   {
    "entity": "person",
+   "name": "medicaid_ltss_couple_countable_resources_at_first_institutionalization_explicit_marker"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_couple_countable_resources_at_first_institutionalization_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_csra_explicit_input_marker"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_csra_resources_awaiting_transfer_precision_residual"
+  },
+  {
+   "entity": "person",
    "name": "medicaid_ltss_earned_income_deposited_to_qit"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_exempt_earned_income_deposited_to_qit"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_exempt_unearned_income_deposited_to_qit"
   },
   {
    "entity": "person",
@@ -2961,11 +3117,19 @@
   },
   {
    "entity": "person",
+   "name": "medicaid_ltss_home_encumbrances_precision_residual"
+  },
+  {
+   "entity": "person",
    "name": "medicaid_ltss_home_equity_hardship_waiver"
   },
   {
    "entity": "person",
    "name": "medicaid_ltss_home_market_value"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_home_market_value_precision_residual"
   },
   {
    "entity": "person",
@@ -2985,7 +3149,39 @@
   },
   {
    "entity": "person",
+   "name": "medicaid_ltss_home_ownership_share_denominator"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_home_ownership_share_denominator_explicit_marker"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_home_ownership_share_explicit_marker"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_home_ownership_share_numerator"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_home_ownership_share_numerator_explicit_marker"
+  },
+  {
+   "entity": "person",
    "name": "medicaid_ltss_individual_countable_resources"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_individual_countable_resources_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_initial_determination_explicit_marker"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_is_hospital_inpatient"
   },
   {
    "entity": "person",
@@ -2993,7 +3189,15 @@
   },
   {
    "entity": "person",
+   "name": "medicaid_ltss_long_term_care_insurance_income"
+  },
+  {
+   "entity": "person",
    "name": "medicaid_ltss_medically_needy_expenses"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_monthly_age_explicit_marker"
   },
   {
    "entity": "person",
@@ -3010,6 +3214,10 @@
   {
    "entity": "person",
    "name": "medicaid_ltss_non_delaware_community_spouse_countable_resources"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_non_delaware_community_spouse_countable_resources_precision_residual"
   },
   {
    "entity": "person",
@@ -3086,6 +3294,10 @@
   {
    "entity": "person",
    "name": "medicaid_ltss_unearned_income_deposited_to_qit"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_va_aid_and_attendance_income"
   },
   {
    "entity": "person",
@@ -3604,6 +3816,10 @@
    "name": "nj_claim_of_right_repayment_category"
   },
   {
+   "entity": "person",
+   "name": "nj_medicaid_ltss_pre_october_1989_institutionalization"
+  },
+  {
    "entity": "tax_unit",
    "name": "nj_non_refundable_credits"
   },
@@ -3668,6 +3884,38 @@
    "name": "nm_ccap_provider_type"
   },
   {
+   "entity": "person",
+   "name": "nm_liheap_employment_pay_frequency"
+  },
+  {
+   "entity": "person",
+   "name": "nm_medicaid_ltss_explicit_initial_determination"
+  },
+  {
+   "entity": "person",
+   "name": "nm_medicaid_ltss_grandfathered_pre_march_2018_home_equity"
+  },
+  {
+   "entity": "person",
+   "name": "nm_medicaid_ltss_is_married"
+  },
+  {
+   "entity": "person",
+   "name": "nm_medicaid_ltss_pre_sept_30_1989_institutionalization"
+  },
+  {
+   "entity": "person",
+   "name": "nm_medicaid_ltss_prior_csra_award"
+  },
+  {
+   "entity": "person",
+   "name": "nm_medicaid_ltss_prior_csra_award_explicit_marker"
+  },
+  {
+   "entity": "person",
+   "name": "nm_medicaid_ltss_prior_csra_award_precision_residual"
+  },
+  {
    "entity": "tax_unit",
    "name": "nm_non_refundable_credits"
   },
@@ -3698,6 +3946,14 @@
   {
    "entity": "person",
    "name": "nv_ccdp_provider_type"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "nv_liheap_electricity_provider"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "nv_liheap_natural_gas_provider"
   },
   {
    "entity": "person",
@@ -3885,6 +4141,10 @@
   },
   {
    "entity": "person",
+   "name": "oh_medicaid_ltss_solely_owned_countable_resources"
+  },
+  {
+   "entity": "person",
    "name": "oh_other_additions"
   },
   {
@@ -3924,8 +4184,20 @@
    "name": "ok_ccs_star_level"
   },
   {
+   "entity": "tax_unit",
+   "name": "ok_gross_income_federal_eitc_received"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "ok_gross_income_state_eitc_received"
+  },
+  {
    "entity": "spm_unit",
    "name": "ok_liheap_dwelling_type"
+  },
+  {
+   "entity": "person",
+   "name": "ok_medicaid_ltss_minor_separation_explicit_marker"
   },
   {
    "entity": "tax_unit",
@@ -3974,6 +4246,18 @@
   {
    "entity": "spm_unit",
    "name": "or_liheap_dwelling_type"
+  },
+  {
+   "entity": "person",
+   "name": "or_medicaid_ltss_countable_interest_and_dividends"
+  },
+  {
+   "entity": "person",
+   "name": "or_medicaid_ltss_home_occupied_by_dependent_relative"
+  },
+  {
+   "entity": "person",
+   "name": "or_medicaid_ltss_is_acute_care_only_determination"
   },
   {
    "entity": "tax_unit",
@@ -4366,6 +4650,10 @@
   {
    "entity": "person",
    "name": "ri_ccap_step_rating"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "ri_liheap_electricity_provider"
   },
   {
    "entity": "tax_unit",
@@ -5073,6 +5361,10 @@
   },
   {
    "entity": "person",
+   "name": "ssi_temporary_institutionalization_applies"
+  },
+  {
+   "entity": "person",
    "name": "ssn_card_type"
   },
   {
@@ -5229,6 +5521,10 @@
   },
   {
    "entity": "person",
+   "name": "tn_medicaid_ltss_declined_csrma_precision_residual"
+  },
+  {
+   "entity": "person",
    "name": "total_disability_payments"
   },
   {
@@ -5254,10 +5550,6 @@
   {
    "entity": "person",
    "name": "treasury_tipped_occupation_code"
-  },
-  {
-   "entity": "tax_unit",
-   "name": "tuition_and_fees"
   },
   {
    "entity": "person",
@@ -5294,6 +5586,10 @@
   {
    "entity": "person",
    "name": "unemployment_compensation"
+  },
+  {
+   "entity": "person",
+   "name": "unemployment_compensation_start_month"
   },
   {
    "entity": "tax_unit",
@@ -5541,6 +5837,10 @@
   },
   {
    "entity": "person",
+   "name": "wi_blind_worker_qualifying_transportation_expenses"
+  },
+  {
+   "entity": "person",
    "name": "wi_cts_additional_flat_disregard"
   },
   {
@@ -5592,6 +5892,10 @@
    "name": "wi_other_subtractions"
   },
   {
+   "entity": "tax_unit",
+   "name": "wi_school_property_tax_credit_marital_status"
+  },
+  {
    "entity": "person",
    "name": "wi_shares_provider_type"
   },
@@ -5606,6 +5910,46 @@
   {
    "entity": "person",
    "name": "wi_ssp_institutional_continuation"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "wi_veterans_property_tax_credit_claim_permitted"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "wi_veterans_property_tax_credit_claimant_type"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "wi_veterans_property_tax_credit_elected"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "wi_veterans_property_tax_credit_facts_available"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "wi_veterans_property_tax_credit_incompatible_credit_claimed"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "wi_veterans_property_tax_credit_property_qualified"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "wi_veterans_property_tax_credit_qualified_property_taxes"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "wi_veterans_property_tax_credit_retirement_income_exclusion_claimed"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "wi_veterans_property_tax_credit_spouse_claim_status"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "wi_veterans_property_tax_credit_wdva_verified"
   },
   {
    "entity": "spm_unit",
@@ -5648,12 +5992,20 @@
    "name": "wv_other_subtractions"
   },
   {
+   "entity": "tax_unit",
+   "name": "wv_sctc_property_tax_paid_on_covered_value"
+  },
+  {
    "entity": "spm_unit",
    "name": "wy_ccap_enrolled"
   },
   {
    "entity": "person",
    "name": "wy_ccap_provider_type"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "wy_power_countable_real_estate_equity"
   },
   {
    "entity": "spm_unit",

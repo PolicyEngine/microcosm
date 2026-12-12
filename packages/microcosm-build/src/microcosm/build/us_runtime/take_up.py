@@ -558,6 +558,7 @@ def us_take_up_participation_diagnostics(
             row["ships_at_engine_default"] = program.populace_treatment not in {
                 "out_of_scope",
                 "near_universal",
+                "model_simulated",
             }
             followup = program.raw.get("followup")
             if followup is not None:
