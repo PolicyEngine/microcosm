@@ -496,6 +496,10 @@ AGE_FAMILY = "age"
 #: (:func:`acs_local_aca_take_up_targets`), so the solve targets them too,
 #: also where the stage misses one.
 ACA_FAMILY = "aca"
+#: The ``--families`` member that binds SSA's state rows of SSI recipients and
+#: federal SSI payments (microcosm#1973). Not in the default: a run asks for
+#: it, as the County Files runbook does.
+SSA_FAMILY = "ssa"
 DEFAULT_FAMILIES = f"snap,medicaid,soi,{AGE_FAMILY},{ACA_FAMILY}"
 #: The families every build used before microcosm#1528 added ``age``: the
 #: parser default from microcosm#528 until then. A record that names no
@@ -1006,7 +1010,7 @@ class AdminSurface:
 #: A mode's other compiled clauses are always on: the county rows of
 #: ``state_county`` (microcosm#1760), and the population clauses of the
 #: run's geographies.
-FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY, ACA_FAMILY)
+FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY, ACA_FAMILY, SSA_FAMILY)
 #: The population clause of each ``--geographies`` level: a run with the
 #: ladder turns on the clauses of its geographies (microcosm#1760).
 POPULATION_CLAUSES = {
@@ -1029,13 +1033,15 @@ def state_admin_surface(
     feed -> ``compile_us_fiscal_target_registry(age_targets=True)`` ->
     ``apply_us_medicaid_enrollment_substitutions`` (RI FIPS-44) -> state-level
     {usda_snap, cms_medicaid[enrollment], irs_soi}, with ``age`` the Census
-    Vintage 2025 state age groups, and with ``aca`` the CMS 2024 APTC
-    recipients (cms_aca[aca_ptc_recipients], microcosm#1994). The clauses
-    ``snap``, ``medicaid``, ``soi``, ``age`` and ``aca`` of the mode's
-    declaration in ``us/spec/target_sets.yaml`` (product ``local``,
-    microcosm#1728) pick them, in that order; ``families`` turns clauses on by
-    id. The SOI slice follows :func:`soi_surface_predicate`. The compile
-    reconciled every level before the mode selects (microcosm#1760): a
+    Vintage 2025 state age groups, with ``aca`` the CMS 2024 APTC recipients
+    (cms_aca[aca_ptc_recipients], microcosm#1994), and with ``ssa`` SSA's
+    state SSI rows (microcosm#1973). The clauses ``snap``, ``medicaid``,
+    ``soi``, ``age``, ``aca`` and ``ssa`` of the mode's declaration in
+    ``us/spec/target_sets.yaml`` (product ``local``, microcosm#1728) pick
+    them, in that order; ``families`` turns clauses on by id, and an id that
+    names no family clause of the mode is refused before the compile
+    (microcosm#1973). The SOI slice follows :func:`soi_surface_predicate`.
+    The compile reconciled every level before the mode selects (microcosm#1760): a
     district row that a mode keeps is already nested in its Historic Table 2
     state row, and the SOI receipt of a mode that keeps district rows is the
     compile's receipt of the district surface, with the counts of the mode's
@@ -1079,6 +1085,18 @@ def state_admin_surface(
     from microcosm.calibrate.target_sets import select_target_set
 
     declaration = us_target_set_declaration(LOCAL_PRODUCT, soi_mode)
+    # A --families id that no family clause of the mode has would turn
+    # nothing on, and the run would calibrate without the family it names
+    # (microcosm#1973).
+    family_clauses = [
+        clause_id for clause_id in declaration.clause_ids if clause_id in FAMILY_CLAUSES
+    ]
+    unknown = sorted(set(families) - set(family_clauses))
+    if unknown:
+        raise ValueError(
+            f"--families names {unknown}, which no family clause of --soi-mode "
+            f"{soi_mode} has; its family clauses are {family_clauses}."
+        )
     population_clauses = (
         set()
         if population_ladder is None
@@ -7775,13 +7793,162 @@ def snap_december_eligible_snapshot(units: pd.DataFrame) -> dict[str, object]:
     }
 
 
+#: What the QA's SSI comparison with SSA is (microcosm#1973).
+SSA_SSI_COMPARISON_DEFINITION = (
+    "Weighted SSI recipients (people with a positive annual modeled ssi, the "
+    "federal payment) and SSI dollars against SSA. SSA's state figures are "
+    "the run's own SSA target rows (family ssa: roles ssi_recipients and "
+    "ssi_state_payments; none when --families leaves ssa out), and its "
+    "national figure is their sum. By age band, recipients are compared with "
+    "SSA's December counts of federal-payment recipients under 18, 18 to 64 "
+    "and 65 and over, the counts the take-up stage assigns receipt by "
+    "(run_identity.json), with each person's age as the calibrated file "
+    "gives it. Each ratio is the model's figure over SSA's. SSA's state "
+    "recipient counts include people paid only a state supplement; its age "
+    "bands do not. Recorded, never graded."
+)
+
+
+def _accumulate_qa_ssi(
+    totals: dict, sub_frame, values, *, person_weight: np.ndarray
+) -> None:
+    """Add one QA chunk's weighted SSI to ``totals``, by state and age band.
+
+    The state is the household's ``state_code_str``; the age band is one of
+    the take-up stage's SSA bands, read from the person's ``age``. A file
+    without ``age`` gives no band figures (``totals["age_missing"]``).
+    """
+
+    from microcosm.build.us_runtime.ssi_take_up import US_SSI_TAKE_UP_AGE_TARGETS
+
+    person = sub_frame.table("person")
+    ssi = np.asarray(values["ssi"], dtype=np.float64)
+    receives = ssi > 0
+    state = (
+        pd.Series(
+            np.asarray(values["state_code_str"]).astype(str),
+            index=sub_frame.table("household")["household_id"].to_numpy(),
+        )
+        .reindex(person["person_household_id"].to_numpy())
+        .to_numpy()
+    )
+    sums = (
+        pd.DataFrame(
+            {
+                "state": state,
+                "recipients": np.where(receives, person_weight, 0.0),
+                "payments": np.where(receives, person_weight * ssi, 0.0),
+            }
+        )
+        .groupby("state", sort=True)[["recipients", "payments"]]
+        .sum()
+    )
+    by_state = totals.setdefault("by_state", {})
+    for code, row in sums.iterrows():
+        cell = by_state.setdefault(str(code), {"recipients": 0.0, "payments": 0.0})
+        cell["recipients"] += float(row["recipients"])
+        cell["payments"] += float(row["payments"])
+    if "age" not in person:
+        totals["age_missing"] = True
+        return
+    age = pd.to_numeric(person["age"], errors="coerce").to_numpy(dtype=np.float64)
+    by_band = totals.setdefault(
+        "by_age_band", {band.key: 0.0 for band in US_SSI_TAKE_UP_AGE_TARGETS}
+    )
+    for band in US_SSI_TAKE_UP_AGE_TARGETS:
+        by_band[band.key] += float(person_weight[band.contains(age) & receives].sum())
+
+
+def ssa_ssi_comparison(
+    totals: dict, *, ssa_rows: list[dict], bands: list[dict]
+) -> dict[str, object]:
+    """SSI recipients and payments against SSA: by state, nationally, by age.
+
+    ``totals`` is :func:`_accumulate_qa_ssi`'s sum over every QA chunk.
+    ``ssa_rows`` are the run's SSA target records (``target_roles.json``,
+    family ``ssa``), keyed by ``state_fips`` and ``source_measure_id``;
+    ``bands`` the take-up stage's band records from the run identity
+    (``age_band``, ``label``, ``national_target``). A figure SSA does not
+    give, or gives as no finite number, is ``None``, as is its ratio: the
+    record never stops QA. Recorded, never graded (microcosm#1973).
+    """
+
+    from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
+
+    def number(value: object) -> float | None:
+        try:
+            result = float(value)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return None
+        return result if np.isfinite(result) else None
+
+    def pair(model: float, ssa: float | None) -> dict[str, float | None]:
+        return {"model": model, "ssa": ssa, "ratio": model / ssa if ssa else None}
+
+    measures = {"recipient_count": "recipients", "payment_amount": "payments"}
+    ssa_by_state: dict[str, dict[str, float]] = {}
+    for row in ssa_rows:
+        measure = measures.get(str(row.get("source_measure_id")))
+        postal = US_STATE_FIPS_TO_POSTAL.get(str(row.get("state_fips") or ""))
+        value = number(row.get("value"))
+        if measure is not None and postal is not None and value is not None:
+            ssa_by_state.setdefault(postal, {})[measure] = value
+    model_by_state = totals.get("by_state", {})
+    by_state = {
+        postal: {
+            measure: pair(
+                float(model_by_state.get(postal, {}).get(measure, 0.0)),
+                ssa_by_state.get(postal, {}).get(measure),
+            )
+            for measure in ("recipients", "payments")
+        }
+        for postal in sorted(set(model_by_state) | set(ssa_by_state))
+    }
+    national = {}
+    for measure in ("recipients", "payments"):
+        given = [cells[measure] for cells in ssa_by_state.values() if measure in cells]
+        national[measure] = pair(
+            sum(float(cell[measure]) for cell in model_by_state.values()),
+            sum(given) if given else None,
+        )
+    record: dict[str, object] = {
+        "issue": "microcosm#1973",
+        "graded": False,
+        "definition": SSA_SSI_COMPARISON_DEFINITION,
+        "ssa_state_rows": len(ssa_rows),
+        "national": national,
+        "by_state": by_state,
+    }
+    if totals.get("age_missing"):
+        record["by_age_band"] = None
+        record["by_age_band_note"] = "The calibrated file has no person age."
+        return record
+    ssa_by_band = {
+        str(band.get("age_band")): band for band in bands if isinstance(band, dict)
+    }
+    model_by_band = totals.get("by_age_band", {})
+    record["by_age_band"] = {
+        key: {
+            "label": ssa_by_band.get(key, {}).get("label"),
+            **pair(model, number(ssa_by_band.get(key, {}).get("national_target"))),
+        }
+        for key, model in model_by_band.items()
+    }
+    record["recipients_outside_age_bands"] = national["recipients"]["model"] - sum(
+        model_by_band.values()
+    )
+    return record
+
+
 def do_qa(args) -> None:
     """Chunked engine probe on the calibrated artifact.
 
     Records per-spine SSI incidence and, informationally, a December-eligible
     SNAP take-up snapshot (unit- and person-weighted; not the FNS fiscal-year
     participation rate) by spine, state and household type (microcosm#1051
-    review). Reads the packaged artifact bytes PLAIN — no
+    review), and SSI recipients and payments against SSA by state, nationally
+    and by age band (:func:`ssa_ssi_comparison`, microcosm#1973). Reads the
+    packaged artifact bytes PLAIN — no
     private projection or fill — so the probe doubles as the proof that
     ordinary ``USSingleYearDataset``/``Microsimulation`` consumers can load
     the file (the engine-pass contract was applied at export).
@@ -7811,6 +7978,7 @@ def do_qa(args) -> None:
         adapter = PolicyEngineUSEngine()
         per_spine: dict[str, dict[str, float]] = {}
         snap_units: list[pd.DataFrame] = []
+        ssi_totals: dict = {}
         n_chunks = (n_households + args.hh_chunk - 1) // args.hh_chunk
         for chunk_index, low in enumerate(range(0, n_households, args.hh_chunk)):
             high = min(low + args.hh_chunk, n_households)
@@ -7832,6 +8000,9 @@ def do_qa(args) -> None:
             ].to_numpy()
             sub_positions = position_by_id.reindex(sub_person_household).to_numpy()
             person_weight = household_weights[sub_positions.astype(np.int64)]
+            _accumulate_qa_ssi(
+                ssi_totals, sub_frame, values, person_weight=person_weight
+            )
             sub_tags = sub_frame.table("person")[spine_column("person")].to_numpy()
             for spine in np.unique(sub_tags):
                 spine_mask = sub_tags == spine
@@ -7861,6 +8032,16 @@ def do_qa(args) -> None:
         )
     # Recorded, not re-verified: finalize and package verify the identity.
     qa_identity = _load_json(args.checkpoint_dir / "run_identity.json")
+    roles_path = args.checkpoint_dir / TARGET_ROLES_FILENAME
+    roles = json.loads(roles_path.read_text()) if roles_path.exists() else []
+    take_up = qa_identity.get("acs_local_ssi_medicaid_take_up") or {}
+    ssa_ssi = ssa_ssi_comparison(
+        ssi_totals,
+        ssa_rows=[
+            row for row in roles if isinstance(row, dict) and row.get("family") == "ssa"
+        ],
+        bands=list((take_up.get("ssi") or {}).get("bands") or []),
+    )
     payload = {
         "run_identity_sha256": (
             _run_identity_digest(qa_identity) if qa_identity else None
@@ -7893,6 +8074,7 @@ def do_qa(args) -> None:
                 else pd.DataFrame(columns=list(_QA_SNAP_UNIT_COLUMNS))
             ),
         },
+        "ssa_ssi_comparison": ssa_ssi,
         "note": (
             "microcosm#403 re-measure: per-spine SSI incidence and intensity, "
             "computed by loading the packaged artifact bytes PLAIN (no "
@@ -7904,6 +8086,15 @@ def do_qa(args) -> None:
         ),
     }
     (args.checkpoint_dir / "spine_qa.json").write_text(json.dumps(payload, indent=2))
+    ratios = {
+        measure: "n/a" if cell["ratio"] is None else f"{cell['ratio']:.4f}"
+        for measure, cell in ssa_ssi["national"].items()
+    }
+    log(
+        "qa SSI against SSA's state rows (model/SSA): recipients "
+        f"{ratios['recipients']}, payments {ratios['payments']} "
+        f"({ssa_ssi['ssa_state_rows']} SSA rows)"
+    )
     log(
         f"qa stage complete: {json.dumps({k: round(v['ssi_incidence'], 4) for k, v in per_spine.items()})}"
     )
@@ -11831,7 +12022,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "population targets at the same estimates' totals; microcosm#1528) "
             f"and {ACA_FAMILY} (the CMS 2024 Marketplace APTC recipients of "
             "each state, the counts the ACA take-up stage aims at; "
-            "microcosm#1994)."
+            "microcosm#1994) by default, and "
+            f"{SSA_FAMILY} (SSA's state SSI rows; microcosm#1973) when asked for."
         ),
     )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")

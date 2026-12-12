@@ -61,6 +61,7 @@ products:
     description: State SNAP, state Medicaid enrollment, the IRS SOI state rows outside the congressional-district
       file, the Census Vintage 2025 state age groups and the CMS 2024 Marketplace APTC recipients of each
       state, with each state's Census population total and its PUMA ladder shares.
+      With --families ssa, also the SSA state SSI rows.
     compiled:
     - id: snap
       families:
@@ -146,6 +147,32 @@ products:
         its cms_aca_aptc_recipients_by_state table), so the solve holds that match. The state outlay rows
         that the compile derives from them (aca_spending) and the Marketplace enrollment rows (aca_enrollment)
         stay with the national build: the stage meets neither.'
+    - id: ssa
+      families:
+      - ssa
+      levels:
+      - state
+      left_out_levels:
+      - level: country
+        rationale: 'A country row has no state. The national build calibrates to the SSA country rows: the
+          six OASDI and SSI payment totals, and SSI recipients in three December age bands (role ssa_ssi_age_band_recipients).
+          The age bands stay out of a local mode at any level (the target_role test): the ACS SSI take-up
+          stage assigns receipt by those bands before calibration, and with the bands bound the national
+          build ends ages 18-64 over SSA and under 18 well short of it, because it has too few under-18
+          candidates (microcosm#1973).'
+      metadata:
+        base_variable:
+          equals: ssi
+        state_fips:
+          present: true
+        target_role:
+          not_equals: ssa_ssi_age_band_recipients
+      rationale: 'An explicit opt-in (--families ssa), which the County Files runbook turns on: the SSA state
+        rows of SSI recipients (role ssi_recipients) and federal SSI payments (role ssi_state_payments),
+        51 of each, as the national build calibrates to them (microcosm#1973). The recipient counts include
+        people paid only a state supplement, about 115,000 nationally, whom engine ssi, the federal payment,
+        does not count. The base_variable test keeps the rows bound to engine ssi alone: an SSA state
+        row bound to another variable, such as an OASDI row, stays out.'
     - id: population_state
       families:
       - census_population
@@ -268,6 +295,32 @@ products:
         its cms_aca_aptc_recipients_by_state table), so the solve holds that match. The state outlay rows
         that the compile derives from them (aca_spending) and the Marketplace enrollment rows (aca_enrollment)
         stay with the national build: the stage meets neither.'
+    - id: ssa
+      families:
+      - ssa
+      levels:
+      - state
+      left_out_levels:
+      - level: country
+        rationale: 'A country row has no state. The national build calibrates to the SSA country rows: the
+          six OASDI and SSI payment totals, and SSI recipients in three December age bands (role ssa_ssi_age_band_recipients).
+          The age bands stay out of a local mode at any level (the target_role test): the ACS SSI take-up
+          stage assigns receipt by those bands before calibration, and with the bands bound the national
+          build ends ages 18-64 over SSA and under 18 well short of it, because it has too few under-18
+          candidates (microcosm#1973).'
+      metadata:
+        base_variable:
+          equals: ssi
+        state_fips:
+          present: true
+        target_role:
+          not_equals: ssa_ssi_age_band_recipients
+      rationale: 'An explicit opt-in (--families ssa), which the County Files runbook turns on: the SSA state
+        rows of SSI recipients (role ssi_recipients) and federal SSI payments (role ssi_state_payments),
+        51 of each, as the national build calibrates to them (microcosm#1973). The recipient counts include
+        people paid only a state supplement, about 115,000 nationally, whom engine ssi, the federal payment,
+        does not count. The base_variable test keeps the rows bound to engine ssi alone: an SSA state
+        row bound to another variable, such as an OASDI row, stays out.'
     - id: population_state
       families:
       - census_population
@@ -390,6 +443,32 @@ products:
         its cms_aca_aptc_recipients_by_state table), so the solve holds that match. The state outlay rows
         that the compile derives from them (aca_spending) and the Marketplace enrollment rows (aca_enrollment)
         stay with the national build: the stage meets neither.'
+    - id: ssa
+      families:
+      - ssa
+      levels:
+      - state
+      left_out_levels:
+      - level: country
+        rationale: 'A country row has no state. The national build calibrates to the SSA country rows: the
+          six OASDI and SSI payment totals, and SSI recipients in three December age bands (role ssa_ssi_age_band_recipients).
+          The age bands stay out of a local mode at any level (the target_role test): the ACS SSI take-up
+          stage assigns receipt by those bands before calibration, and with the bands bound the national
+          build ends ages 18-64 over SSA and under 18 well short of it, because it has too few under-18
+          candidates (microcosm#1973).'
+      metadata:
+        base_variable:
+          equals: ssi
+        state_fips:
+          present: true
+        target_role:
+          not_equals: ssa_ssi_age_band_recipients
+      rationale: 'An explicit opt-in (--families ssa), which the County Files runbook turns on: the SSA state
+        rows of SSI recipients (role ssi_recipients) and federal SSI payments (role ssi_state_payments),
+        51 of each, as the national build calibrates to them (microcosm#1973). The recipient counts include
+        people paid only a state supplement, about 115,000 nationally, whom engine ssi, the federal payment,
+        does not count. The base_variable test keeps the rows bound to engine ssi alone: an SSA state
+        row bound to another variable, such as an OASDI row, stays out.'
     - id: population_state
       families:
       - census_population
@@ -514,6 +593,32 @@ products:
         its cms_aca_aptc_recipients_by_state table), so the solve holds that match. The state outlay rows
         that the compile derives from them (aca_spending) and the Marketplace enrollment rows (aca_enrollment)
         stay with the national build: the stage meets neither.'
+    - id: ssa
+      families:
+      - ssa
+      levels:
+      - state
+      left_out_levels:
+      - level: country
+        rationale: 'A country row has no state. The national build calibrates to the SSA country rows: the
+          six OASDI and SSI payment totals, and SSI recipients in three December age bands (role ssa_ssi_age_band_recipients).
+          The age bands stay out of a local mode at any level (the target_role test): the ACS SSI take-up
+          stage assigns receipt by those bands before calibration, and with the bands bound the national
+          build ends ages 18-64 over SSA and under 18 well short of it, because it has too few under-18
+          candidates (microcosm#1973).'
+      metadata:
+        base_variable:
+          equals: ssi
+        state_fips:
+          present: true
+        target_role:
+          not_equals: ssa_ssi_age_band_recipients
+      rationale: 'An explicit opt-in (--families ssa), which the County Files runbook turns on: the SSA state
+        rows of SSI recipients (role ssi_recipients) and federal SSI payments (role ssi_state_payments),
+        51 of each, as the national build calibrates to them (microcosm#1973). The recipient counts include
+        people paid only a state supplement, about 115,000 nationally, whom engine ssi, the federal payment,
+        does not count. The base_variable test keeps the rows bound to engine ssi alone: an SSA state
+        row bound to another variable, such as an OASDI row, stays out.'
     - id: county_soi
       families:
       - irs_soi
