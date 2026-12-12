@@ -62,7 +62,6 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     us_pass_grains,
 )
 from microcosm.build.us_runtime.geography_ladder import US_NYC_COUNTY_FIPS
-from microcosm.build.us_runtime.ny_place_share_facts import NY_PLACE_SHARES_FAMILY
 
 #: The file a materialize stage writes the operator's receipts to.
 NESTING_RECEIPTS_FILENAME = "target_nesting.json"
@@ -1400,6 +1399,11 @@ def county_soi_surface(
 # New York Historic Table 2 to county groups (microcosm#1995)
 # ---------------------------------------------------------------------------
 
+#: The opt-in family of the New York place-share rows. Defined here, where
+#: the rows are built, so that this module does not import the facts loader
+#: (``ny_place_share_facts``): the transport gate bindings reach this module,
+#: and their identity follows its imports.
+NY_PLACE_SHARES_FAMILY = "ny_place_shares"
 _NY_STATE_GEOID = "0400000US36"
 _DTF_RECORD_SET_PREFIX = "ny_dtf.ty2024.pit_summary_dataset_2.full_year_resident."
 _NY_AGI_BANDS = {

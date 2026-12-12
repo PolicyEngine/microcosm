@@ -11,8 +11,6 @@ from microcosm.build.us_runtime.chronicle_feed import (
     load_us_chronicle_ny_place_share_facts_pin,
 )
 
-NY_PLACE_SHARES_FAMILY = "ny_place_shares"
-
 
 def load_ny_place_share_facts(path: Path, *, pin: USChronicleFeed | None = None):
     """Check the exact bytes and count before decoding the pinned snapshot."""

@@ -33,10 +33,7 @@ from microcosm.build.us_runtime.local_target_construction import (
     us_holdout_scoring,
     us_target_holdouts,
 )
-from microcosm.build.us_runtime.ny_place_share_facts import (
-    NY_PLACE_SHARES_FAMILY,
-    load_ny_place_share_facts,
-)
+from microcosm.build.us_runtime.ny_place_share_facts import load_ny_place_share_facts
 
 COUNTY_COLUMN = "county_fips"
 #: The county hold-out pass, declared in ``us/local_target_construction.json``
@@ -96,6 +93,8 @@ COUNTY_SOI_REQUIRED_MEASURES = _COUNTY_SOI_NESTING.required_measures
 PUERTO_RICO_STATE = _target_nesting().PUERTO_RICO_STATE
 #: The GEOID prefix of a county-equivalent in the ledger feeds.
 COUNTY_PREFIX = _target_nesting().COUNTY_PREFIX
+#: The opt-in family of the New York place-share rows (microcosm#1995).
+NY_PLACE_SHARES_FAMILY = _target_nesting().NY_PLACE_SHARES_FAMILY
 
 #: Counties absent from an IRS SOI county file, each merged into one declared
 #: host county of the same state for the SOI families only (Kalawao County,
