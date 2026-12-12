@@ -101,10 +101,17 @@ def audit(monkeypatch, tmp_path, caplog):
     monkeypatch.setattr(builder, "_materialize_target_frame_and_rows", materialize)
     monkeypatch.setattr(builder, "_exported_target_values", lambda *args: (0.0,))
 
-    def run(fitted):
-        result = SimpleNamespace(
-            diagnostics=(SimpleNamespace(name="count", final_estimate=fitted),)
-        )
+    def run(fitted, *, extra=False, missing=False):
+        diagnostics = [SimpleNamespace(name="count", final_estimate=fitted)]
+        if extra:
+            diagnostics.append(SimpleNamespace(name="unaudited", final_estimate=5))
+        if missing:
+            other = SimpleNamespace(row_name="unfitted", entity="person")
+            registry.to_target_set = lambda: (target, other)
+            monkeypatch.setattr(
+                builder, "_exported_target_values", lambda *args: (0.0, 3.0)
+            )
+        result = SimpleNamespace(diagnostics=tuple(diagnostics))
         try:
             return builder._assert_export_matches_calibration(
                 tmp_path / "synthetic.h5", result, ()
@@ -120,6 +127,64 @@ _FAILURE = (
     "Post-export sanity failed: count exported value 0 differs from "
     "calibration final estimate 2e+06 by more than 1e+06"
 )
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_audit_logs_the_reopened_subset_even_when_a_fit_is_missing(
+    audit, caplog, missing
+):
+    if missing:
+        with pytest.raises(RuntimeError) as exc:
+            audit(1, extra=True, missing=True)
+        assert str(exc.value) == (
+            "Post-export sanity failed: unfitted missing from calibration diagnostics"
+        )
+    else:
+        assert audit(1, extra=True) is None
+    rows = [
+        json.loads(r.getMessage())
+        for r in caplog.records
+        if r.name == "microcosm.us.export_audit"
+    ]
+    assert [row["name"] for row in rows] == (
+        ["count", "unfitted"] if missing else ["count"]
+    )
+    assert rows[0]["fitted"] == 1 and rows[0]["collapse"]
+    if missing:
+        row = rows[1]
+        assert row["reopened"] == 3 and row["audit_passed"] is False
+        assert row["fitted"] is row["shadow_passed"] is row["collapse"] is None
+        assert row["absolute_difference"] is row["relative_difference"] is None
+
+
+@pytest.mark.parametrize("bad", ["duplicate_fit", "duplicate_target", "nonfinite"])
+def test_subset_logging_rejects_ambiguous_inputs(caplog, bad):
+    caplog.set_level(logging.INFO, logger="microcosm.us.export_audit")
+    target = SimpleNamespace(row_name="count", entity="household")
+    fit = SimpleNamespace(name="count", final_estimate=1)
+    n = 2 if bad == "duplicate_target" else 1
+    with pytest.raises(ValueError, match="duplicate|Nonfinite"):
+        shadow.log_export_audit(
+            [target] * n,
+            [float("inf") if bad == "nonfinite" else 0] * n,
+            [fit] * (2 if bad == "duplicate_fit" else 1),
+            5e-4,
+            1_000_000,
+        )
+    assert not any(r.name == "microcosm.us.export_audit" for r in caplog.records)
+
+
+def test_diagnostic_failure_emits_only_a_fixed_debug_message(
+    audit, caplog, monkeypatch
+):
+    monkeypatch.setattr(
+        shadow, "compare_export_targets", Mock(side_effect=ValueError("private detail"))
+    )
+    caplog.set_level(logging.DEBUG, logger="microcosm.us.export_audit")
+    assert audit(1) is None
+    assert [
+        r.getMessage() for r in caplog.records if r.name == "microcosm.us.export_audit"
+    ] == ["Export diagnostic unavailable"]
 
 
 @pytest.mark.parametrize("fitted", [1, 1_000_000, 2_000_000])

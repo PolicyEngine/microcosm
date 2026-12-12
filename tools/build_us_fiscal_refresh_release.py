@@ -16066,7 +16066,15 @@ def _assert_export_matches_calibration(
             POST_EXPORT_ABSOLUTE_TOLERANCE,
         )
     except Exception:
-        pass
+        # A broken log sink must never change the audit result either.
+        try:
+            import logging
+
+            logging.getLogger("microcosm.us.export_audit").debug(
+                "Export diagnostic unavailable"
+            )
+        except Exception:
+            pass
     if failures:
         raise RuntimeError("Post-export sanity failed: " + "; ".join(failures))
 

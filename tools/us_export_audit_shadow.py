@@ -62,15 +62,44 @@ def compare_export_targets(
 def log_export_audit(
     targets, exported_values, diagnostics, relative_tolerance, absolute_tolerance
 ) -> None:
-    """Log one JSON object per target without adding files to the build."""
-    records = compare_export_targets(
-        ((row.name, row.final_estimate) for row in diagnostics),
-        (
-            (target.row_name, target.entity, value)
-            for target, value in zip(targets, exported_values, strict=True)
-        ),
-        relative_tolerance=relative_tolerance,
-        absolute_tolerance=absolute_tolerance,
-    )
+    """Log the audited subset. Missing fits still fail the writer's own gate."""
+    reopened = {}
+    for target, value in zip(targets, exported_values, strict=True):
+        name = target.row_name
+        if not name or name in reopened:
+            raise ValueError("Missing or duplicate reopened target name")
+        if not math.isfinite(value):
+            raise ValueError("Nonfinite reopened target")
+        reopened[name] = (target.entity, float(value))
+
+    # A sample or materialization filter can leave diagnostics outside
+    # the audit. Ignore those, but never silently collapse duplicate rows.
+    fitted = [
+        (row.name, row.final_estimate) for row in diagnostics if row.name in reopened
+    ]
+    matched = {name for name, _ in fitted}
+    records = []
+    if matched:
+        records = compare_export_targets(
+            fitted,
+            ((name, *reopened[name]) for name in matched),
+            relative_tolerance=relative_tolerance,
+            absolute_tolerance=absolute_tolerance,
+        )
+    for name in sorted(reopened.keys() - matched):
+        entity, observed = reopened[name]
+        records.append(
+            {
+                "name": name,
+                "entity": entity,
+                "fitted": None,
+                "reopened": observed,
+                "absolute_difference": None,
+                "relative_difference": None,
+                "audit_passed": False,
+                "shadow_passed": None,
+                "collapse": None,
+            }
+        )
     for record in records:
         _LOGGER.info(json.dumps(record, allow_nan=False))
