@@ -147,7 +147,8 @@ def _flows(group: pd.DataFrame, target: float | None) -> Record:
     weights = group["person_weight"].to_numpy()
     before = group["eligible_before"].to_numpy()
     after = group["eligible_after"].to_numpy()
-    assigned = before & group[US_MEDICAID_TAKE_UP_VARIABLE].to_numpy()
+    flag = group[US_MEDICAID_TAKE_UP_VARIABLE].to_numpy()
+    assigned = before & flag
     delivered = group["medicaid_enrolled"].to_numpy()
     assigned_weight = math.fsum(weights[assigned])
     delivered_weight = math.fsum(weights[delivered])
@@ -171,6 +172,14 @@ def _flows(group: pd.DataFrame, target: float | None) -> Record:
         "eligible_after": None if group.empty else math.fsum(weights[after]),
         "assigned": None if group.empty else assigned_weight,
         "delivered": None if group.empty else delivered_weight,
+        # Overlapping consistency checks, independent of eligibility in the
+        # original pass. Retain the evaluator's answers for diagnosis.
+        "delivered_without_flag": None
+        if group.empty
+        else math.fsum(weights[delivered & ~flag]),
+        "delivered_while_ineligible": None
+        if group.empty
+        else math.fsum(weights[delivered & ~after]),
         "loss": None if group.empty else loss,
         "gain": None if group.empty else gain,
         "assigned_minus_delivered": None if group.empty else difference,
@@ -211,6 +220,8 @@ def _local(
         "donor_coverage": "no_people" if donor.empty else "complete",
         "donor_assigned": fixed,
         "donor_delivered": donor_flows["delivered"],
+        "donor_delivered_without_flag": donor_flows["delivered_without_flag"],
+        "donor_delivered_while_ineligible": donor_flows["delivered_while_ineligible"],
         "pooled_with_fixed_donors": (acs["delivered"] or 0.0) + fixed
         if len(group)
         else None,
@@ -262,6 +273,9 @@ def compare_medicaid_stage(
     Pass the same CMS table and optional PEP table used for assignment.
     With an ACS receipt, report the ACS contribution against the residual,
     and the full fresh pool against CMS. Gaps subtract the target.
+    CHIP and other coverage inputs reflect the stage at evaluation time.
+    Enrollment without a take-up flag or without fresh eligibility warrants
+    investigation before interpreting gaps. Neither check proves freshness.
     """
     people = _indexed(_people(frame))
     person = frame.table("person")
@@ -279,6 +293,8 @@ def compare_medicaid_stage(
     basis = "pre_calibration_design_weights"
     receipts = None
     if acs_receipt is not None:
+        if len(substitutions):
+            raise ValueError("ACS substitutions must come from the stage receipt.")
         if state_population_targets is not None:
             raise ValueError("ACS uses pooled frame weights.")
         tag = spine_column("person")
@@ -326,6 +342,15 @@ def compare_medicaid_stage(
     return {
         "route": "national" if acs_receipt is None else "acs_local",
         "weights_basis": basis,
+        "evaluation_basis": {
+            "coverage_inputs": "stage_time_before_calibration",
+            "eligible_before": "national"
+            if acs_receipt is None
+            else "donor_and_acs_separate",
+            "eligible_after_and_enrolled": "national"
+            if acs_receipt is None
+            else "donor_and_acs_pooled",
+        },
         "medicaid_enrollment_substitutions": [
             {k: v for k, v in record.items() if k in allowed}
             for record in substitutions

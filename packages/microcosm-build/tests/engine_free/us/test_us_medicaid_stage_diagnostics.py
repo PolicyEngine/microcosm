@@ -92,6 +92,8 @@ def test_caretaker_loss_control_and_initial_shortfall():
     assert row["assigned"] == 6
     assert row["delivered"] == 3.5
     assert row["loss"] == 2.5
+    assert row["delivered_without_flag"] == 0
+    assert row["delivered_while_ineligible"] == 0
     assert row["gain"] == 0
     assert row["assigned_minus_target"] == -1
     assert row["delivered_minus_target"] == -3.5
@@ -101,6 +103,30 @@ def test_caretaker_loss_control_and_initial_shortfall():
     serialized = json.dumps(result, allow_nan=False)
     for token in ("83001", "91001", "person_id", "household_id"):
         assert token not in serialized
+
+
+def test_stale_enrollment_exposes_distinct_flag_and_eligibility_disagreements():
+    frame = _frame()
+    before = medicaid_pass(frame, np.ones(4, dtype=bool))
+
+    def stale(view):
+        # The first caretaker lost eligibility. Both children have False
+        # flags, and the second child also fails fresh eligibility.
+        return medicaid_pass(
+            view,
+            np.array([False, True, True, False]),
+            np.array([True, False, True, True]),
+        ).iloc[::-1]
+
+    result = national_medicaid_diagnostics(
+        frame, before, evaluate=stale, state_targets=_targets()
+    )
+    row = result["states"][0]
+    assert result["evaluation_basis"]["eligible_before"] == "national"
+    assert row["delivered"] == 9.5
+    assert row["delivered_without_flag"] == 3.5
+    assert row["delivered_while_ineligible"] == 6
+    assert row["gain"] == 3.5
 
 
 def test_population_scaling_uses_all_people_and_preserves_substitution():
@@ -172,13 +198,16 @@ def test_actual_acs_stage_keeps_fixed_donor_evidence_separate(target):
     person["ssi_reported"] = 0.0
     person["HINS4"] = 2
     person["takes_up_ssi_if_eligible"] = False
-    # The stage preserves both caretakers' stored flags. Only the children need draws.
-    person[FLAG] = [True, None, True, None, True]
+    # Preserve both caretakers and the second child's stored False flag.
+    person[FLAG] = [True, None, True, False, True]
     frame.table("household")["SERIALNO"] = ["mock-a", "mock-b", "mock-donor"]
     passes = []
 
     def prepass(view):
-        assert view.table("person")[FLAG].tolist() == [True] * len(view.table("person"))
+        # Only missing flags default to True in the pre-pass.
+        expected = {83001: True, 83002: True, 83003: True, 83004: False, 83005: True}
+        rows = view.table("person")
+        assert rows[FLAG].tolist() == rows["person_id"].map(expected).tolist()
         values = np.ones(len(view.table("person")), dtype=bool)
         passes.append(medicaid_pass(view, values))
         return values
@@ -213,6 +242,20 @@ def test_actual_acs_stage_keeps_fixed_donor_evidence_separate(target):
         evaluate=fresh,
     )
     assert result["route"] == "acs_local"
+    assert result["evaluation_basis"]["eligible_before"] == "donor_and_acs_separate"
+    assert (
+        result["evaluation_basis"]["eligible_after_and_enrolled"]
+        == "donor_and_acs_pooled"
+    )
+    with pytest.raises(ValueError, match="ACS substitutions"):
+        compare_medicaid_stage(
+            assigned,
+            before,
+            fresh(assigned),
+            state_targets=targets,
+            acs_receipt=receipt,
+            substitutions=[{"applied": True}],
+        )
     row = result["states"][0]
     assert row["target"] == max(target - 4, 0)
     assert row["assigned"] == 6
@@ -221,6 +264,8 @@ def test_actual_acs_stage_keeps_fixed_donor_evidence_separate(target):
     assert row["delivered_minus_target"] == 3.5 - row["target"]
     assert row["donor_assigned"] == 4
     assert row["donor_delivered"] == 0
+    assert row["donor_delivered_without_flag"] == 0
+    assert row["pooled"]["delivered_while_ineligible"] == 0
     assert row["pooled_with_fixed_donors"] == 7.5
     assert row["pooled"]["target"] == target
     assert row["pooled"]["assigned"] == 10
@@ -249,29 +294,30 @@ def test_missing_target_and_missing_people_have_no_fabricated_gap():
     assert ny["target"] is ny["delivered_minus_target"] is None
     assert tx["coverage"] == "no_people"
     assert tx["target"] == 1
+    assert tx["delivered_without_flag"] is tx["delivered_while_ineligible"] is None
     assert tx["delivered"] is tx["delivered_minus_target"] is None
 
 
 @pytest.mark.parametrize(
-    "bad",
+    "bad,reason",
     [
-        {"person_id": None},
-        {"person_id": 83001},
-        {"person_id": 99999},
-        {"person_household_id": 91002},
-        {"state_fips": 36},
-        {"state_fips": None},
-        {"person_weight": -1},
-        {"person_weight": 8},
-        {"person_weight": np.inf},
-        {"person_weight": np.nan},
-        {"is_medicaid_eligible": None},
-        {"is_medicaid_eligible": "False"},
-        {"is_medicaid_eligible": 2},
+        ({"person_id": None}, "ambiguous person_id"),
+        ({"person_id": 83001}, "Duplicate person_id"),
+        ({"person_id": 99999}, "cover the same people"),
+        ({"person_household_id": 91002}, "changed between passes"),
+        ({"state_fips": 36}, "changed between passes"),
+        ({"state_fips": None}, "state_fips contains missing"),
+        ({"person_weight": -1}, "finite nonnegative"),
+        ({"person_weight": 8}, "changed between passes"),
+        ({"person_weight": np.inf}, "finite nonnegative"),
+        ({"person_weight": np.nan}, "finite nonnegative"),
+        ({"is_medicaid_eligible": None}, "invalid Medicaid boolean"),
+        ({"is_medicaid_eligible": "False"}, "invalid Medicaid boolean"),
+        ({"is_medicaid_eligible": 2}, "invalid Medicaid boolean"),
     ],
 )
 @pytest.mark.parametrize("pass_name", ["before", "after"])
-def test_refuse_invalid_or_misaligned_pass(bad, pass_name):
+def test_refuse_invalid_or_misaligned_pass(bad, reason, pass_name):
     frame = _frame()
     before = medicaid_pass(frame, np.ones(4, dtype=bool))
     after = _fresh(frame)
@@ -279,28 +325,37 @@ def test_refuse_invalid_or_misaligned_pass(bad, pass_name):
     for key, value in bad.items():
         data[key] = data[key].astype(object)
         data.loc[1, key] = value
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=reason):
         national_medicaid_diagnostics(
             frame, before, state_targets=_targets(), evaluate=lambda _: after
         )
 
 
 @pytest.mark.parametrize(
-    "corrupt",
+    "corrupt,reason",
     [
-        lambda table: table.drop(columns="person_id"),
-        lambda table: table.drop(columns="medicaid_enrolled"),
-        lambda table: table.assign(medicaid_enrolled=np.nan),
-        lambda table: table.assign(medicaid_enrolled="False"),
-        lambda table: table.iloc[1:],
-        lambda table: pd.concat([table, table.iloc[[0]]]),
-        lambda table: pd.concat([table, table[["person_id"]]], axis=1),
+        (lambda table: table.drop(columns="person_id"), "unique columns"),
+        (lambda table: table.drop(columns="medicaid_enrolled"), "unique columns"),
+        (
+            lambda table: table.assign(medicaid_enrolled=np.nan),
+            "invalid Medicaid boolean",
+        ),
+        (
+            lambda table: table.assign(medicaid_enrolled="False"),
+            "invalid Medicaid boolean",
+        ),
+        (lambda table: table.iloc[1:], "cover the same people"),
+        (lambda table: pd.concat([table, table.iloc[[0]]]), "Duplicate person_id"),
+        (
+            lambda table: pd.concat([table, table[["person_id"]]], axis=1),
+            "unique columns",
+        ),
     ],
 )
-def test_require_complete_unambiguous_engine_output(corrupt):
+def test_require_complete_unambiguous_engine_output(corrupt, reason):
     frame = _frame()
     before = medicaid_pass(frame, np.ones(4, dtype=bool))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=reason):
         national_medicaid_diagnostics(
             frame,
             before,
@@ -310,18 +365,24 @@ def test_require_complete_unambiguous_engine_output(corrupt):
 
 
 @pytest.mark.parametrize(
-    "targets",
+    "targets,reason",
     [
-        pd.DataFrame({"state_fips": [6, "06"], "target": [1, 1]}),
-        pd.DataFrame({"state_fips": [None], "target": [1]}),
-        _targets(-1),
-        _targets(np.inf),
-        _targets(np.nan),
+        (
+            pd.DataFrame({"state_fips": [6, "06"], "target": [1, 1]}),
+            "single record per state",
+        ),
+        (
+            pd.DataFrame({"state_fips": [None], "target": [1]}),
+            "state_fips contains missing",
+        ),
+        (_targets(-1), "finite nonnegative"),
+        (_targets(np.inf), "finite nonnegative"),
+        (_targets(np.nan), "finite nonnegative"),
     ],
 )
-def test_refuse_ambiguous_or_invalid_targets(targets):
+def test_refuse_ambiguous_or_invalid_targets(targets, reason):
     frame = _frame()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=reason):
         national_medicaid_diagnostics(
             frame,
             medicaid_pass(frame, np.ones(4, dtype=bool)),
@@ -355,6 +416,10 @@ def test_identity_alignment_and_conservation(eligible, enrolled, weights, order)
     assigned = [eligible[0], False, eligible[2], False]
     assert row["assigned"] == sum(weights[i // 2] for i in range(4) if assigned[i])
     assert row["delivered"] == sum(weights[i // 2] for i in range(4) if enrolled[i])
+    assert row["delivered_without_flag"] == sum(
+        weights[i // 2] for i in (1, 3) if enrolled[i]
+    )
+    assert row["delivered_while_ineligible"] == 0
     assert row["loss"] - row["gain"] == row["assigned"] - row["delivered"]
 
 
@@ -403,7 +468,7 @@ def test_national_stage_matches_scaled_assignment_and_isolates_engine_edits():
 def test_refuse_missing_key_columns(column):
     frame = _frame()
     before = medicaid_pass(frame, np.ones(4, dtype=bool)).drop(columns=column)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="unique columns"):
         national_medicaid_diagnostics(
             frame, before, state_targets=_targets(), evaluate=_fresh
         )
@@ -411,11 +476,11 @@ def test_refuse_missing_key_columns(column):
 
 def test_refuse_partial_or_unkeyed_engine_pass():
     frame = _frame()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="one is_medicaid_eligible result"):
         medicaid_pass(frame, np.ones(3, dtype=bool))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="invalid Medicaid boolean"):
         medicaid_pass(frame, np.ones(4, dtype=bool), np.full(4, np.nan))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="one is_medicaid_eligible result"):
         medicaid_pass(frame, pd.Series([True] * 4, index=[3, 2, 1, 0]))
 
 
