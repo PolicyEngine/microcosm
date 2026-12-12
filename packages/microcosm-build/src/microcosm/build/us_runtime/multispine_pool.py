@@ -373,12 +373,12 @@ is asserted.
 
 POOL_PROJECTION_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
     ("assembled_native_engine_input", 7),
-    ("declared_absent_engine_input", 1248),
+    ("declared_absent_engine_input", 1247),
     ("declared_deferred_null_input", 3),
     ("derived_schedule_d_input", 1),
     ("frame_structural_engine_input", 10),
     ("materialized_pool_input_surface", 123),
-    ("pre_clone_source_and_acs_native_engine_input", 1),
+    ("pre_clone_source_and_acs_native_engine_input", 2),
     ("preserved_stacked_engine_input", 5),
     ("seed_stage_program_contract", 22),
     ("unprovisioned_source_input", 1),
@@ -390,7 +390,7 @@ tool re-derives every engine-pinned quantity this module carries.
 """
 
 POOL_REMAINING_STAGE_INPUT_MANIFEST_SHA256 = (
-    "e346a097558b3b30973bdc4ccfb5bb16d23346edc613f6ebc4baa7a21f6c893f"
+    "b8990d28d2986fd8833530c74c2581780bd262e1963018a7ec95b3fb7aed339d"
 )
 """Pinned content digest of all 2,198 post-transfer consumer/input rows."""
 

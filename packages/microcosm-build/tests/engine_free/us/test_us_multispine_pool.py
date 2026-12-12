@@ -1046,11 +1046,11 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
             "seed_stage_program_contract": 22,
             "declared_deferred_null_input": 3,
             "assembled_native_engine_input": 7,
-            "pre_clone_source_and_acs_native_engine_input": 1,
+            "pre_clone_source_and_acs_native_engine_input": 2,
             "frame_structural_engine_input": 10,
             "preserved_stacked_engine_input": 5,
             "derived_schedule_d_input": 1,
-            "declared_absent_engine_input": 1248,
+            "declared_absent_engine_input": 1247,
             "unprovisioned_source_input": 1,
         }
     )
