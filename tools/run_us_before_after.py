@@ -64,6 +64,7 @@ from typing import Any
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
+from modal_us_stage_plan import git_environment  # noqa: E402
 from us_build_thread_environment import (  # noqa: E402
     FILLED_VARIABLES,
     NUMEXPR_DEFAULT_MAXIMUM,
@@ -120,6 +121,7 @@ def read_settings(settings: Path) -> tuple[Path, Path]:
 def _git(repository: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", "-C", str(repository), *arguments],
+        env=git_environment(os.environ),
         capture_output=True,
         text=True,
         check=False,
@@ -197,7 +199,7 @@ def thread_environment(count: int) -> dict[str, str]:
 
 
 def side_environment(base: Mapping[str, str], count: int) -> dict[str, str]:
-    environment = dict(base)
+    environment = git_environment(base)
     # numexpr runs one thread when its maximum is below the count, so a
     # caller's own maximum is dropped unless the count needs a larger one.
     environment.pop(NUMEXPR_MAXIMUM_VARIABLE, None)
