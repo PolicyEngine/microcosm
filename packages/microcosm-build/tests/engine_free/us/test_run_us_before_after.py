@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -25,12 +26,16 @@ from typing import Any
 
 import pytest
 
-from test_support.git_repositories import NO_BACKGROUND_MAINTENANCE
+from test_support.git_repositories import (
+    NO_BACKGROUND_MAINTENANCE,
+    NO_BACKGROUND_MAINTENANCE_ENV,
+)
 from test_support.microcosm_build.sample_builds import (
     SAMPLE_SHA256,
     write_sample_side,
 )
 from test_support.paths import paths_for
+from tools.modal_us_stage_plan import GIT_REPOSITORY_ENV
 
 REPOSITORY = paths_for("microcosm-build").repository
 TOOL_PATH = REPOSITORY / "tools" / "run_us_before_after.py"
@@ -69,6 +74,7 @@ sys.path.insert(0, os.environ["STAND_IN_REPOSITORY"])
 from test_support.microcosm_build.sample_builds import (
     SAMPLE_SHA256, default_households, write_sample_side,
 )
+from tools.modal_us_stage_plan import GIT_REPOSITORY_ENV
 root = Path(os.environ["RUN_ROOT"])
 root.mkdir(parents=True, exist_ok=True)
 names = (
@@ -78,7 +84,10 @@ names = (
     "LOKY_MAX_CPU_COUNT SAMPLE_BASE_H5 SAMPLE_BASE_SHA SAMPLE_FRACTION "
     "SAMPLE_SEED SAMPLE_DRAWN_RECEIPT SAMPLE_DRAWN_SHA STOP_BEFORE_RELEASE"
 ).split()
-(root / "seen.json").write_text(json.dumps({name: os.environ.get(name) for name in names}))
+seen = {name: os.environ.get(name) for name in names}
+seen["git_variables"] = sorted(GIT_REPOSITORY_ENV.intersection(os.environ))
+seen["kept_marker"] = os.environ.get("STAND_IN_MARKER") == "kept"
+(root / "seen.json").write_text(json.dumps(seen))
 households = default_households()
 if os.environ["STAND_IN_CHANGE"] == "1":
     households["employment_income"][0] = 1234.75
@@ -232,6 +241,80 @@ def _side_record(side_root: Path) -> dict[str, Any]:
 
 
 # --- One side -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("inherited", ["git_dir", "work_tree_and_index"])
+def test_inherited_git_settings_do_not_redirect_the_fetch_or_worktree(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, inherited: str
+) -> None:
+    tool = _load_tool()
+    origin = machine.root / "origin.git"
+    bystander = machine.root / "bystander"
+    _git(machine.root, "clone", "--bare", str(machine.main), str(origin))
+    _git(machine.main, "remote", "add", "origin", str(origin))
+    _git(machine.root, "clone", str(origin), str(bystander))
+    refs = _git(bystander, "show-ref")
+    worktrees = _git(bystander, "worktree", "list", "--porcelain")
+
+    # Only the bare origin has this commit. Either checkout could fetch it.
+    commit = _git(origin, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "new")
+    _git(origin, "update-ref", "refs/heads/candidate", commit)
+    with monkeypatch.context() as caller:
+        for name, value in NO_BACKGROUND_MAINTENANCE_ENV.items():
+            caller.setenv(name, value)
+        if inherited == "git_dir":
+            caller.setenv("GIT_DIR", str(bystander / ".git"))
+        else:
+            caller.setenv("GIT_WORK_TREE", str(bystander))
+            caller.setenv("GIT_INDEX_FILE", str(bystander / ".git" / "index"))
+
+        assert tool.resolve_commit(machine.main, commit) == commit
+        worktree = tool.ensure_worktree(machine.main, machine.worktrees, commit)
+        # A fetch alone need not use the working tree or the index.
+        paths = tool._git(
+            machine.main,
+            "rev-parse",
+            "--show-toplevel",
+            "--path-format=absolute",
+            "--git-path",
+            "index",
+        )
+        assert paths.stdout.splitlines() == [
+            str(machine.main),
+            str(machine.main / ".git" / "index"),
+        ]
+
+    assert _git(machine.main, "rev-parse", "refs/remotes/origin/candidate") == commit
+    assert _git(worktree, "rev-parse", "HEAD") == commit
+    assert (
+        f"worktree {worktree}"
+        in _git(machine.main, "worktree", "list", "--porcelain").splitlines()
+    )
+    assert _git(bystander, "show-ref") == refs
+    assert _git(bystander, "worktree", "list", "--porcelain") == worktrees
+    assert (
+        commit
+        not in _git(
+            bystander, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"
+        ).splitlines()
+    )
+
+
+def test_a_side_drops_inherited_git_settings_and_keeps_the_callers_other_settings(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in GIT_REPOSITORY_ENV:
+        monkeypatch.setenv(name, "stand-in")
+    monkeypatch.setenv("STAND_IN_MARKER", "kept")
+    side_root = machine.root / "out" / "before"
+    assert _side(machine, machine.commits["before"], side_root, "--threads", "1") == 0
+    seen = _seen(side_root)
+    assert seen["git_variables"] == []
+    assert seen["kept_marker"]
+    for name in THREAD_VARIABLES:
+        assert seen[name] == "1", name
+    for name in GIT_REPOSITORY_ENV:
+        assert os.environ[name] == "stand-in"
 
 
 def test_a_side_runs_its_commit_s_own_driver_in_its_own_run_folder(
