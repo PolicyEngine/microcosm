@@ -586,22 +586,18 @@ def derive_us_housing_inputs(frame: Frame) -> Frame:
             f"{unknown_spm_codes}."
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["household"]["tenure_type"] = np.asarray(
-        [_HOUSEHOLD_TENURE_MAP[code] for code in raw_household_codes], dtype=object
-    )
-    tables["spm_unit"]["receives_housing_assistance"] = subsidy > 0.0
-    tables["spm_unit"]["takes_up_housing_assistance_if_eligible"] = subsidy > 0.0
-    tables["spm_unit"]["spm_unit_tenure_type"] = np.asarray(
-        [_SPM_TENURE_MAP[code] for code in raw_spm_codes], dtype=object
-    )
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "household",
+        tenure_type=np.asarray(
+            [_HOUSEHOLD_TENURE_MAP[code] for code in raw_household_codes], dtype=object
+        ),
+    ).with_columns(
+        "spm_unit",
+        receives_housing_assistance=subsidy > 0.0,
+        takes_up_housing_assistance_if_eligible=subsidy > 0.0,
+        spm_unit_tenure_type=np.asarray(
+            [_SPM_TENURE_MAP[code] for code in raw_spm_codes], dtype=object
+        ),
     )
 
 
@@ -1280,18 +1276,10 @@ def impute_us_housing_assistance_to_puf_support(
     puf_assigned = aligned.to_numpy(dtype=bool)[puf_units] & spm_is_renter[puf_units]
     final_receipt = receipt_values.copy()
     final_receipt[puf_units] = puf_assigned
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["spm_unit"]["receives_housing_assistance"] = final_receipt
-    tables["spm_unit"]["takes_up_housing_assistance_if_eligible"] = (
-        final_receipt.copy()
-    )
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "spm_unit",
+        receives_housing_assistance=final_receipt,
+        takes_up_housing_assistance_if_eligible=final_receipt.copy(),
     )
 
 
@@ -1324,16 +1312,7 @@ def with_us_housing_inputs(
         seed=int(seed),
         n_estimators=int(n_estimators),
     )
-    tables = {entity: carried.table(entity).copy() for entity in carried.entities}
-    tables["person"]["pre_subsidy_rent"] = rent
-    return Frame(
-        tables,
-        carried.schema,
-        {entity: carried.weights_for(entity) for entity in carried.weighted_entities},
-        carried.strata,
-        mass_log=carried.mass_log,
-        metadata=carried.metadata,
-    )
+    return carried.with_columns("person", pre_subsidy_rent=rent)
 
 
 def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:

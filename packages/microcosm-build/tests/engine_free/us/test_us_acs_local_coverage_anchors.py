@@ -44,6 +44,11 @@ from microcosm.frame import (
     put_frame_table,
     read_frame_table,
 )
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 
 _ESI, _MARKETPLACE, _OTHER = ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS
 _ANCHOR = acs_local_aca_reported_true_anchor()
@@ -935,3 +940,39 @@ def test_a_real_transfer_keeps_every_other_draw_and_takes_the_acs_items(
         receipt["direct_purchase"]["choice"]["type_drawn_by_type"]
     )
     json.dumps(with_step.provenance, allow_nan=False)
+
+
+# ---------------------------------------------------------------------------
+# The result is built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's result, measured before the
+#: stage stopped copying every table. microcosm#2019 adds the unsubsidized
+#: Marketplace anchor column, which moves the digest; main's code, which
+#: copies every table, gives the same value.
+_COVERAGE_ANCHORS_RESULT_SHA256 = (
+    "58619fe13a659298b6facf6541f063806764002892458493bcf8236df6fbcbf5"
+)
+
+
+def _coverage_anchors_input_and_result() -> tuple[Frame, Frame]:
+    frame = with_receipts(_acs_frame())
+    result, _ = with_acs_local_coverage_anchors(frame, _support_donor(), seed=7)
+    return frame, result
+
+
+def test_coverage_anchors_result_shares_the_inputs_unchanged_columns() -> None:
+    frame, result = _coverage_anchors_input_and_result()
+
+    assert frame_columns_in_other_memory(result, frame) == {}
+    # The step leaves its input as a fresh build of the same fixture.
+    assert frame_contents_sha256(frame) == frame_contents_sha256(
+        with_receipts(_acs_frame())
+    )
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_coverage_anchors_result_contents_are_unchanged() -> None:
+    _, result = _coverage_anchors_input_and_result()
+
+    assert frame_contents_sha256(result) == _COVERAGE_ANCHORS_RESULT_SHA256

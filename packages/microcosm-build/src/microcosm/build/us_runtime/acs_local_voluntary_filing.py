@@ -273,22 +273,11 @@ def with_acs_local_voluntary_filing(
 
     result = frame
     if fill.any():
-        updated = tax_unit.copy(deep=False)
         filled = tax_unit[_OUTPUT].astype(object).copy()
         filled.iloc[np.flatnonzero(missing)] = predicted[fill]
-        updated[_OUTPUT] = filled.astype(bool) if filled.notna().all() else filled
-        tables = {
-            entity: updated if entity == "tax_unit" else frame.table(entity)
-            for entity in frame.entities
-        }
-        tables.update({name: frame.link(name) for name in frame.links})
-        result = Frame(
-            tables,
-            frame.schema,
-            {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-            frame.strata,
-            mass_log=frame.mass_log,
-            metadata=frame.metadata,
+        result = frame.with_columns(
+            "tax_unit",
+            **{_OUTPUT: filled.astype(bool) if filled.notna().all() else filled},
         )
 
     final, final_present, _ = _boolean_cells(result.table("tax_unit")[_OUTPUT])

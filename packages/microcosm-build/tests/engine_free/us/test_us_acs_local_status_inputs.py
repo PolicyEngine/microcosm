@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -34,6 +35,15 @@ from microcosm.build.us_runtime.relationship_inputs import (
     us_marital_status_inputs,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.fragmented_tables import (
+    fragmentation_warning_messages,
+    with_fragmented_table,
+)
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 
 TAG = spine_column("person")
 
@@ -431,3 +441,46 @@ def test_the_seam_maps_the_acs_rows_before_the_transfer_and_keeps_the_donor(
         with_stage.provenance["imputed_inputs"]
         == without_stage.provenance["imputed_inputs"]
     )
+
+
+# ---------------------------------------------------------------------------
+# The result is built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's result, measured before the
+#: stage stopped copying every table.
+_STATUS_INPUTS_RESULT_SHA256 = (
+    "0141bbd0d5501e52e110b0dfcc99fb9fbacd3a4750f9c9eb5c6346ceaf177f14"
+)
+
+
+def _status_inputs_input_and_result() -> tuple[Frame, Frame]:
+    frame = with_receipts(_acs_frame())
+    return frame, map_acs_local_status_inputs(frame).frame
+
+
+def test_status_inputs_result_shares_the_inputs_unchanged_columns() -> None:
+    frame, result = _status_inputs_input_and_result()
+
+    assert frame_columns_in_other_memory(result, frame) == {}
+    # The step leaves its input as a fresh build of the same fixture.
+    assert frame_contents_sha256(frame) == frame_contents_sha256(
+        with_receipts(_acs_frame())
+    )
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_status_inputs_result_contents_are_unchanged() -> None:
+    _, result = _status_inputs_input_and_result()
+
+    assert frame_contents_sha256(result) == _STATUS_INPUTS_RESULT_SHA256
+
+
+def test_status_inputs_on_a_fragmented_table_prints_no_warning() -> None:
+    frame = with_fragmented_table(_acs_frame(), "person")
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        map_acs_local_status_inputs(frame)
+
+    assert fragmentation_warning_messages(recorded) == []

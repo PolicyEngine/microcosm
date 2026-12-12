@@ -59,7 +59,12 @@ from microcosm.build.us_runtime.support_provenance import (
     support_source_id_column,
     validate_assembly_provenance,
 )
-from microcosm.frame import US_SCHEMA, Frame
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "ACS_2024_HOUSEHOLD_ZIP_SHA256",
@@ -1116,6 +1121,7 @@ def _computed_crosswalk_sha256() -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+@fragmentation_warnings_silenced()
 def join_acs_release_predictors(
     frame: Frame,
     *,
@@ -1262,8 +1268,7 @@ def join_acs_release_predictors(
             f"missing={missing}."
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    output_person = tables["person"]
+    output_person = copy_for_pandas_writes(frame.table("person"))
     _require_asec_native_predictors(output_person)
     by_source = mapped.set_index("person_source_id")
     acs_mask = output_person[channel_column].eq(_ACS_CHANNEL)
@@ -1293,14 +1298,7 @@ def join_acs_release_predictors(
             output_person[column] = np.nan
         output_person.loc[acs_mask, column] = values.to_numpy()
 
-    enriched = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    enriched = frame.replace_tables(person=output_person)
     receipt = _receipt(
         enriched,
         person_identity=person_identity,

@@ -63,7 +63,15 @@ from microcosm.build.us_runtime.support_provenance import (
     support_source_id_column,
     validate_assembly_provenance,
 )
-from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights, wquantile
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    WeightKind,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+    wquantile,
+)
 from microcosm.frame.schema import EntitySchema
 
 QRF: Any | None = None
@@ -987,13 +995,15 @@ def _attach_clone_arm_to_seeded_sample(
         }
     }
     trimmed_metadata = {**trimmed.metadata, **manifest}
-    trimmed_mass_log = trimmed.mass_log
-    return Frame(
+    # ``trimmed`` is the frame ``select`` just built for this function, and it
+    # is discarded here, so the result stores its tables without copying
+    # them, with the restored household weights.
+    return Frame.adopt(
         {entity: trimmed.table(entity) for entity in trimmed.entities},
         trimmed.schema,
         weights,
         trimmed.strata,
-        mass_log=trimmed_mass_log,
+        mass_log=trimmed.mass_log,
         metadata=trimmed_metadata,
     )
 
@@ -1097,12 +1107,7 @@ def bind_puf_clone_attachment_tail_descendant(
             "tail_household_source_ids_sha256": _source_ids_sha256(record_source_ids),
         },
     }
-    descendant = Frame(
-        {entity: frame.table(entity) for entity in frame.entities},
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
+    descendant = frame.replace_tables(
         metadata={
             **frame.metadata,
             PUF_CLONE_ATTACHMENT_MANIFEST_KEY: descendant_manifest,
@@ -2082,6 +2087,7 @@ def prepare_us_puf_tax_detail_chain_inputs(
     )
 
 
+@fragmentation_warnings_silenced()
 def finalize_us_puf_tax_detail_predictions(
     frame: Frame,
     donor: pd.DataFrame,
@@ -2340,7 +2346,9 @@ def finalize_us_puf_tax_detail_predictions(
             )
 
     _zero_passive_partnership_s_corp_without_line_32(predictions)
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables = {
+        entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
+    }
     tax_unit_ids = tables["tax_unit"].loc[puf_mask, "tax_unit_id"].to_numpy()
     _reconcile_puf_social_security_components(
         predictions,
@@ -2512,14 +2520,7 @@ def finalize_us_puf_tax_detail_predictions(
         source_person=frame.table("person"),
         requested_components=person_outputs,
     )
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(**tables)
 
 
 def _require_signed_subset_outputs_after_their_basis(

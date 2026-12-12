@@ -94,7 +94,7 @@ import pandas as pd
 from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -590,18 +590,9 @@ def with_acs_local_snap_receipt_anchor(frame: Frame) -> tuple[Frame, dict[str, A
         frame.resolve_weights("person").values, dtype=np.float64
     )
 
-    updated = spm_unit.copy()
+    updated = copy_for_pandas_writes(spm_unit)
     updated[_SNAP] = values.copy()
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["spm_unit"] = updated
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    result = frame.replace_tables(spm_unit=updated)
 
     to_true = values & ~transferred
     to_false = ~values & transferred

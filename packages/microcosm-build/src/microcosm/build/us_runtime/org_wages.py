@@ -574,9 +574,7 @@ def require_us_occupation_and_work_experience_inputs(
         if column not in person
     ]
     if missing:
-        raise ValueError(
-            f"{label} lacks canonical work-experience input(s) {missing}."
-        )
+        raise ValueError(f"{label} lacks canonical work-experience input(s) {missing}.")
     invalid_counts = {}
     for column in US_ORG_OCCUPATION_AND_WORK_EXPERIENCE_OUTPUT_COLUMNS:
         values = pd.to_numeric(person[column], errors="coerce").to_numpy(
@@ -1106,17 +1104,7 @@ def with_us_org_wages_inputs(
     outputs["fsla_overtime_premium"] = premium
     if _surface_has_signal(person) and _outputs_match(person, outputs):
         return frame
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    for column, values in outputs.items():
-        tables["person"][column] = values
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.with_columns("person", **outputs)
 
 
 def us_org_wages_summary(frame: Frame) -> dict[str, object]:

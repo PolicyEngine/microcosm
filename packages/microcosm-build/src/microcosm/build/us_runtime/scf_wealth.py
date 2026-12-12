@@ -124,7 +124,11 @@ from microcosm.build.us_runtime.sipp_financial_assets import (
     impute_us_sipp_financial_assets,
     recipient_household_snap_reported,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -1757,6 +1761,7 @@ def _blend_audit_matches(
     )
 
 
+@fragmentation_warnings_silenced()
 def with_us_scf_wealth_inputs(
     frame: Frame,
     *,
@@ -1819,7 +1824,9 @@ def with_us_scf_wealth_inputs(
     if assets_carry_signal and net_worth_carries_signal:
         return frame
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables = {
+        entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
+    }
     if not assets_carry_signal:
         if sipp_donor is None:
             imputed_assets = impute_us_scf_financial_assets(
@@ -1850,14 +1857,7 @@ def with_us_scf_wealth_inputs(
             scf_donor,
             seed=int(seed),
         ).to_numpy(dtype=np.float64)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(**tables)
 
 
 def us_scf_wealth_summary(frame: Frame) -> dict[str, object]:

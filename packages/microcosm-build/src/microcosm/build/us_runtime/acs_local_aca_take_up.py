@@ -839,20 +839,6 @@ def _acs_draw_keys(frame: Frame, tax_unit_ids: np.ndarray) -> np.ndarray:
     return keys.to_numpy(dtype=object)
 
 
-def _with_tax_unit(frame: Frame, tax_unit: pd.DataFrame) -> Frame:
-    return Frame(
-        {
-            entity: tax_unit if entity == "tax_unit" else frame.table(entity)
-            for entity in frame.entities
-        },
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
-
-
 def _filled_flags(
     values: pd.Series, missing: np.ndarray, assigned: np.ndarray
 ) -> pd.Series:
@@ -893,7 +879,7 @@ def _with_filled_cells(
     """
 
     tax_unit = frame.table("tax_unit")
-    updated: pd.DataFrame | None = None
+    filled: dict[str, pd.Series] = {}
     for column in ACS_LOCAL_ACA_TAKE_UP_COLUMNS:
         _, present, _ = _cells(tax_unit[column], column)
         missing = rows & ~present
@@ -901,10 +887,8 @@ def _with_filled_cells(
             continue
         full = np.zeros(len(tax_unit), dtype=bool if column in _FLAGS else np.float64)
         full[rows] = values[column]
-        if updated is None:
-            updated = tax_unit.copy()
-        updated[column] = _filled(tax_unit[column], missing, full, column)
-    return frame if updated is None else _with_tax_unit(frame, updated)
+        filled[column] = _filled(tax_unit[column], missing, full, column)
+    return frame.with_columns("tax_unit", **filled) if filled else frame
 
 
 def _assignment_sha256(

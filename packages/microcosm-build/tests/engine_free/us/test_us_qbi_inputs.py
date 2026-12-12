@@ -297,14 +297,17 @@ def test_live_output_validation_rejects_fresh_receipt_for_alternate_fixed_point(
 ):
     frame = _stacked_qbi_universe_frame()
     reconciled, receipt = _authorized_qbi_output(frame)
-    person = reconciled.table("person")
+    # Frame tables are read-only: change a copy and store it with
+    # replace_tables, since the reconciled frame shares its columns' memory.
+    person = reconciled.table("person").copy()
     person.loc[0, "non_qualified_dividend_income"] = 100.0
     person.loc[0, "qualified_bdc_income"] = 50.0
-    fresh = us_qbi_reconciliation_change_receipt(reconciled, reconciled)
+    alternate = reconciled.replace_tables(person=person)
+    fresh = us_qbi_reconciliation_change_receipt(alternate, alternate)
 
     with pytest.raises(ValueError, match="independently carried transition authority"):
         validate_us_qbi_reconciliation_live_output(
-            reconciled,
+            alternate,
             fresh,
             boundary="alternate QBI fixed-point receipt test",
             expected_transition_authority_sha256=receipt["sha256"],

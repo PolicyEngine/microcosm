@@ -413,7 +413,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # (microcosm#1760, decision 4).
             # Counting own children within person_household_id in scf_wealth
             # and scf_auto_loans moves it again through the seed protocol.
-            "spec_sha256": '15b04db23431e977564c3e571d150067ca13d033b28597a4a084f478d24fa5ed',
+            "spec_sha256": "d83090a37c47ddc218f59e1e3d3e12662f685a6b3b886d1cc811dbb00a96d775",
         },
     }
 

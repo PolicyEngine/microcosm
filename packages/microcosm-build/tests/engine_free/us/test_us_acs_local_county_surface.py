@@ -26,6 +26,11 @@ from microcosm.build.us_runtime.local_materialize_pool import (
 )
 from microcosm.calibrate import TargetSpec
 from test_support.microcosm_build import us_county_tier as tier
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 from test_support.microcosm_build.us_local_materialize_pool import (
     materialize_stand_in,
 )
@@ -1949,3 +1954,75 @@ def test_a_run_identity_that_records_the_dropped_soi_rows_flag_is_refused(
     county.add_arguments(parser)
     with pytest.raises(SystemExit):
         parser.parse_args(["--county-drop-empty-soi-rows"])
+
+
+# ---------------------------------------------------------------------------
+# Frames are built without copying every table (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's frame after its household table
+#: is replaced, measured before the replacement stopped copying every table.
+_HOUSEHOLD_REPLACED_SHA256 = (
+    "7715a29c9a85eeafedc7abb01c6b47ac1d95740833fec5f8941e08e799602700"
+)
+
+
+def _county_frame_and_moved_households():
+    from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+
+    households = 6
+    ids = np.arange(1, households + 1)
+    tables = {
+        "person": pd.DataFrame(
+            {
+                "person_id": ids,
+                "age": np.linspace(10.0, 60.0, households),
+                **{f"person_{group}_id": ids for group in US_SCHEMA.group_entities},
+            }
+        ),
+        **{
+            group: pd.DataFrame({f"{group}_id": ids})
+            for group in US_SCHEMA.group_entities
+        },
+        # After the group tables, which include an ids-only household table.
+        "household": pd.DataFrame(
+            {
+                "household_id": ids,
+                "county_fips": np.array([1001, 1001, 1003, 1003, 6001, 6001]),
+                "state_fips": np.array([1, 1, 1, 1, 6, 6]),
+                "household_source_id": ids * 7,
+            }
+        ),
+    }
+    frame = with_receipts(
+        Frame(
+            tables,
+            US_SCHEMA,
+            {
+                "household": Weights(
+                    np.linspace(1.0, 6.0, households), WeightKind.DESIGN
+                )
+            },
+        )
+    )
+    moved = frame.table("household").assign(
+        county_fips=np.array([1001, 1003, 1003, 1003, 6001, 6001])
+    )
+    return frame, moved
+
+
+def test_replacing_the_household_table_shares_the_other_columns() -> None:
+    frame, moved = _county_frame_and_moved_households()
+
+    replaced = _county().with_household_table(frame, moved)
+
+    assert frame_columns_in_other_memory(replaced, frame) == {}
+    assert replaced.mass_log == frame.mass_log
+    assert replaced.metadata == frame.metadata
+
+
+def test_the_frame_with_a_replaced_household_table_is_unchanged() -> None:
+    frame, moved = _county_frame_and_moved_households()
+
+    replaced = _county().with_household_table(frame, moved)
+
+    assert frame_contents_sha256(replaced) == _HOUSEHOLD_REPLACED_SHA256

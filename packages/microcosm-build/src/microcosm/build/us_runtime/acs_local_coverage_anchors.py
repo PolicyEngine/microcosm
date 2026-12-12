@@ -581,22 +581,15 @@ def with_acs_local_coverage_anchors(
     unsubsidized = subsidy.eq(_UNSUBSIDIZED_CODE).to_numpy(dtype=bool)
     unsubsidized_anchor = yes_direct & unsubsidized & marketplace
 
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables.update({name: frame.link(name) for name in frame.links})
-    updated = person.copy()
-    updated[_ESI] = esi.astype(bool)
-    updated[_MARKETPLACE] = marketplace.astype(bool)
-    updated[_OTHER_DIRECT] = other.astype(bool)
-    updated[anchor_column] = anchor.astype(bool)
-    updated[unsubsidized_column] = unsubsidized_anchor.astype(bool)
-    tables["person"] = updated
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    result = frame.with_columns(
+        "person",
+        **{
+            _ESI: esi.astype(bool),
+            _MARKETPLACE: marketplace.astype(bool),
+            _OTHER_DIRECT: other.astype(bool),
+            anchor_column: anchor.astype(bool),
+            unsubsidized_column: unsubsidized_anchor.astype(bool),
+        },
     )
 
     weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)

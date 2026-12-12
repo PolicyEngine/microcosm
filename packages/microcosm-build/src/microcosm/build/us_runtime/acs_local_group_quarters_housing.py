@@ -118,22 +118,11 @@ def with_acs_local_group_quarters_housing(
     before = spm_unit[_COLUMN]
     was_true = (before.notna() & before.astype(object).eq(True)).to_numpy(dtype=bool)
     was_missing = before.isna().to_numpy(dtype=bool)
-    updated = spm_unit.copy()
     values = before.astype(object).copy()
     values.iloc[np.flatnonzero(group_quarters)] = False
-    updated[_COLUMN] = values.astype(bool) if values.notna().all() else values
-    tables = {
-        entity: updated if entity == "spm_unit" else frame.table(entity)
-        for entity in frame.entities
-    }
-    tables.update({name: frame.link(name) for name in frame.links})
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    result = frame.with_columns(
+        "spm_unit",
+        **{_COLUMN: values.astype(bool) if values.notna().all() else values},
     )
     by_kind = {
         str(kind): {

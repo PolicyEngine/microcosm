@@ -29,6 +29,12 @@ from microcosm.build.us_runtime.h5_io import (
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.materialize import put_frame_table
 from microcosm.frame.units import US_SCHEMA
+from test_support.microcosm_build.frame_contents import (
+    frame_constructor_calls,
+    frame_contents_sha256,
+    h5_datasets_sha256,
+    numpy_columns,
+)
 
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("tables") is None,
@@ -732,3 +738,117 @@ def test_content_identity_still_reads_a_table_format_household(tmp_path) -> None
     assert pool_h5_content_identity(path) == content_identity_of_household_weights(
         weights
     )
+
+
+# ---------------------------------------------------------------------------
+# Frames are built without copying every table (2.2 · 5).
+
+#: The columns the load tests below ask for.
+_SOME_COLUMNS = {
+    "person": ["person_spine", "immigration_status_str", "age"],
+    "household": ["county_fips", "household_spine", "state_fips"],
+    "spm_unit": ["receives_snap", "spm_unit_spine"],
+}
+
+#: Digests measured before the loads stopped copying their tables:
+#: ``frame_contents_sha256`` of each load of the fixture files, and
+#: ``h5_datasets_sha256`` of the whole load written back.
+_LOAD_DIGESTS = {
+    "whole": "656e9010cb1d1a678f93b5762a1fdc1a186b0d4c04be54505cdf6272fe6cc121",
+    "columns": "2c5da7726b9dbd14fc00c3bd232a3c70a134169b693229d1781755c7f7f50bc9",
+    "columns of the whole load": "2c5da7726b9dbd14fc00c3bd232a3c70a134169b693229d1781755c7f7f50bc9",
+    "household selection": "0b2fcb2c9544461854ba1b7b8c4bcef19de2617351c46e97f9e3720d3a7ba8e6",
+    "whole load written back": "684e20f6b5106831d6c18ec9fc9e84043decef2a5a2f314121a8e5eb39a1cb96",
+}
+
+
+def _calibrated_frame_with_exact_incomes() -> Frame:
+    """``_calibrated_frame`` with incomes that are multiples of 0.25.
+
+    ``Generator.normal`` returns ``loc + scale * draw``. numpy's build for
+    macOS on arm64 computes that with one rounding, as a fused multiply-add,
+    and its build for Linux on x86-64 with two, so the fixture's first income
+    differs in its last bit between the two, and so would the digests of every
+    load that holds it. These incomes are exact, so the digests are the same on
+    both.
+    """
+
+    frame = _calibrated_frame()
+    person = frame.table("person").copy()
+    person["employment_income"] = (
+        np.arange(1, len(person) + 1, dtype=np.float64) * 2_500.25
+    )
+    return frame.replace_tables(person=person)
+
+
+def test_loads_build_no_frame_by_copying_every_table(tmp_path, monkeypatch) -> None:
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    table_format = _file_with_a_table_format_family(tmp_path / "table-format.h5")
+    calls = frame_constructor_calls(monkeypatch)
+
+    load_legacy_calibrated_us_h5(path)
+    load_legacy_calibrated_us_h5_columns(path, _SOME_COLUMNS)
+    load_legacy_calibrated_us_h5_columns(table_format, _SOME_COLUMNS)
+    with LegacyCalibratedUSH5Households(path) as households:
+        households.select(np.array([0, 3, 6], dtype=np.int64))
+
+    assert calls == []
+
+
+def test_column_load_of_a_file_read_whole_holds_none_of_the_whole_load(
+    tmp_path, monkeypatch
+) -> None:
+    """A file the reader cannot read in parts is loaded whole, then limited to
+    the wanted columns. The returned frame holds those columns in memory of its
+    own, so none of the whole load's arrays stays allocated after the call."""
+
+    table_format = _file_with_a_table_format_family(tmp_path / "table-format.h5")
+    whole_loads: list[Frame] = []
+    load_whole = h5_io.load_legacy_calibrated_us_h5
+
+    def load_whole_and_record(*args, **kwargs) -> Frame:
+        whole_load = load_whole(*args, **kwargs)
+        whole_loads.append(whole_load)
+        return whole_load
+
+    monkeypatch.setattr(h5_io, "load_legacy_calibrated_us_h5", load_whole_and_record)
+    loaded = load_legacy_calibrated_us_h5_columns(table_format, _SOME_COLUMNS)
+
+    (whole_load,) = whole_loads
+    columns_sharing_memory = {
+        entity: [
+            column
+            for column in numpy_columns(loaded.table(entity))
+            if np.shares_memory(
+                loaded.table(entity)[column].to_numpy(),
+                whole_load.table(entity)[column].to_numpy(),
+            )
+        ]
+        for entity in US_SCHEMA.entities
+    }
+    assert {
+        entity: columns for entity, columns in columns_sharing_memory.items() if columns
+    } == {}
+
+
+def test_load_contents_are_unchanged(tmp_path) -> None:
+    path = _write_calibrated(
+        tmp_path / "calibrated.h5", _calibrated_frame_with_exact_incomes()
+    )
+    table_format = _file_with_a_table_format_family(tmp_path / "table-format.h5")
+    whole = load_legacy_calibrated_us_h5(path)
+    rewritten = _write_calibrated(tmp_path / "rewritten.h5", whole)
+    with LegacyCalibratedUSH5Households(path) as households:
+        selection = households.select(np.array([0, 3, 6], dtype=np.int64))
+
+    assert {
+        "whole": frame_contents_sha256(whole),
+        "columns": frame_contents_sha256(
+            load_legacy_calibrated_us_h5_columns(path, _SOME_COLUMNS)
+        ),
+        "columns of the whole load": frame_contents_sha256(
+            load_legacy_calibrated_us_h5_columns(table_format, _SOME_COLUMNS)
+        ),
+        "household selection": frame_contents_sha256(selection),
+        "whole load written back": h5_datasets_sha256(rewritten),
+    } == _LOAD_DIGESTS

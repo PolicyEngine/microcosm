@@ -45,7 +45,11 @@ from microcosm.build.us_runtime.support_provenance import (
     support_role_series,
     without_support_role_metadata,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -213,11 +217,7 @@ def _previous_year_availability_match_survival_factor(frame: Frame) -> float:
             f"spine manifest version {version!r}."
         )
     factor = manifest.get("sample_fraction")
-    if (
-        type(factor) is not float
-        or not np.isfinite(factor)
-        or not 0.0 < factor <= 1.0
-    ):
+    if type(factor) is not float or not np.isfinite(factor) or not 0.0 < factor <= 1.0:
         raise ValueError(
             "US prior-year-income availability requires a finite production "
             "stacked sample_fraction in (0, 1]."
@@ -307,9 +307,9 @@ def derive_us_prior_year_income_from_manifest(
                 "US prior-year income must be derived before support cloning; "
                 f"the expanded frame is missing {absent}."
             )
-        return frame.copy(deep=True)
+        return copy_for_pandas_writes(frame)
 
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     source_year = pd.to_numeric(result["source_year"], errors="coerce")
     valid_year = np.isfinite(source_year.to_numpy(dtype=np.float64)) & (
         source_year.to_numpy(dtype=np.float64)
@@ -426,7 +426,7 @@ def impute_us_prior_year_income_to_puf_support_from_manifest(
             f"unexpected={unexpected}."
         )
     if not has_support_role_metadata(frame, entity="person"):
-        return frame.copy(deep=True)
+        return copy_for_pandas_writes(frame)
 
     predictors = tuple(str(value) for value in operation.parameters["predictors"])
     outputs = tuple(str(value) for value in operation.parameters["outputs"])
@@ -569,7 +569,7 @@ def impute_us_prior_year_income_to_puf_support_from_manifest(
                 f"PUF prediction row(s) {rows}."
             )
 
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     for column in _PUF_QRF_OUTPUT_COLUMNS:
         result.loc[puf_mask, column] = pd.to_numeric(
             predictions[column], errors="coerce"
@@ -683,18 +683,10 @@ def _person_prior_year_income_predictors(frame: Frame) -> pd.DataFrame:
 
 
 def _replace_person_table(frame: Frame, person: pd.DataFrame) -> Frame:
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"] = person
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(person=person)
 
 
+@fragmentation_warnings_silenced()
 def with_us_prior_year_income_inputs(
     frame: Frame,
     *,
@@ -717,7 +709,7 @@ def with_us_prior_year_income_inputs(
     ):
         return frame
 
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     if has_support_roles:
         predictors = _person_prior_year_income_predictors(frame)
@@ -895,12 +887,10 @@ def us_prior_year_income_signal_gate(frame: Frame) -> GateResult:
     if match_survival_factor != 1.0:
         authored_lower, authored_upper = summary[availability_band_key]
         applied_floor = float(authored_lower) * match_survival_factor
-        availability_band_key = (
-            "previous_year_income_available_applied_share_band"
+        availability_band_key = "previous_year_income_available_applied_share_band"
+        summary["previous_year_income_available_sampled_match_survival_factor"] = (
+            match_survival_factor
         )
-        summary[
-            "previous_year_income_available_sampled_match_survival_factor"
-        ] = match_survival_factor
         summary["previous_year_income_available_applied_floor"] = applied_floor
         summary[availability_band_key] = [applied_floor, authored_upper]
     failures: list[str] = []

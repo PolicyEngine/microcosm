@@ -22,6 +22,12 @@ from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_platform_independent_floats,
+    with_receipts,
+)
 
 SSI = "takes_up_ssi_if_eligible"
 MEDICAID = "takes_up_medicaid_if_eligible"
@@ -939,3 +945,55 @@ def test_refuses_misaligned_engine_values() -> None:
             uncapped_ssi=lambda view: np.zeros(view.n("person")),
             medicaid_eligibility=lambda view: np.ones(view.n("person"), dtype=bool),
         )
+
+
+# ---------------------------------------------------------------------------
+# Results are built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's assigned and recorded results,
+#: measured before the stage stopped copying every table. The fixture's
+#: floats and weights are rounded with ``with_platform_independent_floats``,
+#: so the digests hold on macOS and Linux.
+_ASSIGNED_RESULT_SHA256 = (
+    "2f089818f449314d11a15b0079e9c552ea7b0f5e275129508439000d2111a243"
+)
+_RECORDED_RESULT_SHA256 = (
+    "2f089818f449314d11a15b0079e9c552ea7b0f5e275129508439000d2111a243"
+)
+
+
+def _small_assigned() -> tuple[Frame, Frame, dict]:
+    frame = with_receipts(
+        with_platform_independent_floats(_frame(n_donor=40, n_acs_households=300))
+    )
+    result, receipt = _assign(frame)
+    return frame, result, receipt
+
+
+def _recorded_result(frame: Frame, result: Frame, receipt: dict) -> Frame:
+    return with_recorded_acs_local_ssi_medicaid_take_up(
+        frame,
+        acs_local_ssi_medicaid_take_up_assignment(result),
+        assigned_sha256=receipt["assigned_sha256"],
+    )
+
+
+def test_ssi_medicaid_results_share_the_inputs_unchanged_columns() -> None:
+    frame, result, receipt = _small_assigned()
+    recorded = _recorded_result(frame, result, receipt)
+
+    for built in (result, recorded):
+        assert frame_columns_in_other_memory(built, frame) == {}
+        assert built.mass_log == frame.mass_log
+        assert built.metadata == frame.metadata
+
+
+def test_ssi_medicaid_result_contents_are_unchanged() -> None:
+    frame, result, receipt = _small_assigned()
+
+    recorded = _recorded_result(frame, result, receipt)
+
+    assert {
+        "assigned": frame_contents_sha256(result),
+        "recorded": frame_contents_sha256(recorded),
+    } == {"assigned": _ASSIGNED_RESULT_SHA256, "recorded": _RECORDED_RESULT_SHA256}

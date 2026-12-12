@@ -487,20 +487,12 @@ def with_acs_local_esi_premium_anchor(frame: Frame) -> tuple[Frame, dict[str, ob
         raise SourceRuntimeError(
             "Local ESI premium anchor: the kernel reordered the person table."
         )
-    tables = {
-        entity: (person.copy(deep=False) if entity == _PERSON else frame.table(entity))
-        for entity in frame.entities
-    }
-    tables.update({name: frame.link(name) for name in frame.links})
-    for column in US_ESI_PREMIUMS_OUTPUT_COLUMNS:
-        tables[_PERSON][column] = anchored_person[column].to_numpy(dtype=np.float64)
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    result = frame.with_columns(
+        _PERSON,
+        **{
+            column: anchored_person[column].to_numpy(dtype=np.float64)
+            for column in US_ESI_PREMIUMS_OUTPUT_COLUMNS
+        },
     )
     return result, receipt
 

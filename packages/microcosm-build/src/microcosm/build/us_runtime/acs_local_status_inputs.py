@@ -53,7 +53,11 @@ from microcosm.build.us_runtime.relationship_inputs import (
     US_MARITAL_STATUS_INPUT_A_MARITL_CODES,
     us_marital_status_inputs,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -189,6 +193,7 @@ def _military_agreement(
     }
 
 
+@fragmentation_warnings_silenced()
 def map_acs_local_status_inputs(frame: Frame) -> AcsLocalStatusInputsResult:
     """Write the marital, military and occupation inputs on ACS rows.
 
@@ -209,9 +214,7 @@ def map_acs_local_status_inputs(frame: Frame) -> AcsLocalStatusInputsResult:
 
     if frame.schema != US_SCHEMA:
         raise ValueError("ACS local status inputs require the US schema.")
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables.update({name: frame.link(name) for name in frame.links})
-    person = tables["person"]
+    person = copy_for_pandas_writes(frame.table("person"))
     required = (
         _MARITAL_SOURCE,
         _MILITARY_SOURCE,
@@ -276,14 +279,7 @@ def map_acs_local_status_inputs(frame: Frame) -> AcsLocalStatusInputsResult:
 
     military = final[ACS_LOCAL_MILITARY_COLUMN]
     blank_military = military_codes.isna().to_numpy(dtype=bool)
-    mapped = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    mapped = frame.replace_tables(person=person)
     receipt: dict[str, Any] = {
         "issue": ACS_LOCAL_STATUS_INPUTS_ISSUE,
         "method": ACS_LOCAL_STATUS_INPUTS_METHOD,

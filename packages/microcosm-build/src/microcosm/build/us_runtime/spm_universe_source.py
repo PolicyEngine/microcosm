@@ -787,7 +787,6 @@ def attach_spm_universe_status(
             and a copy on another entity would collide with it under the
             frame's global column-name rule.
     """
-    from microcosm.frame import Frame
 
     schema = frame.schema
     unit_table = frame.table(unit_entity)
@@ -812,15 +811,7 @@ def attach_spm_universe_status(
         declared_channel=declared_channel,
         channel_column=channel_column,
     )
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables.update({name: frame.link(name).copy() for name in frame.links})
-    tables[unit_entity][UNIVERSE_INPUT] = classification.status
-    declared = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    declared = frame.with_columns(
+        unit_entity, **{UNIVERSE_INPUT: classification.status}
     )
     return SpmUniverseSourceResult(frame=declared, classification=classification)
