@@ -576,9 +576,15 @@ def test_prepare_reads_one_batterys_reports_through_its_last_blocking_phase() ->
     preflight = _value(
         _report(release_candidate=False, phase="preflight"), GATE_REPORT_TYPE
     )
-    # The toy's preflight phase cannot block, so the terminal report suffices,
-    # and the preflight report alone does not.
-    EXPORT_PREPARE.run(_prepare_context({"terminal": terminal, "preflight": preflight}))
+    result = EXPORT_PREPARE.run(
+        _prepare_context({"terminal": terminal, "preflight": preflight})
+    )
+    bindings = json.loads(result.artifacts["export_descriptor"])["bindings"]["gates"]
+    assert {alias: entry["phase"] for alias, entry in bindings.items()} == {
+        "terminal": "terminal",
+        "preflight": "preflight",
+    }
+    # The preflight phase cannot block. Its report alone cannot permit export.
     with pytest.raises(ValueError, match="last phase that can block, 'terminal'"):
         EXPORT_PREPARE.run(_prepare_context({"preflight": preflight}))
     other_manifest = _value(
