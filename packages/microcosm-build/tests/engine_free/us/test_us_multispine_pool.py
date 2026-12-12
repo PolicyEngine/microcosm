@@ -2353,12 +2353,26 @@ def test_pool_bedroom_draws_match_assembled_resume_before_cloning(
             acs_bedroom_donor=_bedroom_donor(),
         )
 
+    def impute(person: pd.DataFrame) -> None:
+        person["transferred"] = person["age"]
+        # CPS preparation supplies dividends only for CPS rows. Stand in
+        # for the ACS transfer before the whole-pool QBI check.
+        dividends = "non_qualified_dividend_income"
+        person[dividends] = person[dividends].fillna(0.0)
+
+    def operators():
+        order: list[str] = []
+        return {
+            **_fixture_pool_operators(order),
+            "impute": _operator("impute", order, impute),
+        }
+
     checkpoints: list[MultispinePoolCheckpoint] = []
     cold = run_multispine_pool_path(
         _real_pre_clone_source_frame(),
         _bedroom_acs_source(99),
         prepare_clone=prepare_clone,
-        **_fixture_pool_operators([]),
+        **operators(),
         agreement_gate=lambda _frame: GateResult("fixture", True),
         checkpoint=checkpoints.append,
     )
@@ -2366,7 +2380,7 @@ def test_pool_bedroom_draws_match_assembled_resume_before_cloning(
         None,
         None,
         prepare_clone=prepare_clone,
-        **_fixture_pool_operators([]),
+        **operators(),
         agreement_gate=lambda _frame: GateResult("fixture", True),
         resume=next(item for item in checkpoints if item.stage == "assembled"),
     )
