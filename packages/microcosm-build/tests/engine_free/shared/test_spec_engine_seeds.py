@@ -512,7 +512,7 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     )
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "2dec23654ed7c555d67d71a4c0b85eae38d00904634791a0b7328482272f61cd"
+        == "994bf9590ede196c23dcc9b67c8b0ec1de2025dbb24f799e94b5bca54d9b7fac"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

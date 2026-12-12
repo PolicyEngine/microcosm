@@ -64,7 +64,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Counting own children within person_household_id in scf_wealth and
     # scf_auto_loans moves it again through the seed protocol.
     assert first.spec_sha256 == (
-        '7455e8e233993609751321efd3e7c43b0380e4c6c48ce90d4f51edac18fc2124'
+        'f2083e022ffdf7675d317abfbb0ee7d66b090fa9148035d4d106edf0491ed38c'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
