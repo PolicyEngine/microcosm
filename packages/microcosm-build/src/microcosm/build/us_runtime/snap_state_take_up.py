@@ -41,6 +41,15 @@ weight-calibration target (``snap_persons``, microcosm#1843) over the
 SNAP-unit members of these units, so it moves weight between taker units
 rather than choosing them.
 
+**Fill order by liquid assets** (microcosm#1712 part 2). Where the builder
+passes ``fill_propensity``, each unit's stable draw is divided by its
+relative take-up propensity for its household's liquid-asset band
+(:mod:`~microcosm.build.us_runtime.snap_fill_asset_propensity`, measured from
+the build's SIPP rows). The rate prior and the count calibration both read
+the divided draw (``snap_fill_draw``), so a low-asset unit is assigned and
+added before a high-asset one at the same raw draw. Without it every
+propensity is 1 and the fill draw is the stable draw.
+
 Two deliberate carry-overs from the Medicaid stage:
 
 - **Off-domain units keep their draw-based propensity** rather than being
@@ -80,6 +89,8 @@ from microcosm.frame.units import US_SCHEMA
 __all__ = [
     "US_SNAP_BENEFIT_MONTH_SHARE_COLUMN",
     "US_SNAP_CASELOAD_TOLERANCE",
+    "US_SNAP_FILL_DRAW_COLUMN",
+    "US_SNAP_FILL_PROPENSITY_COLUMN",
     "US_SNAP_HOUSEHOLDS_TARGET_TABLE",
     "US_SNAP_MONTH_WEIGHT_COLUMN",
     "US_SNAP_STATE_TAKE_UP_ANCHOR",
@@ -95,6 +106,8 @@ __all__ = [
 US_SNAP_STATE_TAKE_UP_STAGE = "snap_state_take_up"
 US_SNAP_STATE_TAKE_UP_ANCHOR = "snap_reported_receipt"
 US_SNAP_ELIGIBILITY_COLUMN = "is_snap_eligible"
+US_SNAP_FILL_PROPENSITY_COLUMN = "snap_fill_propensity"
+US_SNAP_FILL_DRAW_COLUMN = "snap_fill_draw"
 US_SNAP_BENEFIT_MONTH_SHARE_COLUMN = "snap_benefit_month_share"
 US_SNAP_MONTH_WEIGHT_COLUMN = "snap_month_weight"
 US_SNAP_HOUSEHOLDS_TARGET_TABLE = "usda_snap_households_by_state"
@@ -117,6 +130,7 @@ def us_snap_source_spm_unit_table(
     is_snap_eligible: np.ndarray,
     state_fips: np.ndarray,
     seed: int,
+    fill_propensity: np.ndarray | None = None,
     benefit_month_share: np.ndarray | None = None,
 ) -> pd.DataFrame:
     """Assemble the SPM-unit-grain stage table the manifest operations consume.
@@ -135,6 +149,9 @@ def us_snap_source_spm_unit_table(
         state_fips: SPM-unit-aligned state FIPS codes (any numeric/str form;
             normalized to zero-padded two-char strings to match target rows).
         seed: Build-wide imputation seed for the stable draws.
+        fill_propensity: SPM-unit-aligned relative take-up propensity
+            (microcosm#1712 part 2); the fill draw is the stable draw divided
+            by it. ``None`` sets every propensity to 1.
         benefit_month_share: SPM-unit-aligned share of the year's months with
             a positive benefit if the unit takes up (microcosm#1713). It must
             be positive exactly where ``is_snap_eligible`` is true. ``None``
@@ -143,8 +160,8 @@ def us_snap_source_spm_unit_table(
     Raises:
         ValueError: If the frame is not US-schema, the raw anchor column is
             missing, the supplied arrays do not align with the spm_unit
-            table, or a month share is outside [0, 1] or disagrees with the
-            eligibility flag.
+            table, a propensity is not positive and finite, or a month
+            share is outside [0, 1] or disagrees with the eligibility flag.
     """
     if frame.schema != US_SCHEMA:
         raise ValueError("US SNAP state take-up requires the US schema.")
@@ -193,7 +210,28 @@ def us_snap_source_spm_unit_table(
         seed=seed,
         variable=US_SNAP_TAKE_UP_OUTPUT_COLUMN,
     )
+    propensity = _fill_propensity(fill_propensity, count)
+    table[US_SNAP_FILL_PROPENSITY_COLUMN] = propensity
+    table[US_SNAP_FILL_DRAW_COLUMN] = (
+        pd.to_numeric(table[_DRAW_COLUMN], errors="coerce").to_numpy() / propensity
+    )
     return table
+
+
+def _fill_propensity(fill_propensity: np.ndarray | None, count: int) -> np.ndarray:
+    if fill_propensity is None:
+        return np.ones(count, dtype=np.float64)
+    propensity = np.asarray(fill_propensity, dtype=np.float64)
+    if propensity.shape != (count,):
+        raise ValueError(
+            "US SNAP state take-up fill_propensity must align with the spm_unit "
+            f"table: {count} units, {propensity.shape[0]} propensities."
+        )
+    if not np.isfinite(propensity).all() or (propensity <= 0).any():
+        raise ValueError(
+            "US SNAP state take-up fill_propensity must be positive and finite."
+        )
+    return propensity
 
 
 def _benefit_month_share(
@@ -291,6 +329,8 @@ def with_us_snap_state_take_up(
     state_fips: np.ndarray,
     state_targets: pd.DataFrame,
     seed: int,
+    fill_propensity: np.ndarray | None = None,
+    fill_propensity_record: dict[str, object] | None = None,
     benefit_month_share: np.ndarray | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Assign ``takes_up_snap_if_eligible`` onto the frame's spm_unit table.
@@ -301,7 +341,9 @@ def with_us_snap_state_take_up(
     the final surface; the national ``snap_take_up`` fill it replaces is the
     assignment prior, not the answer.
 
-    ``benefit_month_share`` is passed to :func:`us_snap_source_spm_unit_table`.
+    ``fill_propensity`` and ``benefit_month_share`` are passed to
+    :func:`us_snap_source_spm_unit_table`; ``fill_propensity_record`` (how
+    it was measured) rides the diagnostics.
 
     Returns:
         The new frame and the release diagnostics payload
@@ -328,6 +370,7 @@ def with_us_snap_state_take_up(
         is_snap_eligible=is_snap_eligible,
         state_fips=state_fips,
         seed=seed,
+        fill_propensity=fill_propensity,
         benefit_month_share=benefit_month_share,
     )
     table = with_us_snap_state_take_up_rate(table, state_targets)
@@ -364,6 +407,9 @@ def with_us_snap_state_take_up(
             if benefit_month_share is None
             else "months_with_positive_snap_if_takes_up"
         ),
+    )
+    diagnostics["fill_propensity"] = (
+        None if fill_propensity_record is None else dict(fill_propensity_record)
     )
     return result, diagnostics
 
