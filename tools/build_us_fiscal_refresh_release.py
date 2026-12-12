@@ -589,6 +589,14 @@ from microcosm.build.us_runtime.snap_caseload_composition_holdout import (
     snap_caseload_composition_holdout_unavailable,
     write_snap_caseload_composition_holdout,
 )
+from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+    SIPP_2023_REFERENCE_DECEMBER,
+    SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS,
+    SnapFillAssetPropensity,
+    measure_snap_fill_asset_propensity,
+    snap_bbce_no_asset_test_state_fips,
+    us_snap_unit_fill_propensity,
+)
 from microcosm.build.us_runtime.ssi_social_security_holdout import (
     ssi_social_security_holdout_from_sim,
     ssi_social_security_holdout_unavailable,
@@ -7059,9 +7067,13 @@ def _with_snap_state_take_up_outputs(
     seed: int,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    fill_propensity: SnapFillAssetPropensity | None = None,
     input_run_workers: _InputRunPooling | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Assign state-calibrated SNAP take-up (microcosm #372): frame + diagnostics.
+
+    ``fill_propensity``, measured from the build's SIPP rows, orders the fill
+    by household liquid assets (microcosm#1712 part 2).
 
     ``input_run_workers`` runs the eligibility batches in the shared worker
     pool when the operator's setting and the machine allow.
@@ -7089,6 +7101,46 @@ def _with_snap_state_take_up_outputs(
         state_targets=target_table,
         seed=seed,
         benefit_month_share=benefit_month_share,
+        fill_propensity=(
+            None
+            if fill_propensity is None
+            else us_snap_unit_fill_propensity(frame, fill_propensity)
+        ),
+        fill_propensity_record=(
+            None if fill_propensity is None else fill_propensity.record()
+        ),
+    )
+
+
+def _engine_bbce_asset_limits(instant: str) -> dict[str, float]:
+    """The installed engine's ``gov.hhs.tanf.non_cash.asset_limit`` at ``instant``.
+
+    Read with policyengine-core's parameter-file loader from the installed
+    package, so this imports no ``policyengine_us`` module (which would build a
+    module-global tax-benefit system).
+    """
+    from policyengine_core.parameters import load_parameter_file
+
+    spec = importlib.util.find_spec("policyengine_us")
+    if spec is None or not spec.submodule_search_locations:
+        raise RuntimeError("policyengine-us is not installed.")
+    root = Path(next(iter(spec.submodule_search_locations)))
+    path = (
+        root / "parameters" / "gov" / "hhs" / "tanf" / "non_cash" / "asset_limit.yaml"
+    )
+    node = load_parameter_file(str(path), "asset_limit")(instant)
+    return {state: float(node[state]) for state in node._children}
+
+
+def _snap_fill_asset_propensity(sipp_december_person_rows) -> SnapFillAssetPropensity:
+    """The SNAP fill's liquid-asset propensity from the build's SIPP rows."""
+    return measure_snap_fill_asset_propensity(
+        sipp_december_person_rows.source_table(
+            SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS, ssuid_as_text=True
+        ),
+        no_asset_test_state_fips=snap_bbce_no_asset_test_state_fips(
+            _engine_bbce_asset_limits(SIPP_2023_REFERENCE_DECEMBER)
+        ),
     )
 
 
@@ -21579,6 +21631,7 @@ _SIPP_2023_DONOR_SOURCE_COLUMNS = tuple(
             *SIPP_HEAD_START_SOURCE_COLUMNS,
             *SIPP_VEHICLE_SOURCE_COLUMNS,
             *SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
+            *SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS,
         }
     )
 )
@@ -23249,6 +23302,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         expected_sha256=SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256,
         expected_size_bytes=SIPP_2023_FINANCIAL_ASSET_DONOR_SIZE_BYTES,
     )
+    # Measured while the SIPP rows are in memory; the SNAP take-up stage, which
+    # runs after the last SIPP stage, reads only this small table.
+    snap_fill_propensity = _snap_fill_asset_propensity(sipp_december_person_rows)
     base_frame = with_us_scf_wealth_inputs(
         base_frame,
         seed=args.seed,
@@ -23771,6 +23827,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         target_specs,
         seed=args.seed,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        fill_propensity=snap_fill_propensity,
         input_run_workers=first_input_run_request,
     )
     snap_state_take_up_gate = shadow_gate(

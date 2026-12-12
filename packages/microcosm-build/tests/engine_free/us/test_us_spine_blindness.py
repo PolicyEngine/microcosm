@@ -556,6 +556,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # treatment.
         "snap_caseload_composition_holdout.py",
         "snap_discretionary_exemption.py",
+        # SNAP take-up fill propensity by liquid assets, measured from the
+        # shared SIPP December rows (microcosm#1712); snap_state_take_up.py
+        # reads it. Reads a frame's asset columns and treats no population.
+        "snap_fill_asset_propensity.py",
         "snap_state_take_up.py",
         "snap_take_up.py",
         "source_coverage.py",
@@ -589,6 +593,17 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Reviewed held-out SSI/Social Security diagnostic; no population treatment.
         "ssi_social_security_holdout.py",
         "stacked_spine.py",  # Provenance owner (#578 revision); see owners list.
+        # Offline backcast scorecard over a written H5: projects copies of the
+        # frame to score projection methods and is never a build stage, so it
+        # treats no release population.
+        "static_aging_backcast.py",
+        # Survey-to-survey backcast reader: reads one observed ASEC year per
+        # frame for scoring projection methods; never a build stage, and it
+        # treats no release population.
+        "survey_backcast.py",
+        # Engine-free Social Security rows over committed SSA captures and
+        # published constants; reads no frame and treats no population.
+        "social_security_rows.py",
         # Bake-off arm accounting, split mirror and ESS; evaluates support mixes,
         # never transforms a population.
         "support_mix.py",

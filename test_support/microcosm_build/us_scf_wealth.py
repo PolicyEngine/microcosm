@@ -67,6 +67,9 @@ from microcosm.build.us_runtime.scf_wealth import (
     _recipient_tenure_flags,
     _replace_sentinels,
 )
+from microcosm.build.us_runtime.sipp_financial_assets import (
+    recipient_household_snap_reported,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 TIME_PERIOD = 2024
@@ -297,6 +300,7 @@ def _sipp_donor_table() -> pd.DataFrame:
     frame["count_under_18"] = rng.integers(0, 4, n).astype(float)
     frame["count_under_6"] = rng.integers(0, 2, n).astype(float)
     frame["household_size"] = rng.integers(1, 6, n).astype(float)
+    frame["snap_reported"] = (np.arange(n) % 4 == 0).astype(float)
     frame["employment_income"] = rng.gamma(1.5, 10_000.0, n)
     frame["social_security"] = rng.gamma(0.8, 4_000.0, n)
     frame["retirement_income"] = rng.gamma(0.8, 5_000.0, n)
@@ -338,6 +342,9 @@ def _person_rows(n_households: int = 60) -> pd.DataFrame:
             {
                 "person_id": person_id,
                 "person_household_id": household,
+                "person_spm_unit_id": household + 2_000,
+                # Every fourth household reported SNAP (annual SPM-unit amount).
+                "SPM_SNAPSUB": 1_500.0 if household % 4 == 0 else 0.0,
                 "PH_SEQ": household,
                 "A_LINENO": 1,
                 "age": float(rng.integers(30, 85)),
@@ -357,6 +364,8 @@ def _person_rows(n_households: int = 60) -> pd.DataFrame:
             {
                 "person_id": person_id,
                 "person_household_id": household,
+                "person_spm_unit_id": household + 2_000,
+                "SPM_SNAPSUB": 1_500.0 if household % 4 == 0 else 0.0,
                 "PH_SEQ": household,
                 "A_LINENO": 2,
                 "age": float(rng.integers(1, 60)),
