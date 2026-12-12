@@ -184,6 +184,82 @@ def _supervise(
     return supervise.main(), out
 
 
+@pytest.mark.parametrize("explicit_path", [False, True])
+def test_supervised_python_imports_from_the_stage_environment(
+    monkeypatch, tmp_path: Path, explicit_path: bool
+) -> None:
+    _host_resources_from_file(monkeypatch, 5 * GIB)
+    _footprints(monkeypatch, {ROOT: MIB})
+    supervise = _load(monkeypatch, "supervise.py")
+    for directory in ("decoy", "src", "configured"):
+        package = tmp_path / directory / "stage_sentinel"
+        package.mkdir(parents=True)
+        (package / "__init__.py").touch()
+
+    # Empty prefix overrides let the old supervisor reach the import, too.
+    inherited = {
+        "PYTHONPATH": str(tmp_path / "decoy"),
+        "PYTHONHOME": "",
+        "PYTHONPLATLIBDIR": "",
+        "PYTHONUSERBASE": "other",
+        "PYTHONSTARTUP": "other.py",
+        "PYTHONEXECUTABLE": "other",
+        "PYTHONSAFEPATH": "1",
+        "VIRTUAL_ENV": "other",
+        "UV_PROJECT": "other",
+        "UV_PROJECT_ENVIRONMENT": "other",
+        "UV_PYTHON": "other",
+        "UV_FROZEN": "1",
+    }
+    keep = {"PYTHONHASHSEED": "7", "PYTHONUNBUFFERED": "1", "STAGE_PARENT": "yes"}
+    parent = {**inherited, **keep}
+    monkeypatch.setattr(os, "environ", parent)
+    config = {"STAGE_SETTING": "yes"}
+    if explicit_path:
+        config.update(PYTHONPATH=str(tmp_path / "configured"), UV_FROZEN="1")
+
+    # Model an editable install: the worktree's src comes after PYTHONPATH.
+    probe = """
+import json, os, sys
+from pathlib import Path
+
+sys.path.append(str(Path.cwd() / "src"))
+import stage_sentinel
+
+drop, keep = map(json.loads, sys.argv[1:])
+Path("probe.json").write_text(json.dumps({
+    "origin": stage_sentinel.__file__,
+    "present": [key for key in drop if key in os.environ],
+    "kept": {key: os.environ.get(key) for key in keep},
+}))
+"""
+    expected = {**keep, **config}
+    expected.pop("UV_FROZEN", None)
+    returncode, out = _supervise(
+        monkeypatch,
+        tmp_path,
+        supervise,
+        argv=[
+            sys.executable,
+            "-S",
+            "-c",
+            probe,
+            json.dumps(sorted(inherited.keys() - expected.keys())),
+            json.dumps(list(expected)),
+        ],
+        env=config,
+    )
+
+    assert returncode == 0
+    assert json.loads((out / "RESULT.json").read_text())["status"] == "COMPLETED"
+    result = json.loads((tmp_path / "probe.json").read_text())
+    source = tmp_path / ("configured" if explicit_path else "src")
+    assert Path(result["origin"]).resolve() == source / "stage_sentinel" / "__init__.py"
+    assert result["present"] == []
+    assert result["kept"] == expected
+    assert parent == {**inherited, **keep}
+
+
 def test_the_supervisor_admits_a_stage_by_host_resources_free_memory(
     monkeypatch, tmp_path: Path
 ) -> None:
