@@ -130,7 +130,6 @@ from microcosm.build.us_runtime.support_provenance import (
 from microcosm.build.us_runtime.take_up_contract import (
     us_engine_abi_lock_check_environment,
 )
-from microcosm.build.us_runtime.target_rows import TargetRows
 from microcosm.build.worker_pool import (
     WorkerPool,
     WorkerPoolError,
@@ -138,7 +137,7 @@ from microcosm.build.worker_pool import (
     WorkerPoolSettings,
     WorkerPoolUnitError,
 )
-from microcosm.calibrate import TargetRegistry, score_targets
+from microcosm.calibrate import StoredTargetRows, TargetRegistry, score_targets
 from microcosm.calibrate.solve import relative_error_loss
 from microcosm.frame import US_SCHEMA, Frame
 
@@ -994,7 +993,7 @@ def _score_household_slice(
     result = score_targets(
         slice_target_frame,
         slice_registry.to_target_set(),
-        target_rows=release._stored_target_rows(slice_target_rows),
+        target_rows=slice_target_rows,
         target_loss_weights=chunk_loss_weights,
         target_loss_cap=release.US_FISCAL_TARGET_LOSS_CAP,
         options={
@@ -1495,7 +1494,7 @@ def scored_column_contract(
     specs: Sequence,
     *,
     artifact_name: str,
-    target_rows: TargetRows | None = None,
+    target_rows: StoredTargetRows | None = None,
 ) -> tuple[tuple[str, str, str], ...]:
     """Return and validate every entity/column/role used by the given specs.
 

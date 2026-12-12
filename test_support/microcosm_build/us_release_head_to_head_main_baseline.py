@@ -35,15 +35,16 @@ from microcosm.build.us_runtime.household_batches import (
     household_position_batches,
     select_households_by_position,
 )
-from microcosm.build.us_runtime.target_rows import TargetRows
-from microcosm.calibrate import score_targets
+from microcosm.calibrate import StoredTargetRows, score_targets
 from microcosm.frame import Frame
 from test_support.microcosm_build.us_batched_target_materialization import (
     _household_with_target_rows,
 )
 
 
-def _with_target_row_columns(target_frame: Frame, target_rows: TargetRows) -> Frame:
+def _with_target_row_columns(
+    target_frame: Frame, target_rows: StoredTargetRows
+) -> Frame:
     """``target_frame`` with each target row written out as a household column.
 
     A row replaces any household column of its name, as target compilation's

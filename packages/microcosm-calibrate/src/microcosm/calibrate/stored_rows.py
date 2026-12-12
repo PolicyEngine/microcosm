@@ -72,13 +72,19 @@ class StoredTargetRows:
             target whose ``measure`` is that name reads the row.
         weight_entity: The entity whose records the columns are.
 
+    ``name in rows`` says whether a row holds the column ``name``, and
+    :meth:`row` returns that row's record positions and values.
+    :mod:`microcosm.calibrate.target_rows` builds household rows while the
+    columns are computed, with int32 indices and row offsets.
+
     Raises:
         TypeError: If ``matrix`` is not a :class:`scipy.sparse.csr_array`
             or a row name is not a string.
-        ValueError: If the values are not float64, column indices are unsorted
-            or repeated within a row or lie outside the records,
-            ``record_ids`` or ``row_names`` do not have one unique entry per
-            column or row, or ``weight_entity`` is empty.
+        ValueError: If the values are not float64, the row offsets do not run
+            from 0 to the number of stored values without decreasing, column
+            indices are unsorted or repeated within a row or lie outside the
+            records, ``record_ids`` or ``row_names`` do not have one unique
+            entry per column or row, or ``weight_entity`` is empty.
 
     Rows are compared by identity: two objects are equal only when they are
     the same object.
@@ -102,6 +108,17 @@ class StoredTargetRows:
                 "StoredTargetRows.matrix must hold float64 values, got "
                 f"{self.matrix.dtype}."
             )
+        # scipy checks the row offsets only while it builds a matrix, and
+        # accepts offsets that decrease; a row would then read values that
+        # belong to another row, or none.
+        offsets = self.matrix.indptr
+        if offsets[0] != 0 or offsets[-1] != len(self.matrix.indices):
+            raise ValueError(
+                "StoredTargetRows.matrix row offsets must start at 0 and end at "
+                f"the number of stored values ({len(self.matrix.indices)})."
+            )
+        if bool((np.diff(offsets) < 0).any()):
+            raise ValueError("StoredTargetRows.matrix row offsets must never decrease.")
         if not self.matrix.has_canonical_format:
             raise ValueError(
                 "StoredTargetRows.matrix column indices must be sorted and "
@@ -110,7 +127,7 @@ class StoredTargetRows:
         n_rows, n_records = self.matrix.shape
         # scipy builds a CSR array with an index outside its columns without
         # complaint, and a negative index would select a record from the end.
-        stored_indices = self.matrix.indices[: self.matrix.indptr[-1]]
+        stored_indices = self.matrix.indices
         if len(stored_indices) and (
             int(stored_indices.min()) < 0 or int(stored_indices.max()) >= n_records
         ):
@@ -147,6 +164,26 @@ class StoredTargetRows:
     @cached_property
     def _row_by_name(self) -> dict[str, int]:
         return {name: row for row, name in enumerate(self.row_names)}
+
+    def __contains__(self, name: object) -> bool:
+        """Whether a row holds the measure column ``name``."""
+
+        return name in self._row_by_name
+
+    def row(self, name: str) -> tuple[np.ndarray, np.ndarray]:
+        """The record positions and values the row ``name`` stores.
+
+        Positions index :attr:`record_ids` and ascend; both arrays are views
+        of the matrix, with its index width and float64 values.
+
+        Raises:
+            KeyError: If no row holds the column ``name``.
+        """
+
+        position = self._row_by_name[name]
+        start = int(self.matrix.indptr[position])
+        stop = int(self.matrix.indptr[position + 1])
+        return self.matrix.indices[start:stop], self.matrix.data[start:stop]
 
     def row_for(self, target: Target) -> int | None:
         """The stored row ``target``'s measure names, or ``None``.

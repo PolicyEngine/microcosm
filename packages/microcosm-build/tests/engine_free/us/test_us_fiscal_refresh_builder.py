@@ -27,21 +27,19 @@ from microcosm.build.gates import single_record_concentration, tail_concentratio
 from microcosm.build.staging_v2 import disabled_staging_delivery
 from microcosm.build.us_runtime import h5_io as builder_h5_io
 from microcosm.build.us_runtime.input_mass import UsLine32Carriers
-from microcosm.build.us_runtime.target_rows import (
-    TargetRows,
-    target_rows_from_household_columns,
-)
 from microcosm.calibrate import (
     CalibrationHierarchy,
     HierarchyCategory,
     HierarchyGeography,
     HierarchyNode,
+    StoredTargetRows,
     TargetRegistry,
     TargetSpec,
     build_constraint_matrix,
     build_constraint_matrix_from_rows,
     calibrate,
 )
+from microcosm.calibrate.target_rows import target_rows_from_household_columns
 from microcosm.data.stored_inputs import register_sha256
 from microcosm.frame import (
     EntitySchema,
@@ -1087,7 +1085,7 @@ def test__given_mismatched_warm_start_initial_weights__then_builder_rejects_npz(
         )
 
 
-def _checkpoint_rows(frame: Frame, names: tuple[str, ...] = ()) -> TargetRows:
+def _checkpoint_rows(frame: Frame, names: tuple[str, ...] = ()) -> StoredTargetRows:
     """The target rows a cache file stores for ``frame``'s household ``names``."""
 
     return target_rows_from_household_columns(frame.table("household"), names)
@@ -1187,8 +1185,8 @@ def test__given_target_frame_checkpoint__then_builder_round_trips_rows(
         assert int(h5.attrs["schema_version"]) == 3
     assert loaded is not None
     loaded_frame, loaded_rows, loaded_registry, loaded_compilation = loaded
-    assert loaded_rows.names == rows.names
-    np.testing.assert_array_equal(loaded_rows.household_ids, rows.household_ids)
+    assert loaded_rows.row_names == rows.row_names
+    np.testing.assert_array_equal(loaded_rows.record_ids, rows.record_ids)
     for attribute in ("data", "indices", "indptr"):
         assert getattr(loaded_rows.matrix, attribute).tobytes() == (
             getattr(rows.matrix, attribute).tobytes()
@@ -11134,7 +11132,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         np.testing.assert_array_equal(
             checkpoint_write["household_weights"].values, staged_weights.values
         )
-        assert isinstance(checkpoint_write["rows"], TargetRows)
+        assert isinstance(checkpoint_write["rows"], StoredTargetRows)
         assert checkpoint_write["identity"] == dict(expected_materializer_identity)
         assert checkpoint_write["build_commit"] == harness_full_commit
         assert checkpoint_payload == {
@@ -25085,7 +25083,7 @@ def _state_target(name: str, measure: str) -> TargetSpec:
     )
 
 
-def _stored_rows(household_ids: np.ndarray, columns: dict) -> TargetRows:
+def _stored_rows(household_ids: np.ndarray, columns: dict) -> StoredTargetRows:
     """Target rows holding ``columns`` for the households ``household_ids``."""
 
     return target_rows_from_household_columns(
@@ -25172,7 +25170,6 @@ def _two_measure_frame() -> Frame:
 
 
 def test_stored_target_rows_compile_like_the_frame_columns() -> None:
-    builder = _load_builder_module()
     frame = _two_measure_frame()
     registry = TargetRegistry(
         (
@@ -25184,16 +25181,16 @@ def test_stored_target_rows_compile_like_the_frame_columns() -> None:
     )
 
     rows = _checkpoint_rows(frame, ("snap", "eitc"))
-    stored = builder._stored_target_rows(rows)
 
-    assert stored.row_names == rows.names
-    # The kernel reads the same matrix object; nothing is copied.
-    assert stored.matrix is rows.matrix
+    # The rows target compilation stores are the rows the kernel reads.
+    assert isinstance(rows, StoredTargetRows)
+    assert rows.weight_entity == "household"
+    assert rows.row_names == ("snap", "eitc")
     np.testing.assert_array_equal(
-        stored.record_ids, frame.table("household")["household_id"]
+        rows.record_ids, frame.table("household")["household_id"]
     )
     targets = registry.to_target_set()
-    from_rows = build_constraint_matrix_from_rows(frame, targets, stored)
+    from_rows = build_constraint_matrix_from_rows(frame, targets, rows)
     from_columns = build_constraint_matrix(frame, targets)
     assert from_rows.names == from_columns.names
     assert [skip.target.name for skip in from_rows.skipped] == ["eitc_tx"]
@@ -25234,32 +25231,23 @@ def test_each_release_solve_reads_the_stored_target_rows() -> None:
         and isinstance(node.func, ast.Name)
         and node.func.id == "_sample_supported_targets"
     ]
-    # One wrapper, built in a statement of its own: a solve call whose result
-    # _main keeps past the constraint-matrix drop names no function that
-    # reads the matrix (test_us_release_frees_after_last_use).
-    wrappers_built = [
-        node
-        for node in ast.walk(main_fn)
-        if isinstance(node, ast.Assign)
-        and ast.unparse(node) == "stored_target_rows = _stored_target_rows(target_rows)"
-    ]
-
-    assert len(wrappers_built) == 1
-    [wrapper_built] = wrappers_built
+    # Target compilation returns StoredTargetRows, the type the solves take,
+    # so each solve gets the rows themselves: no wrapper is built, and a solve
+    # call whose result _main keeps past the constraint-matrix drop names no
+    # function that reads the matrix (test_us_release_frees_after_last_use).
+    assert not hasattr(builder, "_stored_target_rows")
     assert len(solves) == 3
     for solve in solves:
         keywords = {
             keyword.arg: ast.unparse(keyword.value) for keyword in solve.keywords
         }
-        assert keywords.get("target_rows") == "stored_target_rows", solve.func.id
-        assert "_stored_target_rows" not in ast.unparse(solve), solve.func.id
+        assert keywords.get("target_rows") == "target_rows", solve.func.id
     assert [ast.unparse(target) for target in rows_loaded.targets] == [
         "(target_frame, target_rows, registry, compilation)"
     ]
     assert (
         rows_loaded.lineno
         < sample_narrowing.lineno
-        < wrapper_built.lineno
         < min(solve.lineno for solve in solves)
     )
     sample_keywords = {

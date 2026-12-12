@@ -484,7 +484,7 @@ def score_frame(
     result = score_targets(
         target_frame,
         registry.to_target_set(),
-        target_rows=release._stored_target_rows(target_rows),
+        target_rows=target_rows,
         target_loss_weights=target_loss_weights,
         target_loss_cap=release.US_FISCAL_TARGET_LOSS_CAP,
         options={

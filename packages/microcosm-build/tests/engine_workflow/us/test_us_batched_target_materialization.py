@@ -1,15 +1,17 @@
 """Tests split from packages/microcosm-build/tests/test_us_batched_target_materialization.py."""
 
 # ruff: noqa: F403, F405
-from microcosm.build.us_runtime.target_rows import (
+from microcosm.calibrate import StoredTargetRows
+from microcosm.calibrate.target_rows import (
     TargetRowAssembler,
-    TargetRows,
     household_values,
 )
 from test_support.microcosm_build.us_batched_target_materialization import *
 
 
-def _base_simulation_rows(builder, frame, targets, **kwargs) -> tuple[TargetRows, dict]:
+def _base_simulation_rows(
+    builder, frame, targets, **kwargs
+) -> tuple[StoredTargetRows, dict]:
     """The target rows the base simulation adds for ``targets``, and its receipt."""
 
     assembler = TargetRowAssembler(frame.table("household")["household_id"].to_numpy())
@@ -136,8 +138,8 @@ def test_real_engine_base_batches_build_no_system_and_release_engines(
         "tax-benefit system was built per batch (microcosm#456)"
     )
     assert alive_microsimulations() <= alive_before
-    assert batched.names == unbatched.names
-    np.testing.assert_array_equal(batched.household_ids, unbatched.household_ids)
+    assert batched.row_names == unbatched.row_names
+    np.testing.assert_array_equal(batched.record_ids, unbatched.record_ids)
     np.testing.assert_array_equal(batched.matrix.data, unbatched.matrix.data)
     np.testing.assert_array_equal(batched.matrix.indices, unbatched.matrix.indices)
     np.testing.assert_array_equal(batched.matrix.indptr, unbatched.matrix.indptr)

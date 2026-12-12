@@ -373,7 +373,8 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
-from microcosm.build.us_runtime.target_rows import TargetRows, household_values
+from microcosm.calibrate import StoredTargetRows
+from microcosm.calibrate.target_rows import household_values
 from microcosm.data import build_checks
 from microcosm.data.build_folder_manifests import (
     publication_commands,
@@ -2310,7 +2311,7 @@ def _check_split_district_rows(
     plan,
     children,
     split,
-    target_rows: TargetRows,
+    target_rows: StoredTargetRows,
     target_households,
     *,
     index_of,

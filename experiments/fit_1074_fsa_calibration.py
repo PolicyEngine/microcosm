@@ -1469,8 +1469,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         country="us",
     )
     initial = np.asarray(target_frame.weights_for("household").values, dtype=np.float64)
-    stored_rows = release._stored_target_rows(target_rows)
-    del target_rows
 
     results = {}
     timings = {}
@@ -1502,7 +1500,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             l2_basis=spec.l2_basis,
             target_loss_weights=loss_weights,
             target_loss_cap=release.US_FISCAL_TARGET_LOSS_CAP,
-            target_rows=stored_rows,
+            target_rows=target_rows,
         )
         timings[arm] = time.perf_counter() - t0
         _log(
@@ -1515,7 +1513,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
 
     problem = build_constraint_matrix_from_rows(
-        target_frame, registry_b.to_target_set(), stored_rows
+        target_frame, registry_b.to_target_set(), target_rows
     )
     estimates = {arm: problem.estimates(w) for arm, w in weights.items()}
     specs_by_row = {f"{spec.name}@{spec.period}": spec for spec in registry_b.specs}

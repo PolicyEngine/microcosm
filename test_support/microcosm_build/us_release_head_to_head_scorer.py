@@ -25,9 +25,9 @@ import pandas as pd
 import pytest
 
 from microcosm.build.us_runtime.h5_io import write_nullable_us_h5
-from microcosm.build.us_runtime.target_rows import target_rows_from_household_columns
 from microcosm.calibrate import TargetRegistry
 from microcosm.calibrate.registry import TargetSpec
+from microcosm.calibrate.target_rows import target_rows_from_household_columns
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.paths import paths_for
 

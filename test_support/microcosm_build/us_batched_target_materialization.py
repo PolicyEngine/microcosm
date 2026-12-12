@@ -563,7 +563,7 @@ def _household_with_target_rows(target_frame, target_rows) -> pd.DataFrame:
     """
 
     household = target_frame.table("household").copy()
-    for name in target_rows.names:
+    for name in target_rows.row_names:
         positions, values = target_rows.row(name)
         column = np.zeros(len(household), dtype=np.float64)
         column[positions] = values

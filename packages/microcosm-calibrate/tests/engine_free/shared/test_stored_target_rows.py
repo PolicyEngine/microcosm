@@ -666,6 +666,72 @@ def test_stored_rows_refuse_unsorted_or_repeated_column_indices() -> None:
         StoredTargetRows(**{**_valid_parts(), "matrix": unsorted})
 
 
+def _valid_matrix_with_offsets(offsets: list[int]) -> sparse.csr_array:
+    """``_valid_parts``'s matrix with its row offsets replaced once scipy built it.
+
+    scipy checks a matrix's offsets only while it builds the matrix, so these
+    offsets reach the stored rows as given.
+    """
+
+    matrix = _valid_parts()["matrix"]
+    matrix.indptr = np.asarray(offsets, dtype=np.int32)
+    return matrix
+
+
+@pytest.mark.parametrize(
+    ("matrix", "message"),
+    (
+        (_valid_matrix_with_offsets([1, 2, 3]), "start at 0"),
+        (_valid_matrix_with_offsets([0, 2, 2]), "end at the number of stored"),
+        (_valid_matrix_with_offsets([0, 4, 3]), "never decrease"),
+        # scipy builds this one from these arrays without an error.
+        (
+            sparse.csr_array(
+                (
+                    np.ones(3),
+                    np.asarray([1, 0, 1], dtype=np.int32),
+                    np.asarray([0, 2, 1, 3], dtype=np.int32),
+                ),
+                shape=(3, 3),
+            ),
+            "never decrease",
+        ),
+    ),
+    ids=[
+        "offsets from 1",
+        "offsets short of the values",
+        "a decreasing offset",
+        "a decreasing offset scipy accepts",
+    ],
+)
+def test_stored_rows_refuse_row_offsets_that_do_not_cover_the_values(
+    matrix, message
+) -> None:
+    row_names = tuple(f"row_{position}" for position in range(matrix.shape[0]))
+
+    with pytest.raises(ValueError, match=message):
+        StoredTargetRows(
+            matrix=matrix, record_ids=np.asarray([10, 20, 30]), row_names=row_names
+        )
+
+
+def test_stored_rows_find_each_row_by_its_name() -> None:
+    rows = StoredTargetRows(**_valid_parts())
+
+    assert "first" in rows
+    assert "second" in rows
+    assert "third" not in rows
+    first_indices, first_values = rows.row("first")
+    np.testing.assert_array_equal(first_indices, [0, 2])
+    np.testing.assert_array_equal(first_values, [1.0, 2.0])
+    assert first_indices.dtype == np.int32
+    second_indices, second_values = rows.row("second")
+    np.testing.assert_array_equal(second_indices, [1])
+    np.testing.assert_array_equal(second_values, [3.0])
+    with pytest.raises(KeyError, match="third"):
+        rows.row("third")
+
+
 def test_calibrate_on_rows_returns_the_column_calibration_bytes() -> None:
     column_frame, other_frame, targets, rows = _pool(n_households=300)
     options = {
