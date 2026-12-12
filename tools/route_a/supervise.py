@@ -56,6 +56,23 @@ del sys.path[0]
 host_resources = load_build_module("host_resources")
 worker_pool = load_build_module("worker_pool")
 
+# The driver can run from a different checkout. Let the stage's interpreter
+# and working directory select its imports unless the stage config overrides them.
+_INHERITED_ENVIRONMENT = (
+    "PYTHONPATH",  # Extra import paths can shadow the worktree's packages.
+    "PYTHONHOME",  # Overrides the interpreter's installation prefixes.
+    "PYTHONPLATLIBDIR",  # Selects the platform library directory.
+    "PYTHONUSERBASE",  # Relocates the user site directory.
+    "PYTHONSAFEPATH",  # Changes whether Python searches the script directory.
+    "PYTHONSTARTUP",  # Carries a startup script into interactive Python.
+    "PYTHONEXECUTABLE",  # Overrides the executable name on macOS.
+    "VIRTUAL_ENV",  # Points tools at the driver's active environment.
+    "UV_PROJECT",  # Selects a different project for nested uv commands.
+    "UV_PROJECT_ENVIRONMENT",  # Redirects uv to a different environment.
+    "UV_PYTHON",  # Selects another interpreter for uv.
+    "UV_FROZEN",  # Conflicts with uv's --locked option.
+)
+
 #: The refusal for a stage whose processes pass the memory budget.
 MEMORY_BUDGET = "MEMORY_BUDGET"
 #: The refusal for a budget that cannot be computed: a setting it reads
@@ -122,8 +139,12 @@ def main() -> int:
     config = json.loads(Path(sys.argv[2]).read_text())
     limits = config["limits"]
     out.mkdir(parents=True, exist_ok=False)
-    env = {**os.environ, **config.get("env", {})}
-    env.pop("UV_FROZEN", None)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in _INHERITED_ENVIRONMENT
+    }
+    env.update(config.get("env", {}))
 
     if "rss_bytes" in limits:
         return _refuse(
