@@ -41,7 +41,7 @@ from microcosm.build.spec_engine.model import ResolvedSpec
 
 REPORT_SCHEMA_VERSION = 3
 EXPECTED_POINTER_INVENTORY_SHA256 = (
-    '690d89cc09fc171cbd4550402f9598e031664910639e69b2e85f46b1b0254b95'
+    '995cfb6afc226b40e2126464b3f085a18e0ac11658cb51c3dd86c2ec53fffdac'
 )
 DEFAULT_REPORT_PATH = (
     Path(__file__).resolve().parents[1]

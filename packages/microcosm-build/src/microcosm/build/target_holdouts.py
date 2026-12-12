@@ -91,9 +91,9 @@ ROLE_HOLDOUT = "holdout"
 UNIT_SEPARATOR = "|"
 #: The unit field that stands for the record's concept family.
 CONCEPT_FAMILY_FIELD = "concept_family"
-#: ``equals`` compares a field with a value; ``truthy`` needs a field that is
+#: ``equals`` and ``not_equals`` compare a field with a value. ``truthy`` needs a field that is
 #: present and not empty, zero or None.
-RECORD_TEST_KINDS = ("equals", "truthy")
+RECORD_TEST_KINDS = ("equals", "not_equals", "truthy")
 #: The receipt keys a pass may declare.
 RECEIPT_KEYS = (
     "unit",
@@ -169,6 +169,8 @@ class RecordTest:
     def accepts(self, record: Mapping[str, Any]) -> bool:
         if self.kind == "equals":
             return record.get(self.key) == self.value
+        if self.kind == "not_equals":
+            return record.get(self.key) != self.value
         return bool(record.get(self.key))
 
 
@@ -377,7 +379,9 @@ def _record_tests(value: Any, *, context: str) -> tuple[RecordTest, ...]:
             raise TargetHoldoutError(
                 f"{context}: test kind {kind!r} is not one of {RECORD_TEST_KINDS}."
             )
-        expected = {"key", "kind", "value"} if kind == "equals" else {"key", "kind"}
+        expected = {"key", "kind"}
+        if kind in {"equals", "not_equals"}:
+            expected.add("value")
         if set(raw) != expected:
             raise TargetHoldoutError(
                 f"{context}: a {kind!r} test has the keys {sorted(expected)}."

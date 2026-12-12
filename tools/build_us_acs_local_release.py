@@ -1006,10 +1006,8 @@ class AdminSurface:
         self.age_receipt = age_receipt
 
 
-#: The compiled clauses of a local mode that ``--families`` turns on by id.
-#: A mode's other compiled clauses are always on: the county rows of
-#: ``state_county`` (microcosm#1760), and the population clauses of the
-#: run's geographies.
+#: The ``--families`` clauses common to all local modes. Only ``state_county``
+#: also offers the optional New York place shares (microcosm#1995).
 FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY, ACA_FAMILY, SSA_FAMILY)
 #: The population clause of each ``--geographies`` level: a run with the
 #: ladder turns on the clauses of its geographies (microcosm#1760).
@@ -1057,8 +1055,8 @@ def state_admin_surface(
     which a mode that selects county rows needs and no other mode takes: the
     compile then makes the county rows in its one call, and the mode selects
     them (microcosm#1760). ``families`` turns on the clauses of
-    :data:`FAMILY_CLAUSES`; a mode's other clauses are always on, but for
-    the population clauses.
+    :data:`FAMILY_CLAUSES` and, in ``state_county``, the optional New York
+    place shares. County SOI and ACS household clauses stay on in that mode.
 
     ``population_ladder`` is the ladder's populations
     (:func:`population_ladder_input`), with which the compile makes each
@@ -1088,8 +1086,9 @@ def state_admin_surface(
     # A --families id that no family clause of the mode has would turn
     # nothing on, and the run would calibrate without the family it names
     # (microcosm#1973).
+    selectable = (*FAMILY_CLAUSES, county_surface.NY_PLACE_SHARES_FAMILY)
     family_clauses = [
-        clause_id for clause_id in declaration.clause_ids if clause_id in FAMILY_CLAUSES
+        clause_id for clause_id in declaration.clause_ids if clause_id in selectable
     ]
     unknown = sorted(set(families) - set(family_clauses))
     if unknown:
@@ -1111,7 +1110,7 @@ def state_admin_surface(
     clause_ids = [
         clause_id
         for clause_id in declaration.clause_ids
-        if (clause_id in families or clause_id not in FAMILY_CLAUSES)
+        if (clause_id in families or clause_id not in family_clauses)
         and (
             clause_id not in POPULATION_CLAUSES.values()
             or clause_id in population_clauses
@@ -5500,6 +5499,19 @@ def do_materialize(args) -> None:
     log(f"materialize stage complete, peak RSS {rss():.2f}GB")
 
 
+def run_families(args, identity) -> str:
+    """The families a calibrate stage records: the run identity's, when it has them.
+
+    A materialize that turned an opt-in family on writes its families to the
+    run identity, and they stand whatever ``--families`` a later invocation
+    passes. An identity without the key leaves ``--families`` as it is.
+    """
+
+    if "families" in identity:
+        return ",".join(identity["families"])
+    return args.families
+
+
 def _verify_run_identity(args, *, require: bool = True) -> dict:
     """Load and re-verify the materialize-time run identity."""
 
@@ -5513,6 +5525,7 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
         return {}
     # microcosm#1661: before hashing the staging file or any later work.
     county_surface.refuse_dropped_soi_rows(identity)
+    county_surface.refuse_unmaterialized_ny_place_shares(args, identity)
     staging_sha = _sha256(args.staging_h5)
     if staging_sha != identity.get("staging_sha256"):
         raise SystemExit(
@@ -6468,13 +6481,14 @@ def do_calibrate(args) -> None:
             "measures or the targets before shipping."
         )
     caps_receipt = target_loss_caps_receipt(solver_loss, result)
+    families = run_families(args, identity)
     summary = {
         "run_identity_sha256": stamp,
         "solver_settings": settings,
         "weights_sha256": _weights_digest(result.weights),
         "households": n_households,
         "n_targets": result.problem.n_targets,
-        "families": args.families,
+        "families": families,
         "geographies": identity.get("geographies", args.geographies),
         "soi_mode": identity.get("soi_mode"),
         "matrix_format": result.options["matrix_format"],
@@ -6546,7 +6560,7 @@ def do_calibrate(args) -> None:
         target_registry=registry,
         build={
             "dataset_role": "non_default_local_area",
-            "families": args.families,
+            "families": families,
             "geographies": identity.get("geographies", args.geographies),
             "soi_mode": identity.get("soi_mode"),
             "epochs": args.epochs,
@@ -7961,6 +7975,13 @@ def do_qa(args) -> None:
     leaving it refuses a file that changed while qa read it.
     """
 
+    # Read, not re-verified: finalize and package verify the identity. Only
+    # the place-share refusal is checked here, on a checkpoint that has an
+    # identity, before any engine import.
+    qa_identity = _load_json(args.checkpoint_dir / "run_identity.json")
+    if qa_identity:
+        county_surface.refuse_unmaterialized_ny_place_shares(args, qa_identity)
+
     from microcosm.build.us_runtime.base_pool import spine_column
     from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
@@ -8030,8 +8051,6 @@ def do_qa(args) -> None:
             if entry["person_weight"]
             else 0.0
         )
-    # Recorded, not re-verified: finalize and package verify the identity.
-    qa_identity = _load_json(args.checkpoint_dir / "run_identity.json")
     roles_path = args.checkpoint_dir / TARGET_ROLES_FILENAME
     roles = json.loads(roles_path.read_text()) if roles_path.exists() else []
     take_up = qa_identity.get("acs_local_ssi_medicaid_take_up") or {}
@@ -12024,6 +12043,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "each state, the counts the ACA take-up stage aims at; "
             "microcosm#1994) by default, and "
             f"{SSA_FAMILY} (SSA's state SSI rows; microcosm#1973) when asked for."
+            " ny_place_shares adds New York DTF place shares with "
+            "state_county and soi (microcosm#1995)."
         ),
     )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")

@@ -107,6 +107,11 @@
         ],
         "eligible": [
           {
+            "key": "family",
+            "kind": "not_equals",
+            "value": "ny_place_shares"
+          },
+          {
             "key": "cross_grain_parent",
             "kind": "truthy"
           }
@@ -138,7 +143,7 @@
           },
           "baseline": "state parent target x county population / state population"
         },
-        "rationale": "Hold out whole state and concept-family blocks of county rows, so that no held county row is pinned by its trained siblings. Only county rows with a state parent are eligible, so the county population rows always train. A state keeps at most one held family (held_unit_cap): when more of its blocks draw below the fraction, the lowest draws stay held and the rest train, so a held block stays held as the fraction rises. Without the cap the 5 December 2026 build held all three of New York's county families, and its 62 counties trained on their population rows alone. The pass writes county rows only, after the district pass."
+        "rationale": "Hold out whole state and concept-family blocks of county rows, so that no held county row is pinned by its trained siblings. Only county rows with a state parent are eligible, so the county population rows always train. The New York DTF place-share targets always train and never enter the draw. A state keeps at most one held family (held_unit_cap): when more of its blocks draw below the fraction, the lowest draws stay held and the rest train, so a held block stays held as the fraction rises. Without the cap the 5 December 2026 build held all three of New York's county families, and its 62 counties trained on their population rows alone. The pass writes county rows only, after the district pass."
       }
     ]
   },

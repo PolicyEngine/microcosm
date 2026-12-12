@@ -414,7 +414,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Counting own children within person_household_id in scf_wealth
             # and scf_auto_loans moves it again through the seed protocol.
             # microcosm#1973's local ssa clause moves it again.
-            "spec_sha256": '570113245122f2ac5b9658a2d4c7774094d80403714864ad9549afc51282e416',
+            # microcosm#1995's opt-in ny_place_shares clause and its two declared
+            # resources move it again.
+            "spec_sha256": 'fe57a8c580b3b4bae87a4cd370ea5eee1afe91f1683eb88aad02e14f9f307664',
         },
     }
 

@@ -619,6 +619,13 @@ products:
         people paid only a state supplement, about 115,000 nationally, whom engine ssi, the federal payment,
         does not count. The base_variable test keeps the rows bound to engine ssi alone: an SSA state
         row bound to another variable, such as an OASDI row, stays out.'
+    - id: ny_place_shares
+      families:
+      - ny_place_shares
+      levels:
+      - county
+      rationale: Off by default. With soi and --soi-mode state_county, this family
+        builds two county cells from each of six New York state SOI targets.
     - id: county_soi
       families:
       - irs_soi
@@ -680,3 +687,13 @@ products:
           equals: population_total
       rationale: Each county's population, the 2020 PUMA ladder's share of its state's total on the run's
         county column (target_nesting.nest_soi_levels, microcosm#1760). On when --geographies names county.
+    built:
+    - id: ny_place_share_cells
+      family: ny_place_shares
+      option: --families
+      levels:
+        ny_place_shares: county
+      source: New York DTF TY2024 Personal Income Tax Filers Summary Dataset 2 (--ny-place-share-facts)
+      rationale: Split the existing New York Historic Table 2 bands from $200,000 up
+        into NYC and the rest of New York State using DTF's within-state shares for
+        return count and federal AGI.

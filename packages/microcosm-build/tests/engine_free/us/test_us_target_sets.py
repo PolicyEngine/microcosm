@@ -400,8 +400,7 @@ def test_the_products_and_modes_are_the_tools_options(
 def test_every_local_mode_declares_the_families_option_clauses(
     local_tool, tmp_path: Path
 ) -> None:
-    """``--families`` turns the local clauses on by id. Its default names all
-    but ``ssa``, SSA's state SSI rows, which a run asks for (microcosm#1973)."""
+    """``--families`` turns local clauses on by id, including explicit opt-ins."""
 
     args = local_tool._parse_args(
         [
@@ -416,7 +415,7 @@ def test_every_local_mode_declares_the_families_option_clauses(
         ]
     )
     assert args.families == local_tool.DEFAULT_FAMILIES == "snap,medicaid,soi,age,aca"
-    # Every family clause but ssa, which a run asks for (microcosm#1973).
+    # The shared family clauses include the opt-in ssa (microcosm#1973).
     assert (
         *args.families.split(","),
         local_tool.SSA_FAMILY,
@@ -430,12 +429,16 @@ def test_every_local_mode_declares_the_families_option_clauses(
         declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
         families = len(local_tool.FAMILY_CLAUSES)
         assert declaration.clause_ids[:families] == local_tool.FAMILY_CLAUSES, mode
-        # The county mode's county clauses are always on (microcosm#1760),
-        # and --geographies turns on the population clause of each level that
-        # it names (decision 4). No mode builds rows of its own.
-        county = ("county_soi", "acs_households") if mode == "state_county" else ()
+        # Only the county mode offers the optional New York split. The
+        # compile supplies its county SOI, household and population rows.
+        county = (
+            ("ny_place_shares", "county_soi", "acs_households")
+            if mode == "state_county"
+            else ()
+        )
         assert declaration.clause_ids[families:] == (*county, *population), mode
-        assert declaration.built == (), mode
+        built = ("ny_place_share_cells",) if mode == "state_county" else ()
+        assert tuple(item.built_id for item in declaration.built) == built, mode
     assert set(args.geographies.split(",")) <= set(local_tool.POPULATION_CLAUSES)
 
 
@@ -537,6 +540,9 @@ def test_the_declared_names_are_the_ones_the_code_uses(
             "equals",
             target_nesting.POPULATION_TOTAL_ROLE,
         )
+    place_shares = county.built_rows("ny_place_share_cells")
+    assert place_shares.option == "--families"
+    assert dict(place_shares.levels) == {"ny_place_shares": "county"}
     for product in declarations.products.values():
         for declaration in product.modes.values():
             for clause in declaration.compiled:
@@ -630,6 +636,30 @@ def _row(name: str, family: str, **metadata):
     from types import SimpleNamespace
 
     return SimpleNamespace(name=name, family=family, metadata=metadata)
+
+
+def test_county_compiled_selection_requires_the_place_share_family(local_tool):
+    """A clause selects rows only when it is named in --families."""
+
+    declared = us_target_set_declaration(LOCAL_PRODUCT, "state_county")
+    rows = (
+        _row("snap", "usda_snap", ledger_geography_level="state", state_fips="36"),
+        _row(
+            "soi",
+            "irs_soi",
+            ledger_geography_level="state",
+            state_fips="36",
+            ledger_layout_record_set_spec_id="irs_soi.historic_table_2.state_agi.v1",
+        ),
+        _row("left-out-soi", "irs_soi", ledger_geography_level="country"),
+        _row("place-share", "ny_place_shares", ledger_geography_level="county"),
+    )
+    families = local_tool.DEFAULT_FAMILIES.split(",")
+    off = select_target_set(declared, rows, clause_ids=families)
+    on = select_target_set(declared, rows, clause_ids=[*families, "ny_place_shares"])
+    assert off.specs == rows[:2]
+    assert on.specs == (*off.specs, rows[-1])
+    assert off.left_out_by_level == on.left_out_by_level == {("irs_soi", "country"): 1}
 
 
 def test_the_level_check_of_the_compile_takes_the_four_us_levels() -> None:
@@ -933,6 +963,14 @@ def test_the_local_tool_refuses_a_families_id_its_mode_lacks(
     def read_feed(*_args, **_kwargs):
         raise FeedReachedError
 
+    from microcosm.build import us_runtime
+
+    monkeypatch.setattr(
+        us_runtime, "default_congressional_district_vintage_crosswalk_path", lambda: None
+    )
+    monkeypatch.setattr(
+        us_runtime, "load_congressional_district_vintage_crosswalk", lambda _: {}
+    )
     monkeypatch.setattr(local_tool, "_ledger_feed_facts", read_feed)
     county_facts = object() if mode == local_tool.SOI_MODE_STATE_COUNTY else None
     for wrong in ("ssi", "population_state"):
@@ -946,6 +984,17 @@ def test_the_local_tool_refuses_a_families_id_its_mode_lacks(
         local_tool.state_admin_surface(
             "facts.jsonl",
             list(local_tool.FAMILY_CLAUSES),
+            soi_mode=mode,
+            county_facts=county_facts,
+        )
+    # Only state_county may ask for the optional split alongside soi.
+    expected = (
+        FeedReachedError if mode == local_tool.SOI_MODE_STATE_COUNTY else ValueError
+    )
+    with pytest.raises(expected):
+        local_tool.state_admin_surface(
+            "facts.jsonl",
+            ["soi", "ny_place_shares"],
             soi_mode=mode,
             county_facts=county_facts,
         )

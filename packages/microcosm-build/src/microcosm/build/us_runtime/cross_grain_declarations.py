@@ -45,6 +45,7 @@ US_CROSS_GRAIN_DECLARATIONS_RESOURCE = "cross_grain_declarations.json"
 #: The passes below the state level, by their declared id.
 DISTRICT_SOI = "historic_table_2_state_vs_district_file"
 COUNTY_SOI = "state_soi_vs_county_file"
+NY_PLACE_SHARES = "historic_table_2_ny_vs_dtf_places"
 COUNTY_ACS_HOUSEHOLDS = "acs_households_state_is_the_county_sum"
 #: The population tier (decision 4 of microcosm#1760): the Census state total
 #: over the PUMA ladder's district and county shares.

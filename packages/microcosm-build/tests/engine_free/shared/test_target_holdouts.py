@@ -217,6 +217,14 @@ def _mutations():
         "equals without value": set_(
             first, "eligible", [{"key": "a", "kind": "equals"}]
         ),
+        "not_equals without value": set_(
+            first, "eligible", [{"key": "a", "kind": "not_equals"}]
+        ),
+        "not_equals with an unknown key": set_(
+            first,
+            "eligible",
+            [{"key": "a", "kind": "not_equals", "value": 1, "extra": 2}],
+        ),
         "truthy with value": set_(
             first, "eligible", [{"key": "a", "kind": "truthy", "value": 1}]
         ),
@@ -243,10 +251,15 @@ def test_the_reader_refuses_a_malformed_declaration(case: str) -> None:
 
 def test_record_tests() -> None:
     equals = RecordTest("level", "equals", "district")
+    not_equals = RecordTest("family", "not_equals", "ny_place_shares")
     truthy = RecordTest("parent", "truthy")
     assert equals.accepts({"level": "district"})
     assert not equals.accepts({"level": "region"})
     assert not equals.accepts({})
+    assert not_equals.accepts({"family": "irs_soi"})
+    assert not not_equals.accepts({"family": "ny_place_shares"})
+    # A record without the field is not the excluded value, so it stays eligible.
+    assert not_equals.accepts({})
     assert truthy.accepts({"parent": "r1"})
     for value in ("", 0, None, []):
         assert not truthy.accepts({"parent": value})
