@@ -1,0 +1,72 @@
+{
+ "income_year": 2023,
+ "pinned_sha256": "cb57817327799f42b741caed5f9be94d04021c2e6809c1ad7bd0686da5428d88",
+ "rebuilt_sha256": "ca3bbc19e6a945973b5beb5ccaa16660a596f58965336a0af7346e9e4a83a7b2",
+ "tables_equal": {
+  "family": true,
+  "household": true,
+  "person": false,
+  "spm_unit": true,
+  "tax_unit": false
+ },
+ "person": {
+  "rows": [
+   144265,
+   144265
+  ],
+  "pinned_columns": 138,
+  "rebuilt_columns": 162,
+  "pinned_columns_other_than_tax_id_equal": true,
+  "unequal_pinned_columns_other_than_tax_id": [],
+  "census_tax_id_equals_pinned_tax_id": true,
+  "pinned_column_order_kept": true,
+  "rebuilt_only_columns": [
+   "PECOHAB",
+   "A_ENRLW",
+   "A_FTPT",
+   "A_FAMREL",
+   "A_FAMTYP",
+   "A_EXPRRP",
+   "NOW_CAID",
+   "NOW_CHAMPVA",
+   "NOW_COV",
+   "NOW_DIR",
+   "NOW_IHSFLG",
+   "NOW_MCAID",
+   "NOW_MCARE",
+   "NOW_MIL",
+   "NOW_MRKS",
+   "NOW_MRKUN",
+   "NOW_NONM",
+   "NOW_OTHMT",
+   "NOW_PCHIP",
+   "NOW_PRIV",
+   "NOW_PUB",
+   "NOW_VACARE",
+   "PTOTVAL",
+   "CENSUS_TAX_ID"
+  ],
+  "persons_whose_tax_unit_members_differ": 9534,
+  "tax_units": [
+   75608,
+   77426
+  ]
+ },
+ "tax_unit": {
+  "pinned_shape": [
+   77426,
+   11
+  ],
+  "rebuilt_shape": [
+   75608,
+   1
+  ],
+  "pinned_equals_pre_824_rule_on_pinned_person": true,
+  "rebuilt": {
+   "reconstruction_equals_rebuilt_tax_id": true,
+   "tax_unit_table_lists_person_ids": true,
+   "units_within_one_household": true
+  }
+ },
+ "explained": true
+}

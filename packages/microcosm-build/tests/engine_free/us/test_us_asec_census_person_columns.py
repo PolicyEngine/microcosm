@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib
 import inspect
@@ -521,6 +522,75 @@ def test_every_restored_column_cites_readers_that_really_read_it():
                 )
 
 
+#: The processed-file builder names every column the archived loader carried
+#: into census_cps_YYYY.h5, these among them. It writes them and reads none,
+#: so only its two column rosters are exempt; the rest of the module is still
+#: scanned for readers.
+_PRODUCER_ROSTERS = {
+    "packages/microcosm-build/src/microcosm/build/us_runtime/"
+    "asec_processed_source.py": frozenset(
+        {"PERSON_COLUMNS", "OPTIONAL_PERSON_COLUMNS"}
+    ),
+}
+
+
+def _without_rosters(text: str, rosters: frozenset[str]) -> str:
+    """Blank the exact source span of each module-level assignment to
+    ``rosters``. Code sharing a line with an assignment (after a ``;``)
+    stays visible to the scan."""
+
+    lines = text.splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    blanked = list(text)
+    for node in ast.parse(text).body:
+        targets = (
+            node.targets
+            if isinstance(node, ast.Assign)
+            else [node.target]
+            if isinstance(node, ast.AnnAssign)
+            else []
+        )
+        if any(
+            isinstance(target, ast.Name) and target.id in rosters for target in targets
+        ):
+            # Column offsets are in UTF-8 bytes; the rosters are ASCII.
+            start = offsets[node.lineno - 1] + node.col_offset
+            end = offsets[node.end_lineno - 1] + node.end_col_offset
+            for index in range(start, end):
+                if blanked[index] != "\n":
+                    blanked[index] = " "
+    return "".join(blanked)
+
+
+def _scanned_text(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    rosters = _PRODUCER_ROSTERS.get(str(path.relative_to(_REPOSITORY_ROOT)))
+    return _without_rosters(text, rosters) if rosters else text
+
+
+def test_producer_rosters_are_the_only_exemption():
+    """The exemption hides the rosters, and nothing else in the producer."""
+
+    for relative, rosters in _PRODUCER_ROSTERS.items():
+        path = _REPOSITORY_ROOT / relative
+        text = path.read_text(encoding="utf-8")
+        assert "NOW_CAID" in text
+        assert "NOW_CAID" not in _scanned_text(path)
+        planted = text + "\n\ndef _reads(person):\n    return person['NOW_CAID']\n"
+        assert "NOW_CAID" in _without_rosters(planted, rosters)
+        # A reader on a roster's own closing line, after a semicolon.
+        roster_end = text.index("\n)\n", text.index("OPTIONAL_PERSON_COLUMNS: tuple"))
+        same_line = (
+            text[: roster_end + 2]
+            + "; _read = lambda person: person['NOW_CAID']"
+            + text[roster_end + 2 :]
+        )
+        compile(same_line, relative, "exec")
+        assert "NOW_CAID" in _without_rosters(same_line, rosters)
+
+
 def test_columns_left_unrestored_for_want_of_a_reader_still_have_none():
     """If code starts reading one, it must join the reviewed restoration set."""
 
@@ -545,7 +615,7 @@ def test_columns_left_unrestored_for_want_of_a_reader_still_have_none():
         for root in roots
         for path in root.rglob("*.py")
         if path.resolve() != _MODULE.resolve()
-        and pattern.search(text := path.read_text(encoding="utf-8"))
+        and pattern.search(text := _scanned_text(path))
     }
     assert readers == {}
 
