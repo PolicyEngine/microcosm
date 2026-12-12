@@ -1109,11 +1109,17 @@ entries:
     summary: >-
       Business equity from the national build's SCF balance sheet (scf_wealth,
       microcosm#49); the ACS asks no wealth item. Read only by Montana LIHEAP's
-      business-equity resource test (mt_liheap_eligible), and LIHEAP payments (liheap)
-      do not yet enter household benefits or net income, so it reaches no means-tested
-      program. The test compares business equity alone with a positive limit, so a
-      negative value acts as 0, and the 0 overstates eligibility only for business
-      owners above the limit.
+      business-equity resource test (mt_liheap_eligible). Through it the fill can change
+      Montana LIHEAP eligibility (mt_liheap_eligible) and with it the engine's LIHEAP
+      eligibility flag (liheap_eligible), the modeled Montana payment (mt_liheap) and
+      the engine's LIHEAP total (liheap). None of them is a root of this register's
+      programs, whose LIHEAP program is the SPM energy subsidy input
+      (spm_unit_energy_subsidy), and in policyengine-us 2.180.7 no variable reads liheap
+      or liheap_eligible, so LIHEAP payments do not enter household benefits or net
+      income. So the column reaches no program root in this register. The test compares
+      business equity alone with a positive limit, so a negative value acts as 0, and
+      the 0 overstates eligibility, and so the payment, only for business owners above
+      the limit in a unit that is not categorically eligible.
     consumers: []
     notes: []
   - entity: household
@@ -1124,11 +1130,12 @@ entries:
     summary: >-
       Equity in real estate other than the home, from the national build's SCF balance
       sheet (scf_wealth, microcosm#49); the ACS asks no wealth item. Read by Montana
-      LIHEAP's non-business resource test (mt_liheap_eligible), which reaches no
-      means-tested program (see household_business_assets_equity), and by Massachusetts
+      LIHEAP's non-business resource test (mt_liheap_eligible), which reaches no program
+      root in this register (see household_business_assets_equity), and by Massachusetts
       EAEDC's countable assets (ma_eaedc_countable_assets), from which every program
       below is reached. Montana's test adds the equity to cash assets signed, so the 0
-      can move Montana LIHEAP eligibility either way, for a unit that is not
+      can move Montana LIHEAP eligibility, and with it the modeled payment (mt_liheap)
+      and the LIHEAP total (liheap), either way, for a unit that is not
       categorically eligible, passes the income and business-equity tests and reports a
       heating fuel and an obligation. It overstates eligibility where positive equity
       would lift countable resources over the limit. It understates eligibility where

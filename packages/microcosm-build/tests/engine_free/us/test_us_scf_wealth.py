@@ -1,6 +1,9 @@
 """Tests split from packages/microcosm-build/tests/test_us_scf_wealth.py."""
 
 # ruff: noqa: F403, F405
+from decimal import Decimal
+from fractions import Fraction
+
 from test_support.microcosm_build.us_scf_wealth import *
 
 
@@ -1435,6 +1438,12 @@ def test_signal_gate_requires_signed_net_worth_support() -> None:
         "positive_residence_count_low",
         "count_missing",
         "count_boolean",
+        "seed_text",
+        "seed_negative",
+        "unknown_field",
+        "unknown_component",
+        "sum_text",
+        "unsigned_negative",
     ],
 )
 def test_signal_gate_checks_the_balance_sheet_audit(damage: str) -> None:
@@ -1657,6 +1666,41 @@ def test_signal_gate_checks_the_balance_sheet_audit(damage: str) -> None:
         audit.pop("positive_residence_value_count")
         household.attrs[BALANCE_SHEET_AUDIT_KEY] = audit
         message = "['positive_residence_value_count'] missing"
+    # The gate publishes the audit whole, so each field is typed, no field
+    # the draw does not write is admitted, and a sum the draw writes
+    # nonnegative stays so.
+    if damage in {"seed_text", "seed_negative", "unknown_field", "sum_text"}:
+        audit = dict(household.attrs[BALANCE_SHEET_AUDIT_KEY])
+        key, value, message = {
+            "seed_text": ("seed", "not-a-seed", "no nonnegative integer seed"),
+            "seed_negative": ("seed", -1, "no nonnegative integer seed"),
+            "unknown_field": (
+                "net_worth_median",
+                0.0,
+                "fields this stage does not write",
+            ),
+            "sum_text": (
+                "liquid_sum",
+                str(audit["liquid_sum"]),
+                "['liquid_sum'] are not real numbers",
+            ),
+        }[damage]
+        audit[key] = value
+        household.attrs[BALANCE_SHEET_AUDIT_KEY] = audit
+    if damage == "unknown_component":
+        audit = dict(household.attrs[BALANCE_SHEET_AUDIT_KEY])
+        audit["component_sums"] = {**audit["component_sums"], "scf_boats": 0.0}
+        household.attrs[BALANCE_SHEET_AUDIT_KEY] = audit
+        message = "not one sum per component"
+    if damage == "unsigned_negative":
+        # Closure and every total the frame ties still agree.
+        audit = dict(household.attrs[BALANCE_SHEET_AUDIT_KEY])
+        sums = dict(audit["component_sums"])
+        sums["scf_other_financial_assets"] += sums["scf_retirement_assets"] + 1.0
+        sums["scf_retirement_assets"] = -1.0
+        audit["component_sums"] = sums
+        household.attrs[BALANCE_SHEET_AUDIT_KEY] = audit
+        message = "negative sums for unsigned components ['scf_retirement_assets']"
     if damage.startswith("renter_"):
         # A renter household holds no home equity, so no placement check
         # fires on it; only the digest's householder and owner bits bind it.
@@ -4471,6 +4515,13 @@ def test_real_values_read_lossless_storage_exactly() -> None:
         pd.Series(["100", "200"], dtype=object),
         pd.Series(["100", "200"], dtype="string"),
         pd.Series(pd.to_datetime(["2024-01-01", "2024-01-02"])),
+        pd.Series([1.0, np.timedelta64(1, "D")], dtype=object),
+        pd.Series([1.0, np.timedelta64(5, "ns")], dtype=object),
+        pd.Series([1.0, np.timedelta64("NaT")], dtype=object),
+        pd.Series([1.0, np.datetime64("2024-01-01")], dtype=object),
+        pd.Series([1.0, Decimal("0.1")], dtype=object),
+        pd.Series([1.0, Decimal.from_float(1234.5678)], dtype=object),
+        pd.Series([1.0, Fraction(1, 3)], dtype=object),
     ],
     ids=[
         "complex",
@@ -4484,10 +4535,21 @@ def test_real_values_read_lossless_storage_exactly() -> None:
         "object_text",
         "string",
         "datetime",
+        "object_duration_days",
+        "object_duration_nanoseconds",
+        "object_duration_not_a_time",
+        "object_date",
+        "object_decimal",
+        "object_exact_decimal",
+        "object_fraction",
     ],
 )
 def test_real_values_refuse_storage_float64_would_change(values: pd.Series) -> None:
-    """A real part, a parsed string or a rounded integer is not the stored value."""
+    """A real part, a parsed string, a rounded integer or a duration is not the
+    stored amount; a NumPy duration is a NumPy integer type, and a
+    day-resolution one cannot be converted, so it is refused, never raised
+    past the reader. Stored amounts are floats or integers, so Decimals and
+    Fractions are refused too, even when float64 holds them."""
 
     with pytest.raises(ValueError, match="stock_assets"):
         scf_wealth_runtime._real_values(
@@ -4497,7 +4559,9 @@ def test_real_values_refuse_storage_float64_would_change(values: pd.Series) -> N
 
 def test_canonical_value_bytes_keep_the_plain_float64_reading() -> None:
     """The reader only refuses storage: values float64 holds read as before, so
-    the digests, and the draws they attest, do not move (microcosm#49)."""
+    the digests, and the draws they attest, do not move (microcosm#49). The
+    exceptions are object leaves holding Decimals, Fractions, durations or
+    dates, which the reader now refuses."""
 
     table = pd.DataFrame(
         {
@@ -4530,6 +4594,7 @@ def test_canonical_value_bytes_keep_the_plain_float64_reading() -> None:
         "complex_leaf",
         "object_complex_leaf",
         "text_leaf",
+        "object_duration_leaf",
         "complex_home_equity",
         "complex_net_worth",
     ],
@@ -4556,6 +4621,11 @@ def test_required_gate_refuses_a_value_float64_would_change(
         column = "stock_assets"
         values = person[column].astype(object)
         values.iloc[stock_row] = str(values.iloc[stock_row])
+    elif edit == "object_duration_leaf":
+        # A failure, not the TypeError int() raises on a day-resolution one.
+        column = "stock_assets"
+        values = person[column].astype(object)
+        values.iloc[stock_row] = np.timedelta64(1, "D")
     elif edit == "complex_home_equity":
         column = "home_equity"
         values = person[column].astype(np.complex128)
@@ -4698,10 +4768,12 @@ def test_audit_free_gate_refuses_liquid_leaves_moved_off_their_carrier(
     write_frame_checkpoint(path, frame)
     loaded = load_frame_checkpoint(path).frame
     # The writer drops both audits. The blend's output meets the frame checks,
-    # leaf placement included, and the required gate names both audits.
+    # leaf placement included when asked for, and the required gate names
+    # both audits.
     assert FINANCIAL_ASSET_BLEND_AUDIT_KEY not in loaded.table("person").attrs
     assert BALANCE_SHEET_AUDIT_KEY not in loaded.table("household").attrs
     assert us_scf_wealth_signal_gate(loaded).passed
+    assert us_scf_wealth_signal_gate(loaded, require_blend_carrier=True).passed
     required = us_scf_wealth_signal_gate(loaded, require_sipp_blend=True)
     assert any("Balance-sheet audit is missing" in f for f in required.failures)
     assert any("SIPP/SCF blend audit is missing" in f for f in required.failures)
@@ -4719,7 +4791,9 @@ def test_audit_free_gate_refuses_liquid_leaves_moved_off_their_carrier(
     assert reattached.passed, reattached.failures
 
     # A bank balance moved to a partner keeps every share and total the
-    # audit-free gate had; the carrier check sees it.
+    # audit-free gate had; the carrier check sees it when the caller asks for
+    # the blend's carrier rule. A default call does not: the SCF-only stage
+    # keeps leaves wherever a frame carries them.
     person = loaded.table("person")
     carrier = scf_wealth_runtime._household_head_mask(person)
     bank = person["bank_account_assets"].to_numpy(dtype=np.float64)
@@ -4731,7 +4805,10 @@ def test_audit_free_gate_refuses_liquid_leaves_moved_off_their_carrier(
     column = moved["person"].columns.get_loc("bank_account_assets")
     moved["person"].iloc[partner, column] = bank[held]
     moved["person"].iloc[held, column] = 0.0
-    gate = us_scf_wealth_signal_gate(_with_tables(loaded, moved))
+    assert us_scf_wealth_signal_gate(_with_tables(loaded, moved)).passed
+    gate = us_scf_wealth_signal_gate(
+        _with_tables(loaded, moved), require_blend_carrier=True
+    )
     assert not gate.passed
     assert any("lowest line number" in f for f in gate.failures), gate.failures
 
@@ -4760,6 +4837,14 @@ def test_leaf_placement_reads_tied_line_numbers_whatever_the_row_order() -> None
     assert any(
         "carrier cannot be read" in f for f in check(person.drop(columns="A_LINENO"))
     )
+    # Line numbers are read as the head rule reads them, without a float
+    # cast, so two wide ones stay apart; a complex one cannot be read.
+    wide = person.copy()
+    wide["A_LINENO"] = pd.Series([2**53, 2**53 + 1, 1, 2], dtype="int64")
+    assert any("lowest line number" in f for f in check(wide))
+    complex_lines = person.copy()
+    complex_lines["A_LINENO"] = person["A_LINENO"].astype(np.complex128)
+    assert any("carrier cannot be read" in f for f in check(complex_lines))
 
 
 def test_stage_redraws_null_leaves_read_back_from_h5_and_passes_the_required_gate(
@@ -4824,3 +4909,314 @@ def test_stage_redraws_null_leaves_read_back_from_h5_and_passes_the_required_gat
     assert scf_wealth_runtime._blend_assignment_failure(drawn, audit) is None
     gate = us_scf_wealth_signal_gate(out, require_sipp_blend=True)
     assert gate.passed, gate.failures
+
+
+def test_default_gate_passes_an_scf_only_carry_of_leaves_on_another_member() -> None:
+    """The SCF-only stage keeps leaves wherever a frame carries them, so the
+    default gate does not apply the blend's carrier rule; a caller that
+    requires it still does (microcosm#49 review)."""
+
+    once = with_us_scf_wealth_inputs(
+        _us_frame(_person_rows(200)),
+        seed=42,
+        time_period=TIME_PERIOD,
+        scf_donor=_donor_table(),
+    )
+    assert us_scf_wealth_signal_gate(once).passed
+    tables = {entity: once.table(entity).copy() for entity in once.entities}
+    person = tables["person"]
+    carrier = scf_wealth_runtime._household_head_mask(person)
+    bank = person["bank_account_assets"].to_numpy(dtype=np.float64, copy=True)
+    ids = person["person_household_id"].to_numpy()
+    held = int(np.flatnonzero(carrier & (bank > 0))[0])
+    partner = int(np.flatnonzero(~carrier & (ids == ids[held]))[0])
+    column = person.columns.get_loc("bank_account_assets")
+    person.iloc[partner, column] = bank[held]
+    person.iloc[held, column] = 0.0
+    out = with_us_scf_wealth_inputs(
+        _with_tables(once, tables),
+        seed=42,
+        time_period=TIME_PERIOD,
+        scf_donor=_donor_table(),
+    )
+    # The carry kept the moved leaf and drew a fresh balance sheet on it.
+    kept = out.table("person")["bank_account_assets"].to_numpy(dtype=np.float64)
+    assert kept[partner] == bank[held]
+    assert kept[held] == 0.0
+    gate = us_scf_wealth_signal_gate(out)
+    assert gate.passed, gate.failures
+    required = us_scf_wealth_signal_gate(out, require_blend_carrier=True)
+    assert any("lowest line number" in f for f in required.failures)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "blend_count_days",
+        "blend_count_nanoseconds",
+        "blend_threshold_nanoseconds",
+        "blend_predictor_na",
+        "sheet_schema_na",
+        "sheet_count_days",
+        "sheet_head_na",
+        "sheet_digest_na",
+        "sheet_digest_none",
+    ],
+)
+def test_gate_fails_closed_on_malformed_audit_fields(
+    sipp_scf_blend_case: dict[str, object], case: str
+) -> None:
+    """A field of the wrong type, or a missing marker, is a failure that names
+    it, never an exception. A NumPy duration is a NumPy integer type: a
+    day-resolution one raises in int(), and a nanosecond one converts to its
+    count, so both are refused as numbers (microcosm#49 review)."""
+
+    frame = _blend_stage_frame(sipp_scf_blend_case)
+    assert us_scf_wealth_signal_gate(frame, require_sipp_blend=True).passed
+    blend = dict(frame.table("person").attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY])
+    sheet = dict(frame.table("household").attrs[BALANCE_SHEET_AUDIT_KEY])
+    audit, key, value, fragment = {
+        "blend_count_days": (
+            blend,
+            "snap_reported_household_count",
+            np.timedelta64(1, "D"),
+            "snap_reported_household_count",
+        ),
+        "blend_count_nanoseconds": (
+            blend,
+            "snap_reported_household_count",
+            np.timedelta64(int(blend["snap_reported_household_count"]), "ns"),
+            "snap_reported_household_count",
+        ),
+        "blend_threshold_nanoseconds": (
+            blend,
+            "bank_low_tail_threshold",
+            np.timedelta64(2000, "ns"),
+            "bank_low_tail_threshold",
+        ),
+        "blend_predictor_na": (
+            blend,
+            "scf_predictors",
+            [pd.NA, *SCF_FINANCIAL_ASSET_PREDICTORS[1:]],
+            "scf_predictors",
+        ),
+        "sheet_schema_na": (sheet, "schema_version", pd.NA, "another audit schema"),
+        "sheet_count_days": (
+            sheet,
+            "household_count",
+            np.timedelta64(1, "D"),
+            "not integers",
+        ),
+        "sheet_head_na": (sheet, "head_selector", pd.NA, "head rule"),
+        "sheet_digest_na": (sheet, "state_sha256", pd.NA, "no longer matches"),
+        "sheet_digest_none": (sheet, "state_sha256", None, "no longer matches"),
+    }[case]
+    audit[key] = value
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables["person"].attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = blend
+    tables["household"].attrs[BALANCE_SHEET_AUDIT_KEY] = sheet
+    gate = us_scf_wealth_signal_gate(
+        _with_tables(frame, tables), require_sipp_blend=True
+    )
+    assert not gate.passed
+    assert any(fragment in failure for failure in gate.failures), gate.failures
+
+
+def test_gate_turns_an_unexpected_exception_into_a_failure(
+    monkeypatch, sipp_scf_blend_case: dict[str, object]
+) -> None:
+    """Past the missing-column check the gate fails closed: a check that
+    raises becomes a failure naming the exception, never a pass."""
+
+    frame = _blend_stage_frame(sipp_scf_blend_case)
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(scf_wealth_runtime, "_balance_sheet_count_failures", broken)
+    gate = us_scf_wealth_signal_gate(frame, require_sipp_blend=True)
+    assert not gate.passed
+    assert gate.failures == (
+        "SCF-wealth gate cannot evaluate the frame: RuntimeError: unexpected",
+    )
+
+
+def test_gate_fails_closed_on_a_nullable_boolean_leaf() -> None:
+    """The summary reads the leaves before the frame checks; a nullable
+    boolean leaf with a missing value made it raise (as on main). The gate
+    now returns a failure instead."""
+
+    out = with_us_scf_wealth_inputs(
+        _us_frame(_person_rows(200)),
+        seed=42,
+        time_period=TIME_PERIOD,
+        scf_donor=_donor_table(),
+    )
+    assert us_scf_wealth_signal_gate(out).passed
+    tables = {entity: out.table(entity).copy() for entity in out.entities}
+    person = tables["person"]
+    flags = pd.array(
+        [bool(value > 0) for value in person["bank_account_assets"]],
+        dtype="boolean",
+    )
+    flags[0] = pd.NA
+    person["bank_account_assets"] = flags
+    gate = us_scf_wealth_signal_gate(_with_tables(out, tables))
+    assert not gate.passed
+    assert any("cannot evaluate the frame" in f for f in gate.failures), gate.failures
+
+
+def test_state_digest_binds_outputs_and_householder_not_asset_predictors() -> None:
+    """The balance-sheet digest attests the outputs, the householder and their
+    tenure, not the asset predictors the draw conditioned on (microcosm#49
+    review); the stage redraws on every call, so a rerun picks up an edit."""
+
+    out = with_us_scf_wealth_inputs(
+        _us_frame(_person_rows(200)),
+        seed=42,
+        time_period=TIME_PERIOD,
+        scf_donor=_donor_table(),
+    )
+    digest = out.table("household").attrs[BALANCE_SHEET_AUDIT_KEY]["state_sha256"]
+    tables = {entity: out.table(entity).copy() for entity in out.entities}
+    person = tables["person"]
+    heads = person["is_household_head"].astype(bool).to_numpy()
+    column = person.columns.get_loc("employment_income_before_lsr")
+    person.iloc[np.flatnonzero(heads), column] += 50_000.0
+    assert (
+        scf_wealth_runtime._balance_sheet_state_sha256(
+            person, tables["household"], tables["spm_unit"]
+        )
+        == digest
+    )
+    assert us_scf_wealth_signal_gate(
+        _with_tables(out, tables), require_balance_sheet_audit=True
+    ).passed
+    # A householder's tenure is bound: renting one owner household moves it.
+    household = tables["household"]
+    household["tenure_type"] = household["tenure_type"].astype(object)
+    owner = int(
+        np.flatnonzero(
+            household["tenure_type"]
+            .astype(str)
+            .isin(["OWNED_OUTRIGHT", "OWNED_WITH_MORTGAGE"])
+            .to_numpy()
+        )[0]
+    )
+    household.iloc[owner, household.columns.get_loc("tenure_type")] = "RENTED"
+    assert (
+        scf_wealth_runtime._balance_sheet_state_sha256(
+            person, household, tables["spm_unit"]
+        )
+        != digest
+    )
+
+
+@pytest.mark.parametrize(
+    "damage",
+    ["snap_count_zero", "unknown_field", "median_nudged", "seed_duration_days"],
+)
+def test_carry_redraws_a_blend_audit_its_gate_refuses(
+    monkeypatch, sipp_scf_blend_case: dict[str, object], damage: str
+) -> None:
+    """Carry and gate share one record check, so carry never keeps a blend
+    audit its own gate refuses: an edited or mistyped field is redrawn
+    (microcosm#49 review)."""
+
+    frame = _blend_stage_frame(sipp_scf_blend_case)
+    seed = int(sipp_scf_blend_case["seed"])
+    calls: list[int] = []
+    real = scf_wealth_runtime.impute_us_sipp_scf_financial_assets
+
+    def counted(recipient, scf_donor, sipp_donor, *, seed, time_period, **_):
+        calls.append(seed)
+        return real(
+            recipient,
+            scf_donor,
+            sipp_donor,
+            seed=seed,
+            time_period=time_period,
+            n_estimators=int(sipp_scf_blend_case["n_estimators"]),
+        )
+
+    monkeypatch.setattr(
+        scf_wealth_runtime, "impute_us_sipp_scf_financial_assets", counted
+    )
+
+    def stage(source: Frame) -> Frame:
+        return with_us_scf_wealth_inputs(
+            source,
+            seed=seed,
+            time_period=TIME_PERIOD,
+            scf_donor=sipp_scf_blend_case["scf_donor"],
+            sipp_donor=sipp_scf_blend_case["sipp_donor"],
+        )
+
+    kept = stage(frame)
+    assert calls == []
+    assert us_scf_wealth_signal_gate(kept, require_sipp_blend=True).passed
+    fresh_audit = dict(kept.table("person").attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY])
+    key, value = {
+        "snap_count_zero": ("snap_reported_household_count", 0),
+        "unknown_field": ("scf_household_share_among_owners", 0.5),
+        "median_nudged": (
+            "scf_selected_bank_median",
+            float(fresh_audit["scf_selected_bank_median"]) + 0.01,
+        ),
+        "seed_duration_days": ("seed", np.timedelta64(seed, "D")),
+    }[damage]
+    tables = {entity: kept.table(entity).copy() for entity in kept.entities}
+    tables["person"].attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
+        **fresh_audit,
+        key: value,
+    }
+    edited = _with_tables(kept, tables)
+    assert not us_scf_wealth_signal_gate(edited, require_sipp_blend=True).passed
+    out = stage(edited)
+    assert calls == [seed]
+    assert out.table("person").attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] == fresh_audit
+    gate = us_scf_wealth_signal_gate(out, require_sipp_blend=True)
+    assert gate.passed, gate.failures
+
+
+def test_required_gate_bounds_the_scf_only_low_tail_by_counts(
+    sipp_scf_blend_case: dict[str, object],
+) -> None:
+    """Each SCF-selected household ships its SCF-only bank, so the SCF-only
+    low tail counts at least those households in the blended tail and at
+    most those plus every SIPP-selected household (microcosm#49 review)."""
+
+    frame = _blend_stage_frame(sipp_scf_blend_case)
+    person = frame.table("person")
+    audit = dict(person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY])
+    assert us_scf_wealth_signal_gate(frame, require_sipp_blend=True).passed
+    n = int(audit["household_count"])
+    head_mask, _, source_is_scf = scf_wealth_runtime._blend_source_assignment(
+        person, seed=int(audit["seed"]), time_period=int(audit["time_period"])
+    )
+    head_bank = person.loc[head_mask, "bank_account_assets"].to_numpy(np.float64)
+    floor = int(np.count_nonzero(head_bank[source_is_scf] <= 2_000.0))
+    blended = float(audit["blended_bank_low_tail_share"])
+    recorded = float(audit["scf_only_bank_low_tail_share"])
+    assert floor >= 1
+    assert (floor + 0.5) / n < blended
+
+    def gate_with(share: float):
+        tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+        tables["person"].attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
+            **audit,
+            "scf_only_bank_low_tail_share": share,
+        }
+        return us_scf_wealth_signal_gate(
+            _with_tables(frame, tables), require_sipp_blend=True
+        )
+
+    # Each is a share below the blended one, which is all main checked.
+    for share in (0.0, (floor - 1) / n, (floor + 0.5) / n):
+        gate = gate_with(share)
+        assert not gate.passed
+        assert any("scf_only_bank_low_tail_share" in f for f in gate.failures)
+    assert gate_with(recorded).passed
+    # The bound is a range, not the recorded value.
+    if round(recorded * n) > floor:
+        assert gate_with(floor / n).passed
