@@ -6,12 +6,14 @@ amounts, SNAP eligibility and the other-health-insurance modeled premiums.
 Each must write exactly what main wrote, refuse a batch engine that computed a
 population-aggregate variable (as target compilation does), refuse a frame
 that household batches would split, and release every batch engine before the
-next one is built, also when a batch fails.
+next one is built, also when a batch fails. Run in the shared worker pool
+(tracker task 2.3 · 2), each must still write exactly what main wrote.
 """
 
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from test_support.microcosm_build.us_input_batch_loops import (
@@ -19,11 +21,13 @@ from test_support.microcosm_build.us_input_batch_loops import (
     POPULATION_AGGREGATE_PROBE_VARIABLE,
     PROBE_FAILURE_MESSAGE,
     BatchEngineRecorder,
+    aca_target_tables,
     assert_same_bytes,
     engine_released,
     input_loop_identity_frame,
     load_builder_module,
     medicaid_claim_outside_household_frame,
+    pooled_run_options,
     real_engine_frame,
     spm_unit_spanning_households_frame,
 )
@@ -63,15 +67,22 @@ def test_input_loop_writes_mains_bytes_and_releases_each_batch_engine(
         for name, values in loop.engine_value_arrays(expected).items():
             assert len(set(np.asarray(values).tolist())) > 1, (loop.name, name)
         if loop.name == "aca_source_inputs":
-            # PR #1905 (d3800) adds ``aca_magi_fraction`` to the ACA batch pass
-            # for CMS 2024 OEP FPL-band propensity; the frozen main baseline
-            # omits it. Verify exact byte equality on every original baseline
-            # column, then verify full-table byte equality (including
-            # ``aca_magi_fraction``) across 1-batch vs 3-batch execution below.
+            # PR #1905 (d3800) adds ``aca_magi_fraction`` and PR MC1 adds the
+            # unsubsidized ACA & Option E1 reference inputs to the ACA batch
+            # pass; the frozen main baseline omits them. Verify exact byte
+            # equality on every original baseline column, then verify
+            # full-table byte equality across 1-batch vs 3-batch execution.
             extra_columns = [
                 col for col in actual.columns if col not in expected.columns
             ]
-            assert extra_columns == ["aca_magi_fraction"]
+            assert extra_columns == [
+                "aca_unsubsidized_person_weight",
+                "is_aca_unsubsidized_eligible",
+                "aca_ptc_slcsp",
+                "aca_magi",
+                "aca_fpg",
+                "aca_magi_fraction",
+            ]
             assert_same_bytes(
                 actual[list(expected.columns)],
                 expected,
@@ -127,6 +138,40 @@ def test_input_loop_writes_mains_bytes_and_releases_each_batch_engine(
             dtype=bool,
         )
         full_actual = outputs_by_batch_size[None]
+        # The one-engine table, column by column: a column the batches drop
+        # (one missing from _ACA_SOURCE_FILL_COLUMNS) keeps its starting value
+        # in every batched run and fails here (microcosm#1985).
+        one_engine = builder._aca_source_tax_unit_table(
+            frame, aca_target_tables(builder), simulation=direct_sim
+        )
+        assert sorted(one_engine.columns) == sorted(full_actual.columns)
+        for batch_size, batched in outputs_by_batch_size.items():
+            # The batched table starts each column as float64 or bool and keeps
+            # that dtype; the engine's float32 values widen to it exactly.
+            pd.testing.assert_frame_equal(
+                batched,
+                one_engine[list(batched.columns)].astype(batched.dtypes.to_dict()),
+                check_exact=True,
+                obj=f"aca_source_inputs vs one engine, batch size {batch_size}",
+            )
+        # Each batch-filled column moves off the value the batched table starts
+        # from, so a dropped column cannot match by chance.
+        starting_values = {
+            "tax_unit_weight": 0.0,
+            "is_aca_ptc_eligible": False,
+            "aca_unsubsidized_person_weight": 0.0,
+            "is_aca_unsubsidized_eligible": False,
+            "health_insurance_premiums_without_medicare_part_b": 0.0,
+            "assigned_aca_ptc": 0.0,
+            "weighted_assigned_aca_ptc": 0.0,
+            "slcsp": 0.0,
+            "aca_ptc_slcsp": 0.0,
+            "aca_magi": 0.0,
+            "aca_fpg": 0.0,
+        }
+        for column, start in starting_values.items():
+            assert (one_engine[column].to_numpy() != start).any(), column
+        assert np.isfinite(one_engine["aca_magi_fraction"].to_numpy()).any()
         np.testing.assert_allclose(
             full_actual["assigned_aca_ptc"].to_numpy(dtype=np.float64),
             np.where(np.isfinite(direct_ptc) & (direct_ptc > 0), direct_ptc, 0.0),
@@ -274,6 +319,40 @@ def test_aca_source_candidate_support_is_invariant_to_prior_take_up_for_nonfiler
     )
     assert bool(refreshed_false.table("tax_unit")["takes_up_aca_if_eligible"].iloc[0])
     assert bool(refreshed_true.table("tax_unit")["takes_up_aca_if_eligible"].iloc[0])
+
+
+@pytest.mark.parametrize("loop", LOOP_PARAMETERS)
+def test_input_loop_in_the_pool_writes_the_build_process_bytes(
+    builder, loop, tmp_path
+) -> None:
+    """Batches of two households on two pool workers, each of which loads the
+    release tool and policyengine-us itself: the same arrays, dtypes and
+    column order as the run in the build process, and no batch file left
+    behind. The run in the build process gives main's loop's bytes
+    (``test_input_loop_writes_mains_bytes_and_releases_each_batch_engine``;
+    for the ACA run on main's loop's columns, since the ACA run now also
+    fills ``aca_magi_fraction``)."""
+
+    frame = input_loop_identity_frame()
+    expected = loop.run(builder, frame, maximum_microsim_batch_size=2)
+    batch_parent = tmp_path / "input_run_batches"
+    pooling = builder._InputRunPooling(
+        batch_parent, environment={"MICROCOSM_BUILD_ENGINE_WORKERS": "2"}
+    )
+    actual = loop.run(
+        builder,
+        frame,
+        maximum_microsim_batch_size=2,
+        **pooled_run_options(builder, loop, pooling),
+    )
+
+    assert_same_bytes(actual, expected, label=f"{loop.name} on two pool workers")
+    record = pooling.records[loop.name]
+    assert record["plan"]["mode"] == "pooled"
+    assert record["plan"]["workers"] == 2
+    assert record["pool"]["units_completed"] == 3
+    assert record["pool"]["failed_attempts"] == []
+    assert list(batch_parent.glob("*")) == []
 
 
 @pytest.mark.parametrize("loop", LOOP_PARAMETERS)
@@ -442,9 +521,13 @@ def test_other_health_insurance_stage_writes_mains_tables(builder, monkeypatch) 
             maximum_microsim_batch_size=5,
         )
 
-    def main_premium_loop(frame, *, refuse_population_aggregates, **options):
-        # Main's loop has no refusal; the stage passes its default through.
+    def main_premium_loop(
+        frame, *, refuse_population_aggregates, run_batches, **options
+    ):
+        # Main's loop has no refusal and no batch runner; the stage passes its
+        # defaults through.
         assert refuse_population_aggregates is None
+        assert run_batches is None
         return main_baseline.main_materialize_modeled_premiums(frame, **options)
 
     actual = run_stage()

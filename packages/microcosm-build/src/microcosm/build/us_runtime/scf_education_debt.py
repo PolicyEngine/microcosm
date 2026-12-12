@@ -627,6 +627,8 @@ _RECIPIENT_HOUSEHOLD_INCOME_COLUMNS: tuple[str, ...] = (
     "social_security_dependents",
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
     "taxable_ira_distributions",
     "taxable_401k_distributions",
     "taxable_403b_distributions",
@@ -651,6 +653,8 @@ _RECIPIENT_SS_PENSION_COLUMNS = (
     "social_security_dependents",
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
 )
 _REQUIRED_RECIPIENT_PERSON_COLUMNS: tuple[str, ...] = (
     _HOUSEHOLD_ID_COLUMN,
@@ -1609,9 +1613,9 @@ def _recipients(
             person, head_position, spouse_position, include_partner=True
         )
     else:
-        features["own_children_in_household"] = _own_children_in_household(person)[
-            head_position
-        ]
+        features["own_children_in_household"] = _own_children_in_household(
+            person, household_column=_HOUSEHOLD_ID_COLUMN
+        )[head_position]
 
     owner = _income_unit_owner(
         person, head_position, spouse_position, definition.income_unit

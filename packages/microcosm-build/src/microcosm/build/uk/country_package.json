@@ -68,6 +68,16 @@
       "schema_id": "legacy_json"
     },
     {
+      "path": "frs_record_aging.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "frs_record_aging_engine_pins.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "chronicle_feed.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
@@ -259,6 +269,11 @@
     },
     {
       "path": "hmrc_child_benefit_statistics.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "hmrc_ready_reckoner_reforms.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },

@@ -34,9 +34,9 @@ from test_support.paths import paths_for
 _TEST_PATHS = paths_for("microcosm-build")
 
 _ROOT = _TEST_PATHS.repository
-_CHRONICLE_COMMIT = "41b2fb2b864a28c0eda03322b77a97ef147dfa3c"
-_FACTS_SHA256 = "1d45a89c28177a95371b4cc4068d3657c7bf12bd8edad7c82fe25bf453f9ea07"
-_SCHEMA_SHA256 = "bdb51e2a8115634633ba7448c4005930fd9c0bfbade5e1b079b6bc24da485d3d"
+_CHRONICLE_COMMIT = "00151520f356529d93725ccda1167d9fa2cb6454"
+_FACTS_SHA256 = "6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5"
+_SCHEMA_SHA256 = "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970"
 
 
 def _load_tool(name: str):
@@ -58,9 +58,9 @@ def test_pin_records_the_rebuilt_bare_feed() -> None:
     assert pin.source_repo == "PolicyEngine/chronicle"
     assert pin.source_commit == _CHRONICLE_COMMIT
     assert pin.scope == "us_fiscal_targets"
-    assert pin.fact_row_count == 40642
+    assert pin.fact_row_count == 64347
     assert pin.facts_sha256 == _FACTS_SHA256
-    assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v3",)
+    assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
     assert pin.consumer_fact_schema_sha256 == _SCHEMA_SHA256
     assert pin.is_bare_feed
     assert pin.manifest_sha256 is None
@@ -69,7 +69,7 @@ def test_pin_records_the_rebuilt_bare_feed() -> None:
     assert pin.resource_sha256 == hashlib.sha256(raw).hexdigest()
     assert pin.resource_size_bytes == len(raw)
     assert pin.to_dict()["consumer_fact_schema_versions"] == [
-        "chronicle.consumer_fact.v3"
+        "chronicle.consumer_fact.v5"
     ]
 
 
@@ -212,21 +212,26 @@ def test_parity_resources_and_generator_restate_the_pin() -> None:
     assert feed_families["feed"] == generator.DEFAULT_FEED_NAME
     assert manifest["reference"]["feed"] == generator.DEFAULT_FEED_NAME
     assert generator.DEFAULT_FEED_PATH.name == generator.DEFAULT_FEED_NAME
-    assert manifest["reference"]["compiled_families"] == "32"
-    assert manifest["reference"]["reviewed_exclusions"] == "64"
+    # 32 and 64 until one national row held each column (microcosm#1760): the
+    # filing-season and state_2023 IRS SOI families bind no target since.
+    # census_pep.v2025, the state age rows, is the third exclusion more
+    # (microcosm#1528). The re-pin to Chronicle 00151520 (microcosm#1760):
+    # irs_soi.table_4_3 binds no target beside Table 1.4, and the four fenced
+    # families of chronicle#472 and chronicle#473 join, while two us-data
+    # families leave the source-absent list.
+    # 29 and 70 there; the two FNS persons families compile since
+    # microcosm#1843.
+    assert manifest["reference"]["compiled_families"] == "31"
+    assert manifest["reference"]["reviewed_exclusions"] == "68"
 
 
 #: The dimension values the pinned feed labels more than one way, as the
 #: generator records them in the feed-family inventory. microcosm#1343 gave
 #: adjusted gross income ``under_1`` and ``all`` and age ``85_plus`` one label
-#: each; the age_20 and age_21 pairs (Census projections against ACS B01001)
-#: select no compiled target and were left as they are.
-_REVIEWED_FEED_LABEL_VARIANTS = {
-    "age": {
-        "age_20": ["Age 20", "Female 20 years"],
-        "age_21": ["Age 21", "Female 21 years"],
-    }
-}
+#: each. The age_20 and age_21 pairs (Census projections against ACS B01001)
+#: had two labels each until the re-pin to Chronicle 13294b93 (microcosm#1760),
+#: whose feed labels no dimension value more than one way.
+_REVIEWED_FEED_LABEL_VARIANTS: dict[str, dict[str, list[str]]] = {}
 
 
 def test_feed_inventory_lists_only_the_reviewed_label_variants() -> None:
@@ -252,10 +257,24 @@ def test_scope_names_every_pinned_pair_once() -> None:
     scope = builder.load_scope(scope_path)
     raw = scope["raw"]
     assert scope["commit"] == load_us_chronicle_feed().source_commit
-    assert len(scope["pairs"]) == 706 == raw["pair_count"]
-    # 63 package runs, plus the B4923C package in its three years (#454),
-    # plus the six packages/ed_fsa packages at build year 2026 (#1074).
-    assert sum(len(p) for p in scope["runs"].values()) == 72
+    # The re-pin to Chronicle 13294b93 left out the TY2023 copy of the W-2
+    # tips table, whose TY2020 pair is in the scope (microcosm#1760). The move
+    # of the SOI state, US and district rows to tax year 2023 (microcosm#1760)
+    # replaced each TY2022 pair with its TY2023 twin and left out the 51
+    # TY2022 state AGI-band pairs, whose TY2023 twins were already in the scope:
+    # 654 pairs. The 51 Census Vintage 2025 state age-group pairs joined them at
+    # the same commit (microcosm#1528). The re-pin to Chronicle 00151520 added
+    # the 54 fenced record sets of the 2024 period of the packages of
+    # chronicle#472 and chronicle#473 (microcosm#1760).
+    assert len(scope["pairs"]) == 759 == raw["pair_count"]
+    # 62 package runs, plus the B4923C package in its three years (#454),
+    # plus the six packages/ed_fsa packages at build year 2026 (#1074). The
+    # move to tax year 2023 took six TY2022 runs out and five TY2023 runs in,
+    # and the Census Vintage 2025 state age-group package joined at 2024 (#1528).
+    # The five packages of chronicle#472 and chronicle#473 joined at 00151520:
+    # SSA Table 5.J1 and the two HUD packages at 2024, the two FNS packages at
+    # 2025 (microcosm#1760).
+    assert sum(len(p) for p in scope["runs"].values()) == 77
     assert set(scope["runs"]) == {
         2020,
         2021,

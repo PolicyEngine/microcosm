@@ -28,9 +28,9 @@ from test_support.paths import paths_for
 _TEST_PATHS = paths_for("microcosm-build")
 
 
-#: The release stage's supervisor configuration: its memory limit, then the
-#: free memory it waits for.
-_RELEASE_CONFIG = 'write_config release "$RELEASE_RSS_LIMIT_GIB" "$RELEASE_RAM_GIB"'
+#: The release stage's supervisor configuration: the free disk it waits for,
+#: then its wall time.
+_RELEASE_CONFIG = 'write_config release 45 "${RELEASE_WALL_SECONDS:-345600}"'
 #: The guard that refuses to keep an accepted build built with other settings.
 _RERUN_GUARD = (
     'if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && '
@@ -783,6 +783,25 @@ def test_the_post_export_worker_setting_reaches_certification(tmp_path: Path) ->
     assert "MICROCOSM_POST_EXPORT_WORKERS" in example
 
 
+def test_the_build_engine_worker_setting_reaches_the_release_build(
+    tmp_path: Path,
+) -> None:
+    """A settings-file ``MICROCOSM_BUILD_ENGINE_WORKERS`` is exported, so the
+    release stage (which inherits the driver's environment) compiles its
+    targets, and its export audit's, and runs its input runs with the workers
+    it names, or serially (tracker tasks 2.3 · 1 and 2.3 · 2)."""
+
+    main, _ = _tiny_main(tmp_path, {_EMITTER_FLOOR_REL: _FLOOR})
+    exported = run_driver_settings(
+        tmp_path,
+        {"MAIN": str(main), "MICROCOSM_BUILD_ENGINE_WORKERS": "serial"},
+        "\nprintenv MICROCOSM_BUILD_ENGINE_WORKERS\n",
+    )
+    assert exported.stdout.decode().splitlines() == ["serial"]
+    example = (ROUTE_A_TOOLS / "route_a.env.example").read_text(encoding="utf-8")
+    assert "MICROCOSM_BUILD_ENGINE_WORKERS" in example
+
+
 def test_the_resource_settings_reach_every_stage(tmp_path: Path) -> None:
     """Settings-file ``MICROCOSM_MEMORY_BUDGET`` and ``MICROCOSM_MAX_CORES`` are
     exported, so every stage (which inherits the driver's environment) holds
@@ -1329,6 +1348,18 @@ def test_route_a_sources_contain_no_machine_paths_or_credentials() -> None:
         assert not credential.search(source), path.name
 
 
+def test_route_a_gives_the_publisher_preflight_uv_for_its_simulation() -> None:
+    """The preflight simulates the build in a throwaway uv environment
+    (tracker 7b · 7), and the stage's PATH holds only the worktree's
+    environment and the system folders, so the stage names the driver's uv."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    stage = source[source.index("if ! stage_done publisher-preflight; then") :]
+    stage = stage[: stage.index("run_stage publisher-preflight")]
+
+    assert '"UV=$UV"' in stage
+    assert "--preflight-only" in stage
+
+
 def test_route_a_preflights_the_build_in_its_release_directory() -> None:
     """Certification places the build in its tier's release directory, the
     national release's or the evidence release's (microcosm#1585 item 11), and
@@ -1418,7 +1449,7 @@ def test_the_stop_before_release_sits_after_the_release_config_and_before_its_ru
     # (exit 3, microcosm#1585 item 11), which certification can only ship as
     # evidence.
     run = source.index(
-        'run_stage release "0 $BUILT_FAILED_GATES_RC" "$RELEASE_RAM_GIB" 45'
+        'run_stage release "0 $BUILT_FAILED_GATES_RC" "Set PRUNE_BASE_CHECKPOINTS=1'
     )
     assert config < stop < run
 
@@ -1450,12 +1481,12 @@ def test_route_a_stops_after_the_build_and_certifies_only_when_asked() -> None:
     assert ': "${ROUTE_A_CERTIFY=0}"' in example
     # The certify stage runs the command certify_command builds, in the
     # release stage's environment.
-    assert (
-        "  certify_command\n"
-        '  write_config certify 110 "$RELEASE_RAM_GIB" 45 '
+    section = source[source.index("if ! stage_done certify; then\n") : certify]
+    assert section.index("  certify_command\n") < section.index(
+        "    write_config certify 45 "
         '"${CERTIFY_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- \\\n'
-        '    "${CERTIFY_ARGV[@]}"\n'
-    ) in source
+        '      "${CERTIFY_ARGV[@]}"\n'
+    )
 
 
 def _certify_argv(
@@ -1499,7 +1530,7 @@ def test_certification_stages_like_the_release(staging: str | None) -> None:
     command = [
         "/fixture/worktree/.venv/bin/python",
         "-B",
-        "tools/certify_us_national_build.py",
+        "tools/certify_build.py",
         "/fixture/release-out",
     ]
     if staging == "0":
@@ -1533,7 +1564,7 @@ def test_the_certify_stage_passes_the_tier_it_was_given(owners: str | None) -> N
     command = [
         "/fixture/worktree/.venv/bin/python",
         "-B",
-        "tools/certify_us_national_build.py",
+        "tools/certify_build.py",
         "/fixture/release-out",
     ]
     launcher = [str(ROUTE_A_TOOLS / "with_hf_token.sh"), "/fixture/agent-secret"]
@@ -1629,7 +1660,7 @@ def test_route_a_keeps_a_build_that_failed_its_release_gates() -> None:
 
     assert "US_BUILD_FAILED_RELEASE_GATES_EXIT = 3\n" in tool
     assert "BUILT_FAILED_GATES_RC=3\n" in source
-    assert 'result_accepted "$RUN/release-sup" "0 $BUILT_FAILED_GATES_RC"' in source
+    assert 'stage_kept release "0 $BUILT_FAILED_GATES_RC"' in source
     assert 'run_stage release "0 $BUILT_FAILED_GATES_RC"' in source
     assert "run_stage release 0 " not in source
     handoff = source.index('if [ "$ROUTE_A_CERTIFY" != 1 ]; then')
@@ -1898,13 +1929,13 @@ def test_the_release_gates_are_dry_run_before_the_release_starts() -> None:
     guard = source.index(
         'if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then'
     )
-    dry_run = source.index('( run_stage release-dry-run "0 2" "$RELEASE_RAM_GIB" 22 )')
+    dry_run = source.index('( run_stage release-dry-run "0 2" )')
     key = source.index('echo "$DRY_KEY" > "$RUN/release-dry-run.key"')
     stop = source.index(
         'if [ "$STOP_BEFORE_RELEASE" = 1 ] && ! stage_done release; then'
     )
     run = source.index(
-        'run_stage release "0 $BUILT_FAILED_GATES_RC" "$RELEASE_RAM_GIB" 45'
+        'run_stage release "0 $BUILT_FAILED_GATES_RC" "Set PRUNE_BASE_CHECKPOINTS=1'
     )
     # The settings key is recorded as the dry run starts, so a dry run an
     # earlier, stopped driver's supervisor finished carries the key of the
@@ -1947,8 +1978,6 @@ def _dry_run_left_by_a_stopped_driver(
         "PY": sys.executable,
         "RID": "populace-us-2024-x",
         "INPUTS_KEY": "inputs-1",
-        "RELEASE_RAM_GIB": "50",
-        "RELEASE_RSS_LIMIT_GIB": "110",
         "W": "/fixture/worktree",
         "BUILD_ENV": "{}",
         "RESOURCE_WAIT_HOURS": "12",
@@ -2091,7 +2120,7 @@ def test_a_build_rerun_with_other_settings_is_refused_until_rebuild() -> None:
     build without a word (review of #1681). Certification and the probe read
     the build, so they skip the check."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
-    rid = source.index('RID=$("$PY" -c \'import json,sys; a=json.load(')
+    rid = source.index("RID=$(accepted_release_id)")
     assert _RERUN_GUARD in source
     guard = source.index(_RERUN_GUARD)
     check = source.index('release_ran "${RELEASE_ARGV[@]}"')
@@ -2433,7 +2462,7 @@ def test_check_commit_refuses_a_commit_that_cannot_certify_at_any_tier(
 
     release = "def _certify_parser():\n    pass\n"
     complete = {
-        "tools/certify_us_national_build.py": "",
+        "tools/certify_build.py": "",
         "tools/build_us_fiscal_refresh_release.py": release,
         "tools/dry_run_us_release_gates.py": "",
     }
@@ -2446,11 +2475,11 @@ def test_check_commit_refuses_a_commit_that_cannot_certify_at_any_tier(
         {
             key: value
             for key, value in complete.items()
-            if key != "tools/certify_us_national_build.py"
+            if key != "tools/certify_build.py"
         }
     )
     assert any(
-        line.startswith("BLOCKER") and "certify_us_national_build.py is absent" in line
+        line.startswith("BLOCKER") and "certify_build.py is absent" in line
         for line in no_tool
     )
     no_parser = lines(

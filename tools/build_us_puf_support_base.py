@@ -100,7 +100,11 @@ from microcosm.build.program_telemetry import (
     program_telemetry,
     telemetry_recorded_by_parent,
 )
-from microcosm.build.resource_plan import InvocationPlans, resource_plan
+from microcosm.build.resource_plan import (
+    HouseholdLimit,
+    InvocationPlans,
+    resource_plan,
+)
 from microcosm.build.source_manifest import (
     SupportSpineSpec,
     load_support_spine_manifest,
@@ -149,6 +153,7 @@ from microcosm.build.us_runtime import (
     fetch_asec_2023_weeks_unemployed_source,
     fill_asec_2022_weeks_unemployed_source,
     fill_asec_education_assistance_source,
+    fill_asec_pension_source,
     fill_asec_public_assistance_type_source,
     finalize_puf_e01000_reconciliation,
     impute_us_housing_assistance_to_puf_support,
@@ -156,6 +161,7 @@ from microcosm.build.us_runtime import (
     load_acs_2022_rent_donor,
     load_asec_2023_weeks_unemployed_source,
     load_asec_education_assistance_sources,
+    load_asec_pension_sources,
     load_asec_public_assistance_type_sources,
     load_asec_raw_stage_checkpoint,
     load_congressional_district_vintage_crosswalk,
@@ -278,6 +284,7 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     US_PERSON_REFERENCE_ID_COLUMNS,
 )
+from microcosm.build.us_runtime.take_up_contract import check_us_engine_abi_lock
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 from microcosm.frame.units import US_SCHEMA
@@ -465,8 +472,11 @@ ALL_STAGE_NAMES = (*STAGE_NAMES, HOUSEHOLD_LOCATION_STAGE_NAME)
 #: handed over keeps its columns' memory layout, where a checkpoint read
 #: gives contiguous arrays. pandas 3 copies a column into new, contiguous
 #: memory when it builds a table unless given ``copy=False``, and a review
-#: of the 16 steps' code found no table built that way, so this is not
-#: checked.
+#: of the 16 steps' code found no table built that way. The
+#: capital-gain-distributions step builds its result from shallow copies of
+#: its input's tables (``Frame.with_columns``), so it keeps the layout of a
+#: frame built by the step before it, whose columns are contiguous. So this
+#: is not checked.
 ONE_PROCESS_STEPS = PIPELINE_STEPS[
     PIPELINE_STEPS.index(PUF_CAPITAL_GAINS_TAIL_STAGE_NAME) : (
         PIPELINE_STEPS.index("education_inputs_post_clone") + 1
@@ -1009,7 +1019,17 @@ def main(argv: list[str] | None = None) -> None:
     # run's first event carries it, and --out keeps it, with the steps this
     # invocation finished, beside the summary, which the resume check hashes
     # and so must not hold it. A child stage leaves it to its parent.
-    plan = resource_plan(budget, options=args)
+    # A smoke run's --asec-max-households cap goes in the plan, so the
+    # per-stage cost model leaves its figures out (tracker task 2.6 · 1).
+    plan = resource_plan(
+        budget,
+        options=args,
+        household_limit=(
+            None
+            if args.asec_max_households is None
+            else HouseholdLimit("--asec-max-households", args.asec_max_households)
+        ),
+    )
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE, resource_plan=plan
     ) as telemetry:
@@ -2603,9 +2623,14 @@ def _run_all(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
     )
+    pension_source = load_asec_pension_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
+    )
     base = derive_us_cps_carried_inputs(
         raw_base,
         public_assistance_type_source=public_assistance_type_source,
+        pension_source=pension_source,
     )
     base = with_us_prior_year_income_inputs(
         base,
@@ -3359,6 +3384,10 @@ def _run_all(
             "income_years": [int(year) for year in _pooled_income_years(args)],
             "audit": dict(public_assistance_type_source.attrs.get("source_audit", {})),
         },
+        "pension_source": {
+            "income_years": [int(year) for year in _pooled_income_years(args)],
+            "audit": dict(pension_source.attrs.get("source_audit", {})),
+        },
         "output_h5": str(output_h5),
         "output_sha256": _sha256(output_h5),
         "seed": args.seed,
@@ -4019,12 +4048,11 @@ def _asec_raw_source_mapping_frame(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
     )
-    tables = {
-        entity: source_frame.table(entity).copy(deep=True)
-        for entity in source_frame.entities
-    }
+    # Each join returns a new person table and leaves the one it is given
+    # unchanged, so the frame shares every other table, the weights and the
+    # strata with the source frame instead of copying them.
     person = fill_asec_2022_weeks_unemployed_source(
-        tables["person"],
+        source_frame.table("person"),
         weeks_source,
     )
     person = fill_asec_education_assistance_source(person, education_source)
@@ -4032,21 +4060,15 @@ def _asec_raw_source_mapping_frame(
         person,
         public_assistance_type_source,
     )
-    tables["person"] = person
-    raw_frame = Frame(
-        tables,
-        source_frame.schema,
-        {
-            entity: Weights(
-                source_frame.weights_for(entity).values.copy(),
-                source_frame.weights_for(entity).kind,
-            )
-            for entity in source_frame.weighted_entities
-        },
-        source_frame.strata.copy(deep=True),
-        mass_log=source_frame.mass_log,
-        metadata=source_frame.metadata,
+    pension_source = load_asec_pension_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
     )
+    person = fill_asec_pension_source(
+        person,
+        pension_source,
+    )
+    raw_frame = source_frame.replace_tables(person=person)
     assert_operator_free_source_frame(
         raw_frame,
         label="producer ASEC raw_source_mapping artifact",
@@ -4098,6 +4120,24 @@ def _asec_raw_source_mapping_frame(
             "operation": "exact_source_join",
             "source_pins": education_pins,
         },
+        # PEN_VAL1 and PEN_VAL2 live in the same pinned survey-year person
+        # members as ED_VAL (microcosm#1068).
+        "PEN_VAL1": {
+            "audit": dict(pension_source.attrs.get("source_audit", {})),
+            "column": "PEN_VAL1",
+            "entity": "person",
+            "join_keys": ["source_year", "PERIDNUM"],
+            "operation": "exact_source_join",
+            "source_pins": education_pins,
+        },
+        "PEN_VAL2": {
+            "audit": dict(pension_source.attrs.get("source_audit", {})),
+            "column": "PEN_VAL2",
+            "entity": "person",
+            "join_keys": ["source_year", "PERIDNUM"],
+            "operation": "exact_source_join",
+            "source_pins": education_pins,
+        },
     }
 
 
@@ -4112,9 +4152,14 @@ def _pre_clone_enrichment_stage(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
     )
+    pension_source = load_asec_pension_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
+    )
     base = derive_us_cps_carried_inputs(
         raw_base,
         public_assistance_type_source=public_assistance_type_source,
+        pension_source=pension_source,
     )
     base = with_us_prior_year_income_inputs(
         base,
@@ -4579,7 +4624,10 @@ def _capital_gain_distributions_stage(
             f"{CAPITAL_GAIN_DISTRIBUTIONS_STAGE_NAME!r} read_table contract "
             "must name its tax_unit table and weight."
         )
-    stage_data = staged.table(stage.grain).copy(deep=True)
+    # Adding the weight column to a shallow copy leaves ``staged`` unchanged,
+    # and run_source_stage reads its tables only through a deep copy of its
+    # own, so its operations cannot write into ``staged`` either.
+    stage_data = staged.table(stage.grain).copy(deep=False)
     stage_data[weight_column] = frame.resolve_weights(stage.grain).values
     source_output = run_source_stage(
         stage,
@@ -4606,14 +4654,11 @@ def _capital_gain_distributions_stage(
             "not cover every tax unit."
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables[stage.grain][output] = aligned_output.to_numpy(dtype=np.float64)
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
+    # The result shares every other column with ``frame`` and carries its mass
+    # log and metadata.
+    result = frame.with_columns(
+        stage.grain,
+        **{output: aligned_output.to_numpy(dtype=np.float64)},
     )
     # policyengine-us defines the memo leg as a person input; the stage
     # derives it once per tax unit (LTCG x SOCA share), so any within-unit
@@ -5489,17 +5534,20 @@ def _load_frame(path: Path) -> Frame:
     from policyengine_us.data import USSingleYearDataset
 
     dataset = USSingleYearDataset(file_path=str(path))
+    # Each table is a new DataFrame read from the H5 that only this local
+    # dataset object holds, so the frame takes the tables over instead of
+    # copying them.
     tables = {
-        "person": dataset.person.copy(),
-        "household": dataset.household.copy(),
-        "tax_unit": dataset.tax_unit.copy(),
-        "spm_unit": dataset.spm_unit.copy(),
-        "family": dataset.family.copy(),
-        "marital_unit": dataset.marital_unit.copy(),
+        "person": dataset.person,
+        "household": dataset.household,
+        "tax_unit": dataset.tax_unit,
+        "spm_unit": dataset.spm_unit,
+        "family": dataset.family,
+        "marital_unit": dataset.marital_unit,
     }
     weights = tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     assert_h5_unchanged(path, sha256, consumer=consumer)
-    frame = Frame(
+    frame = Frame.adopt(
         tables,
         US_SCHEMA,
         {"household": Weights(weights, WeightKind.CALIBRATED)},
@@ -5680,4 +5728,7 @@ def _sha256(path: Path) -> str:
 
 
 if __name__ == "__main__":
+    # A step process refuses to start when the policyengine-us lock file or the
+    # installed policyengine-us differs from the record of its parent's check.
+    check_us_engine_abi_lock()
     main()

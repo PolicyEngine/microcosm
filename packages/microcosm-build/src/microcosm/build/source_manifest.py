@@ -87,6 +87,9 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "classify_cgt_band_facts_with_reviewed_fence",
         "classify_hmrc_income_facts_with_reviewed_fences",
         "clone_records",
+        # microcosm#1765: each pooled FRS year's money moved to the anchor
+        # year's, record by record, before the geographic clones.
+        "age_records_to_anchor",
         # microcosm#931: a frame's geographic clones, and each household's
         # geography key from its source and clone path.
         "expand_geographic_clones",
@@ -133,6 +136,7 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "compute_ratio",
         "declare_income_reference_offset",
         "derive",
+        "derive_aca_price_response_inputs",
         "derive_adult_care_inputs",
         "derive_annual_income_spells",
         "derive_childcare_inputs",
@@ -227,6 +231,7 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "read_tables",
         "read_acs_rent_donor",
         "redraw_columns_from_fitted_qrf",
+        "redraw_dominant_spi_identity_draws",
         "resample_band_donor_leaves",
         "restore_spi_channel_reports_from_source",
         "restore_spi_channel_reports_from_source_within_earnings_limit",

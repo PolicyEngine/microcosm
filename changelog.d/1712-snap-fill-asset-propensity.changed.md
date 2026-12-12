@@ -1,0 +1,1 @@
+Order the SNAP take-up fill by household liquid assets: each SPM unit's stable draw is divided by a relative take-up propensity for its household's liquid-asset band, measured in-build from 2023 SIPP households under 200% of poverty in the states whose BBCE has no asset test, so the fill and the count calibration reach low-asset units first (#1712).

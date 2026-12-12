@@ -8,6 +8,9 @@ the retired rowwise tool pinned them, plus the tool's stub.
 
 # ruff: noqa: F403, F405
 from microcosm.build.calibration_epoch_telemetry import CALIBRATION_MAX_EPOCH_ROWS
+from test_support.microcosm_build.uk_full_build_cli import (
+    early_support_check_calls,  # noqa: F401 - an autouse fixture
+)
 from test_support.microcosm_build.uk_rowwise_candidate import *
 
 
@@ -173,6 +176,37 @@ def test_candidate_clone_count_planning_is_dry_run_only(tmp_path) -> None:
         )
 
 
+def test_national_outputs_follow_the_build_folder_layout(tmp_path) -> None:
+    """The national role's ``--out`` is a build folder laid out as the US
+    builder's: the build record at its top, the dataset in ``artifacts/`` and
+    every other file in ``build/``. The dense role keeps one folder."""
+
+    from microcosm.build.uk_runtime.rowwise_posture import (
+        UK_ROWWISE_DENSE_POSTURE,
+        UK_ROWWISE_NATIONAL_POSTURE,
+    )
+
+    folder = tmp_path / "build-folder"
+    national = rowwise_cli.output_paths(
+        folder, posture=UK_ROWWISE_NATIONAL_POSTURE, vintage="2024_25"
+    )
+    files = folder / "build"
+    assert national == {
+        "dataset": folder / "artifacts" / "microcosm_uk_2024_25.h5",
+        "manifest": files / "rowwise_candidate_manifest.json",
+        "calibration_diagnostics": files / "calibration_diagnostics.json",
+        "build_record": folder / "build_record.json",
+        "terminal_gates": files / "microcosm_uk_2024_25.terminal_gates.json",
+        "national_registry": files / "national_target_registry.json",
+        "contract_registry": files / "national_contract_registry.json",
+        "score_receipt": files / "score_vs_reference.json",
+    }
+    dense = rowwise_cli.output_paths(
+        folder, posture=UK_ROWWISE_DENSE_POSTURE, vintage="2024_25"
+    )
+    assert {path.parent for path in dense.values()} == {folder}
+
+
 def test_candidate_publication_rolls_back_on_interrupt(
     monkeypatch,
     tmp_path,
@@ -303,7 +337,7 @@ def test_release_candidate_refuses_non_doctrine_solve_settings(tmp_path) -> None
     # The clone count is the spine's, read at preparation (microcosm#931);
     # the doctrine's stays in the recorded bounds.
     assert args.n_clones is None
-    assert builder.UK_ROWWISE_DENSE_POSTURE.clone_count == 15
+    assert builder.UK_ROWWISE_DENSE_POSTURE.clone_count == 5
     assert args.epochs == builder.UK_ROWWISE_DENSE_POSTURE.epochs == 2000
     assert args.target_weight_rule == "nation_grain_family_equal_sqrt_count"
 

@@ -46,8 +46,8 @@ dependencies = [
 # pins core 3.34.10, the core the UK builds on main run on. Without the UK
 # pin uv would lock both sides to the US side's core.
 us = [
-    "policyengine-us>=2.145.3,<3",
-    "policyengine-core==3.36.1",
+    "policyengine-us>=2.180.7,<3",
+    "policyengine-core==3.43.0",
     "microcosm-data>=0.1,<0.2",
     "h5py>=3",
     "microunit>=0.1.0",
@@ -64,6 +64,7 @@ microcosm-export-us-l0-refit-h5 = "microcosm.build.us_runtime.l0_refit_export:ma
 # Publishes a release build into its own folder through the emitter.
 microcosm-publish-release-build = "microcosm.build.release_publication:main"
 microcosm-withdraw-release-build = "microcosm.build.release_publication:withdraw_main"
+microcosm-promote-release-build = "microcosm.build.release_publication:promote_main"
 
 [project.urls]
 Homepage = "https://microcosm.institute"

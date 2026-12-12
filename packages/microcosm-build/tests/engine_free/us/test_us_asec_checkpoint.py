@@ -135,7 +135,7 @@ def _raw_binding(frame: Frame) -> dict[str, object]:
                 "operation": "exact_source_join",
                 "source_pins": [pin],
             }
-            for column in ("ED_VAL", "LKWEEKS", "PAW_TYP")
+            for column in ("ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2")
         },
         "schema_version": ASEC_RAW_STAGE_SCHEMA_VERSION,
         "source_construction_identity": frame_identity(frame).to_payload(),
@@ -168,6 +168,11 @@ def _raw_us_frame(*, id_offset: int = 0) -> Frame:
     tables["person"]["LKWEEKS"] = [-1, 12]
     tables["person"]["PAW_TYP"] = np.asarray([0, 1], dtype=np.int64)
     tables["person"]["PERRP"] = np.asarray([40, 43], dtype=np.int64)
+    tables["person"]["PNSN_VAL"] = [0.0, 12_000.0]
+    tables["person"]["PEN_SC1"] = np.asarray([0, 4], dtype=np.int64)
+    tables["person"]["PEN_SC2"] = np.asarray([0, 0], dtype=np.int64)
+    tables["person"]["PEN_VAL1"] = [0.0, 12_000.0]
+    tables["person"]["PEN_VAL2"] = [0.0, 0.0]
     return Frame(
         tables,
         source.schema,
@@ -250,7 +255,18 @@ def test_loads_operator_untouched_raw_stage_checkpoint(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "column",
-    ("ED_VAL", "LKWEEKS", "PAW_TYP", "PERIDNUM", "PERRP", "source_year"),
+    (
+        "ED_VAL",
+        "LKWEEKS",
+        "PAW_TYP",
+        "PEN_SC1",
+        "PEN_SC2",
+        "PEN_VAL1",
+        "PEN_VAL2",
+        "PERIDNUM",
+        "PERRP",
+        "source_year",
+    ),
 )
 def test_raw_loader_rejects_missing_input_complete_source_column(
     tmp_path: Path,
@@ -280,6 +296,12 @@ def test_raw_loader_rejects_missing_input_complete_source_column(
         ("ED_VAL", [0.0, np.nan], "ED_VAL must be complete"),
         ("LKWEEKS", [-1, 53], "LKWEEKS must be complete"),
         ("PAW_TYP", [0, 4], "PAW_TYP must be complete integers"),
+        ("PEN_VAL1", [0.0, -1.0], "PEN_VAL1 must be complete"),
+        ("PEN_VAL2", [0.0, np.nan], "PEN_VAL2 must be complete"),
+        ("PEN_SC1", [0, 9], "PEN_SC1 must be complete integers"),
+        ("PEN_SC2", [0, -1], "PEN_SC2 must be complete integers"),
+        ("PNSN_VAL", [0.0, 10_000.0], "PEN_VAL1 \\+ PEN_VAL2 must equal PNSN_VAL"),
+        ("PNSN_VAL", [0.0, 12_001.0], "PEN_VAL1 \\+ PEN_VAL2 must equal PNSN_VAL"),
         ("PERRP", [40, 39], "PERRP must be complete integers"),
         ("PERRP", [40.0, np.nan], "PERRP must be complete integers"),
     ),
@@ -303,6 +325,27 @@ def test_raw_loader_rejects_invalid_input_complete_source_values(
     _write_checkpoint(path, invalid, metadata=_raw_binding(invalid))
 
     with pytest.raises(ValueError, match=message):
+        load_asec_raw_stage_checkpoint(path)
+
+
+def test_raw_loader_rejects_large_scale_one_dollar_pension_mismatch(
+    tmp_path: Path,
+) -> None:
+    source = _raw_us_frame()
+    tables = {entity: source.table(entity).copy() for entity in source.entities}
+    tables["person"]["PEN_VAL1"] = [0.0, 200_000.0]
+    tables["person"]["PEN_VAL2"] = [0.0, 0.0]
+    tables["person"]["PNSN_VAL"] = [0.0, 200_001.0]
+    invalid = Frame(
+        tables,
+        source.schema,
+        {entity: source.weights_for(entity) for entity in source.weighted_entities},
+        source.strata,
+    )
+    path = tmp_path / "raw-invalid-large-pnsn-mismatch.checkpoint.h5"
+    _write_checkpoint(path, invalid, metadata=_raw_binding(invalid))
+
+    with pytest.raises(ValueError, match="PEN_VAL1 \\+ PEN_VAL2 must equal PNSN_VAL"):
         load_asec_raw_stage_checkpoint(path)
 
 
@@ -376,13 +419,29 @@ _OPERATOR_OUTPUT_CASES = tuple(
 
 
 def test_operator_boundary_enumerates_full_take_up_contract() -> None:
+    """Every seeded take-up flag is an operator output. A model-simulated flag
+    is formula-owned in the engine and no operator writes it (policyengine-us
+    2.180.7 delegates the New Mexico Puente and Rhode Island RIMAP flags to
+    effective_takes_up_aca, microcosm#1985), so it is in no family."""
+
     expected: dict[str, set[str]] = {}
+    model_simulated: set[str] = set()
     for program in load_take_up_contract().programs:
+        if "model_simulated" in (program.engine_class, program.populace_treatment):
+            model_simulated.add(program.variable)
+            continue
         expected.setdefault(program.entity, set()).add(program.variable)
 
     assert PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES["take_up"] == {
         entity: frozenset(columns) for entity, columns in expected.items()
     }
+    operator_outputs = {
+        column
+        for by_entity in PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES.values()
+        for columns in by_entity.values()
+        for column in columns
+    }
+    assert model_simulated.isdisjoint(operator_outputs)
 
 
 def test_raw_loader_rejects_prefilled_spm_independence_role(tmp_path: Path) -> None:

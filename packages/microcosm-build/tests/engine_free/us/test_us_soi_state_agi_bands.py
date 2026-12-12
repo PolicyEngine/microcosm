@@ -1,10 +1,11 @@
 """State x AGI-band SOI targets from Historic Table 2 (microcosm#940).
 
 A state's Historic Table 2 AGI band binds, from the $100k floor up, as a share
-of the same state's published partition, rebased onto the state all-returns
-total that binds (``_rebase_soi_state_agi_bands``). The synthetic tests below
-pin the rule and its invariants; the feed-gated tests check it on the pinned
-Chronicle feed.
+of the same state's published partition of its all-returns total: a member of
+the declared partition ``historic_table_2_state_agi_bands``, under the state
+total as the one call over the SOI levels leaves it (microcosm#1760,
+``_state_agi_band_partitions``). The synthetic tests below pin the rule and
+its invariants; the feed-gated tests check it on the pinned Chronicle feed.
 """
 
 from __future__ import annotations
@@ -18,16 +19,24 @@ from hashlib import sha256
 import pytest
 
 from microcosm.build import target_profile_coverage_gate
+from microcosm.build.cross_grain import (
+    CONTROL_KEY,
+    FACTOR_KEY,
+    PARENT_KEY,
+    VALUE_BEFORE_KEY,
+)
 from microcosm.build.us_runtime import (
     US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
     US_FISCAL_TARGET_REFERENCES,
     compile_us_fiscal_target_registry,
 )
+from microcosm.build.us_runtime.cross_grain_declarations import STATE_AGI_BANDS
 from microcosm.build.us_runtime.fiscal_targets import (
     US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND,
 )
 from microcosm.build.us_runtime.target_aging import age_us_dollar_targets
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
+from test_support.microcosm_build.us_fiscal_targets import soi_record_set_spec_id
 from test_support.paths import paths_for
 
 AGI = "us:statutes/26/62#adjusted_gross_income"
@@ -107,6 +116,13 @@ def _fact(
         "universe_constraints": {"constraints": list(constraints or [])},
         "layout": {
             "record_set_id": record_set_id,
+            # The pinned feed names the contract of each SOI record set; the
+            # compile reads it to place a row on its surface.
+            **(
+                {"record_set_spec_id": soi_record_set_spec_id(record_set_id)}
+                if source_name == "irs_soi"
+                else {}
+            ),
             "groupby_dimension": groupby_dimension,
             "groupby_dimension_label": f"Test dimension {groupby_dimension}",
             "groupby_value_id": groupby_value_id,
@@ -357,14 +373,22 @@ def _co_name(band: str, measure_id: str, period: int = 2023) -> str:
     return f"irs_soi.ty{period}.historic_table_2.state_agi.co.{band}.{measure_id}"
 
 
+def _co_share(band: str, measure_id: str) -> float:
+    """A Colorado TY2023 band over its published partition."""
+
+    column = MEASURES.index(measure_id)
+    return CO_2023[band][column] / sum(values[column] for values in CO_2023.values())
+
+
 # --------------------------------------------------------------------------
 # The rule
 
 
 def test_state_bands_bind_as_shares_of_the_bound_state_total() -> None:
     """TY2023 Colorado bands against the TY2022 state total that binds: each
-    binding band is control x band / partition, landed at the control's
-    period, with the share and the control named in its metadata."""
+    binding band is a member of the state's partition, parent x band /
+    partition, landed at the parent's period, with its parent and factor in
+    its metadata."""
     registry = _compile(
         [
             *_partition("CO", 2023, CO_2023),
@@ -388,16 +412,16 @@ def test_state_bands_bind_as_shares_of_the_bound_state_total() -> None:
             assert spec.metadata["state_fips"] == "08"
             assert spec.metadata["uprating_from_period"] == "2023"
             assert spec.metadata["uprating_to_period"] == "2022"
-            assert spec.metadata["uprating_index"] == f"state_total_{measure}"
-            assert spec.metadata["uprating_index_source_record_id"] == (
-                f"irs_soi.ty2022.historic_table_2.state_broad.co.all.{measure}"
-            )
-            assert float(spec.metadata["state_agi_band_share"]) == pytest.approx(
-                share, rel=1e-12
-            )
+            parent = f"irs_soi.ty2022.historic_table_2.state_broad.co.all.{measure}"
+            assert spec.metadata["uprating_index"] == STATE_AGI_BANDS
+            assert spec.metadata["uprating_index_source_record_id"] == parent
+            assert spec.metadata[PARENT_KEY] == parent
+            assert spec.metadata[CONTROL_KEY].startswith(f"{STATE_AGI_BANDS}#")
+            assert float(spec.metadata[VALUE_BEFORE_KEY]) == CO_2023[band][column]
             assert float(spec.metadata["uprating_factor"]) == pytest.approx(
                 control / partition, rel=1e-12
             )
+            assert spec.metadata["uprating_factor"] == spec.metadata[FACTOR_KEY]
     top = bands[_co_name("1m_plus", "adjusted_gross_income")]
     assert top.metadata["agi_lower_bound"] == "1000000.0"
     assert top.metadata["agi_upper_bound"] == "inf"
@@ -597,11 +621,115 @@ def test_rebased_bands_age_with_the_state_total() -> None:
         assert float(agi.metadata["aging_factor"]) == pytest.approx(link, rel=1e-12)
         assert agi.metadata["source_period"] == "2022"
         assert agi.value / total_agi.value == pytest.approx(
-            float(agi.metadata["state_agi_band_share"]), rel=1e-12
+            _co_share(band, "adjusted_gross_income"), rel=1e-12
         )
         assert returns.metadata["aging_factor"] == "1"
         assert returns.value / total_returns.value == pytest.approx(
-            float(returns.metadata["state_agi_band_share"]), rel=1e-12
+            _co_share(band, "return_count"), rel=1e-12
+        )
+
+
+#: The publisher concepts that the national-to-state pass holds the two
+#: measures to (us/cross_grain_declarations.json).
+_PAIR_CONCEPTS = {
+    "return_count": "irs_soi.individual_income_tax_returns",
+    "adjusted_gross_income": "irs_soi.adjusted_gross_income",
+}
+
+
+def _with_publisher_concept(fact: dict) -> dict:
+    concept = _PAIR_CONCEPTS[fact["layout"]["measure_id"]]
+    measure = {**fact["observed_measure"], "source_concept": concept}
+    return {**fact, "observed_measure": measure}
+
+
+def _us_total_fact(record_set_id: str, period: int, measure_id: str, value: float):
+    fact = _fact(
+        source_record_id=f"{record_set_id}.all.{measure_id}",
+        record_set_id=record_set_id,
+        measure_id=measure_id,
+        value=value,
+        period=period,
+        geography_level="country",
+        geography_id="0100000US",
+        dimensions={"filing_status": "all", "income_range": "all"},
+        groupby_dimension=AGI,
+        groupby_value_id="all",
+    )
+    # The packaged reference facts give the country this label.
+    fact["geography"] = {**fact["geography"], "name": "Test geography"}
+    return _with_publisher_concept(fact)
+
+
+def test_bands_follow_a_state_total_that_took_the_newer_national_level() -> None:
+    """Decision 2 of microcosm#1760, through the whole compile. The state
+    total takes the level of the newer national row before the bands are
+    rebased: a band is a share of the rescaled total and lands at the
+    control's period. The total of the state rows' own file stops binding.
+    The state total then ages from the control's period, with its control."""
+    own = {"return_count": 160_000_000.0, "adjusted_gross_income": 15.0e12}
+    control = {"return_count": 164_000_000.0, "adjusted_gross_income": 16.2e12}
+    state_totals = _totals("CO", 2022, CO_2022_TOTAL_RETURNS, CO_2022_TOTAL_AGI)
+    registry = _compile(
+        [
+            *_partition("CO", 2023, CO_2023),
+            *map(_with_publisher_concept, state_totals),
+            *(
+                _us_total_fact("irs_soi.ty2022.historic_table_2.us", 2022, *item)
+                for item in own.items()
+            ),
+            *(
+                _us_total_fact("irs_soi.ty2023.table_1_1", 2023, *item)
+                for item in control.items()
+            ),
+        ]
+    )
+    specs = {spec.name: spec for spec in registry.specs}
+    bands = _band_specs(registry)
+    state_name = "irs_soi.ty2022.historic_table_2.state_broad.co.all."
+    for measure, published, column in (
+        ("return_count", CO_2022_TOTAL_RETURNS, 0),
+        ("adjusted_gross_income", CO_2022_TOTAL_AGI, 1),
+    ):
+        assert f"irs_soi.ty2022.historic_table_2.us.all.{measure}" not in specs
+        national = specs[f"irs_soi.ty2023.table_1_1.all.{measure}"]
+        assert national.value == control[measure]
+        factor = control[measure] / own[measure]
+        total = specs[state_name + measure]
+        assert total.value == pytest.approx(published * factor, rel=1e-12)
+        assert total.metadata[PARENT_KEY] == national.name
+        assert total.metadata["uprating_to_period"] == "2023"
+        partition = sum(values[column] for values in CO_2023.values())
+        for band in BINDING_BANDS:
+            spec = bands[_co_name(band, measure)]
+            share = CO_2023[band][column] / partition
+            assert spec.value == pytest.approx(published * factor * share, rel=1e-12)
+            # The band takes its parent's period keys: the national control.
+            assert spec.metadata["uprating_to_period"] == "2023"
+            assert spec.metadata["uprating_index"] == f"national_control_{measure}"
+            assert spec.metadata["uprating_index_source_record_id"] == national.name
+
+    cbo = (
+        _cbo_agi_fact(2022, 14_000_000_000_000),
+        _cbo_agi_fact(2023, 15_000_000_000_000),
+        _cbo_agi_fact(2024, 16_000_000_000_000),
+    )
+    aged = {
+        spec.name: spec
+        for spec in age_us_dollar_targets(registry, cbo, target_period=2024).specs
+    }
+    # One link, 2023 to 2024: the state total is at its control's period.
+    link = 16 / 15
+    factor = control["adjusted_gross_income"] / own["adjusted_gross_income"]
+    total = aged[state_name + "adjusted_gross_income"]
+    national = aged["irs_soi.ty2023.table_1_1.all.adjusted_gross_income"]
+    assert float(total.metadata["aging_factor"]) == pytest.approx(link, rel=1e-12)
+    assert total.value == pytest.approx(CO_2022_TOTAL_AGI * factor * link, rel=1e-12)
+    assert national.value == pytest.approx(16.2e12 * link, rel=1e-12)
+    for band in BINDING_BANDS:
+        agi = aged[_co_name(band, "adjusted_gross_income")]
+        assert agi.value / total.value == pytest.approx(
+            _co_share(band, "adjusted_gross_income"), rel=1e-12
         )
 
 
@@ -745,43 +873,55 @@ def test_reemissions_follow_the_one_fact_per_record_id_rule() -> None:
 
 def test_bands_are_shares_of_the_state_total_the_registry_binds() -> None:
     """Two same-period Colorado totals with one selection key but different
-    record ids and values (the second is twice the first): latest-vintage
-    selection binds one of them, and in either feed order every band is a
-    share of the one that binds, with the share it records."""
+    record ids. With different values (the second is twice the first) the
+    selection refuses in either feed order: nothing says which level the
+    bands follow. With one value the total of the smaller id binds in either
+    feed order, and every band is a share of it, with the share it records."""
+    from microcosm.build.us_runtime import fiscal_targets
+
     totals = _totals("CO", 2022, CO_2022_TOTAL_RETURNS, CO_2022_TOTAL_AGI)
-    doubled = []
-    for fact in totals:
-        twin_id = f"{fact['lineage']['source_record_id']}_restated"
-        doubled.append(
-            {
-                **fact,
-                "value": 2 * fact["value"],
-                "lineage": {"source_record_id": twin_id},
-                "aggregate_fact_key": f"{fact['aggregate_fact_key']}_restated",
-                "semantic_fact_key": f"{fact['semantic_fact_key']}_restated",
-                "legacy_fact_key": f"{fact['legacy_fact_key']}_restated",
-            }
-        )
-    facts = [*_partition("CO", 2023, CO_2023), *totals, *doubled]
-    bound_controls = set()
-    for ordering in (facts, list(reversed(facts))):
+
+    def restated(factor: int) -> list[dict]:
+        twins = []
+        for fact in totals:
+            twin_id = f"{fact['lineage']['source_record_id']}_restated"
+            twins.append(
+                {
+                    **fact,
+                    "value": factor * fact["value"],
+                    "lineage": {"source_record_id": twin_id},
+                    "aggregate_fact_key": f"{fact['aggregate_fact_key']}_restated",
+                    "semantic_fact_key": f"{fact['semantic_fact_key']}_restated",
+                    "legacy_fact_key": f"{fact['legacy_fact_key']}_restated",
+                }
+            )
+        return twins
+
+    partition = _partition("CO", 2023, CO_2023)
+    doubled = [*partition, *totals, *restated(2)]
+    for ordering in (doubled, list(reversed(doubled))):
+        with pytest.raises(fiscal_targets.ConflictingLatestFactsError):
+            _compile(ordering)
+
+    copied = [*partition, *totals, *restated(1)]
+    for ordering in (copied, list(reversed(copied))):
         registry = _compile(ordering)
         bound = {
             spec.metadata["ledger_source_record_id"]: spec
             for spec in registry.specs
             if ".state_broad." in spec.name
         }
-        assert len(bound) == 2  # one total per measure binds
+        # One total per measure binds, and feed order does not choose it.
+        assert set(bound) == {fact["lineage"]["source_record_id"] for fact in totals}
         bands = _band_specs(registry)
         assert len(bands) == len(BINDING_BANDS) * len(MEASURES)
         for spec in bands.values():
             control = bound[spec.metadata["uprating_index_source_record_id"]]
+            assert spec.metadata[PARENT_KEY] == control.name
+            band, measure = spec.name.split(".")[-2:]
             assert spec.value / control.value == pytest.approx(
-                float(spec.metadata["state_agi_band_share"]), rel=1e-12
+                _co_share(band, measure), rel=1e-12
             )
-        bound_controls |= set(bound)
-    # The two orders bind different twins, so the check covered both values.
-    assert len(bound_controls) == 4
 
 
 def test_an_excluded_state_total_anchors_no_bands(monkeypatch) -> None:
@@ -842,10 +982,10 @@ def test_the_exclusion_guard_sees_only_the_chosen_band_vintage(monkeypatch) -> N
 
 def test_two_bound_state_totals_for_one_measure_are_refused() -> None:
     """A second state_broad record set for Colorado binds its own AGI total
-    beside the first; the bands then have two candidate controls, and the
+    beside the first; the bands then have two candidate parents, and the
     compile refuses rather than choose one."""
     restated = "irs_soi.ty2022.historic_table_2.state_broad.co_restated"
-    with pytest.raises(ValueError, match="Two state totals bind"):
+    with pytest.raises(ValueError, match="Two all-returns rows bind for state 08"):
         _compile(
             [
                 *_partition("CO", 2023, CO_2023),
@@ -861,11 +1001,11 @@ def test_two_bound_state_totals_for_one_measure_are_refused() -> None:
         )
 
 
-def test_only_a_state_level_all_returns_total_is_a_control() -> None:
-    """The control filters, checked directly on the bound Colorado AGI total:
-    the same spec stops being a control when it is a filing-status slice, an
+def test_only_a_state_level_all_returns_total_is_a_parent() -> None:
+    """The parent filters, checked directly on the bound Colorado AGI total:
+    the same spec stops being a parent when it is a filing-status slice, an
     AGI band, another return universe, a congressional district, or outside
-    the state_broad record sets."""
+    the Historic Table 2 record sets."""
     from microcosm.build.us_runtime import fiscal_targets
     from microcosm.calibrate import TargetRegistry
 
@@ -881,13 +1021,16 @@ def test_only_a_state_level_all_returns_total_is_a_control() -> None:
         if spec.name.endswith("state_broad.co.all.adjusted_gross_income")
     )
 
+    parent = ("state", "historic_table_2", "adjusted_gross_income", "")
+
     def controls(**metadata):
         variant = replace(total, metadata={**total.metadata, **metadata})
-        return fiscal_targets._soi_state_agi_band_controls(
-            TargetRegistry([variant], country="us")
+        _rows, totals = fiscal_targets._soi_rows_and_totals(
+            TargetRegistry([variant], country="us").specs
         )
+        return {key: held for key, held in totals.items() if key == parent}
 
-    assert set(controls()) == {("08", "adjusted_gross_income")}
+    assert set(controls()) == {parent}
     for decoy in (
         {"filing_status": "Single"},
         {"agi_lower_bound": "1000000.0"},
@@ -1146,9 +1289,19 @@ def pinned_feed_registry():
 
 def test_pinned_feed_binds_every_state_band_from_ty2023(pinned_feed_registry) -> None:
     """51 states x 4 bands x 2 measures, all TY2023, each an exact share of
-    its bound state total after aging; Colorado's $1M+ rows pinned."""
-    _, registry = pinned_feed_registry
+    its bound state total after aging; Colorado's $1M+ rows pinned.
+
+    Since decision 2 of microcosm#1760 the state total that binds is the
+    published Historic Table 2 total times one national factor: the Table 1.1
+    national row over the Historic Table 2 US total. Since the move of the
+    SOI state rows to tax year 2023 (microcosm#1760) the state total, the US
+    total and the bands are all of TY2023. A band is a share of the state
+    total."""
+    facts, registry = pinned_feed_registry
+    from microcosm.build.us_runtime import fiscal_targets
+
     bands = _band_specs(registry)
+    published = fiscal_targets._soi_state_agi_band_rows(facts)
     totals = {
         (spec.metadata["state_fips"], spec.metadata["source_measure_id"]): spec
         for spec in registry.specs
@@ -1165,25 +1318,42 @@ def test_pinned_feed_binds_every_state_band_from_ty2023(pinned_feed_registry) ->
     assert {name.split(".")[5] for name in bands} == set(BINDING_BANDS)
     for spec in bands.values():
         key = (spec.metadata["state_fips"], spec.metadata["source_measure_id"])
-        assert (
-            spec.metadata["uprating_index_source_record_id"]
-            == (totals[key].metadata["ledger_source_record_id"])
-        )
-        assert spec.value / totals[key].value == pytest.approx(
-            float(spec.metadata["state_agi_band_share"]), rel=1e-12
+        parent = totals[key]
+        # A band takes its parent's period keys: the parent's national control.
+        assert spec.metadata[PARENT_KEY] == parent.name
+        for name in ("uprating_index", "uprating_index_source_record_id"):
+            assert spec.metadata[name] == parent.metadata[name]
+        group = (*key, *fiscal_targets._state_agi_band_vintage(spec.metadata))
+        tiling = fiscal_targets._state_agi_band_tiling(group, published[group])
+        partition = math.fsum(value for _lower, _upper, value in tiling.values())
+        assert spec.value / parent.value == pytest.approx(
+            float(spec.metadata[VALUE_BEFORE_KEY]) / partition, rel=1e-12
         )
 
     top = bands[_co_name("1m_plus", "adjusted_gross_income")]
     share = 47_266_883_000 / sum(agi for _, agi in CO_2023.values())
-    assert float(top.metadata["state_agi_band_share"]) == pytest.approx(
+    assert top.value / totals[("08", "adjusted_gross_income")].value == pytest.approx(
         share, rel=1e-12
     )
+    national = {
+        measure: float(totals[("08", measure)].metadata["uprating_factor"])
+        for measure in MEASURES
+    }
+    assert national == {
+        "return_count": pytest.approx(1.004083, abs=5e-7),
+        "adjusted_gross_income": pytest.approx(1.003409, abs=5e-7),
+    }
     assert top.value == pytest.approx(
-        CO_2022_TOTAL_AGI * share * float(top.metadata["aging_factor"]), rel=1e-12
+        CO_2023_TOTAL_AGI
+        * national["adjusted_gross_income"]
+        * share
+        * float(top.metadata["aging_factor"]),
+        rel=1e-12,
     )
     top_returns = bands[_co_name("1m_plus", "return_count")]
     assert top_returns.value == pytest.approx(
-        CO_2022_TOTAL_RETURNS
+        CO_2023_TOTAL_RETURNS
+        * national["return_count"]
         * 15_610
         / sum(returns for returns, _ in CO_2023.values()),
         rel=1e-12,

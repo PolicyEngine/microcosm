@@ -7,7 +7,7 @@ from dataclasses import fields, is_dataclass
 
 import pytest
 
-from microcosm.build.spec_engine import ResourceKind, load_bundle
+from microcosm.build.spec_engine import ResourceKind
 from microcosm.build.spec_engine.canonical import canonical_json_bytes
 from microcosm.build.spec_engine.imputation_semantics import (
     derive_primary_effective_predictor_tuples,
@@ -40,6 +40,7 @@ from microcosm.build.us_runtime.us_late_producer_registry import (
     CANONICAL_US_LATE_TRANSFER_GROUPS,
     us_late_producer_schedule_receipt,
 )
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
 
 def _json_ready(value: object) -> object:
@@ -58,7 +59,7 @@ def _json_ready(value: object) -> object:
 
 @pytest.fixture(scope="module")
 def us_domains() -> dict[str, dict[str, object]]:
-    spec = load_bundle("us")
+    spec = packaged_bundle("us")
     result = {
         kind.value: spec.domain(kind).to_wire()
         for kind in (
@@ -98,7 +99,7 @@ def test_imputation_projector_matches_live_plans_and_graph_receipts(
     for key, expected in live.items():
         assert canonical_json_bytes(projected[key]) == canonical_json_bytes(expected)
     assert projected["late_producer_schedule_receipt"]["schedule_sha256"] == (
-        "9f06e7710b13fa858aa73f5ac1af4424bc6bc5bd579e6a9e22933c4281207bbb"
+        '35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708'
     )
     assert projected["overlap_ownership"]["sha256"] == (
         "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356"
@@ -119,7 +120,7 @@ def test_imputation_projector_matches_live_primary_chain(
         "checkpoint_schema_version": PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION,
     }
     tuples = derive_primary_effective_predictor_tuples(us_domains["imputation"])
-    assert len(tuples) == 64
+    assert len(tuples) == 65
     preceding: list[str] = []
     for row, target in zip(tuples, PRIMARY_QRF_TARGET_ORDER, strict=True):
         assert row["target"] == target

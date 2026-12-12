@@ -4,8 +4,8 @@
   "policy": "Take-up contract inventory for PolicyEngine-US take-up flags. Each program records the engine facts a test asserts against the installed policyengine-us (entity, default, engine_class) and the curated populace treatment (seed / rate_unsourced / model_simulated / out_of_scope / near_universal) with its administrative rate provenance. The engine facts are derived, not remembered: PolicyEngineUSEngine.take_up_contract() recomputes them from engine metadata and test_us_take_up_contract.py fails when a checked-in engine fact drifts from the pinned engine (same doctrine as the #301 formula-owned guard). populace issue #312.",
   "asserted_engine": {
     "package": "policyengine-us",
-    "constraint": ">=2.145.3,<3",
-    "inventory_built_against": "2.145.3",
+    "constraint": ">=2.180.7,<3",
+    "inventory_built_against": "2.180.7",
     "note": "engine_class, entity, value_type, and default below are asserted against the installed engine by test. inventory_built_against records the version the curated treatments were reviewed against; the pin constraint is the contract the build honors."
   },
   "doctrine": {
@@ -252,6 +252,24 @@
       "engine_state_note": "As of pinned 2.2.1 the engine carries NO aca_take_up_seed and no formula on this flag, so by pure engine facts it is data_seeded, not model_simulated. The spec anticipated PE-US #76's model-side take-up migration (aca_take_up_seed); that migration has NOT landed in the pinned engine. Microcosm already carries a native ACA take-up stage in source_stages.json (assign_binary_from_rate + calibrate_binary_assignment anchored on reported Marketplace coverage). This issue does not touch ACA flag-seeding per its scope boundary; the engine-vs-spec discrepancy is flagged for the ACA workstream and #313."
     },
     {
+      "variable": "takes_up_unsubsidized_aca_marketplace",
+      "engine_class": "data_seeded",
+      "entity": "tax_unit",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "count_calibrated",
+      "consumed_via": "enrolls_in_aca_marketplace and person_receives_aca",
+      "calibration": {
+        "anchor": "reported_has_unsubsidized_marketplace_health_coverage_at_interview",
+        "targets": ["cms_aca_unsubsidized_consumers_by_state"],
+        "fact_family": "cms_aca.oep2024.state_marketplace.*.unsubsidized_consumers (qhp_consumers - aptc_consumers from pinned cms_aca_oep_2024_fpl_bands.json)",
+        "semantics": "CMS 2024 OEP State-Level Public Use File unsubsidized QHP plan selections (QHP_Cnsmr - APTC_Cnsmr = 1,702,461 nationally across 51 jurisdictions), anchored on ASEC NOW_MRKUN == 1 reporters over is_aca_marketplace_enrollee & ~(aca_ptc_before_filing_gate > 0) and calibrated per state within aca_marketplace_inputs."
+      },
+      "rate": {"status": "no_administrative_rate_exists"},
+      "scope_owner": "aca_marketplace_inputs source stage (policyengine-us 2.180.7 PR A2 unsubsidized Marketplace take-up)",
+      "notes": "Decouples full-price unsubsidized Marketplace enrollment from subsidized PTC take-up so off-domain $0-PTC tax units are not billed full unsubsidized SLCSP in marketplace_net_premium while preserving exact CMS 2024 OEP unsubsidized plan selections (1,702,461). Enforces monotonicity takes_up_aca_if_eligible |= takes_up_unsubsidized_aca_marketplace without perturbing on-domain 2024 APTC recipients."
+    },
+    {
       "variable": "takes_up_ca_premium_subsidy_if_eligible",
       "engine_class": "data_seeded",
       "entity": "tax_unit",
@@ -286,6 +304,28 @@
       "rate": {"status": "no_source"},
       "followup": "Source a New Mexico Premium Assistance participation rate or enrollment-count authority before assigning this flag below the engine default.",
       "notes": "PolicyEngine-US added this input leaf to gate assigned New Mexico Premium Assistance. No reviewed Microcosm source supplies its participation, so it remains at the disclosed default rather than receiving an invented rate."
+    },
+    {
+      "variable": "takes_up_nm_puente_health_if_eligible",
+      "engine_class": "model_simulated",
+      "entity": "tax_unit",
+      "value_type": "bool",
+      "default": false,
+      "populace_treatment": "model_simulated",
+      "consumed_via": "assigned_nm_puente_health_premium_assistance",
+      "rate": {"status": "model_simulated_delegates_to_effective_takes_up_aca"},
+      "notes": "PolicyEngine-US 2.180.7 computes takes_up_nm_puente_health_if_eligible via a formula delegating to effective_takes_up_aca. Microcosm must not seed it."
+    },
+    {
+      "variable": "takes_up_ri_rimap_if_eligible",
+      "engine_class": "model_simulated",
+      "entity": "tax_unit",
+      "value_type": "bool",
+      "default": false,
+      "populace_treatment": "model_simulated",
+      "consumed_via": "assigned_ri_rimap",
+      "rate": {"status": "model_simulated_delegates_to_effective_takes_up_aca"},
+      "notes": "PolicyEngine-US 2.180.7 computes takes_up_ri_rimap_if_eligible via a formula delegating to effective_takes_up_aca. Microcosm must not seed it."
     },
     {
       "variable": "takes_up_ak_permanent_fund_dividend_if_eligible",

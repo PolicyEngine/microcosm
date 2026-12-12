@@ -283,6 +283,31 @@ def test_an_annual_build_folder_passes_the_release_contract(
     )
 
 
+def test_an_annual_build_carries_its_base_build_s_certification_record(
+    release_dir, artifact_root
+):
+    """An annual build carries its national base build's files byte for
+    byte, the shared certification record among them (tracker task 7b · 6).
+    The record certifies the base build, and the national release's contract
+    checked it there, so the annual release's contract does not refuse it."""
+    from test_support.microcosm_data.release_certification import (
+        write_us_release_certification,
+    )
+
+    national = national_build_folder(release_dir, artifact_root)
+    write_us_release_certification(national)
+    annual = annual_build_folder_of(national, artifact_root)
+
+    assert (annual / "release_certification.json").read_bytes() == (
+        national / "release_certification.json"
+    ).read_bytes()
+    try:
+        failures = validate_release_dir(annual, artifact_root=artifact_root)
+    except ReleaseContractError as refusal:
+        failures = refusal.failures
+    assert failures == []
+
+
 def test_an_annual_build_of_a_moved_build_keeps_its_dataset_file_name(
     release_dir, artifact_root
 ):
@@ -477,3 +502,26 @@ def test_an_annual_build_declares_its_dataset_files(
     assert file_name in failures
     expected = "populace_us_2024.h5" if artifact == "microcosm_us_2024" else current
     assert expected in failures
+
+
+def test_an_annual_build_s_record_of_its_own_checks_is_not_an_inherited_claim():
+    """The annual assembler runs the build checks and records them under the
+    annual build (microcosm.data.build_checks), so the record differs from
+    its base build's, or the base has none; it is the annual build's own
+    field, not a claim it carries from its base."""
+    from microcosm.data.annual_projections import inherited_build_claims
+
+    base = {"release": "base", "build": "b1", "dataset": {"sha256": "a" * 64}}
+    annual_record = {
+        "schema_version": 1,
+        "build": "a1",
+        "command": "tools/assemble_us_annual_release_dir.py",
+        "overrides": [],
+    }
+    annual = {**base, "release": "annual", "build": "a1", "build_checks": annual_record}
+    base_record = {**annual_record, "build": "b1", "command": "tools/x.py"}
+
+    assert inherited_build_claims(annual) == inherited_build_claims(base)
+    assert inherited_build_claims(annual) == inherited_build_claims(
+        {**base, "build_checks": base_record}
+    )

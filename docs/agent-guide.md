@@ -12,6 +12,30 @@ the PEP 420 namespace `microcosm.<x>`: `frame`, `fit`, `calibrate`, `build`,
 `data`. There is no top-level `microcosm` package directory — never add an
 `__init__.py` to the namespace root.
 
+## Check for related work first
+
+Before you start a model change, a source or calibration fix, or an analysis that uses a build,
+search PolicyEngine's open and recent issues and PRs for the same program, source or code:
+
+```bash
+gh search issues --owner PolicyEngine "<program, source or stage>" --limit 30
+gh search prs --owner PolicyEngine "<program, source or stage>" --limit 30
+```
+
+Search the program's name, the source (for example SIPP, SCF or ASEC), and the stages and
+variables you plan to change. Search the whole organization, not only this repository: an
+estimate of the same policy can live in policyengine-us or policyengine-app-v2. Check team
+Slack threads and meeting notes where you can reach them.
+
+When a colleague's work estimates the same policy or changes the same stage:
+
+- Tell the person you work for before you start.
+- Agree with the colleague, on their PR or in Slack, who owns which piece.
+- Use the same Microcosm build and policyengine-us version before either estimate goes out.
+
+Avoiding a merge conflict is not enough. Two PolicyEngine numbers for one policy confuse
+readers, even when the code merges cleanly.
+
 ## Commands
 
 UK builds write and stage their graph's Orrery inputs (the compiler schema,
@@ -30,6 +54,7 @@ uv sync --all-packages   # set up the whole workspace
 uv sync --all-packages --locked --extra us  # US engine environment
 uv sync --all-packages --locked --extra uk  # UK engine environment
 bash tools/run_engine_free_tests.sh  # complete engine-free test category
+bash tools/run_engine_free_tests.sh 2  # the files of engine-free's CI shard 2
 uv run pytest <path>     # focused test while developing
 uv run ruff check .      # lint
 ```
@@ -56,10 +81,11 @@ unless every other job passed, or skipped because `select-countries` succeeded
 and reported `false` for its country, or skipped because it runs after merge
 and the run's event (`GITHUB_EVENT_NAME`) is not a push. A skipped matrix job
 reports under its unexpanded name, so a ruleset cannot require `engine-us` or
-`engine-uk` by name. The ruleset also names each other check that runs on
-every pull request: `lint`, `wheels`, `select-countries`, `installed-emitter`
-and both `engine-free` legs. When `engine-free`'s matrix changes, change the
-ruleset too, because a leg's check name holds its Python version.
+`engine-uk` by name. The ruleset also names `lint`, `wheels`,
+`select-countries` and `installed-emitter`, and the two legs of `engine-free`
+shard 1, `engine-free (3.13, 1)` and `engine-free (3.14, 1)`, which run the
+plan's own tests. It leaves the other `engine-free` shards to `ci`. When `engine-free`'s matrix changes, change the
+ruleset too, because a leg's check name holds its Python version and shard.
 
 The workflow runs on a pull request only when it targets `main`. Retargeting a
 pull request to `main` starts no run, because GitHub reports a base change as
@@ -89,6 +115,7 @@ and refuses:
   `needs` context;
 - a `select-countries` job that doesn't publish the outputs its `plan` step
   writes;
+- a sharded job whose matrix `shard` list is not 1 to its shard count;
 - `continue-on-error` on any job or step, a step `if` other than `always()`,
   `success()` or `!cancelled()`, and a job-level `name`;
 - a workflow `defaults` other than `run: shell: bash`, a job-level `defaults`
@@ -96,9 +123,10 @@ and refuses:
   `bash -eo pipefail`, so a pipe cannot hide a failed command.
 
 The plan's tests in `test_ci_test_plan.py` run the same checks and test the
-code `ci` runs. The ruleset reads `engine-free` without `ci`, so those tests
-stay in that job, and `tools/ci_test_plan.py verify` refuses a plan that moves
-them out. After editing the workflow, run
+code `ci` runs. The ruleset reads `engine-free`'s
+shard 1 legs without `ci`, so those tests stay in that job, where the split
+always puts them in shard 1, and `tools/ci_test_plan.py verify` refuses a plan
+that moves them out. After editing the workflow, run
 `uv run python tools/ci_test_plan.py verify-workflow`. A pull request's run
 takes the workflow and the plan from the pull request's own merge with `main`,
 so a pull request that rewrites them can pass itself, and review has to catch
@@ -112,10 +140,46 @@ optional timing category. Shell scripts, Python executors, and pytest collection
 must query that module; they must not maintain another directory, job, category,
 or country mapping.
 
+`engine-free`, `engine-us` and `engine-uk` split their test files across
+shards: 6, 8 and 3 legs for each Python version (`SHARD_COUNTS` in
+`tools/ci_test_plan.py`). The leg with matrix value `shard: <i>` runs the files
+`tools/ci_test_plan.py list-job <job> --shard <i>` prints. Each file goes whole
+to one shard: files go in order of their recorded seconds, the most first, each
+to the shard whose files have the fewest seconds so far. The seconds come from
+`tools/ci_test_file_seconds.json`, and a file the table lacks counts as its
+job's median recorded file, or as one second when the table records none of the
+job's files. `test_ci_test_plan.py` always goes to shard 1. Before it lists a
+shard's files, `list-job` refuses unless the shards together run each of the
+job's files exactly once and no other file (`shard_assignment_errors`, which
+`verify` also runs), so every leg checks the whole split, as policyengine-us's
+`check_plan` does. No job reads the legs' results beyond their pass or fail:
+`ci` fails unless every leg passed, and each leg's pytest exit code covers its
+tests. Each leg's runner passes pytest `--junitxml`, which writes below
+`test-reports/` each test's seconds, and the leg uploads that directory, even
+when a test failed. To refresh the table from a run's reports:
+
+```bash
+gh run download <run id> --pattern '*-shard-*-python-*' --dir shard-reports
+python3 tools/ci_test_plan.py record-file-seconds shard-reports
+```
+
+`record-file-seconds` finds each test case's file from the class name pytest
+writes, the node ID's path with dots for slashes, as policyengine-us's
+`file_of` does.
+
 Each ordinary behavioral job has a Python 3.13/3.14 matrix and reports the 25
-slowest tests. The engine-free job installs no country extra, always runs every
-engine-free test, and distributes files across two pytest workers with
-`--dist loadfile`.
+slowest tests. The engine-free job installs no country extra, runs every
+engine-free test across its shards, and distributes each shard's files across
+four pytest workers (the
+runner's four vCPUs) with `--dist loadfile`. It passes
+`--freeze-objects-between-files` (`test_support.freeze_objects_between_files`,
+which the root `conftest.py` registers): each test file starts by collecting
+garbage and freezing every object still alive (`gc.freeze()`), so a full
+`gc.collect()` during the file scans only what the file created rather than the
+roughly 2.7 million objects a worker holds after collecting the tests, mostly
+packaged country specs. While the option is on, `gc.get_referrers()` and
+`gc.get_objects()` unfreeze every object before they list, so a test that asks
+what still refers to an object also sees caches created before its file.
 Changed-file selection only controls the more resource-intensive country jobs.
 A documentation-only pull request selects neither country; a US-only or UK-only
 pull request selects that country; shared, mixed, unknown, or empty changed-path
@@ -129,9 +193,16 @@ The UK integration job follows the same UK selection as the ordinary UK engine
 job.
 
 The US engine job runs contract and scenario categories in small pytest
-processes with at most two processes active at once, then runs each complete
-workflow module in its own fresh pytest process with at most two processes
-active at once. Process exit releases country-engine state after every workflow
+processes and each complete workflow module in its own fresh pytest process,
+with at most two processes active at once. Its runner
+(`tools/run_engine_test_categories.py`) starts them in order of their expected
+seconds (`expected_file_seconds` in `tools/ci_test_plan.py`), the longest
+first, so a long workflow file runs beside the rest rather than after them;
+after a process fails it starts no other. A workflow module of many slow tests
+sets a floor under its shard's time, so split one that takes much longer than
+the others into files a shard can run side by side, as
+`test_us_post_export_scoring*.py`, `test_us_acs_local_materialize*_chunks.py`
+and `test_us_jct_reform_batches_part_*.py` are. Process exit releases country-engine state after every workflow
 file rather than retaining it across the suite. The UK engine job and UK
 integration job remain serial. Shell orchestration lives in versioned scripts
 under `tools/`; the workflow invokes those scripts directly. Country jobs
@@ -230,7 +301,9 @@ remain independent and can finish validating their merged changes.
 Every workflow job sets `timeout-minutes` (at least 1.5 times its slowest
 observed successful run) so a hung job releases its runner from the
 organization's shared pool; raise a job's cap when its suite legitimately
-grows past it.
+grows past it. A job with no observed run yet, such as a newly sharded job,
+starts at about 1.5 times its expected leg, and the workflow's comment says how
+that was estimated.
 Every workflow job runs on `ubuntu-24.04`, and the workflow sets
 `UV_MANAGED_PYTHON=1`, so uv downloads its own Python and never takes the
 image's. Move every job to a newer image in one pull request.
@@ -241,6 +314,11 @@ re-read on every call. A test that patches something the loader itself runs and
 then loads a packaged spec by code must call
 `country_spec._load_packaged_country_spec.cache_clear()` before and after that
 load, or it silently receives the spec an earlier test cached.
+`spec_engine.load_bundle` has no such cache and takes about a minute for the
+US bundle, so a test that only reads a packaged bundle takes it from
+`test_support.microcosm_build.packaged_bundles.packaged_bundle("<code>")`,
+which loads each one once per pytest process. Tests about loading, or that
+need an independently loaded object, call `load_bundle` directly.
 
 Git exports an absolute `GIT_DIR` to the hooks, `rebase --exec` commands and
 shell aliases it runs in a linked worktree, and `GIT_DIR` outranks `-C` and the
@@ -395,10 +473,14 @@ call to the same command with `--promote`, and withdrawing one is
 its `withdrawn` flag through the same release writer. Each US builder writes its build to
 `releases/<release>/`, except the national builder, whose build has no tier:
 it builds into `<out>/build/` and stops at `<out>/build_record.json`, printing
-the commands that certify the build. `tools/certify_us_national_build.py`
+the commands that certify the build. `tools/certify_build.py`
 chooses the tier (certified, or `--evidence-release`), runs the release's
 post-export checks, places the build in that tier's release directory, writes
-the manifests and prints both commands (microcosm#1585 item 11). The ACS
+the manifests and prints both commands (microcosm#1585 item 11). On a UK
+national build, in the folder `tools/run_uk_cut.py` builds it in, the same
+command runs the UK certification and then assembles the release directory.
+Both countries' release directories carry the same `release_certification.json`
+(kind `microcosm_release_certification`). The ACS
 package stage prints both commands itself.
 A spec country's transport build (BE's releases) goes through
 `tools/assemble_spec_release_dir.py`, which reads the build's `--out` folder,
@@ -421,12 +503,22 @@ in-memory client (`client.release_requests`), which applies them to
 release, dry-run it with `tools/dry_run_us_release_gates.py` (or the release
 tool's `--dry-run-gates-report`). It replays the release's own input stages and
 grades every waiver register on the staged frame before the solve; see README
-"Dry-running the release's registers". Publication also refuses a
-release whose build recorded staging telemetry that never reached its repo
-(`--allow-missing-staging` overrides); a build that declared `--no-staging`
-publishes without the flag. `tools/run_uk_cut.py`
-([uk-cut-anyone.md](uk-cut-anyone.md)) runs a UK national cut's steps in
-order from one checkout, each skipped once its outputs exist and verify. It
+"Dry-running the release's registers". The step that finishes a build
+(US certification, or the UK assemblers) refuses a build that recorded staging
+telemetry that never reached its repo (that step's `--allow-missing-staging`
+overrides, and the build manifest records it); a build that declared
+`--no-staging` needs no flag. Upload takes `--allow-missing-staging` and
+`--allow-incomplete-reform-validation` only for a build without that record
+(one made before builds recorded their checks, or a US certification whose
+final checks refused it after scoring, which keeps its manifests).
+`tools/run_uk_cut.py`
+([national-build-runbook.md](national-build-runbook.md)) runs a UK national cut's steps in
+order from one checkout, each skipped once its outputs exist and verify.
+After the comparison with the reference it scores HMRC's ready-reckoner
+changes on the candidate (`tools/validate_uk_reforms.py`, reforms in
+`microcosm/build/uk/hmrc_ready_reckoner_reforms.json`) into
+`reform_validation.json`, which certification schema 4 requires complete and
+the assembled release carries. It
 fetches each input by its pin; the three conditioned atomic-area supports
 come from `policyengine/microcosm-uk-build-inputs`, under the sha256 of their
 `sources.yaml` pins. Its `dense-spine` command builds only the dense line's
@@ -459,7 +551,8 @@ offline, and leaves publication to Max.
 `route_a.sh --sample` builds no base: it draws a household sample of the base
 H5 `SAMPLE_BASE_H5` names (`SAMPLE_BASE_SHA` pins it) and builds the release
 on it with `--sample-receipt`, without staging and with every stage stopped
-above 28 GiB of memory, then stops at the build record with
+at the memory budget (24 GiB on a 32 GiB machine by default), then stops at
+the build record with
 `ROUTE_A_SAMPLED.json`. The build's ID begins `populace-us-2024-sample-`, as
 the release requires of a sample build. Certification refuses such a build.
 To check that a change leaves the 5% national run's outputs byte-identical,
@@ -469,7 +562,13 @@ with `tools/compare_us_sample_builds.py`. Running it starts two data builds,
 so it needs the operator's go-ahead; see the runbook's "Comparing two
 commits".
 
-The US fiscal-refresh builder scores its written H5 in household batches,
+The US fiscal-refresh builder compiles its targets, and its export audit
+the export's, and runs its five population-wide input runs in the shared
+worker pool when the machine has room, unless
+`MICROCOSM_BUILD_ENGINE_WORKERS=serial` (see [the release build
+rule](us-release-build-rule.md#target-compilation-in-the-worker-pool) and
+[its input runs](us-release-build-rule.md#input-runs-in-the-worker-pool)).
+It scores its written H5 in household batches,
 with the reform passes in the shared worker pool unless
 `MICROCOSM_POST_EXPORT_WORKERS=serial`
 (see [the release build rule](us-release-build-rule.md#post-export-scoring)).
@@ -498,6 +597,29 @@ includes PolicyEngine/policyengine-us#10106, which falls back to the earliest
 input year, so the holdout now reports payers. A Part with no weighted payer
 never reports a Trustees comparison. It is held out the same way: no
 calibration row, no release refusal.
+It also writes `us_snap_caseload_composition_holdout.json`: the SPM units
+receiving SNAP, split by whether they pass the federal gross and net income
+tests and the federal resource test, and take-up among eligible units,
+nationally and by state at the release's weights (microcosm#647). A unit is
+eligible on its December `is_snap_eligible` and receives when its annual
+`snap` is also positive: policyengine-core reports a monthly true-or-false
+variable for a year as its December value. A unit failing an income test and
+the resource test counts under income, as in USDA's shares. Persons are the
+unit's `snap_unit_size`, which leaves out the members SNAP excludes. Each
+unit's state and weight are the engine's own for the unit
+(`spm_unit_state_fips` and the weights on the result), never a household
+value mapped to its units, which shares the value out by head count. Units
+with `receives_snap`, the survey report the take-up stage anchors on, are
+split into those receiving, those eligible with no benefit and those the
+engine finds not eligible. The report lists
+the states where the share of eligible units carrying
+`takes_up_snap_if_eligible`, or receiving, reaches 0.999; the take-up stage's
+own diagnostic measures saturation at pre-calibration weights. The national
+shares sit beside USDA's estimates in its 2026 proposed rule on categorical
+eligibility (91 FR 72454, at 72457 and 72459): 5.4% of participating
+households above an income limit and 11.5% above the resource limit alone. It
+is held out the same way: no calibration row, no take-up input, no release
+refusal.
 It also writes `us_population_structure_holdout.json` from the written H5
 alone (no engine): marital status of people 65+ by sex (ACS 2024 B12002),
 people 65+ living alone (ACS 2024 B09021), people receiving Social Security in
@@ -513,7 +635,7 @@ Before a release rerun, run the small-H5 guard sweep described in
 That fixture check is separate from full-export timing and release
 certification.
 A US national build stops before its post-export checks; certify it with
-`tools/certify_us_national_build.py <out>` only when it is to be published
+`tools/certify_build.py <out>` only when it is to be published
 (the release build rule's
 [Build, then certify](us-release-build-rule.md#build-then-certify)). A build
 has no tier: certification chooses it, and `--evidence-release` with an owner
@@ -607,16 +729,10 @@ worked-last-year inputs on every final person row and binds that verdict to
 the H5 hash. ACS staging checks its preserved ASEC donor before acquisition;
 historical donors and staging files missing these inputs must be rebuilt
 through the exact ASEC restoration/fiscal carry and native ACS mapping.
-The one reviewed exception is the County Files proof of concept
-(microcosm#922): `tools/patch_us_acs_donor_columns.py` writes a patched copy of
-766b7c7's donor, with the three work columns restored from the pinned ASEC
-person files by source year and `PERIDNUM`, and a receipt (and, when asked, a
-build-folder release manifest for the copy, for `--donor-release-manifest`),
-and the staging builder's
-`--allow-default-donor-column COLUMN=REASON` accepts named all-default donor
-columns and records each one in the staging summary. Neither changes a
-default. Both are temporary for the County Files proof of concept
-(microcosm#1647; removal tracked in microcosm#1661): do not use them for the
+The staging builder's `--allow-default-donor-column COLUMN=REASON` accepts
+named all-default donor columns and records each one in the staging summary;
+it changes no default. It is temporary, from the County Files proof of concept
+(microcosm#1647; removal tracked in microcosm#1661): do not use it for the
 final County Files build, whose donor is a new national build.
 US household ladders carry both `county_fips` (2020 counties for the locked
 policyengine-us rules) and `county_fips_2023` (3,144 county-equivalents for
@@ -627,6 +743,21 @@ choose the 2023 column explicitly. See [the vintage investigation](us-county-202
 A source-enrichment publisher claim widens the range
 consumers accept, not what was checked: the bundle's
 `compatibility.claim_measurement` names the one version the probe measured.
+
+The ACS local-area chain produces `employer_sponsored_insurance_premiums` on
+its ACS spine itself (microcosm#454): the staging build
+(`tools/build_us_acs_multispine_base.py`) transfers it from the donor
+release's ASEC observations and holds it to the donor rows' premium per unit
+of household mass, and both ESI premium gates run on the staging frame and
+again in finalize on the calibrated artifact. A donor built before the
+`meps_esi_premiums` stage is refused. `--allow-esi-premium-gaps`, on the
+staging tool and the release tool, is for diagnostic builds only: it records a
+red verdict in the staging summary and the gate report instead of failing.
+Modal staging plans cannot pass it. The lane's calls to the ESI gates pass
+`allow_transferred_rows=True`; the base build and the fiscal-refresh release
+tool keep the default, which refuses any row without the raw ASEC coverage
+fields, so do not pass it on those paths. See
+[the ESI premium note](us-esi-employer-premiums.md#acs-local-releases).
 
 A US release or release-gate preflight that receives a multispine pool through
 `--base-h5` must authenticate its sibling terminal manifest. A current stacked

@@ -32,11 +32,16 @@ archived commit ``42ed5d45`` (``utils/asset_imputation.py``):
   are in ``nmmf``, so they land in ``stock_assets``; U.S. savings bonds are
   the SCF's separate ``savbnd``, which this stage does not read.
 
-The SCF QRF's eight predictors are age, sex, race, marriage, own children,
+The SCF QRFs share eight predictors: age, sex, race, marriage, own children,
 employment income, interest/dividend income, and Social Security/pension
 income. SCF-side values are ``age``, ``hhsex``, ``racecl5``, ``married``,
 ``kids``, ``wageinc``, ``intdivinc``, and ``ssretinc``; ``wgt`` is the survey
 weight. Missing-data sentinels (-1, -7, -8, -9) become 0 at the source boundary.
+The financial-asset QRF adds one income predictor (microcosm#1712):
+business, farm and rental income (SCF ``bussefarminc``: Schedule C, E and F
+income). Without it a family whose wage, interest and pension income is low but
+whose business or rental income is not looks poor to the model, and the SCF half drew more liquid wealth for low-income families
+than the SCF itself reports. Net worth keeps the shared eight.
 
 The SIPP side is the SHA-pinned ``pu2023.csv`` artifact and December
 (``MONTHCODE == 12``) person records. It maps the three leaves directly from
@@ -89,8 +94,9 @@ have negative net worth; it is never clipped.
 
 Healing behavior: a frame already carrying all three person columns, the blend
 audit, and household net worth with signal passes through untouched. Supplying
-a SIPP donor to an old SCF-only frame (no audit) redraws the three leaves; a
-constant asset or net-worth surface is likewise healed.
+a SIPP donor to an old SCF-only frame (no audit) redraws the three leaves, and
+so does an audit that names another SCF predictor set; a constant asset or
+net-worth surface is likewise healed.
 """
 
 from __future__ import annotations
@@ -131,6 +137,8 @@ __all__ = [
     "SCF_2022_SUMMARY_EXTRACT_READ_ATTR",
     "SCF_2022_SUMMARY_EXTRACT_URL",
     "SCF_2022_SUMMARY_EXTRACT_ZIP_SHA256",
+    "SCF_FINANCIAL_ASSET_INCOME_PREDICTORS",
+    "SCF_FINANCIAL_ASSET_PREDICTORS",
     "SCF_FINANCIAL_ASSET_TARGET_COMPONENTS",
     "SCF_NET_WORTH_TARGET_COMPONENTS",
     "SCF_WEALTH_PREDICTORS",
@@ -161,6 +169,16 @@ US_SCF_WEALTH_STAGE_NAME = "scf_wealth"
 FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY = 0.5
 #: DataFrame ``attrs`` key carrying scalar diagnostics for the seeded blend.
 FINANCIAL_ASSET_BLEND_AUDIT_KEY = "sipp_scf_financial_asset_blend"
+#: Version of the blend audit record. Version 2: the SCF draw counts a head's
+#: own children within the frame's household rather than within ``PH_SEQ``,
+#: which repeats on the cloned frame (a PUF support clone shares its source's).
+#: A carried draw from an earlier version used the overcounted predictor, so it
+#: is redrawn. The audit covers the three asset leaves only. Version 3:
+#: households reporting SNAP always take the SIPP draw (#1712), and the record
+#: counts them. That change and version 2's were each first written as version
+#: 2 on separate branches, so a version 2 record can lack either one; it is
+#: redrawn.
+_FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION = 3
 
 #: The Federal Reserve SCF 2022 public summary extract (SAS/Stata ``.dta``
 #: inside a zip). The stage is fit on this fixed-vintage public file; the
@@ -215,7 +233,7 @@ SCF_2022_SUMMARY_EXTRACT_ORIGINAL_MEMBER_SHA256 = (
 #: it; dividing by the same ratio restores 2022 dollars (microcosm#1368).
 SCF_2022_SUMMARY_EXTRACT_2025_DOLLAR_FACTOR = 4789 / 4376
 #: The extract's dollar columns that Microcosm reads: the asset and net-worth
-#: targets and the three income predictors. Every other column read (weight,
+#: targets and the four income predictors. Every other column read (weight,
 #: age, sex, race, marital status, children, implicate keys) is not dollars.
 SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS: tuple[str, ...] = (
     "liq",
@@ -226,6 +244,7 @@ SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS: tuple[str, ...] = (
     "wageinc",
     "intdivinc",
     "ssretinc",
+    "bussefarminc",
 )
 #: ``DataFrame.attrs`` key recording which extract was read and how.
 SCF_2022_SUMMARY_EXTRACT_READ_ATTR = "scf_2022_summary_extract"
@@ -280,8 +299,70 @@ SCF_WEALTH_PREDICTORS: tuple[str, ...] = (
     "social_security_pension_income",
 )
 
+#: The income predictor the financial-asset QRF adds to the shared eight
+#: (microcosm#1712). ``business_farm_rental_income`` is SCF ``bussefarminc``
+#: (X5704 + X5714: Schedule C and F income plus Schedule E rent, royalty,
+#: partnership, S-corp and trust income), signed. Capital gains and the SCF's
+#: ``transfothinc`` items (X5716 unemployment and workers' compensation, X5718
+#: child support and alimony, X5720 TANF, SNAP and SSI, and X5724 other
+#: sources) stay out, so no means-tested benefit amount enters the draw.
+SCF_FINANCIAL_ASSET_INCOME_PREDICTORS: tuple[str, ...] = (
+    "business_farm_rental_income",
+)
+#: The financial-asset QRF's predictors, in the manifest's declared order.
+SCF_FINANCIAL_ASSET_PREDICTORS: tuple[str, ...] = (
+    *SCF_WEALTH_PREDICTORS,
+    *SCF_FINANCIAL_ASSET_INCOME_PREDICTORS,
+)
+
 #: SCF summary-extract missing-data sentinels (manifest ``replace_sentinels``).
 _SCF_SENTINELS: tuple[int, ...] = (-1, -7, -8, -9)
+
+#: The Fed's macro moves 2021 income to 2022 dollars by CPI-U-RS 4315 / 3992
+#: (bulletin.macro.txt, 2022 ``CPILAG``). Dividing a 2022-dollar income value
+#: by it restores the survey's own units.
+SCF_2022_INCOME_LAG_FACTOR = 4315 / 3992
+#: Public-file codes in X5704 and X5714 (2022 codebook): -1 is "Nothing", and
+#: -9 is a negative value masked because total income X5729 is negative (-2,
+#: "negative value inferred", does not occur in 2022). The macro sets
+#: ``BUSSEFARMINC = X5704 + X5714`` without decoding them and then adjusts
+#: for inflation, so an exact-value sentinel check never matches. In survey
+#: units the code-only sums are -1 and -2 (nothing) and -9, -10 and -18 (a
+#: masked loss, with or without a "nothing" code).
+_SCF_BUSINESS_NOTHING_SUMS: tuple[float, ...] = (-1.0, -2.0)
+_SCF_BUSINESS_MASKED_LOSS_SUMS: tuple[float, ...] = (-9.0, -10.0, -18.0)
+#: A masked loss keeps its sign at the smallest size, so it ranks just below
+#: zero; the code's $10-$19 carries no information about its size (2022 $).
+SCF_MASKED_BUSINESS_LOSS = -1.0
+
+
+def _decode_scf_business_farm_rental_income(values: pd.Series) -> np.ndarray:
+    """Decode ``bussefarminc`` codes in 2022 dollars.
+
+    A "nothing" code becomes 0 and a masked loss becomes
+    ``SCF_MASKED_BUSINESS_LOSS``. Two limits come from decoding the aggregate
+    rather than X5704 and X5714 separately. A code beside a reported amount
+    stays in the sum, shifting it by at most $19 (the pinned extract has 172
+    such rows, at most $9.73 in 2022 dollars). A genuine reported sum of
+    exactly -1, -2, -9, -10 or -18 survey dollars would decode as a code; the
+    pinned extract has none.
+    """
+
+    dollars = (
+        pd.to_numeric(values, errors="coerce").fillna(0.0).to_numpy(dtype=np.float64)
+    )
+    survey = dollars / SCF_2022_INCOME_LAG_FACTOR
+
+    def _is_code(codes: tuple[float, ...]) -> np.ndarray:
+        return np.isin(np.round(survey, 3), codes) & (
+            np.abs(survey - np.round(survey)) < 1e-3
+        )
+
+    decoded = dollars.copy()
+    decoded[_is_code(_SCF_BUSINESS_NOTHING_SUMS)] = 0.0
+    decoded[_is_code(_SCF_BUSINESS_MASKED_LOSS_SUMS)] = SCF_MASKED_BUSINESS_LOSS
+    return decoded
+
 
 #: SCF ``racecl5`` -> ``cps_race`` code (retired ``datasets/scf/scf.py``:
 #: 1 White, 2 Black, 3 Hispanic, 4 Asian, 5 -> 7 Other).
@@ -463,6 +544,43 @@ def us_scf_wealth_stage_spec() -> SourceStageSpec:
     if sipp_fit.get("targets") != SIPP_FINANCIAL_ASSET_TARGET_SOURCE_COLUMNS:
         raise ValueError(
             f"{US_SCF_WEALTH_STAGE_NAME!r} SIPP target mapping has drifted."
+        )
+    scf_fits = [
+        operation
+        for operation in spec.operations
+        if operation.kind == "fit_weighted_qrf"
+        and operation.parameters.get("donor") == "scf_2022_summary_extract"
+    ]
+    scf_asset_fits = [
+        operation
+        for operation in scf_fits
+        if "financial_asset_targets" in operation.parameters
+    ]
+    scf_net_worth_fits = [
+        operation
+        for operation in scf_fits
+        if "net_worth_target" in operation.parameters
+    ]
+    if len(scf_fits) != 2 or len(scf_asset_fits) != 1 or len(scf_net_worth_fits) != 1:
+        raise ValueError(
+            f"{US_SCF_WEALTH_STAGE_NAME!r} manifest must declare one SCF "
+            "financial-asset QRF and one SCF net-worth QRF."
+        )
+    scf_asset_fit = scf_asset_fits[0].parameters
+    if (
+        tuple(scf_asset_fit.get("predictors", ())) != SCF_FINANCIAL_ASSET_PREDICTORS
+        or tuple(scf_asset_fit.get("financial_asset_targets", ()))
+        != US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS
+    ):
+        raise ValueError(
+            f"{US_SCF_WEALTH_STAGE_NAME!r} SCF financial-asset predictor mapping "
+            "has drifted."
+        )
+    if tuple(scf_net_worth_fits[0].parameters.get("predictors", ())) != (
+        SCF_WEALTH_PREDICTORS
+    ):
+        raise ValueError(
+            f"{US_SCF_WEALTH_STAGE_NAME!r} SCF net-worth predictor mapping has drifted."
         )
     blends = [
         operation
@@ -1064,8 +1182,9 @@ def load_scf_2022_financial_asset_donor(
 
     Returns:
         A household-grain donor DataFrame carrying the three liquid-asset
-        targets, signed ``net_worth``, the eight predictor columns, and the
-        donor weight column (``scf_weight``).
+        targets, signed ``net_worth``, the nine financial-asset predictor
+        columns (the shared eight among them), and the donor weight column
+        (``scf_weight``).
 
     Raises:
         ValueError: If the extract is missing a required source column.
@@ -1080,6 +1199,7 @@ def load_scf_2022_financial_asset_donor(
         "nmmf",
         "bond",
         "networth",
+        "bussefarminc",
         *_SCF_SUMMARY_PREDICTOR_SOURCE_COLUMNS,
     }
     missing = sorted(required - set(raw.columns))
@@ -1104,6 +1224,11 @@ def load_scf_2022_financial_asset_donor(
     predictors = _scf_summary_predictor_table(raw)
     for column in (*SCF_WEALTH_PREDICTORS, _DONOR_WEIGHT_COLUMN):
         donor[column] = predictors[column].to_numpy(dtype=np.float64)
+    # Business, farm and rental income is signed: losses are source signal.
+    # Public-file codes are decoded first (see _SCF_BUSINESS_NOTHING_SUMS).
+    donor["business_farm_rental_income"] = _decode_scf_business_farm_rental_income(
+        raw["bussefarminc"]
+    )
     return donor.loc[donor[_DONOR_WEIGHT_COLUMN] > 0].reset_index(drop=True)
 
 
@@ -1148,6 +1273,32 @@ _RECIPIENT_SS_PENSION_COLUMNS = (
     "social_security_dependents",
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
+)
+#: SCF ``bussefarminc`` counterpart, by the IRS lines the SCF questions name.
+#: X5704 is Form 1040 Schedule 1 lines 3 and 6: Schedule C (non-SSTB and SSTB
+#: self-employment, which are disjoint leaves) and Schedule F farm operations.
+#: X5714 is line 5, Schedule E: rents and royalties, partnership and S-corp
+#: income, estates and trusts, and farm rent. ``passive_partnership_s_corp_income``
+#: and ``partnership_self_employment_net_earnings`` classify income already in
+#: these leaves, and ``farm_income`` is Schedule J averaging, so none is added.
+#: On ACS rows ``acs_self_employment_identity_gate`` requires all of ``SEMP``
+#: to sit on one Schedule C leaf and none on farm operations, so farm income is
+#: counted once on either spine. ASEC rows carry only Schedule C, F and rent:
+#: partnership, S-corp, SSTB, estate and farm-rent leaves come from PUF
+#: records, and ASEC survivor payments from estates and trusts (``SUR_SC1`` or
+#: ``SUR_SC2`` == 8, amounts ``SUR_VAL1`` and ``SUR_VAL2``) are not carried at
+#: all.
+_RECIPIENT_BUSINESS_FARM_RENTAL_COLUMNS = (
+    "self_employment_income_before_lsr",
+    "sstb_self_employment_income_before_lsr",
+    "farm_operations_income",
+    "rental_income",
+    "partnership_income",
+    "s_corp_income",
+    "estate_income",
+    "farm_rent_income",
 )
 
 #: Raw/derived recipient person columns the predictor construction reads.
@@ -1224,7 +1375,12 @@ def _household_head_predictor_table(person: pd.DataFrame) -> pd.DataFrame:
     features["is_married"] = (
         pd.to_numeric(person["A_MARITL"], errors="coerce").isin([1, 2, 3])
     ).to_numpy(dtype=np.float64)
-    features["own_children_in_household"] = _own_children_in_household(person)
+    # Keyed on the frame's household: this runs on the assembled, cloned
+    # frame, where PH_SEQ repeats (a support clone keeps its source's PH_SEQ
+    # and line numbers; pooled ASEC and ACS rows can share one).
+    features["own_children_in_household"] = _own_children_in_household(
+        person, household_column=_HOUSEHOLD_ID_COLUMN
+    )
     features["employment_income"] = np.maximum(
         pd.to_numeric(person["employment_income_before_lsr"], errors="coerce")
         .fillna(0.0)
@@ -1237,13 +1393,17 @@ def _household_head_predictor_table(person: pd.DataFrame) -> pd.DataFrame:
     features["social_security_pension_income"] = _sum_present(
         person, _RECIPIENT_SS_PENSION_COLUMNS
     )
-    return features.loc[:, list(SCF_WEALTH_PREDICTORS)]
+    features["business_farm_rental_income"] = _sum_present(
+        person, _RECIPIENT_BUSINESS_FARM_RENTAL_COLUMNS
+    )
+    return features.loc[:, list(SCF_FINANCIAL_ASSET_PREDICTORS)]
 
 
 def _draw_us_scf_targets(
     person: pd.DataFrame,
     donor: pd.DataFrame,
     *,
+    predictors: tuple[str, ...],
     targets: tuple[str, ...],
     seed: int,
     n_estimators: int,
@@ -1254,7 +1414,7 @@ def _draw_us_scf_targets(
 
     donor_missing = [
         column
-        for column in (*SCF_WEALTH_PREDICTORS, *targets, _DONOR_WEIGHT_COLUMN)
+        for column in (*predictors, *targets, _DONOR_WEIGHT_COLUMN)
         if column not in donor.columns
     ]
     if donor_missing:
@@ -1262,21 +1422,23 @@ def _draw_us_scf_targets(
 
     fit_frame = donor.loc[
         :,
-        [*SCF_WEALTH_PREDICTORS, *targets, _DONOR_WEIGHT_COLUMN],
+        [*predictors, *targets, _DONOR_WEIGHT_COLUMN],
     ].copy()
-    for column in (*SCF_WEALTH_PREDICTORS, *targets):
+    for column in (*predictors, *targets):
         fit_frame[column] = pd.to_numeric(fit_frame[column], errors="coerce")
         if not np.isfinite(fit_frame[column].to_numpy(dtype=np.float64)).all():
             raise ValueError(f"SCF donor column {column!r} contains nonfinite values.")
 
     fitted = QRF(n_estimators=int(n_estimators), seed=int(seed)).fit(
         fit_frame,
-        predictors=list(SCF_WEALTH_PREDICTORS),
+        predictors=list(predictors),
         targets=list(targets),
         weights=_DONOR_WEIGHT_COLUMN,
     )
     head_mask = _household_head_mask(person)
-    head_features = _household_head_predictor_table(person).loc[head_mask]
+    head_features = _household_head_predictor_table(person).loc[
+        head_mask, list(predictors)
+    ]
     return fitted.predict(head_features), head_mask
 
 
@@ -1311,6 +1473,7 @@ def impute_us_scf_financial_assets(
     drawn, head_mask = _draw_us_scf_targets(
         person,
         donor,
+        predictors=SCF_FINANCIAL_ASSET_PREDICTORS,
         targets=US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS,
         seed=seed,
         n_estimators=n_estimators,
@@ -1446,10 +1609,11 @@ def impute_us_sipp_scf_financial_assets(
     scf_count = int(np.count_nonzero(head_source_is_scf))
     sipp_count = household_count - scf_count
     result.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
-        "schema_version": 2,
+        "schema_version": _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION,
         "seed": int(seed),
         "time_period": int(time_period),
         "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
+        "scf_predictors": list(SCF_FINANCIAL_ASSET_PREDICTORS),
         "snap_reported_household_count": int(np.count_nonzero(head_snap_reported)),
         "household_count": household_count,
         "scf_household_count": scf_count,
@@ -1501,6 +1665,7 @@ def impute_us_scf_net_worth(
     drawn, head_mask = _draw_us_scf_targets(
         person,
         donor,
+        predictors=SCF_WEALTH_PREDICTORS,
         targets=US_SCF_NET_WORTH_OUTPUT_COLUMNS,
         seed=seed,
         n_estimators=n_estimators,
@@ -1582,10 +1747,13 @@ def _blend_audit_matches(
     audit = person.attrs.get(FINANCIAL_ASSET_BLEND_AUDIT_KEY)
     return (
         isinstance(audit, Mapping)
-        and audit.get("schema_version") == 2
+        and audit.get("schema_version") == _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION
         and audit.get("seed") == int(seed)
         and audit.get("time_period") == int(time_period)
         and audit.get("scf_probability") == FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY
+        # A draw made with another SCF predictor set is stale (microcosm#1712).
+        and isinstance(audit.get("scf_predictors"), (list, tuple))
+        and tuple(audit["scf_predictors"]) == SCF_FINANCIAL_ASSET_PREDICTORS
     )
 
 

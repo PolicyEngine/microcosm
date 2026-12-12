@@ -1330,6 +1330,16 @@ columns:
     nullable: false
     domain: model_required_numeric
     public_stability: internal
+- key: person.tax_exempt_public_pension_income
+  contract:
+    entity: person
+    dtype: float64
+    unit: usd
+    definition_period: year
+    vintage: vintage:target_2024
+    nullable: false
+    domain: model_required_numeric
+    public_stability: internal
 - key: person.taxable_401k_distributions
   contract:
     entity: person
@@ -1371,6 +1381,16 @@ columns:
     domain: puf_tax_itemization
     public_stability: internal
 - key: person.taxable_private_pension_income
+  contract:
+    entity: person
+    dtype: float64
+    unit: usd
+    definition_period: year
+    vintage: vintage:target_2024
+    nullable: false
+    domain: puf_tax_itemization
+    public_stability: internal
+- key: person.taxable_public_pension_income
   contract:
     entity: person
     dtype: float64
@@ -1749,6 +1769,16 @@ columns:
     vintage: vintage:target_2024
     nullable: false
     domain: take_up_rate_unsourced
+    public_stability: internal
+- key: tax_unit.takes_up_unsubsidized_aca_marketplace
+  contract:
+    entity: tax_unit
+    dtype: bool
+    unit: boolean
+    definition_period: year
+    vintage: vintage:target_2024
+    nullable: false
+    domain: take_up_count_calibrated
     public_stability: internal
 - key: tax_unit.tax_unit_id
   contract:

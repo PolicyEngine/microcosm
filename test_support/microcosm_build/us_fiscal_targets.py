@@ -73,36 +73,36 @@ def _fixture_geography_name(geography_id: str) -> str:
 
 
 REFERENCE_JCT_TAX_EXPENDITURE_TARGETS = {
-    "salt_deduction": "jct.tax_expenditures.cy2024.salt_deduction.revenue_loss",
+    "salt_deduction": "jct.tax_expenditures.fy2024.salt_deduction.revenue_loss",
     "medical_expense_deduction": (
-        "jct.tax_expenditures.cy2024.medical_expense_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.medical_expense_deduction.revenue_loss"
     ),
     "charitable_deduction": (
-        "jct.tax_expenditures.cy2024.charitable_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.charitable_deduction.revenue_loss"
     ),
     "deductible_mortgage_interest": (
-        "jct.tax_expenditures.cy2024.deductible_mortgage_interest.revenue_loss"
+        "jct.tax_expenditures.fy2024.deductible_mortgage_interest.revenue_loss"
     ),
     "qualified_business_income_deduction": (
-        "jct.tax_expenditures.cy2024.qualified_business_income_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.qualified_business_income_deduction.revenue_loss"
     ),
     "self_employed_health_insurance_ald": (
-        "jct.tax_expenditures.cy2024.self_employed_health_insurance_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.self_employed_health_insurance_deduction.revenue_loss"
     ),
     "health_savings_account_ald": (
-        "jct.tax_expenditures.cy2024.health_savings_account_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.health_savings_account_deduction.revenue_loss"
     ),
     "student_loan_interest_ald": (
-        "jct.tax_expenditures.cy2024.student_loan_interest_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.student_loan_interest_deduction.revenue_loss"
     ),
     "self_employed_pension_contribution_ald": (
-        "jct.tax_expenditures.cy2024.self_employed_pension_contribution_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.self_employed_pension_contribution_deduction.revenue_loss"
     ),
     "traditional_ira_contributions": (
-        "jct.tax_expenditures.cy2024.traditional_ira_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.traditional_ira_deduction.revenue_loss"
     ),
     "cdcc": (
-        "jct.tax_expenditures.cy2024.cdcc_and_employer_child_care_exclusion.revenue_loss"
+        "jct.tax_expenditures.fy2024.cdcc_and_employer_child_care_exclusion.revenue_loss"
     ),
 }
 
@@ -468,6 +468,13 @@ def _ssa_ssi_by_area_fact(
     """
     record_set_id = f"ssa_supplement.cy2024.{record_set_concept}"
     source_record_id = f"{record_set_id}.{area_category}.{measure_id}"
+    # On the feed the OASDI and SSI payment totals share one concept and a
+    # dimension names the program, so each program is its own quantity.
+    dimensions = (
+        {"us_social_security_and_ssi.program_payment_type": area_category}
+        if record_set_concept == "oasdi_ssi_payments"
+        else None
+    )
     return _dynamic_ledger_fact(
         source_record_id=source_record_id,
         source_name="ssa",
@@ -475,6 +482,7 @@ def _ssa_ssi_by_area_fact(
         value=value,
         geography_level=geography_level,
         geography_id=geography_id,
+        dimensions=dimensions,
         groupby_dimension="ssa_supplement.area_category",
         groupby_value_id=area_category,
         layout_record_set_id=record_set_id,
@@ -585,6 +593,82 @@ def packaged_reference_facts() -> list[dict[str, object]]:
     ]
 
 
+def _with_universe_key(universe: str, fact: dict[str, object]) -> dict[str, object]:
+    """A fact with the universe key that the feed gives its return universe.
+
+    The feed states the return universe of each IRS table, and a Ledger cell
+    reads its key (:mod:`microcosm.build.ledger_cells`), so rows of two
+    universes are two cells. Only the key is set: the universe's domain also
+    steers the US materialization, which these fixtures leave as it is.
+    """
+
+    fact["universe_constraint_set_key"] = (
+        f"ledger.universe_constraint_set.v2:{universe}"
+    )
+    return fact
+
+
+#: The return universe of an IRS table, by the part of its record set id that
+#: names it, for the tables whose universe is not all returns.
+_FEED_UNIVERSES = {
+    "itemized_all_returns": "individual_income_tax_returns_with_itemized_deductions",
+    "all_returns_excluding_dependents": (
+        "individual_income_tax_returns_excluding_dependents"
+    ),
+}
+
+
+def _with_feed_universe(fact: dict[str, object]) -> dict[str, object]:
+    """A fact with the universe key of its table, read from its record set id."""
+
+    record_set = str(fact["layout"]["record_set_id"])
+    for part, universe in _FEED_UNIVERSES.items():
+        if part in record_set:
+            return _with_universe_key(universe, fact)
+    return fact
+
+
+def table_4_3_universe_bridge_nesting():
+    """The declared national SOI pass, with row 2 of microcosm#1760 as it was
+    declared until the re-pin to Chronicle 00151520: the Table 4.3 rows over
+    the returns excluding dependents controlled the taxable interest rows,
+    through a universe bridge. Since Table 1.4 gives taxable interest over
+    all returns (chronicle#463), no declared pair has a universe bridge, so
+    the tests of the bridge declare it here."""
+
+    from dataclasses import replace
+
+    from microcosm.build.us_runtime.cross_grain_declarations import (
+        us_national_soi_nesting,
+    )
+
+    declared = us_national_soi_nesting()
+    return replace(
+        declared,
+        pairs=tuple(
+            replace(
+                pair,
+                control_record_set_family="table_4_3",
+                control_universe="returns_excluding_dependents",
+            )
+            if pair.lower_measure
+            in ("taxable_interest_amount", "taxable_interest_returns")
+            else pair
+            for pair in declared.pairs
+        ),
+    )
+
+
+@pytest.fixture
+def table_4_3_universe_bridge(monkeypatch):
+    """The compile's national SOI pass reads
+    :func:`table_4_3_universe_bridge_nesting`."""
+
+    monkeypatch.setattr(
+        fiscal_targets, "us_national_soi_nesting", table_4_3_universe_bridge_nesting
+    )
+
+
 def _soi_eitc_total_fact(
     source_period: int,
     *,
@@ -594,16 +678,19 @@ def _soi_eitc_total_fact(
     source_record_id = (
         f"irs_soi.ty{source_period}.table_2_5.eitc_all_returns.total.{measure_id}"
     )
-    return _dynamic_ledger_fact(
-        source_record_id=source_record_id,
-        source_name="irs_soi",
-        measure_id=measure_id,
-        value=value,
-        period_value=source_period,
-        dimensions={"income_range": "all", "filing_status": "all"},
-        layout_record_set_id=f"irs_soi.ty{source_period}.table_2_5.eitc_all_returns",
-        groupby_dimension="irs_soi.eitc_return_group",
-        groupby_value_id="total",
+    return _with_universe_key(
+        "individual_income_tax_returns_with_earned_income_credit",
+        _dynamic_ledger_fact(
+            source_record_id=source_record_id,
+            source_name="irs_soi",
+            measure_id=measure_id,
+            value=value,
+            period_value=source_period,
+            dimensions={"income_range": "all", "filing_status": "all"},
+            layout_record_set_id=f"irs_soi.ty{source_period}.table_2_5.eitc_all_returns",
+            groupby_dimension="irs_soi.eitc_return_group",
+            groupby_value_id="total",
+        ),
     )
 
 
@@ -617,18 +704,45 @@ def _soi_eitc_filing_season_total_fact(
         f"earned_income_credit.{measure_id}"
     )
     suffix = "count" if measure_id.endswith("_returns") else "amount"
+    return _with_universe_key(
+        "all_individual_income_tax_returns",
+        _dynamic_ledger_fact(
+            source_record_id=source_record_id,
+            source_name="irs_soi",
+            measure_id=measure_id,
+            value=value,
+            period_value=2024,
+            dimensions={"income_range": "all", "filing_status": "all"},
+            layout_record_set_id=(
+                f"irs_soi.ty2024.filing_season_week47.eitc_all_returns.{suffix}"
+            ),
+            groupby_dimension="irs_soi.filing_season_line",
+            groupby_value_id="earned_income_credit",
+        ),
+    )
+
+
+def _soi_eitc_table_2_5_total_fact(
+    source_period: int,
+    *,
+    measure_id: str,
+    value: float,
+) -> dict[str, object]:
+    """The Table 2.5 total of all returns, as the pinned feed gives it: the
+    total of the table whose cells are the decomposition."""
+
     return _dynamic_ledger_fact(
-        source_record_id=source_record_id,
+        source_record_id=(
+            f"irs_soi.ty{source_period}.table_2_5.eitc_all_returns.total.{measure_id}"
+        ),
         source_name="irs_soi",
         measure_id=measure_id,
         value=value,
-        period_value=2024,
-        dimensions={"income_range": "all", "filing_status": "all"},
-        layout_record_set_id=(
-            f"irs_soi.ty2024.filing_season_week47.eitc_all_returns.{suffix}"
-        ),
-        groupby_dimension="irs_soi.filing_season_line",
-        groupby_value_id="earned_income_credit",
+        period_value=source_period,
+        dimensions={"income_range": "all", "qualifying_children": "all"},
+        layout_record_set_id=f"irs_soi.ty{source_period}.table_2_5.eitc_all_returns",
+        groupby_dimension="us:statutes/26/62#adjusted_gross_income",
+        groupby_value_id="total",
     )
 
 
@@ -1164,6 +1278,66 @@ def _cms_state_enrollment_fact(
     }
 
 
+#: The contract of each Historic Table 2 state record set, which names its
+#: table and not its state.
+_SOI_HISTORIC_TABLE_2_STATE_SPECS = {
+    "state_agi": "state_agi_counts_and_amounts",
+    "state_broad": "state_broad_totals",
+    "state_eitc": "state_eitc",
+}
+
+
+def soi_record_set_spec_id(record_set_id: str) -> str:
+    """The contract id that the pinned feed gives an IRS SOI record set.
+
+    The feed records it in ``layout.record_set_spec_id``: the record set id
+    without its tax year, with a version, so
+    ``irs_soi.ty2022.congressional_district_2022.all_returns`` reads
+    ``irs_soi.congressional_district_2022.all_returns.v1``. A Historic Table
+    2 state record set names its table, not its state:
+    ``irs_soi.ty2022.historic_table_2.state_broad.ca`` reads
+    ``irs_soi.historic_table_2.state_broad_totals.v1``. The compile reads the
+    id to place an SOI row on its surface
+    (``target_nesting.is_state_surface_spec`` and ``is_cd_file_spec``).
+    """
+
+    parts = [
+        part for part in record_set_id.split(".") if not re.fullmatch(r"ty\d{4}", part)
+    ]
+    if (
+        parts[:2] == ["irs_soi", "historic_table_2"]
+        and len(parts) > 2
+        and parts[2] in _SOI_HISTORIC_TABLE_2_STATE_SPECS
+    ):
+        parts = [*parts[:2], _SOI_HISTORIC_TABLE_2_STATE_SPECS[parts[2]]]
+    return ".".join([*parts, "v1"])
+
+
+#: The publisher concept that the pinned feed gives an IRS SOI measure, where
+#: it is not the measure id (``observed_measure.source_concept``). The
+#: compile reads it to check a declared pair (``us/cross_grain_declarations.json``).
+_SOI_FEED_CONCEPTS = {
+    "taxable_interest_amount": "irs_soi.taxable_interest",
+    "taxable_interest_returns": "irs_soi.returns_with_taxable_interest",
+    # Historic Table 2 and the district file count Form 1040 line 7, gain or
+    # loss; Table 1.4 counts the Schedule D taxable net gain.
+    "net_capital_gains_amount": "irs_soi.form_1040_capital_gain_or_loss",
+    "net_capital_gains_returns": "irs_soi.returns_with_form_1040_capital_gain_or_loss",
+}
+_SOI_TABLE_1_4_FEED_CONCEPTS = {
+    "net_capital_gains_amount": "irs_soi.taxable_net_capital_gains",
+    "net_capital_gains_returns": "irs_soi.returns_with_taxable_net_capital_gains",
+}
+
+
+def soi_feed_concept(measure_id: str, record_set_id: str) -> str:
+    """The publisher concept of an IRS SOI fact, as the pinned feed gives it."""
+
+    if ".table_1_4" in record_set_id and measure_id in _SOI_TABLE_1_4_FEED_CONCEPTS:
+        return _SOI_TABLE_1_4_FEED_CONCEPTS[measure_id]
+    return _SOI_FEED_CONCEPTS.get(measure_id, measure_id)
+
+
 def _dynamic_ledger_fact(
     *,
     source_record_id: str,
@@ -1176,10 +1350,35 @@ def _dynamic_ledger_fact(
     groupby_dimension: str = "",
     groupby_value_id: str = "all",
     layout_record_set_id: str | None = None,
+    layout_record_set_spec_id: str | None = None,
     dimensions: dict[str, object] | None = None,
     universe_constraints: list[dict[str, object]] | None = None,
+    source_concept: str | None = None,
 ) -> dict[str, object]:
+    """A Ledger fact as the pinned feed gives it.
+
+    An IRS SOI fact names the contract of its record set, as every SOI fact of
+    the feed does (:func:`soi_record_set_spec_id`), unless
+    ``layout_record_set_spec_id`` names another, and the publisher concept of
+    its measure (:func:`soi_feed_concept`), unless ``source_concept`` names
+    another.
+    """
+
     fact_id = _fact_id(source_record_id, period_value)
+    record_set_id = layout_record_set_id or f"{source_name}.record_set"
+    if layout_record_set_spec_id is None and source_name == "irs_soi":
+        layout_record_set_spec_id = soi_record_set_spec_id(record_set_id)
+    if source_concept is None:
+        source_concept = (
+            soi_feed_concept(measure_id, record_set_id)
+            if source_name == "irs_soi"
+            else measure_id
+        )
+    spec_layout = (
+        {}
+        if layout_record_set_spec_id is None
+        else {"record_set_spec_id": layout_record_set_spec_id}
+    )
     fact_dimensions = dict(dimensions or {})
     hierarchy_dimensions = dict(fact_dimensions)
     if groupby_dimension and groupby_value_id:
@@ -1214,7 +1413,8 @@ def _dynamic_ledger_fact(
         "dimension_value_labels": dimension_value_labels,
         "universe_constraints": {"constraints": list(universe_constraints or [])},
         "layout": {
-            "record_set_id": layout_record_set_id or f"{source_name}.record_set",
+            "record_set_id": record_set_id,
+            **spec_layout,
             "groupby_dimension": groupby_dimension,
             "groupby_dimension_label": (dimension_labels.get(groupby_dimension, "")),
             "groupby_value_id": groupby_value_id,
@@ -1230,7 +1430,7 @@ def _dynamic_ledger_fact(
             "source_name": source_name,
             "source_table": f"{source_name} table",
             "source_measure_id": measure_id,
-            "source_concept": measure_id,
+            "source_concept": source_concept,
             "unit": "usd",
         },
         "source": {
@@ -1545,7 +1745,9 @@ def _cbo_income_source_projection_fact(
             "source_name": "cbo",
             "source_table": "Revenue Projections, by Category, February 2026",
             "source_measure_id": "projected_amount",
-            "source_concept": "cbo.adjusted_gross_income",
+            # Each series is its own concept on the feed
+            # (``cbo.<series>``), so two series are two quantities.
+            "source_concept": f"cbo.{income_source}",
             "unit": "usd",
         },
         "source": {
@@ -1586,6 +1788,88 @@ def _soi_national_actual_fact(source_period: int, *, value: float) -> dict[str, 
             "measure_id": "adjusted_gross_income",
         },
     }
+
+
+def _cms_aptc_recipients_fact(
+    *,
+    st: str,
+    fips: str,
+    value: float,
+    period_value: int | str = 2024,
+    period_type: str = "calendar_year",
+    record_set_id: str = "cms_aca.oep2024.state_marketplace",
+    unit: str = "count",
+) -> dict[str, object]:
+    fact = _dynamic_ledger_fact(
+        source_record_id=f"{record_set_id}.{st}.aptc_recipients",
+        source_name="cms_aca",
+        measure_id="aptc_recipients",
+        value=value,
+        period_value=period_value,
+        geography_level="state",
+        geography_id=f"0400000US{fips}",
+        groupby_value_id=st,
+        layout_record_set_id=record_set_id,
+    )
+    fact["period"] = {"type": period_type, "value": period_value}
+    fact["observed_measure"]["unit"] = unit
+    return fact
+
+
+def _cms_avg_monthly_fact(
+    *,
+    st: str,
+    fips: str,
+    value: object,
+    period_value: int | str = 2024,
+    period_type: str = "calendar_year",
+    record_set_id: str = "cms_aca.oep2024.state_marketplace",
+    unit: str = "usd",
+    aggregation_method: str = "mean",
+    assertion: str = "observation",
+) -> dict[str, object]:
+    fact = _dynamic_ledger_fact(
+        source_record_id=f"{record_set_id}.{st}.average_monthly_aptc",
+        source_name="cms_aca",
+        measure_id="average_monthly_aptc",
+        value=0.0,
+        period_value=period_value,
+        geography_level="state",
+        geography_id=f"0400000US{fips}",
+        groupby_value_id=st,
+        layout_record_set_id=record_set_id,
+    )
+    fact["value"] = value
+    fact["period"] = {"type": period_type, "value": period_value}
+    fact["assertion"] = assertion
+    fact["aggregation"] = {"method": aggregation_method}
+    fact["observed_measure"]["unit"] = unit
+    return fact
+
+
+def _cms_marketplace_enrollment_fact(
+    *,
+    st: str,
+    fips: str,
+    value: float,
+    record_set_id: str = "cms_aca.oep2024.state_marketplace",
+) -> dict[str, object]:
+    """One state's CMS 2024 Marketplace plan selections, which the compile
+    binds as an ``aca_enrollment`` row."""
+
+    fact = _dynamic_ledger_fact(
+        source_record_id=f"{record_set_id}.{st}.marketplace_enrollment",
+        source_name="cms_aca",
+        measure_id="marketplace_enrollment",
+        value=value,
+        geography_level="state",
+        geography_id=f"0400000US{fips}",
+        groupby_value_id=st,
+        layout_record_set_id=record_set_id,
+    )
+    fact["period"] = {"type": "calendar_year", "value": 2024}
+    fact["observed_measure"]["unit"] = "count"
+    return fact
 
 
 __all__ = [name for name in globals() if not name.startswith("__")]

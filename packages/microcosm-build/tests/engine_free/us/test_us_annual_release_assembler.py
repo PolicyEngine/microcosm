@@ -251,6 +251,15 @@ def test_the_assembler_writes_an_annual_build_that_passes_the_contract(
         US_ANNUAL_RELEASE,
         build,
     )
+    # The assembler ran the release contract's data checks and recorded that it
+    # did. The base build's reform validation and staging record are the
+    # base's, which its own checks judged.
+    assert build_manifest["build_checks"] == {
+        "schema_version": 1,
+        "build": build,
+        "command": "tools/assemble_us_annual_release_dir.py",
+        "overrides": [],
+    }
     base_dataset = base["artifacts"]["microcosm_us_2024"]
     assert manifest["metadata"]["annual_projection_base"] == {
         "repo_id": _REPOSITORY,

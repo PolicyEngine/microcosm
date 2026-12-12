@@ -44,7 +44,7 @@
             "value": "congressional_district"
           },
           {
-            "key": "state_cd_parent_target_name",
+            "key": "cross_grain_parent",
             "kind": "truthy"
           }
         ],
@@ -64,7 +64,7 @@
           "level": "congressional_district",
           "child_label": "district",
           "parent_label": "state",
-          "parent_name_field": "state_cd_parent_target_name",
+          "parent_name_field": "cross_grain_parent",
           "child_population_field": "cd_population",
           "parent_population_field": "state_population",
           "population_check": "nonzero",
@@ -103,7 +103,7 @@
         ],
         "eligible": [
           {
-            "key": "state_county_parent_target_name",
+            "key": "cross_grain_parent",
             "kind": "truthy"
           }
         ],
@@ -122,7 +122,7 @@
           "level": "county",
           "child_label": "county",
           "parent_label": "state",
-          "parent_name_field": "state_county_parent_target_name",
+          "parent_name_field": "cross_grain_parent",
           "child_population_field": "county_population",
           "parent_population_field": "state_population",
           "population_check": "finite_positive",
@@ -146,7 +146,7 @@
     "spec": {
       "entity": "household",
       "family": "census_population",
-      "source": "US Census Bureau 2020 PUMA population ladder",
+      "source": "US Census Bureau state population estimates (PEP), the newest vintage in the compile, with 2020 PUMA ladder shares below the state",
       "provider": {
         "id": "census_population",
         "label": "Census population"
@@ -201,6 +201,6 @@
         ]
       }
     ],
-    "rationale": "The PUMA ladder's state and district populations (--geographies state,cd): a state is the sum of its PUMAs and a district the sum of its PUMA overlaps on the 119th Congress plan. Each household adds its persons to its cell's row. A release run refuses a cell that no household supports; --allow-partial-geography is for capped smokes. The county population rows belong to the county rung (tools/us_acs_local_county_surface.py)."
+    "rationale": "The population rows of each state and 119th Congress district (--geographies state,cd). The compile makes them from the ladder input (microcosm#1760, decision 4): a state's total is the sum of its age rows of the newest Census PEP estimate in the compile (the Vintage 2025 age groups for July 1, 2024, microcosm#1528), and a district takes its ladder population (the sum of its PUMA overlaps) times its state's total over the state's ladder total. Each household adds its persons to its cell's row. A release run refuses a cell that no household supports; --allow-partial-geography is for capped smokes. The county population rows are the compile's too, on the run's county column (tools/us_acs_local_county_surface.py reads the ladder's county overlaps)."
   }
 }

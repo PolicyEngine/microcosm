@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "country": "be",
+  "central_knobs": {},
+  "scenarios": [
+    {
+      "id": "S0",
+      "knobs": {},
+      "description": "Central scenario for Belgium's CREATE-through-export transport skeleton."
+    }
+  ]
+}

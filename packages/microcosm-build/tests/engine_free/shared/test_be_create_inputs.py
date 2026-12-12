@@ -1,9 +1,8 @@
 """Belgium's CREATE inputs: the destination mass row and the donor pin.
 
-Both files are inactive data. Belgium has no transport graph, so no CREATE node
-reads them yet and activation still refuses. The mass row's series and year are
-adopted under d1902 (METHOD-CARD-BE row BE-MC11); the 0.025 mass-change limit
-waits for Belgium's gate declarations, with the graph.
+Belgium's diagnostic family-benefit graph selects both files. Max adopted the mass
+row's series and year and the gate's 0.025 mass-change limit under d1902
+(METHOD-CARD-BE row BE-MC11).
 
 The CREATE test runs ``transport.create@1`` itself on the synthetic donor, with
 Belgium's mass row and a fixture of two of the pinned artifact's FPB T07
@@ -14,11 +13,13 @@ feed test needs ``BE_CHRONICLE_ARTIFACT``, as the other Belgian feed audits do.
 from __future__ import annotations
 
 import copy
+import gzip
 import hashlib
 import json
 import os
 import shutil
 from dataclasses import replace
+from itertools import islice
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +32,7 @@ from microcosm.build.ledger_targets import (
     reference_fact_selectors,
 )
 from microcosm.build.reference_profiles import REFERENCE_DOCUMENT_KEYS
+from microcosm.build.spec_engine import load_yaml12
 from microcosm.build.transport.compose import (
     load_transport_spec,
     reference_profile_views,
@@ -55,6 +57,9 @@ from tools import generate_be_target_references as generator
 _PACKAGE = paths_for("microcosm-build").package
 _BE = _PACKAGE / "src/microcosm/build/be"
 _FIXTURE = _PACKAGE / "tests/fixtures/be_fpb_t07_total_population_2025_2026.jsonl"
+_DEMOGRAPHY_FIXTURE = (
+    _PACKAGE / "tests/fixtures/be_statbel_nuts1_age_sex_population_2026.jsonl.gz"
+)
 _NAME = "fpb_national_population_annual_average_2025"
 _KEY_2025 = "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
 _KEY_2026 = "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
@@ -62,7 +67,7 @@ _RECORD_SET = (
     "fpb.economic_outlook_2026_2031.cy{year}.labour_market.levels.total_population"
 )
 _MASS_2025 = 11850400.0
-_INPUTS = ("mass_references.json", "transport_inputs.json")
+_INPUTS = ("mass_references.json", "transport_inputs.json", "donor_profile.json")
 
 MASS_DOCUMENT = {
     "country": "be",
@@ -391,32 +396,44 @@ def test_transport_inputs_donor_is_the_source_stage_pin():
     assert "source_stages.json" in donor["integrity_note"]
 
 
-def _gaps(spec_dir):
-    with pytest.raises(ValueError, match="not activated") as error:
-        validate_transport_activation(load_transport_spec(spec_dir))
-    message = str(error.value).removeprefix("Transport spec is not activated: ")
-    return message.removesuffix(".").split("; ")
+def test_create_selects_the_adopted_be_mc8_donor_profile():
+    spec = load_transport_spec(_BE)
+    (create,) = (
+        node
+        for node in transport_resource(spec, "transport_graph")["nodes"]
+        if node["id"] == "be.create"
+    )
+    assert create["params"]["donor_profile"] == {
+        "resource": "donor_profile",
+        "path": [],
+        "encoding": "json",
+    }
+    pinned = _document("source_stages.json")["stages"][0]["artifacts"][0]
+    assert transport_resource(spec, "donor_profile") == {
+        "format": "microcosm.donor-profile/1",
+        "profile": "populace-us-cps-asec",
+        "version": 2,
+        "donor_sha256": pinned["sha256"],
+        "choices": {
+            "assisted_renter_tenure": "rented_public_authority",
+            "blank_full_time_study": "read_false",
+            "housing_cost_contradicting_tenure": "tenure_wins",
+            "school_enrollment_college": "tertiary",
+            "school_enrollment_high_school": "upper_secondary",
+            "school_enrollment_under_16": "assumed_universal_schooling",
+        },
+    }
 
 
-def test_create_inputs_leave_activation_gaps_unchanged(tmp_path):
-    """Regression check: the two files add and remove no activation gap.
+@pytest.mark.parametrize("filename", _INPUTS)
+def test_activation_requires_each_selected_create_input(filename):
+    spec = load_transport_spec(_BE)
+    assert validate_transport_activation(spec) is None
 
-    Activation also runs compose's holdout-separation check over the mass
-    document, which it adds even when no node selects it. That check compares
-    measure names, so a mass row whose measure equalled a holdout row's would
-    show up here as a new gap. It does not compare selectors; the next test
-    holds the mass row's fact apart from every other Belgian row.
-    """
-    without = tmp_path / "be"
-    shutil.copytree(_BE, without)
-    for name in _INPUTS:
-        (without / name).unlink()
-    package = json.loads((without / "country_package.json").read_text())
-    package["resources"] = [
-        row for row in package["resources"] if row["path"] not in _INPUTS
-    ]
-    (without / "country_package.json").write_text(json.dumps(package, indent=2) + "\n")
-    assert sorted(_gaps(_BE)) == sorted(_gaps(without))
+    del spec["resources"][Path(filename).stem]
+    with pytest.raises(ValueError) as missing:
+        validate_transport_activation(spec)
+    assert str(missing.value) == f"Transport spec is missing resource {filename}."
 
 
 @pytest.mark.parametrize(
@@ -473,6 +490,57 @@ def artifact_path():
     if not path:
         pytest.skip("BE_CHRONICLE_ARTIFACT is unset; Belgian feed audit unavailable")
     return Path(path)
+
+
+def test_support_contract_receipts_match_the_package_files():
+    sources = load_yaml12(
+        (_BE / "spec/sources.yaml").read_text(encoding="utf-8"),
+        source="be/spec/sources.yaml",
+    )
+    contracts = {
+        "be_populace_us_support_contract": "source_stages.json",
+        "be_commune_spine_contract": "geography_spine.json",
+    }
+    rows = {row["id"]: row for row in sources["sources"]}
+    assert rows.keys() == contracts.keys()
+    for source_id, name in contracts.items():
+        raw = (_BE / name).read_bytes()
+        assert rows[source_id]["sha256"] == hashlib.sha256(raw).hexdigest(), name
+        assert rows[source_id]["byte_size"] == len(raw), name
+
+
+@pytest.fixture(scope="module")
+def demography_fixture_provenance():
+    sidecar = _DEMOGRAPHY_FIXTURE.with_name(
+        _DEMOGRAPHY_FIXTURE.name + ".provenance.json"
+    )
+    return json.loads(sidecar.read_text(encoding="utf-8"))
+
+
+def test_demography_fixture_matches_provenance(demography_fixture_provenance):
+    provenance = demography_fixture_provenance
+    raw = _DEMOGRAPHY_FIXTURE.read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == provenance["output_sha256"]
+    lines = gzip.decompress(raw).splitlines()
+    assert [hashlib.sha256(line).hexdigest() for line in lines] == [
+        entry["sha256"] for entry in provenance["lines"]
+    ]
+    assert [entry["artifact_line"] for entry in provenance["lines"]] == list(
+        range(83140, 83158)
+    )
+    feed = _document("chronicle_feed.json")
+    assert provenance["source"]["facts_sha256"] == feed["facts_sha256"]
+
+
+def test_demography_fixture_contains_pinned_artifact_lines(
+    artifact_path, demography_fixture_provenance
+):
+    numbers = [
+        entry["artifact_line"] for entry in demography_fixture_provenance["lines"]
+    ]
+    with (artifact_path / "consumer_facts.jsonl").open("rb") as facts:
+        artifact_lines = b"".join(islice(facts, numbers[0] - 1, numbers[-1]))
+    assert gzip.decompress(_DEMOGRAPHY_FIXTURE.read_bytes()) == artifact_lines
 
 
 def test_feed_mass_row_resolves_to_the_generator_observed_fpb_level(artifact_path):

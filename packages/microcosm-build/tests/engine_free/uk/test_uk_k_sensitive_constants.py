@@ -32,13 +32,16 @@ from microcosm.build.uk_runtime import (
     frs_person_draws,
     frs_take_up,
     high_value_home_support,
+    pension_credit_take_up,
     private_rent_localisation,
     property_localisation,
+    receipt_counts,
     salary_sacrifice,
     spi_band_donors,
     spi_benefit_coherence,
     spi_employment_shell,
     spi_rank_transport,
+    spi_spine,
     stage_health,
     support_clip,
     uc_capital_coherence,
@@ -161,7 +164,6 @@ _BAND_DONOR_MINIMUM = (
 _FLOORS_OF_ONE = (
     ("uk_stage_spi_support_channel_mass", "minimum_spi_households"),
     ("uk_stage_hmrc_spi_income_spine_identity", "minimum_identity_rows"),
-    ("uk_stage_pension_credit_take_up", "minimum_entitled_units"),
     ("uk_stage_child_benefit_take_up", "minimum_eligible_family_units"),
     ("uk_stage_cgt_incidence_anchor_composition", "minimum_pair_count"),
 )
@@ -284,8 +286,8 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         counts="survey records",
         treatment="invariant",
         reason=(
-            "a benefit unit's geographic clones count once, whether they fold "
-            "into one row or donate apart"
+            "a benefit unit's geographic clones count once: geographic clone "
+            "0's units donate alone, as a one-clone spine's do (microcosm#1815)"
         ),
     ),
     KSensitiveConstant(
@@ -299,6 +301,37 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
             "the heaviest whole households tried for the exact-total "
             "correction; they cover fewer sources at K clones, and the "
             "correction they place is of rounding size"
+        ),
+    ),
+    KSensitiveConstant(
+        name="SPI dominant-draw minimum carrying copies",
+        where=(
+            "spi_spine.SPI_SPINE_DOMINANT_DRAW_REDRAW['minimum_carrying_copies'] "
+            "(spi_rank_transport.redraw_dominant_identity_draws)"
+        ),
+        read=lambda: spi_spine.SPI_SPINE_DOMINANT_DRAW_REDRAW[
+            "minimum_carrying_copies"
+        ],
+        value=20,
+        counts="source count",
+        treatment="per clone",
+        reason=(
+            "the redraw rule judges each geographic clone on its own copies, "
+            "counted in distinct source households; every clone draws its own "
+            "share of copies, so a clone holds about the one-clone carriers at "
+            "any K (microcosm#1765)"
+        ),
+    ),
+    KSensitiveConstant(
+        name="SPI dominant-draw maximum copy share",
+        where="spi_spine.SPI_SPINE_DOMINANT_DRAW_REDRAW['maximum_copy_share']",
+        read=lambda: spi_spine.SPI_SPINE_DOMINANT_DRAW_REDRAW["maximum_copy_share"],
+        value=0.5,
+        counts="share",
+        treatment="invariant",
+        reason=(
+            "a share of one clone's drawn mass, which K clones at 1 / K of "
+            "their weight leave as it was (microcosm#1765)"
         ),
     ),
     KSensitiveConstant(
@@ -405,12 +438,12 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         ),
         value=(0.95, 0.95),
         counts="share",
-        treatment="invariant",
+        treatment="per clone",
         reason=(
-            "a weighted mid-rank over every clone's owners in each FRS region, "
-            "a share of their weight, which K clones at 1 / K of it leave as it "
-            "was; since G8 gives each clone its own value (17 Nov), clone 0's "
-            "selected rows are not K = 1's, though the share is (microcosm#931)"
+            "a weighted mid-rank over the owners of each FRS region and "
+            "geographic clone, a share of that clone's owner weight: G8 gives "
+            "each clone its own value (17 Nov), so each clone takes its own "
+            "stratum and clone 0 selects K = 1's rows (microcosm#1815)"
         ),
     ),
     KSensitiveConstant(
@@ -422,8 +455,8 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         treatment="invariant",
         reason=(
             "the copies each selected household row becomes, at an equal "
-            "share of its weight; the count does not move with K, though the "
-            "stratum ranks every clone's rows together (C-34)"
+            "share of its weight; the count does not move with K, and the "
+            "stratum is taken within each clone (C-34, microcosm#1815)"
         ),
     ),
     KSensitiveConstant(
@@ -511,9 +544,8 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         where=(
             "the stage gates' floors of one: the SPI support channel's "
             "minimum_spi_households, the SPI income spine's minimum_identity_rows, "
-            "Pension Credit's minimum_entitled_units, Child Benefit's "
-            "minimum_eligible_family_units and the CGT incidence anchor's "
-            "minimum_pair_count (stage_health)"
+            "Child Benefit's minimum_eligible_family_units and the CGT incidence "
+            "anchor's minimum_pair_count (stage_health)"
         ),
         read=lambda: _declared_values(_FLOORS_OF_ONE),
         value=frozenset((gate, key, 1) for gate, key in _FLOORS_OF_ONE),
@@ -525,6 +557,32 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
             "clones can only meet a floor of one more easily"
         ),
         gate_parameters=frozenset(_FLOORS_OF_ONE),
+    ),
+    KSensitiveConstant(
+        name="Pension Credit entitled units",
+        where=(
+            "the Pension Credit take-up gate's minimum_entitled_units "
+            "(uk_stage_pension_credit_take_up, stage_health), against each "
+            "band's entitled_units of pension_credit_take_up's receipt"
+        ),
+        read=lambda: _declared_values(
+            (("uk_stage_pension_credit_take_up", "minimum_entitled_units"),)
+        ),
+        value=frozenset(
+            {("uk_stage_pension_credit_take_up", "minimum_entitled_units", 1)}
+        ),
+        counts="source count",
+        treatment="clone 0",
+        reason=(
+            "asks only that each band's entitled population is not empty; the "
+            "receipt prints the band's distinct source households among "
+            "geographic clone 0's rows, the count a one-clone spine gives, and "
+            "the check holds the lowest count the printed one stands for to "
+            "the floor (microcosm#1815)"
+        ),
+        gate_parameters=frozenset(
+            {("uk_stage_pension_credit_take_up", "minimum_entitled_units")}
+        ),
     ),
     KSensitiveConstant(
         name="published cell floors",
@@ -606,11 +664,11 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         ),
         value=(40, 40),
         counts="hyperparameter",
-        treatment="later",
+        treatment="invariant",
         reason=(
-            "rows of a fit, where geographic clones fold together unless they "
-            "differ; it is taken up with the fits' cross-fitted folds by true "
-            "source, later in #931"
+            "rows of a fit: the occupation model trains on geographic clone 0's "
+            "rows alone, a one-clone spine's training rows (microcosm#1815), "
+            "and the APS imputation on its own donor records"
         ),
     ),
     KSensitiveConstant(
@@ -619,11 +677,12 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         read=lambda: spi_band_donors.SPI_INCOME_BAND_MAXIMUM_REALLOCATION_SHARE,
         value=0.5,
         counts="weight",
-        treatment="later",
+        treatment="per clone",
         reason=(
-            "a share of each funding stratum's mass, the stratum now a region "
-            "within a clone; its common mass scale is measured on a spine of "
-            "fifteen clones before any change"
+            "a share of each funding stratum's mass, the stratum a region "
+            "within a clone; each clone takes the mass scale its own strata "
+            "allow, so the share binds a clone as it binds a one-clone spine "
+            "(microcosm#1815)"
         ),
     ),
     KSensitiveConstant(
@@ -668,14 +727,13 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
             ),
             _source_names(spi_benefit_coherence._redraw_spi_uc_take_up, "strata"),
         ),
-        value=(True, False),
+        value=(True, True),
         counts="rows",
-        treatment="kept",
+        treatment="per clone",
         reason=(
-            "int(rate x n) rounds once over the SPI units of every clone: the "
-            "redraw lies outside the stages #931 nests clone 0 on, so it keeps "
-            "one count over every clone, which its clone index as strata would "
-            "take per clone"
+            "int(rate x n) rounds within each geographic clone: the redraw hands "
+            "the draw its SPI units' clone index as strata, as frs_take_up does, "
+            "so clone 0's flags are a one-clone spine's (microcosm#1815)"
         ),
     ),
     KSensitiveConstant(
@@ -748,8 +806,10 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         reason=(
             "the rows each area must hold on the dense pool, which is the "
             "bound spine with its K clones (#931), so an area holds K times "
-            "its rows at one clone; releases run at the doctrine's K = 15 "
-            "only, the count the floor was set at"
+            "its rows at one clone; "
+            "releases run at the doctrine's K only, and the floor was set "
+            "at K = 15 on one FRS year, whose candidate rows K = 5 on three "
+            "pooled years exceeds by a fifth (microcosm#1765)"
         ),
         gate_parameters=frozenset({("uk_local_area_support", "minimum_rows")}),
     ),
@@ -767,8 +827,10 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         reason=(
             "each area's effective sample size over its household rows on the "
             "dense pool, where a source's K clones are K rows at 1 / K of its "
-            "weight, so it grows with K as the row floor does; releases run "
-            "at the doctrine's K = 15 only, the count the floor was set at"
+            "weight, so it grows with K as the row floor does; "
+            "releases run at the doctrine's K only, and the floor was set "
+            "at K = 15 on one FRS year, whose candidate rows K = 5 on three "
+            "pooled years exceeds by a fifth (microcosm#1765)"
         ),
     ),
     KSensitiveConstant(
@@ -786,8 +848,10 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
             "the distinct true sources each area must hold: a source counts "
             "once in an area however many of its clones land there, but its "
             "K clones are placed apart, so an area meets more sources as K "
-            "grows; releases run at the doctrine's K = 15 only, the count the "
-            "floor was set at"
+            "grows; "
+            "releases run at the doctrine's K only, and the floor was set "
+            "at K = 15 on one FRS year, whose candidate rows K = 5 on three "
+            "pooled years exceeds by a fifth (microcosm#1765)"
         ),
         gate_parameters=frozenset(
             {("uk_local_area_support", "minimum_distinct_sources")}
@@ -1002,6 +1066,21 @@ def test_the_scaled_and_clone_zero_treatments_are_the_codes() -> None:
         '"eligible_child_rows": int((of_age & counted).sum())',
     )
     assert not _source_names(stage_health._child_benefit_take_up_gate, "clone_count")
+    # The Pension Credit receipt prints each band's entitled units through
+    # the receipts' cells, distinct source households among geographic clone
+    # 0's rows (microcosm#1815), and its check reads the printed count's
+    # lowest bound against its declared floor as it stands.
+    assert _source_names(
+        pension_credit_take_up.assign_component_take_up,
+        '"entitled_units": cells.count(solve)',
+    )
+    assert _source_names(receipt_counts.ReceiptCells.count, "& self.counted")
+    assert _source_names(
+        stage_health._pension_credit_take_up_gate,
+        "_count_bounds(units)",
+        "UK_COUNTED_AMONG_CLONE_ZERO",
+    )
+    assert not _source_names(stage_health._pension_credit_take_up_gate, "clone_count")
     # The SPI transport's uniformity receipt reads geographic clone 0's
     # recipients, and its groups the statistical floor of those rows beside
     # the disclosure floor of their source households (microcosm#931).

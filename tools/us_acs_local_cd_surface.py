@@ -3,20 +3,24 @@
 ``tools/build_us_acs_local_release.py`` imports this module for everything
 that makes a district-level SOI surface affordable and checkable:
 
-- **The ``state_cd`` SOI surface** (:func:`state_cd_soi_surface`): the TY2022
-  congressional-district SOI file's district rows plus the state surface,
-  keeping one vintage per state concept. Historic Table 2 supplies a state
-  concept's level wherever it has that concept; the district file then
-  supplies only each district's share of its state, and its district rows
-  are rebased to sum to the Historic Table 2 parent. Concepts only the
-  district file has keep the district file's own state row as their parent.
+- **The registers of the ``state_cd`` SOI surface**, under the names its
+  readers use. The compile builds the surface itself
+  (:func:`microcosm.build.us_runtime.target_nesting.nest_soi_levels`,
+  microcosm#1760): Historic Table 2 supplies a state concept's level wherever
+  it has that concept; the district file then supplies only each district's
+  share of its state, and its district rows are divided from the Historic
+  Table 2 parent. Concepts only the district file has keep the district
+  file's own state row as their parent. :func:`state_parent_reconciliation`
+  checks the blocks of a finished surface.
 - **The sparse target matrix** (:class:`SparseTargetAssembler`): one CSR row
   per target over the household weight vector, assembled chunk by chunk.
-  District SOI rows never exist as dense columns: each distinct SOI concept
-  is materialized once without geography (a *carrier* column) and every
-  district row is that carrier restricted to the district's households,
-  which is exactly what the materializer's district mask computes, because a
-  tax unit's geography is its household's.
+  District SOI rows are never materialized: each is its state parent's
+  stored row restricted to the district's households
+  (:func:`split_district_rows`, on the shared
+  ``target_matrix.split_parent_rows``, microcosm#1760). That is exactly what
+  the materializer's district mask computes, because the compile gives a
+  block's rows and their parent one materialization and a tax unit's
+  geography is its household's.
 - **The CD holdout** (:func:`assign_target_roles`): hash-assigned blocks of
   district targets that never reach the calibrator, scored against a naive
   pro-rata baseline (:func:`score_cd_holdout`).
@@ -32,8 +36,8 @@ from __future__ import annotations
 import hashlib
 import math
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -44,6 +48,7 @@ from microcosm.build import ladder_population_targets, target_holdouts
 
 # The shared role names; the county module and tests read them from here.
 from microcosm.build.target_holdouts import ROLE_HOLDOUT, ROLE_TRAIN  # noqa: F401
+from microcosm.build.target_matrix import split_parent_rows
 from microcosm.build.us_runtime.local_target_construction import (
     DISTRICT_HOLDOUT,
     us_holdout_pass,
@@ -52,96 +57,81 @@ from microcosm.build.us_runtime.local_target_construction import (
     us_target_holdouts,
 )
 
+# The district file's prefix and the test of it are the adapter's
+# (microcosm#1760); this module names them for its readers.
+from microcosm.build.us_runtime.target_nesting import (  # noqa: F401
+    CD_FILE_RECORD_SET_SPEC_PREFIX,
+    is_cd_file_spec,
+)
+
 # ---------------------------------------------------------------------------
 # Surface constants
 # ---------------------------------------------------------------------------
 
 #: Ledger record-set specs from the congressional-district SOI file.
-CD_FILE_RECORD_SET_SPEC_PREFIX = "irs_soi.congressional_district_"
-#: How the ``state_cd`` surface resolves the two vintages of a state concept.
-STATE_CD_VINTAGE_RULE = "state_cd.historic_table_2_level_cd_file_shares.v1"
 
-#: District-file measures that read the wrong IRS column (microcosm#1038).
-#: The compiler's ``US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS`` drops these
-#: facts by (measure id, IRS column) before this surface sees them; this
-#: register stays as a second fence on the ``state_cd`` surface, at both
-#: geographies, and records the reason in the receipt.
-STATE_CD_DEFECTIVE_CD_FILE_MEASURES: Mapping[str, str] = {
-    "limited_state_local_taxes_amount": (
-        "22incd.csv column A18425 is state and local income taxes (Schedule A "
-        "line 5a), not the limited SALT deduction (A18460); the district "
-        "file sums to 1.98x Historic Table 2 (microcosm#1038)."
-    ),
-    "limited_state_local_taxes_returns": (
-        "22incd.csv column N18425 counts state and local income-tax "
-        "deductions, not the limited SALT deduction (microcosm#1038)."
-    ),
-    "premium_tax_credit_returns": (
-        "22incd.csv column N85530 is the additional Medicare tax (Form 8959 "
-        "line 24), not the premium tax credit (N85770) (microcosm#1038)."
-    ),
-}
-#: District-file measures with no state parent in either vintage, so their
-#: district rows could not nest in a bound state target.
-STATE_CD_UNPARENTED_CD_MEASURES: Mapping[str, str] = {
-    "tax_filer_individual_count": (
-        "The compiler drops this measure at state and national geography "
-        "(fiscal_targets._soi_reference_from_fact), so no state target exists "
-        "for its district rows to reconcile to."
-    ),
-}
-#: District-file-only concepts (Historic Table 2 lacks them) and the sibling
-#: concept whose two state levels bridge theirs onto the Historic Table 2
-#: basis. The district file's own state levels sit below Historic Table 2's
-#: for two reasons: it covers only the returns processed in its window (about
-#: 1.7% fewer), and the feed stamps it one tax year late, so its amounts are
-#: aged one year less. A sibling both files carry, in the same state, estimates
-#: that gap, on the assumption that the measure shares the sibling's ratio:
-#: counts bridge by ``return_count`` (counts are not aged), amounts by the
-#: closest amount Historic Table 2 carries. The factor band below applies to
-#: the sibling. The bridge is stamp-invariant: if the stamp is corrected
-#: (#1030) both levels move together.
-STATE_CD_LEVEL_BRIDGES: Mapping[str, str] = {
-    "charitable_amount": "itemized_deductions_amount",
-    "charitable_returns": "return_count",
-    "interest_paid_deduction_amount": "itemized_deductions_amount",
-    "interest_paid_deduction_returns": "return_count",
-    "qualified_business_income_deduction_amount": "adjusted_gross_income",
-    "qualified_business_income_deduction_returns": "return_count",
-}
-#: States whose district SOI rows stay off the surface, with the evidence.
-#: Empty since #1043 rebuilt the 117th->119th crosswalk from the block plan
-#: registry: the packaged crosswalk before it (sha256 c7cb040b...) carried
-#: North Carolina's 2016 plan instead of the 2019 plan the 117th Congress used,
-#: and 37.0% of NC's population mapped to a different 119th district, so NC's
-#: district rows were held off until then.
-STATE_CD_EXCLUDED_CD_STATES: Mapping[str, str] = {}
-#: How far a state's Historic Table 2 / district-file ratio may sit from its
-#: measure's median across states before the district file's data for that
-#: (state, concept) is refused. The ratio mixes a common part (the file's
-#: coverage and aging gap, or a measure-wide rebase such as taxable interest's
-#: x2.47 onto Table 4.3), which the median absorbs, with a state-specific part.
-#: A state-specific part beyond 25% means the two publications disagree about
-#: that state (Hawaii's dividends differ 2.4x from the typical gap on the
-#: pinned feed), so the district file's shares, or a bridge built on that
-#: sibling, are not trusted: the block's district rows and any bridged state
-#: row are dropped and recorded; the Historic Table 2 state row stays.
-STATE_CD_FACTOR_BAND = 1.25
-#: The district file's own state row must equal the sum of its district rows
-#: to this relative tolerance wherever both are present (the receipt records
-#: the largest gap; the feed-gated contract test pins it on the pinned feed).
-#: A gap means a column or crosswalk defect inside the file (#1038 class),
-#: which no median absorbs.
-STATE_CD_INTERNAL_RTOL = 1e-6
-#: The packaged crosswalk the exclusions above were reviewed against. A test
-#: pins it, so regenerating the crosswalk forces a second look at them.
-STATE_CD_REVIEWED_CROSSWALK_SHA256 = (
-    "a347303fff3fea145f758488c43cb94355df5a8cb5e512552b2ee3791d2aa233"
+
+def _district_soi_nesting():
+    """The declared choices of the ``state_cd`` surface (microcosm#1760).
+
+    ``us/cross_grain_declarations.json`` holds them with their reasons: the
+    bridge between Historic Table 2 and the district file with its bound, the
+    measure ids that the bridge pairs, and the registers of unparented
+    district measures and excluded legs. The names below are those choices
+    under the names this module always had.
+    """
+
+    from microcosm.build.us_runtime.cross_grain_declarations import (
+        us_district_soi_nesting,
+    )
+
+    return us_district_soi_nesting()
+
+
+def _cross_grain():
+    """The shared cross-grain operator module (its metadata key names)."""
+
+    from microcosm.build import cross_grain
+
+    return cross_grain
+
+
+_DISTRICT_SOI_NESTING = _district_soi_nesting()
+#: The metadata that a reconciled district row keeps, as every row that the
+#: shared cross-grain operator reconciles does (the UK rows too): its parent
+#: row, what reconciled it, the factor, and its value before.
+PARENT_KEY = _cross_grain().PARENT_KEY
+NESTING_KEYS = (
+    PARENT_KEY,
+    _cross_grain().CONTROL_KEY,
+    _cross_grain().FACTOR_KEY,
+    _cross_grain().VALUE_BEFORE_KEY,
 )
+#: How the ``state_cd`` surface resolves the two vintages of a state concept.
+STATE_CD_VINTAGE_RULE = _DISTRICT_SOI_NESTING.vintage_rule
+#: District-file measures with no state parent in either vintage.
+STATE_CD_UNPARENTED_CD_MEASURES: Mapping[str, str] = dict(
+    _DISTRICT_SOI_NESTING.unparented_lower_measures
+)
+#: Historic Table 2 measure ids that the district file names differently,
+#: mapped to the district file's ids (the declared bridge selector).
+STATE_CD_PAIRED_MEASURE_IDS: Mapping[str, str] = dict(
+    _DISTRICT_SOI_NESTING.paired_measure_ids
+)
+#: States whose district SOI rows stay off the surface, with the evidence.
+STATE_CD_EXCLUDED_CD_STATES: Mapping[str, str] = dict(
+    _DISTRICT_SOI_NESTING.excluded_legs
+)
+#: How far a state's Historic Table 2 / district-file factor may sit from its
+#: measure's median across states: the declared bound of the bridge, as a
+#: ratio to that median.
+STATE_CD_FACTOR_BAND = _DISTRICT_SOI_NESTING.factor_band
+#: The packaged crosswalk the registers above were reviewed against. A test
+#: pins it, so regenerating the crosswalk forces a second look at them.
+STATE_CD_REVIEWED_CROSSWALK_SHA256 = _DISTRICT_SOI_NESTING.reviewed_crosswalk_sha256
 
-#: Relative tolerance for "district rows sum to their state parent". The
-#: rebase makes it exact up to float64 rounding.
-RECONCILIATION_RTOL = 1e-9
+#: Relative tolerance for "district rows sum to their state parent".
+RECONCILIATION_RTOL = _DISTRICT_SOI_NESTING.closure_rtol
 
 SIGMA_BASIS_FEED = "feed_standard_error"
 SIGMA_BASIS_NONE = "not_provided_by_feed"
@@ -210,56 +200,24 @@ def record_set_spec_id(spec) -> str:
     return str(_metadata(spec).get("ledger_layout_record_set_spec_id") or "")
 
 
-def is_cd_file_spec(spec) -> bool:
-    return record_set_spec_id(spec).startswith(CD_FILE_RECORD_SET_SPEC_PREFIX)
-
-
 def soi_materializer_semantics(spec) -> tuple:
     """Everything the SOI slice reads from a spec, except its geography.
 
-    ``_base_simulation_household_columns`` builds an ``irs_soi`` column from
-    exactly these fields plus ``state_fips`` and
-    ``congressional_district_geoid``. Two specs with equal semantics
-    therefore materialize the same household column up to their geography
-    masks.
+    :func:`microcosm.build.us_runtime.ledger_filter_rules.soi_materializer_semantics`
+    (moved there by microcosm#1760).
     """
 
-    rules = _filter_rules()
-    metadata = _metadata(spec)
-    return (
-        spec.family,
-        spec.entity,
-        spec.filter,
-        metadata.get("source_variable", metadata.get("variable")),
-        repr(rules._as_bound(metadata["agi_lower_bound"])),
-        repr(rules._as_bound(metadata["agi_upper_bound"])),
-        metadata.get("taxable_only") == "true",
-        metadata.get("filing_status"),
-        rules._soi_eitc_child_count_filter(metadata),
-        rules._soi_requires_positive_eitc_filter(metadata),
-        metadata.get("itemized_only") == "true",
-        metadata.get("measure_mode") == "indicator_sum",
-        rules._unsupported_soi_ledger_filters(metadata),
-    )
+    return _filter_rules().soi_materializer_semantics(spec)
 
 
 def soi_concept_identity(spec) -> tuple[str, ...]:
     """The published concept a spec measures, independent of vintage.
 
-    Historic Table 2 and the district file name the same concept with the
-    same ``source_measure_id``; the AGI band, filing status and EITC child
-    count separate the Historic Table 2 band rows from the all-income rows.
+    :func:`microcosm.build.us_runtime.ledger_filter_rules.soi_concept_identity`
+    (moved there by microcosm#1760).
     """
 
-    rules = _filter_rules()
-    metadata = _metadata(spec)
-    return (
-        str(metadata.get("source_measure_id")),
-        repr(rules._as_bound(metadata["agi_lower_bound"])),
-        repr(rules._as_bound(metadata["agi_upper_bound"])),
-        str(metadata.get("filing_status", "")).lower(),
-        str(rules._soi_eitc_child_count_filter(metadata)),
-    )
+    return _filter_rules().soi_concept_identity(spec)
 
 
 def soi_concept_family(source_measure_id: str) -> str:
@@ -279,486 +237,12 @@ def soi_concept_family(source_measure_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class StateCdSurface:
-    """The ``state_cd`` SOI specs and the receipt that explains them."""
+def _target_nesting():
+    """The US adapter to the shared cross-grain operator (microcosm#1760)."""
 
-    specs: tuple
-    receipt: dict
+    from microcosm.build.us_runtime import target_nesting
 
-
-def _crosswalk_district_sets(crosswalk: pd.DataFrame):
-    """(source districts per state, target districts per state) as SSDD."""
-
-    source: dict[str, set[str]] = defaultdict(set)
-    target: dict[str, set[str]] = defaultdict(set)
-    for source_id, target_id in zip(
-        crosswalk["source_geography_id"].astype(str),
-        crosswalk["target_geography_id"].astype(str),
-        strict=True,
-    ):
-        source[source_id[-4:-2]].add(source_id[-4:])
-        target[target_id[-4:-2]].add(target_id[-4:])
-    return dict(source), dict(target)
-
-
-def _factor_summary(values: Sequence[float]) -> dict[str, float | int]:
-    array = np.asarray(values, dtype=np.float64)
-    return {
-        "n": int(array.size),
-        "min": float(array.min()),
-        "median": float(np.median(array)),
-        "max": float(array.max()),
-    }
-
-
-def state_cd_soi_surface(
-    soi_specs: Sequence,
-    *,
-    state_surface_predicate: Callable[[object], bool],
-    crosswalk: pd.DataFrame,
-    crosswalk_sha256: str | None = None,
-    level_bridges: Mapping[str, str] = STATE_CD_LEVEL_BRIDGES,
-    factor_band: float = STATE_CD_FACTOR_BAND,
-) -> StateCdSurface:
-    """Select and reconcile the ``state_cd`` SOI surface.
-
-    Args:
-        soi_specs: Every compiled ``irs_soi`` spec (the ``full`` surface).
-        state_surface_predicate: The ``state`` mode's predicate; its specs
-            (Historic Table 2) are the state surface.
-        crosswalk: The 117th->119th CD crosswalk the compiler used; it names
-            each state's source-plan and current-plan districts.
-        crosswalk_sha256: Recorded in the receipt.
-        level_bridges: District-file-only measure -> sibling measure whose
-            Historic Table 2 / district-file ratio in the same state lifts
-            the district file's state level onto the Historic Table 2 basis.
-        factor_band: Largest allowed ratio between a state's Historic Table 2
-            / district-file ratio and its measure's median across states
-            (either direction); see ``STATE_CD_FACTOR_BAND``.
-
-    Returns:
-        The surface in a fixed order (Historic Table 2 state rows, district
-        file state rows, district rows) and its receipt.
-
-    Raises:
-        ValueError: If a district concept is incomplete in a state, if its
-            district rows disagree on what they materialize, if a parent's
-            materialization differs from its children's, or if a parent
-            cannot absorb its children (zero sum under a nonzero parent, or
-            a sign conflict).
-    """
-
-    source_districts, target_districts = _crosswalk_district_sets(crosswalk)
-    at_large_source_states = sorted(
-        state for state, districts in source_districts.items() if len(districts) == 1
-    )
-    dropped: Counter = Counter()
-    dropped_examples: dict[str, str] = {}
-
-    def drop(spec, reason: str) -> None:
-        dropped[reason] += 1
-        dropped_examples.setdefault(reason, spec.name)
-
-    ht2_state: list = []
-    cd_file_state: list = []
-    cd_rows: list = []
-    for spec in soi_specs:
-        level = geography_level(spec)
-        if state_surface_predicate(spec):
-            ht2_state.append(spec)
-        elif is_cd_file_spec(spec) and level == GEOGRAPHY_STATE:
-            cd_file_state.append(spec)
-        elif is_cd_file_spec(spec) and level == GEOGRAPHY_CD:
-            cd_rows.append(spec)
-        elif level == GEOGRAPHY_CD:
-            drop(spec, "historic_table_2_at_large_proxy_district_row")
-        else:
-            drop(spec, f"not_state_cd_geography:{level}")
-
-    ht2_by_key = {}
-    for spec in ht2_state:
-        key = (spec.metadata["state_fips"], soi_concept_identity(spec))
-        if key in ht2_by_key:
-            raise ValueError(
-                f"Two Historic Table 2 state specs measure {key}: "
-                f"{ht2_by_key[key].name} and {spec.name}."
-            )
-        ht2_by_key[key] = spec
-    cd_file_state_by_key = {}
-    for spec in cd_file_state:
-        key = (spec.metadata["state_fips"], soi_concept_identity(spec))
-        if key in cd_file_state_by_key:
-            raise ValueError(
-                f"Two district-file state specs measure {key}: "
-                f"{cd_file_state_by_key[key].name} and {spec.name}."
-            )
-        cd_file_state_by_key[key] = spec
-
-    # Each state concept both files carry: its Historic Table 2 / district-file
-    # ratio, judged against the measure's median ratio across states.
-    vintage_ratio: dict[tuple, float] = {}
-    for key in ht2_by_key.keys() & cd_file_state_by_key.keys():
-        ht2_value = float(ht2_by_key[key].value)
-        cd_value = float(cd_file_state_by_key[key].value)
-        vintage_ratio[key] = (
-            ht2_value / cd_value
-            if cd_value != 0.0 and (ht2_value > 0) == (cd_value > 0)
-            else math.nan
-        )
-    ratios_by_identity: dict[tuple, list[float]] = defaultdict(list)
-    for (_state, identity), ratio in vintage_ratio.items():
-        if math.isfinite(ratio):
-            ratios_by_identity[identity].append(ratio)
-    median_ratio = {
-        identity: float(np.median(values))
-        for identity, values in ratios_by_identity.items()
-    }
-    out_of_band: list[dict] = []
-
-    def within_band(
-        key: tuple,
-        ratio: float,
-        median: float,
-        basis: str,
-        measure: str,
-        *,
-        verdict: str,
-    ) -> bool:
-        relative = ratio / median if math.isfinite(ratio) and median else math.nan
-        ok = math.isfinite(relative) and 1 / factor_band <= relative <= factor_band
-        if not ok:
-            out_of_band.append(
-                {
-                    "state_fips": key[0],
-                    "measure": measure,
-                    "concept": key[1][0],
-                    "basis": basis,
-                    "verdict": verdict,
-                    "ratio": ratio,
-                    "median_ratio": median,
-                    "relative": relative,
-                }
-            )
-        return ok
-
-    kept_cd_by_key: dict[tuple, list] = defaultdict(list)
-    for spec in cd_rows:
-        metadata = spec.metadata
-        measure = str(metadata.get("source_measure_id"))
-        state = str(metadata["state_fips"])
-        if measure in STATE_CD_DEFECTIVE_CD_FILE_MEASURES:
-            drop(spec, f"defective_cd_file_column:{measure}")
-        elif measure in STATE_CD_UNPARENTED_CD_MEASURES:
-            drop(spec, f"no_state_parent:{measure}")
-        elif state in at_large_source_states:
-            drop(spec, "at_large_on_source_plan")
-        elif state in STATE_CD_EXCLUDED_CD_STATES:
-            drop(spec, f"excluded_state:{state}")
-        else:
-            kept_cd_by_key[(state, soi_concept_identity(spec))].append(spec)
-
-    # Each Historic-Table-2-parented block's rebase factor (parent over its
-    # district rows' sum), judged against its concept's median across states.
-    block_factor: dict[tuple, float] = {}
-    for key, block in kept_cd_by_key.items():
-        parent = ht2_by_key.get(key)
-        child_sum = math.fsum(float(spec.value) for spec in block)
-        if parent is not None and child_sum != 0.0:
-            block_factor[key] = float(parent.value) / child_sum
-    factors_by_identity: dict[tuple, list[float]] = defaultdict(list)
-    for (_state, identity), factor in block_factor.items():
-        if math.isfinite(factor) and factor > 0:
-            factors_by_identity[identity].append(factor)
-    median_factor = {
-        identity: float(np.median(values))
-        for identity, values in factors_by_identity.items()
-    }
-
-    # One basis for every state level: a concept Historic Table 2 lacks keeps
-    # the district file's state row, scaled by a sibling's two levels.
-    bridged: dict[str, object] = {}
-    bridge_factors: dict[str, list[float]] = defaultdict(list)
-    for key, spec in sorted(cd_file_state_by_key.items()):
-        state, identity = key
-        measure = identity[0]
-        if key in ht2_by_key or measure in STATE_CD_DEFECTIVE_CD_FILE_MEASURES:
-            continue
-        sibling = level_bridges.get(measure)
-        if sibling is None:
-            raise ValueError(
-                f"District-file-only concept {measure!r} has no level bridge; "
-                "register a sibling measure in STATE_CD_LEVEL_BRIDGES before "
-                "binding it."
-            )
-        sibling_key = (state, (sibling, *identity[1:]))
-        ht2_sibling = ht2_by_key.get(sibling_key)
-        cd_sibling = cd_file_state_by_key.get(sibling_key)
-        if ht2_sibling is None or cd_sibling is None or float(cd_sibling.value) == 0:
-            raise ValueError(
-                f"Level bridge {measure} -> {sibling} in state {state} needs "
-                "the sibling's state total in both files."
-            )
-        factor = float(ht2_sibling.value) / float(cd_sibling.value)
-        # A sign conflict is a data defect, not a level disagreement: refuse
-        # it before the band, which only judges finite positive ratios.
-        if not (math.isfinite(factor) and factor > 0.0):
-            raise ValueError(
-                f"Level bridge {measure} -> {sibling} in state {state} has "
-                f"factor {factor}."
-            )
-        # The sibling is trusted for bridging only if both of the band's
-        # verdicts on it pass: its two state levels, and (where it has district
-        # rows) the rebase of its own district block.
-        trusted = within_band(
-            sibling_key,
-            factor,
-            median_ratio.get(sibling_key[1], math.nan),
-            f"level_bridge:{measure}",
-            measure,
-            verdict="sibling_vintage_ratio",
-        )
-        if sibling_key in block_factor:
-            trusted = (
-                within_band(
-                    sibling_key,
-                    block_factor[sibling_key],
-                    median_factor.get(sibling_key[1], math.nan),
-                    f"level_bridge:{measure}",
-                    measure,
-                    verdict="sibling_rebase_factor",
-                )
-                and trusted
-            )
-        if not trusted:
-            continue
-        metadata = dict(spec.metadata)
-        metadata.update(
-            {
-                "state_cd_vintage_rule": STATE_CD_VINTAGE_RULE,
-                "state_cd_cd_file_value": repr(float(spec.value)),
-                "state_cd_level_bridge_sibling": ht2_sibling.name,
-                "state_cd_level_bridge_cd_file_sibling": cd_sibling.name,
-                "state_cd_level_bridge_factor": repr(factor),
-            }
-        )
-        value = float(spec.value) * factor
-        bridged[spec.name] = replace(
-            spec, value=value, signed=value < 0.0, metadata=metadata
-        )
-        bridge_factors[measure].append(factor)
-
-    rebased: dict[str, object] = {}
-    internal_gaps: list[float] = []
-    factors_by_measure: dict[str, list[float]] = defaultdict(list)
-    parent_basis_counts: Counter = Counter()
-    kept_cd_file_parents: set[str] = set()
-    for key in sorted(kept_cd_by_key):
-        state, identity = key
-        children = sorted(
-            kept_cd_by_key[key],
-            key=lambda spec: spec.metadata["congressional_district_geoid"],
-        )
-        districts = [spec.metadata["congressional_district_geoid"] for spec in children]
-        expected = sorted(target_districts.get(state, ()))
-        if districts != expected:
-            raise ValueError(
-                f"District concept {identity} in state {state} covers "
-                f"{districts}, expected the current plan's {expected}; "
-                "rebasing an incomplete set would misstate every district."
-            )
-        semantics = {soi_materializer_semantics(spec) for spec in children}
-        if len(semantics) != 1:
-            raise ValueError(
-                f"District rows of {identity} in state {state} materialize "
-                f"differently: {sorted(map(repr, semantics))}."
-            )
-        (child_semantics,) = semantics
-        parent = ht2_by_key.get(key)
-        basis = "historic_table_2"
-        if parent is None:
-            parent = cd_file_state_by_key.get(key)
-            basis = "cd_file_state_total_bridged"
-            if parent is None:
-                raise ValueError(
-                    f"District concept {identity} in state {state} has no "
-                    "state parent in either vintage."
-                )
-            if parent.name not in bridged:
-                for child in children:
-                    drop(child, f"level_bridge_out_of_band:{identity[0]}")
-                continue
-            parent = bridged[parent.name]
-            kept_cd_file_parents.add(parent.name)
-        if soi_materializer_semantics(parent) != child_semantics:
-            raise ValueError(
-                f"State parent {parent.name} materializes differently from "
-                f"its district rows ({identity}, state {state})."
-            )
-        child_sum = math.fsum(float(spec.value) for spec in children)
-        parent_value = float(parent.value)
-        if child_sum == 0.0:
-            if parent_value != 0.0:
-                raise ValueError(
-                    f"District rows of {identity} in state {state} sum to zero "
-                    f"under a nonzero parent {parent.name}={parent_value}."
-                )
-            factor = 1.0
-        else:
-            factor = parent_value / child_sum
-            if factor < 0.0:
-                raise ValueError(
-                    f"District rows of {identity} in state {state} sum to "
-                    f"{child_sum}, opposite in sign to parent {parent.name}="
-                    f"{parent_value}."
-                )
-        # The district file must agree with itself before its shares are used.
-        cd_state = cd_file_state_by_key.get(key)
-        if cd_state is not None:
-            cd_state_value = float(cd_state.value)
-            gap = abs(cd_state_value - child_sum)
-            internal_gaps.append(gap / max(abs(cd_state_value), 1.0))
-            if gap > STATE_CD_INTERNAL_RTOL * max(abs(cd_state_value), 1.0):
-                raise ValueError(
-                    f"District-file state row {cd_state.name}={cd_state_value} "
-                    f"differs from the sum of its district rows ({child_sum}) "
-                    f"for {identity} in state {state}: a column or crosswalk "
-                    "defect inside the district file."
-                )
-        # An all-zero block agrees with a zero parent whatever the median.
-        if (
-            basis == "historic_table_2"
-            and child_sum != 0.0
-            and not within_band(
-                key,
-                factor,
-                median_factor.get(identity, math.nan),
-                "rebase",
-                identity[0],
-                verdict="rebase_factor",
-            )
-        ):
-            for child in children:
-                drop(child, f"rebase_out_of_band:{identity[0]}")
-            continue
-        factors_by_measure[identity[0]].append(factor)
-        parent_basis_counts[basis] += len(children)
-        for child in children:
-            metadata = dict(child.metadata)
-            metadata.update(
-                {
-                    "state_cd_vintage_rule": STATE_CD_VINTAGE_RULE,
-                    "state_cd_parent_target_name": parent.name,
-                    "state_cd_parent_basis": basis,
-                    "state_cd_parent_value": repr(parent_value),
-                    "state_cd_cd_file_value": repr(float(child.value)),
-                    "state_cd_cd_file_state_sum": repr(child_sum),
-                    "state_cd_rebase_factor": repr(factor),
-                }
-            )
-            value = float(child.value) * factor
-            rebased[child.name] = replace(
-                child,
-                value=value,
-                signed=value < 0.0,
-                metadata=metadata,
-            )
-
-    kept_cd_file_state = []
-    for spec in cd_file_state:
-        measure = str(spec.metadata.get("source_measure_id"))
-        key = (spec.metadata["state_fips"], soi_concept_identity(spec))
-        if measure in STATE_CD_DEFECTIVE_CD_FILE_MEASURES:
-            drop(spec, f"defective_cd_file_column:{measure}")
-        elif key in ht2_by_key:
-            drop(spec, "second_vintage_of_state_concept")
-        elif spec.name not in bridged:
-            drop(spec, f"level_bridge_out_of_band:{measure}")
-        else:
-            kept_cd_file_state.append(bridged[spec.name])
-    missing_parents = kept_cd_file_parents - {spec.name for spec in kept_cd_file_state}
-    if missing_parents:
-        raise ValueError(
-            f"District-file state parents {sorted(missing_parents)[:5]} were "
-            "dropped while their district rows were kept."
-        )
-
-    cd_specs = tuple(rebased[spec.name] for spec in cd_rows if spec.name in rebased)
-    specs = (*ht2_state, *kept_cd_file_state, *cd_specs)
-    # Fail closed on the invariant the whole surface rests on.
-    unreconciled = [
-        block for block in state_parent_reconciliation(specs) if not block["ok"]
-    ]
-    if unreconciled:
-        raise ValueError(
-            f"{len(unreconciled)} district block(s) do not add up to a bound "
-            f"state parent, e.g. {unreconciled[:2]}."
-        )
-    with_sigma = sum(1 for spec in specs if getattr(spec, "se", None) is not None)
-    receipt = {
-        "vintage_rule": STATE_CD_VINTAGE_RULE,
-        "vintage_rule_description": (
-            "Historic Table 2 (TY2022) is the single vintage of every state "
-            "concept it carries. District-file (22incd.csv) district rows "
-            "keep only their within-state shares and are rebased to sum to "
-            "that parent. Concepts only the district file carries keep its "
-            "own state row as their parent, lifted onto the Historic Table 2 "
-            "basis by a sibling concept's ratio of the two files' state "
-            "totals in the same state (STATE_CD_LEVEL_BRIDGES)."
-        ),
-        "counts": {
-            "historic_table_2_state": len(ht2_state),
-            "cd_file_state": len(kept_cd_file_state),
-            "congressional_district": len(cd_specs),
-            "congressional_district_by_parent_basis": dict(parent_basis_counts),
-            "total": len(specs),
-        },
-        "dropped": dict(sorted(dropped.items())),
-        "dropped_examples": dict(sorted(dropped_examples.items())),
-        "defective_cd_file_measures": dict(STATE_CD_DEFECTIVE_CD_FILE_MEASURES),
-        "unparented_cd_measures": dict(STATE_CD_UNPARENTED_CD_MEASURES),
-        "excluded_cd_states": dict(STATE_CD_EXCLUDED_CD_STATES),
-        "at_large_on_source_plan": at_large_source_states,
-        "internal_consistency": {
-            "rtol": STATE_CD_INTERNAL_RTOL,
-            "blocks_checked": len(internal_gaps),
-            "max_relative_gap": max(internal_gaps, default=0.0),
-        },
-        "factor_band": {
-            "tolerance": factor_band,
-            "relative_to": "the measure's median Historic Table 2 / "
-            "district-file ratio across states",
-            "out_of_band": sorted(
-                out_of_band, key=lambda row: (row["concept"], row["state_fips"])
-            ),
-        },
-        "level_bridges": dict(level_bridges),
-        "level_bridge_factor_by_measure": {
-            measure: _factor_summary(values)
-            for measure, values in sorted(bridge_factors.items())
-        },
-        "rebase_factor_by_measure": {
-            measure: _factor_summary(values)
-            for measure, values in sorted(factors_by_measure.items())
-        },
-        "crosswalk": {
-            "source_plan": "117th_congress",
-            "target_plan": "119th_congress",
-            "method": "packaged 2020-block population crosswalk",
-            "sha256": crosswalk_sha256,
-        },
-        "sigma": {
-            "targets_with_sigma": with_sigma,
-            "targets_without_sigma": len(specs) - with_sigma,
-            "note": (
-                "The pinned feed carries no uncertainty field for any fact; "
-                "IRS SOI tables are administrative. target_roles.json records "
-                "sigma and sigma_basis for every target, null wherever a spec "
-                "carries none."
-            ),
-        },
-    }
-    return StateCdSurface(specs=specs, receipt=receipt)
+    return target_nesting
 
 
 def state_parent_reconciliation(
@@ -766,35 +250,12 @@ def state_parent_reconciliation(
 ) -> list[dict]:
     """Every (state parent, district rows) block and whether it adds up.
 
-    A block is the district specs naming one ``state_cd_parent_target_name``.
+    A block is the district specs naming one parent (``cross_grain_parent``).
     Returns one entry per block with the parent value, the district sum and
     ``ok`` (relative difference within ``rtol``).
     """
 
-    by_name = {spec.name: spec for spec in specs}
-    blocks: dict[str, list] = defaultdict(list)
-    for spec in specs:
-        parent = spec.metadata.get("state_cd_parent_target_name")
-        if parent is not None:
-            blocks[parent].append(spec)
-    report = []
-    for parent_name, children in sorted(blocks.items()):
-        parent = by_name.get(parent_name)
-        child_sum = math.fsum(float(spec.value) for spec in children)
-        parent_value = None if parent is None else float(parent.value)
-        scale = max(abs(parent_value or 0.0), 1.0)
-        report.append(
-            {
-                "parent": parent_name,
-                "parent_bound": parent is not None,
-                "parent_value": parent_value,
-                "district_sum": child_sum,
-                "n_districts": len(children),
-                "ok": parent is not None
-                and abs(child_sum - parent_value) <= rtol * scale,
-            }
-        )
-    return report
+    return _target_nesting().district_block_closure(specs, rtol=rtol)
 
 
 # ---------------------------------------------------------------------------
@@ -808,116 +269,111 @@ def is_cd_soi_spec(spec) -> bool:
     )
 
 
-def _without_geography(metadata: Mapping[str, str]) -> dict[str, str]:
-    return {
-        key: value
-        for key, value in metadata.items()
-        if key not in ("state_fips", "congressional_district_geoid")
-    }
+def district_code(spec) -> int:
+    """The code of the district a district row covers, as households carry it."""
+
+    return int(spec.metadata["congressional_district_geoid"])
 
 
 @dataclass(frozen=True)
-class CarrierPlan:
+class DistrictSplitPlan:
     """How declared specs map onto what the engine pass materializes.
 
-    ``engine_specs`` are handed to the materializer: every declared spec
-    that is not a district SOI row, then one carrier per distinct district
-    SOI concept. ``split`` lists, per district SOI row, its declared row
-    index, state (``NO_STATE_MASK`` when the spec carries no ``state_fips``,
-    which the materializer then does not mask on), district and carrier
-    measure.
+    ``engine_specs`` go to the materializer: every declared spec except the
+    district SOI rows that name a state parent (``cross_grain_parent``). Each
+    of those rows is its parent's stored row on the district's households
+    (:func:`split_district_rows`), so it needs no engine column. ``children``
+    lists, for each such row, its declared row index, its parent's declared
+    row index and its district code. A district row that names no parent is
+    an ordinary target, materialized directly (``direct_rows``).
     """
 
     declared: tuple
     engine_specs: tuple
     direct_rows: tuple[tuple[int, str], ...]
-    split: tuple[tuple[int, int, int, str], ...]
-    carrier_of: Mapping[str, str]
+    children: tuple[tuple[int, int, int], ...]
 
     @property
     def n_rows(self) -> int:
         return len(self.declared)
 
 
-CARRIER_PREFIX = "__state_cd_carrier__"
-#: ``split`` state value of a district row whose spec has no ``state_fips``.
-NO_STATE_MASK = -1
+def plan_district_split(specs: Sequence) -> DistrictSplitPlan:
+    """Give each district SOI row that names a state parent its parent's row.
 
-
-def plan_carriers(specs: Sequence) -> CarrierPlan:
-    """Factor district SOI rows into per-concept carriers.
-
-    Each carrier is the first district row of its concept with the state and
-    district keys removed, so it materializes the concept for every
-    household; a district row is the carrier masked to the district's
-    households (``SparseTargetAssembler`` applies the mask).
+    The compile nests every district row in a state parent, and it refuses a
+    block whose parent materializes differently from the block's rows
+    (:func:`microcosm.build.us_runtime.target_nesting.nest_soi_levels`,
+    microcosm#1760). So a district row is its parent's row on the district's
+    households. Refused here, before any engine work: a parent that is not a
+    target of the run, a parent that is not a state row, and a district
+    outside its parent's state.
     """
 
     declared = tuple(specs)
     names = [spec.name for spec in declared]
     if len(set(names)) != len(names):
         raise ValueError("Declared target specs must have unique names.")
+    index_of = {name: index for index, name in enumerate(names)}
     direct_rows: list[tuple[int, str]] = []
-    split: list[tuple[int, int, int, str]] = []
-    carriers: dict[tuple, object] = {}
-    carrier_of: dict[str, str] = {}
+    children: list[tuple[int, int, int]] = []
     for index, spec in enumerate(declared):
-        if not is_cd_soi_spec(spec):
+        if not is_cd_soi_spec(spec) or PARENT_KEY not in spec.metadata:
             direct_rows.append((index, spec.measure))
             continue
-        semantics = soi_materializer_semantics(spec)
-        carrier = carriers.get(semantics)
-        if carrier is None:
-            carrier_name = f"{CARRIER_PREFIX}{len(carriers):05d}"
-            # A carrier is an engine-pass column, never a calibration target:
-            # it drops the hierarchy, whose target id names the district row.
-            carrier = replace(
-                spec,
-                name=carrier_name,
-                measure=carrier_name,
-                metadata=_without_geography(spec.metadata),
-                hierarchy=None,
+        parent_name = spec.metadata[PARENT_KEY]
+        parent_index = index_of.get(parent_name)
+        if parent_index is None:
+            raise ValueError(
+                f"District row {spec.name} names the state parent "
+                f"{parent_name!r}, which is not a target of this run; its "
+                "matrix row is its parent's row on the district's households."
             )
-            carriers[semantics] = carrier
-        district = str(spec.metadata["congressional_district_geoid"])
-        state = spec.metadata.get("state_fips")
-        split.append(
-            (
-                index,
-                NO_STATE_MASK if state is None else int(state),
-                int(district),
-                carrier.measure,
+        parent = declared[parent_index]
+        state = parent.metadata.get("state_fips")
+        if is_cd_soi_spec(parent) or not state:
+            raise ValueError(
+                f"District row {spec.name} names {parent_name!r}, which is not "
+                "a state row."
             )
-        )
-        carrier_of[spec.name] = carrier.measure
-    engine_specs = tuple(spec for spec in declared if not is_cd_soi_spec(spec)) + tuple(
-        carriers.values()
-    )
-    return CarrierPlan(
+        district = district_code(spec)
+        if district // 100 != int(state):
+            raise ValueError(
+                f"District row {spec.name} (district {district}) is not in the "
+                f"state of its parent {parent_name}."
+            )
+        children.append((index, parent_index, district))
+    split = {index for index, _parent, _district in children}
+    return DistrictSplitPlan(
         declared=declared,
-        engine_specs=engine_specs,
+        engine_specs=tuple(
+            spec for index, spec in enumerate(declared) if index not in split
+        ),
         direct_rows=tuple(direct_rows),
-        split=tuple(split),
-        carrier_of=carrier_of,
+        children=tuple(children),
     )
 
 
-def carrier_check_specs(plan: CarrierPlan, district_codes: np.ndarray) -> tuple:
+def district_check_specs(plan: DistrictSplitPlan, district_codes: np.ndarray) -> tuple:
     """District rows the first chunk also materializes directly, as a check.
 
-    One per carrier: the row whose district has the most households in the
-    chunk (ties to the lower row). ``materialize_chunked`` compares each
-    directly materialized row with the row the assembler stored for it and
-    refuses any difference.
+    One for each concept the district rows measure
+    (:func:`soi_materializer_semantics`): the row whose district has the most
+    households in the chunk (ties to the lower row). ``materialize_chunked``
+    compares each with the row split from its parent and refuses any
+    difference. That is the evidence that the engine's district mask is the
+    households' district code, and that the parent measures what its district
+    rows measure.
     """
 
     counts = Counter(int(code) for code in district_codes)
-    best: dict[str, tuple[int, int]] = {}
-    for index, _state, district, carrier in plan.split:
+    best: dict[tuple, tuple[int, int]] = {}
+    for index, _parent, district in plan.children:
+        concept = soi_materializer_semantics(plan.declared[index])
         score = counts.get(district, 0)
-        current = best.get(carrier)
+        current = best.get(concept)
         if current is None or score > current[0]:
-            best[carrier] = (score, index)
+            best[concept] = (score, index)
     return tuple(plan.declared[index] for _score, index in best.values())
 
 
@@ -936,8 +392,13 @@ class SparseTargetAssembler:
         self._cols: list[np.ndarray] = []
         self._data: list[np.ndarray] = []
 
-    def add_column(self, row: int, low: int, values: np.ndarray, *, name: str) -> None:
-        """Add one target's values for households ``low .. low+len(values)``."""
+    def add_column(
+        self, row: int, low: int, values: np.ndarray, *, name: str
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Add one target's values for households ``low .. low+len(values)``.
+
+        Returns the chunk positions and float32 values stored.
+        """
 
         values32 = np.asarray(values, dtype=np.float32)
         if not np.isfinite(values32).all():
@@ -947,39 +408,25 @@ class SparseTargetAssembler:
                 "value(s); refusing to assemble the target matrix."
             )
         nonzero = np.flatnonzero(values32)
-        if not len(nonzero):
-            return
-        self._rows.append(np.full(len(nonzero), row, dtype=np.int32))
-        self._cols.append((nonzero + low).astype(np.int32))
-        self._data.append(values32[nonzero])
-
-    def add_masked(
-        self,
-        row: int,
-        low: int,
-        carrier: np.ndarray,
-        positions: np.ndarray,
-        *,
-        name: str,
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Add a carrier restricted to chunk ``positions`` (the district's).
-
-        Returns the chunk positions and float32 values actually stored.
-        """
-
-        values32 = np.asarray(carrier[positions], dtype=np.float32)
-        if not np.isfinite(values32).all():
-            raise ValueError(
-                f"Target {name!r} derives non-finite values from its carrier."
-            )
-        keep = values32 != 0
-        stored = (positions[keep], values32[keep])
-        if not keep.any():
-            return stored
-        self._rows.append(np.full(int(keep.sum()), row, dtype=np.int32))
-        self._cols.append((positions[keep] + low).astype(np.int32))
-        self._data.append(values32[keep])
+        stored = (nonzero, values32[nonzero])
+        if len(nonzero):
+            self._rows.append(np.full(len(nonzero), row, dtype=np.int32))
+            self._cols.append((nonzero + low).astype(np.int32))
+            self._data.append(stored[1])
         return stored
+
+    def add_rows(self, rows: sparse.csr_array, at: Sequence[int], low: int) -> None:
+        """Add chunk rows: row ``k`` of ``rows`` is target ``at[k]`` on the
+        households ``low .. low + rows.shape[1]``."""
+
+        if len(at) != rows.shape[0]:
+            raise ValueError(f"{rows.shape[0]} row(s) for {len(at)} target index(es).")
+        coo = sparse.coo_array(rows)
+        if coo.data.dtype != np.float32:
+            raise TypeError("target matrix data must stay float32.")
+        self._rows.append(np.asarray(at, dtype=np.int32)[coo.row])
+        self._cols.append((coo.col + low).astype(np.int32))
+        self._data.append(coo.data)
 
     def extend(self, other_rows: sparse.csr_array, row_offset: int) -> None:
         """Append already-assembled CSR rows at ``row_offset``."""
@@ -988,6 +435,36 @@ class SparseTargetAssembler:
         self._rows.append((coo.row + row_offset).astype(np.int32))
         self._cols.append(coo.col.astype(np.int32))
         self._data.append(coo.data.astype(np.float32))
+
+    def parts(
+        self,
+    ) -> tuple[tuple[np.ndarray, ...], tuple[np.ndarray, ...], tuple[np.ndarray, ...]]:
+        """The row, column and value arrays added so far, in the order added.
+
+        A pool worker returns its chunk's parts, and the materialize process
+        adds them (:meth:`add_parts`) in chunk order, so its matrix is built
+        from the same arrays in the same order as a serial run's.
+        """
+
+        return tuple(self._rows), tuple(self._cols), tuple(self._data)
+
+    def add_parts(
+        self,
+        parts: tuple[
+            tuple[np.ndarray, ...], tuple[np.ndarray, ...], tuple[np.ndarray, ...]
+        ],
+    ) -> None:
+        """Add another assembler's :meth:`parts` after what this one holds."""
+
+        rows, cols, data = parts
+        if not len(rows) == len(cols) == len(data):
+            raise ValueError(
+                f"Assembler parts hold {len(rows)} row, {len(cols)} column and "
+                f"{len(data)} value arrays; they must be equal in number."
+            )
+        self._rows.extend(rows)
+        self._cols.extend(cols)
+        self._data.extend(data)
 
     def to_csr(self) -> sparse.csr_array:
         if self._data:
@@ -1016,117 +493,75 @@ class SparseTargetAssembler:
         return matrix
 
 
-def district_positions(district_codes: np.ndarray) -> dict[int, np.ndarray]:
-    """Chunk positions of each district's households, in household order."""
+def stored_rows(
+    stored: Sequence[tuple[np.ndarray, np.ndarray]], n_households: int
+) -> sparse.csr_array:
+    """The CSR rows of what :meth:`SparseTargetAssembler.add_column` stored.
+
+    ``stored`` holds, for each row, the chunk positions and float32 values
+    that ``add_column`` returned.
+    """
+
+    indptr = np.zeros(len(stored) + 1, dtype=np.int64)
+    np.cumsum([len(positions) for positions, _values in stored], out=indptr[1:])
+    indices = np.concatenate(
+        [np.empty(0, dtype=np.int64)]
+        + [np.asarray(positions, dtype=np.int64) for positions, _values in stored]
+    )
+    data = np.concatenate(
+        [np.empty(0, dtype=np.float32)]
+        + [np.asarray(values, dtype=np.float32) for _positions, values in stored]
+    )
+    return sparse.csr_array(
+        (data, indices, indptr), shape=(len(stored), int(n_households))
+    )
+
+
+def split_district_rows(
+    parents: Sequence,
+    stored: sparse.csr_array,
+    children: Sequence,
+    district_codes: np.ndarray,
+    *,
+    household_ids: np.ndarray,
+) -> sparse.csr_array:
+    """Each district row: its parent's stored row on the district's households.
+
+    ``parents`` are the specs of the rows of ``stored``, ``children`` the
+    district rows (each names one of ``parents``), and ``district_codes`` the
+    district of each household (each column of ``stored``). The split is the
+    shared :func:`microcosm.build.target_matrix.split_parent_rows`, as for the
+    county rows. A stored household of a parent whose district has no row in
+    the parent's block is refused first, by its household id.
+    """
 
     codes = np.asarray(district_codes, dtype=np.int64)
-    order = np.argsort(codes, kind="stable")
-    sorted_codes = codes[order]
-    boundaries = np.flatnonzero(np.diff(sorted_codes)) + 1
-    starts = np.concatenate(([0], boundaries))
-    stops = np.concatenate((boundaries, [len(codes)]))
-    return {
-        int(sorted_codes[start]): order[start:stop]
-        for start, stop in zip(starts, stops, strict=True)
-        if stop > start
-    }
-
-
-def split_carriers_into(
-    assembler: SparseTargetAssembler,
-    plan: CarrierPlan,
-    carrier_columns: Mapping[str, np.ndarray],
-    *,
-    low: int,
-    state_codes: np.ndarray,
-    district_codes: np.ndarray,
-    capture: set[int] | frozenset[int] = frozenset(),
-) -> dict[int, tuple[np.ndarray, np.ndarray]]:
-    """Add every district SOI row of one chunk from its carrier column.
-
-    Returns, for each declared row index in ``capture``, the chunk positions
-    and float32 values the assembler stored for it.
-    """
-
-    positions_by_district = district_positions(district_codes)
-    states = np.asarray(state_codes, dtype=np.int64)
-    empty = np.empty(0, dtype=np.int64)
-    captured: dict[int, tuple[np.ndarray, np.ndarray]] = {}
-    for index, state, district, carrier in plan.split:
-        positions = positions_by_district.get(district, empty)
-        if len(positions) and state != NO_STATE_MASK:
-            positions = positions[states[positions] == state]
-        stored = assembler.add_masked(
-            index,
-            low,
-            carrier_columns[carrier],
-            positions,
-            name=plan.declared[index].name,
-        )
-        if index in capture:
-            captured[index] = stored
-    return captured
-
-
-def district_row_parents(
-    plan: CarrierPlan, compiled_names: Iterable[str]
-) -> tuple[dict[int, tuple[str, bool]], list[int]]:
-    """Each district row's directly materialized state parent, for the check.
-
-    Returns ``{row index: (parent name, strict)}`` and the rows with no parent,
-    over the rows whose carrier compiled.
-
-    - A ``state_cd`` row names its parent (``state_cd_parent_target_name``),
-      and its block partitions that parent's state, so the check is strict:
-      the stored district rows, laid side by side, must equal the parent's
-      column on every household. A ``state_cd`` row without a compiled parent
-      is refused, since the check would silently skip it.
-    - Any other district row falls back to a compiled state row of the same
-      materializer semantics in the same state (in ``full``, the district
-      file's own state total). Its block need not cover the state, so the
-      check compares the row's stored values with that column on the row's
-      own households only.
-    """
-
-    compiled = set(compiled_names)
-    same_concept_state_row: dict[tuple, str] = {}
-    for index, _measure in plan.direct_rows:
-        spec = plan.declared[index]
-        metadata = spec.metadata
-        if (
-            spec.family == "irs_soi"
-            and spec.name in compiled
-            and metadata.get("state_fips")
-            and not metadata.get("congressional_district_geoid")
-        ):
-            same_concept_state_row.setdefault(
-                (soi_materializer_semantics(spec), str(metadata["state_fips"])),
-                spec.name,
+    row_of = {spec.name: row for row, spec in enumerate(parents)}
+    parent_rows = [row_of[spec.metadata[PARENT_KEY]] for spec in children]
+    members = [{district_code(spec)} for spec in children]
+    districts_of: dict[int, set[int]] = defaultdict(set)
+    for row, member in zip(parent_rows, members, strict=True):
+        districts_of[row] |= member
+    for row, districts in districts_of.items():
+        start, end = stored.indptr[row], stored.indptr[row + 1]
+        positions = stored.indices[start:end]
+        outside = positions[~np.isin(codes[positions], sorted(districts))]
+        if len(outside):
+            raise RuntimeError(
+                f"{len(outside)} household(s) (household_id "
+                f"{np.asarray(household_ids)[outside[:5]].tolist()}) carry "
+                f"{parents[row].name} but sit in no district of its block: "
+                "their congressional district is not one of their state's "
+                "current-plan districts, or the block is missing that "
+                "district's row."
             )
-    parents: dict[int, tuple[str, bool]] = {}
-    unchecked: list[int] = []
-    for index, _state, _district, carrier in plan.split:
-        if carrier not in compiled:
-            continue  # the row is not materialized, so not on the surface
-        spec = plan.declared[index]
-        metadata = spec.metadata
-        named = metadata.get("state_cd_parent_target_name")
-        if "state_cd_vintage_rule" in metadata and named not in compiled:
-            raise ValueError(
-                f"state_cd district row {spec.name} has no compiled state "
-                f"parent ({named!r}); its per-chunk check would be vacuous."
-            )
-        if named in compiled:
-            parents[index] = (named, True)
-            continue
-        fallback = same_concept_state_row.get(
-            (soi_materializer_semantics(spec), str(metadata.get("state_fips")))
-        )
-        if fallback is None:
-            unchecked.append(index)
-        else:
-            parents[index] = (fallback, False)
-    return parents, unchecked
+    return split_parent_rows(
+        stored,
+        parent_rows,
+        members,
+        codes,
+        parent_names=[spec.name for spec in parents],
+    )
 
 
 #: Digits of a ladder population target's geography code, by ladder geography.
@@ -1208,6 +643,51 @@ csr_row_measure = target_holdouts.csr_row_measure
 # ---------------------------------------------------------------------------
 
 
+#: The metadata keys of district and county rows until microcosm#1760, when
+#: the keys of the shared cross-grain operator (``cross_grain_*``) replaced
+#: them, and the fields of the district receipt that went with them. A saved
+#: target or receipt that still holds one was written by older code. A later
+#: stage that read it with this code would find no parent, no value before
+#: and no factor, without an error.
+RETIRED_NESTING_KEY_PREFIXES = ("state_cd_", "state_county_")
+RETIRED_SURFACE_RECEIPT_FIELDS = (
+    "rebase_factor_by_measure",
+    "factor_band",
+    "internal_consistency",
+)
+_OLDER_CODE = (
+    "it was materialized by older code, before the keys of the shared "
+    "cross-grain operator (microcosm#1760). Re-run --stage materialize with "
+    "the current tool."
+)
+
+
+def refuse_targets_of_older_code(targets, *, where: str) -> None:
+    """Refuse saved targets that carry the retired nesting keys.
+
+    ``targets`` are role records (mappings) or specs (their metadata is
+    read). ``where`` names the file, for the message.
+    """
+
+    for target in targets:
+        metadata = target if isinstance(target, Mapping) else target.metadata
+        retired = sorted(
+            key for key in metadata if str(key).startswith(RETIRED_NESTING_KEY_PREFIXES)
+        )
+        if retired:
+            raise SystemExit(
+                f"{where} holds the metadata key {retired[0]!r}: {_OLDER_CODE}"
+            )
+
+
+def refuse_surface_receipt_of_older_code(surface: Mapping, *, where: str) -> None:
+    """Refuse a saved district surface receipt with the retired fields."""
+
+    retired = sorted(set(RETIRED_SURFACE_RECEIPT_FIELDS) & set(surface))
+    if retired:
+        raise SystemExit(f"{where} holds the field {retired[0]!r}: {_OLDER_CODE}")
+
+
 def target_record(spec) -> dict:
     """The target_roles.json record for one admin spec (metadata subset)."""
 
@@ -1228,12 +708,7 @@ def target_record(spec) -> dict:
         "sigma": None if se is None else float(se),
         "sigma_basis": SIGMA_BASIS_NONE if se is None else SIGMA_BASIS_FEED,
     }
-    for key in (
-        "state_cd_parent_target_name",
-        "state_cd_parent_basis",
-        "state_cd_rebase_factor",
-        "state_cd_cd_file_value",
-    ):
+    for key in NESTING_KEYS:
         if key in metadata:
             record[key] = metadata[key]
     return record

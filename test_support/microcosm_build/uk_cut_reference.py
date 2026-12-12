@@ -44,6 +44,23 @@ def national_certification(dataset: bytes, **overrides: Any) -> dict[str, Any]:
     return certification
 
 
+def shared_national_certification(
+    dataset_bytes: bytes, **overrides: Any
+) -> dict[str, Any]:
+    """A shared certification record (tracker task 7b · 6) with the fields
+    read when a UK build's comparison build is chosen, certified."""
+
+    certification: dict[str, Any] = {
+        "kind": "microcosm_release_certification",
+        "country": "uk",
+        "release": UK_NATIONAL_RELEASE,
+        "certified": True,
+        "dataset": {"sha256": sha256_of(dataset_bytes)},
+    }
+    certification.update(overrides)
+    return certification
+
+
 def dense_gate_summary(**gate_overrides: dict[str, Any]) -> dict[str, Any]:
     """A gate summary whose gates all passed, unless overridden."""
 
