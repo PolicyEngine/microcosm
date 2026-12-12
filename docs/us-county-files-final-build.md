@@ -207,7 +207,7 @@ r2() {
     --staging-summary "$RUN/acs_multispine_staging.summary.json" \
     --checkpoint-dir "$RUN/checkpoints" --ladder "$LADDER" \
     --out-h5 "$RUN/populace_us_2024_acs_local.h5" \
-    --families snap,medicaid,soi,age,ssa --geographies state,cd,county --soi-mode state_county \
+    --families snap,medicaid,soi,age,aca,ssa --geographies state,cd,county --soi-mode state_county \
     --county-column county_fips_2023 --county-holdout-fraction 0.1 \
     --county-holdout-salt acs-local-county-v1 --county-min-support 3 \
     --county-target-loss-cap 10 --county-max-weight-ratio 5 --hh-chunk 20000 --seed 0
@@ -240,6 +240,10 @@ clean && r2 --stage package --out "$RUN/release"
   in each state and DC, and moves each state's population total to the same
   estimates; the district and county totals keep their ladder shares of it
   (microcosm#1528; [the state age groups](us-acs-local-state-age.md)).
+- `aca` in `--families` adds the CMS 2024 Marketplace APTC recipients of each
+  state and DC, 51 rows: the counts the ACA take-up above aims at, so the
+  solve targets them too instead of being free to move the takers' weights
+  away from them (microcosm#1994; [the target sets](us-target-sets.md)).
 - `ssa` in `--families` adds SSA's state SSI rows to the targets: 51
   recipient counts and 51 payment totals, without the age bands
   (microcosm#1973; [the target sets](us-target-sets.md)). qa records SSI
