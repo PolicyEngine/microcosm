@@ -2481,7 +2481,13 @@ def _scf_wealth_gate_record(
     ``encoding`` as well as ``sha256``. Every household has one head, so this
     is the set the draw sorts: when a published H5's household ids give the
     same encoding and digest, the seed and period reproduce each household's
-    source. A subset release (L0, exact-k) exports part of the set and cannot
+    coin. The coin is not yet the source: a household with any SPM unit
+    reporting SNAP at the blend stage (a member's ``SPM_SNAPSUB`` > 0) takes
+    SIPP whatever its coin (microcosm#1712), so the sources also need those
+    reports. The audit's ``assignment_sha256`` digests, for every person, the
+    household, whether they carry the leaves (the lowest line number), the
+    household's SNAP report and source, and the three leaves, so a frame at
+    the blend stage can be checked against it (microcosm#49). A subset release (L0, exact-k) exports part of the set and cannot
     be audited that way from the file alone. A ``Series`` of ids is read as
     the stage reads it (:func:`~microcosm.build.us_runtime.scf_wealth._integral_ids`,
     exact int64 even for object-stored ids past 2**53), so the pinned set is

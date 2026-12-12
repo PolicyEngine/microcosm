@@ -830,3 +830,24 @@ def test_the_walk_stops_at_variables_the_index_does_not_know() -> None:
     assert means_tested_consumers("weeks_unemployed", index, _PROGRAMS) == {}
     with pytest.raises(ValueError, match="Unknown"):
         means_tested_consumers("not_a_variable", index, _PROGRAMS)
+
+
+def test_the_committed_register_scopes_the_montana_liheap_direction() -> None:
+    """microcosm#49 review: Montana LIHEAP adds non-home real-estate equity to
+    cash assets signed, so its 0 fill can understate eligibility as well as
+    overstate it; business equity is compared alone with a positive limit, so
+    its 0 can only overstate."""
+
+    other = _committed_entry("household_other_real_estate_equity")["summary"]
+    for fragment in (
+        "signed",
+        "overstates",
+        "understates",
+        "negative equity",
+        "categorically eligible",
+    ):
+        assert fragment in other, fragment
+    assert "overstated for owners of other real estate" not in other
+    business = _committed_entry("household_business_assets_equity")["summary"]
+    assert "overstates" in business
+    assert "understate" not in business

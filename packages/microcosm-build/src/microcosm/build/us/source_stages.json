@@ -1168,13 +1168,14 @@
           "scf_probability": 0.5,
           "one_source_per_household": true,
           "seed_from_build_config": true,
-          "period_in_seed": true
+          "period_in_seed": true,
+          "notes": "A household with any SPM unit reporting SNAP at this stage (a member's SPM_SNAPSUB > 0) takes the SIPP vector whatever its coin (microcosm#1712); the seeded coin over the sorted household ids decides the rest. The blend audit digests each person's household, the leaf carrier, its SNAP report and source, and the leaves (assignment_sha256, microcosm#49)."
         },
         {
           "kind": "head_carry",
           "from_entity": "household",
           "to_entity": "person",
-          "condition": "is_household_head",
+          "condition": "lowest_line_number_member",
           "outputs": [
             "bank_account_assets",
             "bond_assets",

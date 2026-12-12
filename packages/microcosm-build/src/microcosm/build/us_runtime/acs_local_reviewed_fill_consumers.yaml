@@ -1111,8 +1111,9 @@ entries:
       microcosm#49); the ACS asks no wealth item. Read only by Montana LIHEAP's
       business-equity resource test (mt_liheap_eligible), and LIHEAP payments (liheap)
       do not yet enter household benefits or net income, so it reaches no means-tested
-      program. At 0, Montana LIHEAP eligibility is overstated for business owners above
-      the limit.
+      program. The test compares business equity alone with its $25,000 limit, so a
+      negative value acts as 0, and the 0 overstates eligibility only for business
+      owners above the limit.
     consumers: []
     notes: []
   - entity: household
@@ -1126,8 +1127,12 @@ entries:
       LIHEAP's non-business resource test (mt_liheap_eligible), which reaches no
       means-tested program (see household_business_assets_equity), and by Massachusetts
       EAEDC's countable assets (ma_eaedc_countable_assets), from which every program
-      below is reached. At 0, Montana LIHEAP eligibility is overstated for owners of
-      other real estate.
+      below is reached. Montana's test adds the equity to cash assets signed, so the 0
+      can move Montana LIHEAP eligibility either way, for a unit that is not
+      categorically eligible, passes the income and business-equity tests and reports a
+      heating fuel and an obligation. It overstates eligibility where positive equity
+      would lift countable resources over the limit. It understates eligibility where
+      cash alone exceeds the limit and negative equity would bring the total under it.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
       housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
       tanf, wic]

@@ -1090,12 +1090,22 @@ def test_with_inputs_sipp_donor_heals_scf_only_surface_and_preserves_audit(
             },
             index=recipient.index,
         )
+        carrier, snap, scf = scf_wealth_runtime._blend_source_assignment(
+            recipient, seed=seed, time_period=time_period
+        )
         result.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
             "schema_version": _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION,
             "seed": seed,
             "time_period": time_period,
             "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
             "scf_predictors": list(SCF_FINANCIAL_ASSET_PREDICTORS),
+            "assignment_sha256": scf_wealth_runtime._financial_asset_blend_sha256(
+                recipient,
+                result,
+                head_mask=carrier,
+                head_snap_reported=snap,
+                head_source_is_scf=scf,
+            ),
         }
         return result
 
@@ -3105,7 +3115,9 @@ def test_load_donor_converts_sentinel_shaped_signed_equity(
     assert read.loc[row, "bus"] == pytest.approx(-9.0 / factor)
 
 
-@pytest.mark.parametrize("drift", ["formula", "zero_condition", "carry"])
+@pytest.mark.parametrize(
+    "drift", ["formula", "zero_condition", "carry", "snap_override", "leaf_carry"]
+)
 def test_stage_spec_refuses_identity_step_drift(monkeypatch, drift: str) -> None:
     from microcosm.build.us_runtime import scf_wealth
 
@@ -3131,10 +3143,25 @@ def test_stage_spec_refuses_identity_step_drift(monkeypatch, drift: str) -> None
                 and "home_equity" in parameters.get("outputs", ())
             ):
                 parameters["condition"] = "every_member"
+            if (
+                drift == "snap_override"
+                and parameters.get("method") == "seeded_household_source_block_blend"
+            ):
+                parameters.pop("notes")
+            if (
+                drift == "leaf_carry"
+                and operation.kind == "head_carry"
+                and "bank_account_assets" in parameters.get("outputs", ())
+            ):
+                parameters["condition"] = "is_household_head"
         return manifest
 
     monkeypatch.setattr(scf_wealth, "load_source_manifest", drifted)
-    with pytest.raises(ValueError, match="identity step has drifted"):
+    match = {
+        "snap_override": "block blend has drifted",
+        "leaf_carry": "liquid-leaf carry has drifted",
+    }.get(drift, "identity step has drifted")
+    with pytest.raises(ValueError, match=match):
         us_scf_wealth_stage_spec()
 
 
@@ -3724,6 +3751,205 @@ def test_gate_checks_a_balance_sheet_read_back_from_h5(tmp_path) -> None:
     )
     assert not us_scf_wealth_signal_gate(moved).passed
 
+    # The draw writes no mortgage debt for an owner without a mortgage and
+    # never a negative residence value, so that owner's equity cannot be
+    # negative; a mortgaged owner's can (underwater).
+    head, _ = scf_wealth_runtime._balance_sheet_head(loaded.table("person"))
+    tenure = scf_wealth_runtime._recipient_tenure_flags(
+        loaded.table("person"), loaded.table("household"), loaded.table("spm_unit")
+    )
+    owner = head & (tenure["is_homeowner"].to_numpy() == 1)
+    mortgaged = tenure["has_mortgage"].to_numpy() == 1
+
+    def with_equity(row: int, value: float) -> Frame:
+        edited = {entity: loaded.table(entity).copy() for entity in loaded.entities}
+        column = edited["person"].columns.get_loc("home_equity")
+        edited["person"].iloc[row, column] = value
+        return Frame(
+            edited,
+            loaded.schema,
+            {entity: loaded.weights_for(entity) for entity in loaded.weighted_entities},
+        )
+
+    outright = with_equity(int(np.flatnonzero(owner & ~mortgaged)[0]), -10_000.0)
+    outright_gate = us_scf_wealth_signal_gate(outright)
+    assert not outright_gate.passed
+    assert any("without a mortgage" in f for f in outright_gate.failures)
+    underwater = with_equity(int(np.flatnonzero(owner & mortgaged)[0]), -10_000.0)
+    assert us_scf_wealth_signal_gate(underwater).passed
+
+
+def test_blend_assignment_digest_binds_snap_reports_sources_and_leaves(
+    sipp_scf_blend_case: dict[str, object],
+) -> None:
+    person = sipp_scf_blend_case["person"]
+    blended = sipp_scf_blend_case["blended"]
+    assert isinstance(person, pd.DataFrame)
+    assert isinstance(blended, pd.DataFrame)
+    audit = blended.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]
+    stamped = person.copy()
+    for column in US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS:
+        stamped[column] = blended[column].to_numpy(dtype=np.float64)
+    assert scf_wealth_runtime._blend_assignment_failure(stamped, audit) is None
+    # Rows in another order, ids and leaves in other dtypes: the same frame.
+    shuffled = stamped.iloc[::-1].astype({"person_id": "int32"})
+    assert scf_wealth_runtime._blend_assignment_failure(shuffled, audit) is None
+
+    carrier, snap, _ = scf_wealth_runtime._blend_source_assignment(
+        stamped, seed=int(audit["seed"]), time_period=int(audit["time_period"])
+    )
+    leaf = stamped.index[np.flatnonzero(carrier)[0]]
+    edited = stamped.copy()
+    edited.loc[leaf, "stock_assets"] += 1.0
+    assert scf_wealth_runtime._blend_assignment_failure(edited, audit) is not None
+    reporter = stamped.index[np.flatnonzero(carrier)[np.flatnonzero(snap)[0]]]
+    unreported = stamped.copy()
+    members = (
+        unreported["person_household_id"]
+        == unreported.loc[reporter, "person_household_id"]
+    )
+    unreported.loc[members, "SPM_SNAPSUB"] = 0.0
+    assert scf_wealth_runtime._blend_assignment_failure(unreported, audit) is not None
+    assert "no assignment digest" in scf_wealth_runtime._blend_assignment_failure(
+        stamped, {k: v for k, v in audit.items() if k != "assignment_sha256"}
+    )
+
+
+def _snap_swap(person: pd.DataFrame, *, seed: int) -> tuple[pd.DataFrame, int, int]:
+    """Swap SNAP reports between two coin-SCF households, keeping every count.
+
+    Returns the edited person table and the two households: the first
+    reported SNAP and now does not; the second now does.
+    """
+
+    carrier, snap, _ = scf_wealth_runtime._blend_source_assignment(
+        person, seed=seed, time_period=TIME_PERIOD
+    )
+    households = person.loc[carrier, "person_household_id"].to_numpy()
+    coin = financial_asset_source_is_scf(
+        person.loc[carrier, "person_household_id"], seed=seed, time_period=TIME_PERIOD
+    )
+    reporter = int(households[np.flatnonzero(snap & coin)[0]])
+    other = int(households[np.flatnonzero(~snap & coin)[0]])
+    swapped = person.copy()
+    reports = swapped["SPM_SNAPSUB"].to_numpy(dtype=np.float64).copy()
+    of_reporter = swapped["person_household_id"].to_numpy() == reporter
+    of_other = swapped["person_household_id"].to_numpy() == other
+    reports[of_other] = reports[of_reporter].max()
+    reports[of_reporter] = 0.0
+    swapped["SPM_SNAPSUB"] = reports
+    return swapped, reporter, other
+
+
+def _blend_stage_frame(case: dict[str, object]) -> Frame:
+    """The blend fixture's leaves and audit on a frame, balance sheet drawn."""
+
+    person = case["person"]
+    blended = case["blended"]
+    assert isinstance(person, pd.DataFrame)
+    assert isinstance(blended, pd.DataFrame)
+    base = _us_frame(person)
+    tables = {entity: base.table(entity).copy() for entity in base.entities}
+    for column in US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS:
+        tables["person"][column] = blended[column].to_numpy(dtype=np.float64)
+    tables["person"].attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = dict(
+        blended.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]
+    )
+    scf_wealth_runtime._write_balance_sheet(
+        tables,
+        case["scf_donor"],
+        seed=int(case["seed"]),
+        n_estimators=int(case["n_estimators"]),
+    )
+    return Frame(
+        tables,
+        base.schema,
+        {entity: base.weights_for(entity) for entity in base.weighted_entities},
+    )
+
+
+def test_with_inputs_redraws_leaves_carried_past_a_snap_report_swap(
+    monkeypatch, sipp_scf_blend_case: dict[str, object]
+) -> None:
+    frame = _blend_stage_frame(sipp_scf_blend_case)
+    seed = int(sipp_scf_blend_case["seed"])
+    calls: list[int] = []
+    real = scf_wealth_runtime.impute_us_sipp_scf_financial_assets
+
+    def counted(recipient, scf_donor, sipp_donor, *, seed, time_period, **_):
+        calls.append(seed)
+        return real(
+            recipient,
+            scf_donor,
+            sipp_donor,
+            seed=seed,
+            time_period=time_period,
+            n_estimators=int(sipp_scf_blend_case["n_estimators"]),
+        )
+
+    monkeypatch.setattr(
+        scf_wealth_runtime, "impute_us_sipp_scf_financial_assets", counted
+    )
+    kept = with_us_scf_wealth_inputs(
+        frame,
+        seed=seed,
+        time_period=TIME_PERIOD,
+        scf_donor=sipp_scf_blend_case["scf_donor"],
+        sipp_donor=sipp_scf_blend_case["sipp_donor"],
+    )
+    # The untouched frame's leaves match the audit, so they are kept.
+    assert calls == []
+    tables = {entity: kept.table(entity).copy() for entity in kept.entities}
+    tables["person"], _, other = _snap_swap(tables["person"], seed=seed)
+    swapped = Frame(
+        tables,
+        kept.schema,
+        {entity: kept.weights_for(entity) for entity in kept.weighted_entities},
+    )
+    out = with_us_scf_wealth_inputs(
+        swapped,
+        seed=seed,
+        time_period=TIME_PERIOD,
+        scf_donor=sipp_scf_blend_case["scf_donor"],
+        sipp_donor=sipp_scf_blend_case["sipp_donor"],
+    )
+    # The household that now reports SNAP no longer matches the audit's
+    # assignment, so the leaves are redrawn and it takes SIPP's.
+    assert calls == [seed]
+    person = out.table("person")
+    audit = person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]
+    assert scf_wealth_runtime._blend_assignment_failure(person, audit) is None
+    carrier, snap, source = scf_wealth_runtime._blend_source_assignment(
+        person, seed=seed, time_period=TIME_PERIOD
+    )
+    households = person.loc[carrier, "person_household_id"].to_numpy()
+    position = int(np.flatnonzero(households == other)[0])
+    assert snap[position] and not source[position]
+
+
+def test_required_gate_refuses_leaves_whose_snap_reports_changed(
+    sipp_scf_blend_case: dict[str, object],
+) -> None:
+    frame = _blend_stage_frame(sipp_scf_blend_case)
+    assert us_scf_wealth_signal_gate(frame, require_sipp_blend=True).passed
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables["person"], _, _ = _snap_swap(
+        tables["person"], seed=int(sipp_scf_blend_case["seed"])
+    )
+    swapped = Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+    )
+    gate = us_scf_wealth_signal_gate(swapped, require_sipp_blend=True)
+    assert not gate.passed
+    assert any(
+        "does not attest this frame's SNAP reports" in failure
+        for failure in gate.failures
+    ), gate.failures
+    # The swap keeps every count the audit records, so only the digest sees it.
+    assert not any("source counts" in failure for failure in gate.failures)
+
 
 def test_blend_gives_the_sipp_model_exact_household_ids(monkeypatch) -> None:
     import microcosm.build.us_runtime.sipp_financial_assets as sipp_runtime
@@ -3734,13 +3960,20 @@ def test_blend_gives_the_sipp_model_exact_household_ids(monkeypatch) -> None:
         [wide.get(int(h), float(h)) for h in rows["person_household_id"]],
         dtype=object,
     )
-    # Read as stored, the SIPP model's own head rule merges the two.
-    assert int(sipp_runtime._household_head_mask(rows).sum()) == 239
+    # The SIPP model's own head rule reads the ids as stored, exactly.
+    assert int(sipp_runtime._household_head_mask(rows).sum()) == 240
     heads: list[int] = []
+    id_dtypes: list[tuple[str, str]] = []
     real = scf_wealth_runtime.impute_us_sipp_financial_assets
 
     def spy(person, *args, **kwargs):
         heads.append(int(sipp_runtime._household_head_mask(person).sum()))
+        id_dtypes.append(
+            (
+                str(person["person_household_id"].dtype),
+                str(person["person_spm_unit_id"].dtype),
+            )
+        )
         return real(person, *args, **kwargs)
 
     monkeypatch.setattr(scf_wealth_runtime, "impute_us_sipp_financial_assets", spy)
@@ -3752,6 +3985,7 @@ def test_blend_gives_the_sipp_model_exact_household_ids(monkeypatch) -> None:
         sipp_donor=_sipp_donor_table(),
     )
     assert heads == [240]
+    assert id_dtypes == [("int64", "int64")]
     # Every fourth household reports SNAP: 60 of 240. Read lossily, the two
     # wide SPM-unit ids collide and the SNAP flag cannot be mapped.
     blend_audit = out.table("person").attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]

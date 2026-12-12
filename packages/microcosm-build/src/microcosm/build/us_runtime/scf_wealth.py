@@ -215,8 +215,17 @@ FINANCIAL_ASSET_BLEND_AUDIT_KEY = "sipp_scf_financial_asset_blend"
 #: households reporting SNAP always take the SIPP draw (#1712), and the record
 #: counts them. That change and version 2's were each first written as version
 #: 2 on separate branches, so a version 2 record can lack either one; it is
-#: redrawn.
-_FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION = 3
+#: redrawn. Version 4: the record digests each person's household, whether
+#: they carry the leaves, their household's SNAP report and source, and the
+#: leaves (``assignment_sha256``), so leaves carried past a changed SNAP report
+#: or edited after the draw no longer match it (microcosm#49).
+_FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION = 4
+
+#: The manifest's name for the member who carries the three liquid leaves:
+#: the lowest ``A_LINENO`` in the household, row order breaking ties
+#: (:func:`_household_head_mask`). ``home_equity`` sits on the householder
+#: (:func:`_balance_sheet_head`) instead.
+_LIQUID_LEAF_CARRIER = "lowest_line_number_member"
 
 #: The Federal Reserve SCF 2022 public summary extract (SAS/Stata ``.dta``
 #: inside a zip). The stage is fit on this fixed-vintage public file; the
@@ -838,10 +847,29 @@ def us_scf_wealth_stage_spec() -> SourceStageSpec:
         if operation.kind == "derive"
         and operation.parameters.get("method") == "seeded_household_source_block_blend"
     ]
-    if len(blends) != 1 or blends[0].parameters.get("scf_probability") != (
-        FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY
+    if (
+        len(blends) != 1
+        or blends[0].parameters.get("scf_probability")
+        != FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY
+        # The SNAP override (microcosm#1712) is part of the blend's rule.
+        or "SPM_SNAPSUB" not in str(blends[0].parameters.get("notes", ""))
     ):
         raise ValueError(f"{US_SCF_WEALTH_STAGE_NAME!r} 50/50 block blend has drifted.")
+    leaf_carries = [
+        operation.parameters
+        for operation in spec.operations
+        if operation.kind == "head_carry"
+        and set(operation.parameters.get("outputs", ()))
+        == set(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)
+    ]
+    if (
+        len(leaf_carries) != 1
+        or leaf_carries[0].get("condition") != _LIQUID_LEAF_CARRIER
+    ):
+        raise ValueError(
+            f"{US_SCF_WEALTH_STAGE_NAME!r} liquid-leaf carry has drifted: the "
+            f"leaves sit on the {_LIQUID_LEAF_CARRIER!r}."
+        )
     return spec
 
 
@@ -1928,6 +1956,115 @@ def financial_asset_source_is_scf(
     return source_is_scf & ~required
 
 
+def _blend_source_assignment(
+    person: pd.DataFrame, *, seed: int, time_period: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Which rows carry the blended leaves, and each one's SNAP report and source.
+
+    Returns the line-number head mask (:func:`_household_head_mask`), then,
+    for those heads in row order, whether their household reports SNAP (read
+    with exact ids, :func:`_with_exact_unit_ids`) and whether it takes the
+    SCF vector: the seeded coin (:func:`financial_asset_source_is_scf`), with
+    SIPP forced for SNAP reporters (microcosm#1712). The draw, the stage's
+    carry check and the signal gate all read the assignment here.
+    """
+
+    head_mask = _household_head_mask(person)
+    head_snap_reported = recipient_household_snap_reported(
+        _with_exact_unit_ids(person)
+    )[head_mask].astype(bool)
+    head_source_is_scf = financial_asset_source_is_scf(
+        person.loc[head_mask, _HOUSEHOLD_ID_COLUMN],
+        seed=int(seed),
+        time_period=int(time_period),
+        sipp_required=head_snap_reported,
+    )
+    return head_mask, head_snap_reported, head_source_is_scf
+
+
+def _financial_asset_blend_sha256(
+    person: pd.DataFrame,
+    leaves: pd.DataFrame,
+    *,
+    head_mask: np.ndarray,
+    head_snap_reported: np.ndarray,
+    head_source_is_scf: np.ndarray,
+) -> str:
+    """Digest of the blend's source assignment and the leaves it wrote.
+
+    Person rows, in ``person_id`` order, give their household id, whether
+    they carry the leaves, their household's SNAP report and source (0 off
+    the carrier), and the three leaves from ``leaves`` (row-aligned with
+    ``person``). A changed SNAP report, a moved person, another carrier or
+    any changed leaf value changes the digest; reordering rows or storing the
+    same values as another numeric dtype does not.
+
+    Raises:
+        KeyError: If an id or leaf column is missing.
+        ValueError: If an id is missing, fractional or (for ``person_id``)
+            duplicated.
+    """
+
+    person_ids = _integral_ids(
+        person[US_SCHEMA.person_id_column], US_SCHEMA.person_id_column, unique=True
+    )
+    households = _integral_ids(
+        person[_HOUSEHOLD_ID_COLUMN], _HOUSEHOLD_ID_COLUMN, unique=False
+    )
+    order = np.argsort(person_ids, kind="stable")
+    carrier = np.asarray(head_mask, dtype=bool)
+    snap = np.zeros(len(person), dtype=bool)
+    snap[carrier] = np.asarray(head_snap_reported, dtype=bool)
+    scf = np.zeros(len(person), dtype=bool)
+    scf[carrier] = np.asarray(head_source_is_scf, dtype=bool)
+    flags = np.stack([carrier, snap, scf], axis=1).astype(np.int8)[order]
+    header = (
+        f"v{_FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION};"
+        f"person:{len(person_ids)}:carrier,snap,scf,"
+        f"{','.join(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)};"
+    ).encode()
+    return _sha256_hexdigest(
+        header
+        + person_ids[order].astype("<i8").tobytes()
+        + households[order].astype("<i8").tobytes()
+        + np.ascontiguousarray(flags).tobytes()
+        + _canonical_value_bytes(leaves, US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS, order)
+    )
+
+
+def _blend_assignment_failure(
+    person: pd.DataFrame, audit: Mapping[str, object]
+) -> str | None:
+    """Why the blend audit does not attest the frame's assignment (None if it does).
+
+    Recomputes :func:`_blend_source_assignment` with the audit's seed and
+    period and digests it with the frame's leaves.
+    """
+
+    recorded = audit.get("assignment_sha256")
+    if not isinstance(recorded, str):
+        return "the audit records no assignment digest"
+    try:
+        head_mask, head_snap_reported, head_source_is_scf = _blend_source_assignment(
+            person, seed=int(audit["seed"]), time_period=int(audit["time_period"])
+        )
+        actual = _financial_asset_blend_sha256(
+            person,
+            person,
+            head_mask=head_mask,
+            head_snap_reported=head_snap_reported,
+            head_source_is_scf=head_source_is_scf,
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        return f"the assignment cannot be recomputed: {error}"
+    if actual != recorded:
+        return (
+            "the frame's SNAP reports, sources or liquid leaves are not the ones "
+            "the blend drew"
+        )
+    return None
+
+
 def impute_us_sipp_scf_financial_assets(
     person: pd.DataFrame,
     scf_donor: pd.DataFrame,
@@ -1960,18 +2097,10 @@ def impute_us_sipp_scf_financial_assets(
         seed=int(seed),
         n_estimators=int(n_estimators),
     )
-    head_mask = _household_head_mask(person)
+    head_mask, head_snap_reported, head_source_is_scf = _blend_source_assignment(
+        person, seed=int(seed), time_period=int(time_period)
+    )
     head_positions = np.flatnonzero(head_mask)
-    head_household_ids = person.loc[head_mask, _HOUSEHOLD_ID_COLUMN]
-    head_snap_reported = recipient_household_snap_reported(exact)[head_mask].astype(
-        bool
-    )
-    head_source_is_scf = financial_asset_source_is_scf(
-        head_household_ids,
-        seed=int(seed),
-        time_period=int(time_period),
-        sipp_required=head_snap_reported,
-    )
     source_is_scf = np.zeros(len(person), dtype=bool)
     source_is_scf[head_positions] = head_source_is_scf
 
@@ -2027,6 +2156,13 @@ def impute_us_sipp_scf_financial_assets(
         ),
         "scf_selected_bank_median": _median_or_nan(selected_scf_bank),
         "sipp_selected_bank_median": _median_or_nan(selected_sipp_bank),
+        "assignment_sha256": _financial_asset_blend_sha256(
+            person,
+            result,
+            head_mask=head_mask,
+            head_snap_reported=head_snap_reported,
+            head_source_is_scf=head_source_is_scf,
+        ),
     }
     return result
 
@@ -2621,6 +2757,9 @@ def _blend_audit_matches(
         # A draw made with another SCF predictor set is stale (microcosm#1712).
         and isinstance(audit.get("scf_predictors"), (list, tuple))
         and tuple(audit["scf_predictors"]) == SCF_FINANCIAL_ASSET_PREDICTORS
+        # Leaves carried past a changed SNAP report, or edited after the draw,
+        # no longer match the draw's assignment, so they are redrawn.
+        and _blend_assignment_failure(person, audit) is None
     )
 
 
@@ -2660,7 +2799,13 @@ def with_us_scf_wealth_inputs(
         ``net_worth`` and the two household equity inputs.
 
     Raises:
-        ValueError: If the frame is not US-schema.
+        ValueError: If the frame is not US-schema, or if a ``person_id``,
+            ``person_household_id``, ``household_id``, ``person_spm_unit_id``
+            or ``spm_unit_id`` is missing, fractional, boolean, text or
+            beyond int64, or a ``person_id``, ``household_id`` or
+            ``spm_unit_id`` repeats. The stage reads ids exactly
+            (:func:`_integral_ids`); every frame microcosm builds carries
+            integer ids.
     """
 
     if frame.schema != US_SCHEMA:
@@ -2962,8 +3107,12 @@ def _balance_sheet_frame_failures(frame: Frame) -> list[str]:
     liquid leaves are finite and nonnegative (the manifest's nonnegative
     outputs), the two household equity inputs and ``home_equity`` are
     finite, ``home_equity`` sits on householders only
-    (:func:`_balance_sheet_head`), and it is 0 where the household's
-    ``tenure_type`` is not an owner's.
+    (:func:`_balance_sheet_head`), it is 0 where the household's
+    ``tenure_type`` is not an owner's, and it is not negative for an owner
+    without a mortgage (the draw writes no mortgage debt there, and the
+    residence value is never negative). Without the audit nothing ties
+    ``net_worth`` or a mortgaged owner's equity to the draw: only placement,
+    tenure and these signs are checked.
     """
 
     person = frame.table("person")
@@ -3000,9 +3149,9 @@ def _balance_sheet_frame_failures(frame: Frame) -> list[str]:
         )
     try:
         head, _ = _balance_sheet_head(person)
-        is_homeowner = _recipient_tenure_flags(
-            person, household, frame.table("spm_unit")
-        )["is_homeowner"].to_numpy(dtype=np.float64)
+        tenure = _recipient_tenure_flags(person, household, frame.table("spm_unit"))
+        is_homeowner = tenure["is_homeowner"].to_numpy(dtype=np.float64)
+        has_mortgage = tenure["has_mortgage"].to_numpy(dtype=np.float64)
     except (KeyError, ValueError) as error:
         failures.append(f"Balance-sheet householder or tenure cannot be read: {error}")
         return failures
@@ -3019,6 +3168,20 @@ def _balance_sheet_frame_failures(frame: Frame) -> list[str]:
             f"home_equity is nonzero for {non_owner} household(s) whose "
             "tenure_type is not an owner's: the balance sheet was drawn on "
             "another tenure."
+        )
+    negative_outright = int(
+        np.count_nonzero(
+            finite
+            & head
+            & (is_homeowner == 1)
+            & (has_mortgage == 0)
+            & (home_equity < 0)
+        )
+    )
+    if negative_outright:
+        failures.append(
+            f"home_equity is negative for {negative_outright} owner household(s) "
+            "without a mortgage: the balance sheet draws no mortgage debt there."
         )
     return failures
 
@@ -3344,21 +3507,25 @@ def us_scf_wealth_signal_gate(
             )
         else:
             try:
-                head_mask = _household_head_mask(person)
-                head_sipp_required = recipient_household_snap_reported(
-                    _with_exact_unit_ids(person)
-                )[head_mask].astype(bool)
-                expected_source_is_scf = financial_asset_source_is_scf(
-                    person.loc[head_mask, _HOUSEHOLD_ID_COLUMN],
-                    seed=int(audit["seed"]),
-                    time_period=int(audit["time_period"]),
-                    sipp_required=head_sipp_required,
+                head_mask, head_sipp_required, expected_source_is_scf = (
+                    _blend_source_assignment(
+                        person,
+                        seed=int(audit["seed"]),
+                        time_period=int(audit["time_period"]),
+                    )
                 )
             except (KeyError, TypeError, ValueError) as error:
                 failures.append(f"SIPP/SCF blend audit cannot be verified: {error}")
                 expected_source_is_scf = np.asarray([], dtype=bool)
                 head_sipp_required = np.asarray([], dtype=bool)
                 head_mask = np.zeros(len(person), dtype=bool)
+            else:
+                assignment_failure = _blend_assignment_failure(person, audit)
+                if assignment_failure is not None:
+                    failures.append(
+                        "SIPP/SCF blend audit does not attest this frame's SNAP "
+                        f"reports, sources and liquid leaves: {assignment_failure}."
+                    )
             household_count = int(len(expected_source_is_scf))
             scf_count = int(np.count_nonzero(expected_source_is_scf))
             sipp_count = household_count - scf_count

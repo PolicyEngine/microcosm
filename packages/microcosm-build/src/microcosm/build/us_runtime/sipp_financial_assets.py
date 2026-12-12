@@ -581,7 +581,9 @@ def _recipient_is_married(person: pd.DataFrame) -> np.ndarray:
 
 
 def _household_head_mask(person: pd.DataFrame) -> np.ndarray:
-    household = pd.to_numeric(person[_HOUSEHOLD_ID_COLUMN], errors="coerce").to_numpy()
+    # Group by the ids' values without a numeric cast: pd.to_numeric promotes
+    # mixed object ids to float64, which merges ids past 2**53 (microcosm#49).
+    household = pd.factorize(person[_HOUSEHOLD_ID_COLUMN])[0]
     if "A_LINENO" in person.columns:
         line = (
             pd.to_numeric(person["A_LINENO"], errors="coerce").fillna(9_999).to_numpy()

@@ -496,3 +496,27 @@ def test_reported_snap_receipt_moves_the_asset_draw() -> None:
     head_bank = drawn["bank_account_assets"].to_numpy()
     assert np.median(head_bank[head & reports]) == 0.0
     assert np.median(head_bank[head & ~reports]) == 6_000.0
+
+
+def test_head_rule_reads_wide_household_ids_exactly() -> None:
+    """Object-stored ids past 2**53 stay apart (microcosm#49 review): a numeric
+    cast to float64 would merge 2**53 and 2**53 + 1 and drop one head."""
+
+    from microcosm.build.us_runtime.sipp_financial_assets import (
+        _household_head_mask,
+    )
+
+    person = _recipient(n_households=4)
+    wide = {3: 2**53, 4: 2**53 + 1}
+    person["person_household_id"] = pd.Series(
+        [wide.get(int(h), float(h)) for h in person["person_household_id"]],
+        dtype=object,
+    )
+    head = _household_head_mask(person)
+    assert int(head.sum()) == 4
+    assert person.loc[head, "A_LINENO"].eq(1).all()
+    drawn = impute_us_sipp_financial_assets(
+        person, _sipp_donor(), seed=23, n_estimators=12
+    )
+    for column in ("bank_account_assets", "stock_assets", "bond_assets"):
+        assert (drawn.loc[~head, column] == 0.0).all()
