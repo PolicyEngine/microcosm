@@ -2726,6 +2726,17 @@ def _invert(
             np.asarray([inverse[value] for value in source.tolist()], dtype=object),
         )
     if isinstance(transform, AllocateToReferencePerson):
+        # A float cast discards imaginary parts. Opposite infinities sum to
+        # NaN, which would then look like a blank household cost.
+        if source.dtype.kind == "c" or (
+            source.dtype.kind == "O"
+            and any(
+                isinstance(value, (complex, np.complexfloating)) for value in source
+            )
+        ):
+            raise ValueError(f"Column {first.engine_input!r} contains complex costs.")
+        if source.isin([np.inf, -np.inf]).any():
+            raise ValueError(f"Column {first.engine_input!r} contains infinite costs.")
         sums = (
             pd.Series(source.to_numpy(dtype=np.float64))
             .groupby(person[_PERSON_HOUSEHOLD_ID].to_numpy())
