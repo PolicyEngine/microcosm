@@ -152,6 +152,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from .modal_us_stage_plan import git_environment
+else:  # Invoked directly as python tools/refresh_axiom_input_surface.py
+    from modal_us_stage_plan import git_environment
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_DIRECTORY = (
     REPOSITORY_ROOT
@@ -316,6 +321,7 @@ def verify_rulespec_tree(root: Path, git_dir: Path, commit: str) -> int:
     """
     listing = subprocess.run(
         ["git", "-C", str(git_dir), "ls-tree", "-r", "-z", "--full-tree", commit],
+        env=git_environment(os.environ),
         capture_output=True,
         check=True,
     ).stdout
