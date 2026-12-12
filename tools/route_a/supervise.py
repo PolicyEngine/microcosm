@@ -70,7 +70,6 @@ _INHERITED_ENVIRONMENT = (
     "UV_PROJECT",  # Selects a different project for nested uv commands.
     "UV_PROJECT_ENVIRONMENT",  # Redirects uv to a different environment.
     "UV_PYTHON",  # Selects another interpreter for uv.
-    "UV_FROZEN",  # Conflicts with uv's --locked option.
 )
 
 #: The refusal for a stage whose processes pass the memory budget.
@@ -145,6 +144,8 @@ def main() -> int:
         if key not in _INHERITED_ENVIRONMENT
     }
     env.update(config.get("env", {}))
+    # Even a stage override would conflict with uv's --locked option.
+    env.pop("UV_FROZEN", None)
 
     if "rss_bytes" in limits:
         return _refuse(

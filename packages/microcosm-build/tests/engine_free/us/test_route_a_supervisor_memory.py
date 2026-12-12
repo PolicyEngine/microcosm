@@ -216,7 +216,7 @@ def test_supervised_python_imports_from_the_stage_environment(
     monkeypatch.setattr(os, "environ", parent)
     config = {"STAGE_SETTING": "yes"}
     if explicit_path:
-        config.update(PYTHONPATH=str(tmp_path / "configured"), UV_FROZEN="0")
+        config.update(PYTHONPATH=str(tmp_path / "configured"), UV_FROZEN="1")
 
     # Model an editable install: the worktree's src comes after PYTHONPATH.
     probe = """
@@ -234,6 +234,7 @@ Path("probe.json").write_text(json.dumps({
 }))
 """
     expected = {**keep, **config}
+    expected.pop("UV_FROZEN", None)
     returncode, out = _supervise(
         monkeypatch,
         tmp_path,
@@ -243,7 +244,7 @@ Path("probe.json").write_text(json.dumps({
             "-S",
             "-c",
             probe,
-            json.dumps(sorted(inherited.keys() - config.keys())),
+            json.dumps(sorted(inherited.keys() - expected.keys())),
             json.dumps(list(expected)),
         ],
         env=config,

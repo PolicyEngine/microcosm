@@ -1,1 +1,1 @@
-The Route A supervisor now ignores inherited Python and uv settings that can redirect stage imports to another checkout. Each stage keeps its explicit environment settings.
+The Route A supervisor now ignores inherited Python and uv settings that can redirect stage imports to another checkout. Stages can still set their own import paths. The supervisor continues to remove `UV_FROZEN` even when a stage sets it.
