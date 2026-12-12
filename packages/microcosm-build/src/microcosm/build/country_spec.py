@@ -68,6 +68,7 @@ __all__ = [
     "ALLOWED_COUNTRY_RESOURCE_KINDS",
     "CountrySpec",
     "CountryResourceRow",
+    "GateCondition",
     "GateSelectionSpec",
     "GatesManifest",
     "GeographySpineManifest",
@@ -179,11 +180,20 @@ _GATE_ENTRY_KEYS = frozenset(
         "criticality",
         "parameters",
         "not_applicable",
+        "applies_when",
         "evidence_absent_blocks",
+        "waivable",
         "population_fact_check",
         "notes",
     }
 )
+
+#: The keys of an entry's ``applies_when`` object, all required.
+_GATE_CONDITION_KEYS = frozenset({"condition", "otherwise"})
+
+#: A run condition's name: lowercase snake case, as a build tool's option
+#: reads (``exact_k``, ``frozen_support``).
+_GATE_CONDITION_NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 #: Build phases a gate selection may bind to — the shared vocabulary that
 #: keeps gate reports comparable across countries. The *order* phases run in
@@ -442,6 +452,44 @@ class GeographySpineManifest:
 
 
 @dataclass(frozen=True)
+class GateCondition:
+    """The run condition an entry applies under (``applies_when``).
+
+    A build states each condition its manifest uses when it arms the battery
+    (``GateBatteryRun(conditions=...)``): an entry whose condition is false on
+    that run resolves ``not_applicable`` with the ``otherwise`` reason and
+    never evaluates, and on a run where it is true the entry is evaluated as
+    any other. It is for a gate whose stage or input a build may leave out
+    (an optional arm, an optional reference), where "not run" must not read
+    as missing evidence.
+
+    Attributes:
+        condition: The condition's name, lowercase snake case.
+        otherwise: The reviewed reason the entry does not apply on a run
+            where the condition is false.
+    """
+
+    condition: str
+    otherwise: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.condition, str) or not _GATE_CONDITION_NAME.fullmatch(
+            self.condition
+        ):
+            raise ValueError(
+                "GateCondition condition must be a lowercase snake_case name, "
+                f"got {self.condition!r}."
+            )
+        if not isinstance(self.otherwise, str) or not self.otherwise.strip():
+            raise ValueError("GateCondition otherwise must be a non-empty string.")
+
+    def to_payload(self) -> dict[str, str]:
+        """The object ``gates.json`` declares, as the manifest digests carry it."""
+
+        return {"condition": self.condition, "otherwise": self.otherwise}
+
+
+@dataclass(frozen=True)
 class GateSelectionSpec:
     """One selected release gate with its phase and criticality tier.
 
@@ -466,6 +514,14 @@ class GateSelectionSpec:
             it appears in every report as ``not_applicable`` and never
             evaluates. Mutually exclusive with ``parameters`` — an excused
             gate with tuned thresholds is a contradiction.
+        applies_when: The run condition the entry applies under
+            (:class:`GateCondition`), or ``None`` when it applies on every
+            run. On a run where the condition is false the entry resolves
+            ``not_applicable`` with the condition's ``otherwise`` reason;
+            where it is true, the entry runs with its parameters and its
+            ``evidence_absent_blocks`` as usual. Mutually exclusive with
+            ``not_applicable``: an entry that never runs cannot run on some
+            runs.
         evidence_absent_blocks: When true, an ``evidence_absent`` outcome on
             this entry blocks the build in every posture, not only under the
             release-candidate posture. For entries whose declared intent is
@@ -473,6 +529,13 @@ class GateSelectionSpec:
             passing audit") — the outcome stays honestly ``evidence_absent``
             in the report; only the enforcement changes. Meaningless on an
             excused entry, so mutually exclusive with ``not_applicable``.
+        waivable: When true, a build may waive the entry
+            (``GateBatteryRun(waivers=...)``): its failure is recorded and does
+            not block, unless the gate could not measure (an evaluation
+            error or unattestable evidence). A waiver excuses neither absent
+            evidence nor an unwaivable entry. Mutually exclusive with
+            ``not_applicable``, since an entry that never evaluates never
+            fails.
         notes: Free-text rationale.
         population_fact_check: When true, the gate checks the frame against
             published population statistics (a NEED shape, a DESNZ level, a
@@ -490,6 +553,8 @@ class GateSelectionSpec:
     evidence_absent_blocks: bool = False
     population_fact_check: bool = False
     notes: str = ""
+    applies_when: GateCondition | None = None
+    waivable: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.parameters, Mapping):
@@ -501,6 +566,26 @@ class GateSelectionSpec:
             raise TypeError(
                 "GateSelectionSpec evidence_absent_blocks must be a bool, got "
                 f"{type(self.evidence_absent_blocks).__name__}."
+            )
+        if self.applies_when is not None and not isinstance(
+            self.applies_when, GateCondition
+        ):
+            raise TypeError(
+                "GateSelectionSpec applies_when must be a GateCondition or None, "
+                f"got {type(self.applies_when).__name__}."
+            )
+        if not isinstance(self.waivable, bool):
+            raise TypeError(
+                "GateSelectionSpec waivable must be a bool, got "
+                f"{type(self.waivable).__name__}."
+            )
+        if self.not_applicable is not None and (
+            self.applies_when is not None or self.waivable
+        ):
+            raise ValueError(
+                f"gate {self.id!r}: not_applicable excludes applies_when and "
+                "waivable — an entry that never evaluates neither runs on some "
+                "runs nor fails."
             )
         if not isinstance(self.population_fact_check, bool):
             raise TypeError(
@@ -594,6 +679,25 @@ class GateSelectionSpec:
                 f"gate {gate_id!r}: population_fact_check must be a JSON "
                 f"boolean, got {population_fact_check!r}."
             )
+        applies_when = _gate_condition_from_mapping(
+            raw.get("applies_when"), gate_id=gate_id
+        )
+        if applies_when is not None and not_applicable is not None:
+            raise ValueError(
+                f"gate {gate_id!r}: applies_when and not_applicable are mutually "
+                "exclusive — an entry that never runs cannot run on some runs."
+            )
+        waivable = raw.get("waivable", False)
+        if not isinstance(waivable, bool):
+            raise ValueError(
+                f"gate {gate_id!r}: waivable must be a JSON boolean, got {waivable!r}."
+            )
+        if waivable and not_applicable is not None:
+            raise ValueError(
+                f"gate {gate_id!r}: waivable and not_applicable are mutually "
+                "exclusive — an entry that never evaluates never fails, so "
+                "there is nothing to waive."
+            )
         return cls(
             id=gate_id,
             gate=gate,
@@ -604,7 +708,41 @@ class GateSelectionSpec:
             evidence_absent_blocks=evidence_absent_blocks,
             population_fact_check=population_fact_check,
             notes=str(raw.get("notes", "")),
+            applies_when=applies_when,
+            waivable=waivable,
         )
+
+
+def _gate_condition_from_mapping(raw: Any, *, gate_id: str) -> GateCondition | None:
+    """An entry's ``applies_when`` object, validated closed-world."""
+
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ValueError(
+            f"gate {gate_id!r}: applies_when must be a JSON object with "
+            f"{sorted(_GATE_CONDITION_KEYS)}, got {raw!r}."
+        )
+    keys = set(raw)
+    if keys != _GATE_CONDITION_KEYS:
+        raise ValueError(
+            f"gate {gate_id!r}: applies_when must have exactly the keys "
+            f"{sorted(_GATE_CONDITION_KEYS)}; missing "
+            f"{sorted(_GATE_CONDITION_KEYS - keys)}, unknown "
+            f"{sorted(keys - _GATE_CONDITION_KEYS)}."
+        )
+    condition = raw["condition"]
+    if not isinstance(condition, str) or not _GATE_CONDITION_NAME.fullmatch(condition):
+        raise ValueError(
+            f"gate {gate_id!r}: applies_when.condition must be a lowercase "
+            f"snake_case name, got {condition!r}."
+        )
+    otherwise = _require_non_empty_string(
+        raw["otherwise"],
+        field_name="applies_when.otherwise",
+        context=f"gate {gate_id!r}",
+    )
+    return GateCondition(condition=condition, otherwise=otherwise)
 
 
 @dataclass(frozen=True)
