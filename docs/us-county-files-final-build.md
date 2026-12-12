@@ -42,10 +42,10 @@ export ACS_INPUTS=/abs/path/acs-pums-archives              # outside the checkou
 export DONOR_H5=/abs/path/microcosm_us_2024.h5              # the national build's H5
 export DONOR_MANIFEST=/abs/path/release_manifest.json       # its certified release manifest
 export LADDER=/abs/path/us_puma_ladder_2020.npz             # SHA-256 39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8
-export FEED=/abs/path/us-chronicle-feed-13294b93/consumer_facts.jsonl
-export FEED_SHA256=9a5b1f9652fbef115e416cee9c263f9a0dff205fc7bad51e16758bb9ed29fac2
-export COUNTY_FACTS=/abs/path/consumer_facts_us_county_3e9d3a0.jsonl
-export COUNTY_FACTS_SHA256=67b0998aa2ee1aeed6637dab6a846f405246706508074b1c1b5bab7bd98c8bea
+export FEED=/abs/path/us-chronicle-feed-00151520/consumer_facts.jsonl
+export FEED_SHA256=6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5
+export COUNTY_FACTS=/abs/path/us-chronicle-county-facts-00151520/consumer_facts.jsonl
+export COUNTY_FACTS_SHA256=d5c7b63e57b2ad7d8f2da84b1ccc9703f641052aa4e6eb766b7d08cd2a10abfa
 export PYTHONUNBUFFERED=1
 ```
 
@@ -57,22 +57,23 @@ export PYTHONUNBUFFERED=1
   `policyengine/populace-us-staging` dataset at
   `inputs/us-puma-ladder/39a2ab2a/`.
 - The feed is the pin in `us/chronicle_feed.json`: Chronicle
-  `13294b93baf9f18d347312827de2f95e8c14a62d`, 63,084 rows, the Census
-  Vintage 2025 state age groups included (microcosm#1528). A feed built at
-  `13294b93` before them has 62,268 rows and another digest, and materialize
-  refuses it: build it again. Build it with
-  `uv run --no-sync python tools/build_us_chronicle_feed.py --chronicle-root
-  <a clean Chronicle checkout at 13294b93> --out <dir> --skip-artifact`
-  ([the re-pin guide](us-chronicle-feed-repin.md)). `$FEED` is the
-  `consumer_facts.jsonl` it writes, and materialize checks its bytes against
-  `$FEED_SHA256`, the pin's `facts_sha256`. It is not the national build's
-  feed: the national built at `12693b9db` was calibrated on the feed at
-  Chronicle `41b2fb2`, which this commit's compile refuses
-  (`UnreviewedRestampError`).
-- Build the county facts at Chronicle
-  `3e9d3a0694e8ca7e31ed5319c3ceb1bde92b12e0` (about 8 minutes), or copy them
-  from the staging dataset's `inputs/`. Either way the loader checks the
-  digest.
+  `00151520f356529d93725ccda1167d9fa2cb6454` (microcosm#1760), 64,347 rows,
+  the Census Vintage 2025 state age groups included (microcosm#1528). Build it
+  with `uv run --no-sync python tools/build_us_chronicle_feed.py
+  --chronicle-root <a clean Chronicle checkout at 00151520> --out <dir>
+  --skip-artifact` ([the re-pin guide](us-chronicle-feed-repin.md)). `$FEED`
+  is the `consumer_facts.jsonl` it writes. Materialize checks its bytes
+  against `$FEED_SHA256`, the pin's `facts_sha256`, so it refuses a feed
+  built at another commit or scope. It is not the national build's feed: the
+  national built at `12693b9db` was calibrated on the feed at Chronicle
+  `41b2fb2`, which this commit's compile refuses (`UnreviewedRestampError`).
+- The county facts are the pin in `us/chronicle_county_facts.json`, at the
+  same Chronicle commit: 180,326 rows. Build them with the same tool and
+  `--scope packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts_scope.json`
+  (about 8 minutes; [the re-pin guide](us-chronicle-feed-repin.md) gives the
+  whole command). The loader refuses a file whose digest or row count is not
+  the pin's, such as the 5 December build's county facts, built at Chronicle
+  `3e9d3a0`.
 - R1 fetches the pinned ACS PUMS archives into `$ACS_INPUTS` (its
   `--inputs-dir`) and the pinned SIPP 2023 file (3.73 GB) into its cache
   under `~/.cache/microcosm` on first use. Keep `$ACS_INPUTS` outside the
