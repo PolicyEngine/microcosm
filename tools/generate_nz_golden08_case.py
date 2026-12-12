@@ -22,8 +22,8 @@ The tables come from the packaged pipeline, run on golden-08's household:
 1. A concept frame (person and household tables) with exactly the columns the
    packaged nodes nz.units.attributes, nz.encode.person and nz.as.inputs read.
    Each cell takes a stated source: the in-repo golden-08 fixture's household
-   record, the oracle extract (golden-07's applicant age, and the mortgage
-   concepts golden-08's owner payments imply), or a named
+   record, the oracle extract (golden-07's applicant age and the mortgage
+   interest that golden-08's owner payments imply), or a named
    ``CASE_DATA_UNSTATED_*`` constant. A column without a rule stops the
    generator. The frame stands in for the outputs of the packaged graph nodes
    that write these columns (CREATE, nz.money.normalize, nz.earnings.map,
@@ -182,16 +182,12 @@ PARENT_AGE_NOTE = (
     "(/household/members/0/age is null); the golden-08 concept frame in "
     "test_nz_axiom_input_closure.py uses 30."
 )
-#: Binding 39 sums the two mortgage concepts into this golden-08 input, which
-#: golden-08 sends as 0.
+#: The NZ mapping scales annual mortgage interest to weekly owner payments.
+#: Golden-08 has one family and reports zero owner payments.
 OWNER_PAYMENTS = (
     "golden-08",
     "accommodation_supplement_owner_weekly_required_payments",
 )
-OWNER_CONCEPTS = [
-    "fact:household.mortgage_interest",
-    "fact:household.mortgage_principal",
-]
 #: Rent and the income concepts are annual (concepts.py declares their period
 #: "year"); the fixture states weekly amounts.
 WEEKS_PER_YEAR = 52
@@ -617,14 +613,12 @@ def _household_frame(columns, fixture, oracle, mapping):
     owner = mapping["bindings"][owners[0]] if len(owners) == 1 else None
     if (
         owner is None
-        or owner["transform"]["kind"] != "scaled_sum"
-        or owner["concepts"] != OWNER_CONCEPTS
-        or any(
-            concepts[("household", item.partition(".")[2])].monetary.signed
-            for item in OWNER_CONCEPTS
-        )
+        or owner["concepts"] != ["fact:household.mortgage_interest"]
+        or owner["group_rule"] != "allocate_to_reference_unit"
+        or owner["transform"] != {"kind": "scale", "factor": 1 / WEEKS_PER_YEAR}
+        or concepts[("household", "mortgage_interest")].monetary.signed
     ):
-        raise ValueError("Owner payments are no longer an unsigned two-concept sum.")
+        raise ValueError("Owner payments no longer scale annual mortgage interest.")
     owner_entry, owner_record = oracle.entry(*OWNER_PAYMENTS)
     if _oracle_cell(owner_entry) != 0:
         raise ValueError("golden-08's owner payments are no longer 0.")
@@ -646,7 +640,7 @@ def _household_frame(columns, fixture, oracle, mapping):
                 "weekly_rent",
                 note=f"weekly; the rent concept is annual, so times {WEEKS_PER_YEAR}",
             )
-        elif column in ("mortgage_interest", "mortgage_principal"):
+        elif column == "mortgage_interest":
             value = 0.0
             record = {
                 **owner_record,
@@ -654,8 +648,8 @@ def _household_frame(columns, fixture, oracle, mapping):
                 "reads": OWNER_PAYMENTS[1],
                 "binding": _pointer("bindings", owners[0]),
                 "note": (
-                    "The binding sums the two unsigned mortgage concepts with no "
-                    "tenure test, so golden-08's 0 makes each 0."
+                    "The binding divides annual mortgage interest by 52 for the "
+                    "only family, so zero weekly payments imply zero interest."
                 ),
             }
         elif column == "as_area":

@@ -946,11 +946,12 @@ before execution and uses canonical RFC 6901 oracle pointers. The golden-08
 differential case
 (`packages/microcosm-build/tests/golden/nz_golden08_differential_case.json`)
 declares the packaged reg 17 base rate, reg 18 cutout, sole-parent gross rate
-and S0 Accommodation Supplement calls on golden-08's family, compared with the
-oracle extract beside it; its real-engine run is still to come (the
-engine-gated tests in `test_nz_golden08_case.py` skip without
-`axiom_rules_engine` and `POPULACE_RULESPEC_NZ`). After a change to the NZ spec
-or the generator, regenerate the case with
+and S0 Accommodation Supplement calls for one synthetic family. The pinned
+Axiom engine matched all five oracle amounts within tolerance, including the
+exact NZ$303 weekly payment (see #1606). To run all eight engine cases in
+`test_nz_golden08_case.py`, use `axiom_rules_engine` with its dense extension
+and set `POPULACE_RULESPEC_NZ` to the pinned RuleSpec tree. After a change
+to the NZ spec or the generator, regenerate the case with
 `uv run --no-sync python tools/generate_nz_golden08_case.py` and review the
 diff. The extract changes only with its pinned oracle files or the extractor:
 rebuild it with `uv run --no-sync python tools/extract_nz_golden08_oracle.py
