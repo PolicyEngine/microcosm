@@ -18,8 +18,8 @@ state CMS 2024 APTC recipient rows after the age groups, before the county
 mode's county rows and the population rows, so each default surface without
 them is the pinned surface with the age clause, row for row. Its counts
 (``PINNED_LOCAL_DEFAULT``) were measured on the pinned feed with the SNAP
-persons rows of microcosm#1850, except the county mode's, which needs the
-county facts. The default surfaces' versions are not pinned: each is the
+persons rows of microcosm#1850, the county mode's with the pinned county
+facts. The default surfaces' versions are not pinned: each is the
 pinned surface with the age clause, then the 51 rows of the stage's table.
 """
 
@@ -185,14 +185,13 @@ PINNED_NATIONAL = {
 #: Measured again for microcosm#1850 (4,635 ``00ca78db03e7`` and 25,622
 #: ``8c1c9532369d`` before): the ``snap`` clause keeps the 51 state rows of
 #: the FNS average monthly SNAP persons and leaves out their US row by
-#: level. ``state_county`` is not measured again: that needs the pinned
-#: county facts. Its pins are those from before microcosm#1850; its surface
-#: now has 51 rows more, and its version moves.
+#: level. ``state_county`` was measured again on 12 December 2026, with the
+#: pinned county facts (14,116 ``e4a55cd33508`` before).
 PINNED_LOCAL = {
     "state": (4_686, "aa036d13e8f6"),
     "full": (25_673, "a580291fa873"),
     "state_cd": (25_673, "a580291fa873"),
-    "state_county": (14_116, "e4a55cd33508"),
+    "state_county": (14_167, "7ca419e3b2e9"),
 }
 #: The Census Vintage 2025 state age groups: fifteen in each state and DC.
 STATE_AGE_GROUPS = 765
@@ -201,12 +200,13 @@ STATE_AGE_GROUPS = 765
 #: age groups. Measured again for the re-pin to Chronicle 00151520, as above
 #: (``d2e5028aedc9``, ``29fff010c508`` and ``80acb104fc40`` before), and for
 #: microcosm#1850, as above (5,400 ``c08a7f6ff7b2`` and 26,387
-#: ``d8a34bce28ac`` before; ``state_county`` not again).
+#: ``d8a34bce28ac`` before), and ``state_county`` on 12 December 2026
+#: (14,881 ``d82bfb76ea45`` before).
 PINNED_LOCAL_WITH_AGE = {
     "state": (5_451, "b324084cafb9"),
     "full": (26_438, "0dc288d7b841"),
     "state_cd": (26_438, "0dc288d7b841"),
-    "state_county": (14_881, "d82bfb76ea45"),
+    "state_county": (14_932, "06a9a6dd1249"),
 }
 #: The CMS 2024 Marketplace APTC recipients of each state and DC: the rows of
 #: the ``aca`` clause (microcosm#1994), and of the ACS ACA take-up stage's
@@ -216,13 +216,13 @@ STATE_APTC_RECIPIENT_ROWS = 51
 #: since microcosm#1994: each mode's surface with the age clause, row for row,
 #: with the 51 state APTC recipient rows after the age groups (and before the
 #: county mode's county rows). Measured on the pinned feed with the SNAP
-#: persons rows of microcosm#1850 (see the module docstring), except
-#: ``state_county``, whose count is the one from before them.
+#: persons rows of microcosm#1850 (see the module docstring), and
+#: ``state_county``'s on 12 December 2026 (14,932 before).
 PINNED_LOCAL_DEFAULT = {
     "state": 5_502,
     "full": 26_489,
     "state_cd": 26_489,
-    "state_county": 14_932,
+    "state_county": 14_983,
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.

@@ -82,7 +82,7 @@ from datetime import UTC, datetime
 from functools import partial
 from importlib.resources import files as package_files
 from pathlib import PurePosixPath
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -26012,12 +26012,20 @@ def _comparison_worker_options(
 
 
 def _head_to_head_command(
-    record: _USBuildRecord, comparison: _PreparedComparison, *, out_prefix: Path
+    record: _USBuildRecord,
+    comparison: _PreparedComparison,
+    *,
+    out_prefix: Path,
+    post_export_pooling: _PostExportPooling | None = None,
 ) -> list[str]:
     """The scoring tool's command for the comparison, run in a process of its
-    own: one process, writing ``<out_prefix>.json`` and ``.md``."""
+    own, writing ``<out_prefix>.json`` and ``.md``: one process without
+    ``post_export_pooling``, else spawned workers on its settings
+    (:func:`_comparison_worker_options`), which write their household slice
+    files in the post-export batch directory. Certification clears that
+    directory of a killed attempt's files before it places the build."""
 
-    return [
+    command = [
         sys.executable,
         str(Path(__file__).resolve().parent / "score_us_release_head_to_head.py"),
         "--incumbent",
@@ -26039,19 +26047,21 @@ def _head_to_head_command(
         "--out-prefix",
         str(out_prefix),
     ]
-
-
-def _head_to_head_scorer() -> ModuleType:
-    """``tools/score_us_release_head_to_head.py``, imported when certification
-    scores its comparison: it imports this module by name, so it is read
-    only here."""
-
-    tools_dir = str(Path(__file__).resolve().parent)
-    if tools_dir not in sys.path:
-        sys.path.insert(0, tools_dir)
-    import score_us_release_head_to_head
-
-    return score_us_release_head_to_head
+    if post_export_pooling is None:
+        return command
+    options = _comparison_worker_options(post_export_pooling)
+    command += ["--workers", str(options["workers"])]
+    if options["worker_max_slices"] is not None:
+        command += ["--worker-max-slices", str(options["worker_max_slices"])]
+    if options["worker_memory_cap_bytes"] is not None:
+        command += [
+            "--worker-memory-cap-bytes",
+            str(options["worker_memory_cap_bytes"]),
+        ]
+    return command + [
+        "--slice-batch-parent",
+        str(record.release_root / US_POST_EXPORT_BATCH_DIRECTORY),
+    ]
 
 
 def _refuse_other_scored_inputs(
@@ -26077,21 +26087,23 @@ def _score_against_comparison_build(
 ) -> dict[str, object]:
     """Score the build and the comparison build on the build's registry.
 
-    Runs ``tools/score_us_release_head_to_head.py``'s scoring, the build as
-    its candidate and the comparison build as its incumbent, and keeps the
-    scorecard under the build's ``--out``
-    (:data:`US_CERTIFICATION_COMPARISON_DIRECTORY`). With
-    ``post_export_pooling`` it scores here, on the shared worker pool with
-    the post-export checks' settings: each worker reads one household slice
-    at a time from a file in the post-export batch directory and scores the
-    targets of at most one JCT tax-expenditure reform at a time, as a
-    post-export reform unit does. Measured on the national release's
+    Runs ``tools/score_us_release_head_to_head.py``'s own command, the build
+    as its candidate and the comparison build as its incumbent, and keeps
+    the scorecard under the build's ``--out``
+    (:data:`US_CERTIFICATION_COMPARISON_DIRECTORY`). The command runs in a
+    process of its own with or without ``post_export_pooling``, so the
+    tool's 20 GiB check reads that process's own peak: in this process it
+    would read certification's lifetime peak, which the post-export checks'
+    baseline passes raise before the comparison starts. With
+    ``post_export_pooling`` the command takes the post-export checks'
+    settings (:func:`_head_to_head_command`): each worker reads one household
+    slice at a time from a file in the post-export batch directory and
+    scores the targets of at most one JCT tax-expenditure reform at a time,
+    as a post-export reform unit does. Measured on the national release's
     current build, a comparison worker's peak was 2.87 to 3.68 GiB, under
     the post-export checks' 6 GiB cap (``docs/us-release-build-rule.md``).
-    Without it, the tool's own command scores in a separate process, under
-    the tool's 20 GiB check of that process's own peak. A rerun reuses a
-    kept scorecard that scored the same two H5s, feed, crosswalk and target
-    options at this commit. The scorecard is copied
+    A rerun reuses a kept scorecard that scored the same two H5s, feed,
+    crosswalk and target options at this commit. The scorecard is copied
     into the release directory, which the release manifest declares, and
     the returned record names the build compared with, the scorecard's
     digest and its losses; the certification record's ``comparison`` names
@@ -26124,9 +26136,12 @@ def _score_against_comparison_build(
     payload = reusable_scorecard(scorecard, expected=expected)
     if payload is not None:
         print(f"Reusing the comparison scored earlier, {scorecard}.", flush=True)
-    elif post_export_pooling is None:
+    else:
         command = _head_to_head_command(
-            record, comparison, out_prefix=kept / US_CERTIFICATION_COMPARISON_STEM
+            record,
+            comparison,
+            out_prefix=kept / US_CERTIFICATION_COMPARISON_STEM,
+            post_export_pooling=post_export_pooling,
         )
         completed = subprocess.run(command, check=False)
         if completed.returncode != 0:
@@ -26137,23 +26152,6 @@ def _score_against_comparison_build(
             )
         payload = json.loads(scorecard.read_text(encoding="utf-8"))
         _refuse_other_scored_inputs(payload, expected)
-    else:
-        scorer = _head_to_head_scorer()
-        payload = scorer.score_head_to_head(
-            incumbent=comparison.dataset,
-            candidate=record.artifact_root / record.dataset_filename,
-            ledger_facts=comparison.ledger_facts,
-            age_targets=comparison.age_targets,
-            allow_unaged_dollar_targets=comparison.allow_unaged_dollar_targets,
-            congressional_district_vintage_crosswalk=comparison.crosswalk,
-            maximum_microsim_batch_size=comparison.maximum_microsim_batch_size,
-            # Certification clears this directory of a killed attempt's
-            # files before it places the build.
-            slice_batch_parent=record.release_root / US_POST_EXPORT_BATCH_DIRECTORY,
-            **_comparison_worker_options(post_export_pooling),
-        )
-        _refuse_other_scored_inputs(payload, expected)
-        scorer.write_scorecard(payload, kept / US_CERTIFICATION_COMPARISON_STEM)
     copied = certification.release_dir / US_CERTIFICATION_COMPARISON_FILE
     shutil.copyfile(scorecard, copied)
     return {

@@ -366,6 +366,15 @@ def _positive_worker_max_slices(value: str) -> int:
     return maximum
 
 
+def _positive_worker_memory_cap_bytes(value: str) -> int:
+    cap = int(value)
+    if cap < 1:
+        raise argparse.ArgumentTypeError(
+            "--worker-memory-cap-bytes must be at least 1."
+        )
+    return cap
+
+
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -435,6 +444,25 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "Replace each spawned worker with a fresh one after K household "
             "slices, including across registry chunks; defaults to no "
             "replacement."
+        ),
+    )
+    parser.add_argument(
+        "--worker-memory-cap-bytes",
+        type=_positive_worker_memory_cap_bytes,
+        default=None,
+        help=(
+            "Stop and rerun a spawned worker whose memory goes over this many "
+            "bytes, as the shared pool does; defaults to no cap."
+        ),
+    )
+    parser.add_argument(
+        "--slice-batch-parent",
+        type=Path,
+        default=None,
+        help=(
+            "Write the spawned workers' household slice files in a new "
+            "directory inside this one; defaults to the system's temporary "
+            "directory."
         ),
     )
     parser.add_argument(
@@ -2937,6 +2965,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
         workers=args.workers,
         worker_max_slices=args.worker_max_slices,
+        worker_memory_cap_bytes=args.worker_memory_cap_bytes,
+        slice_batch_parent=args.slice_batch_parent,
     )
     json_path, markdown_path = write_scorecard(payload, args.out_prefix)
     print(

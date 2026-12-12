@@ -46,6 +46,77 @@ def test_head_to_head_signature_has_no_target_membership_switches() -> None:
     }
 
 
+def test_the_command_reaches_every_option_of_the_scoring_function(
+    monkeypatch, tmp_path
+) -> None:
+    """US certification runs this command in a process of its own, pooled or
+    not, so its 20 GiB check reads only that process's peak; each option of
+    ``score_head_to_head`` must therefore be one the command passes on."""
+
+    module = _load_head_to_head_module()
+    parameters = set(inspect.signature(module.score_head_to_head).parameters)
+    calls: list[dict] = []
+    payload = {
+        "artifacts": {
+            "incumbent": {"identity": {"sha256": "0" * 64}},
+            "candidate": None,
+        }
+    }
+
+    def score(**options):
+        calls.append(options)
+        return payload
+
+    monkeypatch.setattr(module, "score_head_to_head", score)
+    monkeypatch.setattr(
+        module,
+        "write_scorecard",
+        lambda payload, prefix: (
+            prefix.with_suffix(".json"),
+            prefix.with_suffix(".md"),
+        ),
+    )
+    required = [
+        "--incumbent",
+        str(tmp_path / "incumbent.h5"),
+        "--ledger-facts",
+        str(tmp_path / "facts.jsonl"),
+        "--out-prefix",
+        str(tmp_path / "scorecard"),
+    ]
+    pool = [
+        "--workers",
+        "3",
+        "--worker-max-slices",
+        "10",
+        "--worker-memory-cap-bytes",
+        str(6 * 2**30),
+        "--slice-batch-parent",
+        str(tmp_path / "post_export_batches"),
+    ]
+
+    assert module.main(required + pool) == 0
+
+    (options,) = calls
+    assert set(options) == parameters
+    assert {
+        name: options[name]
+        for name in (
+            "workers",
+            "worker_max_slices",
+            "worker_memory_cap_bytes",
+            "slice_batch_parent",
+        )
+    } == {
+        "workers": 3,
+        "worker_max_slices": 10,
+        "worker_memory_cap_bytes": 6 * 2**30,
+        "slice_batch_parent": tmp_path / "post_export_batches",
+    }
+    with pytest.raises(SystemExit):
+        module._parse_args(required + ["--worker-memory-cap-bytes", "0"])
+
+
 def test_each_slice_worker_runs_under_the_memory_cap_it_is_given(
     monkeypatch,
 ) -> None:
