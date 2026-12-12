@@ -145,7 +145,8 @@ class TestDeclaredParameters:
         ("key", "value"),
         [
             ("income_uprating_variables", {"property_income": "property_income"}),
-            ("donor_income_period", 2023),
+            # A declaration left on the 2022-23 tape (microcosm#1879).
+            ("donor_income_period", 2022),
             ("tape_preparation_seed", 7),
             ("amount_salt", "property_components:has_finance_costs"),
             ("add_back_to", "property_rental_income"),

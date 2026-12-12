@@ -793,7 +793,10 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
     # wealth (microcosm#1014) and keys its placement receipts on the support
     # split's family count (microcosm#1045); all are context carriers,
     # declared here so the ownership record names them. Its rank-key receipt
-    # counts a band's persons in true source households (microcosm#931).
+    # counts a band's persons in true source households (microcosm#931). The
+    # income proxy takes the losses brought forward off the trading profit
+    # when the frame carries them (microcosm#1095), so loss relief is read
+    # with the proxy's components.
     "hmrc_cgt_gains_spine": _GEOGRAPHIC_CLONE_LINEAGE
     | frozenset(
         {
@@ -812,6 +815,7 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
                     "property_income",
                     "state_pension_reported",
                     "individual_savings_account_interest_income",
+                    "loss_relief",
                     "age",
                 )
             ),
@@ -856,7 +860,9 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
     ),
     # The incidence anchor reads the redrawn gains, the carrier income proxy
     # and the clone/donor flags; it writes no cell and only moves household
-    # weight between paired rows (microcosm#970).
+    # weight between paired rows (microcosm#970). The proxy takes the losses
+    # brought forward off the trading profit (microcosm#1095), so loss relief
+    # is read with its components (microcosm#1879).
     "cgt_incidence_anchor": frozenset(
         {
             *(
@@ -872,6 +878,7 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
                     "individual_savings_account_interest_income",
                     "dividend_income",
                     "miscellaneous_income",
+                    "loss_relief",
                 )
             ),
             ("household", "household_is_capital_gains_clone"),

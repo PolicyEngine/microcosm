@@ -2027,3 +2027,41 @@ def test_the_gains_wealth_correlation_rests_on_source_households_at_any_k() -> N
     )
     assert three["mass_weighted"] == pytest.approx(one["mass_weighted"])
     assert one["mass_weighted"] == pytest.approx(one["by_income_band"]["20000"])
+
+
+def test_only_the_cgt_income_proxy_sums_its_components() -> None:
+    """Every CGT stage bands people on one income, the proxy's sum, whose
+    trading profit counts after the losses brought forward (microcosm#1095).
+    The incidence clone and anchor summed the components themselves and read
+    the profit before those losses (microcosm#1879). So no module of the
+    build but cgt_imputation selects the component columns or loops over
+    them: the others call the proxy, and name the components only to declare
+    them."""
+    import ast
+    import inspect
+    from pathlib import Path
+
+    from microcosm.build.uk_runtime import cgt_imputation
+
+    def names_components(node: ast.AST) -> bool:
+        return any(
+            isinstance(child, ast.Name)
+            and child.id == "UK_CGT_TAXABLE_INCOME_PROXY_COMPONENTS"
+            for child in ast.walk(node)
+        )
+
+    proxy = Path(inspect.getfile(cgt_imputation))
+    sums = []
+    for path in sorted(proxy.parents[1].rglob("*.py")):
+        if path == proxy:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            selects = isinstance(node, ast.Subscript) and names_components(node.slice)
+            loops = isinstance(node, (ast.For, ast.comprehension)) and names_components(
+                node.iter
+            )
+            if selects or loops:
+                # A comprehension carries no line of its own; its iterable does.
+                line = getattr(node, "lineno", None) or node.iter.lineno
+                sums.append(f"{path.name}:{line}")
+    assert not sums, sums

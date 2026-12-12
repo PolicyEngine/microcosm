@@ -1267,6 +1267,7 @@ class TestUKCountryPackage:
             "desnz_constituency_energy_facts.json",
             "local_small_cell_rule.json",
             "hmrc_spi_table_3_11_uk_rows.json",
+            "hmrc_spi_table_3_11_regional_top_range_rows.json",
         )
 
     def test_uk_source_manifest_contains_only_canonical_spine_stages(self) -> None:
@@ -1484,6 +1485,7 @@ class TestExistingPackagesGeneralize:
             "desnz_constituency_energy_facts.json",
             "local_small_cell_rule.json",
             "hmrc_spi_table_3_11_uk_rows.json",
+            "hmrc_spi_table_3_11_regional_top_range_rows.json",
         )
 
     def test_uk_target_references_accept_regenerated_contract_fields(self) -> None:

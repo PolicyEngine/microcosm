@@ -135,17 +135,20 @@ from test_support.microcosm_build.uk_spi_forest_release import (
 #: carry the gift anchor's basis text, which says that its factors are clone
 #: 0's (microcosm#1815), and the dominant-draw redraw's receipt
 #: (microcosm#1765), which is None without the rule: without it the earlier
-#: receipts' digests come back and the person table does not move. Linux
-#: x86_64 is not recorded.
+#: receipts' digests come back and the person table does not move. The
+#: receipts' digests again on the SPI 2023-24 tape's code (microcosm#1879),
+#: with its fit name, tape year and bridge receipt, including the bridge's
+#: excused share (the microcosm#2018 review); the person tables' did not move.
+#: Linux x86_64 is not recorded.
 _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
     ("Darwin", "arm64"): {
         "in_sample": {
             "person": "c0b2e89071615ff012d0c63ca00a996eb0a718cb47a64d3b04f700aecf868260",
-            "receipts": "c9097602df0e858c3d8239671f6f65952d7133dce69c2aa87abe5399efbcd75d",
+            "receipts": "725142490bfb7c0216d2c5e2209cfcb3712f9efef85e4dd446304436b9be1416",
         },
         "cross_fitted_levels": {
             "person": "cf62d8a754218d47a76226eb1dda4bff1399054ce74bcd3dc3d034a0d21a7135",
-            "receipts": "4b1082d7da6c0a980a82dcee072410882bb80efb63761d4d5f49de062175f8cb",
+            "receipts": "8f4e8f6d57db29aca6707057c82918bb10d32c9510044ecb5552185d307ee73e",
         },
     },
 }

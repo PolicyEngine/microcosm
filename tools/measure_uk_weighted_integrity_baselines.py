@@ -351,8 +351,8 @@ def main() -> int:
                     "--sdc-minimum-count if one ever does."
                 ),
                 (
-                    "Material that includes analyses of the SPI 2022-23 Public "
-                    "Use Tape (SN 9422) goes to HMRC at least ten working days "
+                    "Material that includes analyses of the SPI 2023-24 Public "
+                    "Use Tape (SN 9638) goes to HMRC at least ten working days "
                     "before it is distributed or published, and no attempt may "
                     "be made to attribute a record to a named individual (the "
                     "study's Special Conditions)."

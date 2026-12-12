@@ -257,6 +257,7 @@ from microcosm.build.uk_runtime.spi_employment_shell import (
 from microcosm.build.uk_runtime.spi_housing_shell import (
     UKSPIHousingShellStageTransform,
 )
+from microcosm.build.uk_runtime.spi_income import SPI_DONOR_FILENAME
 from microcosm.build.uk_runtime.spi_spine import (
     UKFRSHMRCSpineLeavesStageTransform,
     UKSPIIncomeSpineStageTransform,
@@ -634,7 +635,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--spi-tab",
         type=Path,
-        help="Pinned local SPI 2022-23 put2223uk.tab path.",
+        help=f"Pinned local SPI Public Use Tape ({SPI_DONOR_FILENAME}) path.",
     )
     parser.add_argument(
         "--hmrc-ods",
@@ -955,8 +956,8 @@ def _validate_args(args: argparse.Namespace) -> None:
     if args.synthetic_fixture_dir is None:
         if args.spi_tab is None or not args.spi_tab.is_file():
             raise ValueError(f"--spi-tab must be an existing file: {args.spi_tab}")
-        if args.spi_tab.name != "put2223uk.tab":
-            raise ValueError("--spi-tab must name put2223uk.tab.")
+        if args.spi_tab.name != SPI_DONOR_FILENAME:
+            raise ValueError(f"--spi-tab must name {SPI_DONOR_FILENAME}.")
         if args.hmrc_ods is None or not args.hmrc_ods.is_file():
             raise ValueError(f"--hmrc-ods must be an existing file: {args.hmrc_ods}")
         if args.hmrc_ods.suffix.lower() != ".ods":

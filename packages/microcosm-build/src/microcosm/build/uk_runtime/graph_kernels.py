@@ -669,7 +669,9 @@ _STAGE_HELPER_MODULES = {
         stochastic_assignment,
     ),
     # The band donors read HMRC's ITL band taxpayers as vendored facts and the
-    # donors' age model through spi_income (microcosm#931).
+    # donors' age model through spi_income (microcosm#931), and share each
+    # band's carriers over the region-tier areas geography_constants names
+    # (microcosm#1879).
     "spi_income_band_donors": (
         support_channel_names,
         float_tolerance,
@@ -677,6 +679,7 @@ _STAGE_HELPER_MODULES = {
         copy_id_table,
         *_FEED_FACT_MODULES,
         frs_take_up,
+        geography_constants,
         spi_income,
         frame_materialize,
         stochastic_assignment,
@@ -751,12 +754,18 @@ _STAGE_HELPER_MODULES = {
         target_materialization,
         stochastic_assignment,
     ),
+    # The clone's prior and the anchor band carriers on the CGT income proxy,
+    # whose trading profit counts after the losses brought forward through
+    # hmrc_income's declared term, which target_materialization evaluates
+    # (microcosm#1095, microcosm#1879).
     "cgt_incidence_clone": (
         rowwise_geography,
         copy_id_table,
         advani_summers,
         cgt_imputation,
+        hmrc_income,
         spi_support,
+        target_materialization,
         stochastic_assignment,
     ),
     "cgt_incidence_anchor": (
@@ -765,6 +774,8 @@ _STAGE_HELPER_MODULES = {
         advani_summers,
         cgt_imputation,
         hmrc_capital_gains,
+        hmrc_income,
+        target_materialization,
         stochastic_assignment,
     ),
     "cgt_residential_split": (

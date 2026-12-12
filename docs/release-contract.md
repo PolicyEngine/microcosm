@@ -1033,7 +1033,7 @@ and `{"passed": 4}`, give the build manifest three passing parts. The
 staging block holds a successful version-2 delivery in the form
 `validate_staging_delivery` returns. The release manifest's SPI Public Use
 Tape marker (microcosm#1095) names one synthetic stage, with the live study
-number (SN 9422) and conditions that
+number (SN 9638) and conditions that
 `microcosm.build.uk_runtime.spi_dependency` writes.
 
 **The US national golden.** The generator runs the US builder's own

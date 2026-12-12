@@ -84,7 +84,7 @@ SPI_REPLACEMENT_STRATA_COLUMNS = (
 )
 SPI_PRIOR_MASS_CHANGE_REASON = (
     "Allocate 50% of certified UK national household prior mass to the "
-    "rebuilt 2022-23 SPI support channel; total national mass is conserved."
+    "rebuilt 2023-24 SPI support channel; total national mass is conserved."
 )
 #: The allocation stratum that separates households with a member at or over
 #: State Pension age (microcosm#1069). It is derived for the allocation only and
@@ -150,9 +150,9 @@ SPI_HMRC_DERIVED_AUXILIARY_COLUMNS = (
 )
 #: Residential finance costs restricted by ITTOIA 2005 s. 272A: the tape's
 #: LLIR_RESTRICT_AMT_TOT, "restricted land property finance cost (tax relief is
-#: included in TAX_CRED)" (SPI Public Use Tape 2022-23 documentation). Drawn
-#: last, so it conditions on every income leaf and leaves every earlier draw
-#: where it was (microcosm#1106).
+#: included in TAX_CRED)" (SPI Public Use Tape documentation, 2022-23 and
+#: 2023-24). Drawn last, so it conditions on every income leaf and leaves every
+#: earlier draw where it was (microcosm#1106).
 SPI_PROPERTY_FINANCE_COSTS_COLUMN = "property_finance_costs"
 #: The year's trading profit before losses brought forward (PROFITS less
 #: CAPALL, floored at zero) and the losses brought forward themselves (LOSSBF),
@@ -642,10 +642,12 @@ def build_uk_spi_support_channel(
     With ``pension_age_share`` the strata also split households with a member
     at or over ``state_pension_age`` from the rest, and the SPI channel takes
     that share of the pension-age strata's mass (``spi_prior_mass_share`` of
-    the others). Every adult in an SPI household carries a taxpayer's income,
-    and the channel's households are drawn unweighted with one weight per
-    region, so without the split the channel holds more pension-age mass than
-    the FRS design gives pension-age households (microcosm#1069). Where the
+    the others). The channel's households are drawn unweighted with one weight
+    per region, and their adults carry incomes drawn from the tape, mostly
+    taxpayers' on the 2022-23 tape, so without the split the channel holds more
+    pension-age mass than the FRS design gives pension-age households
+    (microcosm#1069). The 2023-24 tape adds a supplementary sample of State
+    Pension recipients, most of them not taxpayers (microcosm#1879). Where the
     frame carries geographic clones, the strata split by clone as well, and a
     clone's stratum that the share left without a copy refuses the stage
     (:func:`_allocate_spi_prior_mass`).
@@ -1601,14 +1603,14 @@ def _spi_prior_mass_change_reason(
             f"Allocate {share:.12g} of certified UK national household prior mass "
             "in households without, and "
             f"{pension_age_share:.12g} in households with, a member at or over "
-            "State Pension age to the rebuilt 2022-23 SPI support channel; total "
+            "State Pension age to the rebuilt 2023-24 SPI support channel; total "
             "national mass is conserved."
         )
     if np.isclose(share, DEFAULT_SPI_PRIOR_MASS_SHARE, rtol=0.0, atol=0.0):
         return SPI_PRIOR_MASS_CHANGE_REASON
     return (
         f"Allocate {share:.12g} of certified UK national household prior mass "
-        "to the rebuilt 2022-23 SPI support channel; total national mass is "
+        "to the rebuilt 2023-24 SPI support channel; total national mass is "
         "conserved."
     )
 

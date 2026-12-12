@@ -59,7 +59,7 @@ To include raw spine construction in the same execution, pass `--spine-request /
   "--frs-years", "2022_23", "2023_24", "2024_25",
   "--frs-raw-dir", "2022_23=/data/frs/2022-23",
   "--frs-raw-dir", "2023_24=/data/frs/2023-24",
-  "--spi-tab", "/data/spi/put2223uk.tab",
+  "--spi-tab", "/data/spi/put2324uk.tab",
   "--hmrc-ods", "/data/hmrc/collated.ods",
   "--was-tab", "/data/was/household.tab",
   "--was-person-tab", "/data/was/person.tab",

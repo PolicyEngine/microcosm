@@ -87,16 +87,16 @@
       ]
     },
     {
-      "key": "spi_2022_23",
+      "key": "spi_2023_24",
       "kind": "hf_zip_members",
       "repo_id": "policyengine/policyengine-uk-data-private",
       "repo_type": "model",
-      "revision": "a2039519d3b92aecc06c66dfd175cb46ac24cada",
-      "filename": "spi_2022_23.zip",
-      "archive_sha256": "2c7a779797ed3accfc04d2c6401867665af216f810141f7639f3e2164edc4517",
-      "directory": "spi_2022_23",
+      "revision": "a3b01b40c91d0f3434ff7c2a49f139707db3548d",
+      "filename": "spi_2023_24.zip",
+      "archive_sha256": "e3c7732b6941da8a96ca53a5837873099cfbb62c0184a931821bb500471a7ba2",
+      "directory": "spi_2023_24",
       "members": [
-        "put2223uk.tab"
+        "put2324uk.tab"
       ]
     },
     {

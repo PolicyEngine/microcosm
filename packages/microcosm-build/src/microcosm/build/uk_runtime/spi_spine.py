@@ -79,6 +79,7 @@ from microcosm.build.uk_runtime.spi_income import (
     SPI_DONOR_FRAME_FACT_BOOTSTRAP,
     SPI_DONOR_FRAME_FIT_WEIGHT,
     SPI_DONOR_INCOME_YEAR,
+    SPI_DONOR_VINTAGE,
     SPI_EMPLOYMENT_PAY_FLOOR_ANNUAL_RULE,
     SPI_EMPLOYMENT_PAY_FLOOR_EMPLOYEE_STATUSES,
     SPI_EMPLOYMENT_PAY_FLOOR_PARAMETER,
@@ -463,9 +464,12 @@ SPI_SPINE_SHARE_GATE_RULE = {"rule": SPI_SHARE_GATE_RULE, "sigma": 4.0}
 #: State Pension age, and the stratum rule the manifest declares beside it
 #: (microcosm#1069 c6). The channel's households are drawn unweighted with one
 #: weight per region, so a region-only allocation gave the channel more
-#: pension-age mass than the FRS design gives pension-age households, every
-#: adult of it on a taxpayer's income. 0.2 (ruled 2026-10-02 over the measured
-#: 0.5) keeps the low-income pensioners the benefit caseloads need in the prior.
+#: pension-age mass than the FRS design gives pension-age households, its adults
+#: on incomes drawn from the tape, mostly taxpayers' on the 2022-23 tape. 0.2
+#: (ruled 2026-10-02 over the measured 0.5, on that tape) keeps the low-income
+#: pensioners the benefit caseloads need in the prior. The 2023-24 tape adds a
+#: supplementary sample of State Pension recipients, most of them not taxpayers
+#: (microcosm#1879).
 SPI_SPINE_PENSION_AGE_PRIOR_MASS_SHARE = 0.2
 SPI_SPINE_PENSION_AGE_STRATUM = "any_member_at_or_over_state_pension_age"
 SPI_SPINE_EFFECTIVE_MASS_COLUMNS = ("gift_aid", "charitable_investment_gifts")
@@ -505,7 +509,7 @@ class UKSPIIncomeSpineResult:
         evidence: dict[str, object] = {
             "stage": UK_HMRC_SPI_INCOME_SPINE_STAGE_NAME,
             "source_vintages": {
-                "spi_donor": "2022-23",
+                "spi_donor": SPI_DONOR_VINTAGE,
                 "hmrc_surface": self.source_targets.source.source_vintage,
                 "mapped_build_period": self.source_targets.source.build_period,
             },
@@ -1295,7 +1299,7 @@ def _build_spine_replay_report(
 ) -> HMRCReplayReport:
     source_evidence = {
         "spi_donor": {
-            "release": "2022-23",
+            "release": SPI_DONOR_VINTAGE,
             "sha256": imputation.donor_sha256,
             "size_bytes": imputation.donor_size_bytes,
             "rows_used": imputation.donor_rows,

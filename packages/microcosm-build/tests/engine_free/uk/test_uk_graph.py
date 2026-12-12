@@ -3944,6 +3944,50 @@ def test_property_components_reads_cover_the_stage_inputs() -> None:
     assert required <= declared, sorted(required - declared)
 
 
+def test_every_node_reading_the_cgt_income_proxy_reads_loss_relief() -> None:
+    """The CGT income proxy takes each person's losses brought forward off
+    their trading profit when the frame carries loss relief (microcosm#1095),
+    and sums the profit before losses when it does not. A node receives its
+    declared cells alone, so every stage whose module calls the proxy, and
+    whose surface is finite, declares loss relief: the CGT gains redraw did
+    not, and on the H2 fixture it banded gainers with losses brought forward
+    on their profit before losses and drew other gains than the legacy plan
+    (microcosm#1879). The incidence clone and anchor call it too, and the
+    anchor's surface is finite."""
+    import ast
+    import inspect
+    from pathlib import Path
+
+    from microcosm.build.uk_runtime import graph_kernels
+    from microcosm.build.uk_runtime.graph import _STAGE_CONSUMES
+    from microcosm.build.uk_runtime.hmrc_income import LOSS_RELIEF_COLUMN
+
+    proxy = {"uk_cgt_component_sum_income", "uk_cgt_taxable_income_proxy"}
+    runtime = Path(inspect.getfile(graph_kernels)).parent
+    readers = {}
+    for stage, module in graph_kernels._STAGE_MODULES.items():
+        tree = ast.parse((runtime / f"{module}.py").read_text(encoding="utf-8"))
+        if any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in proxy
+            for node in ast.walk(tree)
+        ):
+            readers[stage] = _STAGE_CONSUMES.get(stage)
+    assert {
+        "hmrc_cgt_gains_spine",
+        "isa_subscriptions",
+        "cgt_incidence_clone",
+        "cgt_incidence_anchor",
+    } <= set(readers)
+    missing = sorted(
+        stage
+        for stage, consumes in readers.items()
+        if consumes is not None and ("person", LOSS_RELIEF_COLUMN) not in consumes
+    )
+    assert not missing, missing
+
+
 def test_spi_benefit_coherence_reads_cover_its_work_tests() -> None:
     """The contributory awards' work tests read the copy's earnings and its
     twin's hours, and the receipt reads its pension payments and counts by

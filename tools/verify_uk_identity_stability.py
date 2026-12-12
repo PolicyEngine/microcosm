@@ -2614,10 +2614,11 @@ def _band_donor_funding_factors(
 def _band_donor_seating_inputs(
     frame, spi_tab: Path | None
 ) -> tuple[pd.DataFrame | None, dict[int, float] | None]:
-    """The tape's band propensities and the build year's Table 2.5 taxpayers.
+    """The stage's band target table and the build year's Table 2.5 taxpayers.
 
-    Built exactly as the stage builds them, from the verified licensed tape;
-    ``(None, None)`` without one.
+    Built exactly as the stage builds them, from the verified licensed tape
+    and the packaged Table 3.11 region shares; ``(None, None)`` without a
+    tape.
     """
 
     from microcosm.build.uk_runtime.spi_band_donors import (
@@ -2626,6 +2627,7 @@ def _band_donor_seating_inputs(
     )
     from microcosm.build.uk_runtime.spi_income import (
         load_spi_donor_age_model,
+        read_spi_donor_tape,
         verify_spi_donor_identity,
     )
 
@@ -2634,7 +2636,7 @@ def _band_donor_seating_inputs(
     identity = verify_spi_donor_identity(spi_tab)
     period = int(uk_time_period(frame))
     propensity = spi_income_band_donor_propensity(
-        pd.read_csv(identity.path, delimiter="\t"),
+        read_spi_donor_tape(identity.path),
         age_model=load_spi_donor_age_model(period),
     )
     return propensity, load_hmrc_itl_band_taxpayers(period)
@@ -3168,7 +3170,7 @@ def main() -> int:
         type=Path,
         default=None,
         help=(
-            "Licensed SPI public use tape (put2223uk.tab). With it the e8 "
+            "Licensed SPI public use tape (put2324uk.tab). With it the e8 "
             "receipt reruns the income band donor seating from ids; without "
             "it that layer is checked for structure and mass only."
         ),
