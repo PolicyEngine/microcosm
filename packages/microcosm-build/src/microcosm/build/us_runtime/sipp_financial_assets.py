@@ -612,8 +612,10 @@ def recipient_household_snap_reported(person: pd.DataFrame) -> np.ndarray:
     The SPM-unit reading is the take-up anchor's (positive annual
     ``SPM_SNAPSUB``); a household reports when any of its SPM units does,
     matching the donor's household-level ``RSNAP_YRYN`` flag. SPM units are
-    grouped by their ids' values, so ids past 2**53 stay apart, and a person
-    with a missing SPM id belongs to no unit and reads as not reporting.
+    grouped by their ids' values, so ids past 2**53 stay apart. A person with
+    a missing SPM id belongs to no unit, so their own ``SPM_SNAPSUB`` counts
+    for no unit; they still read as reporting when another unit in their
+    household reports.
     """
 
     from microcosm.build.us_runtime.cps_carried import (

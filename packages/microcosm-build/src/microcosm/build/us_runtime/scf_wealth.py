@@ -221,6 +221,29 @@ FINANCIAL_ASSET_BLEND_AUDIT_KEY = "sipp_scf_financial_asset_blend"
 #: leaves (``assignment_sha256``), so leaves carried past a changed SNAP report
 #: or edited after the draw no longer match it (microcosm#49).
 _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION = 4
+#: Every field a version-4 blend audit holds; the gate refuses any other
+#: (:func:`_blend_audit_failures`), since it publishes the audit whole.
+_FINANCIAL_ASSET_BLEND_AUDIT_FIELDS = frozenset(
+    {
+        "schema_version",
+        "seed",
+        "time_period",
+        "scf_probability",
+        "scf_predictors",
+        "snap_reported_household_count",
+        "household_count",
+        "scf_household_count",
+        "sipp_household_count",
+        "scf_household_share",
+        "scf_share_among_households_not_reporting_snap",
+        "bank_low_tail_threshold",
+        "scf_only_bank_low_tail_share",
+        "blended_bank_low_tail_share",
+        "scf_selected_bank_median",
+        "sipp_selected_bank_median",
+        "assignment_sha256",
+    }
+)
 
 #: The manifest's name for the member who carries the three liquid leaves:
 #: the lowest ``A_LINENO`` in the household, row order breaking ties
@@ -2084,7 +2107,10 @@ def _audit_real(audit: Mapping[str, object], key: str) -> float | None:
         value, (int, float, np.integer, np.floating)
     ):
         return None
-    return float(value)
+    try:
+        return float(value)
+    except OverflowError:
+        return None
 
 
 def _blend_audit_header_failures(
@@ -2664,18 +2690,31 @@ def _with_exact_unit_ids(person: pd.DataFrame) -> pd.DataFrame:
 _FLOAT64_EXACT_INTEGER_LIMIT = 2**53
 
 
-def _require_real_storage(values: pd.Series, name: str) -> None:
-    """Refuse a column whose float64 reading would change or drop a value.
+def _float64_holds_integer(value: int) -> bool:
+    """Whether float64 holds the integer ``value`` exactly."""
 
-    Integer storage (signed, unsigned, nullable) must stay within ``2**53``;
-    float storage up to 64 bits is exact, and a wider float must round-trip.
-    Object storage is read value by value: missing values, integers within
-    ``2**53`` and floats pass. Booleans, complex numbers, text and every
-    other dtype are refused, so the digests and sums never read a real part
-    or a parsed string in place of the stored value (microcosm#49).
+    try:
+        return int(float(value)) == value
+    except OverflowError:
+        return False
+
+
+def _require_real_storage(values: pd.Series, name: str) -> None:
+    """Refuse a column whose float64 reading would change a value.
+
+    Integer storage (signed, unsigned, nullable) passes when float64 holds
+    every value: all within ``2**53``, and past it only those float64 holds
+    exactly. Float storage up to 64 bits is exact, and a wider float must
+    round-trip. Object storage is read value by value: ``None``, ``pd.NA``,
+    ``pd.NaT`` and NaN read as missing, as ``pd.to_numeric`` reads them, and
+    integers float64 holds and floats pass. Booleans, complex numbers, text
+    and every other dtype (categorical, datetime and so on) are refused, so
+    the digests and sums never read a real part or a parsed string in place
+    of the stored value (microcosm#49).
 
     Raises:
-        ValueError: If the column holds a value float64 cannot hold exactly.
+        ValueError: If the column holds a value float64 would change, or is
+            stored as anything but numbers.
     """
 
     dtype = values.dtype
@@ -2684,11 +2723,11 @@ def _require_real_storage(values: pd.Series, name: str) -> None:
         raise ValueError(f"{name} is stored as {dtype}, not as amounts.")
     if pd.api.types.is_integer_dtype(dtype):
         present = values.dropna()
-        if bool(((present > limit) | (present < -limit)).any()):
-            raise ValueError(
-                f"{name} holds an integer beyond 2**53, which float64 cannot "
-                "hold exactly."
-            )
+        for value in present[(present > limit) | (present < -limit)]:
+            if not _float64_holds_integer(int(value)):
+                raise ValueError(
+                    f"{name} holds the integer {int(value)}, which float64 would round."
+                )
         return
     if pd.api.types.is_float_dtype(dtype):
         if isinstance(dtype, np.dtype) and dtype.itemsize > 8:
@@ -2700,15 +2739,14 @@ def _require_real_storage(values: pd.Series, name: str) -> None:
     if not pd.api.types.is_object_dtype(dtype):
         raise ValueError(f"{name} is stored as {dtype}, not as amounts.")
     for value in values:
-        if value is None or value is pd.NA:
+        if value is None or value is pd.NA or value is pd.NaT:
             continue
         if isinstance(value, (bool, np.bool_)):
             raise ValueError(f"{name} holds the boolean {value!r}, not an amount.")
         if isinstance(value, (int, np.integer)):
-            if abs(int(value)) > limit:
+            if not _float64_holds_integer(int(value)):
                 raise ValueError(
-                    f"{name} holds the integer {value!r}, beyond 2**53, which "
-                    "float64 cannot hold exactly."
+                    f"{name} holds the integer {value!r}, which float64 would round."
                 )
             continue
         if isinstance(value, np.floating) and np.dtype(type(value)).itemsize > 8:
@@ -2750,8 +2788,8 @@ def _canonical_value_bytes(
     Each value becomes a kind code (finite, NaN, +inf, -inf) and a
     little-endian float64 (0 for a nonfinite value, and -0.0 as 0.0), so a
     NaN written over a 0 changes the bytes, while the same values stored as
-    another numeric dtype do not. A value float64 cannot hold exactly (a
-    complex part, text, an integer past 2**53) raises ValueError
+    another numeric dtype do not. A value float64 would change (a complex
+    part, text, an integer float64 would round) raises ValueError
     (:func:`_real_values`), so it cannot hash as the value it replaced.
     """
 
@@ -3619,18 +3657,26 @@ def _blend_audit_failures(
     """Why a required blend audit does not describe the frame (empty if it does).
 
     The audit must be this stage's draw (:func:`_blend_audit_header_failures`),
-    and its digest must attest the frame's SNAP reports, sources and leaves.
-    Every field the gate publishes is then checked against the frame: the
-    source and SNAP counts, the two shares, the threshold, the bank medians
-    and the blended low tail. The SCF-only low tail needs the parallel draw,
-    so it is only required to be a share that the blend raised. A field of the
-    wrong type is a failure, not an exception (microcosm#49).
+    hold no field the draw does not write, and its digest must attest the
+    frame's SNAP reports, sources and leaves. Every field the frame determines
+    must then equal the frame's: the source and SNAP counts, the two shares,
+    the threshold, the bank medians and the blended low tail. The SCF-only low
+    tail needs the parallel draw, so it is only required to be a share that
+    the blend raised. A field of the wrong type is a failure, not an
+    exception (microcosm#49).
     """
 
     failures = [
         f"SIPP/SCF blend audit {failure}."
         for failure in _blend_audit_header_failures(audit)
     ]
+    unknown = sorted(
+        str(key) for key in audit if key not in _FINANCIAL_ASSET_BLEND_AUDIT_FIELDS
+    )
+    if unknown:
+        failures.append(
+            f"SIPP/SCF blend audit has fields this stage does not write: {unknown}."
+        )
     seed = _audit_integer(audit, "seed")
     time_period = _audit_integer(audit, "time_period")
     try:
@@ -3689,7 +3735,7 @@ def _blend_audit_failures(
     recorded_snap = recorded["snap_reported_household_count"]
     if recorded_snap is not None and recorded_snap != snap_count:
         failures.append(
-            "SIPP/SCF blend audit SNAP-reporting household count does not "
+            "SIPP/SCF blend audit snap_reported_household_count does not "
             f"match the frame: recorded={recorded_snap}, actual={snap_count}."
         )
     # SNAP-reporting households always take SIPP (#1712), so the seeded
@@ -3727,9 +3773,14 @@ def _blend_audit_failures(
         actual_reals["sipp_selected_bank_median"] = float(
             np.median(head_bank[~expected_source_is_scf])
         )
+    # The draw computes each field from the same rows by the same formula, so
+    # a fresh audit matches exactly: counts over counts, and medians and means
+    # of the same float64 values.
     for key, actual in actual_reals.items():
         value = _audit_real(audit, key)
-        if value is None or not np.isclose(value, actual, equal_nan=True):
+        if value is None or not (
+            value == actual or (np.isnan(value) and np.isnan(actual))
+        ):
             failures.append(
                 f"SIPP/SCF blend audit {key} does not match the frame: "
                 f"recorded={audit.get(key)!r}, actual={actual:,.6g}."
@@ -3743,10 +3794,13 @@ def _blend_audit_failures(
             f"SCF=${actual_scf_median:,.2f}."
         )
     scf_only_low_tail = _audit_real(audit, "scf_only_bank_low_tail_share")
-    if (
-        scf_only_low_tail is None
-        or not 0.0 <= scf_only_low_tail <= 1.0
-        or not np.isfinite(actual_blended_low_tail)
+    if scf_only_low_tail is None or not 0.0 <= scf_only_low_tail <= 1.0:
+        failures.append(
+            "SIPP/SCF blend audit scf_only_bank_low_tail_share is not a share: "
+            f"recorded={audit.get('scf_only_bank_low_tail_share')!r}."
+        )
+    elif (
+        not np.isfinite(actual_blended_low_tail)
         or actual_blended_low_tail <= scf_only_low_tail
     ):
         failures.append(
@@ -3782,9 +3836,11 @@ def us_scf_wealth_signal_gate(
     defaults to ``require_sipp_blend``; the build passes that for the stage's
     own output frame, which carries both stage audits. A required audit must
     also come from a draw on ``is_household_head``. With
-    ``require_sipp_blend``, the blend audit must be this stage's draw, its
-    ``assignment_sha256`` must match the frame's SNAP reports, sources and
-    liquid leaves, and every field it publishes must match the frame
+    ``require_sipp_blend``, the blend audit must be this stage's draw with no
+    field the draw does not write, its ``assignment_sha256`` must match the
+    frame's SNAP reports, sources and liquid leaves, and every field the frame
+    determines must equal the frame's; the SCF-only low tail, which needs the
+    parallel draw, need only be a share below the blended one
     (:func:`_blend_audit_failures`).
     """
 

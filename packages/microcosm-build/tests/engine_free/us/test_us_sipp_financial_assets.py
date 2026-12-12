@@ -581,3 +581,13 @@ def test_snap_flag_keeps_missing_spm_unit_ids_apart() -> None:
         }
     )
     np.testing.assert_array_equal(recipient_household_snap_reported(person), [0, 0])
+    # A member with no SPM id still reads as reporting when a household-mate's
+    # unit reports.
+    shared = pd.DataFrame(
+        {
+            "person_household_id": [1, 1],
+            "person_spm_unit_id": [10.0, np.nan],
+            "SPM_SNAPSUB": [900.0, 0.0],
+        }
+    )
+    np.testing.assert_array_equal(recipient_household_snap_reported(shared), [1, 1])
