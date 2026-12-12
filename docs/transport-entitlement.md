@@ -166,8 +166,10 @@ when their incomes and weights are equal.
 Engine components and masks can declare an NZS/VP alternative; an explicit
 exclusion input and counted excluded-unit reference can declare the fallback.
 The toy tests exercise these declaration and grouping shapes with invented
-rules. Actual reg 17 treatment requires approved bridge data, legal-source
-review and real-engine differential evidence.
+rules. For one synthetic family (golden-08), the pinned Axiom engine matched
+the oracle's reg 17 base rate within tolerance
+([#1606](https://github.com/PolicyEngine/microcosm/pull/1606)). Broader activation
+still requires approved bridge data, legal review and checks with real inputs.
 
 Real WFF remains deferred pending approved input encoding, RuleSpec bindings
 and Child-rule treatment. The supplied graph plan describes three chained
@@ -223,9 +225,9 @@ PYTHONDONTWRITEBYTECODE=1 \
 PYTHONPATH="$(ls -d $PWD/packages/*/src | tr '\n' ':')$PWD:$PWD/test_support" \
 UV_CACHE_DIR=$PWD/.hub-scratch/uv-cache \
 uv run --no-project .venv/bin/python tools/transport_bridge_differential.py \
-  --case <approved-small-case.json> \
-  --oracle <axiom-oracles/conformance/executable/nz-treasury-incomeexplorer/requests.json> \
-  --rulespec-root <exported-pinned-rulespec-tree> \
+  --case packages/microcosm-build/tests/golden/nz_golden08_differential_case.json \
+  --oracle packages/microcosm-build/tests/golden/nz_golden08_oracle_extract.json \
+  --rulespec-root "${POPULACE_RULESPEC_NZ:?Set POPULACE_RULESPEC_NZ to the pinned RuleSpec tree}" \
   --out .hub-scratch/bridge-receipt.json
 ```
 

@@ -790,10 +790,18 @@ def test_a_rent_change_through_the_pipeline_moves_the_qualifying_costs():
     assert base["status"] == "passed", base["comparisons"]
     case = _through_the_pipeline(_rent, RENT_MOVES)(deepcopy(CASE))
     changed = driver.differential(case, EXTRACT, root)
-    moved = {
-        row["column"]: (row["actual"], before["actual"])
-        for row, before in zip(changed["comparisons"], base["comparisons"], strict=True)
-        if row["actual"] != before["actual"]
-    }
-    assert QUALIFYING in moved, changed["comparisons"]
+
+    def amounts_by_column(receipt):
+        rows = receipt["comparisons"]
+        amounts = {row["column"]: row["actual"] for row in rows}
+        assert len(amounts) == len(rows)
+        assert amounts.keys() == {column for _, column, _, _ in COMPARISONS}
+        return amounts
+
+    before = amounts_by_column(base)
+    after = amounts_by_column(changed)
+    assert after[BASE_RATE] == before[BASE_RATE]
+    assert after[CUTOUT] == before[CUTOUT]
+    assert after[QUALIFYING] != before[QUALIFYING]
+    assert after[ROUNDED] != before[ROUNDED]
     assert changed["status"] == "failed"
