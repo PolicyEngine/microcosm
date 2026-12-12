@@ -1332,9 +1332,20 @@ uv run --no-sync python tools/build_us_fiscal_refresh_release.py \
   --no-staging
 ```
 
+`--sample-receipt` also reads the receipt that
+`tools/build_us_puf_support_base.py --sample-fraction` writes beside a base it
+built on a sample of its raw inputs (`kind` `us_base_build_sample`). Pass that
+base as `--base-h5` and its `sample_receipt.json` as `--sample-receipt`; the
+build then runs as a sample build in every way this section describes.
+
 The build reads the receipt before it starts and refuses a receipt of another
-kind or schema, and an H5 whose SHA-256 is not the receipt's sampled H5.
-After loading the H5 it refuses a household count other than the receipt's.
+kind or schema, and an H5 whose SHA-256 is not the receipt's sampled H5. It
+also refuses the base build's receipt when that receipt was written before
+the base build finished its H5 (`complete` is not true), and when it does not
+give a SHA-256 digest for each pooled ASEC year (each year once), the PUF H5
+and the PUF source-year CSV, or for the ACS H5 when it records ACS rent-donor
+household heads drawn from it. After loading the H5 it refuses a household
+count other than the receipt's.
 It differs from a full build in these ways:
 
 - Targets. The target surface is `national_state`, and another
@@ -1395,8 +1406,15 @@ the sampled and full bases' SHA-256, the fraction and seed, the sampled
 households and source households, the batch size, the state targets it kept
 and dropped (each dropped target with its source-household count), and the
 recorded checks: each one's verdict, failure lines and reason, the ones that
-failed, and the ones the build did not reach. A build without the flag writes
-no `sample` key, and its outputs are unchanged.
+failed, and the ones the build did not reach. A base built on a sample has
+no full base: with the base build's receipt, `full_base_sha256` is null and
+`source_inputs` gives the SHA-256 of each raw input the base build's receipt
+names: `asec`, by year, then `puf_h5`, `puf_source_year_csv` and `acs_h5`,
+which is null when the base build was given no ACS file. The receipt does not
+name the other files the base build reads, such as the Census person
+archives. With the base sampler's
+receipt the section has no `source_inputs` key and is otherwise unchanged. A
+build without the flag writes no `sample` key, and its outputs are unchanged.
 
 No tier certifies a sample build: `tools/certify_build.py`
 refuses it with or without `--evidence-release`. Its files start no later

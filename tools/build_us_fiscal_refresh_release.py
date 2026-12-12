@@ -1312,9 +1312,13 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--sample-receipt",
         type=Path,
         help=(
-            "Receipt tools/sample_us_base_households.py wrote beside the "
-            "--base-h5 it sampled. Runs the release on that sample of source "
-            "households, for the 5%% national run: national and state targets "
+            "Receipt beside a --base-h5 that is a sample of source households: "
+            "the one tools/sample_us_base_households.py writes beside the "
+            "sample it draws from a full base, or the one "
+            "tools/build_us_puf_support_base.py --sample-fraction writes "
+            "beside a base it built on a sample of its raw inputs. Runs the "
+            "release on that sample, for the 5%% national run: national and "
+            "state targets "
             "only (a state target is kept when at least "
             f"{US_SAMPLE_STATE_TARGET_MIN_SOURCE_HOUSEHOLDS} sampled source "
             "households hold it), the checks whose "
@@ -3230,6 +3234,17 @@ def _failed_build_holding(path: Path) -> str | None:
 US_SAMPLE_RECEIPT_KIND = "us_base_source_household_sample"
 US_SAMPLE_RECEIPT_SCHEMA_VERSION = 1
 US_SAMPLE_RECEIPT_FILENAME = "sample_receipt.json"
+#: The other receipt --sample-receipt reads: the kind and schema
+#: tools/build_us_puf_support_base.py --sample-fraction writes beside a base
+#: H5 it built on a seeded sample of its raw inputs (tracker task 2.7 · 3).
+#: It names those inputs' SHA-256 where the base sampler's receipt names the
+#: full base it sampled.
+US_BASE_BUILD_SAMPLE_RECEIPT_KIND = "us_base_build_sample"
+US_BASE_BUILD_SAMPLE_RECEIPT_SCHEMA_VERSION = 1
+#: The raw inputs other than the ASEC years that the base build's sample
+#: receipt names under ``source``, each with its path and SHA-256. The ACS's
+#: are null when the base build was given no ACS file (--acs-h5).
+US_BASE_BUILD_SAMPLE_INPUTS = ("puf_h5", "puf_source_year_csv", "acs_h5")
 #: Every sample build's ID carries this segment, and no other build's does,
 #: so the ID alone says whether a build ran on a sample.
 SAMPLE_BUILD_ID_SEGMENT = "-sample-"
@@ -3481,11 +3496,19 @@ US_SAMPLE_INFORMATIONAL_CHECKS: Mapping[str, _SampleInformationalCheck] = {
 def _read_sample_receipt(path: Path, *, base_h5: Path) -> dict[str, object]:
     """The base sample receipt at ``path``, for the sample in ``base_h5``.
 
-    Refuses a receipt of another kind or schema, and a ``base_h5`` whose
-    bytes are not the H5 the receipt describes. Returns what the build
-    record's ``sample`` section names: the receipt's path and SHA-256, the
-    sampled and full bases' SHA-256, the sampling fraction and seed, and the
-    sampled households and source households.
+    Reads the base sampler's receipt (tools/sample_us_base_households.py) and
+    the base build's (tools/build_us_puf_support_base.py --sample-fraction).
+    Refuses a receipt of another kind or schema, the base build's receipt
+    written before it finished its H5, and a ``base_h5`` whose bytes are not
+    the H5 the receipt describes. Returns what the build record's ``sample``
+    section names: the receipt's path and SHA-256, the sampled and full
+    bases' SHA-256, the sampling fraction and seed, and the sampled
+    households and source households. A base the base build built on a
+    sample has no full base: its ``full_base_sha256`` is None, and
+    ``source_inputs`` names the SHA-256 of each raw input the receipt names:
+    the ASEC years' files, the PUF H5, its source-year CSV and the ACS H5
+    (:func:`_base_build_sample_source_inputs`). A sample of a full base has
+    no ``source_inputs`` key.
     """
 
     receipt_path = Path(path).resolve()
@@ -3496,15 +3519,49 @@ def _read_sample_receipt(path: Path, *, base_h5: Path) -> dict[str, object]:
         raise ValueError(
             f"--sample-receipt {path} does not read as JSON: {error}"
         ) from error
-    described = (
+    sampler_receipt = (
         f"a base sample receipt of kind {US_SAMPLE_RECEIPT_KIND!r} and schema "
         f"{US_SAMPLE_RECEIPT_SCHEMA_VERSION} (tools/sample_us_base_households.py)"
     )
-    if not isinstance(receipt, dict) or (
-        receipt.get("kind"),
-        receipt.get("schema_version"),
-    ) != (US_SAMPLE_RECEIPT_KIND, US_SAMPLE_RECEIPT_SCHEMA_VERSION):
-        raise ValueError(f"--sample-receipt {path} is not {described}.")
+    base_build_receipt = (
+        f"a base sample receipt of kind {US_BASE_BUILD_SAMPLE_RECEIPT_KIND!r} "
+        f"and schema {US_BASE_BUILD_SAMPLE_RECEIPT_SCHEMA_VERSION} "
+        "(tools/build_us_puf_support_base.py --sample-fraction)"
+    )
+    kind_and_schema = (
+        (receipt.get("kind"), receipt.get("schema_version"))
+        if isinstance(receipt, dict)
+        else None
+    )
+    if kind_and_schema == (US_SAMPLE_RECEIPT_KIND, US_SAMPLE_RECEIPT_SCHEMA_VERSION):
+        built_on_sample = False
+        described = sampler_receipt
+    elif kind_and_schema == (
+        US_BASE_BUILD_SAMPLE_RECEIPT_KIND,
+        US_BASE_BUILD_SAMPLE_RECEIPT_SCHEMA_VERSION,
+    ):
+        built_on_sample = True
+        described = base_build_receipt
+        if receipt.get("complete") is not True:
+            raise ValueError(
+                f"--sample-receipt {path} is the receipt the base build writes "
+                "before it finished the H5 it names (its 'complete' is not "
+                "true), so it names no H5's SHA-256. Build the base again."
+            )
+    else:
+        raise ValueError(
+            f"--sample-receipt {path} is not {sampler_receipt}, nor "
+            f"{base_build_receipt}."
+        )
+    source_inputs = (
+        {
+            "source_inputs": _base_build_sample_source_inputs(
+                receipt, path=path, described=described
+            )
+        }
+        if built_on_sample
+        else {}
+    )
     try:
         sampled_h5_sha256 = str(receipt["output"]["sha256"])
         sample = {
@@ -3513,7 +3570,10 @@ def _read_sample_receipt(path: Path, *, base_h5: Path) -> dict[str, object]:
                 "sha256": hashlib.sha256(receipt_bytes).hexdigest(),
             },
             "sampled_h5_sha256": sampled_h5_sha256,
-            "full_base_sha256": str(receipt["source"]["sha256"]),
+            "full_base_sha256": (
+                None if built_on_sample else str(receipt["source"]["sha256"])
+            ),
+            **source_inputs,
             "fraction": float(receipt["design"]["fraction"]),
             "seed": int(receipt["design"]["seed"]),
             "households": int(receipt["selection"]["households"]),
@@ -3533,6 +3593,65 @@ def _read_sample_receipt(path: Path, *, base_h5: Path) -> dict[str, object]:
             f"receipt {path} describes (sha256 {sampled_h5_sha256})."
         )
     return sample
+
+
+def _base_build_sample_source_inputs(
+    receipt: Mapping[str, Any], *, path: Path, described: str
+) -> dict[str, object]:
+    """The SHA-256 of each raw input of a base built on a sample.
+
+    ``receipt`` is the base build's sample receipt. Its ``source`` names each
+    pooled ASEC year's file and :data:`US_BASE_BUILD_SAMPLE_INPUTS`, each
+    with its path and SHA-256. Returns ``{"asec": {year: sha256}, "puf_h5":
+    sha256, "puf_source_year_csv": sha256, "acs_h5": sha256}``, the years as
+    strings so the build record's JSON keeps them; the ACS's is None when
+    the base build was given no ACS file (--acs-h5). Refuses a receipt
+    without one of them, one that names no ASEC year or a year twice, a
+    value that is not a lowercase SHA-256 digest, and a null ACS digest in a
+    receipt that records ACS rent-donor household heads drawn from that file.
+    """
+
+    try:
+        source = receipt["source"]
+        asec = [(int(entry["year"]), entry["sha256"]) for entry in source["asec"]]
+        inputs = {name: source[name]["sha256"] for name in US_BASE_BUILD_SAMPLE_INPUTS}
+        acs_drawn = (
+            receipt["selection"].get("acs_rent_donor_heads") is not None
+            or receipt.get("acs_rent_donor") is not None
+        )
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise ValueError(
+            f"--sample-receipt {path} lacks a field {described} has: {error!r}"
+        ) from error
+    years = [year for year, _ in asec]
+    if not years or len(set(years)) != len(years):
+        raise ValueError(
+            f"--sample-receipt {path} names the ASEC years {years}; the base "
+            "build's receipt names each pooled ASEC year once."
+        )
+    if inputs["acs_h5"] is None and acs_drawn:
+        raise ValueError(
+            f"--sample-receipt {path} records ACS rent-donor household heads "
+            "drawn from an ACS file but gives that file no SHA-256 "
+            "(source.acs_h5.sha256 is null); the base build records the ACS "
+            "file's SHA-256 whenever it is given one."
+        )
+    digests = [(f"ASEC {year}", sha256) for year, sha256 in asec] + [
+        (name, sha256)
+        for name, sha256 in inputs.items()
+        if not (name == "acs_h5" and sha256 is None)
+    ]
+    for name, sha256 in digests:
+        if not isinstance(sha256, str) or not _LOWERCASE_SHA256.fullmatch(sha256):
+            raise ValueError(
+                f"--sample-receipt {path} gives {sha256!r} as the SHA-256 of "
+                f"{name}, which is not a SHA-256 digest (64 lowercase "
+                "hexadecimal characters)."
+            )
+    return {
+        "asec": {str(year): sha256 for year, sha256 in sorted(asec)},
+        **inputs,
+    }
 
 
 def _base_sample_receipt_beside(base_h5: Path) -> Path | None:
