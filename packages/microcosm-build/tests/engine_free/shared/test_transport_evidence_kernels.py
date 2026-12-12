@@ -144,6 +144,10 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         "microcosm.fit.categorical",
         "microcosm.fit.donors",
         "microcosm.fit.held_out",
+        # The pool imports the bedroom draw, which reads the donor vintage
+        # from the ACS PUMS loader.
+        "microcosm.build.us_runtime.acs_bedrooms",
+        "microcosm.build.us_runtime.acs_pums",
         # microcosm#1074: us_runtime.fiscal_targets imports the FSA student
         # loan targets.
         "microcosm.build.us_runtime.fsa_student_loan_targets",

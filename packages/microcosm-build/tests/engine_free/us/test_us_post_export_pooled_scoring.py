@@ -295,6 +295,12 @@ def test_pooled_scoring_writes_the_serial_scorers_bytes_at_any_worker_count(
     worker engine is built as the serial scorer builds it: one batch at a
     time, released before the next, with the SPM selection, a reform's
     system alone, and its keys in ascending period order."""
+    from microcosm.build.us_runtime import take_up_contract
+
+    # Keep the fake engine's worker environment independent of installed engines.
+    monkeypatch.setattr(
+        take_up_contract, "us_engine_abi_lock_check_environment", lambda: {}
+    )
     plan, fit = _release_plan(builder)
     serial, serial_execution = _certify_outputs(
         builder,

@@ -1071,6 +1071,18 @@ def registry_pins(
     resolution = _resolve(tree, registry)
     problems = _other_writes(tree, registry, assignment, resolution)
     problems += _early_reads(tree, registry, assignment, resolution)
+    # Unlike a read, a bare del in a class body cannot fall back to the
+    # module when the class namespace lacks the name.
+    class_deletes = {
+        node.lineno
+        for node, where in resolution.reads
+        if where == "prepared" and isinstance(node.ctx, ast.Del)
+    }
+    problems.extend(
+        f"Class body deletes {registry} at line {line}, "
+        "so importing the module may stop there"
+        for line in sorted(class_deletes)
+    )
     try:
         entries = _entries(assignment.value, registry, entry)
     except UnreadableRegistryError as error:

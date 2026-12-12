@@ -6,7 +6,7 @@
   "country": "us",
   "documentation_sha256": "98e650a491f42ad4515630a971dd8c0398d2ae7e850d68f72d01d0689a1a9e54",
   "field_usage": {
-    "authored_normative_field_count": 33315,
+    "authored_normative_field_count": 33375,
     "claim_count": 49,
     "claims": [
       {
@@ -516,8 +516,8 @@
         ],
         "mode": "legacy_behavior",
         "pointer_class": "all",
-        "pointer_count": 88,
-        "pointer_sha256": "ae011455154bae0df3913ca9a056058a909d913439b292cb46c11f63c7d0d9a3",
+        "pointer_count": 148,
+        "pointer_sha256": "0096fbfaa213bed8205f3fed547ff5ff273d76795bd3fdb75dbe0b115620e0ae",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1spine.yaml/pipeline_contract",
@@ -772,20 +772,20 @@
         "verifier": "vintages"
       }
     ],
-    "configuration_field_count": 52254,
-    "consumed_field_count": 52254,
+    "configuration_field_count": 52314,
+    "consumed_field_count": 52314,
     "generation0_effect_counts": {
-      "legacy_behavior": 48383,
+      "legacy_behavior": 48443,
       "no_generation0_effect": 3871
     },
     "mode_counts": {
       "compiler_semantic": 27952,
       "front_end_validation": 579,
       "identity_only": 104,
-      "legacy_behavior": 23619
+      "legacy_behavior": 23679
     },
     "multiple_primary_use_field_count": 0,
-    "pointer_inventory_sha256": "e237b1959fe13f620da724908531d23547ad0bcceef1cb3461e82f13aad0f72d",
+    "pointer_inventory_sha256": "e9a45bfa575e1bf65004963a6cf5c12008367b05aba64d73c117938fe6e78759",
     "resolved_binding_field_count": 18939,
     "unused_field_count": 0
   },
@@ -822,7 +822,7 @@
       "source_operators": 16,
       "source_stages": 38,
       "stacked_checkpoint_full_components": 13,
-      "stacked_checkpoint_pool_code_components": 19,
+      "stacked_checkpoint_pool_code_components": 20,
       "stacked_checkpoint_static_components": 10,
       "tail_control_fields": 939,
       "take_up_pipeline_steps": 37,
@@ -1886,7 +1886,7 @@
             "alpha",
             "zeta"
           ],
-          "sha256": "e63d40d2f6c96b31fed7161c43c9ba31a11dbc7b2d5cba22e4722dead60abbb0"
+          "sha256": "a7a8b93e626b4ad2ee23f2998e0d6ada3c458719e76ded287e7e793af91e1ac2"
         },
         "failures": [],
         "observed": {
@@ -1910,7 +1910,7 @@
             "alpha",
             "zeta"
           ],
-          "sha256": "e63d40d2f6c96b31fed7161c43c9ba31a11dbc7b2d5cba22e4722dead60abbb0"
+          "sha256": "a7a8b93e626b4ad2ee23f2998e0d6ada3c458719e76ded287e7e793af91e1ac2"
         },
         "status": "covered"
       },
@@ -1930,6 +1930,7 @@
         ],
         "expected": {
           "field_names": [
+            "acs_bedroom_contract",
             "acs_pums_earnings_universe_contract",
             "acs_transfer_max_targets_per_fit",
             "acs_transfer_n_estimators",
@@ -1954,6 +1955,7 @@
         "failures": [],
         "observed": {
           "field_names": [
+            "acs_bedroom_contract",
             "acs_pums_earnings_universe_contract",
             "acs_transfer_max_targets_per_fit",
             "acs_transfer_n_estimators",
@@ -1974,7 +1976,7 @@
             "take_up_contract",
             "us_qbi_reconciliation_contract"
           ],
-          "sha256": "e5fcc15aa4ae5b836bf840d458226355c7ac6ba18b03b937359f30758ad6e54a"
+          "sha256": "937f2207d2b01890edbd2a2457b03eab5be260dd015bd62b95c598f2bed4d9cb"
         },
         "status": "covered"
       },
@@ -2760,7 +2762,7 @@
       "country": "us",
       "schema_id": "country_spec",
       "schema_version": 1,
-      "spec_sha256": "8c1e4e3125c713102373e55ecabeb24918751ecccfe317185f675be2eb741b1c"
+      "spec_sha256": "a676326b3cbc3fc39446ca2019dcfce3481466887c357695967ace06e27f261a"
     }
   },
   "report_schema_version": 3,
@@ -2770,7 +2772,7 @@
     "country": "us",
     "schema_id": "country_spec",
     "schema_version": 1,
-    "spec_sha256": "8c1e4e3125c713102373e55ecabeb24918751ecccfe317185f675be2eb741b1c"
+    "spec_sha256": "a676326b3cbc3fc39446ca2019dcfce3481466887c357695967ace06e27f261a"
   },
   "status": "pass"
 }

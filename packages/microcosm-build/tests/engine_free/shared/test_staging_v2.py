@@ -545,7 +545,11 @@ def test_remote_producers_have_disjoint_run_scoped_upload_paths(tmp_path):
     assert first_paths == {f"runs/first/{name}" for name in filenames}
     assert second_paths == {f"runs/second/{name}" for name in filenames}
     # The hand-over names the run to the emitter separately from these paths.
-    assert set(_remote_files(emitter)) == first_paths | second_paths
+    remote = _remote_files(emitter)
+    assert set(remote) == first_paths | second_paths
+    for run_id in ("first", "second"):
+        manifest = json.loads(remote[f"runs/{run_id}/run_manifest.json"])
+        assert manifest["run_id"] == run_id
 
 
 def test_remote_delivery_matches_local_delivery_after_completion(tmp_path):
@@ -759,12 +763,16 @@ def test_canonical_version_2_fixture_cases_validate():
 @pytest.mark.parametrize("version", ["v2", "v3"])
 def test_contract_fixture_checksums_are_pinned(version):
     fixture_dir = FIXTURE_ROOT / version
-    lines = (fixture_dir / "SHA256SUMS").read_text().splitlines()
+    manifest = fixture_dir / "SHA256SUMS"
+    lines = manifest.read_text().splitlines()
     assert lines, f"{version} SHA256SUMS has no entries"
     on_disk = {
         path.relative_to(fixture_dir).as_posix()
         for path in fixture_dir.rglob("*")
-        if path.is_file() and path.name != "SHA256SUMS"
+        if path.is_file()
+        and path != manifest
+        and path.name not in {".DS_Store", "Thumbs.db", "desktop.ini"}
+        and not path.name.endswith(("~", ".swp", ".swo"))
     }
     assert {line.split("  ", 1)[1] for line in lines} == on_disk
     for line in lines:
@@ -978,7 +986,11 @@ def test_remote_read_back_covers_every_run_scoped_file(tmp_path):
             "artifacts/aggregate-diagnostics.json",
         )
     }
-    assert set(_remote_files(emitter)) == expected
+    remote = _remote_files(emitter)
+    assert set(remote) == expected
+    events = (telemetry.run_dir / "events.ndjson").read_bytes()
+    assert json.loads(events.splitlines()[-1])["stage_id"] == "complete"
+    assert remote["runs/uk-smoke-5-42/events.ndjson"] == events
     assert emitter.committed_paths(UK_STAGING, "uk-smoke-5-42") == expected
     assert read_back["files"] == len(expected)
     assert telemetry.delivery_summary["read_back"] == "passed"

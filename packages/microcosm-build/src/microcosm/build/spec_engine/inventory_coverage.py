@@ -73,6 +73,7 @@ EXPECTED_FULL_CHECKPOINT_TOP_LEVEL = EXPECTED_CHECKPOINT_TOP_LEVEL | {
 
 EXPECTED_CHECKPOINT_POOL_CODE = frozenset(
     {
+        "acs_bedroom_contract",
         "acs_pums_earnings_universe_contract",
         "acs_transfer_max_targets_per_fit",
         "acs_transfer_n_estimators",
@@ -380,7 +381,7 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8",
     "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": 'e63d40d2f6c96b31fed7161c43c9ba31a11dbc7b2d5cba22e4722dead60abbb0',
+    "full_checkpoint": 'a7a8b93e626b4ad2ee23f2998e0d6ada3c458719e76ded287e7e793af91e1ac2',
     "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
     "graph_nodes": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
@@ -566,7 +567,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "source_operators": 16,
     "source_stages": 38,
     "stacked_checkpoint_full_components": 13,
-    "stacked_checkpoint_pool_code_components": 19,
+    "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
     "tail_control_fields": 939,
     "take_up_pipeline_steps": 37,
