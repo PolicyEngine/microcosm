@@ -2103,17 +2103,14 @@ def test_pool_bedroom_callback_projects_by_id_and_clones_native_and_drawn_counts
         assert set(heads["pre_subsidy_rent"]) == {1_000.0, 1_001.0}
         produced = real_bedrooms(frame, observed_donor, **kwargs)
         tables = {entity: produced.table(entity) for entity in produced.entities}
-        # Deliberately reverse one entity's physical rows. The outer pool
-        # merge must use household_id, never this index or row position.
-        tables["household"] = tables["household"].iloc[::-1].reset_index(drop=True)
+        # Frame requires sorted household IDs. Reverse only the pandas labels
+        # so an index-based merge would give the two states each other's draw.
+        household = tables["household"]
+        tables["household"] = household.set_axis(household.index[::-1])
         return Frame(
             tables,
             produced.schema,
-            {
-                "household": Weights(
-                    produced.weights_for("household").values[::-1], WeightKind.DESIGN
-                )
-            },
+            {"household": produced.weights_for("household")},
             produced.strata,
             mass_log=produced.mass_log,
             metadata=produced.metadata,
