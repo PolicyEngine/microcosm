@@ -205,3 +205,58 @@ def test_calibration_pin_hashes_the_fixture_contract_not_the_loaded_bundle() -> 
     )
     projected = project_legacy_calibration_contract(fixture_calibration_contract())
     assert sha256_json(projected) == pinned
+
+
+@pytest.mark.parametrize(
+    ("digest", "tail_count"), [("new", 17), ("new", 18), ("old", 18)]
+)
+def test_repin_reaches_inventory_coverage_in_one_pass(
+    tmp_path, monkeypatch, digest, tail_count
+) -> None:
+    import sys
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    from tools import repin_us_spec_engine_contracts as repin
+
+    # Both versions can have the same size and modification time.
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    path = tmp_path / "inventory_coverage.py"
+    monkeypatch.setattr(repin, "INVENTORY", path)
+    original = """\
+EXPECTED_HASHES = {"tail": "old"}
+EXPECTED_INVENTORY_COUNTS = {"tail_control_fields": 17}
+
+def build_inventory_coverage(spec):
+    expected = EXPECTED_HASHES["tail"]
+    covered = expected == spec["sha256"] and spec["fields"] == 17
+    return {
+        "items": {"tail": {
+            "expected": {"sha256": expected},
+            "observed": {"sha256": spec["sha256"]},
+        }},
+        "counts": {"tail_control_fields": spec["fields"]},
+        "covered_item_count": int(covered),
+    }
+"""
+    path.write_text(original)
+
+    def load_inventory():
+        module_spec = spec_from_file_location("inventory_coverage", path)
+        module = module_from_spec(module_spec)
+        module_spec.loader.exec_module(module)
+        return module
+
+    spec = {"sha256": digest, "fields": tail_count}
+    inventory = load_inventory()
+    assert inventory.build_inventory_coverage(spec)["covered_item_count"] == 0
+    source, hashes, report = repin._inventory_pins(spec, inventory)
+    assert hashes == {"tail": digest}
+    assert report["covered_item_count"] == 1
+    assert inventory.EXPECTED_HASHES == {"tail": "old"}
+    assert path.read_text() == original
+
+    path.write_text(source)
+    assert repin._inventory_pins(spec, inventory) == (source, hashes, report)
+    fresh = load_inventory()
+    assert fresh.build_inventory_coverage(spec) == report
+    assert repin._inventory_pins(spec, fresh) == (source, hashes, report)

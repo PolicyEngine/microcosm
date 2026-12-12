@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from microcosm.build.spec_engine.seeds import LEGACY_V1_2_PROTOCOL
+from microcosm.build.us_runtime.acs_bedrooms import acs_bedroom_contract_identity
 from microcosm.build.us_runtime.h5_io import US_STACKED_POOL_OPERATOR_ORDER
 from microcosm.build.us_runtime.multispine_pool import (
     POOL_DERIVE_OPERATOR_ORDER,
@@ -48,6 +49,7 @@ def build_pipeline_contract() -> dict[str, object]:
         "derive_operator_order": list(POOL_DERIVE_OPERATOR_ORDER),
         "auxiliary_operations": list(_AUXILIARY_OPERATIONS),
         "qbi_reconciliation": us_qbi_reconciliation_contract_identity(),
+        "acs_bedroom_contract": acs_bedroom_contract_identity(),
         "simulation_household_batch_size": {
             "value": POOL_SIMULATION_HOUSEHOLD_BATCH_SIZE,
             # No cross-partition byte-invariance proof exists at generation 0,

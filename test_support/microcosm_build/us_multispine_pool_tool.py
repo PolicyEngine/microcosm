@@ -537,6 +537,7 @@ def _output_context(
         asec=_source_frame(),
         acs=_source_frame(measured_offset=99.0),
         acs_rent_donor=pd.DataFrame({"fixture": [1]}),
+        acs_bedroom_donor=pd.DataFrame({"bedrooms": [2, 5]}),
         puf_donor=pd.DataFrame({"RECID": [1]}),
         asec_raw_stage_checkpoint={"artifact": "fixture-raw-stage"},
         acs_build={"artifact": "fixture-unit-frame"},
@@ -1705,6 +1706,7 @@ def _install_stacked_entrypoint_stubs(
             puma="0600100" if real_geography_assignment else None,
         ),
         acs_rent_donor=pd.DataFrame({"fixture": [1.0]}),
+        acs_bedroom_donor=pd.DataFrame({"bedrooms": np.resize([2, 5], 100)}),
         puf_donor=puf_donor,
         asec_raw_stage_checkpoint={"artifact": "fixture-raw-stage"},
         acs_build={"artifact": "fixture-acs-build"},
@@ -1725,6 +1727,11 @@ def _install_stacked_entrypoint_stubs(
         pool_tool,
         "load_acs_2022_rent_donor",
         lambda _path: loaded.acs_rent_donor,
+    )
+    monkeypatch.setattr(
+        pool_tool,
+        "_load_acs_bedroom_donor",
+        lambda _args, *, acs_source_manifest: loaded.acs_bedroom_donor,
     )
     monkeypatch.setattr(
         pool_tool,

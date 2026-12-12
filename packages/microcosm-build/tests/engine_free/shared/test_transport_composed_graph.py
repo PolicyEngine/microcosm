@@ -83,6 +83,7 @@ from microcosm.build.transport.population_kernels import TRANSPORT_CURRENCY
 from microcosm.build.transport.takeup_kernels import GAP_TYPE, TAKEUP_GAP
 from microcosm.build.transport.target_kernels import CALIBRATION_PREPARE
 from microcosm.build.transport.terminal_kernels import materialize_export
+from microcosm.frame import WeightKind, Weights
 from microcosm.frame.kernels import SimulateRulesKernel
 from microcosm.frame.unit_construction import MultiUnitRule, UnitDeclaration
 from microcosm.graph import (
@@ -137,12 +138,10 @@ from test_support.microcosm_build.transport_entitlement import (
 )
 from test_support.microcosm_build.transport_graph import (
     COUNTRY,
-    ENTITIES,
     descendants,
     reference_document,
     reference_row,
     toy_fact,
-    toy_frame,
     write_facts,
 )
 from test_support.microcosm_build.transport_population import UNIT_RULE
@@ -1953,7 +1952,9 @@ def test_preflight_refuses_missing_or_incompatible_default_factor_context(
         validate_transport_activation(spec)
 
 
-def test_preflight_resolves_empty_knobs_only_once(tmp_path, monkeypatch):
+def test_preflight_deduplicates_empty_knobs_within_the_scenario_walk(
+    tmp_path, monkeypatch
+):
     _, _, _, _, spec = factor_transport_fixture(tmp_path)
     spec["resources"]["scenarios"]["scenarios"] = [
         {"id": name, "knobs": {}} for name in ("base", "repeat")
@@ -1970,21 +1971,22 @@ def test_preflight_resolves_empty_knobs_only_once(tmp_path, monkeypatch):
     assert len(views) == 1
     assert selections == [None]
 
-    # Activation resolves the default view again for the target resource, so count
-    # its calls to the walk and check what every resolution selects.
+    # Count only lookups inside the walk. Activation also resolves the default
+    # view separately for the target resource.
     walk = compose_module.reference_profile_views
-    walked = []
+    walk_selections = []
 
     def recording_walk(spec):
-        walked.append(spec)
-        return walk(spec)
+        start = len(selections)
+        result = walk(spec)
+        walk_selections.append(selections[start:])
+        return result
 
     monkeypatch.setattr(compose_module, "reference_profile_views", recording_walk)
     selections.clear()
     with pytest.raises(ValueError, match="Transport spec is not activated"):
         validate_transport_activation(spec)
-    assert len(walked) == 1
-    assert selections
+    assert walk_selections == [[None]]
     assert all(selection is None for selection in selections)
 
 
@@ -2136,8 +2138,8 @@ def _run_prepare(node, incomes):
     )
 
 
-def _positive_payment_preparation(payments):
-    """Run the preparation kernel on invented payments; ids differ from positions."""
+def _positive_payment_preparation(family):
+    """Run the preparation kernel on invented family payments."""
     bindings = {
         "schema_version": 1,
         "required_inputs": {"family": ["weekly_payment"]},
@@ -2168,14 +2170,7 @@ def _positive_payment_preparation(payments):
     return CALIBRATION_PREPARE.run(
         KernelContext(
             node=node,
-            tables={
-                "family": pd.DataFrame(
-                    {
-                        "family_id": range(100, 100 + len(payments)),
-                        "weekly_payment": payments,
-                    }
-                )
-            },
+            tables={"family": family},
             weights={},
             strata=pd.Series([], dtype=object),
             params=node.params,
@@ -2187,18 +2182,18 @@ def _positive_payment_preparation(payments):
 def test_h1_positive_payment_producer_counts_recipients_and_h2_annualises_dollars(
     tmp_path,
 ):
-    frame = toy_frame(weights=[2, 3, 5, 1, 1, 1])
-    tables = {entity: frame.table(entity).copy() for entity in ENTITIES}
-    family = tables["family"]
-    family["weekly_payment"] = [0.0, 0.5, 3.25, 0.0, 0.0, 0.0, 0.0, 0.0]
-    result = _positive_payment_preparation(family["weekly_payment"])
+    family = pd.DataFrame({"family_id": [100, 203, 305]})
+    ids = family["family_id"]
+    weights = ids.map({100: 3.0, 203: 2.0, 305: 5.0})
+    family["weekly_payment"] = ids.map({305: 3.25, 100: 0.5}).fillna(0.0)
+    result = _positive_payment_preparation(family)
     indicator = result.columns["family", "positive_payment"]
-    assert indicator.tolist() == [False, True, True, False, False, False, False, False]
+    assert indicator.index.tolist() == ids.tolist()
+    assert indicator.to_dict() == {100: True, 203: False, 305: True}
     receipt = json.loads(result.artifacts["preparation"])
     assert receipt["bindings"]["columns"][0]["predicates"][0]["operator"] == "gt"
-    # Check the producer's ids, then assign by position whatever the table index.
-    assert indicator.index.tolist() == list(range(100, 100 + len(family)))
-    family["positive_payment"] = indicator.to_numpy()
+    family["positive_payment"] = ids.map(indicator)
+    person = pd.DataFrame({"person_id": range(len(ids)), "person_family_id": ids})
 
     references = reference_document(
         [
@@ -2223,7 +2218,7 @@ def test_h1_positive_payment_producer_counts_recipients_and_h2_annualises_dollar
             "scenario": "S0",
             "references": canonical_json(references).decode(),
             "references_sha256": hashlib.sha256(canonical_json(references)).hexdigest(),
-            "entities": ENTITIES,
+            "entities": ("person", "family"),
             "weight_entity": "family",
             "annualisation_factors": canonical_json(
                 {"recipients": 1, "annual_payment": 52}
@@ -2234,9 +2229,9 @@ def test_h1_positive_payment_producer_counts_recipients_and_h2_annualises_dollar
     gap = TAKEUP_GAP.run(
         KernelContext(
             node=node,
-            tables=tables,
-            weights={"family": frame.resolve_weights("family")},
-            strata=frame.strata,
+            tables={"person": person, "family": family},
+            weights={"family": Weights(weights.to_numpy(), WeightKind.DESIGN)},
+            strata=pd.Series("all", index=person.index, dtype=object),
             params=node.params,
             rng=np.random.default_rng(0),
             sources={"facts": facts},
@@ -2252,7 +2247,9 @@ def test_h1_positive_payment_producer_counts_recipients_and_h2_annualises_dollar
 @pytest.mark.parametrize("payment", [-0.01, float("nan"), float("inf"), True, "1"])
 def test_h1_positive_payment_producer_refuses_invalid_money(payment):
     with pytest.raises(ValueError, match="missing values|outside its declared domain"):
-        _positive_payment_preparation([payment])
+        _positive_payment_preparation(
+            pd.DataFrame({"family_id": [100], "weekly_payment": [payment]})
+        )
 
 
 def _closed_export_spec(fixture):

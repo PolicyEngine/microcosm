@@ -1011,6 +1011,8 @@ _HARMLESS_EARLY_READS = (
     ("try:\n    _PREVIOUS = PINS\nexcept NameError:\n    _PREVIOUS = None", 1),
 )
 
+_CLASS_DELETE = f"{_TOY_REGISTRY}\nclass Reset:\n    del PINS"
+
 _TOY_CASES = [
     (f"PINS = {{2024: {_A}, 2023: {_B}}}", []),
     (f"PINS = MappingProxyType({{2024: {_A}, 2023: {_B}}})", []),
@@ -1030,6 +1032,17 @@ _TOY_CASES = [
         f"{_TOY_REGISTRY}\ndef f():\n    PINS = {{}}\n"
         "    from types import SimpleNamespace as PINS\n    return PINS",
         [],
+    ),
+    (
+        f"{_TOY_REGISTRY}\ndef reset():\n    PINS = {{}}\n    del PINS\nreset()",
+        [],
+    ),
+    (
+        _CLASS_DELETE,
+        [
+            f"Class body deletes PINS at line {_TOY_LINE + 2}, "
+            "so importing the module may stop there"
+        ],
     ),
     (f"PINS = {{PINS.income_year: PINS for PINS in ({_A}, {_B})}}", []),
     (f"{_TOY_REGISTRY}\nf = lambda PINS: PINS", []),
@@ -1520,6 +1533,11 @@ def test_each_statement_the_checker_refuses_moves_a_pin_when_run(move: str) -> N
     held = _run_toy(_TOY_ENTRY + f"{_TOY_REGISTRY}\n{move}\n")
     assert held.get(2023) != (2023, "b")
     assert held.get(2024) in (None, (2024, "a"))
+
+
+def test_a_class_body_delete_stops_the_import() -> None:
+    with pytest.raises(NameError, match="PINS"):
+        _run_toy(_TOY_ENTRY + _CLASS_DELETE + "\n")
 
 
 @pytest.mark.parametrize(("early", "line"), _EARLY_READS)

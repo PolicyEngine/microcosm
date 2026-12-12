@@ -10,6 +10,7 @@ import shlex
 import string
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path, PurePosixPath
 
@@ -2049,15 +2050,34 @@ def test_every_repository_test_has_a_valid_execution_category() -> None:
     assert invalid == []
 
 
-def test_every_test_is_owned_by_exactly_one_job() -> None:
-    selected = [
-        path
+def test_each_job_runs_its_own_files_once_plus_only_its_registered_reruns() -> None:
+    expected = Counter()
+    for path in ci_test_plan.test_files():
+        group = ci_test_plan.group_name_for_test_path(path)
+        assert group is not None
+        expected[ci_test_plan.TEST_GROUPS[group].job, path] += 1
+    for spec in ci_test_plan.TEST_GROUPS.values():
+        for name in spec.rerun_files:
+            expected[spec.job, ci_test_plan.ROOT / name] += 1
+
+    selected = Counter(
+        (job, path)
         for job in ci_test_plan.JOBS
         for path in ci_test_plan.selected_files_for_job(job)
-    ]
+    )
+    assert selected == expected
 
-    assert len(selected) == len(ci_test_plan.test_files())
-    assert len(selected) == len(set(selected))
+
+def test_engine_us_runs_every_file_that_skips_without_the_us_extra() -> None:
+    # Split the message so this test doesn't match its own source.
+    message = "requires the policyengine-us " + "[us] extra"
+    needs_us = {
+        path
+        for path in ci_test_plan.test_files()
+        if message in path.read_text(encoding="utf-8")
+    }
+    selected = ci_test_plan.selected_files_for_job("engine-us")
+    assert not needs_us.difference(selected)
 
 
 def test_us_reporting_categories_come_from_the_registry() -> None:
@@ -2802,6 +2822,12 @@ def test_record_file_seconds_keeps_the_larger_version_and_drops_gone_files(
             (_dotted(gone_path), "test_one", 7.0),
         ]
         (leg / "engine-uk.xml").write_text(_junit_report(cases), encoding="utf-8")
+    # A second job runs the same file. Keep the longer run, not their sum.
+    other = reports / ci_test_plan.shard_artifact_name("engine-free", 1, "3.14")
+    other.mkdir()
+    (other / "engine-free.xml").write_text(
+        _junit_report([(_dotted(measured_path), "test_one", 2.5)]), encoding="utf-8"
+    )
     # The US timing artifact sits beside the legs' artifacts.
     (reports / "engine-us-timings-3.13-1").mkdir()
     (reports / "engine-us-timings-3.13-1" / "engine-us-timings.json").write_text("{}")

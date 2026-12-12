@@ -692,9 +692,10 @@ def test_spawned_worker_failure_includes_chunk_and_slice_label(monkeypatch) -> N
     monkeypatch.setattr(
         module, "_initialize_slice_worker", _initialize_failing_fixture_slice_worker
     )
+    # Both chunks fail on the last household. Either worker can report first.
     with pytest.raises(
         RuntimeError,
-        match=r"incumbent chunk 1/2 slice 2/2.*fixture materialization failed",
+        match=r"incumbent chunk [12]/2 slice 2/2.*fixture materialization failed",
     ):
         module.score_head_to_head(
             incumbent=Path("/fixture/incumbent.h5"),

@@ -131,7 +131,7 @@ EXPECTED_COUNTS = {
     "source_operators": 16,
     "source_stages": 38,
     "stacked_checkpoint_full_components": 13,
-    "stacked_checkpoint_pool_code_components": 19,
+    "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
     "tail_control_fields": 923,
     "take_up_pipeline_steps": 37,
