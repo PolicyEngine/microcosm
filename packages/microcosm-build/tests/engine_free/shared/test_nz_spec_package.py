@@ -4229,7 +4229,7 @@ class TestDeclaredResources:
         assert {"donor_country_code", "support_stratum"} <= set(donor.outputs)
         assert "US donor support records" in donor.survey
 
-    def test_donor_profile_is_the_d3058_selection_for_the_pinned_donor(self) -> None:
+    def test_donor_profile_selects_the_nz_rulings_for_the_pinned_donor(self) -> None:
         from microcosm.frame.transport import parse_donor_profile
         from microcosm.graph.canonical import canonical_json
 
@@ -4241,15 +4241,26 @@ class TestDeclaredResources:
         profile = parse_donor_profile(text)
         assert profile.canonical_text == text
         assert document["format"] == DONOR_PROFILE_FORMAT
-        assert (profile.name, profile.version) == ("populace-us-cps-asec", 1)
+        assert (profile.name, profile.version) == ("populace-us-cps-asec", 3)
         # d3058, rules 2 to 5, for one engineering measurement run: assisted
         # renters stand in for public-authority tenants (the donor has no
         # landlord signal), blank study answers read as not full time on this
         # pinned donor only, and tenure wins over contradicting housing costs.
+        # The rent-fill ruling applies to NZ measurement runs on the July US
+        # donor. This digest identifies that ruling's donor even after a repin.
+        july_2026_donor_sha256 = (
+            "48b9d479fb4fd1c3537f9383ce4697d130b6f618658409d74f6233c43b994c7e"
+        )
+        rent_zero_choice = (
+            "draw_from_paying_renters"
+            if profile.donor_sha256 == july_2026_donor_sha256
+            else "keep_zero"
+        )
         assert dict(profile.choices) == {
             "assisted_renter_tenure": "rented_public_authority",
             "blank_full_time_study": "read_false",
             "housing_cost_contradicting_tenure": "tenure_wins",
+            "zero_rent_in_rented_tenure": rent_zero_choice,
         }
         stages = load_country_spec("nz").sources.stage_map()
         (artifact,) = stages["load_populace_us_support_pool"].artifacts

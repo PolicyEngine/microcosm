@@ -4,7 +4,7 @@
 ``microcosm.build.transport.cli`` writes under ``--out`` and that the release
 assembler (``microcosm.build.spec_release_assembly``) reads: the H5 the export
 step writes, its export descriptor, the schema 9 calibration diagnostics, the
-run manifest and ``build-status.json``. The tables, rows and receipts are
+graph, run manifest and ``build-status.json``. The tables, rows and receipts are
 small and synthetic, and no graph runs. The calibration rows are the
 country's executable demography references, read from its spec, so the
 release files see the target names a build of that spec compiles.
@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.artifact_files import file_artifact
-from microcosm.build.transport.cli import EXPORT_FILENAME
+from microcosm.build.transport.cli import EXPORT_FILENAME, GRAPH_FILENAME
 from microcosm.build.transport.compose import load_transport_spec
 from microcosm.build.transport.terminal_kernels import (
     _EXPORT_KIND,
@@ -35,11 +35,14 @@ from microcosm.frame.adapters.axiom import AxiomEntityTableDataset
 from microcosm.graph import (
     Capabilities,
     Determinism,
+    Graph,
     KernelRole,
+    Node,
     NodeReceipt,
     RunManifest,
     SeedSource,
     StructuralDelta,
+    graph_to_json,
 )
 
 #: The Microcosm commit a fixture build records that it ran at.
@@ -335,10 +338,18 @@ def write_transport_build_folder(
         diagnostics_path,
         calibration_diagnostics(country, period=period, omit=omit_targets),
     )
-    manifest_path = root / "manifest.json"
-    manifest_path.write_bytes(
-        run_manifest(country, gate_outcome=gate_outcome).to_json_bytes()
+    run = run_manifest(country, gate_outcome=gate_outcome)
+    graph = Graph(
+        country=country,
+        sources=(),
+        nodes=tuple(
+            Node(node_id, node.kernel_ref) for node_id, node in run.nodes.items()
+        ),
     )
+    graph_path = root / GRAPH_FILENAME
+    graph_path.write_bytes(graph_to_json(graph).encode("utf-8"))
+    manifest_path = root / "manifest.json"
+    manifest_path.write_bytes(run.to_json_bytes())
     status: dict[str, object] = {
         "schema_version": 1,
         "country": country,
@@ -346,6 +357,7 @@ def write_transport_build_folder(
         "content_basis": "Transported donor support records reweighted to "
         "destination facts; not observed destination microdata.",
         "produced": {
+            "graph": file_artifact(graph_path),
             "skeleton_dataset": file_artifact(dataset),
             "export_descriptor": file_artifact(root / "export-descriptor.json"),
             "run_manifest": file_artifact(manifest_path),
