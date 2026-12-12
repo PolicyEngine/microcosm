@@ -182,6 +182,11 @@ _ACS_NATIVE_INPUT_CONTRACTS: Mapping[
         "INTP * ADJINC / 1_000_000",
     ),
     "tenure_type": ("household", ("TEN",), "ACS TEN enum recode"),
+    "bedrooms": (
+        "household",
+        ("BDSP",),
+        "ACS BDSP bedroom count; GQ blank stays missing",
+    ),
     "spm_unit_tenure_type": (
         "spm_unit",
         ("TEN",),
