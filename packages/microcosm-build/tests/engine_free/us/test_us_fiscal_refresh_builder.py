@@ -7928,6 +7928,23 @@ def _run_green_register_release(
     assert ("reform_coverage_smoke" in certification["checks"]) is not skipped_smoke
     assert release_manifest["built_at"] == build_record["built_at"]
     assert build_manifest["created_at"] == build_record["built_at"]
+    # The terminal batch's infant-support verdict (microcosm#1888) rides the
+    # record into both manifests.
+    (infant_support_call,) = captured["infant_support_signal_gate_calls"]
+    assert infant_support_call["target_registry"] is not None
+    assert infant_support_call["starting_frame_is_export"] is False
+    infant_support = build_record["manifest"]["gates"]["infant_support_gate"]
+    assert infant_support["name"] == "infant_support_signal"
+    assert infant_support["passed"] is True
+    assert release_manifest["infant_support_signal"] == {
+        "passed": True,
+        "details": infant_support["details"],
+    }
+    assert build_manifest["gates"]["infant_support_signal"] == {
+        "passed": True,
+        "failures": [],
+        "details": infant_support["details"],
+    }
     assert build_manifest["runtime"] == build_record["runtime"]
     assert build_manifest["code"]["git_commit"] == build_record["code"]["git_commit"]
     assert (
@@ -9439,6 +9456,25 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             passed=True,
             details={"checked": True},
         ),
+    )
+
+    def fake_infant_support_signal_gate(frame, *, target_registry, starting_frame):
+        # Called once, on the export frame after the solve, with the
+        # calibrated target surface and the pre-calibration base frame.
+        captured.setdefault("infant_support_signal_gate_calls", []).append(
+            {
+                "target_registry": target_registry,
+                "starting_frame_is_export": starting_frame is frame,
+            }
+        )
+        return builder.GateResult(
+            name="infant_support_signal",
+            passed=True,
+            details={"checked": True},
+        )
+
+    monkeypatch.setattr(
+        builder, "us_infant_support_signal_gate", fake_infant_support_signal_gate
     )
     monkeypatch.setattr(
         builder,
@@ -14529,6 +14565,23 @@ RELEASE_RESOURCE_PLANS = {
 }
 
 
+#: An infant-support verdict's details as the 2026-11-27 national build
+#: (3b3de63) measured them without the age-0 target (microcosm#1888).
+INFANT_SUPPORT_DETAILS = {
+    "age_bounds": [0.0, 1.0],
+    "age_0_records": 7_540,
+    "age_0_records_positive_weight": 7_540,
+    "age_0_records_weight_at_least_one": 7_264,
+    "weighted_age_0_persons": 3_175_697.64,
+    "age_0_target": {"status": "absent", "relative_tolerance": 0.02},
+    "age_0_effective_sample_size": 1_476.49,
+    "age_0_records_holding_half_weight": 517,
+    "starting_weights": "present",
+    "starting_age_0_effective_sample_size": 5_022.82,
+    "age_0_effective_sample_size_ratio": 0.294,
+}
+
+
 def test_build_manifests_emits_policyengine_certifiable_release_manifest(
     monkeypatch, tmp_path
 ) -> None:
@@ -14640,6 +14693,11 @@ def test_build_manifests_emits_policyengine_certifiable_release_manifest(
                 }
             },
         ),
+        infant_support_gate=builder.GateResult(
+            name="infant_support_signal",
+            passed=True,
+            details=INFANT_SUPPORT_DETAILS,
+        ),
         timing={
             "target_compilation_seconds": 3.0,
             "calibration_seconds": 4.0,
@@ -14704,6 +14762,16 @@ def test_build_manifests_emits_policyengine_certifiable_release_manifest(
         build_manifest["gates"]["base_population_scale"]["details"]["relative_error"]
         == 0.0
     )
+    # microcosm#1888: the infant-support signal rides both manifests.
+    assert build_manifest["gates"]["infant_support_signal"] == {
+        "passed": True,
+        "failures": [],
+        "details": INFANT_SUPPORT_DETAILS,
+    }
+    assert manifest["infant_support_signal"] == {
+        "passed": True,
+        "details": INFANT_SUPPORT_DETAILS,
+    }
     assert (
         build_manifest["gates"]["base_population_scale"]["details"]["mass_repair"][
             "method"
@@ -22770,11 +22838,13 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
     # A build has no tier (microcosm#1585 item 11): the record names no
     # release, no evidence_release setting and no owner patterns, and its
     # own directory is build_dir.
-    assert payload["schema_version"] == 6
+    assert payload["schema_version"] == 7
     # Schema 4 added the build run's resource plan (tracker task 1.8 · 4),
     # which certification puts in the manifests beside its own; schema 5
     # added the feed's path and its target-period options (microcosm#1889);
-    # schema 6 added the cps_educational_attainment setting (microcosm#297).
+    # schema 6 added the cps_educational_attainment setting (microcosm#297);
+    # schema 7 the infant-support gate's verdict (microcosm#1888).
+    assert "infant_support_gate" in payload["manifest"]["gates"]
     assert payload.get("resource_plan") == BUILD_RESOURCE_PLAN
     assert getattr(record, "resource_plan", None) == BUILD_RESOURCE_PLAN
     assert payload["settings"]["cps_educational_attainment"] is False
@@ -24714,7 +24784,7 @@ _SAMPLED_BASE_BYTES = b"sampled base"
 _SAMPLED_HOUSEHOLDS = 9_000
 
 #: The checks a sample build records as information (tracker task 1.9 · 2):
-#: the 25 whose verdict depends on the number of households and the 10 whose
+#: the 26 whose verdict depends on the number of households and the 10 whose
 #: dependence the code does not settle, less the two exact-k checks (a sample
 #: build cannot run --exact-k) and the reform-coverage smoke (certification's,
 #: which refuses a sample build).
@@ -24744,6 +24814,7 @@ _SAMPLE_SIZE_DEPENDENT_CHECKS = (
     "us_national_export_input_mass",
     "us_national_qrf_tail_concentration",
     "us_national_qrf_tail_concentration.register_mismatch",
+    "us_national_infant_support",
 )
 _SAMPLE_UNSETTLED_CHECKS = (
     "us_national_qbi_inputs",

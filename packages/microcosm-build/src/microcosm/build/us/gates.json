@@ -2148,6 +2148,17 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the export frame. Joins the terminal batch, which raises before the H5 write. --allow-esi-premium-gaps waives it."
     },
     {
+      "id": "us_national_infant_support",
+      "gate": "stage_health",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "check": "infant_support_signal",
+        "age_0_target_relative_tolerance": 0.02
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the age-0 persons on the export frame at the final household weights (microcosm#1888). Only when the calibrated target surface carries the national PEP age-0 population target, their weighted count must be within the tolerance of it; without the target the count is recorded, not graded. Their Kish effective sample size, at final and starting weights, is recorded as information and does not fail the entry. Joins the terminal batch, which raises before the H5 write. A sample build records it as information."
+    },
+    {
       "id": "us_national_exact_k_frozen_register_fit",
       "gate": "stage_health",
       "phase": "terminal",

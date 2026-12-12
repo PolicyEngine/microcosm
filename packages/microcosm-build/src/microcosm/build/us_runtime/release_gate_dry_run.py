@@ -1665,6 +1665,11 @@ NOT_PREVIEWABLE_GATES: tuple[tuple[str, str], ...] = (
         "re-grades weighted positive-share bands at calibrated weights",
     ),
     (
+        "infant_support",
+        "grades the weighted age-0 persons against the PEP age-0 target "
+        "at calibrated weights (microcosm#1888)",
+    ),
+    (
         "exact_k_frozen_register_fit",
         "compares the solved loss with the incumbent's (exact-k builds)",
     ),

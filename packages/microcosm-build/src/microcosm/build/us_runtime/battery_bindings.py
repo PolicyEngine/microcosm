@@ -1309,6 +1309,23 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
+            # The export frame at the release weights, the calibrated target
+            # surface (for the PEP age-0 target) and the base frame, whose
+            # weights give the starting ESS (microcosm#1888).
+            check="infant_support_signal",
+            legacy_name="infant_support_signal",
+            gate="tool:us_infant_support_signal_gate",
+            positional=(FRAME,),
+            arguments={
+                "target_registry": "target_registry",
+                "starting_frame": "base_frame",
+            },
+            pinned=_pins(
+                "infant_support",
+                "_AGE_0_TARGET_RELATIVE_TOLERANCE",
+            ),
+        ),
+        USGateSpec(
             check="export_input_mass_parity",
             legacy_name="input_mass_parity",
             gate="tool:_export_input_mass_gate",

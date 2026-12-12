@@ -74,9 +74,10 @@ def _calls(function: ast.AST, name: str) -> list[ast.Call]:
 
 def test_the_build_record_carries_what_the_comparison_compiles_from(builder) -> None:
     """Schema 5 added the two target options among the settings and the feed's
-    path; schema 6 kept them and added the cps_educational_attainment setting."""
+    path; schema 6 kept them and added the cps_educational_attainment setting;
+    schema 7 kept them and added the infant-support gate's verdict."""
 
-    assert builder.US_BUILD_RECORD_SCHEMA_VERSION == 6
+    assert builder.US_BUILD_RECORD_SCHEMA_VERSION == 7
     assert {"age_targets", "allow_unaged_dollar_targets", "scf_education_debt"} <= set(
         builder.US_BUILD_RECORD_SETTINGS
     )

@@ -220,6 +220,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",
+        # microcosm#1888: the us_runtime package imports the infant-support
+        # release signal.
+        "microcosm.build.us_runtime.infant_support",
         # microcosm#1760, decision 2: us_runtime.fiscal_targets gives the
         # state rows of 14 SOI quantities the level of the newer national
         # control in the compile. It reads the declared pass from

@@ -209,7 +209,7 @@ A US national build and its certification are two steps (microcosm#1585 item
   itself, so a build directory moved to another machine certifies in place. It
   holds the build's provenance (its commit, the time it finished and the
   packages that built it), which the manifests carry as the build's, the
-  options the checks read, the 13 gate verdicts the manifests carry, the
+  options the checks read, the 14 gate verdicts the manifests carry, the
   release gate summary, the calibration losses and in-sample fit, the
   post-export scoring plan, the source-coverage and take-up receipts, and
   where the build staged. It carries a digest of itself (`record_sha256`), so
@@ -359,6 +359,54 @@ A US national build and its certification are two steps (microcosm#1585 item
   stage accepts a build that failed its release gates (exit 3), which only the
   evidence tier certifies. The exact-k ladder launcher's receipt carries the
   command that certifies its build into the national release.
+
+## Infant support (microcosm#1888)
+
+The national release's youngest population target is the PEP 0-4 band, so
+calibration can move weight between ages 0 and 4 without missing a target. On
+`populace-us-2024-spm-20260909` age 0 weighed 2.751M against PEP V2024's
+3,615,598 (0.76), on 1,689 person records with a Kish effective sample size
+(ESS) of 232, and a newborn-credit poverty analysis on that file rested on an
+effective 35 poor-infant records. The infant-support signal
+(`us_runtime/infant_support.py`, entry `us_national_infant_support`) grades
+the weighted count before certification and records the support beside it.
+
+The build grades it in the terminal batch, on the export frame at the final
+household weights mapped to persons, and records it in the build record
+(`infant_support_gate`, schema 7). Certification writes it to
+`build_manifest.json` (`gates.infant_support_signal`, with failures) and to
+`release_manifest.json` (`infant_support_signal`). Its details are:
+
+- the age-0 person records, those with a positive weight and those with a
+  weight of at least 1;
+- the weighted age-0 persons and, when the calibrated target surface carries
+  the national PEP age-0 population target, its name, value and the ratio
+  (`age_0_target.status` is `present`), or `absent` when it does not;
+- the age-0 persons' ESS, the same ESS on the base frame at its
+  pre-calibration weights and their ratio, and the number of records holding
+  half the age-0 weight.
+
+The pass rule grades the count alone, with one threshold in the module,
+which the entry declares and the battery pins: only when the target is on the
+surface, the weighted age-0 persons are within 2% of it
+(`_AGE_0_TARGET_RELATIVE_TOLERANCE`). Without the target the count is
+recorded, not graded. The target is the compiled national `census_pep`
+resident-population target at ages [0, 1), found by its metadata or by its
+name (`census_pep.cy2024.national_resident_population_age.age_0.population`).
+A surface with more than one such target fails the signal.
+
+The ESS figures are recorded as information and do not fail the signal: the
+count check is the one that addresses the weighted count, which is what
+microcosm#1888 is about, and that issue's acceptance check (ask 3) is national
+age 0 within 2% of PEP, with the age-0 ESS printed beside the count. For
+reference, the default release's age-0 ESS is 232 and the 2026-11-27 national
+build's (`populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`, 7,540
+age-0 records) is 1,476.
+
+A failure joins the release-gate failures, so only the evidence tier, with an
+owner for the line, certifies such a build. A sample build records the signal
+as information, since it fits the count with about a twentieth of the full
+file's age-0 records. The dry run lists it among the gates it cannot preview.
 
 ## What stands between main and that build
 
@@ -1348,8 +1396,8 @@ It differs from a full build in these ways:
   full build's default and a third of the sampled households, so every
   batched step runs in at least three batches. An explicit value above that
   third, or `0`, is refused.
-- Checks. 35 checks are recorded as information instead of failing the
-  build: the 25 whose verdict can change with about twenty times fewer
+- Checks. 36 checks are recorded as information instead of failing the
+  build: the 26 whose verdict can change with about twenty times fewer
   households, and the 10 whose dependence on the household count the code
   does not settle (the full-file value that decides them is not recorded).
   `US_SAMPLE_INFORMATIONAL_CHECKS` in the release tool lists them, each with
