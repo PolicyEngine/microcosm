@@ -1,16 +1,16 @@
 # ACS pool bedroom classifier
 
-The multispine pool prepares an ACS 2024 donor and draws missing CPS bedroom
-counts through `microcosm.build.us_runtime.acs_bedrooms`. Native ACS bedroom
-mapping from `91aa971754` remains unchanged, as do Route A, release input
-requirements, the existing rent operator and its gate. This implements the
-pool-first scope supplied with d3965; it does not activate bedrooms on Route A.
+The US multispine pool retains the bedroom counts that the 2024 American
+Community Survey (ACS) provides. It draws missing counts for eligible
+Current Population Survey (CPS) households after preparing tenure and rent.
+The pool uses `microcosm.build.us_runtime.acs_bedrooms` for these draws.
+Route A, release input requirements and the existing rent gate stay unchanged.
 
 ## Training and draws
 
 `prepare_acs_bedroom_donor(mapped_acs.frame, vintage=2024)` consumes the full
-mapped ACS source before pool sampling. It uses raw household `WGTP`, not
-resolved frame weights. Only occupied housing units (`TYPEHUGQ == 1`,
+mapped ACS source before pool sampling. It uses the original ACS household weight
+(`WGTP`). Only occupied housing units (`TYPEHUGQ == 1`,
 `NP > 0`) with positive finite weights, observed `BDSP` and `FBDSP == 0`
 enter training. An absent allocation column is an error; a missing allocation
 flag excludes that household. An optional boolean `household_mask` further
@@ -29,18 +29,18 @@ remain distinct.
 Renters have their own weighted `CategoricalClassifier` fit. Its additional
 predictors are rent rank and a missing-rent indicator. Other households use
 a separate fit on demographics and coarse tenure. Both use the repository's
-boosted/spline-logit mixture, with early stopping disabled so no validation
+mixture of boosted trees and spline logistic regression, with early stopping disabled so no validation
 split can omit a rare bedroom category. An unseen predictor category uses
-the classifier's explicit `ignore` encoding. A missing donor tenure cohort
-is an error, not a fallback to another cohort.
+the classifier's explicit `ignore` encoding. The classifier raises an error if a
+required tenure cohort has no donors.
 
 Rent ranks use the same formula separately within ACS and CPS states:
 
 `(weight at lower rents + half the weight at equal rent) / observed-rent weight`
 
 ACS supplies adjusted monthly contract rent (`acs_monthly_contract_rent`);
-CPS supplies annual `pre_subsidy_rent` on the household head. The two dollar
-distributions are never pooled. Ties share ranks; missing rents contribute
+CPS supplies annual `pre_subsidy_rent` on the household head. Each survey uses its
+own distribution. Ties share ranks. Missing rents contribute
 no denominator mass and enter the classifier at rank 0.5 with their missing
 indicator set. Zero rent is an observed value. Negative or infinite renter
 amounts are refused. Ranks are calculated on the entire eligible cohort,
@@ -54,14 +54,12 @@ and `stable_identity_uniforms`, with the stream name
 Keys must be unique integers. The operator does not read or consume rent
 draws. Row permutations and structural-ID changes that retain the source
 identity leave its draws unchanged. Changing the eligible rent distribution
-can change probabilities; this is a full-cohort operation, not a chunked
-prediction API.
+can change probabilities; this is a full-cohort operation.
 
 The operator is source-blind: its caller supplies the CPS projection or an
 explicit household mask. It preserves existing bedroom cells, excluded
 households, other columns, entity IDs, weights, strata, links and metadata.
-It runs before physical cloning; clones inherit the result rather than
-requesting new draws with repeated source IDs.
+It runs before physical cloning so clones inherit the original draw.
 
 ## Pool integration
 
@@ -94,70 +92,33 @@ family. No shared release requirement was added.
 
 The housing callback's `kernel_receipt.bedrooms` records eligible/excluded,
 drawn and complete household counts, observed count support and its verdict.
-It refuses an eligible missing/noninteger/out-of-range output. This is a
-pool-only completeness/support check, not evidence of classifier accuracy
-and not an extension of the existing rent signal gate.
+It refuses an eligible missing/noninteger/out-of-range output. These checks
+cover completeness and support in the pool. Evaluating predictive accuracy
+requires separate evidence.
 
-## Checkpoint and attestation follow-up
+## Checkpoint compatibility
 
-The stage ledger moves **7 → 8** and stacked checkpoint identity **13 → 14**.
-The existing ledger explicitly requires a bump when a kernel inside a named
-callback changes. Both checkpoint families now bind
-`pool_code.acs_bedroom_contract`: donor provenance/eligibility/order, predictor
-and rank definitions, actual classifier settings, identity stream and
-pre-clone application semantics. Existing verified ACS archive hashes bind
-the donor bytes. Old identities cannot resume as bedroom-complete artifacts.
-The legacy checkpoint envelope version and terminal H5 format versions stay
-unchanged; the new contract changes the legacy identity digest as well.
+The stage ledger advances from 7 to 8 because the housing callback now
+fills bedroom counts. The stacked checkpoint identity advances from 13 to
+14. Both checkpoint families record `pool_code.acs_bedroom_contract`,
+which describes the donor selection, predictors, rent ranks, classifier,
+random stream and draw order. Archive hashes identify the actual ACS inputs.
 
-The authored F0 generator, schema, projection and inventory now carry the
-same contract and stacked version. **Generated attestations remain stale in
-this lane.** No new hash or provisioning count has been guessed. Before this
-branch can pass its attestation checks, an authorized host must have an
-existing environment matching this checkout's `uv.lock`, including
-policyengine-us **2.180.7**, policyengine-core **3.43.0**, and Python 3.13/3.14.
-The agent guide's older engine-version prose is not the executable pin.
-The lane had no checkout `.venv`, did not install one, and did not run any
-repinner, even in check mode.
+A checkpoint created under the previous contract requires a rebuild.
+The legacy checkpoint envelope and terminal H5 format keep their versions.
 
-From this checkout, with that environment already selected and host-side
-load/local_start authorization, run in order (outside this lane):
+## Checking the generated contracts
 
-```bash
-uv run --offline --no-sync python tools/repin_us_pool_engine_contracts.py
-uv run --offline --no-sync python tools/repin_us_spec_engine_contracts.py --legacy-only
-uv run --offline --no-sync python tools/generate_us_bundle_from_constants.py
-uv run --offline --no-sync python tools/repin_us_spec_engine_contracts.py
-uv run --offline --no-sync python tools/spec_engine_coverage.py
-```
-
-The pool repinner observes `POOL_PROJECTION_INPUT_PROVISION_COUNTS` and
-`POOL_REMAINING_STAGE_INPUT_MANIFEST_SHA256` in `us_runtime/multispine_pool.py`,
-along with its other existing engine contracts. Copy its **observed**
-projection provisioning counts into the independently frozen Counter in
-`test_us_multispine_pool.py::test_remaining_stage_manifest_enumerates_every_simulation_projection_input`;
-the repinner does not rewrite that test literal. Do not predict which other
-counts change. If it detects stale ABI input, follow its existing engine-lock
-regeneration path in the same exact environment.
-
-The legacy-only bootstrap checks the existing `source_stages.json` resource
-pins in the generator and test fixtures; that shared resource is unchanged
-by this integration. The remaining sequence regenerates the US bundle
-(`spine.pipeline_contract` and its manifests), `field_usage.py` pointer
-counts/digests and total field counts, `inventory_coverage.py`'s full-checkpoint
-hash, mirrored spec hashes
-in tests, `tools/spec_engine_coverage.py`'s pointer-inventory hash, and
-`docs/evidence/spec-engine/us-f0-coverage.json`. Review only the values those
-tools actually derive. The shared release input coverage manifest and Route A
-are outside this change and must not be regenerated to add bedrooms.
-
-Then verify the regenerated state using the same prerequisite:
+Use the environment pinned in `uv.lock`. The pool check verifies the remaining
+stage manifest and the count of projection inputs by source. Compare those
+counts with the expected breakdown in
+`test_remaining_stage_manifest_enumerates_every_simulation_projection_input`
+when the engine or the set of provisioned inputs changes.
 
 ```bash
 uv run --offline --no-sync python tools/repin_us_pool_engine_contracts.py --check
 uv run --offline --no-sync python tools/repin_us_spec_engine_contracts.py --check
+uv run --offline --no-sync python tools/generate_us_bundle_from_constants.py --check
 uv run --offline --no-sync python tools/spec_engine_coverage.py --check
+uv run --offline --no-sync python tools/ci_test_plan.py verify
 ```
-
-These commands are follow-up instructions, **not run** in this lane. The pool
-repinner's check mode itself uses temporary edits, so it was also prohibited.

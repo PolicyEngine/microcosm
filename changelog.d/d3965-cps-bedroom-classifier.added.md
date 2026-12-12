@@ -1,6 +1,4 @@
-Add opt-in ACS-2024 bedroom donor preparation and a CPS categorical draw for
-the ACS pool. Training uses unallocated occupied housing records and raw
-household weights, preserves studios and top codes, and conditions renters
-on comparable within-state rent ranks. Draws use stable household identities
-and a separate named randomness stream. Pool wiring, checkpoint/pin updates
-and bedroom diagnostics remain a separate integration increment.
+The bedroom classifier learns from occupied 2024 ACS households with
+unallocated bedroom counts, using raw household weights. It ranks renters
+within each state and survey and draws counts by household identity using
+a separate random stream.
