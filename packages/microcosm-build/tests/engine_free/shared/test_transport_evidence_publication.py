@@ -136,7 +136,13 @@ def test_real_manifest_constructor_to_preflight_with_draft_receipt(
             ),
         ),
     )
-    graph_digest = hashlib.sha256(graph_to_json(graph).encode("utf-8")).hexdigest()
+    serialized = graph_to_json(graph).encode("utf-8")
+    node = json.loads(serialized)["nodes"][0]
+    receipt = manifest[EVIDENCE_FIELD]["profiles"][0]
+    assert node["id"] == receipt["node_id"]
+    document = node["params"]["donor_profile"].encode("utf-8")
+    assert hashlib.sha256(document).hexdigest() == receipt["document_sha256"]
+    graph_digest = hashlib.sha256(serialized).hexdigest()
     manifest[EVIDENCE_FIELD]["graph_sha256"] = graph_digest
     build_manifest[PROVENANCE_FIELD]["graph_sha256"] = graph_digest
     write_manifests(directory, manifest, build_manifest)

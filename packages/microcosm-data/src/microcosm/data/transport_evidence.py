@@ -21,8 +21,9 @@ PROVENANCE_FIELD = "transport_donor_provenance"
 EVIDENCE_SCHEMA_VERSION = 1
 DONOR_CHECK_VERSION = 1
 
-# The version-1 publication policy. The #2039 producer must share this policy
-# before activation; microcosm-data cannot import microcosm-build.
+# PolicyEngine/microcosm#2043 identifies the measurement-only choice from
+# #2039. Compare the producer and consumer sets in Build before activation.
+# The data wheel cannot import microcosm-build.
 MEASUREMENT_ONLY_DONOR_FILLS = frozenset(
     {("zero_rent_in_rented_tenure", "draw_from_paying_renters")}
 )
@@ -182,7 +183,7 @@ def validate_transport_donor_evidence(
             "graph_sha256",
             "profiles",
         },
-        "receipt (required for this publication)",
+        "receipt (required for this publication)" if required else "receipt",
     )
     for key, expected in (
         ("schema_version", EVIDENCE_SCHEMA_VERSION),

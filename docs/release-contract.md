@@ -201,7 +201,8 @@ a build. It refuses, in this order, before it hands anything to an emitter:
    `--preflight-only` skips this step;
 8. a build that breaks its release contract, names a repository other than
    `--repo-id`, declares a role other than its US release's role in
-   `US_RELEASES`, or ships a file whose SHA-256 differs from its manifest
+   `US_RELEASES`, ships a file whose SHA-256 differs from its manifest,
+   omits a required donor receipt or supplies invalid donor evidence
    (`prepare_build_folder_release`);
 9. a recertification whose parent Hugging Face does not serve as the child
    carries it (`require_parent_publication`), and an annual build whose base
@@ -226,9 +227,10 @@ their agreement, the certification record and the SHA-256 of every file.
 
 Publication preparation also validates any supplied `transport_donor_evidence`
 after hashing artifacts, even when `build_checks` is recorded. The draft
-consumer binds the receipt to the exact release/build and dataset, checks the
-graph and selected-profile provenance, and refuses measurement-only donor
-fills. Mandatory validation is selected only by the repository-owned
+consumer binds the receipt to the release, build and dataset. It compares the
+recorded graph digests and selected profiles across both manifests and
+refuses measurement-only fills. It does not inspect graph bytes.
+Only the repository selects mandatory IDs through its
 `TRANSPORT_DONOR_EVIDENCE_RELEASES` set, initially empty pending producer
 binding and identity migration. Existing US/UK graphless routes and historic
 reads are unchanged. The [draft protocol and transition](release-donor-evidence-draft.md)

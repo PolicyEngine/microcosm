@@ -271,8 +271,9 @@ def prepare_build_folder_release(
     Raises:
         ReleaseContractError: If the build breaks its release contract.
         ValueError: If the directory is not a build-folder release, names more
-            than one repository, a file's bytes differ from the manifest, or
-            the record of the build's own checks is malformed.
+            than one repository, a file's bytes differ from the manifest,
+            the record of the build's own checks is malformed, or required
+            donor evidence is absent or supplied evidence is invalid.
         FileNotFoundError: If an artifact is in neither directory.
     """
     release_dir = Path(release_dir)

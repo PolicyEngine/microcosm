@@ -265,13 +265,15 @@ def test_stripping_release_receipt_leaves_provenance_refusal(release_dir):  # no
     manifest, built = read_manifests(directory)
     del manifest[EVIDENCE_FIELD]
     write_manifests(directory, manifest, built)
-    with pytest.raises(ValueError, match="receipt"):
+    with pytest.raises(ValueError, match="receipt") as error:
         release.prepare_build_folder_release(directory)
+    assert "required for this publication" not in str(error.value)
 
 
 def test_changed_export_is_refused_before_evidence(release_dir):  # noqa: F811
     directory = _as_be_build_folder_release(release_dir)
-    write_evidence(directory)
+    # Both checks would fail. Reversing their order would report the fill.
+    write_evidence(directory, fill="draw_from_paying_renters")
     manifest, _ = read_manifests(directory)
     (directory / manifest[EVIDENCE_FIELD]["dataset"]["path"]).write_bytes(
         b"changed synthetic bytes"
