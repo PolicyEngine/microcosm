@@ -1095,6 +1095,32 @@ def test_write_never_replaces_a_pinned_inputs_bytes(
     assert pinned.read_bytes() == b"pinned bytes"
 
 
+def test_write_refuses_extension_dtypes_before_writing(archive_2024, tmp_path) -> None:
+    """The writer takes NumPy-typed tables only, so it can never store a
+    Frame's nullable columns (its HDF write registry exclusion rests on this)."""
+
+    path, pins, _ = archive_2024
+    tables = build_asec_processed_tables(path, 2024, pins=pins)
+    items = dict(tables.items())
+    nullable = items["person"].copy()
+    nullable["A_AGE"] = nullable["A_AGE"].astype("Int64")
+    indexed = items["tax_unit"].set_index(
+        pd.Index(items["tax_unit"]["TAX_ID"], dtype="Int64", name="TAX_ID")
+    )
+    folder = tmp_path / "out"
+    folder.mkdir()
+    output = folder / "out.h5"
+    for key, table, message in (
+        ("person", nullable, "'A_AGE'"),
+        ("tax_unit", indexed, "index 'TAX_ID'"),
+    ):
+        with pytest.raises(TypeError, match=message):
+            write_asec_processed_store({**items, key: table}, output)
+        assert list(folder.iterdir()) == []
+    write_asec_processed_store(tables, output)
+    assert output.is_file()
+
+
 def test_write_never_replaces_a_pinned_census_archive(
     archive_2024, tmp_path, monkeypatch
 ) -> None:

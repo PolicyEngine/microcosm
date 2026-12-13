@@ -310,6 +310,10 @@ in the loader's order:
   files that publish it. For income year 2025 it is omitted, not zero-filled.
 - **`TAX_ID`.** `CENSUS_TAX_ID` keeps Census's tax unit, and `TAX_ID` is the
   constructed one.
+- **Dtypes.** Text columns are stored as object columns, as the loader stored
+  them. Every other column and index must have a NumPy dtype: the writer
+  refuses an extension dtype (a nullable Boolean, say) before it writes
+  anything.
 
 ### Tax units
 

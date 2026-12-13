@@ -1033,9 +1033,26 @@ def write_asec_processed_store(
 
     Text columns are written as ``object`` columns, as the loader wrote them:
     pandas 3 would store a column in its string dtype as a one-dimensional
-    block rather than the loader's two-dimensional object block.
+    block rather than the loader's two-dimensional object block. Every other
+    column, and every index, must already have a NumPy dtype, as the loader's
+    did; an extension dtype (a Frame's nullable Boolean, say) is refused
+    before anything is written.
     """
 
+    items = {key: _loader_text_columns(table) for key, table in tables.items()}
+    for key, table in items.items():
+        extension = [
+            str(name)
+            for name, dtype in table.dtypes.items()
+            if not isinstance(dtype, np.dtype)
+        ]
+        if not isinstance(table.index.dtype, np.dtype):
+            extension.append(f"index {table.index.name!r}")
+        if extension:
+            raise TypeError(
+                f"Table {key!r} has extension dtypes in {extension}; a processed "
+                "ASEC file holds NumPy-typed columns only, as the loader wrote."
+            )
     output = Path(path).expanduser()
     if output.exists():
         if not overwrite:
@@ -1056,11 +1073,10 @@ def write_asec_processed_store(
             # The loader stored text columns the same way: pickled object
             # arrays, which PyTables warns about.
             warnings.simplefilter("ignore", pd.errors.PerformanceWarning)
-            items = dict(tables.items())
             with pd.HDFStore(temporary, mode="w") as store:
                 for key in ASEC_PROCESSED_TABLE_KEYS:
                     if key in items:
-                        store.put(key, _loader_text_columns(items[key]), format="fixed")
+                        store.put(key, items[key], format="fixed")
         os.replace(temporary, output)
     finally:
         temporary.unlink(missing_ok=True)
