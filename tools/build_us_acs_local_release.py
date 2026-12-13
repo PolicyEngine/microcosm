@@ -347,12 +347,15 @@ from microcosm.build.us_runtime.hours_worked import (
     US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
 )
 from microcosm.build.us_runtime.household_batches import (
+    INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
     automatic_gc_suspended,
+    checked_batch_engine,
     collect_batch_garbage,
     collect_pass_garbage,
     household_batch_plan,
+    household_position_batches,
     select_households_by_position,
 )
 from microcosm.build.us_runtime.medicare_take_up import (
@@ -378,6 +381,10 @@ from microcosm.data import build_checks
 from microcosm.data.build_folder_manifests import (
     publication_commands,
     rewrite_release_dir,
+)
+from microcosm.data.compatibility_recertification import (
+    SOI_FILER_VARIABLE,
+    require_soi_filer_inputs,
 )
 from microcosm.data.contract import (
     US_EVIDENCE_RELEASE_ID,
@@ -2211,37 +2218,87 @@ def _needs_county_soi_support(args, geographies) -> bool:
     )
 
 
-#: Households per chunk of the AGI pass: the AGI's dependencies alone are
-#: light (the pre-R2 AGI check's chunk).
-AGI_PASS_HH_CHUNK = 100_000
+def _soi_agi_by_household(frame, simulation, period: int) -> np.ndarray:
+    """Mask each tax unit before the same household sum as the state SOI row."""
+
+    import build_us_fiscal_refresh_release as fiscal
+
+    ids = np.asarray(simulation.calculate("tax_unit_id", period))
+    if not np.array_equal(ids, frame.table("tax_unit")["tax_unit_id"].to_numpy()):
+        raise RuntimeError("The AGI pass's tax_unit_id order differs from the frame.")
+    filers = np.asarray(simulation.calculate(SOI_FILER_VARIABLE, period), dtype=bool)
+    agi = np.asarray(
+        simulation.calculate("adjusted_gross_income", period), dtype=np.float64
+    )
+    return fiscal._collapse_tax_unit(
+        agi * filers,
+        fiscal._tax_unit_to_household_positions(frame),
+        frame.n("household"),
+    )
 
 
 def _household_agi(
     frame,
     summary_path: Path,
     *,
-    hh_chunk: int = AGI_PASS_HH_CHUNK,
+    hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
+    batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
 ) -> np.ndarray:
     """Each household's AGI as the state SOI AGI row stores it, before the
     engine pass (microcosm#1661).
 
-    The household sum of ``adjusted_gross_income`` over its tax units, in the
-    household table's order, from the same input projection and reviewed-null
-    fill as :func:`materialize_chunked`, one household chunk at a time so no
-    second copy of the frame is held. Minimum support reads it to give a
-    county whose households all store an AGI of 0 households with an AGI. In
-    the build's year the AGI does not read a household's county, so the moves
-    that follow leave it unchanged.
+    Sum AGI over filed returns, including PTC-only filers (microcosm#1644).
+    Project and fill each chunk as in :func:`materialize_chunked` before
+    computing its batches, in household table order.
+
+    Minimum support uses these sums before moving households. The reviewed
+    local sales tax and refundable CTC paths through tax liability affect
+    units already required to file (acs_local_reviewed_fill_consumers.yaml,
+    lines 150–156 and 1035–1045). That does not rule out every change in
+    filing. If a move leaves a county SOI row empty, attach_surface refuses it.
     """
 
-    import build_us_fiscal_refresh_release as release_tool
-    from policyengine_us import CountryTaxBenefitSystem, Microsimulation
+    from policyengine_us import CountryTaxBenefitSystem
 
     from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
     engine = PolicyEngineUSEngine()
     system = CountryTaxBenefitSystem()
+    require_soi_filer_inputs(system, frame.table("tax_unit"))
+
+    def prepare(chunk):
+        projected, _held = project_input_only(chunk, period=period)
+        fill_reviewed_nulls(
+            projected,
+            summary_path,
+            manifest_path=None,
+            period=period,
+            engine=engine,
+            system=system,
+            quiet=True,
+        )
+        return projected
+
+    started = time.time()
+    agi = _chunked_soi_agi(
+        frame, period=period, hh_chunk=hh_chunk, batch=batch, prepare_chunk=prepare
+    )
+    log(
+        f"household AGI for county SOI support: {len(agi)} households, "
+        f"{int((agi.astype(np.float32) != 0).sum())} with a nonzero AGI "
+        f"({time.time() - started:.1f}s)"
+    )
+    return agi
+
+
+def _chunked_soi_agi(frame, *, period, hh_chunk, batch, prepare_chunk=None):
+    """Run bounded simulations for R2 or the pre-check's already filled frame."""
+    import build_us_fiscal_refresh_release as fiscal
+    from policyengine_us import Microsimulation
+
+    if min(hh_chunk, batch) <= 0:
+        raise ValueError("--hh-chunk and --batch must be positive for county SOI AGI.")
     household_ids = frame.table("household")["household_id"].to_numpy()
     n_households = len(household_ids)
     positions = pd.Index(household_ids)
@@ -2255,47 +2312,45 @@ def _household_agi(
             "person rows reference household ids absent from the household "
             "table; frame is invalid."
         )
-    if n_households > hh_chunk:
+    if n_households > min(hh_chunk, batch):
         assert_group_entities_nest_in_households(frame)
+        assert_medicaid_claiming_tax_units_local(frame, work="county SOI AGI")
     agi = np.zeros(n_households, dtype=np.float64)
-    started = time.time()
     for low in range(0, n_households, hh_chunk):
         high = min(low + hh_chunk, n_households)
         chunk = frame.select((person_position >= low) & (person_position < high))
-        projected, _held = project_input_only(chunk, period=period)
-        fill_reviewed_nulls(
-            projected,
-            summary_path,
-            manifest_path=None,
-            period=period,
-            engine=engine,
-            system=system,
-            quiet=True,
-        )
-        simulation = Microsimulation(
-            dataset=release_tool._dataset_from_frame(
-                projected, assert_no_formula_owned_columns=False, period_only=True
+        if prepare_chunk is not None:
+            chunk = prepare_chunk(chunk)
+        batches = tuple(household_position_batches(high - low, batch))
+        for number, rows in enumerate(batches, start=1):
+            part = (
+                chunk
+                if len(batches) == 1
+                else select_households_by_position(chunk, rows)
             )
-        )
-        got = np.asarray(simulation.calculate("household_id", period).values)
-        if not np.array_equal(got, household_ids[low:high]):
-            raise RuntimeError(
-                "The AGI pass's engine chunk does not carry its households in "
-                "frame order; refusing to place its AGI."
+            simulation = Microsimulation(
+                dataset=fiscal._dataset_from_frame(
+                    part, assert_no_formula_owned_columns=False, period_only=True
+                )
             )
-        agi[low:high] = np.asarray(
-            simulation.calculate(
-                "adjusted_gross_income", period, map_to="household"
-            ).values,
-            dtype=np.float64,
-        )
-        del simulation, projected, chunk
-        gc.collect()
-    log(
-        f"household AGI for county SOI support: {n_households} households, "
-        f"{int((agi.astype(np.float32) != 0).sum())} with a nonzero AGI "
-        f"({time.time() - started:.1f}s)"
-    )
+            with checked_batch_engine(
+                simulation,
+                refuse_population_aggregates=True,
+                batch=number,
+                batches=len(batches),
+                work="county SOI AGI",
+                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+            ):
+                got = np.asarray(simulation.calculate("household_id", period))
+                if not np.array_equal(got, household_ids[low + rows]):
+                    raise RuntimeError(
+                        "The AGI pass's household_id order differs from the frame."
+                    )
+                agi[low + rows] = _soi_agi_by_household(part, simulation, period)
+            del simulation, part
+            collect_batch_garbage()
+        del chunk
+        collect_pass_garbage()
     return agi
 
 
@@ -2874,8 +2929,8 @@ def prepare_materialize_chunks(
     base_frame,
     specs,
     *,
-    hh_chunk: int = 40_000,
-    batch: int = 5_000,
+    hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
+    batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
@@ -2989,8 +3044,8 @@ def materialize_chunked(
     base_frame,
     specs,
     *,
-    hh_chunk: int = 40_000,
-    batch: int = 5_000,
+    hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
+    batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
@@ -5307,7 +5362,9 @@ def do_materialize(args) -> None:
     # surface, a county whose households all store an AGI of 0 gets
     # households with an AGI too (microcosm#1661), so the AGI comes first.
     household_agi = (
-        _household_agi(frame, summary_path, period=PERIOD)
+        _household_agi(
+            frame, summary_path, period=PERIOD, hh_chunk=args.hh_chunk, batch=args.batch
+        )
         if _needs_county_soi_support(args, geographies)
         else None
     )
@@ -12001,11 +12058,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--batch", type=int, default=5_000)
+    parser.add_argument(
+        "--batch", type=int, default=county_surface.DEFAULT_MATERIALIZE_BATCH
+    )
     parser.add_argument(
         "--hh-chunk",
         type=int,
-        default=40_000,
+        default=county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
         help=(
             "Households per engine chunk; bounds the pe-core calc-cache "
             "closure (the 1.6M single-shot jetsam class)."

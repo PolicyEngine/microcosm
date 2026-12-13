@@ -278,3 +278,85 @@ def test_batch_scorer_scores_cms_aca_outlays_and_recipients_matching_release_too
     assert recipients == pytest.approx(20.0)
     assert outlays == pytest.approx(release_outlays)
     assert recipients == pytest.approx(release_recipients)
+
+
+@pytest.mark.parametrize(
+    "missing", [None, "files_return_for_aca_ptc", "would_file_taxes_voluntarily"]
+)
+def test_drift_masks_only_soi_rows_to_filers(recertification_tool, missing):
+    from dataclasses import asdict
+
+    from test_support.microcosm_build.us_batched_target_materialization import (
+        _nested_frame,
+        _soi,
+    )
+
+    frame = _nested_frame()
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["household"] = tables["household"].assign(
+        household_weight=frame.weights_for("household").values
+    )
+    units = tables["tax_unit"]
+    if missing == "would_file_taxes_voluntarily":
+        tables["tax_unit"] = units.drop(columns=missing)
+    ids = units.tax_unit_id.to_numpy()
+    arrays = {
+        **{
+            f"{entity}_id": table[f"{entity}_id"].to_numpy()
+            for entity, table in tables.items()
+        },
+        "adjusted_gross_income": ids,
+        "files_return_for_aca_ptc": np.isin(ids, [11, 20]),
+        "tax_unit_itemizes": np.isin(ids, [10, 11]),
+    }
+    variables = {
+        name: SimpleNamespace(entity=SimpleNamespace(key="tax_unit"))
+        for name in arrays
+        if name != missing
+    }
+    simulation = SimpleNamespace(
+        tax_benefit_system=SimpleNamespace(variables=variables),
+        calculate=lambda name, period: arrays[name],
+    )
+    scorer = recertification_tool._BatchScorer(simulation, tables)
+    headline = next(
+        m
+        for m in recert.HEADLINE_METRICS
+        if m.metric_id == "adjusted_gross_income_total"
+    )
+    assert (
+        scorer.total(asdict(headline))
+        == 10 + 11 + 2 * 20 + 3 * 30 + 4 * (40 + 41 + 42) + 5 * 50
+    )
+
+    def score(*, filers_only=True, **filters):
+        spec = _soi(
+            "agi",
+            "adjusted_gross_income",
+            materializer="irs_soi_slice",
+            base_variable="adjusted_gross_income",
+            **filters,
+        )
+        metric = recert._soi_row_metric(
+            {"name": spec.name, "metadata": spec.metadata},
+            None,
+            filers_only=filers_only,
+        )
+        return scorer.total(asdict(metric))
+
+    assert score(filers_only=False) == scorer.total(asdict(headline))
+    if missing:
+        with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
+            score()
+    else:
+        # Nonfiler 10 shares a household and itemizes alongside filer 11.
+        assert score() == 11 + 2 * 20
+        assert score(measure_mode="indicator_sum") == 1 + 2
+        assert score(itemized_only="true") == 11
+
+
+def test_filer_mask_refuses_a_non_tax_unit_metric():
+    with pytest.raises(ValueError, match="tax_unit"):
+        recert.mask_soi_metric(
+            {"filers_only": True, "entity": "person"}, np.ones(1), None, {}
+        )

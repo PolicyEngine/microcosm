@@ -436,6 +436,10 @@ inside a method's output is not a harness error. That includes:
 - Each log is the platform's `math.log`, taken to be within four units of
   2**−43, the last place of a log near its largest magnitude (`_LOG_ERROR`).
   The tolerance tests allow for that (`_LOG_ERROR`, `_GROWTH_ERROR`).
+- The survey reader stores each raw household weight w as w ×
+  `ASEC_WEIGHT_SCALE` (the float nearest 0.01), times a pool scale that is
+  exactly 1 for one year, rounded once. That is within 1.19 parts in 2**53 of
+  w/100. The frame stores that weight.
 
 **What the harness refuses.** A method's arithmetic that leaves the float's
 range is refused by name, as before:
@@ -560,10 +564,16 @@ Notes:
   2025 figures is inferred, not measured.
 - What is not covered: SSA's Annual Statistical Supplement (Table 5.A1,
   [2025 edition](https://www.ssa.gov/policy/docs/statcomps/supplement/2025/5a.html))
-  publishes December beneficiaries and average benefits by type. It is not
-  captured here, and the snapshot stands in for it; that the two agree is
-  inferred, not checked. SOI covers wages only; another Table 1.4 measure
-  needs a quantity and a frame column for it.
+  publishes December beneficiaries and average benefits by type. Its Table
+  5.A1.1 (retired workers by single age) is captured for the engine-free G
+  test (`docs/static-aging-social-security-rows.md`); no backcast row reads
+  the supplement, and the snapshot stands in for its by-type totals. One
+  test checks that the two agree for retired workers in December 2024: the
+  count at the snapshot's published precision (thousands) and the average
+  benefit exactly (`test_table_5a11_reads_all_retired_workers_by_single_age`).
+  For every other type and month, that they agree is inferred, not checked.
+  SOI covers wages only; another Table 1.4 measure needs a quantity and a
+  frame column for it.
 - The Chronicle SOI facts are not committed captures: the run reads the
   pinned feed file and checks its digest.
 
@@ -686,13 +696,18 @@ The planned gate:
   which ignores the shift in age structure. If it passes, the
   test cannot tell methods apart. The synthetic tests show the pattern.
 - Cells, statistic, pass rule and tolerances are registered and reviewed
-  before the first scored run. Tolerances come from the survey's own sampling
-  error.
+  before the scored run that gates a method. Tolerances come from the
+  survey's own sampling error.
 
-Not built yet: a CPS ASEC frame reader for those years, a rate metric, and
-the registered statistic, tolerances and negative-control check. The harness
-reports mean and maximum absolute log growth error by metric, per method and
-on common rows; the registration chooses among them before any run.
+The draft registration specifies the statistic, absolute log growth error,
+and compares methods with the harness's `common_summary()`: the mean and
+maximum by metric over the rows every method holds out. Not built yet: the
+tolerances, the negative-control check, a rate metric, and the scored run that
+gates a method. The reader for one CPS ASEC year (`read_asec_year_frame` in
+`us_runtime/survey_backcast.py`) and the inputs and actuals it measures are
+tested on synthetic files. Two checking runs also read the pinned files for
+income years 2022, 2023 and 2025 and refused none; the registration's opening
+says what each did.
 
 ## Older Microcosm bases
 

@@ -51,6 +51,7 @@ def _household(serialno: str, persons: int, **overrides: object) -> dict:
         "NP": persons,
         "ADJHSG": 1_000_000,
         "TEN": 3,
+        "BDSP": 2,
         "RNTP": 1_000,
         "GRNTP": 1_200,
         "TAXAMT": None,
@@ -106,7 +107,9 @@ def _person(serialno: str, sporder: int, relationship: int, **overrides) -> dict
 _HOUSEHOLDS = [
     _household("A", 3, WGTP=10, FS=1),
     _household("B", 2, WGTP=20, FS=2),
-    _household("C", 1, WGTP=0, TYPEHUGQ=3, TEN=None, RNTP=None, GRNTP=None, FS=None),
+    _household(
+        "C", 1, WGTP=0, TYPEHUGQ=3, TEN=None, BDSP=None, RNTP=None, GRNTP=None, FS=None
+    ),
     _household("D", 3, WGTP=30, FS=1),
     _household("E", 1, WGTP=40, FS=2),
     _household("F", 2, WGTP=50, FS=1),
@@ -829,9 +832,11 @@ def test_gate_requires_origin_tags_and_readable_sources(pooled, anchored) -> Non
 # Results are built without copying the input frame's tables (2.2 · 5).
 
 #: ``frame_contents_sha256`` of the anchored fixture, measured before the
-#: anchor stopped copying every table.
+#: anchor stopped copying every table. microcosm#2052 maps the ACS bedroom
+#: count onto the fixture's households, which moves it; main's code, which
+#: copies every table, gives the same value.
 _ANCHORED_RESULT_SHA256 = (
-    "24bbdd8490d02b17073cb2e1cba47f8594795cf6e62955ee0951b5a0e3f3446c"
+    "2840e01f84fdf04e4a82b4bb080590e68778aa8f6811dafdcc0fa14cdd098447"
 )
 
 

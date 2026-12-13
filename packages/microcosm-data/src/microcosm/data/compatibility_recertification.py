@@ -1627,8 +1627,9 @@ class DriftMetric:
     APTC recipients). ``entity = "household_members"`` sums a person or group
     variable over each household, as the release tool's
     ``policyengine_variable`` rows do. ``itemizers_only`` masks by
-    ``tax_unit_itemizes``. The weight is the H5's household weight of the
-    unit's household, so both engines weigh the same rows identically.
+    ``tax_unit_itemizes``. SOI rows set ``filers_only`` for parents built
+    on filed returns, including PTC-only filers (#1644). Both engines use the
+    household weight in the H5 for each unit.
     """
 
     metric_id: str
@@ -1639,6 +1640,7 @@ class DriftMetric:
     unit: str
     combine: str = "add"
     itemizers_only: bool = False
+    filers_only: bool = False
     batching: str = BATCHING_HOUSEHOLD
     requirement_id: str | None = None
     target_name: str | None = None
@@ -1774,11 +1776,18 @@ HEADLINE_METRICS = (
     ),
 )
 
-#: The SOI ``source_variable`` names the release tool scores by identity, by
-#: negative-part magnitude, or as ``max(value, 0)``; every other one by its
-#: positive part. The release tool's ``_signed_component`` is
-#: :func:`signed_component`.
-_SIGNED_IDENTITY = frozenset({"adjusted_gross_income", "rent_and_royalty_net_income"})
+#: Historic Table 2 and the district file net losses against income and
+#: count every nonzero tax-unit total on these lines (microcosm#1228).
+SOI_NET_INCOME_LESS_LOSS_VARIABLES = frozenset(
+    {
+        "business_net_income_less_loss",
+        "partnership_and_s_corp_net_income_less_loss",
+        "rent_and_royalty_net_income_less_loss",
+    }
+)
+_SIGNED_IDENTITY = SOI_NET_INCOME_LESS_LOSS_VARIABLES | {"adjusted_gross_income"}
+#: Table 1.4 loss legs take the magnitude of the negative part. Its rental
+#: income leg takes the positive part, like the other income legs.
 _LOSS_SOURCES = frozenset(
     {
         "business_net_losses",
@@ -1805,11 +1814,49 @@ def signed_component(values, source_variable: str):
     return np.maximum(values, 0.0)
 
 
-def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric | None:
+# This engine flag also includes units that file only for a positive ACA
+# premium tax credit. The target-frame materializer first masked SOI at v14.
+SOI_FILER_VARIABLE = "files_return_for_aca_ptc"
+SOI_FILER_MATERIALIZER_VERSION = 14
+
+
+def require_soi_filer_inputs(system, tax_units) -> None:
+    """Refuse an engine or table that cannot reproduce the SOI population."""
+
+    if SOI_FILER_VARIABLE not in system.variables:
+        raise RuntimeError(
+            f"IRS SOI targets require the engine variable {SOI_FILER_VARIABLE} "
+            "(microcosm#1644)."
+        )
+    if "would_file_taxes_voluntarily" not in tax_units.columns:
+        raise RuntimeError(
+            "IRS SOI targets require would_file_taxes_voluntarily in the "
+            "tax_unit table (microcosm#1644)."
+        )
+
+
+def mask_soi_metric(metric, values, simulation, tables):
+    """Apply the release's filer restriction before weighting a drift row."""
+
+    if not metric["filers_only"]:
+        return values
+    if metric["entity"] != "tax_unit":
+        raise ValueError("A filers_only SOI metric must use the tax_unit entity.")
+
+    import numpy as np
+
+    require_soi_filer_inputs(simulation.tax_benefit_system, tables["tax_unit"])
+    filers = simulation.calculate(SOI_FILER_VARIABLE, SCORING_PERIOD)
+    return values * np.asarray(filers, dtype=bool)
+
+
+def _soi_row_metric(
+    target: Mapping, requirement_id: str | None, *, filers_only: bool
+) -> DriftMetric | None:
     """A national, all-AGI, all-status SOI or SSA row as a metric, else ``None``.
 
     Only the rows whose release-tool materialization this module reproduces
-    are scored: the SOI slice on the national all-returns population (no state,
+    are scored: the SOI slice on the parent's national population (no state,
     district, filing-status, AGI-band, child-count, positive-EITC or
     taxable-only filter, no ledger filters other than the trivial ones), and
     the plain-sum ``policyengine_variable`` rows.
@@ -1908,6 +1955,7 @@ def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric 
         "count" if mode == "indicator_sum" else "usd",
         combine=combine,
         itemizers_only=metadata.get("itemized_only") == "true",
+        filers_only=filers_only,
         requirement_id=requirement_id,
         target_name=name,
         source_variable=source_variable,
@@ -1917,8 +1965,8 @@ def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric 
 def drift_metric_definitions(calibration_diagnostics: Mapping) -> dict:
     """Every scored metric, derived from the parent's diagnostics and this module.
 
-    Returns ``{"metrics": [...], "unscored_critical_rows": [...]}``. The
-    metrics are :data:`HEADLINE_METRICS` plus one per national row of the 18
+    ``soi_population`` records which units enter the SOI rows. The metrics
+    are :data:`HEADLINE_METRICS` plus one per national row of the 18
     exact critical requirements and of the SOI Table 1.4 dollar blanket that
     :func:`_soi_row_metric` reproduces. A critical row it cannot reproduce is
     listed, and :func:`combine_drift` refuses a drift that leaves one of the 18
@@ -1932,6 +1980,13 @@ def drift_metric_definitions(calibration_diagnostics: Mapping) -> dict:
         is_congressional_district_target,
     )
 
+    # Read the parent's compilation receipt, never the scoring engine's
+    # vintage or the unrelated base-pool materializer. Older parents carried
+    # only the checkpoint digest and summed over every tax unit.
+    build = _mapping(calibration_diagnostics.get("build"))
+    compilation = _mapping(build.get("target_compilation"))
+    version = compilation.get("materializer_version", 0)
+    filers_only = version >= SOI_FILER_MATERIALIZER_VERSION
     metrics = list(HEADLINE_METRICS)
     unscored = []
     seen = set()
@@ -1959,7 +2014,9 @@ def drift_metric_definitions(calibration_diagnostics: Mapping) -> dict:
         if requirement is None:
             continue
         seen.add(name)
-        metric = _soi_row_metric(target, requirement.requirement_id)
+        metric = _soi_row_metric(
+            target, requirement.requirement_id, filers_only=filers_only
+        )
         if metric is None:
             unscored.append(
                 {"target_name": name, "requirement_id": requirement.requirement_id}
@@ -1967,6 +2024,7 @@ def drift_metric_definitions(calibration_diagnostics: Mapping) -> dict:
             continue
         metrics.append(metric)
     return {
+        "soi_population": SOI_FILER_VARIABLE if filers_only else "all_tax_units",
         "metrics": [asdict(metric) for metric in metrics],
         "unscored_critical_rows": unscored,
     }
@@ -2259,6 +2317,7 @@ def combine_drift(
         "kind": DRIFT_KIND,
         "dataset_sha256": dataset_sha256,
         "metric_definitions_sha256": canonical_sha256(definitions),
+        "soi_population": definitions["soi_population"],
         "unscored_critical_rows": definitions["unscored_critical_rows"],
         "newly_read_columns": sorted(newly_read_columns),
         "rows": rows,
