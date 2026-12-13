@@ -133,8 +133,10 @@ which the one call over the SOI levels runs (`_state_agi_band_partitions`;
   per-state HT2 AGI record sets (`irs_soi.<ty>.historic_table_2.state_agi.<st>`),
   all filing statuses, bands from
   `US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND` ($100,000) up. SOI counts and
-  amounts include only tax units for which `tax_unit_is_filer` is true
-  (microcosm#1644). The state floor and the national size-of-AGI floor
+  amounts use `files_return_for_aca_ptc` (microcosm#1644). This includes
+  units that file only to claim a positive ACA premium tax credit. Taking
+  up coverage with a zero credit does not by itself count as filing.
+  The state floor and the national size-of-AGI floor
   (microcosm#958) stay in place until we measure a build with the filer mask.
   The HT2 `us` rows never qualify. Table 1.1 supplies the national AGI shape.
 - **The value.** `control x band / partition`. The partition is the sum of

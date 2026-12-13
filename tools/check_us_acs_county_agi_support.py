@@ -17,9 +17,10 @@ It computes the value R2 stores, with R2's own functions and the engine:
   (``_load_staging_frame``), holds back the formula-owned columns
   (``project_input_only``) and fills the reviewed nulls with the engine
   defaults (``fill_reviewed_nulls``, which refuses what R2 refuses).
-- It builds each household chunk's policyengine-us dataset as R2's engine
-  pass does (``_dataset_from_frame``). The state SOI row sums each household's
-  ``adjusted_gross_income`` over units with ``tax_unit_is_filer`` (microcosm#1644).
+- It runs simulations of at most ``--batch`` households within each
+  ``--hh-chunk`` chunk. The state SOI row sums each household's
+  ``adjusted_gross_income`` over units with ``files_return_for_aca_ptc``,
+  including returns filed only for a positive premium tax credit (#1644).
   A household with income but no return contributes zero.
 - The engine counts only the positive income sources of a tax unit's head
   and spouse (``irs_gross_income``), and only an adult can be a head or a
@@ -39,10 +40,9 @@ It computes the value R2 stores, with R2's own functions and the engine:
   from the ladder, as R2 does.
 - A county is **at risk** when it has households but none with a nonzero AGI
   as R2 stores it (float32). A nonzero stored AGI also implies a return.
-- R2's ``check_support`` (materialize, after the staging load and the
-  SSI/Medicaid pre-pass, before its engine pass) refuses the run when a
-  household names a county outside
-  the ladder or a ladder county has no household-universe record after the
+- R2's ``check_support`` runs after take-up and before the main engine pass.
+  It refuses the run when a household names a county outside the ladder
+  or a ladder county has no household-universe record after the
   minimum-support moves. With ``--puma-ladder`` the check lists both
   (``counties_outside_ladder``, ``unsupported_counties``) with R2's set
   rules, and, as R2 does, moves no household when a county is outside the
@@ -96,8 +96,9 @@ if str(_TOOLS) not in sys.path:
 import check_us_acs_local_reviewed_fills as reviewed_fills  # noqa: E402
 import us_acs_local_county_surface as county_surface  # noqa: E402
 
-from microcosm.build.us_runtime.household_batches import (  # noqa: E402
-    assert_group_entities_nest_in_households,
+from microcosm.data.compatibility_recertification import (  # noqa: E402
+    SOI_FILER_VARIABLE,
+    require_soi_filer_inputs,
 )
 from microcosm.frame import Frame  # noqa: E402
 
@@ -109,7 +110,8 @@ EXIT_AT_RISK = 2
 #: R2's ``check_support`` refuses the run, before its engine pass.
 EXIT_R2_REFUSES = 3
 #: Households per engine chunk for AGI and the filing decision.
-DEFAULT_HH_CHUNK = 100_000
+DEFAULT_HH_CHUNK = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK
+DEFAULT_BATCH = county_surface.DEFAULT_MATERIALIZE_BATCH
 _RELEASE_TOOL = _TOOLS / "build_us_acs_local_release.py"
 
 
@@ -239,7 +241,7 @@ def agi_engine_inputs(
     """
 
     return _engine_inputs(
-        index, (AGI_VARIABLE, "tax_unit_is_filer"), period, system=system
+        index, (AGI_VARIABLE, SOI_FILER_VARIABLE), period, system=system
     )
 
 
@@ -346,7 +348,7 @@ def hold_back_null_runtime_columns(
         tables[entity] = table
     if refused:
         raise SystemExit(
-            f"Null never-default-filled column(s) the SOI AGI check requires: {'; '.join(refused)}."
+            f"Cannot check county SOI support with these unresolved nulls: {'; '.join(refused)}."
         )
     if not held:
         return frame, held
@@ -364,6 +366,7 @@ def household_agi(
     release: Any,
     period: int | None = None,
     hh_chunk: int = DEFAULT_HH_CHUNK,
+    batch: int = DEFAULT_BATCH,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Each household's AGI as R2's SOI materializer stores it.
 
@@ -372,10 +375,8 @@ def household_agi(
     R2's module (``_release_tool()``).
     """
 
-    import build_us_fiscal_refresh_release as fiscal
-    from policyengine_us import CountryTaxBenefitSystem, Microsimulation
+    from policyengine_us import CountryTaxBenefitSystem
 
-    from microcosm.data.compatibility_recertification import require_soi_filer_inputs
     from microcosm.frame.adapters.policyengine_us import (
         PolicyEngineUSVariableMetadataIndex,
     )
@@ -398,47 +399,17 @@ def household_agi(
     fills, drift = release.fill_reviewed_nulls(
         projected, summary_path, manifest_path=None, period=period, system=system
     )
-    household_ids = projected.table("household")["household_id"].to_numpy()
-    n_households = len(household_ids)
-    positions = pd.Index(household_ids)
-    if not positions.is_unique:
-        raise ValueError("Household ids must be unique.")
-    person_position = positions.get_indexer(
-        projected.table("person")["person_household_id"].to_numpy()
+    agi = release._chunked_soi_agi(
+        projected, period=period, hh_chunk=hh_chunk, batch=batch
     )
-    if (person_position < 0).any():
-        raise ValueError("Persons name households the household table lacks.")
-    if n_households > hh_chunk:
-        # A chunk keeps every group its persons reference, so a group across
-        # two chunks would be simulated twice, each time in part.
-        assert_group_entities_nest_in_households(projected)
-    agi = np.zeros(n_households, dtype=np.float64)
-    chunks = 0
-    for low in range(0, n_households, hh_chunk):
-        high = min(low + hh_chunk, n_households)
-        chunk = projected.select((person_position >= low) & (person_position < high))
-        simulation = Microsimulation(
-            dataset=fiscal._dataset_from_frame(
-                chunk, assert_no_formula_owned_columns=False, period_only=True
-            )
-        )
-        got = np.asarray(simulation.calculate("household_id", period).values)
-        if not np.array_equal(got, household_ids[low:high]):
-            raise RuntimeError(
-                f"Engine chunk {chunks} does not carry its households in frame "
-                "order; refusing to place its AGI."
-            )
-        agi[low:high] = release._soi_agi_by_household(chunk, simulation, period)
-        chunks += 1
-        del simulation, chunk
-        gc.collect()
     return agi, {
         "variable": AGI_VARIABLE,
         "aggregation": "household sum over filing tax units",
         "period": period,
         "engine_version": release._installed_engine_version(),
         "households_per_chunk": int(hh_chunk),
-        "chunks": chunks,
+        "households_per_batch": int(batch),
+        "chunks": (len(agi) + hh_chunk - 1) // hh_chunk,
         "formula_owned_columns_held_back": sum(len(c) for c in formula_owned.values()),
         "null_runtime_columns_held_back": held,
         "agi_engine_inputs": len(agi_inputs),
@@ -576,15 +547,28 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=f"Households per engine chunk (default {DEFAULT_HH_CHUNK:,}).",
     )
     parser.add_argument(
+        "--batch",
+        type=int,
+        default=DEFAULT_BATCH,
+        help=f"Maximum households per AGI simulation (default {DEFAULT_BATCH:,}).",
+    )
+    parser.add_argument(
         "--feed",
         type=Path,
         help="R2 ledger feed to fill staging take-up inputs before checking AGI.",
     )
     parser.add_argument(
-        "--seed", type=int, default=0, help="R2 build seed for take-up (default 0)."
+        "--seed", type=int, help="R2 build seed for take-up (default 0)."
     )
     parser.add_argument("--out", type=Path, help="JSON report path.")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.seed is not None and args.feed is None:
+        parser.error("--seed requires --feed")
+    if args.seed is None:
+        args.seed = 0
+    if min(args.batch, args.hh_chunk) <= 0:
+        parser.error("--batch and --hh-chunk must be positive")
+    return args
 
 
 def ladder_support(
@@ -657,7 +641,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     release = _release_tool()
     frame = release._load_staging_frame(args.h5)
+    feed_sha256 = None
     if args.feed is not None:
+        feed_sha256 = release._sha256(args.feed)
         # As in R2, assign take-up on the whole frame before the AGI chunks.
         compiled = release._compiled_fiscal_registry(args.feed)
         ssi_medicaid = release.acs_local_ssi_medicaid_take_up_targets(
@@ -682,7 +668,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     households = frame.table("household")
     agi, engine = household_agi(
-        frame, summary_path, release=release, hh_chunk=args.hh_chunk
+        frame, summary_path, release=release, hh_chunk=args.hh_chunk, batch=args.batch
     )
     del frame
     gc.collect()
@@ -712,6 +698,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "staging_summary": str(summary_path),
             "agi_engine": engine,
             "feed": str(args.feed) if args.feed is not None else None,
+            "feed_sha256": feed_sha256,
             "seed": args.seed if args.feed is not None else None,
             "minimum_support": (
                 None

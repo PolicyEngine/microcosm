@@ -131,6 +131,7 @@ def test_filer_agi_cannot_hold_back_any_stage_fill() -> None:
         "self_employed_health_insurance_plan_business",
     }
     assert form_7206 <= inputs - gapped
+    assert "takes_up_aca_if_eligible" in inputs
     assert "would_file_taxes_voluntarily" in inputs
     assert stage_filled
     assert stage_filled <= inputs
@@ -230,7 +231,7 @@ def test_filer_agi_computes_no_population_aggregate_in_r2_s_year() -> None:
         }
     )
     simulation.trace = True
-    simulation.calculate("tax_unit_is_filer", year)
+    simulation.calculate("files_return_for_aca_ptc", year)
     simulation.calculate(check.AGI_VARIABLE, year)
     computed: set[str] = set()
     nodes = list(simulation.tracer.trees)
@@ -240,7 +241,7 @@ def test_filer_agi_computes_no_population_aggregate_in_r2_s_year() -> None:
         nodes.extend(node.children)
 
     assert check.AGI_VARIABLE in computed
-    assert "tax_unit_is_filer" in computed
+    assert "files_return_for_aca_ptc" in computed
     assert computed.isdisjoint(_load_builder_module().US_POPULATION_AGGREGATE_VARIABLES)
 
 
@@ -441,11 +442,12 @@ def test_household_agi_counts_only_heads_and_spouses_as_the_soi_row_does(
     )
 
     agi, receipt = check.household_agi(
-        _frame(with_nulls=True), summary, release=release, hh_chunk=2
+        _frame(with_nulls=True), summary, release=release, hh_chunk=2, batch=1
     )
 
     np.testing.assert_array_equal(agi, _EXPECTED_AGI)
     assert receipt["chunks"] == 3
+    assert receipt["households_per_batch"] == 1
     assert receipt["reviewed_fill_columns"] == 1
     assert receipt["null_runtime_columns_held_back"] == {}
 
@@ -491,7 +493,7 @@ def test_r2s_own_agi_pass_stores_the_soi_rows_agi(tmp_path) -> None:
 
 
 @pytest.mark.parametrize(
-    "missing", ["tax_unit_is_filer", "would_file_taxes_voluntarily"]
+    "missing", ["files_return_for_aca_ptc", "would_file_taxes_voluntarily"]
 )
 def test_both_agi_passes_require_filer_inputs(tmp_path, monkeypatch, missing):
     import policyengine_us
@@ -499,7 +501,7 @@ def test_both_agi_passes_require_filer_inputs(tmp_path, monkeypatch, missing):
     check = _check()
     release = check._release_tool()
     frame = _frame(with_nulls=False)
-    if missing == "tax_unit_is_filer":
+    if missing == "files_return_for_aca_ptc":
         system = policyengine_us.CountryTaxBenefitSystem()
         monkeypatch.delitem(system.variables, missing)
         monkeypatch.setattr(policyengine_us, "CountryTaxBenefitSystem", lambda: system)
@@ -513,3 +515,37 @@ def test_both_agi_passes_require_filer_inputs(tmp_path, monkeypatch, missing):
         release._household_agi(frame, summary)
     with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
         check.household_agi(frame, summary, release=release)
+
+
+def test_soi_counts_a_ptc_only_return_but_not_zero_credit_take_up():
+    from policyengine_us import Microsimulation
+
+    builder = _load_builder_module()
+    frame = _frame(with_nulls=False)
+    frame = frame.select(frame.table("person").person_household_id.isin([2, 3]))
+    frame = frame.with_columns(
+        "person",
+        employment_income_before_lsr=np.zeros(3),
+        taxable_interest_income=[200.0, 100.0, 0.0],
+    ).with_columns("tax_unit", takes_up_aca_if_eligible=[True, True])
+    sim = Microsimulation(dataset=builder._dataset_from_frame(frame, period_only=True))
+    # Isolate the filing decision from the premium schedule.
+    sim.set_input("aca_ptc_before_filing_gate", builder.PERIOD, np.array([500.0, 0.0]))
+    np.testing.assert_array_equal(
+        sim.calculate("tax_unit_is_filer", builder.PERIOD), [False, False]
+    )
+    np.testing.assert_array_equal(
+        sim.calculate("effective_takes_up_aca", builder.PERIOD), [True, True]
+    )
+    rows = builder._base_simulation_household_columns(
+        frame,
+        (_soi("returns", "count"), _soi("agi", "adjusted_gross_income")),
+        simulation=sim,
+        system=sim.tax_benefit_system,
+    )
+    np.testing.assert_array_equal(rows["returns"], [1, 0])
+    np.testing.assert_array_equal(rows["agi"], [200.0, 0.0])
+    np.testing.assert_array_equal(
+        _check()._release_tool()._soi_agi_by_household(frame, sim, builder.PERIOD),
+        rows["agi"],
+    )

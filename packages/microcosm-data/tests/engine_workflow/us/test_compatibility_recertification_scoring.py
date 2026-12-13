@@ -64,6 +64,9 @@ def _write_h5(path):
         "tax_unit": pd.DataFrame(
             {
                 "tax_unit_id": [1, 2, 3, 4],
+                # Unit 2 files voluntarily on Social Security alone.
+                "would_file_taxes_voluntarily": [False, True, False, False],
+                "takes_up_aca_if_eligible": [False, False, True, False],
                 "filing_status_input": ["JOINT", "SINGLE", "SINGLE", "SINGLE"],
             }
         ),
@@ -118,7 +121,10 @@ def scorable(tmp_path, monkeypatch):
         json.dumps(
             {
                 "targets": targets,
-                "build": {"post_export_scoring": {"spm": {"geography_kind": "county"}}},
+                "build": {
+                    "target_compilation": {"materializer_version": 14},
+                    "post_export_scoring": {"spm": {"geography_kind": "county"}},
+                },
             }
         )
     )

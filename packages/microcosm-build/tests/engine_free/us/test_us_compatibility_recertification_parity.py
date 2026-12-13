@@ -281,7 +281,7 @@ def test_batch_scorer_scores_cms_aca_outlays_and_recipients_matching_release_too
 
 
 @pytest.mark.parametrize(
-    "missing", [None, "tax_unit_is_filer", "would_file_taxes_voluntarily"]
+    "missing", [None, "files_return_for_aca_ptc", "would_file_taxes_voluntarily"]
 )
 def test_drift_masks_only_soi_rows_to_filers(recertification_tool, missing):
     from dataclasses import asdict
@@ -306,7 +306,7 @@ def test_drift_masks_only_soi_rows_to_filers(recertification_tool, missing):
             for entity, table in tables.items()
         },
         "adjusted_gross_income": ids,
-        "tax_unit_is_filer": np.isin(ids, [11, 20]),
+        "files_return_for_aca_ptc": np.isin(ids, [11, 20]),
         "tax_unit_itemizes": np.isin(ids, [10, 11]),
     }
     variables = {
@@ -329,7 +329,7 @@ def test_drift_masks_only_soi_rows_to_filers(recertification_tool, missing):
         == 10 + 11 + 2 * 20 + 3 * 30 + 4 * (40 + 41 + 42) + 5 * 50
     )
 
-    def score(**filters):
+    def score(*, filers_only=True, **filters):
         spec = _soi(
             "agi",
             "adjusted_gross_income",
@@ -338,10 +338,13 @@ def test_drift_masks_only_soi_rows_to_filers(recertification_tool, missing):
             **filters,
         )
         metric = recert._soi_row_metric(
-            {"name": spec.name, "metadata": spec.metadata}, None
+            {"name": spec.name, "metadata": spec.metadata},
+            None,
+            filers_only=filers_only,
         )
         return scorer.total(asdict(metric))
 
+    assert score(filers_only=False) == scorer.total(asdict(headline))
     if missing:
         with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
             score()
@@ -350,3 +353,10 @@ def test_drift_masks_only_soi_rows_to_filers(recertification_tool, missing):
         assert score() == 11 + 2 * 20
         assert score(measure_mode="indicator_sum") == 1 + 2
         assert score(itemized_only="true") == 11
+
+
+def test_filer_mask_refuses_a_non_tax_unit_metric():
+    with pytest.raises(ValueError, match="tax_unit"):
+        recert.mask_soi_metric(
+            {"filers_only": True, "entity": "person"}, np.ones(1), None, {}
+        )

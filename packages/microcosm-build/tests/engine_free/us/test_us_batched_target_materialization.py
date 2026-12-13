@@ -21,7 +21,7 @@ def test_soi_filers_only_across_household_batches(monkeypatch) -> None:
     )
 
     def record_value(variable, record_id):
-        if variable == "tax_unit_is_filer":
+        if variable == "files_return_for_aca_ptc":
             return record_id in (required, credit, voluntary)
         if variable == "adjusted_gross_income":
             return record_id * 1_000.0
@@ -50,16 +50,16 @@ def test_soi_filers_only_across_household_batches(monkeypatch) -> None:
     batched, batch_ledger = materialize(2)
     pd.testing.assert_frame_equal(batched, whole, check_exact=True)
     for simulation in whole_ledger.simulations + batch_ledger.simulations:
-        assert simulation.known["tax_unit_is_filer"] == [str(builder.PERIOD)]
+        assert simulation.known["files_return_for_aca_ptc"] == [str(builder.PERIOD)]
 
 
 @pytest.mark.parametrize(
-    "missing", ["tax_unit_is_filer", "would_file_taxes_voluntarily"]
+    "missing", ["files_return_for_aca_ptc", "would_file_taxes_voluntarily"]
 )
 def test_soi_filers_require_engine_and_input(monkeypatch, missing) -> None:
     builder = _load_builder_module()
     frame = _nested_frame()
-    if missing == "tax_unit_is_filer":
+    if missing == "files_return_for_aca_ptc":
         monkeypatch.delitem(_VARIABLE_ENTITIES, missing)
     else:
         frame = frame.replace_tables(
@@ -702,6 +702,7 @@ def test_checkpoint_round_trip_keeps_the_batching_receipt(
         target_frame_checkpoint_build_commit="a" * 40,
         maximum_microsim_batch_size=2,
     )
+    assert compilation["materializer_version"] == identity["materializer_version"]
     assert compilation["target_frame_checkpoint"]["status"] == "miss_written"
     receipt = compilation["target_materialization_batching"]
     assert receipt["batches"] == 3
@@ -714,6 +715,9 @@ def test_checkpoint_round_trip_keeps_the_batching_receipt(
         target_frame_checkpoint_identity=identity,
         target_frame_checkpoint_build_commit="b" * 40,
         maximum_microsim_batch_size=2,
+    )
+    assert (
+        reloaded_compilation["materializer_version"] == identity["materializer_version"]
     )
     checkpoint = reloaded_compilation["target_frame_checkpoint"]
     assert checkpoint["status"] == "hit"

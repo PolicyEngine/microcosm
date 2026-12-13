@@ -51,7 +51,7 @@ _VARIABLE_ENTITIES = {
     "taxable_income": "tax_unit",
     "adjusted_gross_income": "tax_unit",
     "filing_status": "tax_unit",
-    "tax_unit_is_filer": "tax_unit",
+    "files_return_for_aca_ptc": "tax_unit",
     "state_income_tax": "tax_unit",
     "eitc": "tax_unit",
     "eitc_child_count": "tax_unit",
@@ -84,7 +84,7 @@ def _record_value(variable: str, record_id: int):
 
     if variable == "filing_status":
         return _FILING_STATUSES[(record_id + record_id // 10) % len(_FILING_STATUSES)]
-    if variable == "tax_unit_is_filer":
+    if variable == "files_return_for_aca_ptc":
         return True
     if variable == "tax_unit_itemizes":
         return record_id % 3 == 0

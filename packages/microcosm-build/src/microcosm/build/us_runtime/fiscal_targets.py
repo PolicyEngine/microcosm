@@ -228,8 +228,8 @@ _SOI_TOTAL_UPRATED_DECOMPOSITION_MEASURES = (
 #: bands (microcosm#940), as ``us/cross_grain_declarations.json`` declares it.
 _SOI_STATE_AGI_BANDS = us_state_agi_band_partition()
 #: Lowest AGI edge a state Historic Table 2 band may have to bind
-#: (microcosm#940). SOI counts and amounts include only tax units for which
-#: ``tax_unit_is_filer`` is true (microcosm#1644). Keep this floor and the
+#: (microcosm#940). SOI counts and amounts use ``files_return_for_aca_ptc``,
+#: including PTC-only filers (microcosm#1644). Keep this floor and the
 #: national size-of-AGI floor (microcosm#958) until we measure a build
 #: with the filer mask.
 US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND = _SOI_STATE_AGI_BANDS.binding_lower_bound

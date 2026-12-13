@@ -1627,8 +1627,8 @@ class DriftMetric:
     APTC recipients). ``entity = "household_members"`` sums a person or group
     variable over each household, as the release tool's
     ``policyengine_variable`` rows do. ``itemizers_only`` masks by
-    ``tax_unit_itemizes``. SOI rows also set ``filers_only`` to restrict the
-    population to filed returns (microcosm#1644). Both engines use the
+    ``tax_unit_itemizes``. SOI rows set ``filers_only`` for parents built
+    on filed returns, including PTC-only filers (#1644). Both engines use the
     household weight in the H5 for each unit.
     """
 
@@ -1807,18 +1807,24 @@ def signed_component(values, source_variable: str):
     return np.maximum(values, 0.0)
 
 
+# This engine flag also includes units that file only for a positive ACA
+# premium tax credit. The target-frame materializer first masked SOI at v14.
+SOI_FILER_VARIABLE = "files_return_for_aca_ptc"
+SOI_FILER_MATERIALIZER_VERSION = 14
+
+
 def require_soi_filer_inputs(system, tax_units) -> None:
     """Refuse an engine or table that cannot reproduce the SOI population."""
 
-    if "tax_unit_is_filer" not in system.variables:
+    if SOI_FILER_VARIABLE not in system.variables:
         raise RuntimeError(
-            "IRS SOI targets require the engine variable tax_unit_is_filer "
+            f"IRS SOI targets require the engine variable {SOI_FILER_VARIABLE} "
             "(microcosm#1644)."
         )
     if "would_file_taxes_voluntarily" not in tax_units.columns:
         raise RuntimeError(
             "IRS SOI targets require would_file_taxes_voluntarily in the "
-            "support frame's tax_unit table (microcosm#1644)."
+            "tax_unit table (microcosm#1644)."
         )
 
 
@@ -1827,19 +1833,23 @@ def mask_soi_metric(metric, values, simulation, tables):
 
     if not metric["filers_only"]:
         return values
+    if metric["entity"] != "tax_unit":
+        raise ValueError("A filers_only SOI metric must use the tax_unit entity.")
 
     import numpy as np
 
     require_soi_filer_inputs(simulation.tax_benefit_system, tables["tax_unit"])
-    filers = simulation.calculate("tax_unit_is_filer", SCORING_PERIOD)
+    filers = simulation.calculate(SOI_FILER_VARIABLE, SCORING_PERIOD)
     return values * np.asarray(filers, dtype=bool)
 
 
-def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric | None:
+def _soi_row_metric(
+    target: Mapping, requirement_id: str | None, *, filers_only: bool
+) -> DriftMetric | None:
     """A national, all-AGI, all-status SOI or SSA row as a metric, else ``None``.
 
     Only the rows whose release-tool materialization this module reproduces
-    are scored: the SOI slice on the national all-returns population (no state,
+    are scored: the SOI slice on the parent's national population (no state,
     district, filing-status, AGI-band, child-count, positive-EITC or
     taxable-only filter, no ledger filters other than the trivial ones), and
     the plain-sum ``policyengine_variable`` rows.
@@ -1938,7 +1948,7 @@ def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric 
         "count" if mode == "indicator_sum" else "usd",
         combine=combine,
         itemizers_only=metadata.get("itemized_only") == "true",
-        filers_only=True,
+        filers_only=filers_only,
         requirement_id=requirement_id,
         target_name=name,
         source_variable=source_variable,
@@ -1948,8 +1958,8 @@ def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric 
 def drift_metric_definitions(calibration_diagnostics: Mapping) -> dict:
     """Every scored metric, derived from the parent's diagnostics and this module.
 
-    Returns ``{"metrics": [...], "unscored_critical_rows": [...]}``. The
-    metrics are :data:`HEADLINE_METRICS` plus one per national row of the 18
+    ``soi_population`` records which units enter the SOI rows. The metrics
+    are :data:`HEADLINE_METRICS` plus one per national row of the 18
     exact critical requirements and of the SOI Table 1.4 dollar blanket that
     :func:`_soi_row_metric` reproduces. A critical row it cannot reproduce is
     listed, and :func:`combine_drift` refuses a drift that leaves one of the 18
@@ -1963,6 +1973,13 @@ def drift_metric_definitions(calibration_diagnostics: Mapping) -> dict:
         is_congressional_district_target,
     )
 
+    # Read the parent's compilation receipt, never the scoring engine's
+    # vintage or the unrelated base-pool materializer. Older parents carried
+    # only the checkpoint digest and summed over every tax unit.
+    build = _mapping(calibration_diagnostics.get("build"))
+    compilation = _mapping(build.get("target_compilation"))
+    version = compilation.get("materializer_version", 0)
+    filers_only = version >= SOI_FILER_MATERIALIZER_VERSION
     metrics = list(HEADLINE_METRICS)
     unscored = []
     seen = set()
@@ -1990,7 +2007,9 @@ def drift_metric_definitions(calibration_diagnostics: Mapping) -> dict:
         if requirement is None:
             continue
         seen.add(name)
-        metric = _soi_row_metric(target, requirement.requirement_id)
+        metric = _soi_row_metric(
+            target, requirement.requirement_id, filers_only=filers_only
+        )
         if metric is None:
             unscored.append(
                 {"target_name": name, "requirement_id": requirement.requirement_id}
@@ -1998,6 +2017,7 @@ def drift_metric_definitions(calibration_diagnostics: Mapping) -> dict:
             continue
         metrics.append(metric)
     return {
+        "soi_population": SOI_FILER_VARIABLE if filers_only else "all_tax_units",
         "metrics": [asdict(metric) for metric in metrics],
         "unscored_critical_rows": unscored,
     }
@@ -2290,6 +2310,7 @@ def combine_drift(
         "kind": DRIFT_KIND,
         "dataset_sha256": dataset_sha256,
         "metric_definitions_sha256": canonical_sha256(definitions),
+        "soi_population": definitions["soi_population"],
         "unscored_critical_rows": definitions["unscored_critical_rows"],
         "newly_read_columns": sorted(newly_read_columns),
         "rows": rows,

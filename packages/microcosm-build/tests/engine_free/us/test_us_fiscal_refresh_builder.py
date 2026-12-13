@@ -1295,6 +1295,7 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
     current = builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION
     assert current >= 14  # Version 13 includes non-filers in SOI rows (#1644).
     assert identity["materializer_version"] == current
+    assert identity["soi_population"] == "files_return_for_aca_ptc"
     # The two preceding versions must both miss against the current version.
     stale_identity = {**dict(identity), "materializer_version": current - 1}
     older_identity = {**dict(identity), "materializer_version": current - 2}
@@ -13911,7 +13912,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 "taxable_income",
                 "adjusted_gross_income",
                 "filing_status",
-                "tax_unit_is_filer",
+                "files_return_for_aca_ptc",
                 "state_income_tax",
                 "eitc",
                 "eitc_child_count",
@@ -13948,7 +13949,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 "adjusted_gross_income": np.asarray(
                     [10_000.0, 20_000.0, 30_000.0, 40_000.0]
                 ),
-                "tax_unit_is_filer": np.ones(4, dtype=bool),
+                "files_return_for_aca_ptc": np.ones(4, dtype=bool),
                 "filing_status": np.asarray(["SINGLE", "SINGLE", "SINGLE", "SINGLE"]),
                 "state_income_tax": np.asarray([0.0, 0.0, 0.0, 0.0]),
                 "eitc": np.asarray([100.0, 200.0, 300.0, 0.0]),
@@ -14161,7 +14162,7 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 "taxable_income",
                 "adjusted_gross_income",
                 "filing_status",
-                "tax_unit_is_filer",
+                "files_return_for_aca_ptc",
                 "state_income_tax",
                 "ctc",
                 "ctc_limiting_tax_liability",
@@ -14187,7 +14188,7 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 "income_tax": np.asarray([0.0, 0.0, 0.0]),
                 "taxable_income": np.asarray([0.0, 0.0, 0.0]),
                 "adjusted_gross_income": np.asarray([10_000.0, 20_000.0, 30_000.0]),
-                "tax_unit_is_filer": np.ones(3, dtype=bool),
+                "files_return_for_aca_ptc": np.ones(3, dtype=bool),
                 "filing_status": np.asarray(["SINGLE", "SINGLE", "SINGLE"]),
                 "state_income_tax": np.asarray([0.0, 0.0, 0.0]),
                 "ctc": np.asarray([1_000.0, 2_000.0, 3_000.0]),

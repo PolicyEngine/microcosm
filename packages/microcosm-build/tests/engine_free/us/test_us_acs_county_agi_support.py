@@ -9,6 +9,7 @@ household AGI), so no country engine is imported; the engine-tier test
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -297,8 +298,8 @@ class _Closure:
 def test_agi_engine_inputs_include_filing_inputs(check) -> None:
     class _Index:
         def variable_dependency_closure(self, name):
-            if name == "tax_unit_is_filer":
-                return _Closure(("age", "takes_up_eitc"))
+            if name == "files_return_for_aca_ptc":
+                return _Closure(("age", "takes_up_eitc", "takes_up_aca_if_eligible"))
             assert name == "adjusted_gross_income"
             return _Closure(("age", "employment_income_before_lsr"))
 
@@ -306,6 +307,7 @@ def test_agi_engine_inputs_include_filing_inputs(check) -> None:
         "age",
         "employment_income_before_lsr",
         "takes_up_eitc",
+        "takes_up_aca_if_eligible",
     }
 
 
@@ -351,8 +353,8 @@ def test_command_exits_2_and_reports_an_at_risk_county(
     monkeypatch.setattr(check, "_release_tool", lambda: _stub_release(_frame()))
     calls = []
 
-    def agi(frame, summary_path, *, release, hh_chunk):
-        calls.append((summary_path, hh_chunk))
+    def agi(frame, summary_path, *, release, hh_chunk, batch):
+        calls.append((summary_path, hh_chunk, batch))
         # 01003's households have an AGI of 0; a negative AGI is stored.
         return np.asarray([100.0, 0.0, 0.0, 0.0, -5.0, 0.0]), {"stub": True}
 
@@ -370,9 +372,9 @@ def test_command_exits_2_and_reports_an_at_risk_county(
     assert report["agi_engine"] == {"stub": True}
     assert report["minimum_support"] is None
     # The summary path defaults as R2's does: the H5 with .summary.json.
-    assert calls == [(tmp_path / "staging.summary.json", check.DEFAULT_HH_CHUNK)]
+    assert calls == [(tmp_path / "staging.summary.json", check.DEFAULT_HH_CHUNK, 5_000)]
 
-    def healthy(frame, summary_path, *, release, hh_chunk):
+    def healthy(frame, summary_path, *, release, hh_chunk, batch):
         return np.asarray([1.0, 0.0, 0.0, 2.0, 0.0, 3.0]), {}
 
     monkeypatch.setattr(check, "household_agi", healthy)
@@ -391,7 +393,7 @@ def test_command_exits_3_when_r2_refuses_before_its_engine_pass(
     monkeypatch.setattr(
         check,
         "household_agi",
-        lambda frame, path, *, release, hh_chunk: (
+        lambda frame, path, *, release, hh_chunk, batch: (
             np.asarray([1.0, 1.0, 0.0, 0.0, 1.0, 1.0]),
             {},
         ),
@@ -436,7 +438,7 @@ def test_an_agi_below_float32_resolution_is_stored_as_zero(
     monkeypatch.setattr(
         check,
         "household_agi",
-        lambda frame, path, *, release, hh_chunk: (
+        lambda frame, path, *, release, hh_chunk, batch: (
             np.asarray([1.0, 0.0, 1e-50, 0.0, 1.0, 0.0]),
             {},
         ),
@@ -465,6 +467,8 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
     summary = staging.with_suffix(".summary.json")
     summary.write_text("{}")
     feed = tmp_path / "feed"
+    feed.write_bytes(b"fixture")
+    out = tmp_path / "report.json"
     frame = _frame()
     release = _stub_release(frame)
     calls = []
@@ -482,10 +486,12 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
         return filled, {}
 
     def agi(filled, *args, **kwargs):
+        assert kwargs["batch"] == 1
         assert filled.table("tax_unit").takes_up_eitc.all()
         calls.append("agi")
         return np.ones(6), {}
 
+    release._sha256 = check._release_tool()._sha256
     release._compiled_fiscal_registry = lambda path: (path, ())
     release.acs_local_ssi_medicaid_take_up_targets = lambda path, compiled: (
         "ssi",
@@ -503,6 +509,10 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
                 str(staging),
                 "--feed",
                 str(feed),
+                "--batch",
+                "1",
+                "--out",
+                str(out),
                 "--seed",
                 "42",
                 "--hh-chunk",
@@ -512,3 +522,74 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
         == 0
     )
     assert calls == ["seed", ("ssi", (feed, ())), ("aca", (feed, ())), "agi"]
+    report = json.loads(out.read_text())
+    assert report["feed"] == str(feed)
+    assert report["feed_sha256"] == hashlib.sha256(b"fixture").hexdigest()
+    assert report["seed"] == 42
+
+
+def test_explicit_seed_even_zero_requires_feed(check, capsys):
+    with pytest.raises(SystemExit) as exc:
+        check._parse_args(["--h5", "staging.h5", "--seed", "0"])
+    assert exc.value.code == 2
+    assert "--seed requires --feed" in capsys.readouterr().err
+
+
+def test_agi_batches_preserve_order_and_check_both_id_vectors(
+    check, monkeypatch, tmp_path
+):
+    import build_us_fiscal_refresh_release as fiscal
+
+    release = check._release_tool()
+    frame = _frame().with_columns("tax_unit", would_file_taxes_voluntarily=[False] * 6)
+    sizes = []
+    reverse = None
+
+    class Simulation:
+        def __init__(self, dataset):
+            sizes.append(dataset.n("household"))
+            self.ids = dataset.table("household").household_id.to_numpy()
+
+        def calculate(self, name, period):
+            if name in ("household_id", "tax_unit_id"):
+                return pd.Series(self.ids[::-1] if name == reverse else self.ids)
+            if name == "files_return_for_aca_ptc":
+                return self.ids % 2 == 1
+            assert name == "adjusted_gross_income"
+            return self.ids * -100.0
+
+        def get_holder(self, variable):
+            return SimpleNamespace(get_known_periods=lambda: ())
+
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_us",
+        SimpleNamespace(
+            CountryTaxBenefitSystem=lambda: SimpleNamespace(
+                variables={"files_return_for_aca_ptc": None}
+            ),
+            Microsimulation=Simulation,
+        ),
+    )
+    monkeypatch.setattr(fiscal, "_dataset_from_frame", lambda frame, **kwargs: frame)
+    monkeypatch.setattr(
+        release, "project_input_only", lambda frame, **kwargs: (frame, {})
+    )
+    monkeypatch.setattr(release, "fill_reviewed_nulls", lambda *args, **kwargs: None)
+
+    def agi(batch):
+        sizes.clear()
+        return release._household_agi(
+            frame, tmp_path / "summary.json", hh_chunk=4, batch=batch
+        )
+
+    whole = agi(10)
+    assert sizes == [4, 2]
+    np.testing.assert_array_equal(whole, [-100, 0, -300, 0, -500, 0])
+    np.testing.assert_array_equal(agi(3), whole)
+    assert sizes == [3, 1, 2]
+    np.testing.assert_array_equal(agi(1), whole)
+    assert sizes == [1] * 6
+    for reverse in ("tax_unit_id", "household_id"):
+        with pytest.raises(RuntimeError, match=reverse):
+            agi(2)

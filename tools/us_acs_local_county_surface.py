@@ -1451,6 +1451,9 @@ def reliability_csv(report):
 # ---------------------------------------------------------------------------
 
 DEFAULT_COUNTY_MIN_SUPPORT = 3
+# R2 and the county support pre-check share the same simulation bounds.
+DEFAULT_MATERIALIZE_HH_CHUNK = 40_000
+DEFAULT_MATERIALIZE_BATCH = 5_000
 MAX_COUNTY_MIN_SUPPORT = 50
 COUNTY_MIN_SUPPORT_KEY = "acs-local-county-support-v1"
 #: The household county columns a move rewrites (each only if present, plus
