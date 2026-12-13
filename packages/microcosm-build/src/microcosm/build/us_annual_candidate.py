@@ -14,11 +14,11 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import pandas as pd
-from pandas.api.types import is_bool_dtype
+from pandas.api.types import is_bool
 
 from microcosm.build.pinned_inputs import sha256_of_file
 from microcosm.data.contract import US_LOCAL_RELEASE_ID
-from microcosm.frame import US_SCHEMA
+from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from microcosm.frame.bundle import validate_entity_column_names
 
 if TYPE_CHECKING:
@@ -281,18 +281,44 @@ def _read_year(path: Path, year: int) -> USSingleYearDataset:
     return USSingleYearDataset(**tables, time_period=year)
 
 
-def _same_values(values: pd.Index, reference: pd.Series) -> bool:
+def _same_values(values: pd.Series, reference: pd.Series) -> bool:
     """Whether two id columns hold the same values in the same order.
 
     The local-area builder stores text ids in its canonical string dtype and
     leaves the base file as it was, so the two files' dtypes can differ.
     Python counts True as 1, so Boolean ids never match numeric ones here.
     """
+    found, expected = values.tolist(), reference.tolist()
     return (
         not values.hasnans
-        and is_bool_dtype(values) == is_bool_dtype(pd.Index(reference))
-        and values.tolist() == reference.tolist()
+        and found == expected
+        and [is_bool(value) for value in found]
+        == [is_bool(value) for value in expected]
     )
+
+
+def _check_builder_id_rules(native: USSingleYearDataset, path: Path) -> None:
+    """Hold one year's ids and memberships to the builders' own rules.
+
+    Both annual builders validate their base by making a ``Frame`` of it, so
+    this makes one from the same columns. ``Frame`` refuses missing, repeated
+    or unsorted ids, and group ids that differ from the ones persons use.
+    """
+    tables = {
+        entity: getattr(native, entity)[[US_SCHEMA.entity_id_column(entity)]]
+        for entity in US_SCHEMA.group_entities
+    }
+    tables[US_SCHEMA.person_entity] = native.person[
+        [
+            US_SCHEMA.person_id_column,
+            *(US_SCHEMA.membership_column(group) for group in US_SCHEMA.group_entities),
+        ]
+    ]
+    weights = native.household["household_weight"].to_numpy(dtype=float)
+    try:
+        Frame(tables, US_SCHEMA, {"household": Weights(weights, WeightKind.CALIBRATED)})
+    except ValueError as error:
+        raise ValueError(f"{path} breaks the builder's rules: {error}") from error
 
 
 def _check_alignment(
@@ -303,11 +329,9 @@ def _check_alignment(
 ) -> None:
     """Check one year against the manifest and the first selected year.
 
-    The first year has no reference, so it must meet the builder's own rules:
-    group ids are unique and ascending, and persons reference every group.
+    The first year has no reference, so it must meet the builder's own rules.
     Each later year must repeat the first year's ids and memberships.
     """
-    person_entity = US_SCHEMA.person_entity
     for entity in US_SCHEMA.entities:
         table = getattr(native, entity)
         if (
@@ -315,26 +339,19 @@ def _check_alignment(
             or list(table) != entry["columns"][entity]
         ):
             raise ValueError(f"{path} has unexpected {entity} rows or columns")
-        id_column = US_SCHEMA.entity_id_column(entity)
-        ids = pd.Index(table[id_column])
-        if reference is None:
-            if ids.hasnans or not ids.is_unique:
-                raise ValueError(f"{path} has missing or duplicate {id_column} values")
-        elif not _same_values(ids, getattr(reference, entity)[id_column]):
-            raise ValueError(f"{path} fails alignment for {id_column}")
-
-        if entity == person_entity:
-            continue
-        column = US_SCHEMA.membership_column(entity)
-        membership = pd.Index(getattr(native, person_entity)[column])
-        if reference is None:
-            if not ids.is_monotonic_increasing:
-                raise ValueError(f"{path} must sort {id_column} in ascending order")
-            if not membership.isin(ids).all():
-                raise ValueError(f"{path} has unknown {column} membership values")
-            if not ids.isin(membership).all():
-                raise ValueError(f"{path} has {id_column} values that no person uses")
-        elif not _same_values(membership, getattr(reference, person_entity)[column]):
+    if reference is None:
+        _check_builder_id_rules(native, path)
+        return
+    columns = [
+        (entity, US_SCHEMA.entity_id_column(entity)) for entity in US_SCHEMA.entities
+    ] + [
+        (US_SCHEMA.person_entity, US_SCHEMA.membership_column(group))
+        for group in US_SCHEMA.group_entities
+    ]
+    for entity, column in columns:
+        if not _same_values(
+            getattr(native, entity)[column], getattr(reference, entity)[column]
+        ):
             raise ValueError(f"{path} fails alignment for {column}")
 
 

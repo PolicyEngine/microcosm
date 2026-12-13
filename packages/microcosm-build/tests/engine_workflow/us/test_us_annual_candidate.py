@@ -12,7 +12,10 @@ import pytest
 
 from microcosm.build.pinned_inputs import sha256_of_file as sha256
 from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
-from microcosm.build.us_annual_candidate import load_uncertified_us_annual_candidate
+from microcosm.build.us_annual_candidate import (
+    _same_values,
+    load_uncertified_us_annual_candidate,
+)
 from microcosm.data.contract import US_LOCAL_RELEASE_ID
 from microcosm.frame import US_SCHEMA
 from microcosm.frame.materialize import put_frame_table
@@ -437,7 +440,16 @@ def test_misaligned_identity_is_refused(national_candidate, entity, column, valu
         load_uncertified_us_annual_candidate(directory, years=[2025, 2027])
 
 
-def test_boolean_ids_do_not_match_numeric_ones(national_candidate):
+@pytest.mark.parametrize("first_id", [False, np.bool_(False)])
+def test_boolean_ids_do_not_match_numeric_ones(first_id):
+    numeric = pd.Series([0, 1])
+    assert _same_values(pd.Series([0, 1], dtype=object), numeric)
+    assert not _same_values(pd.Series([False, True]), numeric)
+    # A local-area file can keep an object column that mixes the two.
+    assert not _same_values(pd.Series([first_id, 1], dtype=object), numeric)
+
+
+def test_boolean_ids_in_a_later_year_are_refused(national_candidate):
     directory, manifest = national_candidate
     for key, values in (
         ("microcosm_us_2025", [0, 1]),
@@ -459,8 +471,8 @@ def test_boolean_ids_do_not_match_numeric_ones(national_candidate):
     [
         ("household", "household_id", [22, 11], "ascending"),
         ("household", "household_id", [11, 11], "duplicate"),
-        ("person", "person_household_id", [11, 11], "no person uses"),
-        ("person", "person_household_id", [11, 33], "unknown"),
+        ("person", "person_household_id", [11, 11], "referenced by no person"),
+        ("person", "person_household_id", [11, 33], "absent from the table"),
     ],
 )
 def test_first_selected_year_must_meet_the_builder_id_rules(
@@ -472,6 +484,49 @@ def test_first_selected_year_must_meet_the_builder_id_rules(
     )
     with pytest.raises(ValueError, match=match):
         load_uncertified_us_annual_candidate(directory, years=[2027])
+
+
+@pytest.mark.parametrize(
+    ("ids", "members", "match"),
+    [
+        # Stored category order is no guide: the builder sorts the values.
+        (
+            pd.Categorical(["11", "22"], categories=["22", "11"], ordered=True),
+            ["22", "11"],
+            None,
+        ),
+        (
+            pd.Categorical(["22", "11"], categories=["22", "11"], ordered=True),
+            ["22", "11"],
+            "sorted ascending",
+        ),
+        # As a float, 2**53 + 1 rounds to 2**53, which would hide the second id.
+        ([2**53, 2**53 + 1], [float(2**53)] * 2, "exactly the distinct values"),
+    ],
+)
+def test_first_selected_year_compares_exact_id_values(
+    national_candidate, ids, members, match
+):
+    directory, manifest = national_candidate
+    for entity, column, values in (
+        ("household", "household_id", ids),
+        ("person", "person_household_id", members),
+    ):
+        _rewrite_table(
+            directory,
+            manifest,
+            entity,
+            lambda table, column=column, values=values: table.assign(
+                **{column: values}
+            ),
+        )
+    if match is not None:
+        with pytest.raises(ValueError, match=match):
+            load_uncertified_us_annual_candidate(directory, years=[2027])
+        return
+    candidate = load_uncertified_us_annual_candidate(directory, years=[2027])
+    household = candidate.dataset.datasets[2027].household
+    assert household["household_id"].tolist() == ["11", "22"]
 
 
 @pytest.mark.parametrize(
