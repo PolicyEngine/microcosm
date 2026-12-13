@@ -365,6 +365,7 @@ _ANSWER = llc.Adjustment(LUD_S1, "edition", 1.0, "answers the edition gap")
         ),
         ([llc.Adjustment(LUD_S1, "colour", 1.0, "no such field")], "fields are"),
         ([llc.Adjustment(LUD_S1, "edition", 1.0, "")], "no reason"),
+        ([llc.Adjustment(LUD_S1, "edition", 1.0, "   ")], "no reason"),
         ([llc.Adjustment(LUD_S1, "edition", 0.0, "zero")], "positive"),
         (
             [
@@ -380,6 +381,20 @@ def test_an_adjustment_must_answer_one_real_gap(adjustments, message) -> None:
     with pytest.raises(ValueError, match=message):
         _compare(accounts=accounts, adjustments=adjustments)
     assert _compare(accounts=accounts, adjustments=[_ANSWER]).adjustments == (_ANSWER,)
+
+
+def test_whitespace_is_not_a_stated_basis() -> None:
+    blank_split = _uk(uk_split=llc.UkSplit(0.9, "  "))
+    with pytest.raises(llc.ComparisonRefusedError) as refused:
+        _compare(accounts=_accounts(bases={LUD_S1: blank_split}))
+    assert (refused.value.input_name, refused.value.field_name) == (LUD_S1, "uk_split")
+    with pytest.raises(llc.ComparisonRefusedError) as refused:
+        _compare(accounts=_accounts(bases={LUD_S1: _uk(edition=" ")}))
+    assert (refused.value.input_name, refused.value.field_name) == (LUD_S1, "edition")
+    with pytest.raises(ValueError, match="state its basis"):
+        _compare(landlord_coverage=llc.LandlordCoverage(0.5, " "))
+    with pytest.raises(ValueError, match="edition"):
+        _compare(accounts=dataclasses.replace(_accounts(), edition="\t"))
 
 
 def test_the_index_and_the_basis_are_checked_before_any_input() -> None:
@@ -438,6 +453,39 @@ def test_land_from_another_edition_and_date_is_refused_then_flagged() -> None:
     assert record.price_carry == pytest.approx(100.0 / 80.0)
 
 
+def test_every_figure_must_state_the_accounts_reference_date() -> None:
+    # Accounts labelled end-2021 whose figures, and the target, say end-2024.
+    mislabelled = dataclasses.replace(_accounts(), reference_date="2021-12-31")
+    with pytest.raises(llc.ComparisonRefusedError, match="reference date") as refused:
+        _compare(accounts=mislabelled)
+    assert (refused.value.input_name, refused.value.field_name) == (
+        LUD_S1,
+        "stock_date",
+    )
+    answers = [
+        llc.Adjustment(name, "stock_date", 1.0, "illustrative: the label is wrong")
+        for name in ONS_INPUTS
+    ]
+    out = _compare(accounts=mislabelled, adjustments=answers)
+    (flag,) = [f for f in out.flags if f.code == "mixed_vintages"]
+    assert set(flag.detail["adjusted"]) == set(ONS_INPUTS)
+    assert out.basis["ons_reference_date"] == "2021-12-31"
+    # Ledger blocks and the comparator are held to the same date.
+    with pytest.raises(llc.ComparisonRefusedError, match="reference date") as refused:
+        _compare(
+            accounts=mislabelled, adjustments=answers, ledger_blocks=[_corporate()]
+        )
+    assert refused.value.input_name == "ons.corporate_land"
+    # One adjustment answers a stock date that differs from both the target
+    # and the reference date.
+    both = _accounts(bases={LUD_S1: _uk(stock_date="2023-12-31")})
+    out = _compare(
+        accounts=both,
+        adjustments=[llc.Adjustment(LUD_S1, "stock_date", 1.0, "illustrative")],
+    )
+    assert {r.name: r for r in out.inputs}[LUD_S1].adjusted_fields == ("stock_date",)
+
+
 def test_differing_uk_splits_are_flagged() -> None:
     other = _uk(uk_split=llc.UkSplit(0.85, "illustrative land share"))
     out = _compare(accounts=_accounts(bases={LUD_S1: other}))
@@ -481,9 +529,22 @@ def test_household_land_above_e44n_is_flagged_as_data() -> None:
     out = _compare(accounts=_accounts(e44n=500.0), landlord_coverage=_coverage(1.0))
     bounds = {f.subject: f for f in out.flags if f.code == "above_upper_bound"}
     assert "household_route_a_land_over_e44n" in bounds
-    assert bounds["household_route_a_land_over_e44n"].detail["ratio"] == (
-        pytest.approx(800 / (500 * 0.9))
+    detail = bounds["household_route_a_land_over_e44n"].detail
+    assert detail["ratio"] == pytest.approx(800 / (500 * 0.9))
+    # The bound is already on England and Wales; its detail names the split
+    # that put it there and the land that keeps it a bound.
+    assert detail["splits"] == {E44N: {"share": 0.9, "basis": SPLIT.basis}}
+    assert "England and Wales" in detail["bound"]
+    assert "Scotland" not in detail["bound"]
+    value_bound = _compare(
+        accounts=_accounts(dw_hh=100.0, e44n=10.0), landlord_coverage=_coverage(1.0)
     )
+    (flag,) = [
+        f
+        for f in value_bound.flags
+        if f.subject == "household_value_over_ons_dwellings_plus_e44n"
+    ]
+    assert set(flag.detail["splits"]) == {DWELLINGS_S14, E44N}
     below = _compare(accounts=_accounts(e44n=5000.0), landlord_coverage=_coverage(1.0))
     assert "above_upper_bound" not in below.flag_codes()
 
@@ -538,7 +599,9 @@ def test_double_counting_is_flagged_exactly_when_overlapping_blocks_are_included
     }
     pairs = llc.overlapping_blocks(blocks)
     assert {(a, b) for a, b, _ in pairs} == expected
-    check = llc.check_ledger(blocks, index=INDEX, target=TARGET, tolerance=0.1)
+    check = llc.check_ledger(
+        blocks, index=INDEX, target=TARGET, tolerance=0.1, edition=EDITION
+    )
     twice = [f for f in check.flags if f.code == "land_counted_twice"]
     assert len(twice) == len(expected)
     assert ("land_counted_twice" in check.flag_codes()) == bool(expected)
@@ -599,6 +662,70 @@ def test_the_ledger_total_is_compared_on_the_same_basis() -> None:
         _compare(ledger_blocks=[stale])
     with pytest.raises(ValueError, match="undeclared"):
         _compare(ledger_blocks=[dataclasses.replace(_corporate(), covers={"farmland"})])
+
+
+_STALE = "ons.stale_land"
+
+
+def _ledger_with_stale(where: str, series: str):
+    stale = llc.Figure(
+        _STALE, 300.0, _uk(edition="illustrative earlier edition"), series
+    )
+    if where == "block":
+        return [
+            llc.LandBlock(stale, frozenset({"government_land"})),
+            _corporate(),
+        ], None
+    return [_corporate()], stale
+
+
+def _run_ledger(function: str, blocks, comparator, adjustments=()):
+    if function == "compare":
+        return _compare(
+            ledger_blocks=blocks,
+            ledger_comparator=comparator,
+            adjustments=adjustments,
+            tolerance=50.0,
+        )
+    return llc.check_ledger(
+        blocks,
+        index=INDEX,
+        target=TARGET,
+        tolerance=50.0,
+        edition=EDITION,
+        comparator=comparator,
+        adjustments=adjustments,
+    )
+
+
+@pytest.mark.parametrize("function", ["compare", "check_ledger"])
+@pytest.mark.parametrize("where", ["block", "comparator"])
+@pytest.mark.parametrize("series", ["", "illustrative.series"])
+def test_a_ledger_input_from_another_edition_is_refused_whatever_its_series(
+    function, where, series
+) -> None:
+    blocks, comparator = _ledger_with_stale(where, series)
+    with pytest.raises(llc.ComparisonRefusedError) as refused:
+        _run_ledger(function, blocks, comparator)
+    assert (refused.value.input_name, refused.value.field_name) == (_STALE, "edition")
+    answer = llc.Adjustment(_STALE, "edition", 1.0, "illustrative: another source")
+    out = _run_ledger(function, blocks, comparator, adjustments=[answer])
+    assert out.adjustments == (answer,)
+    (flag,) = [f for f in out.flags if f.code == "mixed_vintages"]
+    assert flag.subject == _STALE
+
+
+def test_check_ledger_reads_one_named_edition() -> None:
+    blocks = [_corporate()]
+    with pytest.raises(TypeError):
+        llc.check_ledger(blocks, index=INDEX, target=TARGET, tolerance=0.1)
+    with pytest.raises(ValueError, match="one edition"):
+        llc.check_ledger(blocks, index=INDEX, target=TARGET, tolerance=0.1, edition=" ")
+    check = llc.check_ledger(
+        blocks, index=INDEX, target=TARGET, tolerance=0.1, edition=EDITION
+    )
+    assert check.flag_codes() == frozenset()
+    assert check.total == pytest.approx(300 * 0.9)
 
 
 # ----------------------------------------------------------------------------

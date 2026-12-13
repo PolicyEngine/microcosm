@@ -30,7 +30,13 @@ differing UK splits, absent landlord coverage, land counted twice by
 overlapping ledger blocks (household land plus corporate land holding the
 same homes), ratios outside a tolerance the caller gives, and upper bounds
 the household sector exceeds. :func:`check_ledger` runs the same basis rules
-and the double-count check on any set of ledger blocks.
+and the double-count check on any set of ledger blocks, all from the one
+edition it is given.
+
+Every included ledger block and every comparator must come from the ONS
+edition (and, in :func:`compare_land_levels`, state the accounts' reference
+date) whatever its ``series``; a block from another source, such as the
+stock table or a build, comes in only by a recorded edition adjustment.
 
 The module reads no resource, feed or survey file; the caller passes every
 figure. :func:`stock_table_land_from_cells` sums the committed stock cell
@@ -174,7 +180,12 @@ class Basis:
 
 @dataclass(frozen=True)
 class Figure:
-    """One £ figure, such as an ONS series in one sector."""
+    """One £ figure, such as an ONS series in one sector.
+
+    ``series`` labels the figure (an ONS series code, say) for the record;
+    no check reads it. Which edition a figure must come from depends on
+    where it enters the comparison, not on its series.
+    """
 
     name: str
     gbp: float
@@ -201,7 +212,8 @@ class SectorAccounts:
     to figures and must hold the total economy (``"S.1"``); the households
     sector (``"S.14"``) feeds the household check where given.
     ``household_land`` is the households sector's land of every kind (E44N).
-    Every figure must come from ``edition`` unless adjusted.
+    Every figure must come from ``edition`` and state ``reference_date`` as
+    its stock date unless adjusted.
     """
 
     edition: str
@@ -376,6 +388,11 @@ def _finite(value: float, what: str, *, positive: bool = False) -> float:
     return out
 
 
+def _blank(text: object) -> bool:
+    """Whether stated text is missing: empty, whitespace or not text."""
+    return not isinstance(text, str) or not text.strip()
+
+
 def _is_iso_date(text: str) -> bool:
     try:
         _dt.date.fromisoformat(text)
@@ -389,7 +406,7 @@ def _check_target(target: ComparisonBasis, index: PriceIndex) -> None:
         raise ValueError("The comparison is set in England and Wales.")
     if not _is_iso_date(target.stock_date):
         raise ValueError("The comparison's stock date must be an ISO date.")
-    if not (index.name and index.edition and index.geography):
+    if _blank(index.name) or _blank(index.edition) or _blank(index.geography):
         raise ValueError("The price index must state its name, edition and area.")
     if not index.levels:
         raise ValueError("The price index has no levels.")
@@ -412,7 +429,7 @@ def _check_segments(covers: Iterable[str], what: str) -> frozenset[str]:
 
 
 def _check_stock(stock: StockTableLand) -> None:
-    if not stock.variant:
+    if _blank(stock.variant):
         raise ValueError("The stock table's land must name its variant.")
     for what, table in (("land", stock.land), ("value", stock.value)):
         if tuple(sorted(table)) != tuple(sorted(TENURES)):
@@ -427,7 +444,7 @@ def _check_stock(stock: StockTableLand) -> None:
 
 
 def _check_accounts(accounts: SectorAccounts) -> None:
-    if not accounts.edition:
+    if _blank(accounts.edition):
         raise ValueError("The sector accounts must name their edition.")
     if not _is_iso_date(accounts.reference_date):
         raise ValueError("The sector accounts' reference date must be an ISO date.")
@@ -454,7 +471,7 @@ def _check_coverage(coverage: LandlordCoverage | None) -> None:
     share = float(coverage.share)
     if not (math.isfinite(share) and 0.0 <= share <= 1.0):
         raise ValueError("The landlord coverage share must lie in [0, 1].")
-    if not coverage.basis:
+    if _blank(coverage.basis):
         raise ValueError("The landlord coverage must state its basis.")
     _check_segments(coverage.covers, "The landlord coverage")
 
@@ -469,7 +486,7 @@ def _split_problem(geography: str, split: UkSplit | None) -> str | None:
     share = float(split.share)
     if not (math.isfinite(share) and 0.0 < share <= 1.0):
         return f"share {split.share!r} lies outside (0, 1]"
-    if not split.basis:
+    if _blank(split.basis):
         return "states no basis"
     if geography == ENGLAND_AND_WALES and share != 1.0:
         return f"is {share} on a figure that already covers England and Wales"
@@ -499,7 +516,7 @@ class _Mover:
                     f"An adjustment names the field {adjustment.field!r}; the "
                     f"fields are {', '.join(FIELDS)}."
                 )
-            if not adjustment.reason:
+            if _blank(adjustment.reason):
                 raise ValueError(
                     f"The adjustment for ({adjustment.input!r}, "
                     f"{adjustment.field!r}) states no reason."
@@ -526,9 +543,13 @@ class _Mover:
         *,
         series: str = "",
         edition: str | None = None,
+        reference_date: str | None = None,
     ) -> InputRecord:
-        """Check one input's basis; ``edition``, when given, is the edition
-        the input must come from."""
+        """Check one input's basis. ``edition``, when given, is the edition
+        the input must come from, and ``reference_date`` the stock date its
+        source states (the sector accounts' reference date). A stock date
+        that differs from the comparison's or the source's is one gap, which
+        one adjustment answers."""
         if any(record.name == name for record in self.records):
             raise ValueError(f"Two inputs are named {name!r}.")
         adjusted: list[str] = []
@@ -560,6 +581,11 @@ class _Mover:
             problem = (
                 f"is {basis.stock_date}, not the comparison's {self.target.stock_date}"
             )
+        elif reference_date is not None and basis.stock_date != reference_date:
+            problem = (
+                f"is {basis.stock_date}, not the accounts' reference date "
+                f"{reference_date}"
+            )
         if problem is not None:
             adjustment *= self._gap(name, "stock_date", problem).factor
             adjusted.append("stock_date")
@@ -576,7 +602,7 @@ class _Mover:
             price_carry = self.index.carry(basis.price_year, self.target.price_year)
 
         problem = None
-        if not basis.edition:
+        if _blank(basis.edition):
             problem = "is missing"
         elif edition is not None and basis.edition != edition:
             problem = f"is {basis.edition!r}, not {edition!r}"
@@ -721,11 +747,18 @@ def _check_blocks(blocks: Sequence[LandBlock]) -> None:
         _finite(block.figure.gbp, f"Ledger block {block.name}")
 
 
-def _bring_blocks(
-    mover: _Mover, blocks: Sequence[LandBlock], edition: str | None
-) -> dict[str, float]:
-    """Each included block's £ on the basis. A block with an ONS series must
-    come from ``edition`` when one is given."""
+def _bring_ledger(
+    mover: _Mover,
+    blocks: Sequence[LandBlock],
+    comparator: Figure | None,
+    *,
+    edition: str,
+    reference_date: str | None = None,
+) -> tuple[dict[str, float], float | None]:
+    """Each included block's £ and the comparator's £ on the basis. Every
+    one must come from ``edition`` (and state ``reference_date``, when
+    given) whatever its series; a block from another source needs a
+    recorded edition adjustment."""
     parts: dict[str, float] = {}
     for block in blocks:
         if not block.included:
@@ -735,10 +768,22 @@ def _bring_blocks(
             figure.name,
             figure.basis,
             series=figure.series,
-            edition=edition if figure.series else None,
+            edition=edition,
+            reference_date=reference_date,
         )
         parts[figure.name] = figure.gbp * record.factor
-    return parts
+    comparator_gbp = None
+    if comparator is not None:
+        _finite(comparator.gbp, comparator.name)
+        record = mover.bring(
+            comparator.name,
+            comparator.basis,
+            series=comparator.series,
+            edition=edition,
+            reference_date=reference_date,
+        )
+        comparator_gbp = comparator.gbp * record.factor
+    return parts, comparator_gbp
 
 
 def check_ledger(
@@ -747,33 +792,27 @@ def check_ledger(
     index: PriceIndex,
     target: ComparisonBasis,
     tolerance: float,
+    edition: str,
     comparator: Figure | None = None,
-    edition: str | None = None,
     adjustments: Sequence[Adjustment] = (),
 ) -> LedgerCheck:
     """The included blocks' total on one basis, beside ``comparator``.
 
-    Each included block must state its basis as a comparison input does;
-    ``edition``, when given, is the one edition every block with an ONS
-    series must come from. Flags land counted twice, mixed vintages,
-    differing UK splits and a total outside ``tolerance`` of the comparator.
+    Each included block and the comparator must state their basis as a
+    comparison input does and come from ``edition``, the one balance sheet
+    edition the ledger reads, whatever their series. A block from another
+    source comes in only by a recorded edition adjustment. Flags land
+    counted twice, mixed vintages, differing UK splits and a total outside
+    ``tolerance`` of the comparator.
     """
     tolerance = _check_tolerance(tolerance)
     _check_target(target, index)
+    if _blank(edition):
+        raise ValueError("The ledger must name the one edition its blocks come from.")
     _check_blocks(blocks)
     mover = _Mover(target, index, adjustments)
-    parts = _bring_blocks(mover, blocks, edition)
+    parts, comparator_gbp = _bring_ledger(mover, blocks, comparator, edition=edition)
     total = sum(parts.values())
-    comparator_gbp = None
-    if comparator is not None:
-        _finite(comparator.gbp, comparator.name)
-        record = mover.bring(
-            comparator.name,
-            comparator.basis,
-            series=comparator.series,
-            edition=edition if comparator.series else None,
-        )
-        comparator_gbp = comparator.gbp * record.factor
     used = mover.finish()
     ratio = _ratio(total, comparator_gbp)
     flags = [
@@ -821,6 +860,8 @@ def compare_land_levels(
     ``ledger_blocks`` (for example non-financial corporations' land) are
     summed with the household sector's land, each route in turn, beside
     ``ledger_comparator``; blocks that hold the same segment are flagged.
+    Every ONS figure, included ledger block and comparator must come from
+    the accounts' edition and state their reference date, unless adjusted.
     """
     tolerance = _check_tolerance(tolerance)
     _check_target(target, index)
@@ -838,14 +879,27 @@ def compare_land_levels(
     land_a = {t: float(stock.land[t]) * stock_record.factor for t in TENURES}
     value = {t: float(stock.value[t]) * stock_record.factor for t in TENURES}
 
-    ons: dict[str, float] = {}
+    ons_records: dict[str, InputRecord] = {}
 
     def ons_figure(figure: Figure) -> float:
         record = mover.bring(
-            figure.name, figure.basis, series=figure.series, edition=accounts.edition
+            figure.name,
+            figure.basis,
+            series=figure.series,
+            edition=accounts.edition,
+            reference_date=accounts.reference_date,
         )
-        ons[figure.name] = figure.gbp * record.factor
-        return ons[figure.name]
+        ons_records[figure.name] = record
+        return figure.gbp * record.factor
+
+    def split_of(*figures: Figure) -> dict[str, dict[str, object]]:
+        return {
+            figure.name: {
+                "share": ons_records[figure.name].split,
+                "basis": ons_records[figure.name].split_basis,
+            }
+            for figure in figures
+        }
 
     lud = {code: ons_figure(f) for code, f in accounts.land_under_dwellings.items()}
     dwellings = {code: ons_figure(f) for code, f in accounts.dwellings.items()}
@@ -853,17 +907,13 @@ def compare_land_levels(
         None if accounts.household_land is None else ons_figure(accounts.household_land)
     )
 
-    ledger_parts = _bring_blocks(mover, ledger_blocks, accounts.edition)
-    comparator_gbp = None
-    if ledger_comparator is not None:
-        _finite(ledger_comparator.gbp, ledger_comparator.name)
-        record = mover.bring(
-            ledger_comparator.name,
-            ledger_comparator.basis,
-            series=ledger_comparator.series,
-            edition=accounts.edition if ledger_comparator.series else None,
-        )
-        comparator_gbp = ledger_comparator.gbp * record.factor
+    ledger_parts, comparator_gbp = _bring_ledger(
+        mover,
+        ledger_blocks,
+        ledger_comparator,
+        edition=accounts.edition,
+        reference_date=accounts.reference_date,
+    )
     used = mover.finish()
 
     flags: list[Flag] = [
@@ -961,30 +1011,45 @@ def compare_land_levels(
             ratio = _ratio(household_land[route], lud[HOUSEHOLDS])
             if ratio is not None:
                 ratios[f"household_{route}_over_ons_household_land"] = ratio
+    # Each bound is on England and Wales already, carried there by the
+    # splits its detail names; what keeps it a bound is the land it holds
+    # beyond that under homes.
     bounds: dict[str, float] = {}
-    if e44n is not None:
+    bound_details: dict[str, dict[str, object]] = {}
+    if accounts.household_land is not None and e44n is not None:
         for route in ("route_a", "route_b"):
             ratio = _ratio(household_land[route], e44n)
             if ratio is not None:
-                bounds[f"household_{route}_land_over_e44n"] = ratio
-    if household["ons_dwellings_plus_e44n"] is not None:
+                name = f"household_{route}_land_over_e44n"
+                bounds[name] = ratio
+                bound_details[name] = {
+                    "bound": (
+                        "E44N, carried to England and Wales by its split, still "
+                        "holds households' land beyond that under dwellings, such "
+                        "as land under other buildings and farmland"
+                    ),
+                    "splits": split_of(accounts.household_land),
+                }
+    if accounts.household_land is not None and HOUSEHOLDS in accounts.dwellings:
         ratio = _ratio(household_value, household["ons_dwellings_plus_e44n"])
         if ratio is not None:
-            bounds["household_value_over_ons_dwellings_plus_e44n"] = ratio
+            name = "household_value_over_ons_dwellings_plus_e44n"
+            bounds[name] = ratio
+            bound_details[name] = {
+                "bound": (
+                    "households' dwellings plus E44N, each carried to England "
+                    "and Wales by its split; E44N still holds households' land "
+                    "beyond that under dwellings, such as land under other "
+                    "buildings and farmland"
+                ),
+                "splits": split_of(
+                    accounts.dwellings[HOUSEHOLDS], accounts.household_land
+                ),
+            }
     for name, ratio in bounds.items():
         if ratio > 1.0:
             flags.append(
-                Flag(
-                    "above_upper_bound",
-                    name,
-                    {
-                        "ratio": ratio,
-                        "bound": (
-                            "E44N also holds Scotland's and Northern Ireland's "
-                            "household land and land under other buildings and farms"
-                        ),
-                    },
-                )
+                Flag("above_upper_bound", name, {"ratio": ratio, **bound_details[name]})
             )
 
     # The ledger: the household sector's land, each route, with the blocks.
@@ -1069,8 +1134,10 @@ def stock_table_land_from_cells(
 
     A cell's private homes split by its owner-occupied share; each
     authority's social homes are one cell. ``stock_date`` is the date the
-    homes are counted at and ``price_year`` the prices the values are in, as
-    the stock table's provenance states them.
+    homes are counted at and ``price_year`` the prices the values are in.
+    The loaders do not keep them, so the caller copies them from the two
+    resources' top-level ``stock_date`` and ``basis_year``; every refusal
+    and flag downstream trusts these labels.
     """
     import numpy as np
 
