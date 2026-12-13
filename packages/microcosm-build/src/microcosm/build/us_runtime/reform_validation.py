@@ -71,9 +71,20 @@ DEFAULT_BUDGET_MEASURE = "income_tax"
 
 
 def _build_parameter_reform(parameter_changes: dict[str, Any]) -> Any:
+    """The ``Reform.from_dict`` reform, carrying its parameter changes as its
+    description (``post_export_requests.described_reform``)."""
     from policyengine_core.reforms import Reform
 
-    return Reform.from_dict(parameter_changes, country_id="us")
+    # Imported here: post_export_requests imports ReformValidationSpec.
+    from microcosm.build.us_runtime.post_export_requests import (
+        ParameterChangesReform,
+        described_reform,
+    )
+
+    reform = Reform.from_dict(parameter_changes, country_id="us")
+    if not parameter_changes:
+        return reform
+    return described_reform(reform, ParameterChangesReform(parameter_changes))
 
 
 @dataclass(frozen=True)
@@ -138,8 +149,14 @@ class ReformValidationSpec:
         """Construct the policyengine reform object for this spec.
 
         Imports are lazy so the module (and its unit tests) load without
-        policyengine-us installed.
+        policyengine-us installed. The reform carries this spec as its
+        description (``post_export_requests.described_reform``).
         """
+        from microcosm.build.us_runtime.post_export_requests import described_reform
+
+        return described_reform(self._build_undescribed_reform(), self)
+
+    def _build_undescribed_reform(self) -> Any:
         if self.neutralized_variable:
             from policyengine_core.reforms import Reform
 
@@ -669,6 +686,34 @@ def _capped_weighted_total(
     return float((capped * np.asarray(weights)).sum())
 
 
+# The SPM measurement selection every US release simulation declares.
+#
+# PolicyEngine-US 2.0.0 stopped inferring SPM geography from an absent county:
+# an SPM-dependent variable raises ``SPMInputError(SPM_GEOGRAPHY_REQUIRED)``
+# unless the caller supplies five-digit string county FIPS or explicitly
+# selects national (or a fixed metro area).  The release H5 carries observed
+# county FIPS -- ``county_fips`` is a ``required`` column of the release input
+# coverage manifest -- so county measurement is the correct selection here, and
+# it is the engine's current default.  Naming it makes the release's geography
+# intent a declaration rather than an inherited default, so a later change to
+# the engine default cannot silently reinterpret the 104 state SPM poverty
+# levels this factory feeds.
+US_RELEASE_SPM_SELECTION: dict[str, object] = {"geography_kind": "county"}
+
+
+def _released_engine_state(simulation: Any) -> bool:
+    """Release a finished simulation; True if it held engine state to sweep.
+
+    Callers run a full collection after releasing an object with a populations
+    dict (microcosm#456). The release tool's household-batched adapter releases
+    and collects its own batch engines; it and the engine-free recorder expose
+    no populations dict requiring another collection here.
+    """
+    holds_engine_state = isinstance(getattr(simulation, "populations", None), dict)
+    release_engine_simulation(simulation)
+    return holds_engine_state
+
+
 def default_simulate_factory(dataset_path: Path) -> SimulateFn:
     """Build a simulate() that runs a Microsimulation over the release H5."""
 
@@ -678,10 +723,21 @@ def default_simulate_factory(dataset_path: Path) -> SimulateFn:
 
         dataset = USSingleYearDataset(file_path=str(dataset_path))
         if reform is None:
-            return Microsimulation(dataset=dataset)
-        return Microsimulation(dataset=dataset, reform=reform)
+            return Microsimulation(dataset=dataset, spm=US_RELEASE_SPM_SELECTION)
+        return Microsimulation(
+            dataset=dataset,
+            reform=reform,
+            spm=US_RELEASE_SPM_SELECTION,
+        )
 
     return simulate
+
+
+def _request_period(request: tuple[str, int]) -> int:
+    """The period of a ``(measure, period)`` weighted-total request."""
+
+    measure, at_period = request
+    return at_period
 
 
 def reform_validation_payload(
@@ -714,7 +770,21 @@ def reform_validation_payload(
     incremental effect given the lines above it — so the per-line effects sum to
     the bill total, matching JCT (see ``stacked_obbba_effects``). The shape
     matches the calibration-diagnostics dashboard's reform_validation reader.
+
+    A ``simulate`` whose
+    :data:`~microcosm.build.us_runtime.post_export_requests.RECORDS_REQUESTS_ONLY`
+    attribute is true only records requests (the release tool's post-export
+    dry run). It receives each reform's description in place of the built
+    reform: the spec for a row simulated on its own, and a
+    :class:`~microcosm.build.us_runtime.post_export_requests.ParameterChangesReform`
+    for each cumulative OBBBA state. No reform is built.
     """
+    # Imported here: post_export_requests imports ReformValidationSpec.
+    from microcosm.build.us_runtime.post_export_requests import (
+        RECORDS_REQUESTS_ONLY,
+        ParameterChangesReform,
+    )
+
     estimates = in_sample_estimates or {}
     targets = in_sample_targets or {}
     baseline: Any = None
@@ -722,6 +792,7 @@ def reform_validation_payload(
     obbba_specs = tuple(spec for spec in specs if _is_obbba_spec(spec))
     obbba_pre_baseline_changes = _merged_parameter_changes(obbba_specs)
     obbba_stacked: dict[str, tuple[float, float, float]] | None = None
+    records_requests_only = getattr(simulate, RECORDS_REQUESTS_ONLY, False) is True
 
     def baseline_total(measure: str, at_period: int) -> float:
         nonlocal baseline
@@ -733,24 +804,49 @@ def reform_validation_payload(
         return baseline_totals[key]
 
     def simulation_for_parameter_changes(changes: dict[str, Any]) -> Any:
-        reform = None if not changes else _build_parameter_reform(changes)
-        return simulate(reform)  # type: ignore[misc]
+        if not changes:
+            return simulate(None)  # type: ignore[misc]
+        if records_requests_only:
+            return simulate(ParameterChangesReform(changes))  # type: ignore[misc]
+        return simulate(_build_parameter_reform(changes))  # type: ignore[misc]
 
-    def released_weighted_total(
-        transient_simulation: Any, measure: str, at_period: int
-    ) -> float:
-        """Weighted total of a single-use reform simulation, then release it.
+    def released_weighted_totals(
+        transient_simulation: Any, requests: tuple[tuple[str, int], ...]
+    ) -> dict[tuple[str, int], float]:
+        """Weighted totals of a single-use reform simulation, then release it.
+
+        ``requests`` are ``(measure, period)`` pairs, read in ascending period
+        order: policyengine-us 2.2.1 can fail to compute an earlier period
+        after a later one on the same simulation (microcosm#956). A simulation
+        offering ``prefetch`` (the release tool's household-batched reform)
+        scores them all in one pass before any total is read.
 
         microcosm#456: every out-of-sample score builds a full-release-sized
         engine simulation whose object graph stays reachable after the local
         name dies (system backref, branch-clone cycles). Release it and sweep
         so the smoke phase runs at one-simulation footprint.
         """
+        ascending = tuple(sorted(dict.fromkeys(requests), key=_request_period))
         try:
-            return _weighted_total(transient_simulation, measure, at_period)
+            prefetch = getattr(transient_simulation, "prefetch", None)
+            if prefetch is not None:
+                prefetch(ascending)
+            return {
+                (measure, at_period): _weighted_total(
+                    transient_simulation, measure, at_period
+                )
+                for measure, at_period in ascending
+            }
         finally:
-            release_engine_simulation(transient_simulation)
-            gc.collect()
+            if _released_engine_state(transient_simulation):
+                gc.collect()
+
+    def released_weighted_total(
+        transient_simulation: Any, measure: str, at_period: int
+    ) -> float:
+        """One weighted total of a single-use reform simulation, then release it."""
+        request = (measure, at_period)
+        return released_weighted_totals(transient_simulation, (request,))[request]
 
     def stacked_obbba_effects() -> dict[str, tuple[float, float, float]]:
         """Score the OBBBA provisions *stacked* in their JCX-35-25 order.
@@ -774,21 +870,23 @@ def reform_validation_payload(
         group reduces to enacting that provision alone). The pre-OBBBA baseline
         always merges every provision's revert, so each group is scored in the
         context of the whole bill; measures are disjoint taxes, so cross-group
-        interactions are nil by construction.
+        interactions are nil by construction. Every group therefore starts
+        from the same state, which one simulation scores for all groups.
         """
         if simulate is None or not obbba_specs:
             return {}
         groups: dict[tuple[str, int], list[ReformValidationSpec]] = {}
         for spec in obbba_specs:
             groups.setdefault((spec.budget_measure, spec.period), []).append(spec)
+        # state 0: pre-OBBBA (every provision reverted, across all groups),
+        # each group's (measure, period) read from one simulation.
+        state_zero_totals = released_weighted_totals(
+            simulation_for_parameter_changes(obbba_pre_baseline_changes),
+            tuple(groups),
+        )
         effects: dict[str, tuple[float, float, float]] = {}
         for (measure, period), group in groups.items():
-            # state 0: pre-OBBBA (every provision reverted, across all groups).
-            prev_total = released_weighted_total(
-                simulation_for_parameter_changes(obbba_pre_baseline_changes),
-                measure,
-                period,
-            )
+            prev_total = state_zero_totals[(measure, period)]
             enacted: set[str] = set()
             for spec in group:
                 # Enacting a provision means dropping its repeal from the
@@ -817,8 +915,9 @@ def reform_validation_payload(
                 obbba_stacked = stacked_obbba_effects()
             return obbba_stacked.get(spec.id, (None, None, None))
         base = baseline_total(spec.budget_measure, spec.period)
+        reform = spec if records_requests_only else spec.build_reform()
         reform_total = released_weighted_total(
-            simulate(spec.build_reform()), spec.budget_measure, spec.period
+            simulate(reform), spec.budget_measure, spec.period
         )
         raw = reform_total - base
         # A counterfactual revert measures the provision as baseline − reform.
@@ -898,13 +997,21 @@ def reform_validation_payload(
             (np.asarray(values)[mask] * np.asarray(values.weights)[mask]).sum()
         )
 
-    def _person_rate(level: BaselineLevelSpec) -> float:
-        """Weighted share of persons with ``variable`` truthy among the mask
-        population, sliced to ``state`` when set.
+    def _person_rate(level: BaselineLevelSpec) -> float | None:
+        """Weighted share of persons measured as ``variable == 1`` among the
+        *observed* mask population, sliced to ``state`` when set.
 
         Everything is computed at person level: spm_unit/household variables
         broadcast down to persons, and the numeric ``state_fips`` broadcasts
         where the string ``state_code_str`` cannot.
+
+        The indicator is read as nullable. A person whose indicator is
+        missing is neither poor nor non-poor: they leave the numerator *and*
+        the denominator, and a slice with no observed person yields ``None``
+        (serialized as JSON ``null``), never ``0.0``. Under a Boolean
+        indicator -- ``in_poverty`` is ``value_type = bool`` on the pinned
+        engine -- nothing is missing, so this is numerically identical to the
+        previous ``> 0`` share.
         """
         nonlocal baseline
         import numpy as np
@@ -913,8 +1020,14 @@ def reform_validation_payload(
             baseline = simulate(None)  # type: ignore[misc]
         values = baseline.calculate(level.variable, level.period, map_to="person")
         weights = np.asarray(values.weights)
-        flags = np.asarray(values) > 0
-        mask = np.ones(len(flags), dtype=bool)
+        # Do not cast the indicator to bool or select on it directly: ``NaN >
+        # 0`` is False, which would silently read an unmeasured person as not
+        # poor. Compare the observed indicator with 1, and keep missingness as
+        # its own mask.
+        raw = np.asarray(values).astype(float)
+        observed = ~np.isnan(raw)
+        flags = raw == 1
+        mask = observed.copy()
         if level.mask_variable:
             mask &= (
                 np.asarray(
@@ -931,10 +1044,11 @@ def reform_validation_payload(
             mask &= fips == US_STATE_POSTAL_TO_NUMERIC_FIPS[level.state]
         denominator = float(weights[mask].sum())
         if denominator == 0:
-            return 0.0
+            # No observed person in the slice: the rate is missing, not zero.
+            return None
         return float((flags[mask] * weights[mask]).sum() / denominator)
 
-    def _level_total(level: BaselineLevelSpec) -> float:
+    def _level_total(level: BaselineLevelSpec) -> float | None:
         nonlocal baseline
         if level.statistic == "rate":
             return _person_rate(level)
@@ -989,9 +1103,10 @@ def reform_validation_payload(
     # microcosm#456: the shared baseline simulation has served every reform row
     # and baseline-level row by now; release it before assembling the payload.
     if baseline is not None:
-        release_engine_simulation(baseline)
+        sweep = _released_engine_state(baseline)
         baseline = None
-        gc.collect()
+        if sweep:
+            gc.collect()
 
     has_out_of_sample = any(not spec.in_sample for spec in specs) or bool(
         baseline_levels

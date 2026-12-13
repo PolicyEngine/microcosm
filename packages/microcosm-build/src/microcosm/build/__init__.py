@@ -124,6 +124,8 @@ from microcosm.build.gates import (  # noqa: E402 - after the compat gate
     weights_audit_gate,
 )
 from microcosm.build.holdout import (  # noqa: E402 - after the compat gate
+    hash_holdout_uniform,
+    hash_holdout_unit,
     rotated_folds,
     summarize_rotations,
 )
@@ -161,6 +163,15 @@ from microcosm.build.monetary_targets import (  # noqa: E402 - after compat gate
     bind_monetary_target,
     prepare_monetary_measure,
 )
+from microcosm.build.observation import (  # noqa: E402 - after the compat gate
+    ObservedTransform,
+    StageEventObserver,
+    StageEventRun,
+    StageEventStatus,
+    StageObservation,
+    StageObservationRun,
+    StageObserver,
+)
 from microcosm.build.plan import (  # noqa: E402 - after the compat gate
     DonorSpec,
     Stage,
@@ -174,13 +185,6 @@ from microcosm.build.source_runtime import (  # noqa: E402 - after the compat ga
     UnsupportedSourceOperationError,
     run_source_stage,
 )
-from microcosm.build.staging import (  # noqa: E402 - after the compat gate
-    DEFAULT_STAGING_PREFIX,
-    LATEST_STAGING_POINTER,
-    RUNS_INDEX,
-    STAGING_SCHEMA_VERSION,
-    StagingTelemetry,
-)
 
 __version__ = "0.1.0"
 
@@ -189,7 +193,6 @@ __all__ = [
     "CountrySpec",
     "CountryResourceRow",
     "DonorSpec",
-    "DEFAULT_STAGING_PREFIX",
     "EvidenceContext",
     "FitWeightRecord",
     "FunctionBinding",
@@ -210,15 +213,15 @@ __all__ = [
     "ReleaseContractManifest",
     "ResolvedCountrySpec",
     "Stage",
+    "StageEventObserver",
+    "StageEventRun",
+    "StageEventStatus",
+    "StageObservation",
     "StagePlan",
     "StageRecord",
     "SourceRuntimeConfig",
     "SourceRuntimeContext",
     "SourceRuntimeError",
-    "LATEST_STAGING_POINTER",
-    "RUNS_INDEX",
-    "STAGING_SCHEMA_VERSION",
-    "StagingTelemetry",
     "TargetCoverageRequirement",
     "TargetFitRequirement",
     "ACCEPTED_CONSUMER_ARTIFACT_SCHEMA_VERSIONS",
@@ -235,7 +238,10 @@ __all__ = [
     "MonetaryBasis",
     "MonetaryTargetContract",
     "MonetaryTargetProfile",
+    "ObservedTransform",
     "PreparedMonetaryMeasure",
+    "StageObservationRun",
+    "StageObserver",
     "add_ledger_artifact_args",
     "logbook_env_names",
     "fact_key_epoch",
@@ -254,6 +260,8 @@ __all__ = [
     "export_surface_gate",
     "exported_nonzero_gate",
     "formula_owned_export_gate",
+    "hash_holdout_uniform",
+    "hash_holdout_unit",
     "input_column_coverage_gate",
     "input_mass_parity_gate",
     "ledger_compile_parity_gate",

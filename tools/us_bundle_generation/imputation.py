@@ -133,6 +133,20 @@ _CONCEPTS: dict[str, tuple[str, ...]] = {
         "hours_worked_last_week",
         "weeks_worked_last_year",
     ),
+    # Under policyengine-us >= 2.0.0 ``spm_unit_net_income`` requires SPM
+    # geography: it adds spm_unit_benefits, which adds
+    # spm_unit_capped_housing_subsidy, which consults the calculator's housing
+    # portion for housing-assisted units and raises
+    # SPMInputError(SPM_GEOGRAPHY_REQUIRED) without a five-digit string county.
+    # The concept is inert today (it appears only in an F-P waiver's missing
+    # set, never in a predictor block), but lifting that waiver requires either
+    # materializing the predictor after ``block_ladder_assignment`` -- where
+    # county_fips first exists -- or constructing the imputation-stage engine
+    # with ``spm={"geography_kind": "national"}`` through
+    # ``PolicyEngineUSEngine(spm=...)``.  ``household_net_income`` is the
+    # SPM-free candidate under 2.2.1 (measured: it computes without a county
+    # even for a housing-assisted unit), but it is Household-entity while
+    # ``spm_unit_size`` is SPMUnit, so substituting it is not a free swap.
     "household_income_eligibility": (
         "spm_unit_net_income",
         "spm_unit_size",
@@ -443,10 +457,9 @@ def _canonical_output_coverage_scope(
 
     Family targets own modeled columns, while graph nodes own structural and
     virtual outputs.  Coverage is the one modeled-output fact that is not
-    otherwise present on a target (notably ``person.s_corp_income`` is a
-    whole-pool primary output while the other primary targets are clone-only),
-    so the migration tool transfers it onto the target before dropping the
-    duplicate graph row.
+    otherwise present on a target (primary-PUF targets are clone-only while
+    source and transfer targets cover their own roles), so the migration tool
+    transfers it onto the target before dropping the duplicate graph row.
     """
 
     canonical = json.loads(CANONICAL_US_LATE_PRODUCER_SCHEDULE.canonical_json)
@@ -871,6 +884,26 @@ def _normalise_transfer_execution(
         )
     )
     adult_care.pop("enabled")
+    passive = deepcopy(
+        dict(
+            _mapping_like(
+                post_transfer["passive_partnership_s_corp"],
+                "passive partnership/S-corp post-transfer contract",
+            )
+        )
+    )
+    passive.pop("enabled")
+    # Always active: the runtime acts only on component cells a transfer
+    # actually fills, so an empty activation set matches its identity.
+    self_employment = deepcopy(
+        dict(
+            _mapping_like(
+                post_transfer["self_employment_components"],
+                "self-employment post-transfer contract",
+            )
+        )
+    )
+    self_employment.pop("enabled")
     result["predictor_bindings"] = {
         "person_required": "acs_person_required",
         "person_optional": [
@@ -898,6 +931,14 @@ def _normalise_transfer_execution(
             "contract": schedule_base,
             "enabled_overrides": schedule_override,
         },
+        "passive_partnership_s_corp": {
+            "activation": {"all_targets": ["passive_partnership_s_corp_income"]},
+            "contract": passive,
+        },
+        "self_employment_components": {
+            "activation": {"all_targets": []},
+            "contract": self_employment,
+        },
     }
     result["profiles"] = {
         "acs_transfer_default": {"derive_schedule_d": False},
@@ -913,7 +954,7 @@ def _worker_execution_template() -> dict[str, object]:
         "surface": "execution_profile",
         "resolve_as": "worker_execution",
         "template": {
-            "schema_version": 1,
+            "schema_version": 2,
             "semantic_identity": {
                 "resolver_op": "primary_qrf_worker_semantic_identity"
             },
@@ -921,6 +962,9 @@ def _worker_execution_template() -> dict[str, object]:
                 "resolver_op": "primary_qrf_worker_semantic_identity_sha256"
             },
             "audit_aliases": {"resolver_op": "primary_qrf_worker_audit_aliases"},
+            "audit_thread_controls": {
+                "resolver_op": "primary_qrf_worker_audit_thread_controls"
+            },
         },
     }
 
@@ -1999,8 +2043,8 @@ def _split_after() -> list[dict[str, object]]:
         if group.entity == "person"
         and group.family.startswith("puf_tax_itemization__batch_")
     ]
-    if [len(group.targets) for group in late_batches] != [8, 8, 8, 8, 5]:
-        raise RuntimeError("Late PUF itemization is no longer the reviewed 5x37 split.")
+    if [len(group.targets) for group in late_batches] != [8, 8, 8, 8, 7]:
+        raise RuntimeError("Late PUF itemization is no longer the reviewed 5x39 split.")
     result = [
         {
             "family": f"late/{group.entity}/{group.family}",
@@ -2046,14 +2090,19 @@ def _assert_invariants(
     for family in families:
         by_stage.setdefault(str(family["stage"]), []).append(family)
     expected = {
-        "gap_fill_stacked_spine": (13, 48),
+        # microcosm#1068 adds taxable_public_pension_income and
+        # tax_exempt_public_pension_income to the early gap-fill surface and
+        # taxable_public_pension_income to primary_puf_qrf.
+        "gap_fill_stacked_spine": (13, 50),
+        # policyengine-us#9605 retired the PUF QRF's two tax-unit
+        # first/second_home_mortgage_interest outputs (one of them late).
         "primary_puf_qrf": (1, 65),
-        "late_producer_dag": (19, 70),
+        "late_producer_dag": (19, 71),
     }
     expected_dtypes = {
-        "gap_fill_stacked_spine": {"bool": 20, "float": 27, "int": 1},
+        "gap_fill_stacked_spine": {"bool": 20, "float": 29, "int": 1},
         "primary_puf_qrf": {"bool": 8, "float": 55, "int": 2},
-        "late_producer_dag": {"bool": 17, "float": 50, "int": 1, "str": 2},
+        "late_producer_dag": {"bool": 17, "float": 51, "int": 1, "str": 2},
     }
     for stage, (family_count, target_count) in expected.items():
         rows = by_stage.get(stage, [])
@@ -2107,7 +2156,14 @@ def _assert_invariants(
         late_authored_output_count,
         len(tolerated_receipts),
     )
-    expected_graph_counts = (2744, 92, 227, 35, 0, 213)
+    # (2744, 92, 227, 35, 0, 212) before primary_puf_qrf bound optional
+    # household.tenure_type and spm_unit.spm_unit_tenure_type for housing-tenure
+    # conditioning (+2 inputs, +2 optional-absence receipts, #1910), and before
+    # microcosm#1068 added taxable_public_pension_income and
+    # tax_exempt_public_pension_income to the late optional retirement inputs
+    # and taxable_public_pension_income to primary_puf_qrf (+20 inputs,
+    # +1 compiled output, +1 optional-absence receipt).
+    expected_graph_counts = (2767, 92, 228, 35, 0, 215)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

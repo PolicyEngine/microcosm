@@ -24,8 +24,10 @@ from typing import Protocol
 import numpy as np
 import pandas as pd
 
+from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.gates import GateResult
 from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
+from microcosm.build.us_runtime.acs_bedrooms import with_cps_bedrooms
 from microcosm.build.us_runtime.acs_income_universe import (
     ACS_PUMS_EARNINGS_UNIVERSE_PERSON_INPUTS,
 )
@@ -44,17 +46,20 @@ from microcosm.build.us_runtime.disability_benefits import (
 )
 from microcosm.build.us_runtime.education_inputs import with_us_education_inputs
 from microcosm.build.us_runtime.eligibility_inputs import (
+    US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
     with_us_eligibility_inputs,
 )
 from microcosm.build.us_runtime.energy_subsidy import (
     with_us_energy_subsidy_input,
 )
+from microcosm.build.us_runtime.gate_shadow import shadow_gate
 from microcosm.build.us_runtime.hours_worked import (
     US_HOURS_WORKED_POOL_EXCLUDED_COLUMNS,
     us_hours_worked_signal_gate,
     with_us_hours_worked_inputs,
 )
 from microcosm.build.us_runtime.housing_inputs import (
+    _HOUSEHOLD_TENURE_CODES,
     US_HOUSING_ASSISTANCE_PUF_MAX_TRAIN_SAMPLES,
     US_HOUSING_ASSISTANCE_PUF_N_ESTIMATORS,
     impute_us_housing_assistance_to_puf_support,
@@ -97,6 +102,9 @@ from microcosm.build.us_runtime.spine_agreement import (
     spine_agreement_gate,
 )
 from microcosm.build.us_runtime.spine_assembly import assemble_spines
+from microcosm.build.us_runtime.spm_independence_role import (
+    US_SPM_INDEPENDENCE_ROLE_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.support_provenance import (
     SPINE_ASSEMBLY_MANIFEST_KEY,
     spine_assembly_receipt,
@@ -108,6 +116,7 @@ from microcosm.build.us_runtime.support_provenance import (
 )
 from microcosm.build.us_runtime.take_up import with_us_take_up_inputs
 from microcosm.build.us_runtime.take_up_contract import (
+    TakeUpContract,
     TakeUpProgram,
     load_take_up_contract,
 )
@@ -140,6 +149,8 @@ __all__ = [
     "POOL_OPERATOR_ORDER",
     "POOL_RANDOM_SEED",
     "POOL_REMAINING_STAGE_INPUT_MANIFEST_SHA256",
+    "POOL_PROJECTION_INPUT_PROVISION_COUNTS",
+    "POOL_SSI_INPUT_PROVISION_COUNTS",
     "POOL_SSI_DEPENDENCY_CONTRACT",
     "POOL_SIMULATION_HOUSEHOLD_BATCH_SIZE",
     "POOL_POST_CLONE_SOURCE_OPERATOR_ORDER",
@@ -158,6 +169,7 @@ __all__ = [
     "PoolSsiDependencyContract",
     "PoolStageOutput",
     "SourceOperatorContract",
+    "assert_no_model_simulated_take_up_columns",
     "complete_multispine_source_inputs",
     "derive_multispine_pool_inputs",
     "finalize_multispine_source_inputs",
@@ -326,28 +338,61 @@ class PoolEngineInputProjectionContract:
 
 
 POOL_SSI_DEPENDENCY_CONTRACT = PoolSsiDependencyContract(
-    engine_version="1.819.0",
+    engine_version="2.180.7",
     root="ssi",
-    input_leaf_count=55,
-    formula_node_count=63,
-    edge_count=187,
-    sha256="e0a23d961c36526a10e56d80d51ca46760e92b4ea3653734014469da2394f702",
+    input_leaf_count=693,
+    formula_node_count=2385,
+    edge_count=9223,
+    sha256="c56b98c1ee83e878588e992a6316b353fadb9c35a86ee11e80faa91ab79d064f",
 )
 """Exact static graph consumed by the terminal SSI agreement simulation."""
 
 POOL_ENGINE_INPUT_PROJECTION_CONTRACT = PoolEngineInputProjectionContract(
-    engine_version="1.819.0",
-    input_count=924,
-    default_count=924,
-    sha256="b4b2041d221b6322a3143dd2d54dc95eb1b20d5f33f4a60908055d735ba07930",
-    defaults_sha256="8718854d455ca536dba2e712aed3b2010becf909b8c61210f0456bcf732ec68c",
+    engine_version="2.180.7",
+    input_count=1421,
+    default_count=1420,
+    sha256="3f04418d484ffbd6860c476c31ab0239af7436a0c2e29b7280974363a5beb7ae",
+    defaults_sha256="3a15b8823107c2a0007f3ef583fa423e351c457560ae39320e20ca6fcda4980c",
 )
 """Exact installed input registry scanned by the disposable projection."""
 
-POOL_REMAINING_STAGE_INPUT_MANIFEST_SHA256 = (
-    "98231086a18676778346fc3219bb9450f7eb85eb77791640598cba7a5ae66ef6"
+POOL_SSI_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
+    ("assembled_native_person_input", 1),
+    ("declared_absent_engine_input", 574),
+    ("declared_deferred_null_input", 3),
+    ("materialized_pool_input_surface", 109),
+    ("seed_stage_program_contract", 6),
 )
-"""Pinned content digest of all 1,058 post-transfer consumer/input rows."""
+"""How each SSI input leaf is provisioned, by count.
+
+Hoisted out of the manifest builder so that every engine-pinned quantity this
+module carries is re-derived by one tool
+(``tools/repin_us_pool_engine_contracts.py``) rather than hand-edited where it
+is asserted.
+"""
+
+POOL_PROJECTION_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
+    ("assembled_native_engine_input", 7),
+    ("declared_absent_engine_input", 1247),
+    ("declared_deferred_null_input", 3),
+    ("derived_schedule_d_input", 1),
+    ("frame_structural_engine_input", 10),
+    ("materialized_pool_input_surface", 123),
+    ("pre_clone_source_and_acs_native_engine_input", 2),
+    ("preserved_stacked_engine_input", 5),
+    ("seed_stage_program_contract", 22),
+    ("unprovisioned_source_input", 1),
+)
+"""How every installed engine input is provisioned, by count.
+
+Hoisted for the same reason as :data:`POOL_SSI_INPUT_PROVISION_COUNTS`: one
+tool re-derives every engine-pinned quantity this module carries.
+"""
+
+POOL_REMAINING_STAGE_INPUT_MANIFEST_SHA256 = (
+    "b8990d28d2986fd8833530c74c2581780bd262e1963018a7ec95b3fb7aed339d"
+)
+"""Pinned content digest of all 2,198 post-transfer consumer/input rows."""
 
 
 @dataclass(frozen=True)
@@ -630,6 +675,17 @@ _CPS_SOURCE_EVIDENCE_COLUMN = "PERIDNUM"
 _SOURCE_OPERATOR_FAMILIES: Mapping[str, str] = {
     name: contract.family for name, contract in POOL_OPERATOR_CONTRACTS.items()
 }
+# Pool-only output ownership: the shared family also defines release coverage.
+_POOL_SOURCE_OUTPUT_FAMILIES = {
+    **PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES,
+    "housing_inputs": {
+        **PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES["housing_inputs"],
+        "household": (
+            PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES["housing_inputs"]["household"]
+            | frozenset({"bedrooms"})
+        ),
+    },
+}
 _FORMULA_OWNED_SOURCE_OUTPUTS = FORMULA_OWNED_SOURCE_COLUMNS
 _POOL_NATIVE_COMPLETE_OUTPUTS: Mapping[str, frozenset[str]] = {
     "person": frozenset(
@@ -638,15 +694,39 @@ _POOL_NATIVE_COMPLETE_OUTPUTS: Mapping[str, frozenset[str]] = {
             "age",
             "is_female",
             "is_household_head",
+            # The parent ids are complete on both arms without a transfer:
+            # the eligibility operator resolves them on the CPS projection
+            # and ``map_acs_native_inputs`` writes the ACS spine's declared
+            # 0. They must never enter the QRF plan — a parent id is an
+            # identifier, not an amount, so a QRF draw would hand an ACS
+            # child a fractional interpolation between two unrelated ASEC
+            # person ids (microcosm#884).
+            *US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
         }
     ),
     "household": frozenset({"tenure_type"}),
     "spm_unit": frozenset({"spm_unit_tenure_type"}),
 }
+#: ACS RELSHIPP 22/24 report the unmarried partner of the reference person
+#: natively at assembly, while the ASEC arm computes it during
+#: ``prepare_multispine_source_inputs_for_clone`` (pre-clone enrichment via
+#: ``with_us_relationship_inputs``), before cloning completes. Keeping it in
+#: its own pre-clone table keeps it out of QRF transfer without claiming it is
+#: already complete on both spines at ``stage='assembled'``.
+_POOL_PRE_CLONE_NATIVE_COMPLETE_OUTPUTS: Mapping[str, frozenset[str]] = {
+    "person": frozenset({"is_unmarried_partner_of_household_head"}),
+    # Native ACS counts (including GQ absences) never enter a transfer fit.
+    "household": frozenset({"bedrooms"}),
+}
 _POOL_SIMULATION_PRESERVED_ENGINE_INPUTS: Mapping[
     tuple[str, str], tuple[str, str | None]
 ] = {
     ("person", "is_related_to_head_or_spouse"): ("assembled", None),
+    # policyengine-us#9617 reads microunit's HEAD / SPOUSE / DEPENDENT roles
+    # through this person Enum input (its default UNSPECIFIED falls back to
+    # age ordering), so the build-time simulation projection keeps the roles
+    # the published model will use (microcosm#1027).
+    ("person", "tax_unit_role_input"): ("assembled", None),
     ("household", "puma"): (
         "assembled",
         "ephemeral_simulation_projection_engine_default_for_null",
@@ -722,10 +802,11 @@ def pool_transfer_target_families() -> TargetFamilies:
     for operator_name in POOL_SOURCE_OPERATOR_ORDER:
         family = _SOURCE_OPERATOR_FAMILIES[operator_name]
         additions: dict[str, tuple[str, ...]] = {}
-        for entity, columns in PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES[family].items():
+        for entity, columns in _POOL_SOURCE_OUTPUT_FAMILIES[family].items():
             excluded = (
                 declared
                 | set(_POOL_NATIVE_COMPLETE_OUTPUTS.get(entity, ()))
+                | set(_POOL_PRE_CLONE_NATIVE_COMPLETE_OUTPUTS.get(entity, ()))
                 | set(_FORMULA_OWNED_SOURCE_OUTPUTS.get(entity, ()))
             )
             targets = tuple(sorted(set(columns) - excluded))
@@ -752,7 +833,7 @@ def _partition_pool_transfer_target_families(
     pre_clone_outputs = {
         (entity, column)
         for operator_name in POOL_PRE_CLONE_SOURCE_OPERATOR_ORDER
-        for entity, columns in PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES[
+        for entity, columns in _POOL_SOURCE_OUTPUT_FAMILIES[
             POOL_OPERATOR_CONTRACTS[operator_name].family
         ].items()
         for column in columns
@@ -816,9 +897,7 @@ def pool_post_puf_puf_producer_target_families() -> TargetFamilies:
 
     puf_outputs = {
         (entity, target)
-        for entity, targets in PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES[
-            "primary_puf_qrf"
-        ].items()
+        for entity, targets in _POOL_SOURCE_OUTPUT_FAMILIES["primary_puf_qrf"].items()
         for target in targets
     }
     return _filter_target_families_by_outputs(
@@ -833,7 +912,7 @@ def pool_post_puf_source_producer_target_families() -> TargetFamilies:
     source_outputs = {
         (entity, target)
         for operator_name in POOL_POST_CLONE_SOURCE_OPERATOR_ORDER
-        for entity, targets in PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES[
+        for entity, targets in _POOL_SOURCE_OUTPUT_FAMILIES[
             POOL_OPERATOR_CONTRACTS[operator_name].family
         ].items()
         for target in targets
@@ -859,17 +938,22 @@ def _resolve_take_up_program_bindings(
         return tuple(
             (program.variable, program.entity, program.populace_treatment)
             for program in load_take_up_contract().programs
+            if program.engine_class != "model_simulated"
+            and program.populace_treatment != "model_simulated"
         )
+    filtered: list[tuple[str, str, str]] = []
     for index, binding in enumerate(bindings):
-        if (
-            len(binding) != 3
-            or not all(isinstance(value, str) and value for value in binding)
+        if len(binding) != 3 or not all(
+            isinstance(value, str) and value for value in binding
         ):
             raise ValueError(
                 "Take-up manifest program binding must contain three non-empty "
                 f"strings at index {index}."
             )
-    return bindings
+        if binding[2] == "model_simulated":
+            continue
+        filtered.append(binding)
+    return tuple(filtered)
 
 
 def pool_input_surface(
@@ -1053,7 +1137,7 @@ def _pool_engine_input_projection(
 def pool_engine_input_projection_receipt(
     engine: _PoolRulesEngine | None = None,
 ) -> dict[str, object]:
-    """Validate every installed simulation input and its declared default."""
+    """Validate defaults, keeping required source observations without a default."""
 
     rules_engine = engine
     if rules_engine is None:
@@ -1062,18 +1146,26 @@ def pool_engine_input_projection_receipt(
         rules_engine = PolicyEngineUSEngine()
     variables = list(rules_engine.variables())
     defaults = dict(rules_engine.default_values(variables))
-    missing_defaults = sorted(set(variables) - set(defaults))
+    required_source_inputs = set(US_SPM_INDEPENDENCE_ROLE_OUTPUT_COLUMNS)
+    missing_defaults = sorted(set(variables) - set(defaults) - required_source_inputs)
     extra_defaults = sorted(set(defaults) - set(variables))
-    if missing_defaults or extra_defaults:
+    defaulted_sources = sorted(required_source_inputs & set(defaults))
+    missing_sources = sorted(required_source_inputs - set(variables))
+    if missing_defaults or extra_defaults or defaulted_sources or missing_sources:
         raise ValueError(
             "PolicyEngine-US simulation input default surface is not exact; "
-            f"missing={missing_defaults}, extra={extra_defaults}."
+            f"missing={missing_defaults}, extra={extra_defaults}, "
+            f"defaulted_sources={defaulted_sources}, missing_sources={missing_sources}."
         )
     rows = [
         {
             "entity": rules_engine.variable_metadata(variable).entity,
             "variable": variable,
-            "default": defaults[variable],
+            **(
+                {"source_required": True}
+                if variable in required_source_inputs
+                else {"default": defaults[variable]}
+            ),
         }
         for variable in variables
     ]
@@ -1238,6 +1330,7 @@ def pool_remaining_stage_input_manifest(
         )
     for variable in (
         "partnership_income",
+        "s_corp_income",
         "estate_income",
         "non_qualified_dividend_income",
     ):
@@ -1250,15 +1343,6 @@ def pool_remaining_stage_input_manifest(
             provision=surface_provision(variable),
             available_by="transferred",
         )
-    register(
-        "derive",
-        "with_us_qbi_input_reconciliation",
-        "person",
-        "s_corp_income",
-        execution_scope="whole_pool",
-        provision="primary_puf_exact_zero_universe",
-        available_by="transferred",
-    )
     for variable, provision in (
         ("age", "assembled_native_person_input"),
         ("SEMP", "assembled_raw_acs_source_authority"),
@@ -1333,9 +1417,7 @@ def pool_remaining_stage_input_manifest(
             variable,
             execution_scope="whole_pool",
             provision=provision,
-            available_by=(
-                "transferred" if variable in transfer_owned else "seeded"
-            ),
+            available_by=("transferred" if variable in transfer_owned else "seeded"),
             fallback=fallback,
         )
 
@@ -1457,17 +1539,11 @@ def pool_remaining_stage_input_manifest(
             fallback=fallback,
         )
 
-    expected_ssi_provisions = {
-        "assembled_native_person_input": 1,
-        "materialized_pool_input_surface": 32,
-        "seed_stage_program_contract": 1,
-        "declared_deferred_null_input": 3,
-        "declared_absent_engine_input": 18,
-    }
-    if ssi_provisions != expected_ssi_provisions:
+    if ssi_provisions != dict(POOL_SSI_INPUT_PROVISION_COUNTS):
         raise ValueError(
             "SSI input-leaf provisioning drifted; "
-            f"expected={expected_ssi_provisions}, observed={ssi_provisions}."
+            f"expected={dict(POOL_SSI_INPUT_PROVISION_COUNTS)}, "
+            f"observed={ssi_provisions}."
         )
 
     for group in US_SCHEMA.group_entities:
@@ -1518,6 +1594,11 @@ def pool_remaining_stage_input_manifest(
         for entity, variables in _POOL_NATIVE_COMPLETE_OUTPUTS.items()
         for variable in variables
     }
+    pre_clone_native_engine_inputs = {
+        (entity, variable)
+        for entity, variables in _POOL_PRE_CLONE_NATIVE_COMPLETE_OUTPUTS.items()
+        for variable in variables
+    }
     projection_provisions: dict[str, int] = {}
     for entity, variable in _pool_engine_input_projection(
         resolved_metadata_index,
@@ -1526,7 +1607,11 @@ def pool_remaining_stage_input_manifest(
         fallback: str | None = (
             "ephemeral_simulation_projection_engine_default_if_present_null"
         )
-        if variable in POOL_DEFERRED_TRANSFER_INPUTS:
+        if variable in US_SPM_INDEPENDENCE_ROLE_OUTPUT_COLUMNS:
+            provision = "unprovisioned_source_input"
+            available_by = "release"
+            fallback = "refuse_null_if_present_no_default"
+        elif variable in POOL_DEFERRED_TRANSFER_INPUTS:
             provision = "declared_deferred_null_input"
             available_by = "transferred"
             fallback = "ephemeral_simulation_projection_engine_default"
@@ -1539,6 +1624,9 @@ def pool_remaining_stage_input_manifest(
         elif (entity, variable) in native_engine_inputs:
             provision = "assembled_native_engine_input"
             available_by = "assembled"
+        elif (entity, variable) in pre_clone_native_engine_inputs:
+            provision = "pre_clone_source_and_acs_native_engine_input"
+            available_by = "pre_clone_enriched"
         elif (entity, variable) in engine_structural_inputs:
             provision = "frame_structural_engine_input"
             available_by = "assembled"
@@ -1568,20 +1656,10 @@ def pool_remaining_stage_input_manifest(
             fallback=fallback,
         )
 
-    expected_projection_provisions = {
-        "materialized_pool_input_surface": 122,
-        "seed_stage_program_contract": 17,
-        "declared_deferred_null_input": 3,
-        "assembled_native_engine_input": 5,
-        "frame_structural_engine_input": 10,
-        "preserved_stacked_engine_input": 4,
-        "derived_schedule_d_input": 1,
-        "declared_absent_engine_input": 762,
-    }
-    if projection_provisions != expected_projection_provisions:
+    if projection_provisions != dict(POOL_PROJECTION_INPUT_PROVISION_COUNTS):
         raise ValueError(
             "Simulation input-projection provisioning drifted; "
-            f"expected={expected_projection_provisions}, "
+            f"expected={dict(POOL_PROJECTION_INPUT_PROVISION_COUNTS)}, "
             f"observed={projection_provisions}."
         )
 
@@ -1745,6 +1823,7 @@ def prepare_multispine_source_inputs_for_clone(
     frame: Frame,
     *,
     acs_rent_donor: pd.DataFrame,
+    acs_bedroom_donor: pd.DataFrame | None = None,
 ) -> PoolStageOutput:
     """Prepare source-derived values whose grain would be corrupted by cloning.
 
@@ -1753,6 +1832,44 @@ def prepare_multispine_source_inputs_for_clone(
     support-role metadata removed. Physical cloning then copies the outputs,
     including the transient prior-year wage target needed by the later PUF QRF.
     """
+
+    def housing_inputs(current: Frame) -> Frame | PoolStageOutput:
+        housed = with_us_housing_inputs(
+            current,
+            seed=POOL_RANDOM_SEED,
+            time_period=POOL_TIME_PERIOD,
+            acs_rent_donor=acs_rent_donor,
+        )
+        if acs_bedroom_donor is None:
+            return housed
+        eligible = _pool_bedroom_household_mask(housed)
+        prepared = with_cps_bedrooms(
+            housed,
+            acs_bedroom_donor,
+            seed=POOL_RANDOM_SEED,
+            household_mask=eligible,
+        )
+        if "bedrooms" not in prepared.table("household"):
+            # An empty eligible cohort is a no-op, but the output merge still
+            # needs a declared nullable column for the excluded households.
+            tables = {entity: prepared.table(entity) for entity in prepared.entities}
+            tables.update({link: prepared.link(link) for link in prepared.links})
+            tables["household"] = tables["household"].assign(bedrooms=np.nan)
+            prepared = Frame(
+                tables,
+                prepared.schema,
+                {
+                    entity: prepared.weights_for(entity)
+                    for entity in prepared.weighted_entities
+                },
+                prepared.strata,
+                mass_log=prepared.mass_log,
+                metadata=prepared.metadata,
+            )
+        return PoolStageOutput(
+            prepared,
+            {"bedrooms": _pool_bedroom_diagnostics(housed, prepared, eligible)},
+        )
 
     operators: Mapping[str, SourceFrameOperator] = {
         "derive_us_cps_carried_inputs": derive_us_cps_carried_inputs,
@@ -1769,12 +1886,7 @@ def prepare_multispine_source_inputs_for_clone(
             seed=POOL_RANDOM_SEED,
             time_period=POOL_TIME_PERIOD,
         ),
-        "with_us_housing_inputs": lambda current: with_us_housing_inputs(
-            current,
-            seed=POOL_RANDOM_SEED,
-            time_period=POOL_TIME_PERIOD,
-            acs_rent_donor=acs_rent_donor,
-        ),
+        "with_us_housing_inputs": housing_inputs,
         "with_us_eligibility_inputs": lambda current: with_us_eligibility_inputs(
             current,
             seed=POOL_RANDOM_SEED,
@@ -1786,7 +1898,97 @@ def prepare_multispine_source_inputs_for_clone(
         phase=_PRE_CLONE_PHASE,
         operator_names=POOL_PRE_CLONE_SOURCE_OPERATOR_ORDER,
         operators=operators,
+        output_families=(
+            PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES
+            if acs_bedroom_donor is None
+            else _POOL_SOURCE_OUTPUT_FAMILIES
+        ),
     )
+
+
+def _pool_bedroom_household_mask(frame: Frame) -> np.ndarray:
+    """Limit the new draw to observed housing/classifier inputs on CPS rows.
+
+    The source chain has already projected nonblank CPS evidence and run the
+    existing housing operator. Incomplete demographic/tenure records do not
+    enter either the bedroom fit recipients or their rent-rank denominator.
+    Missing rent is supported by the classifier; malformed rent still fails
+    in its existing numerical validator.
+    """
+    household = frame.table("household")
+    person = frame.table("person")
+    ids = household["household_id"]
+    state = pd.to_numeric(household["state_fips"], errors="coerce").to_numpy(
+        dtype=float, na_value=np.nan
+    )
+    age = pd.to_numeric(person["age"], errors="coerce").to_numpy(
+        dtype=float, na_value=np.nan
+    )
+    member_observed = (
+        pd.Series(
+            np.isfinite(age)
+            & (age >= 0)
+            & person["is_household_head"].isin([True, False]),
+            index=person.index,
+        )
+        .groupby(person["person_household_id"])
+        .all()
+    )
+    heads = (
+        person["is_household_head"]
+        .eq(True)
+        .groupby(person["person_household_id"])
+        .sum()
+    )
+    weights = frame.weights_for("household").values
+    eligible = (
+        household["tenure_type"].isin(_HOUSEHOLD_TENURE_CODES).to_numpy()
+        & np.isfinite(state)
+        & (state >= 1)
+        & (state == np.floor(state))
+        & member_observed.reindex(ids, fill_value=False).to_numpy(dtype=bool)
+        & heads.reindex(ids, fill_value=0).eq(1).to_numpy()
+        & np.isfinite(weights)
+        & (weights >= 0)
+    )
+    if "TYPEHUGQ" in household:
+        eligible &= (
+            household["TYPEHUGQ"].isna() | household["TYPEHUGQ"].eq(1)
+        ).to_numpy(dtype=bool)
+    return eligible
+
+
+def _pool_bedroom_diagnostics(
+    before: Frame, after: Frame, eligible: np.ndarray
+) -> dict[str, object]:
+    """Pool-local completeness/support receipt, separate from the rent gate."""
+    original = before.table("household")
+    output = after.table("household").set_index("household_id")
+    if "bedrooms" not in output:
+        raise ValueError("Pool bedroom callback did not emit household.bedrooms.")
+    values = pd.to_numeric(
+        output["bedrooms"].reindex(original["household_id"]), errors="coerce"
+    ).to_numpy(dtype=float, na_value=np.nan)
+    measured = values[eligible]
+    complete = np.isfinite(measured)
+    valid = (
+        complete & (measured >= 0) & (measured <= 99) & (measured == np.floor(measured))
+    )
+    if not valid.all():
+        raise ValueError("Pool bedrooms must be complete integer counts from 0 to 99.")
+    was_missing = (
+        original["bedrooms"].isna().to_numpy()
+        if "bedrooms" in original
+        else np.ones(len(original), dtype=bool)
+    )
+    return {
+        "eligible_households": int(eligible.sum()),
+        "excluded_households": int((~eligible).sum()),
+        "drawn_households": int((eligible & was_missing).sum()),
+        "complete_households": int(complete.sum()),
+        "observed_support": sorted(set(measured.astype(int).tolist())),
+        "passed": True,
+    }
 
 
 def _with_gated_us_hours_worked_inputs(frame: Frame) -> PoolStageOutput:
@@ -1797,7 +1999,13 @@ def _with_gated_us_hours_worked_inputs(frame: Frame) -> PoolStageOutput:
         seed=POOL_RANDOM_SEED,
         time_period=POOL_TIME_PERIOD,
     )
-    gate = us_hours_worked_signal_gate(produced)
+    # The pool builder's stacked path observes this gate for its shadow
+    # battery (microcosm#1585 item 11); with no shadow armed it is the call.
+    gate = shadow_gate(
+        "us_pool_hours_worked",
+        lambda: us_hours_worked_signal_gate(produced),
+        lambda: EvidenceContext(frame=produced),
+    )
     if not gate.passed:
         raise ValueError(
             "Pool pre-clone hours-worked signal gate failed:\n  "
@@ -3010,6 +3218,29 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
     )
 
 
+def assert_no_model_simulated_take_up_columns(
+    frame: Frame,
+    *,
+    boundary: str,
+    contract: TakeUpContract | None = None,
+) -> None:
+    resolved = contract if contract is not None else load_take_up_contract()
+    for program in resolved.programs:
+        if (
+            program.engine_class == "model_simulated"
+            or program.populace_treatment == "model_simulated"
+        ):
+            if program.variable in frame.table(program.entity).columns:
+                raise ValueError(
+                    f"{boundary}: formula-owned model_simulated take-up variable "
+                    f"{program.variable!r} must not be present on the "
+                    f"{program.entity!r} pool table."
+                )
+
+
+_assert_no_model_simulated_take_up_columns = assert_no_model_simulated_take_up_columns
+
+
 def seed_multispine_pool_inputs(
     frame: Frame,
     *,
@@ -3025,7 +3256,13 @@ def seed_multispine_pool_inputs(
     """
 
     contract = load_take_up_contract()
-    before = _take_up_snapshots(frame, contract.programs)
+    data_seeded_programs = tuple(
+        program
+        for program in contract.programs
+        if program.engine_class != "model_simulated"
+        and program.populace_treatment != "model_simulated"
+    )
+    before = _take_up_snapshots(frame, data_seeded_programs)
     seeded = with_us_take_up_inputs(
         frame,
         seed=POOL_RANDOM_SEED,
@@ -3038,7 +3275,7 @@ def seed_multispine_pool_inputs(
         from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
         rules_engine = PolicyEngineUSEngine()
-    names = [program.variable for program in contract.programs]
+    names = [program.variable for program in data_seeded_programs]
     defaults = dict(rules_engine.default_values(names))
     transfer_owned = {
         column
@@ -3051,6 +3288,31 @@ def seed_multispine_pool_inputs(
     programs: dict[str, dict[str, object]] = {}
     for program in contract.programs:
         table = tables[program.entity]
+        if (
+            program.engine_class == "model_simulated"
+            or program.populace_treatment == "model_simulated"
+        ):
+            if program.variable in table:
+                raise ValueError(
+                    "Formula-owned model_simulated take-up variable "
+                    f"{program.variable!r} must not be present on the "
+                    f"{program.entity!r} pool table."
+                )
+            rate = program.rate
+            programs[program.variable] = {
+                "entity": program.entity,
+                "populace_treatment": program.populace_treatment,
+                "provenance_kind": "engine_formula_simulated",
+                "preserved_nonnull_rows": 0,
+                "seeded_rows": 0,
+                "defaulted_rows": 0,
+                "engine_default": program.default,
+                "administrative_source": rate.get("source"),
+                "administrative_rate_status": rate.get("status"),
+                "scope_owner": program.raw.get("scope_owner"),
+                "followup": program.raw.get("followup"),
+            }
+            continue
         if program.variable in table:
             values = table[program.variable].copy()
             missing = values.isna()
@@ -3082,6 +3344,11 @@ def seed_multispine_pool_inputs(
             defaulted_rows = 0
             seeded_rows = 0
         else:
+            # TODO(microcosm#1019): takes_up_snap_if_eligible lands here, so
+            # its missing (ACS-row) cells get the engine default, universal
+            # take-up. The legacy local lane seeds them in acs_local_take_up;
+            # this module must stay spine-blind, so the fix here needs a
+            # spine-blind receipt-anchored SNAP seed and a contract change.
             if program.variable not in defaults:
                 raise ValueError(
                     "PolicyEngine exposes no input default for take-up variable "
@@ -3652,6 +3919,14 @@ def run_multispine_pool_path(
             raise AssertionError("Simulated resume checkpoint has no evaluation frame.")
         simulation_frame = canonicalize_frame_string_dtypes(
             resume.simulation_frame,
+            boundary="multispine pool simulated evaluation resume",
+        )
+        _assert_no_model_simulated_take_up_columns(
+            current,
+            boundary="multispine pool simulated persistent resume",
+        )
+        _assert_no_model_simulated_take_up_columns(
+            simulation_frame,
             boundary="multispine pool simulated evaluation resume",
         )
 

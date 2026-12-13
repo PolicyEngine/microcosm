@@ -1,7 +1,7 @@
 # The Microcosm stack: design charter
 
 **Status:** founding document, updated 2026-08-06. Decisions here were agreed
-between Max and Claude after building and scoring the first Microcosm
+between Max and an AI assistant after building and scoring the first Microcosm
 population candidate, which surfaced every failure mode this design exists to
 prevent.
 
@@ -93,6 +93,18 @@ Adapters: `policyengine_us` today; **Axiom `rulespec-us` when it lands**
 (interface tests written against the protocol now so the swap is a new adapter,
 not a migration). Nothing outside the adapter imports a rules engine.
 
+### microcosm.frame.concepts: engine-neutral content
+
+Content is described once, as engine-neutral primitive facts
+(`fact:person.employment_income`, `fact:household.tenure`): each concept
+declares its unit, period, currency and price-level handling, provenance class
+and transport rule. Each adapter maps concepts onto its own inputs
+(`concept_mapping()`), explicitly and with the relation that holds, so the same
+content can feed policyengine-us, policyengine-uk or an Axiom RuleSpec country.
+That is what lets a public donor file be transported to another country. See
+[the concept-schema ADR](docs/concept-schema-transport-adr.md); builds have not
+migrated to it yet.
+
 ### microcosm-fit: conditional models
 
 - Weight-aware **by construction**: fits read the frame's typed weights; there
@@ -106,10 +118,33 @@ not a migration). Nothing outside the adapter imports a rules engine.
 
 ### microcosm-calibrate: representation
 
-- The only place calibrated weights are produced. Sparse target-matrix
-  compilation + APG / L0 (`target_records`) pruning as the core, not an option
+- Only `microcosm-calibrate` produces calibrated weights. Sparse target-matrix
+  compilation + L0 (`target_records`) pruning as the core, not an option
   — generate-big-then-prune is the intended asymptotic design (300k → 3M → 30M
   pools).
+- **As of 2026-11-15, PolicyEngine had calibrated every US national release
+  since 2026-07-01 without L0.** `calibrate()` defaults to `l0_lambda=0.0` and
+  `target_records=None`, and it builds its hard-concrete L0 gates only when a
+  caller sets a positive `l0_lambda` or any `target_records` (`solve.py`). A
+  default solve therefore sets no weight to zero, though it can push weights
+  far below their starting values. For example, Build P's calibration
+  diagnostics count 48,096 of its 57,240 household weights above a millionth
+  of the mean starting weight (`n_nonzero`). `calibrate()` accepts
+  `method="apg"` only as a deprecated alias for Adam. By 2026-11-15,
+  PolicyEngine had tagged nine calibrations of the US national file,
+  `populace_us_2024.h5`, in the `policyengine/populace-us` Hugging Face
+  repository since 2026-07-01, and all nine came from the US builder's
+  `--dense-default-dataset` arm (`tools/build_us_fiscal_refresh_release.py`).
+  Their build manifests record `dataset.default.method: dense_no_l0`, and the
+  [US release build rule](docs/us-release-build-rule.md) lists the households
+  each one calibrated. PolicyEngine ran seven of them on versions of a
+  57,240-household list that an earlier informed-L0 run chose (microcosm#328).
+  policyengine.py 6.19.0's bundle loads `populace-us-2024-spm-20260915` as the
+  US default: the households and weights of Build P, one of the nine, plus one
+  SPM variable. Under microcosm#578, PolicyEngine plans to publish every size
+  from one pool with the builder's `--exact-k` arm. That arm calibrates the
+  full pool without L0 for the k = N file and draws each smaller file from the
+  pool by exact-k L0 selection.
 - **Longitudinal rule: one weight per trajectory.** Multi-period targets stack
   as (target, period) constraint rows over the same weight vector. Calibrating
   cross-sections independently destroys panels and is a kernel-level error.
@@ -145,6 +180,27 @@ widening tolerances. Every success, failed gate, or exception writes a durable
 Logbook attempt row beside the output before the tool returns. The retiring
 two-spine lineage remains available only through its explicit compatibility
 flag for byte-reproducible historical builds.
+
+## Annual cross-sectional projections
+
+Static aging supplies independent annual cross-sections for budget-window
+estimates. It runs downstream of an accepted base population: demographic
+projections change household weights, and monetary factors preserve projected
+input aggregates under those weights. It preserves the base records, entity
+IDs, and memberships. These repeated IDs identify source records; they do not
+describe individual trajectories.
+
+The US release path exports one single-year H5 per supported year with the
+base dataset's entity-table layout. Each annual artifact records its source
+year, projection year, parent release and dataset hash, model and projection
+inputs, and annual acceptance results. Base-year calibration evidence applies
+to the base population; each projected year requires its own demographic,
+aggregate, and runtime checks. Consumers select a declared annual artifact and
+reject requests outside its published coverage.
+
+The base graph and calibration remain the source of the population. Annual
+projection artifacts retain that source identity and do not certify a new
+base population. See [static aging](docs/static-aging.md) and issue #333.
 
 ## Longitudinal (the social-security-model direction)
 
@@ -224,10 +280,11 @@ never as namespace squatters.
 **Constellation versioning has a mechanism, not just an intent.** Each shard
 pins `microcosm-frame>=X,<X+1` AND asserts kernel compatibility at import (a
 cheap `frame.__version__` check) so pip's looser resolution can't silently
-assemble an incompatible set. CI builds the wheels and installs them **with
-pip** from a local index before running the contract suite — a standing
-regression against the 2026 "pip ignores `[tool.uv.sources]`" incident, which
-had no test.
+assemble an incompatible set. CI builds every shard wheel once and compares
+each archive's package contents with its source tree. Behavioral contracts run
+from the source checkout in separate environment-specific jobs; wheel validation
+does not install the artifacts or repeat behavioral tests. This validates archive
+composition, not dependency resolution or installed import behavior.
 
 ## Sequencing
 
@@ -236,7 +293,7 @@ had no test.
 2. Behavioral contract suite + CI.
 3. `microcosm-fit` canonical model (weighted-bootstrap QRF, regime gates,
    chaining).
-4. `microcosm-calibrate` (APG/L0 over bundle weights, multi-period constraint
+4. `microcosm-calibrate` (L0 over bundle weights, multi-period constraint
    stacking).
 5. `microcosm-build` country stages and release manifests.
 6. Dynamics operator + SIPP/PSID donors (social-security-model proving

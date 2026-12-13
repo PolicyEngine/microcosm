@@ -1,21 +1,121 @@
 {
   "schema_version": 3,
-  "description": "Reviewed input-mass parity exclusions for the UK terminal battery, scoped per named comparison reference (microcosm#630): an exclusion suppresses only when its reference is the armed one, so a column excluded on a channel-blind reference is compared normally against a channel-aware one with no register change. Each entry is a complete approval receipt (schema-2 fields per #610). The gate reports dormant entries, FAILS stale ones, and FAILS expired ones until the adjudication is renewed, so this register cannot rot.",
+  "description": "Reviewed input-mass parity exclusions for the UK battery, scoped per reference build (microcosm#1095): each key is the <release>@<build> a cut compared with, and an exclusion suppresses only while that build is the cut's reference, so a promotion leaves it dormant. Each entry is a complete approval receipt (schema-2 fields per #610). The gate reports dormant entries, FAILS stale ones, and FAILS expired ones until the adjudication is renewed. The enhanced-FRS reference's three entries retired with it.",
   "references": {
-    "efrs-post-calibration": {
-      "charitable_investment_gifts": {
-        "reason": "SPI-channel-exclusive column on a channel-blind reference: the efrs-post-calibration incumbent structurally lacks the SPI clone channel, so its reference mass is survey-side scraps while the staged candidate's mass is the admin-captured SPI channel functioning as designed (microcosm#630 case 2). Compared normally against any future channel-aware reference.",
+    "microcosm-uk-2024-25-dense@uk-local-candidate-f100-s42-20261107T173210Z-38605444": {
+      "self_employment_gross_receipts": {
+        "reason": "microcosm#1550 (microcosm#1439) stops writing self_employment_gross_receipts: the trading allowance stage stores each trader's claim status and leaves gross receipts at the engine's zero, since neither the FRS nor the SPI records them. This build still carries the receipts encoding microcosm#1428 wrote, so a candidate built after microcosm#1550 carries none of that mass by design.",
         "approved_by": "juaristi22",
-        "adjudication": "microcosm#630",
-        "approved_on": "2026-08-20",
-        "expires_on": "2027-02-20"
+        "adjudication": "microcosm#1095: María's ruling in session, 2026-11-10, on the PR that compares UK cuts with the current build of their line",
+        "approved_on": "2026-11-10",
+        "expires_on": "2027-05-10",
+        "release_lines": [
+          "local"
+        ]
+      }
+    },
+    "microcosm-uk-2024-25-national@uk-frs-calibration-attempt-20261107T020434Z-eeb6093e": {
+      "self_employment_gross_receipts": {
+        "reason": "microcosm#1550 (microcosm#1439) stops writing self_employment_gross_receipts: the trading allowance stage stores each trader's claim status and leaves gross receipts at the engine's zero, since neither the FRS nor the SPI records them. This build still carries the receipts encoding microcosm#1428 wrote, so a candidate built after microcosm#1550 carries none of that mass by design.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1095: María's ruling in session, 2026-11-10, on the PR that compares UK cuts with the current build of their line",
+        "approved_on": "2026-11-10",
+        "expires_on": "2027-05-10",
+        "release_lines": [
+          "national"
+        ]
+      }
+    },
+    "microcosm-uk-2024-25-dense@uk-local-candidate-f100-s42-20261123T075147Z-7081d968": {
+      "child_tax_credit_reported": {
+        "reason": "microcosm#1765 pools the 2022-23, 2023-24 and 2024-25 FRS years on the local line. The two older years were surveyed before most legacy tax-credit claims moved to Universal Credit under managed migration, so they carry most of the pooled reported Child Tax Credit mass, where this one-year 2024-25 reference build carries little. PolicyEngine UK moves these families onto Universal Credit for the build year (legacy_benefits_closed), so the inputs are right and only the single-year reference differs. The entry goes dormant when the local line's reference is a pooled build.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-07 (D2 of the pooled-years blocker plan), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-07",
+        "expires_on": "2027-06-07",
+        "release_lines": [
+          "local"
+        ]
       },
-      "owned_land": {
-        "reason": "Sparse heavy-tailed WAS donor column (0.7 percent weighted nonzero share) whose weighted total is dominated by a handful of large farm/estate records: the spine-e stability receipt (data/ukds/acceptance/757-swap/owned_land_stability_receipt_spine_e.json) measures a 53.8 percent national and 96.7 percent West Midlands swing between adjacent seeds on the 25-stage candidate \u2014 the realization-variance class the archived incumbent data repo records at uk-data#448 (4.6x Wales swing across releases), reproduced from the E5 instrument's method. Register parity at this grain stays not meaningful; the one-month expiry keeps the end-of-workstream revisit registered on microcosm#145 live (winsorised donor or separate land imputation are the candidate remedies).",
+      "working_tax_credit_reported": {
+        "reason": "microcosm#1765 pools the 2022-23, 2023-24 and 2024-25 FRS years on the local line. The two older years were surveyed before most legacy tax-credit claims moved to Universal Credit under managed migration, so they carry most of the pooled reported Working Tax Credit mass, where this one-year 2024-25 reference build carries little. PolicyEngine UK moves these families onto Universal Credit for the build year (legacy_benefits_closed), so the inputs are right and only the single-year reference differs. The entry goes dormant when the local line's reference is a pooled build.",
         "approved_by": "juaristi22",
-        "adjudication": "microcosm#714",
-        "approved_on": "2026-08-26",
-        "expires_on": "2026-09-26"
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-07 (D2 of the pooled-years blocker plan), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-07",
+        "expires_on": "2027-06-07",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "benunit_build_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "benunit_source_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "household_build_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "household_source_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "person_build_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "person_source_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "source_household_id": {
+        "reason": "microcosm#931 (bdbaea313) skips the UK lineage ids in input mass: each entity's build id and source id, and source_household_id. The copy id table renumbers copy rows, so the weighted sums of these ids move with no change in the data. This reference build was written before that change and still holds totals for them, so a candidate built after it carries no total for the column and the gate reads it as absent. The column records lineage, not a survey input. The entry goes dormant when the local line's reference is a build written after bdbaea313.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-10, at the sign-off of the first K = 5 pooled dense build (attempt uk-local-candidate-f100-s42-20261210T102113Z-0905e2f4), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-10",
+        "expires_on": "2027-06-10",
+        "release_lines": [
+          "local"
+        ]
       }
     }
   }

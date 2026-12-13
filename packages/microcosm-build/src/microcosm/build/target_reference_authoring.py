@@ -13,7 +13,7 @@ import math
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from microcosm.build.ledger_targets import (  # pyright: ignore[reportPrivateUsage]
     LedgerHierarchyMetadataError,
@@ -23,11 +23,35 @@ from microcosm.build.ledger_targets import (  # pyright: ignore[reportPrivateUsa
     _not_after_target_period,
     _period_key,
     _period_key_from_value,
+    _period_year,
+    _selection_period,
+    _shift_observation_period,
     compile_ledger_target_references,
+    reference_fact_selectors,
 )
 
+if TYPE_CHECKING:
+    from microcosm.calibrate import TargetRegistry
+
 FanoutName = Callable[[Mapping[str, Any], Mapping[str, Any]], str | None]
+#: Country-supplied application of a declared ``uprating_index``: takes the
+#: compiled reference and its registry, returns the registry with the value
+#: transported to the reference period and the factor declared on the spec
+#: metadata. The authoring records the applied value in the membership so the
+#: committed surface, the parity receipts and the runtime carry one value.
+UpratingApplier = Callable[
+    ["LedgerTargetReference", "TargetRegistry"], "TargetRegistry"
+]
 GeographyPin = Mapping[str, str]
+#: ``(target, geography_level, geography_id, entity) -> extra reference metadata``
+#: for one geography fan-out row. Values are strings (reference metadata is a
+#: string mapping); a country encodes structured values, such as a predicate,
+#: as JSON.
+GeographyFanoutMetadata = Callable[
+    [Mapping[str, Any], str, str, str], Mapping[str, str]
+]
+#: Ordered ``(geography_level, geography_id)`` pairs one target fans out over.
+GeographyFanout = tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True)
@@ -60,8 +84,76 @@ class TargetReferenceAuthoringConfig:
         default_factory=dict
     )
     signed_exclusions_by_target_id: Mapping[str, str] = field(default_factory=dict)
+    #: Row-level sign-outs inside a dimension fan-out: ``target_id -> {
+    #: (dimension, json-encoded value): rationale }``. The matching fan-out
+    #: row is recorded as ``signed_excluded`` and never compiled, while the
+    #: target's other rows stay active. A declared row that no fan-out row
+    #: matches is stale and refuses the run.
+    signed_row_exclusions_by_target_id: Mapping[str, Mapping[tuple[str, str], str]] = (
+        field(default_factory=dict)
+    )
+    #: Targets that fan out over a declared geography roster instead of pinning
+    #: one geography: one reference per ``(geography_level, geography_id)``,
+    #: named ``target_id@geography_id`` with its own measure column, the same
+    #: way area-grain references are authored. A target listed here must not
+    #: also carry a geography pin. Every roster cell must compile; an absent
+    #: fact refuses the run rather than deferring silently.
+    geography_fanout_by_target_id: Mapping[str, GeographyFanout] = field(
+        default_factory=dict
+    )
+    #: Optional per-row metadata for geography fan-out rows (for example the
+    #: predicate that scopes the measure to the row's geography).
+    geography_fanout_metadata: GeographyFanoutMetadata | None = None
+    #: Fan-out cells composed from lower-grain member facts instead of a fact
+    #: of their own: ``target_id -> cell geography_id -> (member_level,
+    #: member_geography_ids)``. The cell keeps its own geography in the row's
+    #: metadata (and ``composed_from_level``), while its selector names the
+    #: member level and the member ids, and each aggregating operand takes
+    #: ``expected_member_count`` = the member count. A publisher that prints no
+    #: row for the cell (English regions in the MHCLG council taxbase,
+    #: microcosm#929) is bound as a consumer rollup of the rows it does print.
+    geography_composition_by_target_id: Mapping[
+        str, Mapping[str, tuple[str, tuple[str, ...]]]
+    ] = field(default_factory=dict)
+    #: Publisher recodings among composition members: ``member_level ->
+    #: roster code -> alias codes`` (the same declaration the area rosters
+    #: carry as ``code_aliases``), so a member list can name both spellings
+    #: while the expected member count stays one per authority.
+    geography_composition_aliases: Mapping[str, Mapping[str, tuple[str, ...]]] = field(
+        default_factory=dict
+    )
     binding_vocabulary: frozenset[str] = frozenset()
     source_fact_feed: str = ""
+    uprating_appliers: Mapping[str, UpratingApplier] = field(default_factory=dict)
+    #: The target period the contract's observation periods are written for:
+    #: a row authored at another period moves its observation period by the
+    #: same number of years, as ``restamp_reference_period`` does (the
+    #: re-review of microcosm#1422). ``None`` copies them unchanged.
+    observation_period_base: int | str | None = None
+
+
+def _authored_observation_period(
+    target: Mapping[str, Any],
+    selector: Mapping[str, Any],
+    config: TargetReferenceAuthoringConfig | AreaTargetReferenceAuthoringConfig,
+) -> int | str | None:
+    """The contract's observation period, moved to the authored target period
+    and read as the row's match policy reads it, as ``restamp_reference_period``
+    reads it."""
+
+    observation_period = target.get("observation_period")
+    if observation_period is None or config.observation_period_base is None:
+        return observation_period
+    return _shift_observation_period(
+        observation_period,
+        _period_year(config.target_period)
+        - _period_year(config.observation_period_base),
+        # A row without a policy takes the reference's default.
+        period_match_policy=str(
+            target.get("period_match_policy") or "latest_not_after"
+        ),
+        ledger_selector=selector,
+    )
 
 
 @dataclass(frozen=True)
@@ -79,6 +171,15 @@ class AreaSignedDeferral:
     rationale: str
     area_ids: tuple[str, ...]
     defer_if_compiles: bool = False
+    #: ISO date after which the deferral no longer stands; the runtime refuses
+    #: an expired one at its review date (microcosm#1123 small-cell rule).
+    expires_on: str | None = None
+    #: The cell's value for reconciliation only, where the thing measured does
+    #: not exist in the area (no mains gas network: zero; María's ruling of
+    #: 2026-10-25). It is never bound; it replaces a compiled value and stands
+    #: in for an absent one, so the cell's leg counts it as it is
+    #: (microcosm#1095).
+    declared_value: float | None = None
 
     def __post_init__(self) -> None:
         if not self.target_id:
@@ -91,6 +192,12 @@ class AreaSignedDeferral:
             raise ValueError("AreaSignedDeferral.rationale must be non-empty.")
         if not self.area_ids:
             raise ValueError("AreaSignedDeferral.area_ids must be non-empty.")
+        if self.declared_value is not None and not (
+            math.isfinite(self.declared_value) and self.declared_value >= 0
+        ):
+            raise ValueError(
+                "AreaSignedDeferral.declared_value must be finite and non-negative."
+            )
         object.__setattr__(
             self,
             "area_ids",
@@ -112,8 +219,29 @@ class AreaTargetReferenceAuthoringConfig:
     reference_metadata_by_target_id: Mapping[str, Mapping[str, str]] = field(
         default_factory=dict
     )
+    #: Per-target area rosters narrower than the shared roster:
+    #: ``target_id -> geography_level -> area ids``. A target scoped this way
+    #: authors cells only for the listed areas (a publication that covers one
+    #: nation, microcosm#929); areas outside the scope are neither candidates
+    #: nor deferrals, and the membership report records the scope.
+    area_scope_by_target_id: Mapping[str, Mapping[str, frozenset[str]]] = field(
+        default_factory=dict
+    )
+    #: Publisher recodings of roster areas: ``geography_level -> area_id ->
+    #: alias codes``. A cell keeps the roster code as its identity and selects
+    #: facts under the roster code or any alias; the row's metadata records the
+    #: aliases so the surface can accept a fact stamped with one.
+    area_id_aliases: Mapping[str, Mapping[str, tuple[str, ...]]] = field(
+        default_factory=dict
+    )
     binding_vocabulary: frozenset[str] = frozenset()
     source_fact_feed: str = ""
+    #: ``uprating_index -> applier``: an area target declaring an index is
+    #: uprated at authoring exactly as the runtime compile uprates it, so the
+    #: committed reference and the run manifest carry one value (#1123).
+    uprating_appliers: Mapping[str, Callable[..., Any]] = field(default_factory=dict)
+    #: As ``TargetReferenceAuthoringConfig.observation_period_base``.
+    observation_period_base: int | str | None = None
 
     def normalized_areas(self) -> dict[str, tuple[str, ...]]:
         """Return area rosters with duplicate ids removed in declared order."""
@@ -175,7 +303,37 @@ def author_target_references(
     for target in reference_targets:
         target_id = str(target["target_id"])
         pin = config.geography_pins.get(target_id, {})
-        geography_pin_report[target_id] = dict(pin)
+        geography_fanout = config.geography_fanout_by_target_id.get(target_id)
+        if geography_fanout:
+            if pin:
+                raise ValueError(
+                    f"target {target_id!r} declares both a geography pin "
+                    f"{dict(pin)!r} and a geography fan-out; a fanned-out "
+                    "target takes its geography from the roster only."
+                )
+            geography_pin_report[target_id] = {
+                "geography_fanout": [
+                    {"geography_level": str(level), "geography_id": str(area_id)}
+                    for level, area_id in geography_fanout
+                ]
+            }
+            composition = config.geography_composition_by_target_id.get(target_id)
+            if composition:
+                geography_pin_report[target_id]["geography_composition"] = {
+                    str(area_id): {
+                        "member_level": str(member_level),
+                        "member_count": _composition_member_count(
+                            config,
+                            str(member_level),
+                            tuple(str(member) for member in member_ids),
+                        ),
+                    }
+                    for area_id, (member_level, member_ids) in sorted(
+                        composition.items()
+                    )
+                }
+        else:
+            geography_pin_report[target_id] = dict(pin)
         source_facts = _source_prefilter(fact_rows, facts_by_source, target)
         selector = _target_selector(target, pin, config)
         signed_exclusion = config.signed_exclusions_by_target_id.get(target_id)
@@ -214,7 +372,45 @@ def author_target_references(
             )
         )
         candidate_entries: list[dict[str, Any]] = []
+        row_exclusions = dict(
+            config.signed_row_exclusions_by_target_id.get(target_id, {})
+        )
+        unmatched_row_exclusions = set(row_exclusions)
         for row in candidates:
+            signed_row = _signed_row_exclusion(row, row_exclusions)
+            if signed_row is not None:
+                row_key, rationale = signed_row
+                unmatched_row_exclusions.discard(row_key)
+                matched = [
+                    fact
+                    for fact in source_facts
+                    if _fact_matches_selector(fact, row["ledger_selector"])
+                ]
+                candidate_entries.append(
+                    {
+                        "name": row["name"],
+                        "status": "signed_excluded",
+                        "matched_fact_count_overall": len(matched),
+                        "matched_fact_count_at_or_before_period": len(
+                            [
+                                fact
+                                for fact in matched
+                                if _not_after_target_period(
+                                    _period_key(fact),
+                                    _period_key_from_value(config.target_period),
+                                )
+                            ]
+                        ),
+                        # The row key carries the value JSON-encoded so it can
+                        # be hashed; the membership record shows the value itself.
+                        "signed_row": {
+                            "dimension": row_key[0],
+                            "value": json.loads(row_key[1]),
+                        },
+                        "signed_rationale": rationale,
+                    }
+                )
+                continue
             reference = LedgerTargetReference(**row)
             matched = [
                 fact
@@ -228,13 +424,44 @@ def author_target_references(
                 "matched_fact_count_overall": len(matched),
                 "matched_fact_count_at_or_before_period": len(eligible),
             }
+            row_geography_level = str(row["metadata"].get("geography_level") or "")
+            if row_geography_level:
+                entry["geography_level"] = row_geography_level
+                entry["geography_id"] = str(row["metadata"].get("geography_id") or "")
             if reference.period_match_policy == "source_window":
                 entry["matched_fact_count_in_source_window"] = sum(
                     _assertion_allowed(reference, fact) for fact in matched
                 )
+            compile_facts = matched
+            operand_selectors = reference_fact_selectors(reference)[1:]
+            if operand_selectors:
+                # A ratio-scaled cell resolves its quotient from facts the
+                # row selector never matches (national rows for a region
+                # cell), so the compile sees the facts that match any operand
+                # selector as well, read from the operand's own source: a
+                # roll-forward's growth can come from another publisher than
+                # its base (Wales's households by ONS population, #1123).
+                compile_facts = [
+                    fact
+                    for fact in source_facts
+                    if fact in matched
+                    or any(
+                        _fact_matches_selector(fact, selector)
+                        for selector in operand_selectors
+                    )
+                ]
+                own_source = target["ledger_selector"].get("source_name")
+                compile_facts.extend(
+                    fact
+                    for selector in operand_selectors
+                    if selector.get("source_name")
+                    and selector.get("source_name") != own_source
+                    for fact in facts_by_source.get(str(selector["source_name"]), ())
+                    if _fact_matches_selector(fact, selector)
+                )
             try:
                 registry = compile_ledger_target_references(
-                    matched,
+                    compile_facts,
                     [reference],
                     country=str(contract["country"]),
                 )
@@ -243,16 +470,36 @@ def author_target_references(
             except ValueError as error:
                 entry["status"] = _classify_deferral(error, matched, eligible)
                 entry["error"] = _compact_compile_error(entry["status"])
+                if geography_fanout:
+                    # A roster cell that does not compile is a hole in a
+                    # declared partition, not a deferral: refuse, the way the
+                    # area-grain authoring refuses an unsigned absence.
+                    raise ValueError(
+                        f"Unsigned geography fan-out absence for {target_id!r} "
+                        f"at {entry.get('geography_level')!r}/"
+                        f"{entry.get('geography_id')!r}: {entry['status']}."
+                    ) from error
             else:
                 spec = registry.specs[0]
                 resolved_period = spec.metadata.get("ledger_fact_period", "")
                 _apply_uprating_hold(row, resolved_period, config.target_period)
+                uprating: dict[str, str] = {}
+                if row.get("uprating_index") is not None:
+                    registry = _apply_declared_uprating(row, registry, config)
+                    applied = registry.specs[0]
+                    uprating = {
+                        "index": str(row["uprating_index"]),
+                        "factor": str(applied.metadata["uprating_factor"]),
+                        "value_before_uprating": str(spec.value),
+                    }
+                    spec = applied
                 if "uprating_from_period" in row:
                     uprating_holds.append(
                         {
                             "name": row["name"],
                             "from": str(row["uprating_from_period"]),
                             "to": str(row["uprating_to_period"]),
+                            **uprating,
                         }
                     )
                 if row.get("value_operation") == "sum":
@@ -269,7 +516,17 @@ def author_target_references(
                         ),
                     }
                 )
+                if uprating:
+                    entry["uprating"] = uprating
             candidate_entries.append(entry)
+        if unmatched_row_exclusions:
+            stale = sorted(
+                f"{dimension}={value}" for dimension, value in unmatched_row_exclusions
+            )
+            raise ValueError(
+                f"Stale row-level signed exclusion for {target_id!r}: no fan-out "
+                f"row carries {stale!r}."
+            )
         target_entries[target_id] = {
             "status": _target_status(candidate_entries),
             "candidates": candidate_entries,
@@ -333,6 +590,22 @@ def author_area_target_references(
                     f"{geography_level!r}, which the area roster does not "
                     "carry."
                 )
+            scope = config.area_scope_by_target_id.get(target_id, {}).get(
+                geography_level
+            )
+            if scope is not None:
+                unknown = sorted(set(scope) - set(area_ids))
+                if unknown:
+                    raise ValueError(
+                        f"target {target_id!r} area scope at {geography_level!r} "
+                        f"names areas the roster does not carry: {unknown!r}."
+                    )
+                area_ids = tuple(area_id for area_id in area_ids if area_id in scope)
+                if not area_ids:
+                    raise ValueError(
+                        f"target {target_id!r} area scope at {geography_level!r} "
+                        "leaves no roster area."
+                    )
             candidates: list[dict[str, Any]] = []
             for area_id in area_ids:
                 key = (target_id, geography_level, area_id)
@@ -350,7 +623,19 @@ def author_area_target_references(
                     config=config,
                     hierarchy_catalog=contract["hierarchy"],
                 )
-                source_facts = facts_by_area.get(area_id, ())
+                # A recoded authority's facts are indexed under the alias
+                # code; the cell's pool carries both spellings.
+                aliases = config.area_id_aliases.get(geography_level, {}).get(
+                    area_id, ()
+                )
+                source_facts = (
+                    *facts_by_area.get(area_id, ()),
+                    *(
+                        fact
+                        for alias in aliases
+                        for fact in facts_by_area.get(alias, ())
+                    ),
+                )
                 matched = [
                     fact
                     for fact in source_facts
@@ -388,6 +673,8 @@ def author_area_target_references(
                         ) from error
                     entry["signed_reason_id"] = signed_deferral.reason_id
                     entry["signed_rationale"] = signed_deferral.rationale
+                    if signed_deferral.declared_value is not None:
+                        entry["declared_value"] = float(signed_deferral.declared_value)
                 else:
                     if (
                         signed_deferral is not None
@@ -404,13 +691,31 @@ def author_area_target_references(
                                 "status": "signed_deferred",
                                 "signed_reason_id": signed_deferral.reason_id,
                                 "signed_rationale": signed_deferral.rationale,
+                                # The compiled value a deferral keeps out of the
+                                # solve, so reconciliation can still count it
+                                # in its leg's control (microcosm#1123).
+                                "deferred_value": float(registry.specs[0].value),
                             }
                         )
+                        if signed_deferral.declared_value is not None:
+                            entry["declared_value"] = float(
+                                signed_deferral.declared_value
+                            )
                         candidates.append(entry)
                         continue
                     spec = registry.specs[0]
                     resolved_period = str(spec.metadata.get("ledger_fact_period", ""))
                     _apply_uprating_hold(row, resolved_period, config.target_period)
+                    uprating: dict[str, str] = {}
+                    if row.get("uprating_index") is not None:
+                        registry = _apply_declared_uprating(row, registry, config)
+                        applied = registry.specs[0]
+                        uprating = {
+                            "index": str(row["uprating_index"]),
+                            "factor": str(applied.metadata["uprating_factor"]),
+                            "value_before_uprating": str(spec.value),
+                        }
+                        spec = applied
                     if "uprating_from_period" in row:
                         uprating_holds.append(
                             {
@@ -420,6 +725,7 @@ def author_area_target_references(
                                 "geography_id": area_id,
                                 "from": str(row["uprating_from_period"]),
                                 "to": str(row["uprating_to_period"]),
+                                **uprating,
                             }
                         )
                     active_rows.append(row)
@@ -471,6 +777,12 @@ def author_area_target_references(
         "areas_by_geography_level": {
             level: list(area_ids) for level, area_ids in areas_by_level.items()
         },
+        "area_scope_by_target_id": {
+            target_id: {
+                level: sorted(area_ids) for level, area_ids in sorted(scopes.items())
+            }
+            for target_id, scopes in sorted(config.area_scope_by_target_id.items())
+        },
         "signed_deferrals": [
             {
                 "target_id": deferral.target_id,
@@ -479,6 +791,12 @@ def author_area_target_references(
                 "rationale": deferral.rationale,
                 "area_ids": list(deferral.area_ids),
                 **({"defer_if_compiles": True} if deferral.defer_if_compiles else {}),
+                **({"expires_on": deferral.expires_on} if deferral.expires_on else {}),
+                **(
+                    {"declared_value": deferral.declared_value}
+                    if deferral.declared_value is not None
+                    else {}
+                ),
             }
             for deferral in config.area_signed_deferrals
         ],
@@ -560,7 +878,17 @@ def target_references_resource(
                     row["value_operation"]
                     for row in authored.references
                     if row.get("value_operation")
-                    in {"monthly_window_average", "monthly_window_sum_average"}
+                    in {
+                        "monthly_window_average",
+                        "monthly_window_sum_average",
+                        "monthly_window_count_x_mean",
+                        "quarterly_window_average",
+                        "linear_combination",
+                        "scaled_by_ratio",
+                        "rolled_forward_by_ratio",
+                        "calendar_year_window",
+                        "calendar_year_window_scaled_by_ratio",
+                    }
                 }
             ),
         ],
@@ -660,6 +988,14 @@ def _candidate_rows(
     config: TargetReferenceAuthoringConfig,
     hierarchy_catalog: Mapping[str, Any],
 ) -> Iterable[dict[str, Any]]:
+    geography_fanout = config.geography_fanout_by_target_id.get(
+        str(target["target_id"])
+    )
+    if geography_fanout:
+        yield from _geography_fanout_rows(
+            target, geography_fanout, config, hierarchy_catalog=hierarchy_catalog
+        )
+        return
     selector = _target_selector(target, geography_pin, config)
     if "groupby_dimension" in selector:
         rows = _fanout_rows(
@@ -680,13 +1016,142 @@ def _candidate_rows(
     )
 
 
+def _composition_member_count(
+    config: TargetReferenceAuthoringConfig,
+    member_level: str,
+    members: tuple[str, ...],
+) -> int:
+    """Members of a composition, counting a recoded authority once.
+
+    A member list may carry an authority under its roster code and its alias
+    code(s) (``geography_composition_aliases``); the publisher prints one row
+    per authority per vintage, so the count of rows the composition expects is
+    the count of authorities, not of spellings.
+    """
+
+    aliases = config.geography_composition_aliases.get(member_level, {})
+    alias_codes = {code for codes in aliases.values() for code in codes}
+    return len([member for member in members if member not in alias_codes])
+
+
+def _geography_fanout_rows(
+    target: Mapping[str, Any],
+    areas: GeographyFanout,
+    config: TargetReferenceAuthoringConfig,
+    *,
+    hierarchy_catalog: Mapping[str, Any],
+) -> Iterable[dict[str, Any]]:
+    """One reference per roster cell, named and measured ``target_id@area``.
+
+    The selector is the contract selector plus the cell's geography, exactly
+    as a pinned reference is built, so every other declaration (value
+    operation, member count, period policy, uprating holds) follows the
+    contract unchanged. The row's metadata carries the cell's geography under
+    the same keys area-grain references use, plus whatever the country's
+    ``geography_fanout_metadata`` adds for the cell.
+    """
+
+    target_id = str(target["target_id"])
+    seen: set[str] = set()
+    for geography_level, geography_id in areas:
+        level = str(geography_level)
+        area_id = str(geography_id)
+        if not level or not area_id:
+            raise ValueError(
+                f"target {target_id!r} geography fan-out has a blank cell "
+                f"({geography_level!r}, {geography_id!r})."
+            )
+        if area_id in seen:
+            raise ValueError(
+                f"target {target_id!r} geography fan-out lists {area_id!r} twice."
+            )
+        seen.add(area_id)
+        composition = config.geography_composition_by_target_id.get(target_id, {}).get(
+            area_id
+        )
+        if composition is None:
+            selector = _target_selector(
+                target,
+                {"geography_level": level, "geography_id": area_id},
+                config,
+            )
+        else:
+            member_level, member_ids = composition
+            members = tuple(dict.fromkeys(str(member) for member in member_ids))
+            if not member_level or not members:
+                raise ValueError(
+                    f"target {target_id!r} composition for {area_id!r} needs a "
+                    "member level and at least one member id."
+                )
+            selector = _target_selector(
+                target,
+                {"geography_level": str(member_level), "geography_id": list(members)},
+                config,
+            )
+        row = _reference_row(
+            target,
+            selector,
+            config,
+            name=f"{target_id}@{area_id}",
+            hierarchy_catalog=hierarchy_catalog,
+        )
+        metadata: dict[str, str] = {
+            **row["metadata"],
+            "geography_level": level,
+            "geography_id": area_id,
+        }
+        if composition is not None:
+            member_level, member_ids = composition
+            members = tuple(dict.fromkeys(str(member) for member in member_ids))
+            if row.get("value_operation") not in {"sum", "linear_combination"}:
+                raise ValueError(
+                    f"target {target_id!r} composes {area_id!r} from "
+                    f"{len(members)} member rows but declares value_operation "
+                    f"{row.get('value_operation', 'identity')!r}; a composed "
+                    "cell needs an aggregating operation."
+                )
+            member_count = _composition_member_count(config, member_level, members)
+            if row.get("value_operation") == "sum":
+                row["expected_member_count"] = member_count
+            else:
+                row["value_operands"] = [
+                    {**dict(operand), "expected_member_count": member_count}
+                    if operand.get("expected_member_count") is None
+                    else dict(operand)
+                    for operand in row.get("value_operands", ())
+                ]
+            metadata["composed_from_level"] = str(member_level)
+            metadata["composed_member_count"] = str(member_count)
+        if config.geography_fanout_metadata is not None:
+            extra = config.geography_fanout_metadata(
+                target, level, area_id, str(row["entity"])
+            )
+            for key, value in extra.items():
+                if not isinstance(value, str):
+                    raise ValueError(
+                        f"target {target_id!r} geography fan-out metadata "
+                        f"{key!r} must be a string, got {type(value).__name__}."
+                    )
+                metadata[str(key)] = value
+        row["metadata"] = metadata
+        yield row
+
+
 def _target_selector(
     target: Mapping[str, Any],
     geography_pin: GeographyPin,
     config: TargetReferenceAuthoringConfig,
 ) -> dict[str, Any]:
     target_id = str(target["target_id"])
-    selector = {**dict(target["ledger_selector"]), **dict(geography_pin)}
+    declared = dict(target["ledger_selector"])
+    for key, value in dict(geography_pin).items():
+        if key in declared and declared[key] != value:
+            raise ValueError(
+                f"target {target_id!r} declares {key}={declared[key]!r} in its "
+                f"selector, but its geography pin says {value!r}: a declared "
+                "geography wins, so the pin must follow it."
+            )
+    selector = {**declared, **dict(geography_pin)}
     pins = config.selector_pins_by_target_id.get(target_id, {})
     for key, value in pins.items():
         if key == "dimension_values" and isinstance(value, Mapping):
@@ -707,10 +1172,11 @@ def _area_target_selector(
     area_id: str,
     config: AreaTargetReferenceAuthoringConfig,
 ) -> dict[str, Any]:
+    aliases = tuple(config.area_id_aliases.get(geography_level, {}).get(area_id, ()))
     selector = {
         **dict(target["ledger_selector"]),
         "geography_level": geography_level,
-        "geography_id": area_id,
+        "geography_id": [area_id, *aliases] if aliases else area_id,
     }
     pins = config.selector_pins_by_target_id.get(str(target["target_id"]), {})
     for key, value in pins.items():
@@ -748,6 +1214,15 @@ def _area_reference_row(
             "measure_kind": "prepared_column",
             "geography_level": geography_level,
             "geography_id": area_id,
+            **(
+                {
+                    "geography_id_aliases": ",".join(
+                        config.area_id_aliases[geography_level][area_id]
+                    )
+                }
+                if config.area_id_aliases.get(geography_level, {}).get(area_id)
+                else {}
+            ),
             **dict(config.reference_metadata_by_target_id.get(target_id, {})),
         },
         "hierarchy": _hierarchy_seed(target, hierarchy_catalog),
@@ -755,9 +1230,23 @@ def _area_reference_row(
     assertion_policy = target.get("assertion_policy")
     if assertion_policy is not None:
         row["assertion_policy"] = assertion_policy
+    period_match_policy = target.get("period_match_policy")
+    if period_match_policy is not None:
+        row["period_match_policy"] = period_match_policy
+    observation_period = _authored_observation_period(target, selector, config)
+    if observation_period is not None:
+        row["observation_period"] = observation_period
+    uprating_index = target.get("uprating_index")
+    if uprating_index is not None:
+        row["uprating_index"] = str(uprating_index)
     value_operation = config.value_operation_by_target_id.get(target_id)
     if value_operation is not None and value_operation != "identity":
         row["value_operation"] = value_operation
+    operands = target.get("value_operands")
+    if operands is not None:
+        row["value_operands"] = operands
+    if target.get("expected_member_count") is not None:
+        row["expected_member_count"] = target["expected_member_count"]
     return row
 
 
@@ -835,6 +1324,11 @@ def _source_prefilter(
     source_name = target["ledger_selector"].get("source_name")
     if isinstance(source_name, str) and source_name:
         return facts_by_source.get(source_name, ())
+    # A list matches by membership (a family whose published and derived facts
+    # sit under two sources, microcosm#1095): its sources' facts, in feed order.
+    if isinstance(source_name, list) and source_name:
+        names = {str(item) for item in source_name}
+        return tuple(fact for fact in facts if _source_name(fact) in names)
     return facts
 
 
@@ -915,6 +1409,19 @@ def _native_groupby_pin(
     ]
     if len(unpinned_dimensions) == 1:
         return unpinned_dimensions[0]
+    # A banded row that carries both edges of its band (HMRC's Table 2.5 rows
+    # state ``total_income_lower_bound`` and ``total_income_upper_bound``) pins
+    # on the lower edge, the key the band-edge derivation reads; an open top
+    # band states the lower edge alone and pins the same way.
+    lower_bounds = [
+        (key, value)
+        for key, value in unpinned_dimensions
+        if key.endswith("_lower_bound")
+    ]
+    if len(lower_bounds) == 1 and len(unpinned_dimensions) == 2:
+        upper_key = f"{lower_bounds[0][0][: -len('_lower_bound')]}_upper_bound"
+        if any(key == upper_key for key, _ in unpinned_dimensions):
+            return lower_bounds[0]
     if len(dimensions) == 1:
         key, value = next(iter(dimensions.items()))
         if str(key) in pinned_dimension_names:
@@ -953,6 +1460,12 @@ def _reference_row(
     period_match_policy = target.get("period_match_policy")
     if period_match_policy is not None:
         row["period_match_policy"] = period_match_policy
+    observation_period = _authored_observation_period(target, selector, config)
+    if observation_period is not None:
+        row["observation_period"] = observation_period
+    uprating_index = target.get("uprating_index")
+    if uprating_index is not None:
+        row["uprating_index"] = str(uprating_index)
     value_operation = config.value_operation_by_target_id.get(target_id)
     if value_operation is None and target_id in config.sum_target_ids:
         value_operation = "sum"
@@ -992,7 +1505,7 @@ def _compact_compile_error(status: str) -> str:
 def _eligible_fact(reference: LedgerTargetReference, fact: Mapping[str, Any]) -> bool:
     return _not_after_target_period(
         _period_key(fact),
-        _period_key_from_value(reference.period),
+        _period_key_from_value(_selection_period(reference)),
     ) and _assertion_allowed(reference, fact)
 
 
@@ -1035,12 +1548,73 @@ def _classify_area_deferral(
 def _target_status(candidate_entries: list[dict[str, Any]]) -> str:
     if not candidate_entries:
         return "not_applicable"
-    if any(entry["status"] == "active" for entry in candidate_entries):
-        if all(entry["status"] == "active" for entry in candidate_entries):
+    # A row signed out of a fan-out is an adjudicated absence, not a deferral:
+    # it neither makes the target partial nor hides a real deferral.
+    considered = [
+        entry for entry in candidate_entries if entry["status"] != "signed_excluded"
+    ]
+    if not considered:
+        return "signed_excluded"
+    if any(entry["status"] == "active" for entry in considered):
+        if all(entry["status"] == "active" for entry in considered):
             return "active"
         return "partially_active"
-    statuses = sorted({entry["status"] for entry in candidate_entries})
+    statuses = sorted({entry["status"] for entry in considered})
     return statuses[0] if len(statuses) == 1 else "multiple_deferrals"
+
+
+def _signed_row_exclusion(
+    row: Mapping[str, Any],
+    row_exclusions: Mapping[tuple[str, str], str],
+) -> tuple[tuple[str, str], str] | None:
+    """The row-level sign-out this fan-out row matches, if any.
+
+    A row is matched by one of its selector's dimension values or, for a
+    geography fan-out cell, by its ``geography_id`` (microcosm#1301).
+    """
+
+    if not row_exclusions:
+        return None
+    selector = row.get("ledger_selector", {})
+    dimension_values = selector.get("dimension_values")
+    keyed = dict(dimension_values) if isinstance(dimension_values, Mapping) else {}
+    if selector.get("geography_id") is not None:
+        keyed.setdefault("geography_id", selector["geography_id"])
+    for dimension, value in keyed.items():
+        key = (str(dimension), json.dumps(value, sort_keys=True))
+        rationale = row_exclusions.get(key)
+        if rationale is not None:
+            return key, rationale
+    return None
+
+
+def _apply_declared_uprating(
+    row: Mapping[str, Any],
+    registry: TargetRegistry,
+    config: TargetReferenceAuthoringConfig | AreaTargetReferenceAuthoringConfig,
+) -> TargetRegistry:
+    """Apply the country's applier for the reference's declared ``uprating_index``.
+
+    A declared index without an applier fails closed: the surface would
+    otherwise record a value the runtime cannot reproduce.
+    """
+
+    index = str(row["uprating_index"])
+    applier = config.uprating_appliers.get(index)
+    if applier is None:
+        raise ValueError(
+            f"Reference {row['name']!r} declares uprating_index {index!r}, but the "
+            "country supplies no applier for it."
+        )
+    applied = applier(LedgerTargetReference(**row), registry)
+    if len(applied.specs) != len(registry.specs) or any(
+        "uprating_factor" not in spec.metadata for spec in applied.specs
+    ):
+        raise ValueError(
+            f"Uprating applier for {index!r} must return the same specs with "
+            "uprating_factor declared on each."
+        )
+    return applied
 
 
 def _apply_uprating_hold(

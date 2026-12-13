@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from importlib.resources import files
 from pathlib import Path
@@ -12,18 +13,46 @@ import pandas as pd
 
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.source_manifest import SourceStageSpec
+from microcosm.build.stochastic_assignment import (
+    integer_record_keys,
+    stable_identity_uniforms,
+)
+from microcosm.build.uk_runtime.bus_support_pricing import (
+    PRICE_BUS_SUPPORT_KIND,
+    bus_support_pricing_operation,
+    price_bus_support,
+)
+from microcosm.build.uk_runtime.donor_uprating import (
+    apply_donor_uprating,
+    donor_uprating_factors,
+    uprating_operation,
+)
+from microcosm.build.uk_runtime.etb_vat import UK_ETB_FAMILY_ROLE_COUNTS
 from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
+from microcosm.build.uk_runtime.household_income import (
+    UK_HBAI_NET_INCOME_PREDICTOR,
+    UK_HBAI_NET_INCOME_VARIABLE,
+)
 from microcosm.build.uk_runtime.national_frame import (
+    uk_household_mass_conservation_receipt,
     uk_household_weight_kind,
     uk_national_frame,
     uk_time_period,
     validate_uk_national_frame,
+)
+from microcosm.build.uk_runtime.qrf_gates import (
+    UK_DEFAULT_GATE_CALIBRATION,
+    UK_GATE_OUTCOMES_EVIDENCE,
+    declared_gate_calibration,
+    gate_outcomes,
 )
 from microcosm.build.uk_runtime.support_clip import (
     UKSupportClipReceipt,
     UKSupportClipResult,
     support_clip_to_donor_with_receipt,
 )
+from microcosm.build.uk_runtime.uc_relationships import household_family_role_counts
 from microcosm.frame import Frame
 from microcosm.frame.rules import assert_rules_engine_country
 
@@ -40,16 +69,22 @@ UK_ETB_SERVICES_PREDICTORS = (
     "hbai_household_net_income",
 )
 # The education counts are not engine variables: the incumbent derives them
-# from person current_education (etb.py:180-186). Only these materialize.
+# from person current_education (etb.py:180-186), and the adult and child
+# counts are the household's FRS family roles (``UK_ETB_FAMILY_ROLE_COUNTS``).
+# Only these materialize.
 UK_ETB_SERVICES_ENGINE_VARIABLES = (
-    "is_adult",
-    "is_child",
     "is_SP_age",
     "dla",
     "pip",
-    "hbai_household_net_income",
+    UK_HBAI_NET_INCOME_VARIABLE,
     "current_education",
 )
+#: Predictors read from an engine variable of another name: the HBAI net income
+#: is read before the reset to zero (policyengine-uk 2.132.4), since the
+#: donor's ``disinc`` is not reset.
+_ETB_SERVICES_PREDICTOR_VARIABLES = {
+    UK_HBAI_NET_INCOME_PREDICTOR: UK_HBAI_NET_INCOME_VARIABLE,
+}
 UK_ETB_SERVICES_EDUCATION_COUNTS = {
     "count_primary_education": ("PRIMARY",),
     "count_secondary_education": ("LOWER_SECONDARY",),
@@ -85,6 +120,14 @@ UK_NHS_SPENDING_COMPONENT_COLUMNS = (
 UK_ETB_SERVICES_NONNEGATIVE_OUTPUT_COLUMNS = UK_ETB_SERVICES_OUTPUT_COLUMNS
 UK_ETB_SERVICES_FIT_NAME = "uk_etb_2024_services"
 UK_ETB_SERVICES_STAGE_NAME = "etb_services"
+#: Vendored Chronicle resources the declared donor uprating may read (the vendor
+#: register lists this module as their consumer).
+UK_ETB_SERVICES_VENDORED_RESOURCES = (
+    "orr_rail_facts.json",
+    "dft_bus_value_anchors.json",
+    "devolved_bus_finance.json",
+    "dft_bus_journeys.json",
+)
 
 
 @dataclass
@@ -94,13 +137,29 @@ class UKETBServicesResult:
     frame: Frame
     support_clip: UKSupportClipReceipt
     nhs_cells: dict[str, object] = field(default_factory=dict)
+    donor_uprating: dict[str, object] | None = None
+    bus_support_pricing: dict[str, object] | None = None
+    gate_outcomes: dict[str, str] = field(default_factory=dict)
 
     def evidence(self) -> dict[str, object]:
-        return {
+        evidence: dict[str, object] = {
             "stage": UK_ETB_SERVICES_STAGE_NAME,
             "support_clip": self.support_clip.evidence(),
             "nhs_cells": dict(self.nhs_cells),
         }
+        if self.donor_uprating is not None:
+            evidence["donor_uprating"] = dict(self.donor_uprating)
+        if self.bus_support_pricing is not None:
+            evidence["bus_support_pricing"] = dict(self.bus_support_pricing)
+        if self.gate_outcomes:
+            evidence[UK_GATE_OUTCOMES_EVIDENCE] = dict(self.gate_outcomes)
+        return evidence
+
+
+#: The household-mass receipt this stage records (the manifest's
+#: ``record_mass_conservation_receipt`` operation repeats it): the terminal
+#: family gate requires exactly this reason on a valid mass-conserving record.
+UK_ETB_SERVICES_MASS_CONSERVATION_REASON = "ETB public-services imputation on the source spine: household weights pass through unchanged and total household mass is conserved."
 
 
 @dataclass
@@ -133,21 +192,43 @@ class UKETBServicesStageTransform:
                 _require_path(self.etb_tab_path), self.stage.artifacts[0]
             )
         )
+        uprating_factors, uprating_receipt = etb_donor_uprating(self.stage)
         donor = clean_etb_services_table(
             raw,
             year=config["year"],
             weeks_in_year=config["weeks_in_year"],
+            uprating=uprating_factors,
         )
         predictors = recipient_predictors(frame, self.engine)
+        outcomes: dict[str, str] = {}
         draws, records = impute_etb_services(
-            donor, predictors, seed=_qrf_seed(self.stage)
+            donor,
+            predictors,
+            seed=_qrf_seed(self.stage),
+            record_ids=frame.table("household")["household_id"].to_numpy(),
+            gate_calibration=declared_gate_calibration(
+                self.stage, "fit_weighted_qrf_chain"
+            ),
+            outcomes=outcomes,
         )
-        clip_result = support_clip_to_donor(draws, donor)
+        clip_result = support_clip_to_donor(
+            draws,
+            donor,
+            exempt=support_clip_exempt(self.stage),
+            clone_count=geographic_clone_count(
+                frame.table("household"), stage=UK_ETB_SERVICES_STAGE_NAME
+            ),
+        )
         draws = clip_result.clipped
-        draws["rail_usage"] = (
-            draws["rail_subsidy_spending"] / config["rail_fare_index"]
-        )
         household = frame.table("household").copy()
+        draws, pricing_receipt = etb_bus_support_pricing(
+            self.stage,
+            draws,
+            frame=frame,
+            household=household,
+            weights=frame.weights_for("household").values,
+        )
+        draws["rail_usage"] = draws["rail_subsidy_spending"] / config["rail_fare_index"]
         for column in UK_ETB_SERVICES_HOUSEHOLD_OUTPUT_COLUMNS:
             household[column] = draws[column].to_numpy()
         person = frame.table("person").copy()
@@ -168,7 +249,12 @@ class UKETBServicesStageTransform:
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),
             household_weights=frame.weights_for("household").values,
-            mass_log=frame.mass_log,
+            mass_log=(
+                *frame.mass_log,
+                uk_household_mass_conservation_receipt(
+                    frame, UK_ETB_SERVICES_MASS_CONSERVATION_REASON
+                ),
+            ),
         )
         validate_uk_national_frame(result)
         self.last_fit_weight_records = records
@@ -176,6 +262,9 @@ class UKETBServicesStageTransform:
             frame=result,
             support_clip=clip_result.receipt,
             nhs_cells=nhs_cells,
+            donor_uprating=uprating_receipt,
+            bus_support_pricing=pricing_receipt,
+            gate_outcomes=outcomes,
         )
         return result
 
@@ -189,11 +278,33 @@ class UKETBServicesStageTransform:
         return {"evidence": self.last_result.evidence()}
 
 
+def etb_donor_uprating(
+    stage: SourceStageSpec,
+) -> tuple[dict[str, float], dict[str, object] | None]:
+    """The stage's declared donor uprating factors and receipt (none if undeclared)."""
+
+    parameters = uprating_operation(stage)
+    if parameters is None:
+        return {}, None
+    declared = {
+        str(spec.get("resource"))
+        for spec in parameters["columns"].values()
+        if spec.get("resource")
+    }
+    if declared - set(UK_ETB_SERVICES_VENDORED_RESOURCES):
+        raise ValueError(
+            "etb_services uprating may only read "
+            f"{sorted(UK_ETB_SERVICES_VENDORED_RESOURCES)}; declared {sorted(declared)}."
+        )
+    return donor_uprating_factors(parameters)
+
+
 def clean_etb_services_table(
     raw: pd.DataFrame,
     *,
     year: int | str | None = None,
     weeks_in_year: int = ETB_SERVICES_WEEKS_IN_YEAR,
+    uprating: dict[str, float] | None = None,
 ) -> pd.DataFrame:
     data = raw.replace(r"^\s*$", np.nan, regex=True).copy()
     if "year" not in data:
@@ -240,6 +351,8 @@ def clean_etb_services_table(
     train["dfe_education_spending"] = data["educ"] * weeks_in_year
     train["rail_subsidy_spending"] = data["rail"] * weeks_in_year
     train["bus_subsidy_spending"] = data["bussub"] * weeks_in_year
+    if uprating:
+        train = apply_donor_uprating(train, uprating)
     return train
 
 
@@ -255,17 +368,17 @@ def etb_services_configuration(stage: SourceStageSpec | None = None) -> dict:
     """Load service anchors and derive settings from the committed manifest."""
 
     anchors = load_etb_services_anchors()
+    denominator_key = rail_fare_index_denominator_key(stage)
     config = {
         "year": "max",
         "weeks_in_year": ETB_SERVICES_WEEKS_IN_YEAR,
-        "rail_fare_index": float(anchors["rail_fare_index_2023"]["value"]),
+        "rail_fare_index": float(anchors[denominator_key]["value"]),
+        "rail_fare_index_key": denominator_key,
         "nhs_budget": float(anchors["nhs_budget_2025_26"]["value"]),
     }
     if stage is not None:
         derive = next(
-            operation
-            for operation in stage.operations
-            if operation.kind == "derive"
+            operation for operation in stage.operations if operation.kind == "derive"
         )
         if "year" in derive.parameters:
             config["year"] = derive.parameters["year"]
@@ -274,6 +387,32 @@ def etb_services_configuration(stage: SourceStageSpec | None = None) -> dict:
         if config["year"] != "max":
             raise ValueError("ETB services must select the manifest's maximum year.")
     return config
+
+
+def rail_fare_index_denominator_key(stage: SourceStageSpec | None = None) -> str:
+    """The anchor key the declared ``compute_ratio`` divides rail support by.
+
+    The declaration is authoritative; when no stage is given the committed
+    UK manifest's ``etb_services`` stage is read, so tools and receipts that
+    recompute ``rail_usage`` use the same denominator as the build.
+    """
+
+    if stage is None:
+        from microcosm.build.country_spec import load_country_spec
+
+        spec = load_country_spec("uk")
+        assert spec.sources is not None
+        stage = spec.sources.stage_map()[UK_ETB_SERVICES_STAGE_NAME]
+    for operation in stage.operations:
+        if operation.kind == "compute_ratio" and (
+            operation.parameters.get("output") == "rail_usage"
+        ):
+            key = operation.parameters.get("denominator_key")
+            if isinstance(key, str) and key:
+                return key
+    raise ValueError(
+        "etb_services declares no compute_ratio for rail_usage with a denominator_key."
+    )
 
 
 def household_grain_services_predictors(person_level: pd.DataFrame) -> pd.DataFrame:
@@ -304,13 +443,18 @@ def recipient_predictors(frame: Frame, engine: object) -> pd.DataFrame:
 
     result = pd.DataFrame(index=household.index)
     education = np.asarray(materialized["current_education"]).astype(str)
+    adults, children = household_family_role_counts(person, household)
     for predictor in UK_ETB_SERVICES_PREDICTORS:
+        if predictor in UK_ETB_FAMILY_ROLE_COUNTS:
+            result[predictor] = adults if predictor == "is_adult" else children
+            continue
         if predictor in UK_ETB_SERVICES_EDUCATION_COUNTS:
             labels = UK_ETB_SERVICES_EDUCATION_COUNTS[predictor]
             result[predictor] = person_sum(np.isin(education, labels))
             continue
-        values = np.asarray(materialized[predictor])
-        entity = str(engine.variable_metadata(predictor).entity)
+        variable = _ETB_SERVICES_PREDICTOR_VARIABLES.get(predictor, predictor)
+        values = np.asarray(materialized[variable])
+        entity = str(engine.variable_metadata(variable).entity)
         if entity == "household":
             result[predictor] = values
         elif entity == "person":
@@ -321,12 +465,36 @@ def recipient_predictors(frame: Frame, engine: object) -> pd.DataFrame:
 
 
 def impute_etb_services(
-    donor: pd.DataFrame, recipient: pd.DataFrame, *, seed: int, n_estimators: int = 100
+    donor: pd.DataFrame,
+    recipient: pd.DataFrame,
+    *,
+    seed: int,
+    record_ids: Sequence[object] | np.ndarray,
+    n_estimators: int = 100,
+    gate_calibration: str = UK_DEFAULT_GATE_CALIBRATION,
+    outcomes: dict[str, str] | None = None,
 ) -> tuple[pd.DataFrame, tuple[FitWeightRecord, ...]]:
+    """Chain-draw the ETB services targets from household-keyed uniforms.
+
+    Each draw reads uniforms keyed on the household's own id (``record_ids``,
+    in recipient row order) and the target, so a household's draws move only
+    when its own predictors do, whatever happens to the other recipients.
+    ``gate_calibration`` is the chain's declared
+    :class:`~microcosm.fit.GateCalibration`; when it is not the in-sample
+    gate, ``outcomes`` (if given) is filled with each target's gate outcome.
+    """
+
     from microcosm.fit import RegimeGatedQRF
 
     targets = UK_ETB_SERVICES_HOUSEHOLD_OUTPUT_COLUMNS[:3]
-    model = RegimeGatedQRF(n_estimators=n_estimators, seed=seed)
+    ids = integer_record_keys(record_ids, label="ETB record_ids")
+    if ids.shape != (len(recipient),) or pd.Series(ids).duplicated().any():
+        raise ValueError(
+            "ETB record_ids must name every recipient once, in recipient row order."
+        )
+    model = RegimeGatedQRF(
+        n_estimators=n_estimators, seed=seed, gate_calibration=gate_calibration
+    )
     state = model.start_chain(
         donor,
         list(UK_ETB_SERVICES_PREDICTORS),
@@ -336,35 +504,103 @@ def impute_etb_services(
     raw = pd.DataFrame(index=recipient.index)
     records: list[FitWeightRecord] = []
     for target in targets:
+        salt = f"{UK_ETB_SERVICES_FIT_NAME}:{target}"
         result = model.fit_draw_next(
             donor,
             recipient.loc[:, list(UK_ETB_SERVICES_PREDICTORS)],
             raw,
             state=state,
             weights="weight",
+            quantiles=stable_identity_uniforms(ids, seed=seed, salt=salt),
+            sign_uniforms=stable_identity_uniforms(ids, seed=seed, salt=f"{salt}:sign"),
         )
         raw[target] = result.raw_draw
         records.append(
             FitWeightRecord(f"{UK_ETB_SERVICES_FIT_NAME}:{target}", result.weight_kind)
         )
+        if outcomes is not None and gate_calibration != UK_DEFAULT_GATE_CALIBRATION:
+            outcomes.update(gate_outcomes(UK_ETB_SERVICES_FIT_NAME, result.fitted))
         state = result.state
     return raw, tuple(records)
 
 
 def support_clip_to_donor(
-    draws: pd.DataFrame, donor: pd.DataFrame
+    draws: pd.DataFrame,
+    donor: pd.DataFrame,
+    *,
+    exempt: set[str] | None = None,
+    clone_count: int = 1,
 ) -> UKSupportClipResult:
     return support_clip_to_donor_with_receipt(
         draws,
         donor,
         columns=UK_ETB_SERVICES_HOUSEHOLD_OUTPUT_COLUMNS[:3],
         stage=UK_ETB_SERVICES_STAGE_NAME,
+        exempt=exempt,
+        clone_count=clone_count,
     )
 
 
+def support_clip_exempt(stage: SourceStageSpec) -> set[str]:
+    """Columns the declared ``support_clip`` exempts (none since microcosm#930)."""
+
+    for operation in stage.operations:
+        if operation.kind == "support_clip":
+            declared = operation.parameters.get("exempt")
+            if declared:
+                return {str(column) for column in declared}
+    return set()
+
+
+def etb_bus_support_pricing(
+    stage: SourceStageSpec,
+    draws: pd.DataFrame,
+    *,
+    frame: Frame,
+    household: pd.DataFrame,
+    weights: np.ndarray,
+) -> tuple[pd.DataFrame, dict[str, object] | None]:
+    """Price bus support from the frame's journeys where declared (microcosm#930).
+
+    The chain's clipped raw draw stands in the declared ``raw_draw_regions``
+    (Wales, Northern Ireland); every other household's ``bus_subsidy_spending``
+    is the published support per boarding times its persons' boardings. The
+    chain drew the column last, so nothing downstream conditioned on it.
+    """
+
+    parameters = bus_support_pricing_operation(stage)
+    if parameters is None:
+        return draws, None
+    column = str(parameters["support_column"])
+    if column not in draws:
+        raise KeyError(
+            f"{PRICE_BUS_SUPPORT_KIND} names {column!r}, not a drawn column."
+        )
+    values, _priced, receipt = price_bus_support(
+        parameters,
+        person=frame.table("person"),
+        household=household,
+        household_weights=np.asarray(weights, dtype=float),
+        raw_support=draws[column].to_numpy(dtype=float),
+        allowed_resources=UK_ETB_SERVICES_VENDORED_RESOURCES,
+    )
+    priced = draws.copy()
+    priced[column] = values
+    return priced, receipt
+
+
+#: The declared pricing sets bus support from journeys; the committed support
+#: bounds leave the column alone (the clip still bounds the raw draw first).
+UK_ETB_SERVICES_PRICED_COLUMNS = frozenset({"bus_subsidy_spending"})
+
+
 def donor_realized_ranges(donor: pd.DataFrame) -> dict[str, tuple[float, float]]:
+    """Donor support per clipped column; the priced column carries no bounds."""
+
     ranges = {}
     for column in UK_ETB_SERVICES_HOUSEHOLD_OUTPUT_COLUMNS[:3]:
+        if column in UK_ETB_SERVICES_PRICED_COLUMNS:
+            continue
         values = donor[column]
         finite = values[np.isfinite(values)]
         if not finite.empty:
@@ -473,9 +709,7 @@ def allocate_nhs_by_age_gender(
     household = household.assign(
         household_weight=np.asarray(household_weights, dtype=float)
     )
-    cells = build_nhs_cell_table(
-        nhs_table, person, household, nhs_budget=nhs_budget
-    )
+    cells = build_nhs_cell_table(nhs_table, person, household, nhs_budget=nhs_budget)
     output = pd.DataFrame(0.0, index=person.index, columns=UK_NHS_OUTPUT_COLUMNS)
     service_to_columns = {
         "A&E": ("a_and_e_visits", "nhs_a_and_e_spending"),

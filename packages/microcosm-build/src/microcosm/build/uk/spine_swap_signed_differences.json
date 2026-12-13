@@ -770,6 +770,160 @@
     },
     "magnitude_provenance": "max_abs_delta measured 2026-09-05 on the L5 rebuilt twin (sha256 37280e7c99af3f4d4f176c42722c56e1fd2c5170de8d3d97ba767db46de40b08) against the packaged reference, rounded up at 1e-4 grain."
    }
+  },
+  {
+   "id": "uc-childcare-take-up-net-new-column",
+   "class": "net_new_column",
+   "scope": {
+    "surface": "nonzero_shares",
+    "columns": [
+     "would_claim_uc_childcare"
+    ],
+    "entities": [
+     "benunit"
+    ]
+   },
+   "expectation": "column_missing_in_reference",
+   "magnitude_evidence": "The frs_take_up stage draws would_claim_uc_childcare, the Universal Credit childcare-element take-up flag, at one contract rate per family type (single 0.441, couple 0.2682, fitted on the Q50f candidate so the expected paid-UC count equals DWP's calendar-2025 households receiving the element). The pinned incumbent has no such column: it pays the element to every eligible unit. The column is present in the candidate and absent from the reference, coverage the spine adds rather than a divergence in a shared column; it is an engine input from policyengine-uk 2.98.0 (PolicyEngine/policyengine-uk#1857), the floor this branch sets (#882). SPI-synthetic benefit units are cloned from donors after the draw and inherit the donor's flag, so the realized count on a thin base sits below the expected count the rates control (receipts R6).",
+   "evidence": "experiments/882-uc-repairs-receipts.md#r3-childcare-take-up-fit-toolsfit_uk_uc_childcare_takeuppy",
+   "adjudicator": "juaristi22",
+   "adjudicated_on": "2026-09-16",
+   "quantitative": {
+    "structural": {
+     "expected_columns": [
+      "would_claim_uc_childcare"
+     ]
+    }
+   }
+  },
+  {
+   "id": "care-hours-net-new-column",
+   "class": "net_new_column",
+   "scope": {
+    "surface": "nonzero_shares",
+    "columns": [
+     "care_hours"
+    ],
+    "entities": [
+     "person"
+    ]
+   },
+   "expectation": "column_missing_in_reference",
+   "magnitude_evidence": "The frs_spine stage fills care_hours, the engine's weekly care-hours input, from the FRS adult HOURTOT band code at the band's lower edge (codes 5, 6, 7 and 10 reach the 35-hour Carer's Allowance line, which is_carer_for_benefits tests from policyengine-uk 2.98.0). The pinned incumbent never populates it, so the column is present in the candidate and absent from the reference: coverage the spine adds rather than a divergence in a shared column (#882).",
+   "evidence": "experiments/882-uc-repairs-receipts.md#r0-tape-receipts-frs-2024-25-gross4-design-weights",
+   "adjudicator": "juaristi22",
+   "adjudicated_on": "2026-09-16",
+   "quantitative": {
+    "structural": {
+     "expected_columns": [
+      "care_hours"
+     ]
+    }
+   }
+  },
+  {
+   "id": "would-claim-carers-allowance-net-new-column",
+   "class": "net_new_column",
+   "scope": {
+    "surface": "nonzero_shares",
+    "columns": [
+     "would_claim_carers_allowance"
+    ],
+    "entities": [
+     "person"
+    ]
+   },
+   "expectation": "column_missing_in_reference",
+   "magnitude_evidence": "The frs_spine stage sets would_claim_carers_allowance from positive reported Carer's Allowance, so the engine (policyengine-uk 2.98.0) keeps the allowance on reported claimants while care_hours qualifies carers for the Universal Credit carer element. The pinned incumbent has no such column; the engine's default is true, so the incumbent's calculator path is the one the candidate departs from only where receipt is absent (#882).",
+   "evidence": "experiments/882-uc-repairs-receipts.md#r0-tape-receipts-frs-2024-25-gross4-design-weights",
+   "adjudicator": "juaristi22",
+   "adjudicated_on": "2026-09-16",
+   "quantitative": {
+    "structural": {
+     "expected_columns": [
+      "would_claim_carers_allowance"
+     ]
+    }
+   }
+  },
+  {
+   "id": "lifetime-isa-person-net-new-column",
+   "class": "net_new_column",
+   "scope": {
+    "surface": "nonzero_shares",
+    "columns": [
+     "has_lifetime_isa",
+     "lifetime_isa_balance"
+    ],
+    "entities": [
+     "person"
+    ]
+   },
+   "expectation": "column_missing_in_reference",
+   "magnitude_evidence": "The was_lisa stage (microcosm#1003) imputes each adult's Lifetime ISA holding from the WAS round-8 person tab: has_lifetime_isa from a weighted ridge logistic with person-keyed draws, lifetime_isa_balance from the regime-gated QRF fitted on the credible donor holders, positive exactly where the person holds (both zero under 18). The pinned incumbent has no such columns, so they are present in the candidate and absent from the reference: coverage the spine adds rather than a divergence in a shared column. On the licensed candidate spine 996 of 116,077 person rows hold (unweighted nonzero share 0.00858 on both columns); 1.25% of weighted adults hold at stage time against the donor's 0.89%, with a weighted median owner balance of GBP 6,500 against the donor's GBP 6,000, the excess traced to the spine's WAS financial draws (receipts Part F).",
+   "evidence": "experiments/1003-uk-lisa-receipts.md#part-c-realised-holdings-against-the-donor",
+   "adjudicator": "juaristi22",
+   "adjudicated_on": "2026-09-29",
+   "quantitative": {
+    "structural": {
+     "expected_columns": [
+      "has_lifetime_isa",
+      "lifetime_isa_balance"
+     ]
+    }
+   }
+  },
+  {
+   "id": "lifetime-isa-household-net-new-column",
+   "class": "net_new_column",
+   "scope": {
+    "surface": "nonzero_shares",
+    "columns": [
+     "household_lifetime_isa_balance"
+    ],
+    "entities": [
+     "household"
+    ]
+   },
+   "expectation": "column_missing_in_reference",
+   "magnitude_evidence": "household_lifetime_isa_balance is the sum of the household's persons' lifetime_isa_balance (the was_lisa stage, microcosm#1003), after the pro-rata cap at the household's gross_financial_wealth draw, inside which WAS already counts LISAs; it is a detail of gross financial wealth and is never added to it. The pinned incumbent has no such column, so it is present in the candidate and absent from the reference: coverage the spine adds rather than a divergence in a shared column. On the licensed candidate spine 964 of 53,806 household rows carry a positive total (unweighted nonzero share 0.0179; 2.16% of weighted households), the total equals the sum of its persons on every row and no total exceeds its gross financial wealth.",
+   "evidence": "experiments/1003-uk-lisa-receipts.md#part-d-coherence-support-and-release-checks",
+   "adjudicator": "juaristi22",
+   "adjudicated_on": "2026-09-29",
+   "quantitative": {
+    "structural": {
+     "expected_columns": [
+      "household_lifetime_isa_balance"
+     ]
+    }
+   }
+  },
+  {
+   "id": "landlord-inputs-person-net-new-columns",
+   "class": "net_new_column",
+   "scope": {
+    "surface": "nonzero_shares",
+    "columns": [
+     "property_finance_costs",
+     "property_rental_income"
+    ],
+    "entities": [
+     "person"
+    ]
+   },
+   "expectation": "column_missing_in_reference",
+   "magnitude_evidence": "policyengine-uk 2.123.0 reads two landlord inputs beside property_income (PolicyEngine/policyengine-uk#2172; microcosm#1106). property_finance_costs is the SPI tape's restricted residential finance costs on the SPI channel (hmrc_spi_income_spine) and a tape-trained keyed draw on FRS-concept landlords, added back to their profit (property_components); property_rental_income is every landlord's receipts, allocated into PRIS 2024-25 Table 13's bands by rank of profit and never below profit. The pinned incumbent has no such columns, so they are present in the candidate and absent from the reference: coverage the spine adds rather than a divergence in a shared column. On the licensed candidate spine of the final head (arm c7, 2026-10-11, after the band donors' pools were cut on income leaves) 9,541 of 145,292 person rows carry receipts, every landlord with profit, and 3,442 carry finance costs (unweighted nonzero shares 0.0657 and 0.0237).",
+   "evidence": "experiments/1106-uk-property-income-receipts.md#c9-the-head-after-the-adversarial-review-f478063d5-arm-c7",
+   "adjudicator": "juaristi22",
+   "adjudicated_on": "2026-10-11",
+   "quantitative": {
+    "structural": {
+     "expected_columns": [
+      "property_finance_costs",
+      "property_rental_income"
+     ]
+    }
+   }
   }
  ]
 }

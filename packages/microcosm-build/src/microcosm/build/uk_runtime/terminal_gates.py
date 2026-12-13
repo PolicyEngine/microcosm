@@ -29,13 +29,14 @@ from microcosm.build.gates import (
 from microcosm.build.gates import (
     target_surface_gate as _target_surface_gate,
 )
+from microcosm.build.uk_runtime.cgt_projection import UKCGTProjection
 from microcosm.build.uk_runtime.diagnostics import uk_weight_summary
 from microcosm.build.uk_runtime.weighted_integrity import (
     UK_DEGENERATE_EXCLUSION_REGISTER_RESOURCE,
+    UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE,
     UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE,
     UKInputMassParityPolicy,
     UKInputMassReference,
-    UKQRFTailConcentrationPolicy,
     UKReviewedExclusion,
     _expired_exclusion_failure,
     _premature_exclusion_failure,
@@ -43,7 +44,6 @@ from microcosm.build.uk_runtime.weighted_integrity import (
     exclusion_evaluation_date,
     load_uk_reviewed_exclusion_register,
     uk_input_mass_parity_gate,
-    uk_qrf_tail_concentration_gate,
 )
 
 __all__ = [
@@ -56,28 +56,28 @@ __all__ = [
     "UK_REVIEWED_EXPORT_EXCLUSIONS",
     "UKInputMassParityPolicy",
     "UKInputMassReference",
-    "UKQRFTailConcentrationPolicy",
     "UKZeroWeightStratumDeclaration",
     "uk_default_degenerate_reviewed_exclusions",
+    "uk_default_local_target_fit_reviewed_exclusions",
     "uk_default_target_fit_reviewed_exclusions",
     "uk_degenerate_release_surface_gate",
+    "uk_export_candidate_columns",
     "uk_export_surface_gate",
     "uk_input_mass_parity_gate",
-    "uk_qrf_tail_concentration_gate",
+    "uk_named_target_fit_gate",
     "uk_target_fit_gate",
     "uk_target_surface_gate",
     "uk_weight_ess_gate",
     "uk_weight_ratio_gate",
     "uk_zero_weight_strata_gate",
+    "uk_cgt_projection_entrants_gate",
 ]
 
-UK_CANDIDATE_DATASET_NAME = "microcosm_uk_2024"
-# The label names the pinned reference artifact exactly: the 2024-25 line's
-# published enhanced_frs_2024_25.h5 (no separate "recalibrated" variant
-# exists at this vintage; the June report strings keep their own label).
-# After the swap, "reference" becomes the previous certified microcosm line
-# once a second certified cut exists; that later increment flips this value.
-UK_REFERENCE_DATASET_NAME = "enhanced_frs_2024_25"
+UK_CANDIDATE_DATASET_NAME = "microcosm_uk_2024_25"
+# The export-surface reference is the current build of the cut's own line
+# (microcosm#1095), as the cut's reference step recorded it; the reports name
+# the build. Until then it was the published enhanced_frs_2024_25.h5.
+UK_REFERENCE_DATASET_NAME = "current_build"
 UK_MAX_TARGET_ABS_RELATIVE_ERROR = 0.25
 
 
@@ -136,96 +136,120 @@ class UKZeroWeightStratumDeclaration:
         object.__setattr__(self, "selector", dict(sorted(normalized.items())))
 
 
+# No household may carry zero weight (microcosm#1095, re-declared from #688):
+# the two SPI-synthetic strata keep their selectors at a cap of 0, so a
+# zero-weight row there is named by stratum, and one anywhere else fails as
+# unmatched. The June caps of 100,000 counted 10,000 SPI-synthetic households
+# times ten output-area clones, a grain the national seam no longer builds.
 UK_DEFAULT_ZERO_WEIGHT_STRATA: tuple[UKZeroWeightStratumDeclaration, ...] = (
     UKZeroWeightStratumDeclaration(
-        name="june_spi_synthetic_base",
+        name="spi_synthetic_base",
         selector={_SPI_FLAG: True, _CAPITAL_GAINS_FLAG: False},
-        maximum_zero_weight_rows=100_000,
+        maximum_zero_weight_rows=0,
         reason=(
-            "The certified June FRS-derived artifact ships 100,000 zero-weight "
-            "SPI-synthetic non-capital-gains rows."
+            "No SPI-synthetic non-capital-gains row may carry zero weight: the "
+            "SPI stage gives the stacked donors their prior mass before "
+            "calibration, and the national seam's calibrated control of "
+            "2026-10-28 (4374e0bf) ships none at zero."
         ),
     ),
     UKZeroWeightStratumDeclaration(
-        name="june_spi_synthetic_capital_gains",
+        name="spi_synthetic_capital_gains",
         selector={_SPI_FLAG: True, _CAPITAL_GAINS_FLAG: True},
-        maximum_zero_weight_rows=100_000,
+        maximum_zero_weight_rows=0,
         reason=(
-            "The certified June FRS-derived artifact ships 100,000 zero-weight "
-            "SPI-synthetic capital-gains-clone rows."
+            "No SPI-synthetic capital-gains-clone row may carry zero weight: the "
+            "SPI stage gives the stacked donors their prior mass before "
+            "calibration, and the national seam's calibrated control of "
+            "2026-10-28 (4374e0bf) ships none at zero."
         ),
     ),
 )
 
 
-# Reviewed candidate-only fields from the June UK prototype.  They are source
-# provenance or genuine additional model inputs, not incumbent-surface losses.
+# Reviewed columns a candidate may export beyond the reference's surface.
+# Since microcosm#1095 the reference is the current build of the cut's own
+# line, so this lists only what the current national build does not export:
+# the dense line's geography and clone columns, which its own reference
+# carries, and any column new since the reference, each naming its PR. An
+# entry the reference now carries is reported as redundant, never failed;
+# the enhanced-FRS era's 224 entries the current build carries left with
+# it.
 UK_ALLOWED_EXTRA_EXPORT_COLUMNS: tuple[str, ...] = (
-    "benunit.child_benefit_opts_out",
-    "benunit.frs_benunit_capital",
-    "benunit.uc_deduction_combination",
-    "benunit.uc_deduction_random_draw",
-    "benunit.uc_deduction_type_random_draw",
-    "benunit.uc_latent_deduction_rate",
-    "benunit.uc_reported_capital",
-    "household.bus_fare_spending",
-    "household.bus_subsidy_spending",
+    "household.atomic_area_basis",
+    "household.atomic_area_code",
+    "household.atomic_area_system",
     "household.cash_isa",
-    "household.clone_index",
+    "household.household_clone_index",
     "household.constituency_code_oa",
-    "household.consumer_debt",
-    "household.electricity_consumption",
-    "household.gas_consumption",
-    "household.has_fuel_consumption",
-    "household.household_is_capital_gains_clone",
-    "household.household_is_cgt_band_donor",
-    "household.household_is_spi_synthetic",
+    "household.data_zone_code",
+    "household.district_electoral_area_code",
+    "household.geography_household_key",
+    "household.in_rural_fuel_duty_relief_area",
+    "household.intermediate_zone_code",
     "household.la_code_oa",
+    "household.local_authority",
     "household.lsoa_code",
-    "household.mortgage_debt",
     "household.msoa_code",
-    "household.num_vehicles",
     "household.oa_code",
-    "household.ons_household_type",
-    "household.private_pension_wealth",
-    "household.property_purchased",
-    "household.rail_usage",
+    "household.output_area_code",
     "household.region_code_oa",
     "household.stocks_and_shares_isa",
-    "person.aa_category",
-    "person.a_and_e_visits",
-    "person.admitted_patient_visits",
-    "person.age_started_or_accepted_current_education_or_training",
-    "person.attends_private_school_random_draw",
-    "person.charitable_investment_gifts",
-    "person.dla_m_category",
-    "person.dla_sc_category",
-    "person.esa_health_condition_proxy",
-    "person.esa_support_group_proxy",
-    "person.employment_sector",
-    "person.gift_aid",
-    "person.highest_education",
-    "person.is_before_universal_credit_qualifying_young_person_terminal_date",
-    "person.is_in_non_advanced_education",
-    "person.is_parent",
-    "person.is_uc_claimant",
-    "person.legacy_jobseeker_proxy",
-    "person.ons_family_index",
-    "person.ons_family_role",
-    "person.outpatient_visits",
-    "person.pension_contributions_via_salary_sacrifice",
-    "person.pip_dl_category",
-    "person.pip_m_category",
-    "person.receives_benefits_in_own_right",
-    "person.relationship_to_head",
-    "person.salary_sacrifice_asked",
-    "person.salary_sacrifice_reported",
-    "person.sic_industry_division",
-    "person.student_loan_balance",
-    "person.student_loan_plan",
-    "person.tax_free_childcare_spend_routed_share",
-    "person.would_claim_marriage_allowance",
-    "person.would_claim_scp",
+    "household.super_data_zone_code",
+    "benunit.benunit_clone_index",
+    "person.person_clone_index",
+    "household.itl1_code",
+    "household.itl2_code",
+    "household.itl3_code",
+    "household.ward_code",
+    # New since the current builds (national eeb6093e, dense 38605444); each
+    # leaves once a promotion moves the reference past it (microcosm#1095).
+    # microcosm#1550 (microcosm#1095, P1): the PIP points the pip_points stage
+    # draws within the stored award, from which the engine derives the
+    # categories.
+    "person.pip_dl_points",
+    "person.pip_m_points",
+    # microcosm#1550 (microcosm#1439): the trading allowance claim status and
+    # the full-relief group's carrier.
+    "person.trading_allowance_claim_status",
+    "person.trading_allowance_full_relief",
+    # microcosm#1550 (microcosm#1095, Y1): the UC limited capability flags.
+    "person.uc_limited_capability_for_WRA",
+    "person.uc_limited_capability_for_work",
+    # PR3 of the November event-data plan (microcosm#1095, A3): whether a
+    # carer cares for a severely disabled person, policyengine-uk's input
+    # (2.177.3, pe-uk#2860), which frs_disability writes from the FRS care tab.
+    "person.cares_for_severely_disabled_person",
+    # microcosm#1095: Universal Credit's new-claimant health element draw,
+    # policyengine-uk's stored input (2.179.0, pe-uk#2877), which the
+    # uc_new_claimant_draw stage orders by claim recency.
+    "benunit.uc_new_claimant_health_element_draw",
+    # B1 of microcosm#1710: whether a Universal Credit award includes the
+    # housing costs element, policyengine-uk's input (2.180.0, pe-uk#2951),
+    # which the uc_housing_costs_claim stage sets from DWP's award statement.
+    "benunit.would_claim_uc_housing_costs_element",
+    # microcosm#1815: the Warm Home Discount receipt draw, policyengine-uk's
+    # stored input, which frs_household_draws keys on each household's own id
+    # so that the engine never hashes the wrapped ids or the ranks it holds.
+    "household.warm_home_discount_random_draw",
+    # microcosm#1095 (PolicyEngine/microcosm#1687): the UK totals of the
+    # components of policyengine-uk's two share keys (2.178.0,
+    # pe-uk#2901), which the release boundary writes at the file's weights
+    # (national_frame.uk_household_totals).
+    "household.uk_total_corporate_wealth",
+    "household.uk_total_private_pension_wealth",
+    "household.uk_total_food_and_non_alcoholic_beverages_consumption",
+    "household.uk_total_alcohol_and_tobacco_consumption",
+    "household.uk_total_clothing_and_footwear_consumption",
+    "household.uk_total_housing_water_and_electricity_consumption",
+    "household.uk_total_household_furnishings_consumption",
+    "household.uk_total_health_consumption",
+    "household.uk_total_transport_consumption",
+    "household.uk_total_communication_consumption",
+    "household.uk_total_recreation_consumption",
+    "household.uk_total_education_consumption",
+    "household.uk_total_restaurants_and_hotels_consumption",
+    "household.uk_total_miscellaneous_consumption",
 )
 
 UK_KNOWN_MISSING_REFERENCE_EXPORT_COLUMNS: tuple[str, ...] = (
@@ -234,9 +258,52 @@ UK_KNOWN_MISSING_REFERENCE_EXPORT_COLUMNS: tuple[str, ...] = (
 )
 
 UK_REVIEWED_EXPORT_EXCLUSIONS: Mapping[str, str] = {
-    "person.incapacity_benefit_reported": (
-        "The enhanced FRS stores this legacy reported-benefit input as an "
-        "all-zero layer; the candidate must drop dead zero layers."
+    "household.property_wealth": (
+        "policyengine-uk derives property_wealth from main_residence_value, "
+        "other_residential_property_value and non_residential_property_value; "
+        "a persisted copy overrides that sum and has no uprating index, so the "
+        "candidate must drop it (microcosm#1106, the uk-data#543 defect)."
+    ),
+    "person.is_severely_disabled_for_benefits": (
+        "policyengine-uk derives is_severely_disabled_for_benefits, the tax "
+        "credit severe disability condition, from the DLA care, PIP daily "
+        "living and Attendance Allowance categories and Armed Forces "
+        "Independence Payment; a persisted copy would override the formula "
+        "in every projected year, so the candidate leaves it to the formula "
+        "and drops it (microcosm#1095, A4; María's signature of 2026-11-11)."
+    ),
+    "person.pip_dl_category": (
+        "policyengine-uk derives pip_dl_category from pip_dl_points (8 points "
+        "for the standard rate, 12 for the enhanced) where no category is "
+        "supplied for the year; a persisted category would override the "
+        "points in every projected year, so the candidate carries the points "
+        "the pip_points stage draws within the stored award and drops the "
+        "category (microcosm#1095, P1; María's signature of 2026-11-09)."
+    ),
+    "person.pip_m_category": (
+        "policyengine-uk derives pip_m_category from pip_m_points (8 points "
+        "for the standard rate, 12 for the enhanced) where no category is "
+        "supplied for the year; a persisted category would override the "
+        "points in every projected year, so the candidate carries the points "
+        "the pip_points stage draws within the stored award and drops the "
+        "category (microcosm#1095, P1; María's signature of 2026-11-09)."
+    ),
+    "person.self_employment_gross_receipts": (
+        "microcosm#1550 (microcosm#1439) stops writing "
+        "self_employment_gross_receipts: the trading allowance stage stores "
+        "each trader's trading_allowance_claim_status and leaves gross receipts "
+        "at the engine's zero, since neither the FRS nor the SPI records them. "
+        "The current builds (national eeb6093e, dense 38605444) still export "
+        "the receipts encoding microcosm#1428 wrote, so the candidate drops the "
+        "column against them; the entry leaves once a promotion moves the "
+        "reference past it (microcosm#1095; María's signature of 2026-11-10)."
+    ),
+    "person.tax_free_savings_income": (
+        "policyengine-uk derives tax_free_savings_income as the sum of the ISA "
+        "interest it adds (individual_savings_account_interest_income); a "
+        "persisted copy overrides that sum and is never uprated, so the "
+        "candidate stores ISA interest apart from non-ISA interest under the "
+        "additive ISA income contract and drops it (microcosm#1360)."
     ),
 }
 
@@ -267,6 +334,54 @@ def uk_default_target_fit_reviewed_exclusions() -> Mapping[str, UKReviewedExclus
             None, resource=UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE
         )
     )
+
+
+@functools.cache
+def uk_default_local_target_fit_reviewed_exclusions() -> Mapping[
+    str, UKReviewedExclusion
+]:
+    """The committed local target-fit register (microcosm#1301), loaded lazily.
+
+    Keys are the ``uk_local_target_fit`` gate's cell names,
+    ``family/area_code/metric``. An entry lifts that gate's fence for one
+    cell and nothing else: the cell stays bound in the solve, and no target
+    compilation reads this register.
+    """
+
+    return MappingProxyType(
+        load_uk_reviewed_exclusion_register(
+            None, resource=UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE
+        )
+    )
+
+
+def uk_export_candidate_columns(frame: Any) -> set[str]:
+    """The ``entity.column`` surface a frame exports, as the gate reads it.
+
+    Structural id columns are not exported content (microcosm#1063 c9: the
+    certifier rehearsal listed every id as an unreviewed extra), and the
+    frame's household weights live beside the tables, so the surface carries
+    ``household.household_weight`` explicitly, as the reference build's
+    surface does (the reference is measured with this function too).
+    """
+
+    from microcosm.build.uk_runtime.geography_ladder import (
+        UK_EXPORT_AREA_CODE_COLUMNS,
+    )
+
+    columns: set[str] = set()
+    for entity in frame.entities:
+        structural = _STRUCTURAL_COLUMNS.get(str(entity), frozenset())
+        for column in frame.table(entity).columns:
+            if column in structural:
+                continue
+            # microcosm#1114: the frame holds the ladder names; the artifact
+            # carries the consumers' names, which is what the surface compares.
+            if str(entity) == "household":
+                column = UK_EXPORT_AREA_CODE_COLUMNS.get(str(column), column)
+            columns.add(f"{entity}.{column}")
+    columns.add(f"household.{_WEIGHT_COLUMN}")
+    return columns
 
 
 def _entity_tables(dataset: Any) -> tuple[tuple[str, pd.DataFrame], ...]:
@@ -331,6 +446,7 @@ def uk_degenerate_release_surface_gate(
     *,
     reviewed_exclusions: Mapping[str, UKReviewedExclusion] | None = None,
     now: date | None = None,
+    dropped_at_export: Mapping[str, Iterable[str]] | None = None,
 ) -> GateResult:
     """Reject every all-null, all-zero, or constant nonstructural column.
 
@@ -345,6 +461,14 @@ def uk_degenerate_release_surface_gate(
     exclusions = coerce_reviewed_exclusions(
         reviewed_exclusions, label="UK degenerate-surface"
     )
+    # Columns the release boundary drops before writing: a gate fed the
+    # pre-export frame skips them, exactly as the certifier never sees them
+    # on the exported H5; the skipped names are recorded in the details.
+    dropped = {
+        entity: frozenset(str(column) for column in columns)
+        for entity, columns in (dropped_at_export or {}).items()
+    }
+    skipped_at_export: list[str] = []
     present: set[str] = set()
     live: dict[str, dict[str, object]] = {}
     excluded: dict[str, dict[str, object]] = {}
@@ -354,6 +478,9 @@ def uk_degenerate_release_surface_gate(
         structural = _STRUCTURAL_COLUMNS[entity]
         for column in table.columns:
             if column in structural:
+                continue
+            if column in dropped.get(entity, frozenset()):
+                skipped_at_export.append(f"{entity}.{column}")
                 continue
             checked += 1
             name = f"{entity}.{column}"
@@ -454,6 +581,7 @@ def uk_degenerate_release_surface_gate(
         failures=tuple(failures),
         details={
             "columns_checked": checked,
+            "dropped_at_export": sorted(skipped_at_export),
             "findings": dict(sorted(live.items())),
             "all_null_columns": by_kind["all_null"],
             "all_zero_columns": by_kind["all_zero"],
@@ -590,21 +718,56 @@ def uk_zero_weight_strata_gate(
     )
 
 
+def _family_evaluation(
+    weights: Sequence[float] | np.ndarray,
+    family_weights: Sequence[float] | np.ndarray | None,
+    family_fold: Mapping[str, object] | None,
+) -> tuple[dict[str, int | float | None], dict[str, object]]:
+    """The summary a weight gate evaluates and the details it reports.
+
+    The row-level summary is always reported at the top level (the release
+    diagnostics restate it). When family-folded weights are supplied, the
+    gate evaluates on their summary instead: each support-split root with its
+    copies summed is the quantity the June certification measured on a frame
+    without copies, so the fence reads weight dispersion, not the number of
+    copies (microcosm#1045 review).
+    """
+
+    summary = uk_weight_summary(weights)
+    if family_weights is None:
+        return summary, {**summary, "evaluated_on": "row_weights"}
+    family_summary = uk_weight_summary(family_weights)
+    return family_summary, {
+        **summary,
+        "evaluated_on": "family_folded_weights",
+        "family_folded": {**family_summary, **dict(family_fold or {})},
+    }
+
+
 def uk_weight_ess_gate(
     weights: Sequence[float] | np.ndarray,
     *,
     minimum_ess_fraction: float,
+    family_weights: Sequence[float] | np.ndarray | None = None,
+    family_fold: Mapping[str, object] | None = None,
 ) -> GateResult:
-    """Require the shipped household weights to retain effective support."""
+    """Require the shipped household weights to retain effective support.
+
+    With ``family_weights`` the fraction is evaluated on the support-family
+    fold (see :func:`_family_evaluation`); the row-level summary is reported
+    beside it.
+    """
 
     minimum = float(minimum_ess_fraction)
     if not math.isfinite(minimum) or not 0.0 < minimum <= 1.0:
         raise ValueError("minimum_ess_fraction must be finite and in (0, 1].")
-    summary = uk_weight_summary(weights)
-    fraction = float(summary["ess_fraction"])
+    evaluated, details = _family_evaluation(weights, family_weights, family_fold)
+    fraction = float(evaluated["ess_fraction"])
     if fraction < minimum:
+        basis = " (family-folded)" if family_weights is not None else ""
         failures = (
-            f"ESS fraction {fraction:.6g} is below the reviewed minimum {minimum:.6g}.",
+            f"ESS fraction{basis} {fraction:.6g} is below the reviewed minimum "
+            f"{minimum:.6g}.",
         )
     else:
         failures = ()
@@ -612,7 +775,7 @@ def uk_weight_ess_gate(
         name="weight_ess",
         passed=not failures,
         failures=failures,
-        details={**summary, "minimum_ess_fraction": minimum},
+        details={**details, "minimum_ess_fraction": minimum},
     )
 
 
@@ -620,16 +783,23 @@ def uk_weight_ratio_gate(
     weights: Sequence[float] | np.ndarray,
     *,
     maximum_max_to_median_ratio: float,
+    family_weights: Sequence[float] | np.ndarray | None = None,
+    family_fold: Mapping[str, object] | None = None,
 ) -> GateResult:
-    """Backstop a shipped-weight max/positive-median concentration blowout."""
+    """Backstop a shipped-weight max/positive-median concentration blowout.
+
+    With ``family_weights`` the ratio is evaluated on the support-family fold
+    (see :func:`_family_evaluation`); the row-level summary is reported
+    beside it.
+    """
 
     maximum = float(maximum_max_to_median_ratio)
     if not math.isfinite(maximum) or maximum <= 0.0:
         raise ValueError(
             "maximum_max_to_median_ratio must be finite and strictly positive."
         )
-    summary = uk_weight_summary(weights)
-    raw_ratio = summary["max_to_median_positive_weight"]
+    evaluated, details = _family_evaluation(weights, family_weights, family_fold)
+    raw_ratio = evaluated["max_to_median_positive_weight"]
     failures: tuple[str, ...]
     if raw_ratio is None:
         failures = (
@@ -638,9 +808,10 @@ def uk_weight_ratio_gate(
         )
     else:
         ratio = float(raw_ratio)
+        basis = " (family-folded)" if family_weights is not None else ""
         failures = (
             (
-                f"Max/positive-median weight ratio {ratio!r} exceeds the "
+                f"Max/positive-median weight ratio{basis} {ratio!r} exceeds the "
                 f"reviewed maximum {maximum!r}.",
             )
             if ratio > maximum
@@ -650,7 +821,7 @@ def uk_weight_ratio_gate(
         name="weight_ratio",
         passed=not failures,
         failures=failures,
-        details={**summary, "maximum_max_to_median_ratio": maximum},
+        details={**details, "maximum_max_to_median_ratio": maximum},
     )
 
 
@@ -675,8 +846,13 @@ def uk_export_surface_gate(
     *,
     allowed_extra_columns: Iterable[str] = UK_ALLOWED_EXTRA_EXPORT_COLUMNS,
     reviewed_exclusions: Mapping[str, str] | None = None,
+    reference_name: str = UK_REFERENCE_DATASET_NAME,
 ) -> GateResult:
-    """Run the incumbent-compatible UK export-surface gate."""
+    """Compare the candidate's export surface with the reference build's.
+
+    ``reference_name`` labels the reference in the report: the binding
+    passes the build the cut's reference step recorded.
+    """
 
     candidate = {str(name) for name in candidate_columns}
     reference = {str(name) for name in reference_columns}
@@ -685,7 +861,7 @@ def uk_export_surface_gate(
         candidate,
         reference,
         candidate_name=UK_CANDIDATE_DATASET_NAME,
-        reference_name=UK_REFERENCE_DATASET_NAME,
+        reference_name=reference_name,
         allowed_extra_columns=allowed_extra_columns,
         reviewed_exclusions=exclusions,
     )
@@ -694,7 +870,7 @@ def uk_export_surface_gate(
     if not candidate:
         failures.append("UK candidate export-surface evidence is empty.")
     if not reference:
-        failures.append("Enhanced-FRS reference export-surface evidence is empty.")
+        failures.append("The reference build's export-surface evidence is empty.")
     if forbidden:
         failures.append(
             f"{UK_CANDIDATE_DATASET_NAME}: exports {len(forbidden)} reviewed "
@@ -704,7 +880,15 @@ def uk_export_surface_gate(
         name=result.name,
         passed=not failures,
         failures=tuple(failures),
-        details={**dict(result.details), "forbidden_candidate_columns": forbidden},
+        details={
+            **dict(result.details),
+            "forbidden_candidate_columns": forbidden,
+            # Declared extras the reference now carries: reported, not failed,
+            # since a promotion moves the reference past them (microcosm#1095).
+            "redundant_allowed_extra_columns": sorted(
+                {str(name) for name in allowed_extra_columns} & reference
+            ),
+        },
     )
 
 
@@ -712,7 +896,7 @@ def uk_target_surface_gate(
     candidate_targets: Iterable[str],
     reference_targets: Iterable[str],
 ) -> GateResult:
-    """Require the UK candidate target surface to cover enhanced FRS."""
+    """Require the UK candidate target surface to cover the reference register."""
 
     candidate = {str(name) for name in candidate_targets}
     reference = {str(name) for name in reference_targets}
@@ -720,13 +904,13 @@ def uk_target_surface_gate(
         candidate,
         reference,
         candidate_name=UK_CANDIDATE_DATASET_NAME,
-        reference_name=UK_REFERENCE_DATASET_NAME,
+        reference_name="reference_register",
     )
     failures = [*result.failures]
     if not candidate:
         failures.append("UK candidate target-surface evidence is empty.")
     if not reference:
-        failures.append("Enhanced-FRS reference target-surface evidence is empty.")
+        failures.append("Reference register target-surface evidence is empty.")
     return GateResult(
         name=result.name,
         passed=not failures,
@@ -864,6 +1048,84 @@ def uk_target_fit_gate(
     )
 
 
+def uk_named_target_fit_gate(
+    target_relative_errors: Mapping[str, float],
+    *,
+    targets: Sequence[str],
+    max_abs_relative_error: float,
+) -> GateResult:
+    """Fail a UK build whose named calibration targets miss their figures.
+
+    ``targets`` names calibration targets by their register name
+    (``dwp.uc.households``). Every calibration row of a named target, the
+    ``<name>@<period>`` key in ``target_relative_errors``, must be within
+    ``max_abs_relative_error`` of the figure the build calibrates to, and a
+    non-finite relative error fails its row. A named target with no row
+    fails: a build that does not calibrate to a figure cannot show that it
+    meets it. Unlike :func:`uk_target_fit_gate`, no reviewed exclusion
+    applies; the bound changes only by a reviewed edit to the entry that
+    declares it.
+    """
+
+    maximum = float(max_abs_relative_error)
+    if not math.isfinite(maximum) or maximum < 0.0:
+        raise ValueError("max_abs_relative_error must be finite and non-negative.")
+    if isinstance(targets, str) or not targets:
+        raise ValueError("targets must name at least one calibration target.")
+    names = [str(name) for name in targets]
+    if len(set(names)) != len(names) or any(not name or "@" in name for name in names):
+        raise ValueError(
+            f"targets must be distinct register names without a period: {names}."
+        )
+    rows_by_target: dict[str, dict[str, float]] = {name: {} for name in names}
+    for row_name, error in target_relative_errors.items():
+        target_name = str(row_name).rpartition("@")[0]
+        if target_name in rows_by_target:
+            rows_by_target[target_name][str(row_name)] = float(error)
+    checked = {
+        row_name: error
+        for rows in rows_by_target.values()
+        for row_name, error in sorted(rows.items())
+    }
+    failing = {
+        row_name: error
+        for row_name, error in checked.items()
+        if not math.isfinite(error) or abs(error) > maximum
+    }
+    missing = [name for name in names if not rows_by_target[name]]
+    failures: list[str] = []
+    for row_name, error in failing.items():
+        if math.isfinite(error):
+            failures.append(
+                f"{UK_CANDIDATE_DATASET_NAME}: {row_name} relative error "
+                f"{error:+.1%} exceeds {maximum:.0%}."
+            )
+        else:
+            failures.append(
+                f"{UK_CANDIDATE_DATASET_NAME}: {row_name} relative error is "
+                f"not finite ({error})."
+            )
+    for name in missing:
+        failures.append(
+            f"{UK_CANDIDATE_DATASET_NAME}: {name} has no calibration row, so "
+            "the build does not calibrate to it."
+        )
+    return GateResult(
+        name="named_target_fit",
+        passed=not failures,
+        failures=tuple(failures),
+        details={
+            "candidate_name": UK_CANDIDATE_DATASET_NAME,
+            "targets": names,
+            "max_abs_relative_error": maximum,
+            "targets_checked": len(checked),
+            "relative_errors": checked,
+            "failing_targets": failing,
+            "missing_targets": missing,
+        },
+    )
+
+
 def _missing_fit_weight_evidence_gate() -> GateResult:
     return GateResult(
         name="weights_audit",
@@ -873,4 +1135,115 @@ def _missing_fit_weight_evidence_gate() -> GateResult:
             "an absent audit is not a passing audit.",
         ),
         details={"fits_checked": 0, "evidence_missing": True},
+    )
+
+
+def _weighted_quantiles(
+    values: np.ndarray, weights: np.ndarray, probabilities: Sequence[float]
+) -> dict[str, float | None]:
+    order = np.argsort(values, kind="stable")
+    ordered = values[order]
+    mass = weights[order]
+    total = float(mass.sum())
+    if total <= 0.0 or ordered.size == 0:
+        return {f"p{int(round(p * 100))}": None for p in probabilities}
+    cumulative = np.cumsum(mass) / total
+    return {
+        f"p{int(round(p * 100))}": float(
+            ordered[
+                min(int(np.searchsorted(cumulative, p, side="left")), ordered.size - 1)
+            ]
+        )
+        for p in probabilities
+    }
+
+
+def uk_cgt_projection_entrants_gate(
+    person: pd.DataFrame,
+    person_weights: np.ndarray,
+    projection: UKCGTProjection,
+    *,
+    bound: float,
+    bound_source: str,
+) -> GateResult:
+    """Fence the gainers the engine would tip into liability by uprating.
+
+    The engine freezes the annual exempt amount at its nominal value and
+    uprates ``capital_gains`` by per-capita GDP growth, so a gainer at or
+    just below the exempt amount in the build period becomes a taxpayer in
+    a later projected year without any change in behaviour. For every year
+    to the horizon the gate counts the cumulative stock of build-period
+    sub-exempt gainers whose uprated gains exceed that year's exempt amount
+    (non-decreasing in the year), and the largest count must not exceed
+    ``bound``: the published count of the thinnest liable band, people
+    already above the exempt amount, so a plausibility ceiling rather than
+    an entrant count (microcosm#970). A frame without ``capital_gains``
+    cannot be fenced and fails closed.
+    """
+
+    if "capital_gains" not in person.columns:
+        raise ValueError(
+            "cgt_projection_entrants requires person.capital_gains; a frame "
+            "without it cannot be fenced."
+        )
+    gains = pd.to_numeric(person["capital_gains"], errors="raise").to_numpy(dtype=float)
+    weights = np.asarray(person_weights, dtype=float)
+    if weights.shape != gains.shape:
+        raise ValueError("cgt_projection_entrants needs one weight per person.")
+    if not np.isfinite(gains).all() or not np.isfinite(weights).all():
+        raise ValueError("cgt_projection_entrants requires finite gains and weights.")
+    if not math.isfinite(bound) or bound <= 0.0:
+        raise ValueError("cgt_projection_entrants requires a positive finite bound.")
+    base_exempt = float(projection.exempt_amount_by_year[str(projection.base_year)])
+    sub_exempt = (gains > 0.0) & (gains <= base_exempt)
+    entrants_by_year: dict[str, float] = {}
+    for year in projection.projected_years:
+        factor = float(projection.cumulative_gains_factor_by_year[str(year)])
+        exempt = float(projection.exempt_amount_by_year[str(year)])
+        crossing = sub_exempt & (gains * factor > exempt)
+        entrants_by_year[str(year)] = float(weights[crossing].sum())
+    worst_year = max(
+        entrants_by_year, key=lambda year: (entrants_by_year[year], -int(year))
+    )
+    max_entrants = entrants_by_year[worst_year]
+    sub_exempt_weights = weights[sub_exempt]
+    details: dict[str, object] = {
+        "base_year": projection.base_year,
+        "horizon_year": projection.horizon_year,
+        "entrants_by_year": entrants_by_year,
+        "worst_year": int(worst_year),
+        "max_entrants": max_entrants,
+        "bound": float(bound),
+        "bound_source": bound_source,
+        "cumulative_gains_factor_by_year": dict(
+            projection.cumulative_gains_factor_by_year
+        ),
+        "exempt_amount_by_year": dict(projection.exempt_amount_by_year),
+        "gains_growth_parameter": projection.growth_parameter,
+        "exempt_amount_parameter": projection.exempt_amount_parameter,
+        "projection_engine": projection.engine,
+        "sub_exempt": {
+            "rows": int(sub_exempt.sum()),
+            "weighted_persons": float(sub_exempt_weights.sum()),
+            "weighted_at_exempt_amount": float(
+                weights[sub_exempt & (gains == base_exempt)].sum()
+            ),
+            **_weighted_quantiles(
+                gains[sub_exempt], sub_exempt_weights, (0.1, 0.5, 0.9)
+            ),
+        },
+    }
+    failures: tuple[str, ...] = ()
+    if max_entrants > bound:
+        failures = (
+            f"{UK_CANDIDATE_DATASET_NAME}: {max_entrants:,.0f} weighted sub-exempt "
+            f"gainers cross the frozen annual exempt amount by {worst_year} under "
+            f"the engine's uprating, above the bound of {bound:,.0f} "
+            f"({bound_source}).",
+        )
+    return GateResult(
+        name="cgt_projection_entrants",
+        passed=not failures,
+        failures=failures,
+        details=details,
     )

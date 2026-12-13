@@ -4,7 +4,7 @@ The `microcosm-graph` shard replaces stages, families, batches, banks, and
 whole-run authority receipts with one object: a content-addressed DAG of
 cell-ownership nodes. This document is the definition of done. Every
 property below is an executable test in
-`packages/microcosm-graph/tests/test_acceptance_*.py`, committed **red**
+`packages/microcosm-graph/tests/**/test_acceptance_*.py`, committed **red**
 (`pytest.mark.xfail(strict=True)`) before the implementation exists, and
 flipped to green by the pull request that implements it. The shard is done
 when the acceptance suite carries zero `xfail` markers. Nothing else counts.
@@ -114,7 +114,7 @@ hand-drawn, so they stay true as the code moves.
 
 | Id | Property | Closes | Owner |
 |---|---|---|---|
-| H1 | **Kernel parity.** Each wrapped legacy kernel (QRF fit and draw via `microcosm-fit`, calibrate via `microcosm-calibrate`, simulate via a `RulesEngine`) produces byte-identical output to the direct call on a pinned fixture and seed. A platform-bitwise kernel (amendment 16) is byte-identical within a platform: its fixture carries one pin per platform CI runs on plus the authoring platform, bytes are asserted on each of those, and on any other platform the node key must differ from every pinned key (identity partitioning). | #378 step 3 | Max's session |
+| H1 | **Kernel parity.** Each wrapped legacy kernel (QRF fit and draw via `microcosm-fit`, calibrate via `microcosm-calibrate`, simulate via a `RulesEngine`) produces byte-identical output to the direct call on a pinned fixture and seed. A platform-bitwise kernel (amendment 16) is byte-identical within a platform: its fixture carries one pin for each platform whose bytes were recorded, bytes are asserted on each of those, and on any other platform the node key must differ from every pinned key (identity partitioning). `fit.qrf@1` pins only its authoring platform, macOS arm64 with Python 3.14: when quantile-forest 1.5.0 moved one of its twelve values, the Linux x86_64 bytes were removed rather than recorded again, so CI's Linux runners check identity partitioning for it. | #378 step 3 | Max's session |
 | H2 | **UK spine parity.** The UK 26-stage spine expressed as a graph reproduces the current spine's `uk_frame_content_identity` on the fixture. Both sides run all 26 transforms from the fixture's raw tables in the test's own process, the graph through a CREATE kernel bound to the root transform, and nothing is pinned: the root transform's household weights differ by one ulp between machines (2026-09-02: two of 135 households on x86 versus this Mac), which the LCFS raking and every weight split then inherit. Stage order is derived from declared `consumes`; the hand-maintained `_STAGE_NAMES` tuple is deleted. | F12, F8 | María |
 | H3 | **US post-transfer parity.** The stacked spine's derive → seed → simulate subgraph reproduces a pinned fixture output. | #378 step 3 | Max's session, later |
 
@@ -511,6 +511,347 @@ lock unchanged:
     retained snapshots retain memory. Larger data pilots must measure that
     cost before scaling. Extracted with the independently reviewed observer
     isolation repair on 2026-09-12.
+
+25. **A caller may decline the observer snapshot.** `run_graph(...,
+    _population_observer_detach=False)` passes the live admitted population
+    to the private observer instead of the detached snapshot amendment 24
+    describes. The flag is the caller's declaration that its observer will
+    neither retain nor mutate what it is given; in this mode the executor no
+    longer enforces the execution or persistence guarantee of amendment 24,
+    and a mutating observer can leave the content store holding bytes the
+    node key does not name, served to every later run sharing that store as
+    a cache hit. The default is unchanged (detached); the flag is passed at
+    run time only and enters no node key, receipt or cache record; an
+    observer's exception still refuses the run. Runtime-only, the interface
+    lock is unchanged. Adopted 2026-09-18 for the retention seal's verifier,
+    which reads the live population and seals its content (#950, #951).
+
+26. **A weight update that keeps its kind is declarable.**
+    `WeightTransition` only ever moves a kind forward, so a stage that
+    recomputes weights it already holds — a sampling normalization is the
+    case this was extracted for — could not be declared at all, and the
+    only way to express it was to misdeclare a transition.
+    `WeightUpdate(entity, kind, reason, mass)` is that declaration and is
+    deliberately narrower than a transition: the incumbent kind, the
+    declared kind and the returned weights' kind must all be the same one;
+    `mass` is `conserve` or `declared` (`WEIGHT_UPDATE_MASS_POLICIES`),
+    because an update that neither changes kind nor bounds mass records
+    nothing a reader could check it against; and `reason` is required,
+    non-empty and normative.
+
+    Positional replacement values are not self-describing: the same vector
+    is correct against one row order and silently wrong against another.
+    A kernel therefore binds its ordered entity axis with
+    `microcosm.graph.weight_update.weight_update_receipt` under
+    `receipt['weight_update']`, and the executor recomputes that binding
+    from the incumbent axis it is about to apply the values to. This is
+    checked on replay by construction rather than by a parallel rule: a
+    cache hit reconstructs the `KernelResult` with its restored weights
+    and receipt and re-applies the REWEIGHT to the current base, so it
+    re-enters the same function. A count mismatch, a missing binding and a
+    binding against a different axis are each a rejection.
+
+    An update replaces weight *values* and does not re-anchor design
+    ancestry. `Population.design_weights` is captured once, at `CREATE`
+    (`Population.from_frame`), and afterwards only carried by stable entity
+    id (`_carry_design_weights`), which `patch` passes on explicitly so the
+    re-derive-from-the-frame default is never taken. A design-kind update
+    therefore leaves every existing row's anchor where it was; a later
+    `EXPAND`'s copied rows still inherit the anchor of the row they copy
+    rather than that row's current value; and `max_weight_ratio` with
+    `weight_anchor='design'` keeps the denominator it was written against —
+    the error text has always said "original design weight". A row admitted
+    with no ancestor is anchored on whatever design weight the `EXPAND`
+    installs for it, because it has no earlier weight to be anchored on;
+    that is the anchor definition applied to a row with no ancestry, not a
+    mixture. Re-anchoring on a same-kind update would instead let an
+    unrelated normalization silently widen every cap declared upstream of
+    it by that normalization's factor, which is a non-local change to an
+    already-declared contract. A stage that wants a cap against normalized
+    weights states the ratio it means.
+
+    The shared calibration kernel does **not** consume this yet:
+    `calibrate.adam@1` emits no `receipt['weight_update']`
+    (`packages/microcosm-calibrate/src/microcosm/calibrate/kernels.py`), so
+    declaring a re-solve of an existing calibration as a `WeightUpdate`
+    would be refused by the axis check as unverifiable, and its own guard
+    still asks for a `WeightTransition` by name. Re-solving an existing
+    calibration through the shared kernel is a **future consumer
+    adaptation**, not a case this amendment already covers.
+
+    `WeightUpdate.to_kind` is a property, not a field, so the two
+    declarations have disjoint field sets (`{entity, to_kind, mass}` and
+    `{entity, kind, reason, mass}`) and a `WeightUpdate` can never
+    canonicalize, or serialize, to the same bytes as a
+    `WeightTransition`. Declaration JSON discriminates on those names, and
+    a transition's payload is byte-for-byte what it was before this
+    amendment, so every declaration written earlier restores unchanged.
+    Existing `to_kind` readers — the design-weight cap and the calibration
+    view — keep working through the property; the view drops the arrow
+    that would claim a kind moved. `Node` gains no field, so no existing
+    node key moves. `decl.py` is re-locked. Raised by the source review of
+    the UK full-build graph (#901, head `051fb972`), whose
+    `uk.full.normalize` node is the first consumer; its UK graph stages
+    and calibration science stay in that branch.
+
+27. **The context carries the version's metadata, mass log and column
+    order.** The executor projects each entity table in *declaration*
+    order, so `KernelContext.tables` is not the population version's
+    layout, and the version's `Frame` metadata and mass log were not
+    reachable from a kernel at all. A kernel that has to hand a declared
+    projection back to a legacy function as a `Frame` therefore could not
+    reconstruct one without inventing the parts it could not see.
+    `kernel.py` gains three read-only fields:
+
+    - `frame_metadata` — the version's own metadata. The executor passes
+      `Frame.metadata`, which `Frame` has already deeply frozen;
+      `KernelContext` adds a read-only view over it and does **not** itself
+      deep-freeze a mapping built some other way. (This is a deliberate
+      difference from the UK branch, which imports
+      `microcosm.frame.bundle._freeze_metadata` into the frozen interface:
+      a frozen contract should not depend on another shard's private name.)
+    - `frame_mass_log` — the `Frame` mass records the node's *key* binds,
+      in order. An ordinary node's key binds its version's structural
+      boundary (`population_input`) and the owners of the columns it
+      declared (`input_artifacts`); it does not bind the other ordinary
+      members of its version. Its log is therefore the version's
+      **boundary** log, captured when the structural node was admitted, and
+      a record another member appends afterwards is not visible to it. The
+      alternative — the cumulative log the version carries at the moment the
+      node runs — would be a kernel input no key binds: adding or
+      re-parameterising an unrelated sibling would change what the node
+      sees while its key, and so its cache entry, stayed put, and a hit
+      would replay output computed against a different log. A structural
+      node is given its base version's cumulative log instead, because its
+      key does bind it: `keys.py` binds the base's frame identity *and*
+      every ordinary member of that version through `members`, which
+      `compile_graph` fills with `members.get(base, ())`. Boundaries are
+      captured where the version is admitted, so cold execution and a
+      restored cache hit record the same one. A node needing a stage's
+      completed records therefore runs after that stage's structural
+      boundary or reads its predecessor's evidence; incidental node order is
+      not authority. The write side already existed
+      (`receipt['frame_mass_log_append']`); only the read side was missing.
+    - `frame_column_order` — entity to the version's own column order,
+      restricted to the columns projected into `tables`. An entry that is
+      not exactly an ordering of that table's columns is refused, so an
+      order can neither hide a column the node was given nor name one it
+      was not: a column *name* is itself information about the version, and
+      B1's "nothing else is visible" covers names as well as values.
+
+    All three are detached before a kernel sees them and are covered by
+    B4's before/after mutation check. Detachment is not redundant with
+    `Frame`'s freezing: a frozen dataclass still yields to
+    `object.__setattr__`, so passing the version's own `_FrozenMapping`
+    leaves and `MassChangeRecord`s by reference would make every kernel — and
+    anything that retains a context past its own mutation check — a live
+    handle on the population. The executor therefore hands out a deep copy
+    of the metadata and rebuilt mass records (the rule `_observer_snapshot`
+    already followed, now shared), and `_context_digest` binds the metadata
+    through the frame format's own store codec, the mass records field by
+    field, and the projected column order. Neither is a substitute for the
+    other: the digest catches a kernel whose output stops being a function
+    of its declared inputs, while detachment is what stops a retained view
+    from rewriting the live version after that check has passed.
+
+    The three ride after `artifacts` and before `tolerances`, so amendment
+    17's statement that `numerics` rides at the end of the context stays
+    literally true and amendment 19's that `artifacts` rides before the
+    pair does too — the unit assertion of *adjacency* becomes the ordering
+    amendment 19 actually claimed. The acceptance suite's B2 field set
+    gains the three in its own commit, as amendment 19's did. Nothing here
+    is normative: `Node` is untouched, no canonical projection changes, and
+    no node key moves. The fields are rebuilt from a restored `Frame` on a
+    cache hit exactly as they are from a computed one, which is what
+    amendment 22's metadata-preserving Frame format makes possible.
+    `kernel.py` is re-locked. Raised by the same source review as amendment
+    26; the UK full-build graph's `context_frame` helper (#901, head
+    `051fb972`) is the first consumer. The executor keeps live references in its
+    boundary mass logs, so under amendment 25's opt-in
+    (`_population_observer_detach=False`) a mutating observer can change
+    what a later node sees as `frame_mass_log`; that lies inside the
+    guarantees amendment 25 already withdraws and adds no new one.
+    Renumbered from 26 on the rebase onto main (2026-09-25), because main had
+    recorded the observer opt-in as amendment 25 in the meantime; amendment 26
+    above was 25 in the same lane.
+
+28. **Descriptions are empty or contain non-whitespace text.**
+    `SourceRef.description` and `Node.description` keep the empty string as the
+    explicit no-description sentinel and reject every nonempty value whose
+    characters are all whitespace. This makes the declaration boundary enforce
+    the text contract shared by presentation adapters instead of allowing a
+    graph to compile and later produce a document that its consumer rejects.
+    Descriptions remain descriptive: they stay outside `Node.normative()`, so
+    this validation changes no graph computation key. `decl.py` is re-locked.
+    Adopted during the Orrery export review in #888.
+
+29. **A kernel's report of a changed identity is never a verdict.**
+    Amendment 7 makes a raising gate a `fail` verdict, and the executor files
+    that verdict under the node key, so every later run that derives the key
+    is served it. Keys are derived from each kernel's `implementation_hash`
+    before any node runs. A kernel whose identity can move during a run would
+    therefore have its failure filed under the key of an identity it no
+    longer has. `gates.battery@1` is that kernel. It binds its binding
+    registry and the registry's source closure, and raises once either moved
+    after the kernel was built. An edit to a binding while a build ran, or a
+    closure file rewritten during a long build, stored `fail` under the
+    unedited registry's key, and a later run with the correct registry on the
+    same store was served that `fail` (#1125 review, finding 1).
+
+    `errors.py` gains `KernelIdentityChangedError`, a `NodeRejectedError`. A
+    kernel raises it when state its `implementation_hash` describes has moved
+    since that hash was fixed. When any kernel's `run` raises it, whatever the
+    kernel's role, the executor re-raises it. For a gate, that replaces
+    amendment 7's verdict and F4's "becomes `fail`" in this one case: the run
+    refuses, and nothing for the node is applied or stored. The nodes the run
+    completed before the refusal keep their stored results, as after any
+    refused run whose sources are unchanged (`_settle_failed_run`). Their keys
+    still name what computed them, so the next run reuses them and computes
+    the refused node afresh. Every other gate exception is still a `fail`
+    verdict, filed and reused.
+
+    The executor does not re-derive a kernel's hash after `run` to detect a
+    move itself. Most gate identities in this codebase are source hashes that
+    re-read module files on every call. A file rewritten under a running
+    process does not change the code that process already imported, so a
+    re-derived hash moves without the computation changing. Comparing against
+    the keyed hash would then refuse a correct build at the first gate whose
+    hashed files a save, checkout or pull touched after the keys were
+    derived, however long before that gate ran. Only the
+    kernel knows whether its identity is state that can move in memory. A
+    kernel whose identity can move in process must therefore check it in `run`
+    and raise `KernelIdentityChangedError`. `gates.battery@1` does so in three
+    places:
+
+    - before it evaluates;
+    - before it returns;
+    - when evaluation raises, chained to that exception.
+
+    A closure file that can no longer be read or parsed counts as a change. A
+    move that is undone before the kernel's next check is not seen.
+
+    Runtime-only. `decl.py` and `kernel.py` are untouched and the interface
+    lock is unchanged. Three implementation hashes move:
+
+    - `gates.battery@1`, whose own source changed. A binding whose source
+      closure reaches `microcosm.graph` also binds the edited executor and
+      errors modules.
+    - `export.prepare@1` and `transport.package@1`, whose hashes include the
+      battery's source.
+
+    Their node keys move, and so do their descendants'. No other kernel's
+    hash reads a file this change edits. That was checked for the 41
+    `implementation_hash` definitions in `packages/*/src` on 2026-10-07, and
+    again for the 71 on main (`ecf87ee24`) on 2026-11-11. A `fail` filed by an
+    earlier version under a stale identity therefore sits under a key that no
+    run of this version derives, and is never served. Raised by the
+    independent review of #1125 (finding 1, Subfleet job 20261007-081708);
+    adopted with the fix in #1140.
+
+30. **A caller may name the versions it retains.** `run_graph(...,
+    retain_populations=...)` names the population versions the caller will
+    read from the manifest. `None`, the default, keeps every version to the
+    end of the run and attaches all of them, as before. Given a collection,
+    the executor drops each version it does not name once its last reader
+    has applied its result, before that reader is observed or written. A
+    last reader that is not reached drops it at its turn in the run order.
+    Ordinary members read a version as their incumbent and structural nodes
+    as their base; nothing else does, so a version nothing reads goes with
+    the node that made it. Only the named versions and their mass ledgers
+    are attached, and `RunManifest.population` refuses any other with the
+    error it gives a manifest restored from JSON. An unknown name, an
+    ordinary member's id, a name that is not a string, a bare `str` or
+    `bytes`, and anything that is not a collection are refused before any
+    source is read. Each node reads the same population with or without the
+    keyword, and it enters no node key, receipt, cache record or portable
+    manifest field. Runtime-only, the interface lock is unchanged. Adopted
+    2026-11-06 for the 15-clone UK spine (#931), which cannot hold every
+    version it builds in 32 GiB.
+
+31. **Kernel inputs are read-only views, not copies.** The executor used to
+    deep-copy every table a kernel reads (`_freeze_frame`), so each node
+    held a second full copy of its input columns beside the stored
+    population before the kernel made its own working copy. Each table and
+    the strata are now new pandas objects whose buffers are read-only views
+    of the memory they are projected from: the population's own memory for
+    a node that reads every row, and the single copy `.loc` makes of the
+    selected rows for a node with a row mask. Kernels see the same columns,
+    order, dtypes, index, values and `attrs`, so no node key or output
+    moves. A column type with no known view (datetime, timedelta, period,
+    none of which the store accepts as a graph column) and an index with no
+    view (for example a `DatetimeIndex`) are copied and frozen; a table or
+    strata with a strided column is viewed through the old deep copy (BLAS
+    products such as `np.dot` can round differently when an operand's
+    layout or alignment changes, and that copy keeps the old layout); a
+    pandas subclass gets the old frozen copy, since it keeps its type and
+    metadata only through its own methods; and a categorical column's
+    categories are copied. A subclass and a `CategoricalIndex` still share
+    their categories with the population, as before; the store accepts no
+    categorical column, so only a direct caller of `_project_context` can
+    hand one to a kernel.
+
+    Two rules hold for every viewed column and every layout. A pandas write
+    (`.loc`, `.iloc`, `.at`, column assignment, `update`,
+    `clip(inplace=True)`, ...) lands only in the kernel's own table or
+    strata: each shares its memory with a second, kept-alive object, so
+    pandas copies a column before writing into it, and B4's before/after
+    comparison refuses the write if it changed a value. An item write into
+    an array a column hands out (`to_numpy()`, `.values`, `.array`,
+    `np.asarray`, `np.put`, `np.copyto`, `+=`), into its `.base`, or after
+    `setflags(write=True)` raises: each view's `.base` is a small object
+    that exposes no array, so neither reaches the population's writable
+    block, which holds columns the node never declared. In a copied column
+    or index, `setflags(write=True)` on the array behind `.base` succeeds,
+    and the write lands in the kernel's own copy. A validation kernel
+    that raises this way stores a failed verdict, like any exception it
+    raises. On the old copy the outcome depended on the column type: a
+    pandas write into a nullable or string column or the strata raised, and
+    an item write into a NumPy column's `.array` landed in the copy.
+
+    `np.<ufunc>.at` writes even into a read-only array, and so do the
+    in-place routines of `scipy.linalg.blas` and in-place operations on a
+    `torch` tensor over the array. With shared memory these change the
+    population, within the declared column. B4's comparison rejects that
+    node before its result is applied or stored and the run stops: the
+    store is unchanged, the failed run's in-memory population is not. The
+    comparison now also hashes the raw bytes of a NumPy bool column, whose
+    value stream reads every non-zero byte as `True`. Writes through private
+    attributes (`_data`, `_ndarray`, `_mgr`, the view object's `_owner`),
+    raw pointers and pyarrow `Buffer` memoryviews are not guarded and can
+    reach undeclared columns; the pyarrow case predates this change. A
+    kernel that keeps an array and writes into it with one of these while a
+    later node runs is caught only if that later node reads the column. A
+    table a kernel derives from its context without copying and keeps after
+    the context is freed holds read-only memory nothing else refers to, so
+    pandas writes into it raise; copy it first. No workspace code writes
+    into a column with `ufunc.at`, and the shared-buffer source scan refuses
+    one whose target the function did not create.
+
+    Two costs remain. A context table holds one pandas block per column, so
+    inserting into a shallow copy of a wide one gives pandas'
+    `PerformanceWarning`, and row-wise operations on it are slower; a deep
+    copy merges the blocks into the layout the old copy had, which is what
+    the UK and US graph kernels make before calling their runtimes. That
+    merge copies each block and then stacks the copies into one block per
+    dtype, and `Frame()` copies the result again, so a UK stage's peak falls
+    by less than the copy the context no longer holds: from projection to
+    the kernel's `Frame`, on an invented table of 20 float64 and 2 int64
+    columns, the peak goes from 3.45x the columns read to 2.86x, while what
+    stays held goes from 2.20x to 1.11x. The UK kernels' own copies
+    (`_minimal_frame`, `context_frame`) now copy each column once, straight
+    into its place in the block layout that merge gives
+    (`microcosm.frame.table_copies.copy_table`), and build the `Frame`
+    with `Frame.adopt`, which keeps the copies without a second one; on the
+    same table the peak is then 1.29x the columns read, and 1.09x stays
+    held. The transport and US kernels' copies still merge. And a
+    kernel that runs a BLAS product directly on input columns sees them at
+    their offsets in the population's blocks rather than in a fresh copy,
+    which on Apple's Accelerate can move the last bit of `np.dot`.
+    Adopted 2026-11-25 for #1679 (the 15-clone UK spine holds about 6 GiB
+    per copy); checking digests of every handed-out buffer before each
+    node's result is applied, which would also catch the kept array, was
+    declined for its cost of about one SHA-256 pass over the population per
+    node.
 
 Adding a normative field with a default changes the canonical projection
 of every node that carries it, so node keys moved with amendments 11 and

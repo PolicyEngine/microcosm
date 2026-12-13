@@ -19,7 +19,7 @@ the nonsmooth L1 selection path. It returns a
 are :class:`~microcosm.frame.WeightKind.CALIBRATED`, per-target diagnostics, and
 the loss trajectory.
 
-Six declared options, each a real feature (and each its own test):
+Declared options, each a real feature (and each its own test):
 
 - ``mass="free"`` (default) lets the total weight move to fit the targets;
   ``mass="conserve"`` projects every step's weights back to the input total, so
@@ -28,13 +28,21 @@ Six declared options, each a real feature (and each its own test):
   exceed ``max_weight_ratio * initial_weight``. It is clamped after every step —
   the documented guard against the tail "landmine" (a rare high-value,
   near-zero-weight donor whose weight detonates on reweight and blows up an
-  aggregate).
+  aggregate). The bound is against the frame's weights, never against a warm
+  start, so a stage whose frame carries an earlier stage's weights bounds
+  against those (:mod:`microcosm.calibrate.weight_bound` states the contract).
+- ``max_weight_reference`` (opt-in) bounds against a declared weight for each
+  record instead: no calibrated weight may exceed
+  ``max_weight_ratio * max_weight_reference``. A record that starts heavier
+  than the others then gets no larger a bound for it. The starting weights,
+  the mass and the L2 anchor stay the frame's.
 - ``target_records`` turns on hard-concrete L0 gates
   (:mod:`microcosm.calibrate.gates`) with **budget control**: the solver searches
   ``l0_lambda`` (a bisection on its log) so the achieved non-zero count tracks
   ``target_records``, and reports the penalty it settled on — the
   generate-big-then-prune path. A supplied ``l0_lambda`` is the search's warm
-  start.
+  start. ``budget_search_bracket`` bounds the penalties it may probe (default
+  ``[1e-7, 10]``); a warm start outside it is refused, never clamped.
 - ``l0_lambda`` alone (no ``target_records``) prunes at a fixed penalty: ``> 0``
   gates the pool, ``0.0`` keeps every record. It is the sole control when no
   budget is given.
@@ -50,7 +58,25 @@ Six declared options, each a real feature (and each its own test):
   ``mass="conserve"``; ``max_weight_ratio`` remains the hard safety bound.
   This penalty is only implemented by ``method="adam"``. In the two-stage
   :func:`calibrate_l0_refit` path it applies to both stages unless
-  ``refit_l2_lambda`` overrides the refit stage — the stage whose weights ship.
+  ``refit_l2_lambda`` overrides the refit stage, whose weights that function
+  returns.
+- ``l2_basis`` selects the penalty's functional form. ``"record"`` (default)
+  is the record-weighted ``mean(r ** 2)`` above, ``r = w / anchor``. Under
+  ``mass="conserve"`` its target-free minimizer is ``w ∝ anchor ** 2``, and
+  ``r = 0`` is each record's cheapest value, so it spreads weight without
+  anchoring to the design. ``"chi_square"`` is GREG's anchor-weighted
+  chi-square distance ``sum(anchor * (r - 1) ** 2) / sum(anchor)``
+  (``= sum((w - anchor) ** 2 / anchor) / sum(anchor)``): zero exactly at
+  ``w = anchor`` and nonnegative everywhere. With no targets and no binding
+  cap its minimizer is ``w = anchor`` under ``mass="free"`` and the anchor
+  rescaled to the input total under ``mass="conserve"`` (the anchor itself
+  when it is the initial weights), so ``l2_lambda`` trades target fit against
+  distance from the design weights: penalized ("ridge") calibration, the soft
+  form of GREG.
+- ``mass_parametrization`` selects how ``mass="conserve"`` holds the total
+  under Adam: the historical per-step uniform log shift (``"projection"``,
+  default) or ``w = total * softmax(log_w)`` (``"softmax"``), whose gradient
+  already has its mass-constraint component removed.
 
 An explicit exact-k frozen refit requires the selected records' aligned marginal
 inclusion probabilities ``q_i`` and benchmarks them with Horvitz--Thompson
@@ -71,9 +97,10 @@ import math
 import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
-import torch
+from scipy import sparse
 
 from microcosm.calibrate.exact_k import (
     BOUNDARY_MASS_SHORT,
@@ -83,22 +110,34 @@ from microcosm.calibrate.exact_k import (
     assert_exact_k_support,
     exact_k_design_feasibility,
 )
-from microcosm.calibrate.gates import HardConcrete
 from microcosm.calibrate.initialization import GateInitialization
 from microcosm.calibrate.matrix import (
     CalibrationProblem,
     SkippedTarget,
     build_constraint_matrix,
 )
+from microcosm.calibrate.stored_rows import (
+    StoredTargetRows,
+    build_constraint_matrix_from_rows,
+)
 from microcosm.calibrate.target import TargetSet
 from microcosm.frame import Frame, MassChange, WeightKind, Weights
+
+if TYPE_CHECKING:
+    # Torch is imported by the functions that use it, so importing this
+    # module (as every importer of microcosm.calibrate does) does not import it.
+    import torch
+
+    from microcosm.calibrate.gates import HardConcrete
 
 __all__ = [
     "calibrate",
     "calibrate_l0_refit",
     "rebuild_calibration_result",
     "refit_l0_selection",
+    "solve_constraint_system",
     "default_target_loss_scales",
+    "chi_square_distance",
     "effective_sample_size",
     "relative_error_loss",
     "CalibrationResult",
@@ -106,6 +145,12 @@ __all__ = [
     "TargetDiagnostic",
     "FREE_MASS",
     "CONSERVE_MASS",
+    "L2_BASIS_RECORD",
+    "L2_BASIS_CHI_SQUARE",
+    "L2_BASES",
+    "MASS_PARAMETRIZATION_PROJECTION",
+    "MASS_PARAMETRIZATION_SOFTMAX",
+    "MASS_PARAMETRIZATIONS",
 ]
 
 #: ``mass="free"`` — the total weight may move to fit the targets (the default).
@@ -115,6 +160,55 @@ FREE_MASS = "free"
 #: the calibrated population conserves the starting mass exactly.
 CONSERVE_MASS = "conserve"
 
+#: ``l2_basis="record"`` — the historical record-weighted penalty
+#: ``mean((w / anchor) ** 2)`` (the default). Its mass-conserved, target-free
+#: minimizer is ``w ∝ anchor ** 2``; ``w -> 0`` is each record's cheapest value.
+L2_BASIS_RECORD = "record"
+
+#: ``l2_basis="chi_square"`` — the anchor-weighted chi-square distance
+#: ``sum(anchor * (w / anchor - 1) ** 2) / sum(anchor)``, GREG's distance
+#: function. Zero exactly at ``w = anchor``; its target-free minimizer is
+#: ``w ∝ anchor``, and a record's collapse toward zero costs ``anchor_i``.
+L2_BASIS_CHI_SQUARE = "chi_square"
+
+L2_BASES = frozenset({L2_BASIS_RECORD, L2_BASIS_CHI_SQUARE})
+
+#: ``mass_parametrization="projection"`` (the default) — the historical
+#: ``mass="conserve"`` scheme: Adam steps the log-weights, then every step
+#: clamps them to the ratio cap and shifts them uniformly back to the input
+#: total. Adam divides each coordinate's gradient by its running RMS (plus
+#: ``eps``) before that shift. When every record's gradient has the same sign
+#: and is well above ``eps``, the steps are all about ``lr`` and the shift
+#: cancels them, so the iterate can stall away from the constrained optimum;
+#: every target missing on the same side produces that. Measured on small
+#: problems in docs/calibration-l2-basis.md; how much it matters at a given
+#: scale is an empirical question that document answers for the ACS release.
+MASS_PARAMETRIZATION_PROJECTION = "projection"
+
+#: ``mass_parametrization="softmax"`` — ``w = total * softmax(log_w)``, so
+#: the input total holds by construction and autograd hands Adam the
+#: gradient with its component along the mass constraint already removed.
+#: For a smooth objective that reduced gradient vanishes at the constrained
+#: optimum, which the projection scheme's full gradient does not; with the
+#: capped-MAPE kink Adam still oscillates there on the scale of ``lr``, as it
+#: does under ``mass="free"``. After every step the log-weights are projected
+#: exactly onto the capped simplex (:func:`_project_softmax_log_weights_`),
+#: and the closing float64 projection is shared with ``"projection"``.
+MASS_PARAMETRIZATION_SOFTMAX = "softmax"
+
+MASS_PARAMETRIZATIONS = frozenset(
+    {MASS_PARAMETRIZATION_PROJECTION, MASS_PARAMETRIZATION_SOFTMAX}
+)
+
+#: Active-set rounds the softmax cap projection takes before it finishes with
+#: a sort. Each round is one pass over the records and only ever adds records
+#: to the capped set, so the rounds alone are exact and finite, but an
+#: adversarial input can need one per record. The sort bounds that worst case
+#: at ``O(n log n)``. On the ACS local release (1.59M records, a 5x cap) every
+#: step of two full-scale solves settled in one to three rounds
+#: (experiments/us-acs-local-l2-basis-20260928/results/exact_cap.md).
+_SOFTMAX_CAP_ACTIVE_SET_ROUNDS = 8
+
 #: Threshold below which a weight counts as pruned (a "zero") when reporting the
 #: non-zero record count for the L0 path. Relative to the *initial* mean weight.
 _PRUNE_REL_ATOL = 1e-6
@@ -122,15 +216,49 @@ _PRUNE_REL_ATOL = 1e-6
 #: Bracket for the ``l0_lambda`` budget search (Finding 3). The achieved non-zero
 #: count is monotone decreasing in ``l0_lambda``; this bracket spans
 #: "essentially no pruning" to "prune almost everything" across sparse-weight
-#: regimes. The search bisects on ``log10(l0_lambda)`` inside it.
+#: regimes. The search bisects on ``log10(l0_lambda)`` inside it. It is the
+#: default of ``calibrate(budget_search_bracket=...)``; a caller whose pool
+#: needs a smaller penalty passes its own bracket (microcosm#1301: the UK
+#: local size search at K=15 and 150,000 households, whose open mass at
+#: 1e-7 falls short of the budget).
 _L0_SEARCH_LO = 1e-7
 _L0_SEARCH_HI = 1e1
+DEFAULT_L0_SEARCH_BRACKET: tuple[float, float] = (_L0_SEARCH_LO, _L0_SEARCH_HI)
+
+#: Two penalties within this many decades of each other are one probe: the
+#: search never spends an optimization on a penalty it has already measured
+#: (microcosm#1301: the 100,000-household search re-ran 1e-7 on a bracket that
+#: had collapsed onto the floor).
+_L0_SAME_PROBE_DECADES = 1e-6
+
+#: Why a ``target_records`` budget search stopped, as both its receipt and its
+#: closing ``budget_search_done`` event record it. A run within tolerance (and
+#: drawable, when the search asks) stops on ``acceptable_within_tolerance``.
+#: Otherwise the search names what ended it: a probe on the lower (upper)
+#: bound of the bracket that still asks for a smaller (larger) penalty is
+#: ``search_floor_reached`` (``search_ceiling_reached``), since no penalty
+#: inside the bracket moves the measure further that way; a bracket narrowed
+#: onto an already-probed penalty is ``bracket_exhausted``; and a search that
+#: spent every probe is ``budget_exhausted``.
+BUDGET_STOP_ACCEPTABLE = "acceptable_within_tolerance"
+BUDGET_STOP_EXHAUSTED = "budget_exhausted"
+BUDGET_STOP_FLOOR = "search_floor_reached"
+BUDGET_STOP_CEILING = "search_ceiling_reached"
+BUDGET_STOP_BRACKET = "bracket_exhausted"
 
 #: Number of outer iterations (full optimizations) the budget search may spend
 #: bisecting ``l0_lambda``. Each iteration is one ``_optimize`` run, so this caps
 #: the search's cost at ``budget_iters`` optimizations; ~10 bisection steps cut
 #: the ``log10`` bracket by 2^10, far finer than the count is resolvable.
 _DEFAULT_BUDGET_ITERS = 10
+
+#: Warm start (microcosm#1115): with a user-supplied ``initial_lambda`` the
+#: budget search probes it first and, when that probe misses, brackets the
+#: budget within this many decades of it before interpolating, instead of
+#: re-bisecting the whole search bracket. Half a decade (a factor 3.16 either
+#: way) covers the drift of a re-solved pool; a miss beyond it hands the
+#: search the rest of the bracket on that side.
+_L0_WARM_SPAN_DECADES = 0.5
 #: What the ``target_records`` budget search measures against the budget.
 BUDGET_BASIS_NONZERO_COUNT = "nonzero_count"
 BUDGET_BASIS_OPEN_PROBABILITY_MASS = "open_probability_mass"
@@ -177,9 +305,15 @@ class CalibrationResult:
 
     Attributes:
         frame: A new :class:`~microcosm.frame.Frame` whose ``weight_entity``
-            weights are :class:`~microcosm.frame.WeightKind.CALIBRATED`.
+            weights are :class:`~microcosm.frame.WeightKind.CALIBRATED`, or
+            ``None`` when :func:`calibrate` ran with ``return_frame=False``
+            (or a caller dropped the frame with :func:`dataclasses.replace`).
+            Under pandas copy-on-write it shares the input frame's column
+            memory (:meth:`~microcosm.frame.Frame.with_weights` does not copy
+            tables).
         weight_entity: The entity whose weights were calibrated.
-        weights: The calibrated weight values (also on :attr:`frame`).
+        weights: The calibrated weight values (also on :attr:`frame`, when
+            the result carries one).
         initial_weights: The input weight values. These remain the frame's
             original weights even when the optimizer is initialized from
             ``warm_start_weights``.
@@ -221,10 +355,11 @@ class CalibrationResult:
             learned gate state.
 
     The result is a frozen record; the calibrated frame is the primary product
-    and every operator downstream consumes :attr:`frame`.
+    and every operator downstream consumes :attr:`frame`, except a caller that
+    asked for weights and diagnostics only (``return_frame=False``).
     """
 
-    frame: Frame
+    frame: Frame | None
     weight_entity: str
     weights: np.ndarray
     initial_weights: np.ndarray
@@ -317,6 +452,20 @@ class CalibrationResult:
         k = max(1, math.ceil(0.01 * weights.size))
         return float(np.sort(weights)[-k:].sum() / total)
 
+    @property
+    def chi_square_distance(self) -> float:
+        """Chi-square distance of the calibrated weights from the input weights.
+
+        ``sum(d * (w / d - 1) ** 2) / sum(d)`` with ``d`` the input weights —
+        the quantity ``l2_basis="chi_square"`` penalizes under the default
+        ``"initial"`` anchor, reported for every solve whatever its penalty.
+        It is zero only when calibration returned the input weights. Under
+        ``mass="conserve"`` it equals ``sum(w ** 2 / d) / sum(d) - 1``: the
+        calibration's weighting effect relative to the input weights, minus
+        one. See :func:`chi_square_distance` for zero input weights.
+        """
+        return chi_square_distance(self.weights, self.initial_weights)
+
 
 @dataclass(frozen=True)
 class L0RefitResult:
@@ -326,8 +475,8 @@ class L0RefitResult:
     hard-concrete L0 gates. The :attr:`refit` stage keeps either the legacy
     weight-threshold support or a caller-supplied exact-k support, removes the
     gates and L0 penalty, and runs ordinary calibration on the resulting frame.
-    Convenience properties delegate to :attr:`refit`, because the refit frame
-    and weights are the production artifact.
+    Convenience properties delegate to :attr:`refit`, because the refit stage
+    produces the calibrated frame and weights.
     """
 
     selection: CalibrationResult
@@ -336,8 +485,8 @@ class L0RefitResult:
     selected_mask: np.ndarray
 
     @property
-    def frame(self) -> Frame:
-        """The post-L0-refit sparse frame."""
+    def frame(self) -> Frame | None:
+        """The post-L0-refit sparse frame (``None`` if the refit carries none)."""
         return self.refit.frame
 
     @property
@@ -424,7 +573,7 @@ class L0RefitResult:
 
     @property
     def effective_sample_size(self) -> float:
-        """Kish ESS of the post-L0 refit weights (the shipped vector)."""
+        """Kish ESS of the post-L0 refit weights (the returned vector)."""
         return self.refit.effective_sample_size
 
     @property
@@ -438,8 +587,13 @@ class L0RefitResult:
         return self.refit.top_1pct_weight_share
 
     @property
+    def chi_square_distance(self) -> float:
+        """Chi-square distance of the post-L0 refit from its own input weights."""
+        return self.refit.chi_square_distance
+
+    @property
     def options(self) -> Mapping[str, object]:
-        """Combined production options and selection provenance."""
+        """Combined refit options and selection provenance."""
         return {
             **dict(self.refit.options),
             "post_l0_refit": True,
@@ -467,6 +621,9 @@ def _torch_constraint_matrix(matrix) -> torch.Tensor:
     to a torch sparse-CSR tensor and every epoch runs SpMM instead; autograd
     flows to the dense weight operand.
     """
+
+    import torch
+
     cells = int(matrix.shape[0]) * int(matrix.shape[1])
     density = (matrix.nnz / cells) if cells else 1.0
     if cells >= _SPARSE_MIN_CELLS and density <= _SPARSE_DENSITY_CUTOFF:
@@ -482,6 +639,9 @@ def _torch_constraint_matrix(matrix) -> torch.Tensor:
 
 def _apply_constraint(matrix: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:
     """``A @ w`` for a dense or sparse-CSR ``A`` (targets x records)."""
+
+    import torch
+
     if matrix.layout == torch.sparse_csr:
         # SpMM needs a 2-D dense operand; SpMV is not exposed with autograd.
         return (matrix @ weights.unsqueeze(1)).squeeze(1)
@@ -564,6 +724,53 @@ def effective_sample_size(weights: np.ndarray) -> float:
     return float(weights.sum() ** 2 / denominator)
 
 
+def chi_square_distance(weights: np.ndarray, anchor: np.ndarray) -> float:
+    """Anchor-weighted chi-square distance ``sum(d * (w / d - 1) ** 2) / sum(d)``.
+
+    The float64 reference form of the ``l2_basis="chi_square"`` penalty, with
+    ``d = anchor``; equivalently ``sum((w - d) ** 2 / d) / sum(d)``. It is
+    zero exactly when ``w == d`` and positive otherwise. When
+    ``sum(w) == sum(d)`` it equals ``sum(w ** 2 / d) / sum(d) - 1``, the
+    weighting effect of ``w`` relative to ``d`` minus one; with a uniform
+    ``d`` that is ``n / effective_sample_size(w) - 1``.
+
+    A record with ``d == 0`` contributes nothing when its weight is also zero
+    and makes the distance infinite otherwise (no finite rescaling of a zero
+    anchor reaches a positive weight).
+
+    Args:
+        weights: Non-negative, finite weight values.
+        anchor: Non-negative, finite anchor values aligned to ``weights``,
+            with a positive total.
+
+    Returns:
+        The distance, ``>= 0`` (``inf`` as above).
+
+    Raises:
+        ValueError: If the vectors are misaligned, any value is negative or
+            non-finite, or the anchor total is not positive.
+    """
+    weights = np.asarray(weights, dtype=np.float64)
+    anchor = np.asarray(anchor, dtype=np.float64)
+    if weights.shape != anchor.shape:
+        raise ValueError(
+            f"weights shape {weights.shape} must match anchor shape {anchor.shape}."
+        )
+    for label, values in (("weights", weights), ("anchor", anchor)):
+        if not np.isfinite(values).all() or (values < 0.0).any():
+            raise ValueError(
+                f"chi_square_distance requires finite, non-negative {label}."
+            )
+    total = float(anchor.sum())
+    if total <= 0.0:
+        raise ValueError("chi_square_distance requires a positive anchor total.")
+    supported = anchor > 0.0
+    if (weights[~supported] > 0.0).any():
+        return math.inf
+    residual = weights[supported] - anchor[supported]
+    return float(np.sum(residual * residual / anchor[supported]) / total)
+
+
 def _relative_error_loss(
     estimate: torch.Tensor,
     targets: torch.Tensor,
@@ -572,6 +779,9 @@ def _relative_error_loss(
     target_loss_cap: float,
 ) -> torch.Tensor:
     """The capped weighted-MAPE target loss, optionally averaged with row weights."""
+
+    import torch
+
     scaled_error = (estimate - targets) / target_loss_scales
     loss = torch.clamp(
         torch.abs(scaled_error),
@@ -681,9 +891,11 @@ def _target_loss_scale_options(
     *,
     kind: str,
     target_loss_cap: float,
+    targets: np.ndarray | None = None,
+    target_loss_weights: np.ndarray | None = None,
 ) -> Mapping[str, object]:
     scales = np.asarray(target_loss_scales, dtype=np.float64)
-    return {
+    options: dict[str, object] = {
         "kind": kind,
         "formula": "weighted_mean(min(abs((estimate - target) / scale), cap))",
         "cap": float(target_loss_cap),
@@ -691,6 +903,48 @@ def _target_loss_scale_options(
         "min": float(scales.min()),
         "median": float(np.median(scales)),
         "max": float(scales.max()),
+    }
+    if targets is not None:
+        options["zero_targets"] = zero_target_loss_census(
+            targets, scales, target_loss_weights
+        )
+    return options
+
+
+def zero_target_loss_census(
+    targets: np.ndarray,
+    target_loss_scales: np.ndarray,
+    target_loss_weights: np.ndarray | None = None,
+) -> Mapping[str, object]:
+    """How the loss treats the zero-valued targets (microcosm#104).
+
+    A zero target is a real fact (no recipients of a benefit in an area, no
+    dwellings in a band) and must stay in the loss: the default scale
+    ``max(abs(target), 1)`` gives it one unit of its measure basis, so a
+    positive estimate is charged its full miss rather than ignored. The census
+    reports how many rows are zero, the scales they carry and the loss weight
+    each receives (uniform weights are one), so a weighting scheme that
+    silently zeroes them is visible in the diagnostics.
+    """
+
+    values = np.asarray(targets, dtype=np.float64)
+    scales = np.asarray(target_loss_scales, dtype=np.float64)
+    zero = values == 0.0
+    count = int(zero.sum())
+    if not count:
+        return {"n": 0}
+    weights = (
+        np.ones_like(values)
+        if target_loss_weights is None
+        else np.asarray(target_loss_weights, dtype=np.float64)
+    )
+    return {
+        "n": count,
+        "scale_min": float(scales[zero].min()),
+        "scale_max": float(scales[zero].max()),
+        "loss_weight_min": float(weights[zero].min()),
+        "loss_weight_max": float(weights[zero].max()),
+        "zero_weighted": int((weights[zero] == 0.0).sum()),
     }
 
 
@@ -764,6 +1018,282 @@ def _prepare_warm_start_weights(
     return prepared
 
 
+def _prepare_reference_bound_start(
+    initial_weights: np.ndarray,
+    warm_start_weights: np.ndarray | None,
+    reference: np.ndarray,
+    *,
+    conserve_mass: bool,
+    max_weight_ratio: float,
+) -> np.ndarray:
+    """The optimizer's start under a bound against a declared reference.
+
+    Under ``max_weight_reference`` a record may start above its bound,
+    ``max_weight_ratio * reference``. The start is the starting weights (or
+    the warm start) held to the bound and, under mass conservation, brought
+    back to the input total below the bound. A warm start gets the same
+    projection under the default bound.
+    """
+    w0 = np.asarray(initial_weights, dtype=np.float64)
+    # The warm start's checks and copy, with no bound and no projection.
+    start = _prepare_warm_start_weights(
+        w0, warm_start_weights, conserve_mass=False, max_weight_ratio=None
+    )
+    start = np.minimum(start, max_weight_ratio * reference)
+    if conserve_mass:
+        start = _project_to_total(start, float(w0.sum()), max_weight_ratio, reference)
+    return start
+
+
+def _l2_penalty(
+    pre_gate_weights: torch.Tensor,
+    anchor: torch.Tensor,
+    anchor_share: torch.Tensor | None,
+    basis: str,
+) -> torch.Tensor:
+    """The L2 concentration penalty on the pre-gate weights.
+
+    ``"record"``: ``mean((pre_gate_weights / anchor) ** 2)`` — the historical
+    form, kept as the same torch expression so default runs are bit-identical.
+    ``"chi_square"``: ``sum(anchor_share * (pre_gate_weights / anchor - 1) ** 2)``
+    with ``anchor_share = anchor / sum(anchor)`` precomputed in float64, i.e.
+    the anchor-weighted chi-square distance of :func:`chi_square_distance`.
+
+    Under the projection parametrization the caller passes a fresh
+    ``torch.exp(log_w)``: its own autograd node, exactly as the historical
+    inline expression was. Reusing the loss path's ``exp`` would change the
+    order of the gradient accumulation into ``log_w`` and so the bits.
+    """
+    if basis == L2_BASIS_RECORD:
+        return ((pre_gate_weights / anchor) ** 2).mean()
+    if basis == L2_BASIS_CHI_SQUARE:
+        if anchor_share is None:  # pragma: no cover - set up with the anchor
+            raise RuntimeError("the chi-square L2 basis needs the anchor shares.")
+        return (anchor_share * (pre_gate_weights / anchor - 1.0) ** 2).sum()
+    raise ValueError(f"l2_basis must be one of {sorted(L2_BASES)}, got {basis!r}.")
+
+
+def _sorted_capped_log_shift(
+    cap_shift: torch.Tensor,
+    caps: torch.Tensor,
+    log_weights: torch.Tensor,
+    total: float,
+    capped: torch.Tensor,
+    lower: float,
+) -> float:
+    """Finish :func:`_capped_log_shift` exactly with one sort, in log space.
+
+    ``capped`` marks records known to be at their caps at the answer and
+    ``lower`` is a lower bound on it. Sort the other records that carry
+    weight by the shift at which each meets its cap. With the first ``k`` of
+    them capped too, the shift that meets ``total`` is
+    ``log(room_k) - log(free_k)``, ``room_k`` being the total less every
+    capped record's cap and ``free_k`` the weight of the records from the
+    ``k``-th on, summed in log space so that a weight below float64's range
+    still counts. A positive ``room_k`` enters the logarithm as it is, so a
+    remainder below float64's normal range still sets the shift. The answer
+    is that shift at the smallest ``k`` where it does not pass the ``k``-th
+    record's own cap shift: the ``k`` records before it reach their caps at a
+    smaller shift, so they are capped, and every record from the ``k``-th on
+    is not. A ``room_k`` that is not positive means the caps of those ``k``
+    records already hold the total; the lower-bound argument in
+    :func:`_capped_log_shift` rules that out beyond rounding, so the answer
+    caps exactly those ``k`` and the rest keep their rounding-sized share. If
+    no ``k`` qualifies, the caps of every record that carries weight hold
+    less than the total, and the answer caps them all.
+
+    The logic is exact; its sums are float64. The running log-space sum
+    rounds once per record, at the resolution of a log-sum that size
+    (*Precision* in :func:`_capped_log_shift` gives the figures).
+    """
+
+    import torch
+
+    rest = ~capped & torch.isfinite(log_weights)
+    order = torch.argsort(cap_shift[rest])
+    rest_shift = cap_shift[rest][order]
+    if not rest_shift.numel():
+        return lower
+    rest_caps = caps[rest][order]
+    capped_before = torch.cat(
+        (rest_caps.new_zeros(1), torch.cumsum(rest_caps, dim=0)[:-1])
+    )
+    room = (total - float(caps[capped].sum())) - capped_before
+    log_free = torch.flip(
+        torch.logcumsumexp(torch.flip(log_weights[rest][order], (0,)), dim=0), (0,)
+    )
+    # Mask only a room that is not positive before the logarithm (its
+    # candidate is -inf either way); a positive room, subnormal included,
+    # keeps its value.
+    candidate = torch.where(
+        room > 0.0,
+        torch.log(torch.where(room > 0.0, room, 1.0)) - log_free,
+        -math.inf,
+    )
+    meets = candidate <= rest_shift
+    if not bool(meets.any()):
+        return max(lower, float(rest_shift[-1]))
+    k = int(meets.to(torch.uint8).argmax())
+    # Exact arithmetic puts the answer past the (k-1)-th record's cap shift,
+    # since that record failed; the clamp keeps rounding from uncapping it.
+    previous = float(rest_shift[k - 1]) if k else lower
+    return max(lower, previous, float(candidate[k]))
+
+
+def _capped_log_shift(
+    log_weights: torch.Tensor,
+    log_upper: torch.Tensor,
+    total: float,
+    *,
+    active_set_rounds: int = _SOFTMAX_CAP_ACTIVE_SET_ROUNDS,
+) -> tuple[float, int]:
+    """The shift ``s`` with ``sum(min(exp(log_weights + s), exp(log_upper))) == total``.
+
+    Float64 tensors; ``log_weights`` sums to ``total`` (``exp`` of it does),
+    so ``s >= 0``. The left side is continuous and nondecreasing in ``s``, so
+    the shift exists and the projection it defines is unique whenever the caps
+    of the records that carry weight sum to at least ``total``.
+
+    Active-set rounds: with ``C`` the records whose cap shift
+    ``log_upper - log_weights`` is at most the current shift, the next shift
+    solves ``sum(caps[C]) + exp(s) * sum(mass[~C]) == total``. That left side
+    bounds the true one from above for every ``C`` (a record outside ``C``
+    contributes ``exp(...)`` where the true sum has the smaller ``min``), so
+    every round's shift is a lower bound on the answer and ``C`` only grows.
+    When a round adds no record, the bound is attained and the shift is exact.
+
+    The same bound gives ``total - sum(caps[C]) >= exp(s) * sum(mass[~C])``
+    at every round, so a room that is not positive is float64 rounding: the
+    capped records' caps hold the total, and the records outside ``C`` hold a
+    share below that rounding. The current shift is then the answer, and
+    they keep that share. When the uncapped mass sums below float64's normal
+    range, that sum is subnormal or zero and cannot carry the shift, so the
+    rounds hand over to :func:`_sorted_capped_log_shift`, which sums in log
+    space. By the same bound, a remainder ``total - sum(caps[C])`` below
+    float64's normal range comes, up to rounding, only with such a sum, so
+    it reaches the sort too. The sort and the rounds both take the
+    remainder's logarithm as it is, subnormal or not. So do
+    ``active_set_rounds`` rounds that end without the bound attained; the
+    sort finishes from the current capped set and bound.
+    Records with a zero cap are capped at every shift; records with zero
+    weight (a log-weight of ``-inf``) never reach a positive cap and
+    contribute nothing. A record whose finite log-weight underflows float64
+    still carries weight.
+
+    Precision. The shift is exact up to the float64 rounding of the sums it
+    is built from, and so is the projected total. A float64 near ``x`` sits
+    about ``2e-16 * abs(x)`` from its neighbours, so that rounding grows with
+    how far below the total the uncapped weights sit and, in the sort, with
+    their number. Three inputs are pinned in
+    ``test_softmax_cap_projection.py``; the measured figures are arm64
+    macOS's:
+
+    * 1,588,854 records, the full-scale measurement's count, with weights
+      the size a solve's are: log-weights 9 to 24 nats below the total's.
+      The rounds leave the total within 1e-13 of itself (7e-16 measured) and
+      the sort within 1e-11 (4e-13 measured): the sort's running log-space
+      sum rounds once per record.
+    * The same count of uncapped weights 690 nats below the total, each
+      still in float64's normal range. The rounds stay within 1e-12 (1e-14
+      measured). The sort rounds each step of its running sum at the spacing
+      of a float64 near -700, 1e-13, and ends 3e-11 off (pinned within 1e-9).
+    * Uncapped weights below the normal range. The hand-off above tests
+      their sum, not each record, and it buys range, not digits. A sum that
+      is still normal has lost up to about ``2**-53`` of itself for each
+      subnormal term: a million records that share one subnormal weight
+      leave the total 1.5e-11 off. The sort is no closer on that input
+      (1.0e-11 measured), for the second input's reason.
+
+    ``_optimize`` then rounds ``log_w`` to float32, which moves a weight by
+    up to 5e-7 of itself (half an ulp of a log-weight below 16), so no solve
+    resolves any of these.
+
+    Returns the shift and the rounds taken (``active_set_rounds + 1`` when
+    the sort finished it).
+    """
+
+    import torch
+
+    cap_shift = torch.where(
+        torch.isneginf(log_upper),
+        torch.full_like(log_upper, -math.inf),
+        log_upper - log_weights,
+    )
+    caps = torch.exp(log_upper)
+    mass = torch.exp(log_weights)
+    zero = torch.zeros((), dtype=torch.float64)
+    shift = 0.0
+    capped = cap_shift <= shift
+    for rounds in range(1, active_set_rounds + 1):
+        room = total - float(torch.where(capped, caps, zero).sum())
+        if room <= 0.0:
+            return shift, rounds
+        free = float(torch.where(capped, zero, mass).sum())
+        if free < torch.finfo(torch.float64).tiny:
+            break
+        shift = max(shift, math.log(room) - math.log(free))
+        grown = capped | (cap_shift <= shift)
+        if int(grown.sum()) == int(capped.sum()):
+            return shift, rounds
+        capped = grown
+    return (
+        _sorted_capped_log_shift(cap_shift, caps, log_weights, total, capped, shift),
+        active_set_rounds + 1,
+    )
+
+
+def _project_softmax_log_weights_(
+    log_w: torch.Tensor, total: float, log_upper: torch.Tensor | None
+) -> int:
+    """Project ``log_w`` exactly onto the capped simplex, in place.
+
+    The softmax parametrization's per-step cap. The target is
+    ``{w : sum(w) == total, w <= exp(log_upper)}``, reached in log space:
+    every log-weight moves by one common shift ``s``, then each is clamped to
+    its log cap, ``log_w <- min(log_w + s, log_upper)``, with ``s`` from
+    :func:`_capped_log_shift` (a finite number of steps in float64, exact up
+    to the rounding its *Precision* note states). This is the projection in
+    Kullback-Leibler divergence: the uncapped records keep their relative
+    weights, which is the direction ``total * softmax(log_w)`` cannot see,
+    and only records whose share would pass their caps are held at them. A
+    vector already within its caps after the shift moves by the shift alone.
+
+    Afterwards ``exp(log_w)`` sums to ``total`` up to float32 rounding of
+    ``log_w`` and never passes ``exp(log_upper)``, so the realized weights
+    ``total * softmax(log_w)`` sit within the caps up to the float32 error of
+    the softmax's own normalizer. ``log_upper`` is the float64 copy of the
+    float32 log caps, so the clamp is exact in float32. Without a cap the
+    projection is the shift alone. Returns the active-set rounds taken (0
+    without a cap).
+    """
+
+    import torch
+
+    log_weights = log_w.detach().to(torch.float64)
+    log_weights = log_weights + (
+        math.log(total) - float(torch.logsumexp(log_weights, dim=0))
+    )
+    if log_upper is None:
+        log_w.copy_(log_weights)
+        return 0
+    shift, rounds = _capped_log_shift(log_weights, log_upper, total)
+    log_w.copy_(torch.minimum(log_weights + shift, log_upper))
+    return rounds
+
+
+def _max_cap_ratio(weights: torch.Tensor, cap: torch.Tensor) -> float:
+    """The largest ``weights / cap``, in float64 against the float64 cap.
+
+    A record with a zero cap reads ``0`` while its weight is zero (``0 / 0``)
+    and ``inf`` once it is not.
+    """
+
+    import torch
+
+    ratio = weights.detach().to(torch.float64) / cap
+    return float(torch.nan_to_num(ratio, nan=0.0, posinf=math.inf).max())
+
+
 def _optimize(
     matrix: torch.Tensor,
     targets: torch.Tensor,
@@ -782,6 +1312,8 @@ def _optimize(
     l2_lambda: float,
     l2_anchor: str = "initial",
     l2_anchor_weights: np.ndarray | None = None,
+    l2_basis: str = L2_BASIS_RECORD,
+    mass_parametrization: str = MASS_PARAMETRIZATION_PROJECTION,
     target_records: int | None,
     init_mean: float,
     temperature: float,
@@ -789,6 +1321,8 @@ def _optimize(
     progress_context: Mapping[str, object] | None = None,
     return_gate_open_probabilities: bool = False,
     selection_receipt: dict[str, object] | None = None,
+    retain_best_objective: bool = False,
+    weight_bound_reference: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray] | tuple[np.ndarray, np.ndarray, np.ndarray | None]:
     """Run the torch optimization and return weights plus its trajectory.
 
@@ -809,19 +1343,47 @@ def _optimize(
     value without changing the two-item tuple used by existing workspace
     callers. The third value is aligned per-record ``pi_i`` for an L0 run and
     ``None`` when no gates were active.
+
+    ``weight_bound_reference`` is the weight ``max_weight_ratio`` multiplies
+    for each record. ``None`` (default) is the record's own starting weight,
+    and every expression below is then the historical one.
     """
+
+    import torch
+
+    from microcosm.calibrate.gates import HardConcrete
+
     w0 = np.asarray(initial_weights, dtype=np.float64)
-    start = _prepare_warm_start_weights(
-        w0,
-        warm_start_weights,
-        conserve_mass=conserve_mass,
-        max_weight_ratio=max_weight_ratio,
-    )
+    if weight_bound_reference is None:
+        bound_base = w0
+        start = _prepare_warm_start_weights(
+            w0,
+            warm_start_weights,
+            conserve_mass=conserve_mass,
+            max_weight_ratio=max_weight_ratio,
+        )
+    else:
+        bound_base = np.asarray(weight_bound_reference, dtype=np.float64)
+        start = _prepare_reference_bound_start(
+            w0,
+            warm_start_weights,
+            bound_base,
+            conserve_mass=conserve_mass,
+            max_weight_ratio=max_weight_ratio,
+        )
     total0 = float(w0.sum())
     # Same prune threshold the result's n_nonzero uses, so "pruned" here means
     # exactly what the reported non-zero count means.
     prune_atol = _PRUNE_REL_ATOL * float(np.mean(w0))
     log_w = torch.tensor(np.log(start), dtype=torch.float32, requires_grad=True)
+    softmax_mass = mass_parametrization == MASS_PARAMETRIZATION_SOFTMAX
+    if softmax_mass and (
+        not conserve_mass or l0_lambda > 0.0 or target_records is not None
+    ):
+        # calibrate() refuses these combinations first; this guards the seam.
+        raise ValueError(
+            "mass_parametrization='softmax' requires mass='conserve' without L0 gates."
+        )
 
     gates: HardConcrete | None = None
     params: list[torch.Tensor] = [log_w]
@@ -843,20 +1405,33 @@ def _optimize(
 
     optimizer = torch.optim.Adam(params, lr=learning_rate)
     upper = (
-        torch.tensor(max_weight_ratio * w0, dtype=torch.float32)
+        torch.tensor(max_weight_ratio * bound_base, dtype=torch.float32)
         if max_weight_ratio is not None
         else None
     )
+    # Under softmax: the float32 log caps the per-step projection clamps to
+    # (float64 copies, so its arithmetic stays float64), and the float64 cap
+    # the in-loop receipt measures every realized weight against.
+    softmax_log_upper: torch.Tensor | None = None
+    softmax_cap: torch.Tensor | None = None
+    softmax_max_cap_ratio = 0.0
+    if softmax_mass and upper is not None:
+        softmax_log_upper = torch.log(upper).to(torch.float64)
+        softmax_cap = torch.tensor(max_weight_ratio * bound_base, dtype=torch.float64)
     if l2_lambda > 0.0:
         # The L2 penalty's reference vector. "initial" divides by each record's
         # own starting weight; "uniform" divides by the shared mean weight; an
         # explicit vector (e.g. the pre-selection design weights during a
-        # refit) overrides both. Under mass conservation the penalty's
+        # refit) overrides both. Under mass conservation the record basis's
         # constrained optimum is w_i ∝ anchor_i², so anchoring on
         # heterogeneous starting weights (e.g. a refit whose start is a
         # concentrated selection vector) pulls toward MORE concentration; the
         # uniform anchor makes the penalty a direct 1/ESS control regardless
         # of the starting distribution.
+        #
+        # The chi-square basis instead weights each record's (r - 1)² by its
+        # anchor share; its constrained optimum is w_i ∝ anchor_i, so the
+        # "initial" anchor pulls toward the design weights themselves.
         if l2_anchor_weights is not None:
             anchor = np.asarray(l2_anchor_weights, dtype=np.float64)
         elif l2_anchor == "initial":
@@ -864,17 +1439,37 @@ def _optimize(
         else:
             anchor = np.full_like(w0, w0.mean())
         w0_t = torch.tensor(anchor, dtype=torch.float32)
+        anchor_share_t = (
+            torch.tensor(anchor / anchor.sum(), dtype=torch.float32)
+            if l2_basis == L2_BASIS_CHI_SQUARE
+            else None
+        )
     else:
         w0_t = None
+        anchor_share_t = None
 
-    retain_best = gates is None and not conserve_mass and l2_lambda == 0.0
+    # Without an L2 penalty the solve keeps its best target-loss epoch. With
+    # one, ``retain_best_objective`` keeps the epoch with the lowest objective
+    # the optimizer minimizes (target loss plus the weighted penalty); without
+    # it the closing state is returned, as before.
+    track_objective = l2_lambda != 0.0 and retain_best_objective
+    retain_best = (
+        gates is None and not conserve_mass and (l2_lambda == 0.0 or track_objective)
+    )
     best_loss = float("inf")
     best_epoch = 0
     best_log_w: torch.Tensor | None = None
     trajectory = np.empty(epochs, dtype=np.float64)
     for epoch in range(epochs):
         optimizer.zero_grad()
-        weights = torch.exp(log_w)
+        if softmax_mass:
+            weights = total0 * torch.softmax(log_w, dim=0)
+            if softmax_cap is not None:
+                softmax_max_cap_ratio = max(
+                    softmax_max_cap_ratio, _max_cap_ratio(weights, softmax_cap)
+                )
+        else:
+            weights = torch.exp(log_w)
         if gates is not None:
             weights = weights * gates()
         estimate = _apply_constraint(matrix, weights)
@@ -892,15 +1487,22 @@ def _optimize(
         )
         # Penalize latent pre-gate weights. Under L0, a nearly closed gate
         # should not be able to hide a very large exp(log_w).
-        l2_penalty = (
-            ((torch.exp(log_w) / w0_t) ** 2).mean()
-            if w0_t is not None
-            else torch.zeros((), dtype=torch.float32)
-        )
+        if w0_t is None:
+            l2_penalty = torch.zeros((), dtype=torch.float32)
+        elif softmax_mass:
+            # No gates under softmax: the realized weights are the pre-gate ones.
+            l2_penalty = _l2_penalty(weights, w0_t, anchor_share_t, l2_basis)
+        else:
+            l2_penalty = _l2_penalty(torch.exp(log_w), w0_t, anchor_share_t, l2_basis)
         total_loss = loss + penalty + l2_lambda * l2_penalty
         trajectory[epoch] = float(loss.item())
-        if retain_best and trajectory[epoch] < best_loss:
-            best_loss = trajectory[epoch]
+        tracked = (
+            float((loss + l2_lambda * l2_penalty).item())
+            if track_objective
+            else trajectory[epoch]
+        )
+        if retain_best and tracked < best_loss:
+            best_loss = tracked
             best_epoch = epoch
             best_log_w = log_w.detach().clone()
         if progress_callback is not None:
@@ -915,6 +1517,14 @@ def _optimize(
             )
         total_loss.backward()
         optimizer.step()
+
+        if softmax_mass:
+            # The softmax weights sum to the input total whatever log_w is, so
+            # there is no mass shift for Adam's normalized step to fight; only
+            # the ratio cap needs a per-step projection, exact in one call.
+            with torch.no_grad():
+                _project_softmax_log_weights_(log_w, total0, softmax_log_upper)
+            continue
 
         # Hard projections, applied to the realized weights every step so the
         # guarantees hold on the returned vector, not just in expectation.
@@ -940,7 +1550,20 @@ def _optimize(
 
     gate_open_probabilities: np.ndarray | None = None
     with torch.no_grad():
-        weights = torch.exp(log_w)
+        if softmax_mass:
+            weights = total0 * torch.softmax(log_w, dim=0)
+            if softmax_cap is not None:
+                softmax_max_cap_ratio = max(
+                    softmax_max_cap_ratio, _max_cap_ratio(weights, softmax_cap)
+                )
+            if selection_receipt is not None:
+                # Every realized vector the solve evaluated, and the closing
+                # one, over its float64 cap, before the closing projection.
+                selection_receipt["softmax_in_loop_max_cap_ratio"] = (
+                    softmax_max_cap_ratio if softmax_cap is not None else None
+                )
+        else:
+            weights = torch.exp(log_w)
         if best_log_w is not None:
             closing_loss = _relative_error_loss(
                 _apply_constraint(matrix, weights),
@@ -949,7 +1572,13 @@ def _optimize(
                 target_loss_scales,
                 target_loss_cap,
             )
+            if track_objective:
+                closing_loss = closing_loss + l2_lambda * _l2_penalty(
+                    weights, w0_t, anchor_share_t, l2_basis
+                )
             if float(closing_loss.item()) > best_loss:
+                # retain_best requires free mass, so never under softmax.
+                assert not softmax_mass, "best-iterate retention under softmax"
                 weights = torch.exp(best_log_w)
                 selected_epoch = best_epoch
                 selected_loss = best_loss
@@ -959,7 +1588,11 @@ def _optimize(
             if selection_receipt is not None:
                 selection_receipt.update(
                     {
-                        "rule": "best_feasible_loss",
+                        "rule": (
+                            "best_feasible_objective"
+                            if track_objective
+                            else "best_feasible_loss"
+                        ),
                         "selected_epoch": selected_epoch,
                         "epochs_executed": epochs,
                         "epoch_convention": "completed_optimizer_updates; zero is start",
@@ -983,9 +1616,12 @@ def _optimize(
     # Make the hard ratio bound exact on the returned vector. The per-step
     # clamp is in float32, so exp() can overshoot the bound by a float epsilon
     # (~1e-7 relative); a closing float64 cap guarantees no returned weight
-    # exceeds max_weight_ratio * w0, which downstream code may assert.
+    # exceeds max_weight_ratio * w0 (or the declared reference), which
+    # downstream code may assert.
     if max_weight_ratio is not None:
-        final = np.minimum(final, max_weight_ratio * np.asarray(w0, dtype=np.float64))
+        final = np.minimum(
+            final, max_weight_ratio * np.asarray(bound_base, dtype=np.float64)
+        )
 
     # Exact mass conservation on the returned vector: a single closing rescale
     # to the input total. When a max_weight_ratio is also set, the rescale is
@@ -997,7 +1633,9 @@ def _optimize(
         pruned = (
             final <= prune_atol if (gates is not None and l0_lambda > 0.0) else None
         )
-        final = _project_to_total(final, total0, max_weight_ratio, w0, pruned=pruned)
+        final = _project_to_total(
+            final, total0, max_weight_ratio, bound_base, pruned=pruned
+        )
     if return_gate_open_probabilities:
         return final, trajectory, gate_open_probabilities
     return final, trajectory
@@ -1035,6 +1673,9 @@ def _optimize_proximal(
     is used for the prox, so ``l1_lambda`` is the recorded mean-ratio objective
     coefficient.
     """
+
+    import torch
+
     w0 = np.asarray(initial_weights, dtype=np.float64)
     start = _prepare_warm_start_weights(
         w0,
@@ -1101,7 +1742,7 @@ def _optimize_proximal(
 
     final = (torch.clamp(ratio, min=0.0) * w0_t).detach().numpy().astype(np.float64)
     # Make sub-threshold residuals exact zeros so the reported n_nonzero and the
-    # shipped dataset agree on which records survived.
+    # returned weights agree on which records survived.
     final[final <= prune_atol] = 0.0
     if max_weight_ratio is not None:
         final = np.minimum(final, max_weight_ratio * w0)
@@ -1116,6 +1757,41 @@ def _optimize_proximal(
             pruning_remedy="lower l1_lambda",
         )
     return final, trajectory
+
+
+def _check_l0_search_bracket(bracket: object) -> tuple[float, float]:
+    """A ``(lower, upper)`` penalty bracket: two finite numbers, ``0 < lower < upper``."""
+
+    if (
+        not isinstance(bracket, tuple | list)
+        or len(bracket) != 2
+        or any(
+            isinstance(bound, bool)
+            or not isinstance(bound, int | float)
+            or not math.isfinite(bound)
+            for bound in bracket
+        )
+        or not (0.0 < float(bracket[0]) < float(bracket[1]))
+    ):
+        raise ValueError(
+            "budget_search_bracket must be (lower, upper) with finite "
+            f"0 < lower < upper, got {bracket!r}."
+        )
+    return float(bracket[0]), float(bracket[1])
+
+
+def _check_warm_start_in_bracket(
+    initial_lambda: float, bracket: tuple[float, float]
+) -> None:
+    """Refuse a warm-start penalty outside the search bracket, never clamp it."""
+
+    lower, upper = bracket
+    if not (lower <= float(initial_lambda) <= upper):
+        raise ValueError(
+            f"initial_lambda {initial_lambda!r} lies outside the L0 search "
+            f"bracket [{lower!r}, {upper!r}]; a warm start is refused there, "
+            "never clamped. Pass a budget_search_bracket that contains it."
+        )
 
 
 def _search_l0_lambda_for_budget(
@@ -1135,6 +1811,7 @@ def _search_l0_lambda_for_budget(
     l2_lambda: float,
     l2_anchor: str = "initial",
     l2_anchor_weights: np.ndarray | None = None,
+    l2_basis: str = L2_BASIS_RECORD,
     init_mean: float,
     temperature: float,
     seed: int,
@@ -1146,6 +1823,7 @@ def _search_l0_lambda_for_budget(
     budget_basis: str = BUDGET_BASIS_NONZERO_COUNT,
     feasible_draw_pi_hi: float | None = None,
     search_receipt: dict[str, object] | None = None,
+    search_bracket: tuple[float, float] = DEFAULT_L0_SEARCH_BRACKET,
 ) -> (
     tuple[np.ndarray, np.ndarray, float, int]
     | tuple[np.ndarray, np.ndarray, float, int, np.ndarray]
@@ -1169,12 +1847,16 @@ def _search_l0_lambda_for_budget(
     Finding 3 requires: the *number* of records now enters the optimization, not
     just the penalty.
 
-    The search keeps the bracket ``[_L0_SEARCH_LO, _L0_SEARCH_HI]`` and tracks the
-    best run seen (the one whose non-zero count is closest to the budget),
-    returning it even if the bracket never pins the budget exactly — the count is
-    a noisy discrete function, so "closest within ``budget_iters`` steps" is the
-    honest contract. Stops early once the achieved count is within ``tol`` of the
-    budget, where ``tol = max(1, round(0.05 * target_records))``.
+    The search keeps inside ``search_bracket`` (``(lower, upper)`` penalties,
+    :data:`DEFAULT_L0_SEARCH_BRACKET` unless the caller passes another) and
+    tracks the best run seen (the one whose non-zero count is closest to the
+    budget), returning it even if the bracket never pins the budget exactly —
+    the count is a noisy discrete function, so "closest within ``budget_iters``
+    steps" is the honest contract. Stops early once the achieved count is
+    within ``tol`` of the budget, where ``tol = max(1, round(0.05 *
+    target_records))``. It never probes a penalty twice, and it stops with a
+    named reason when a probe on a bound of the bracket asks to go past it, or
+    the bracket narrows onto a probed penalty (see ``BUDGET_STOP_*``).
 
     ``feasible_draw_pi_hi`` (mass basis only) adds the exact-count draw's own
     inequality to the stopping rule: a probe counts as acceptable only when
@@ -1205,12 +1887,27 @@ def _search_l0_lambda_for_budget(
             temperature: Passed through to :func:`_optimize`.
         l2_lambda: Fixed soft concentration penalty passed through to
             :func:`_optimize`; the budget search varies only ``l0_lambda``.
+            ``l2_anchor``, ``l2_anchor_weights`` and ``l2_basis`` pass
+            through with it.
         seed: Reseeded before every evaluation for a deterministic response.
         prune_atol: Threshold counting a weight as non-zero (a survivor).
         initial_lambda: A user-supplied ``l0_lambda`` to evaluate first as a warm
-            start (clamped into the bracket); ``None`` starts at the bracket
-            mid-point.
+            start; one outside ``search_bracket`` is refused, never clamped
+            (a clamped start would probe a penalty nobody asked for while the
+            receipt recorded the one requested). ``None`` starts at the
+            bracket's log mid-point. A warm probe that misses is followed by
+            one probe ``_L0_WARM_SPAN_DECADES`` away on the side it steered to
+            (no further than the bracket's bound): if that edge steers back
+            the search interpolates between the two measured ends (the
+            measure is close to log-linear in the penalty), otherwise it
+            probes the bracket's bound beyond the edge next, which either
+            stops the search there by name or measures the far end the
+            interpolation needs. The cold path is unchanged: mid-point
+            first, then bisection.
         budget_iters: Maximum number of optimizations the search may spend.
+        search_bracket: The ``(lower, upper)`` penalties the search may probe,
+            two finite numbers with ``0 < lower < upper``. Recorded in the
+            receipt as ``search_bracket``.
 
     Returns:
         ``(weights, trajectory, l0_lambda, n_nonzero)`` of the best run found.
@@ -1218,7 +1915,14 @@ def _search_l0_lambda_for_budget(
         vector is appended. The default four-item tuple is retained for
         existing workspace callers.
     """
-    lo_u, hi_u = math.log10(_L0_SEARCH_LO), math.log10(_L0_SEARCH_HI)
+
+    import torch
+
+    bracket_lo, bracket_hi = _check_l0_search_bracket(search_bracket)
+    lo_u, hi_u = math.log10(bracket_lo), math.log10(bracket_hi)
+    warm = initial_lambda is not None and initial_lambda > 0
+    if warm:
+        _check_warm_start_in_bracket(initial_lambda, (bracket_lo, bracket_hi))
     if budget_basis not in BUDGET_BASES:
         raise ValueError(
             f"budget_basis must be one of {sorted(BUDGET_BASES)}, got {budget_basis!r}."
@@ -1260,6 +1964,7 @@ def _search_l0_lambda_for_budget(
             "l2_lambda": l2_lambda,
             "l2_anchor": l2_anchor,
             "l2_anchor_weights": l2_anchor_weights,
+            "l2_basis": l2_basis,
             "target_records": target_records,
             "init_mean": init_mean,
             "temperature": temperature,
@@ -1416,35 +2121,142 @@ def _search_l0_lambda_for_budget(
             and abs(best[3] - target_records) <= tol
         )
 
+    def seen(u: float) -> bool:
+        # A penalty within _L0_SAME_PROBE_DECADES of one already measured is
+        # the same probe: the response is deterministic, so a repeat buys
+        # nothing (microcosm#1301: the 100,000-household search's third probe
+        # re-ran the floor its second had measured).
+        return any(
+            abs(u - math.log10(float(probe["l0_lambda"]))) <= _L0_SAME_PROBE_DECADES
+            for probe in probes
+        )
+
+    def bound_stop(u: float, direction: str) -> str | None:
+        # A probe on a bound of the bracket that asks to go past it: by the
+        # measure's monotonicity no penalty inside the bracket moves it
+        # further that way, so the search stops and says which bound.
+        if direction == _steer_smaller and u <= global_lo_u + _L0_SAME_PROBE_DECADES:
+            return BUDGET_STOP_FLOOR
+        if direction == _steer_larger and u >= global_hi_u - _L0_SAME_PROBE_DECADES:
+            return BUDGET_STOP_CEILING
+        return None
+
     # Warm start: evaluate the user's lambda (or the bracket mid-point) first.
-    if initial_lambda is not None and initial_lambda > 0:
-        first_u = min(max(math.log10(initial_lambda), lo_u), hi_u)
+    global_lo_u, global_hi_u = lo_u, hi_u
+    if warm:
+        # Inside the bracket by the check above: refused, never clamped.
+        first_u = math.log10(initial_lambda)
     else:
         first_u = (lo_u + hi_u) / 2.0
     iters_left = budget_iters
-    n_nonzero, verdict = consider(10.0**first_u)
+    # A warm start is probed at exactly the penalty requested, so the receipt's
+    # first probe is the value the caller passed, not its log round trip.
+    n_nonzero, verdict = consider(float(initial_lambda) if warm else 10.0**first_u)
     iters_left -= 1
+    # The measure at each bracket end (None while unprobed or over-pruned):
+    # the warm path interpolates on them, the cold path never reads them.
+    lo_m: int | None = None
+    hi_m: int | None = None
+    first_m = None if n_nonzero == _over_pruned else int(n_nonzero)
+    first_direction = steer(n_nonzero, verdict)
     # Seed the bracket so the side the warm start landed on is tightened. An
     # over-pruned (infeasible) probe groups with "too few survivors".
-    if steer(n_nonzero, verdict) == _steer_larger:
-        lo_u = first_u  # too many survivors -> need a larger penalty
+    if first_direction == _steer_larger:
+        lo_u, lo_m = first_u, first_m  # too many survivors -> larger penalty
     else:
-        hi_u = first_u  # too few survivors / over-pruned -> need a smaller penalty
+        hi_u, hi_m = first_u, first_m  # too few / over-pruned -> smaller penalty
+    # A run within tolerance outranks a bound: ``stopped_on`` says so below.
+    stop_reason = bound_stop(first_u, first_direction)
+    edge_probe: dict[str, object] | None = None
+    if warm and stop_reason is None and iters_left > 0 and not settled():
+        # The warm probe missed. Probe _L0_WARM_SPAN_DECADES away on the side
+        # it steered to: an edge that steers back closes a narrow bracket
+        # around the budget; one that steers on hands the search the rest of
+        # the bracket beyond the edge, as a cold start would have had. The
+        # side is the probe's own steer: a warm start on the floor that asks
+        # for a smaller penalty has stopped above, and is never sent upward.
+        steered_larger = first_direction == _steer_larger
+        if steered_larger:
+            edge_u = min(first_u + _L0_WARM_SPAN_DECADES, global_hi_u)
+        else:
+            edge_u = max(first_u - _L0_WARM_SPAN_DECADES, global_lo_u)
+        if not seen(edge_u):
+            n_nonzero, verdict = consider(10.0**edge_u)
+            iters_left -= 1
+            edge_m = None if n_nonzero == _over_pruned else int(n_nonzero)
+            direction = steer(n_nonzero, verdict)
+            edge_probe = {"l0_lambda": 10.0**edge_u, "steer": direction}
+            stop_reason = bound_stop(edge_u, direction)
+            if steered_larger:
+                if direction == _steer_smaller:
+                    hi_u, hi_m = edge_u, edge_m
+                elif direction == _steer_larger:
+                    lo_u, lo_m = edge_u, edge_m
+                    hi_u, hi_m = global_hi_u, None
+            else:
+                if direction == _steer_larger:
+                    lo_u, lo_m = edge_u, edge_m
+                elif direction == _steer_smaller:
+                    hi_u, hi_m = edge_u, edge_m
+                    lo_u, lo_m = global_lo_u, None
 
     # Keep searching while no acceptable run is known yet, or the best is
-    # outside tolerance, until the iteration budget is spent.
-    while iters_left > 0 and not settled():
-        mid_u = (lo_u + hi_u) / 2.0
+    # outside tolerance, until the iteration budget is spent or a bound of
+    # the bracket stops the search.
+    while stop_reason is None and iters_left > 0 and not settled():
+        if (
+            warm
+            and lo_m is None
+            and lo_u <= global_lo_u + _L0_SAME_PROBE_DECADES
+            and not seen(global_lo_u)
+        ):
+            # The warm edge still asked for a smaller penalty and handed the
+            # search the rest of the bracket down to an unmeasured floor.
+            # Probe the floor itself: it either stops the search there by
+            # name or measures the far end the interpolation needs, where a
+            # bisection toward it would spend every probe without ever
+            # reaching it (microcosm#1301).
+            mid_u = global_lo_u
+        elif (
+            warm
+            and hi_m is None
+            and hi_u >= global_hi_u - _L0_SAME_PROBE_DECADES
+            and not seen(global_hi_u)
+        ):
+            mid_u = global_hi_u  # the mirror case, on the ceiling
+        elif warm and lo_m is not None and hi_m is not None and lo_m != hi_m:
+            # Interpolate on the measured ends (regula falsi with a progress
+            # safeguard): bisection would spend about six probes halving a
+            # decade down to the draw's window; the secant lands in one or two.
+            aim = target_records + _warm_aim_margin(probes)
+            frac = (lo_m - aim) / (lo_m - hi_m)
+            mid_u = lo_u + (hi_u - lo_u) * min(max(frac, 0.1), 0.9)
+        else:
+            mid_u = (lo_u + hi_u) / 2.0
+        if hi_u - lo_u <= _L0_SAME_PROBE_DECADES or seen(mid_u):
+            # The bracket has narrowed onto a penalty already measured.
+            stop_reason = BUDGET_STOP_BRACKET
+            break
         n_nonzero, verdict = consider(10.0**mid_u)
         iters_left -= 1
+        mid_m = None if n_nonzero == _over_pruned else int(n_nonzero)
         direction = steer(n_nonzero, verdict)
         if direction == _steer_smaller:
-            hi_u = mid_u  # over-pruned / too few / short mass -> smaller penalty
+            hi_u, hi_m = mid_u, mid_m  # over-pruned / too few / short mass
         elif direction == _steer_larger:
-            lo_u = mid_u  # too many survivors or certainties -> larger penalty
+            lo_u, lo_m = mid_u, mid_m  # too many survivors or certainties
         else:
             break
+        stop_reason = bound_stop(mid_u, direction)
 
+    stopped_on = (
+        BUDGET_STOP_ACCEPTABLE
+        if settled()
+        else stop_reason
+        if stop_reason is not None
+        else BUDGET_STOP_EXHAUSTED
+    )
+    searched_bracket = {"lower": float(bracket_lo), "upper": float(bracket_hi)}
     if progress_callback is not None:
         progress_callback(
             {
@@ -1452,9 +2264,8 @@ def _search_l0_lambda_for_budget(
                 "evaluations": int(evaluation),
                 "budget_iters": int(budget_iters),
                 "target_records": int(target_records),
-                "stopped_on": (
-                    "acceptable_within_tolerance" if settled() else "budget_exhausted"
-                ),
+                "search_bracket": dict(searched_bracket),
+                "stopped_on": stopped_on,
                 "selected_l0_lambda": None if best is None else float(best[2]),
                 "selected_measure": None if best is None else int(best[3]),
                 "selected_feasible": (
@@ -1472,8 +2283,12 @@ def _search_l0_lambda_for_budget(
                 "tolerance": int(tol),
                 "budget_iters": int(budget_iters),
                 "feasible_draw_pi_hi": feasible_draw_pi_hi,
+                "search_bracket": dict(searched_bracket),
                 "evaluations": int(evaluation),
                 "probes": probes,
+                "initial_lambda": float(initial_lambda) if warm else None,
+                "warm_span_decades": _L0_WARM_SPAN_DECADES if warm else None,
+                "warm_edge_probe": edge_probe,
                 "selected_l0_lambda": None if best is None else float(best[2]),
                 "selected_measure": None if best is None else int(best[3]),
                 "selected_feasible": (
@@ -1481,9 +2296,7 @@ def _search_l0_lambda_for_budget(
                     if best_key is None or feasible_draw_pi_hi is None
                     else best_key[0] == 0
                 ),
-                "stopped_on": (
-                    "acceptable_within_tolerance" if settled() else "budget_exhausted"
-                ),
+                "stopped_on": stopped_on,
             }
         )
 
@@ -1502,6 +2315,22 @@ def _search_l0_lambda_for_budget(
             raise RuntimeError("L0 budget search lost its gate probabilities.")
         return best
     return best[:4]
+
+
+def _warm_aim_margin(probes: list[dict[str, object]]) -> float:
+    """Where a warm search aims above the budget.
+
+    A feasibility-aware search can only stop inside the draw's window, which
+    runs from the budget up to the budget plus the gates' boundary mass; aim
+    at its middle, taken from the latest probe that measured one. A plain
+    count search aims at the budget itself.
+    """
+
+    for probe in reversed(probes):
+        mass = probe.get("boundary_mass")
+        if isinstance(mass, int | float) and math.isfinite(mass) and mass > 0:
+            return 0.5 * float(mass)
+    return 0.0
 
 
 def _project_to_total(
@@ -1585,6 +2414,197 @@ def _project_to_total(
     return weights
 
 
+def _l2_penalty_label(basis: str, anchor: str) -> str:
+    """The ``options["l2_penalty"]`` provenance label for a basis and anchor.
+
+    ``anchor`` is ``"initial"``, ``"uniform"`` or ``"explicit_anchor"``. The
+    record labels are the historical strings, unchanged.
+    """
+    if basis == L2_BASIS_CHI_SQUARE:
+        return f"chi_square_{anchor}_pre_gate_weight_distance"
+    return f"mean_{anchor}_pre_gate_weight_ratio_squared"
+
+
+def _check_mass(mass: str) -> None:
+    if mass not in (FREE_MASS, CONSERVE_MASS):
+        raise ValueError(
+            f"mass must be {FREE_MASS!r} or {CONSERVE_MASS!r}, got {mass!r}."
+        )
+
+
+def _check_epochs_and_weight_ratio(
+    epochs: int,
+    max_weight_ratio: float | None,
+    *,
+    mass: str,
+    reference_bound: bool = False,
+) -> None:
+    if epochs <= 0:
+        raise ValueError(f"epochs must be positive, got {epochs!r}.")
+    if max_weight_ratio is not None and not (max_weight_ratio > 0):
+        raise ValueError(
+            f"max_weight_ratio must be positive, got {max_weight_ratio!r}."
+        )
+    # Against a declared reference a ratio below 1 can still admit the total;
+    # _check_max_weight_reference checks the bounds themselves.
+    if (
+        max_weight_ratio is not None
+        and max_weight_ratio < 1
+        and mass == CONSERVE_MASS
+        and not reference_bound
+    ):
+        # Every capped weight is below its initial, so sum(cap) < input total:
+        # mass conservation is infeasible a priori (Finding 7). Reject it here
+        # with a named error rather than letting it surface later as the kernel's
+        # opaque mass-conservation failure.
+        raise ValueError(
+            f"max_weight_ratio={max_weight_ratio!r} < 1 with mass={mass!r} is "
+            "infeasible: every weight is capped below its initial value, so the "
+            "total cannot be conserved (sum of caps < input total). Use "
+            "max_weight_ratio >= 1, or mass='free'."
+        )
+
+
+def _checked_l2_options(
+    l2_lambda: float,
+    l2_basis: str,
+    mass_parametrization: str,
+    l2_anchor: str,
+    l2_anchor_weights: np.ndarray | None,
+    *,
+    method: str,
+    mass: str,
+    l0_lambda: float,
+    target_records: int | None,
+) -> np.ndarray | None:
+    """Check the L2 and mass-parametrization options; return the anchor weights."""
+    if not math.isfinite(l2_lambda) or l2_lambda < 0.0:
+        raise ValueError(
+            f"l2_lambda must be finite and non-negative, got {l2_lambda!r}."
+        )
+    if l2_basis not in L2_BASES:
+        raise ValueError(
+            f"l2_basis must be one of {sorted(L2_BASES)}, got {l2_basis!r}."
+        )
+    if mass_parametrization not in MASS_PARAMETRIZATIONS:
+        raise ValueError(
+            f"mass_parametrization must be one of {sorted(MASS_PARAMETRIZATIONS)}, "
+            f"got {mass_parametrization!r}."
+        )
+    if mass_parametrization == MASS_PARAMETRIZATION_SOFTMAX and (
+        method != "adam"
+        or mass != CONSERVE_MASS
+        or l0_lambda > 0.0
+        or target_records is not None
+    ):
+        raise ValueError(
+            "mass_parametrization='softmax' reparametrizes the Adam solve's "
+            "conserved total: it requires method='adam', mass='conserve', and "
+            "no L0 gates (l0_lambda=0, target_records=None)."
+        )
+    if l2_anchor_weights is None:
+        if l2_anchor not in ("initial", "uniform"):
+            raise ValueError(
+                f"l2_anchor must be 'initial' or 'uniform', got {l2_anchor!r}."
+            )
+        return None
+    if not isinstance(l2_anchor, str) or not l2_anchor:
+        raise ValueError(
+            "l2_anchor must be a non-empty label when l2_anchor_weights "
+            f"is supplied, got {l2_anchor!r}."
+        )
+    l2_anchor_weights = np.asarray(l2_anchor_weights, dtype=np.float64)
+    if not np.isfinite(l2_anchor_weights).all() or (l2_anchor_weights <= 0).any():
+        raise ValueError("l2_anchor_weights must be finite and strictly positive.")
+    return l2_anchor_weights
+
+
+def _check_l2_anchor_shape(
+    l2_anchor_weights: np.ndarray | None, shape: tuple[int, ...]
+) -> None:
+    if l2_anchor_weights is not None and l2_anchor_weights.shape != shape:
+        raise ValueError(
+            f"l2_anchor_weights shape {l2_anchor_weights.shape} must match "
+            f"the calibrated weight vector shape {shape}."
+        )
+
+
+def _checked_max_weight_reference(
+    max_weight_reference: np.ndarray | None,
+    max_weight_ratio: float | None,
+    *,
+    method: str,
+    l0_lambda: float,
+    target_records: int | None,
+) -> np.ndarray | None:
+    """Check the declared weight-bound reference; return it as float64."""
+    if max_weight_reference is None:
+        return None
+    if max_weight_ratio is None:
+        raise ValueError(
+            "max_weight_reference declares what max_weight_ratio multiplies; "
+            "pass max_weight_ratio too."
+        )
+    if method != "adam" or l0_lambda > 0.0 or target_records is not None:
+        raise ValueError(
+            "max_weight_reference is implemented for the Adam solve without L0 "
+            "gates (method='adam', l0_lambda=0, target_records=None)."
+        )
+    reference = np.asarray(max_weight_reference, dtype=np.float64)
+    if (
+        reference.ndim != 1
+        or not np.isfinite(reference).all()
+        or (reference <= 0).any()
+    ):
+        raise ValueError(
+            "max_weight_reference must be one finite, strictly positive weight "
+            "for each record."
+        )
+    return reference
+
+
+def _check_max_weight_reference(
+    reference: np.ndarray | None,
+    initial_weights: np.ndarray,
+    max_weight_ratio: float | None,
+    *,
+    mass: str,
+) -> None:
+    """The reference fits the records, and its bounds admit a conserved total."""
+    if reference is None:
+        return
+    if reference.shape != initial_weights.shape:
+        raise ValueError(
+            f"max_weight_reference shape {reference.shape} must match the "
+            f"calibrated weight vector shape {initial_weights.shape}."
+        )
+    total = float(initial_weights.sum())
+    admitted = float(max_weight_ratio * reference.sum())
+    if mass == CONSERVE_MASS and admitted < total * (1.0 - 1e-12):
+        raise ValueError(
+            f"max_weight_ratio={max_weight_ratio!r} times max_weight_reference "
+            f"admits a total of {admitted!r}, below the input total {total!r}: "
+            "the mass cannot be conserved under these bounds. Raise "
+            "max_weight_ratio, declare a larger reference, or use mass='free'."
+        )
+
+
+def _weight_bound_options(
+    reference: np.ndarray,
+    initial_weights: np.ndarray,
+    final_weights: np.ndarray,
+    max_weight_ratio: float,
+) -> dict[str, object]:
+    """What a solve under a declared reference records about its bound."""
+    return {
+        "reference": "declared",
+        "records_started_above_bound": int(
+            (initial_weights > max_weight_ratio * reference).sum()
+        ),
+        "realized_max_ratio_to_reference": float((final_weights / reference).max()),
+    }
+
+
 def calibrate(
     frame: Frame,
     targets: TargetSet,
@@ -1596,16 +2616,20 @@ def calibrate(
     learning_rate: float = 0.02,
     mass: str = FREE_MASS,
     mass_reason: str | None = None,
+    mass_parametrization: str = MASS_PARAMETRIZATION_PROJECTION,
     max_weight_ratio: float | None = None,
+    max_weight_reference: np.ndarray | None = None,
     target_records: int | None = None,
     l0_lambda: float = 0.0,
     l1_lambda: float = 0.0,
     l2_lambda: float = 0.0,
     l2_anchor: str = "initial",
     l2_anchor_weights: np.ndarray | None = None,
+    l2_basis: str = L2_BASIS_RECORD,
     init_mean: float = 0.999,
     temperature: float = 0.25,
     budget_iters: int = _DEFAULT_BUDGET_ITERS,
+    budget_search_bracket: tuple[float, float] | None = None,
     budget_basis: str = BUDGET_BASIS_NONZERO_COUNT,
     feasible_draw_pi_hi: float | None = None,
     seed: int = 0,
@@ -1614,6 +2638,9 @@ def calibrate(
     target_loss_cap: float = _DEFAULT_TARGET_LOSS_CAP,
     warm_start_weights: np.ndarray | None = None,
     progress_callback: Callable[[dict[str, object]], None] | None = None,
+    retain_best_objective: bool = False,
+    return_frame: bool = True,
+    target_rows: StoredTargetRows | None = None,
 ) -> CalibrationResult:
     """Calibrate ``weight_entity``'s weights to ``targets`` over ``frame``.
 
@@ -1650,8 +2677,51 @@ def calibrate(
             (which target families moved the mass) instead of the generic
             default. Must be ``None`` under :data:`CONSERVE_MASS`, which
             appends no record.
+        mass_parametrization: How ``method="adam"`` holds the total under
+            :data:`CONSERVE_MASS`. :data:`MASS_PARAMETRIZATION_PROJECTION`
+            (``"projection"``, default) is the historical scheme, unchanged
+            bit for bit: step the log-weights, then shift them uniformly back
+            to the input total. Adam normalizes each coordinate's gradient
+            before that shift, so when every record's gradient shares a sign
+            and sits well above Adam's ``eps`` (every target missing on the
+            same side does that) the shift cancels the step and the solve can
+            stall away from the constrained optimum.
+            :data:`MASS_PARAMETRIZATION_SOFTMAX` (``"softmax"``) optimizes
+            ``w = total * softmax(log_w)`` instead: the total holds by
+            construction and Adam sees the gradient with its mass-constraint
+            component removed. It requires ``mass="conserve"`` and no L0
+            gates. Recorded in ``options["mass_parametrization"]`` whatever
+            the mass mode, like ``l2_basis`` whatever ``l2_lambda``. Every
+            softmax step ends on an exact projection onto the capped simplex,
+            and a softmax solve records in
+            ``options["iterate_selection_receipt"]
+            ["softmax_in_loop_max_cap_ratio"]`` the largest ratio of a
+            realized weight it evaluated to its ``max_weight_ratio`` cap,
+            before the closing projection (``None`` without a cap). It is 1
+            up to the float32 error of the softmax's normalizer.
+            docs/calibration-l2-basis.md compares the two parametrizations
+            at the ACS local release's scale.
         max_weight_ratio: If given, a hard per-record cap: no calibrated weight
             exceeds ``max_weight_ratio * initial_weight``. The landmine guard.
+        max_weight_reference: Optional declared reference for the cap: one
+            finite, strictly positive weight for each ``weight_entity``
+            record. The cap is then ``max_weight_ratio *
+            max_weight_reference`` instead of ``max_weight_ratio *
+            initial_weight``, so a record that starts heavier than the others
+            gets no larger a cap for it (for example one shared weight, or
+            the mean weight of the record's area;
+            :func:`microcosm.calibrate.weight_bound.weight_bound_reference`).
+            ``None`` (default) is the historical cap, unchanged bit for bit.
+            The frame's weights still define the starting point, mass
+            conservation, the L2 anchor and the diagnostics. A record may
+            start above its cap: the solve then starts from the starting
+            weights held to the cap and, under ``mass="conserve"``, brought
+            back to the input total below it, the projection a warm start
+            gets. Under ``mass="conserve"`` the caps must admit the total
+            (``max_weight_ratio * sum(max_weight_reference) >= sum(initial)``).
+            Requires ``max_weight_ratio`` and the Adam solve without L0
+            gates. Recorded in ``options["weight_bound"]``, a key a solve
+            without a reference does not have.
         target_records: If given, enable L0 pruning with **budget control**: the
             solver searches ``l0_lambda`` (a bisection on its log, ``budget_iters``
             optimizations) so the achieved non-zero count tracks this budget, and
@@ -1668,14 +2738,16 @@ def calibrate(
         l0_lambda: L0 penalty strength. Used directly when ``target_records`` is
             ``None``: ``> 0`` enables hard-concrete gates that prune the pool,
             ``0.0`` (default) keeps every record. When ``target_records`` is set,
-            this is only the budget search's warm start (the search overrides it).
+            this is only the budget search's warm start (the search overrides it),
+            and it must lie inside ``budget_search_bracket``.
         l1_lambda: L1 penalty strength for ``method="prox"``. Positive values
             add ``l1_lambda * mean(weight / initial_weight)`` to the objective and
             use a proximal soft-threshold step that can drive records to exact
             zero. ``l1_lambda`` must be zero unless ``method="prox"``.
         l2_lambda: Experimental soft concentration penalty strength. ``0.0``
             (default) preserves the unpenalized path. Positive values add
-            ``l2_lambda * mean((pre_gate_weight / initial_weight) ** 2)`` to the
+            ``l2_lambda`` times the ``l2_basis`` penalty, by default
+            ``mean((pre_gate_weight / initial_weight) ** 2)``, to the
             optimization loss while leaving ``max_weight_ratio`` as the hard
             per-record cap. When L0 gates are active, this is a latent pre-gate
             penalty on ``exp(log_w)``, not the realized gated returned weight;
@@ -1698,6 +2770,18 @@ def calibrate(
             cannot express, e.g. the pre-selection *design* weights during a
             post-L0 refit. When supplied, ``l2_anchor`` becomes a free-form
             provenance label recorded in options (e.g. ``"design"``).
+        l2_basis: The L2 penalty's functional form, with ``r = w / anchor``.
+            :data:`L2_BASIS_RECORD` (``"record"``, default) is the historical
+            record-weighted ``mean(r ** 2)`` above, unchanged bit for bit.
+            :data:`L2_BASIS_CHI_SQUARE` (``"chi_square"``) is GREG's
+            anchor-weighted chi-square distance
+            ``sum(anchor * (r - 1) ** 2) / sum(anchor)``: zero exactly at
+            ``w = anchor``, it pulls toward the anchor itself (target-free
+            optimum ``w ∝ anchor`` under ``mass="conserve"``, ``w = anchor``
+            under ``mass="free"``) and makes a record's collapse toward zero
+            cost its anchor share, where the record basis pulls toward
+            ``w ∝ anchor ** 2`` and makes ``r = 0`` free of penalty. Recorded
+            in ``options["l2_basis"]``; only consulted when ``l2_lambda > 0``.
         gate_initialization: Optional informed L0 prior and protected-record
             mask, aligned to the weight entity. Requires an Adam L0 solve;
             protected gates remain open throughout training and selection.
@@ -1707,6 +2791,14 @@ def calibrate(
         budget_iters: Maximum optimizations the ``target_records`` budget search
             may spend bisecting ``l0_lambda`` (only used when ``target_records``
             is set). Higher resolves the budget finer at a proportional cost.
+        budget_search_bracket: The ``(lower, upper)`` penalties the
+            ``target_records`` budget search may probe; ``None`` (default) is
+            :data:`DEFAULT_L0_SEARCH_BRACKET`, ``[1e-7, 10]``. A warm start
+            (``l0_lambda``) outside it is refused, never clamped. The search
+            records it in ``options["budget_search"]["search_bracket"]`` and
+            stops with ``search_floor_reached`` (``search_ceiling_reached``)
+            when a probe on its lower (upper) bound still asks for a smaller
+            (larger) penalty. Requires ``target_records``.
         seed: Seed for torch's RNG (the gate sampling), for reproducibility.
         target_loss_weights: Optional non-negative row weights aligned to the
             supplied :class:`TargetSet`. When omitted, every compiled target row
@@ -1731,20 +2823,62 @@ def calibrate(
             "calibration_epoch", "epoch": 1, "epochs": 256, "loss": ...}``.
             Build drivers use this to publish staging telemetry; calibration
             results are unchanged.
+        retain_best_objective: With ``l2_lambda > 0`` on the plain Adam path
+            (free mass, no L0), return the epoch with the lowest objective the
+            optimizer minimizes, target loss plus ``l2_lambda`` times the
+            penalty, instead of the closing state. Recorded as
+            ``options["iterate_selection"] == "best_feasible_objective"``.
+            Without an L2 penalty the solve already keeps its best target-loss
+            epoch, and the flag changes nothing.
+        return_frame: ``True`` (default) returns the calibrated frame as
+            :attr:`CalibrationResult.frame`. ``False`` returns ``frame=None``
+            for a caller that needs only the weights and diagnostics, so the
+            result keeps nothing of the input's tables alive. Every other
+            field is the same, and the calibrated weights pass the same
+            weight checks :meth:`~microcosm.frame.Frame.with_weights` makes
+            (forward kind transition, the mass policy), so a vector that
+            breaks them is refused either way. Building the frame also
+            re-checks the input frame's table invariants; without a frame
+            they are not re-checked (they already held when the input frame
+            was built, unless a caller changed its tables in place since).
+        target_rows: Optional :class:`~microcosm.calibrate.stored_rows.StoredTargetRows`:
+            measure columns stored as sparse rows before calibration. When
+            given, the matrix is compiled by
+            :func:`~microcosm.calibrate.stored_rows.build_constraint_matrix_from_rows`:
+            a target whose measure names a stored row reads it for the records
+            ``frame`` holds (found by id), not the frame's column, and every
+            other target is compiled from the frame; the result is the one the
+            frame's columns would give if they held the rows' values. ``None``
+            (default) compiles every target from the frame's columns.
 
     Returns:
-        A :class:`CalibrationResult` with the calibrated frame, per-target
-        diagnostics, loss trajectory, and any skipped targets.
+        A :class:`CalibrationResult` with the calibrated frame (``None`` when
+        ``return_frame=False``), per-target diagnostics, loss trajectory, and
+        any skipped targets.
 
     Raises:
+        TypeError: If ``return_frame`` is not a bool.
         ValueError: If ``method`` is unknown, ``mass`` is not ``"free"`` or
             ``"conserve"``, ``epochs`` is not positive, ``max_weight_ratio`` is
             given and is not ``> 0``, or ``target_records`` is given and is not
             a positive integer, if ``l1_lambda`` or ``l2_lambda`` is negative or
             non-finite, if ``l1_lambda`` is used outside ``method="prox"``, if
             ``method="prox"`` is combined with L0/budget pruning or
-            ``l2_lambda``, or if no targets compile (from the matrix build).
+            ``l2_lambda``, if ``l2_basis`` is unknown, if
+            ``mass_parametrization`` is unknown or is ``"softmax"`` outside
+            an Adam ``mass="conserve"`` solve without L0 gates, if
+            ``max_weight_reference`` is given without ``max_weight_ratio``,
+            outside the Adam solve without L0 gates, misaligned, not strictly
+            positive, or (under ``mass="conserve"``) too small to admit the
+            total, if
+            ``budget_search_bracket`` is malformed or given without
+            ``target_records``, if a ``target_records`` warm start
+            (``l0_lambda``) lies outside the search bracket, or if no
+            targets compile (from the matrix build).
     """
+
+    import torch
+
     if method == "apg":
         warnings.warn(
             "method='apg' is deprecated and now aliases method='adam'; result "
@@ -1759,9 +2893,10 @@ def calibrate(
             "'prox' (proximal gradient on raw weights, for the l1_lambda penalty), "
             "and deprecated alias 'apg' -> 'adam'."
         )
-    if mass not in (FREE_MASS, CONSERVE_MASS):
-        raise ValueError(
-            f"mass must be {FREE_MASS!r} or {CONSERVE_MASS!r}, got {mass!r}."
+    _check_mass(mass)
+    if not isinstance(return_frame, bool):
+        raise TypeError(
+            f"return_frame must be a bool, got {type(return_frame).__name__}."
         )
     if mass_reason is not None:
         if mass != FREE_MASS:
@@ -1771,23 +2906,19 @@ def calibrate(
             )
         if not isinstance(mass_reason, str) or not mass_reason.strip():
             raise ValueError("mass_reason must be a non-empty string when provided.")
-    if epochs <= 0:
-        raise ValueError(f"epochs must be positive, got {epochs!r}.")
-    if max_weight_ratio is not None and not (max_weight_ratio > 0):
-        raise ValueError(
-            f"max_weight_ratio must be positive, got {max_weight_ratio!r}."
-        )
-    if max_weight_ratio is not None and max_weight_ratio < 1 and mass == CONSERVE_MASS:
-        # Every capped weight is below its initial, so sum(cap) < input total:
-        # mass conservation is infeasible a priori (Finding 7). Reject it here
-        # with a named error rather than letting it surface later as the kernel's
-        # opaque mass-conservation failure.
-        raise ValueError(
-            f"max_weight_ratio={max_weight_ratio!r} < 1 with mass={mass!r} is "
-            "infeasible: every weight is capped below its initial value, so the "
-            "total cannot be conserved (sum of caps < input total). Use "
-            "max_weight_ratio >= 1, or mass='free'."
-        )
+    _check_epochs_and_weight_ratio(
+        epochs,
+        max_weight_ratio,
+        mass=mass,
+        reference_bound=max_weight_reference is not None,
+    )
+    max_weight_reference = _checked_max_weight_reference(
+        max_weight_reference,
+        max_weight_ratio,
+        method=method,
+        l0_lambda=l0_lambda,
+        target_records=target_records,
+    )
     if gate_initialization is not None:
         if method != "adam" or (target_records is None and l0_lambda <= 0):
             raise ValueError("gate_initialization requires an Adam L0 solve.")
@@ -1797,24 +2928,17 @@ def calibrate(
         raise ValueError(
             f"target_records must be a positive integer, got {target_records!r}."
         )
-    if not math.isfinite(l2_lambda) or l2_lambda < 0.0:
-        raise ValueError(
-            f"l2_lambda must be finite and non-negative, got {l2_lambda!r}."
-        )
-    if l2_anchor_weights is None:
-        if l2_anchor not in ("initial", "uniform"):
-            raise ValueError(
-                f"l2_anchor must be 'initial' or 'uniform', got {l2_anchor!r}."
-            )
-    else:
-        if not isinstance(l2_anchor, str) or not l2_anchor:
-            raise ValueError(
-                "l2_anchor must be a non-empty label when l2_anchor_weights "
-                f"is supplied, got {l2_anchor!r}."
-            )
-        l2_anchor_weights = np.asarray(l2_anchor_weights, dtype=np.float64)
-        if not np.isfinite(l2_anchor_weights).all() or (l2_anchor_weights <= 0).any():
-            raise ValueError("l2_anchor_weights must be finite and strictly positive.")
+    l2_anchor_weights = _checked_l2_options(
+        l2_lambda,
+        l2_basis,
+        mass_parametrization,
+        l2_anchor,
+        l2_anchor_weights,
+        method=method,
+        mass=mass,
+        l0_lambda=l0_lambda,
+        target_records=target_records,
+    )
     if not math.isfinite(l1_lambda) or l1_lambda < 0.0:
         raise ValueError(
             f"l1_lambda must be finite and non-negative, got {l1_lambda!r}."
@@ -1844,6 +2968,17 @@ def calibrate(
         )
     if budget_iters <= 0:
         raise ValueError(f"budget_iters must be positive, got {budget_iters!r}.")
+    if budget_search_bracket is not None and target_records is None:
+        raise ValueError(
+            "budget_search_bracket applies to a target_records budget search."
+        )
+    search_bracket = (
+        DEFAULT_L0_SEARCH_BRACKET
+        if budget_search_bracket is None
+        else _check_l0_search_bracket(budget_search_bracket)
+    )
+    if target_records is not None and l0_lambda > 0.0:
+        _check_warm_start_in_bracket(l0_lambda, search_bracket)
     if budget_basis not in BUDGET_BASES:
         raise ValueError(
             f"budget_basis must be one of {sorted(BUDGET_BASES)}, got {budget_basis!r}."
@@ -1882,15 +3017,18 @@ def calibrate(
             targets=np.asarray([target.value for target in targets], dtype=np.float64),
         )
     )
-    problem = build_constraint_matrix(frame, targets, weight_entity)
+    problem = (
+        build_constraint_matrix(frame, targets, weight_entity)
+        if target_rows is None
+        else build_constraint_matrix_from_rows(
+            frame, targets, target_rows, weight_entity
+        )
+    )
     initial = problem.initial_weights
     w0 = initial.values
     prune_atol = _PRUNE_REL_ATOL * float(np.mean(w0))
-    if l2_anchor_weights is not None and l2_anchor_weights.shape != w0.shape:
-        raise ValueError(
-            f"l2_anchor_weights shape {l2_anchor_weights.shape} must match "
-            f"the calibrated weight vector shape {w0.shape}."
-        )
+    _check_l2_anchor_shape(l2_anchor_weights, w0.shape)
+    _check_max_weight_reference(max_weight_reference, w0, max_weight_ratio, mass=mass)
 
     torch.manual_seed(seed)
     matrix_t = _torch_constraint_matrix(problem.matrix)
@@ -1998,6 +3136,7 @@ def calibrate(
             l2_lambda=l2_lambda,
             l2_anchor=l2_anchor,
             l2_anchor_weights=l2_anchor_weights,
+            l2_basis=l2_basis,
             init_mean=init_mean,
             temperature=temperature,
             seed=seed,
@@ -2008,6 +3147,7 @@ def calibrate(
             budget_basis=budget_basis,
             feasible_draw_pi_hi=feasible_draw_pi_hi,
             search_receipt=budget_search,
+            search_bracket=search_bracket,
             return_gate_open_probabilities=True,
             **(
                 {}
@@ -2033,16 +3173,24 @@ def calibrate(
             l2_lambda=l2_lambda,
             l2_anchor=l2_anchor,
             l2_anchor_weights=l2_anchor_weights,
+            l2_basis=l2_basis,
+            mass_parametrization=mass_parametrization,
             target_records=target_records,
             init_mean=init_mean,
             temperature=temperature,
             progress_callback=progress_callback,
             return_gate_open_probabilities=True,
             selection_receipt=iterate_selection_receipt,
+            retain_best_objective=retain_best_objective,
             **(
                 {}
                 if gate_initialization is None
                 else {"gate_initialization": gate_initialization}
+            ),
+            **(
+                {}
+                if max_weight_reference is None
+                else {"weight_bound_reference": max_weight_reference}
             ),
         )
         n_nonzero = int((final_weights > prune_atol).sum())
@@ -2068,6 +3216,7 @@ def calibrate(
         mass,
         targets,
         mass_reason=mass_reason,
+        return_frame=return_frame,
     )
 
     diagnostics = _build_diagnostics(problem, frame, w0, final_weights)
@@ -2112,17 +3261,20 @@ def calibrate(
             "epochs": epochs,
             "learning_rate": learning_rate,
             "iterate_selection": (
-                "best_feasible_loss"
-                if method == "adam"
-                and mass == FREE_MASS
-                and l0_lambda == 0.0
-                and l2_lambda == 0.0
-                and target_records is None
-                else "closing_state"
+                "closing_state"
+                if method != "adam"
+                or mass != FREE_MASS
+                or l0_lambda != 0.0
+                or target_records is not None
+                or (l2_lambda != 0.0 and not retain_best_objective)
+                else "best_feasible_objective"
+                if l2_lambda != 0.0
+                else "best_feasible_loss"
             ),
             "iterate_selection_receipt": iterate_selection_receipt,
             "mass": mass,
             "mass_reason": mass_reason,
+            "mass_parametrization": mass_parametrization,
             "max_weight_ratio": max_weight_ratio,
             "target_records": target_records,
             "l1_lambda": l1_lambda,
@@ -2130,12 +3282,10 @@ def calibrate(
             "l2_lambda": l2_lambda,
             "l2_anchor": l2_anchor,
             "l2_anchor_weights_supplied": l2_anchor_weights is not None,
-            "l2_penalty": (
-                "mean_explicit_anchor_pre_gate_weight_ratio_squared"
-                if l2_anchor_weights is not None
-                else "mean_initial_pre_gate_weight_ratio_squared"
-                if l2_anchor == "initial"
-                else "mean_uniform_pre_gate_weight_ratio_squared"
+            "l2_basis": l2_basis,
+            "l2_penalty": _l2_penalty_label(
+                l2_basis,
+                "explicit_anchor" if l2_anchor_weights is not None else l2_anchor,
             ),
             "seed": seed,
             "target_loss_weights": _target_loss_weight_options(target_loss_weights_np),
@@ -2143,6 +3293,8 @@ def calibrate(
                 target_loss_scales_np,
                 kind=target_loss_scale_kind,
                 target_loss_cap=target_loss_cap,
+                targets=problem.target_vector,
+                target_loss_weights=target_loss_weights_np,
             ),
             "warm_start_weights": {
                 "enabled": warm_start_weights is not None,
@@ -2151,8 +3303,144 @@ def calibrate(
             "matrix_format": (
                 "sparse_csr" if matrix_t.layout == torch.sparse_csr else "dense"
             ),
+            # Only a solve under a declared reference records its bound, so
+            # the options of every other solve are unchanged.
+            **(
+                {}
+                if max_weight_reference is None
+                else {
+                    "weight_bound": _weight_bound_options(
+                        max_weight_reference, w0, final_weights, max_weight_ratio
+                    )
+                }
+            ),
         },
         gate_open_probabilities=gate_open_probabilities,
+    )
+
+
+def solve_constraint_system(
+    matrix,
+    targets: np.ndarray,
+    initial_weights: np.ndarray,
+    *,
+    target_loss_weights: np.ndarray | None = None,
+    target_loss_scales: np.ndarray | None = None,
+    target_loss_cap: float = _DEFAULT_TARGET_LOSS_CAP,
+    mass: str = FREE_MASS,
+    mass_parametrization: str = MASS_PARAMETRIZATION_PROJECTION,
+    max_weight_ratio: float | None = None,
+    max_weight_reference: np.ndarray | None = None,
+    l2_lambda: float = 0.0,
+    l2_anchor: str = "initial",
+    l2_anchor_weights: np.ndarray | None = None,
+    l2_basis: str = L2_BASIS_RECORD,
+    epochs: int = 256,
+    learning_rate: float = 0.02,
+    seed: int = 0,
+    progress_callback: Callable[[dict[str, object]], None] | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Run :func:`calibrate`'s Adam solve, without L0 gates, on a prebuilt system.
+
+    ``matrix`` is the targets x records constraint matrix. A SciPy sparse
+    matrix becomes the torch operator :func:`calibrate` builds; any other
+    operator (a torch tensor, or an object with ``shape``, a non-CSR
+    ``layout`` and ``@``) is used as given, so its own float32 arithmetic is
+    kept. ``targets`` holds one finite value per row and ``initial_weights``
+    one weight per column, held to a frame's weight rules. The options, their
+    defaults and their checks are :func:`calibrate`'s.
+
+    Returns:
+        ``(weights, trajectory)``, as :func:`calibrate` reports ``weights``
+        and ``loss_trajectory``.
+    """
+
+    import torch
+
+    _check_mass(mass)
+    _check_epochs_and_weight_ratio(
+        epochs,
+        max_weight_ratio,
+        mass=mass,
+        reference_bound=max_weight_reference is not None,
+    )
+    max_weight_reference = _checked_max_weight_reference(
+        max_weight_reference,
+        max_weight_ratio,
+        method="adam",
+        l0_lambda=0.0,
+        target_records=None,
+    )
+    l2_anchor_weights = _checked_l2_options(
+        l2_lambda,
+        l2_basis,
+        mass_parametrization,
+        l2_anchor,
+        l2_anchor_weights,
+        method="adam",
+        mass=mass,
+        l0_lambda=0.0,
+        target_records=None,
+    )
+    w0 = Weights(initial_weights, kind=WeightKind.DESIGN).values
+    target_vector = np.asarray(targets, dtype=np.float64)
+    if target_vector.ndim != 1 or not np.isfinite(target_vector).all():
+        raise ValueError("targets must be one-dimensional and finite.")
+    if tuple(matrix.shape) != (target_vector.shape[0], w0.shape[0]):
+        raise ValueError(
+            f"matrix shape {tuple(matrix.shape)} must be (targets, records) = "
+            f"{(target_vector.shape[0], w0.shape[0])}."
+        )
+    _check_l2_anchor_shape(l2_anchor_weights, w0.shape)
+    _check_max_weight_reference(max_weight_reference, w0, max_weight_ratio, mass=mass)
+    target_loss_cap = _validate_target_loss_cap(target_loss_cap)
+    target_loss_weights = _validate_target_loss_weights(
+        target_loss_weights, target_vector.shape
+    )
+    target_loss_scales = (
+        default_target_loss_scales(target_vector)
+        if target_loss_scales is None
+        else _validate_target_loss_scales(
+            target_loss_scales, target_vector.shape, targets=target_vector
+        )
+    )
+
+    torch.manual_seed(seed)
+    operator = (
+        _torch_constraint_matrix(sparse.csr_array(matrix))
+        if sparse.issparse(matrix)
+        else matrix
+    )
+    return _optimize(
+        operator,
+        torch.tensor(target_vector, dtype=torch.float32),
+        (
+            None
+            if target_loss_weights is None
+            else torch.tensor(target_loss_weights, dtype=torch.float32)
+        ),
+        torch.tensor(target_loss_scales, dtype=torch.float32),
+        target_loss_cap,
+        w0,
+        epochs=epochs,
+        learning_rate=learning_rate,
+        conserve_mass=(mass == CONSERVE_MASS),
+        max_weight_ratio=max_weight_ratio,
+        l0_lambda=0.0,
+        l2_lambda=l2_lambda,
+        l2_anchor=l2_anchor,
+        l2_anchor_weights=l2_anchor_weights,
+        l2_basis=l2_basis,
+        mass_parametrization=mass_parametrization,
+        target_records=None,
+        init_mean=0.999,
+        temperature=0.25,
+        progress_callback=progress_callback,
+        **(
+            {}
+            if max_weight_reference is None
+            else {"weight_bound_reference": max_weight_reference}
+        ),
     )
 
 
@@ -2276,7 +3564,8 @@ def _apply_weights(
     targets: TargetSet,
     *,
     mass_reason: str | None = None,
-) -> Frame:
+    return_frame: bool = True,
+) -> Frame | None:
     """Place the calibrated weights on the frame with the right mass policy.
 
     ``mass="conserve"`` uses the kernel's ``CONSERVE_MASS`` (the total is held
@@ -2285,21 +3574,26 @@ def _apply_weights(
     moved on purpose to fit the targets, and the change is recorded on the
     frame's mass log with the caller's ``mass_reason`` when supplied, else a
     generic reason naming the calibration.
+
+    With ``return_frame=False`` no frame is built: the weights go through the
+    same weight checks ``Frame.with_weights`` makes
+    (``Frame._checked_weight_change``), and ``None`` is returned.
     """
     if mass == CONSERVE_MASS:
         from microcosm.frame import CONSERVE_MASS as FRAME_CONSERVE
 
-        return frame.with_weights(weight_entity, calibrated, mass=FRAME_CONSERVE)
-    factor = calibrated.total / initial.total if initial.total != 0 else None
-    reason = mass_reason or (
-        f"calibrated {weight_entity!r} weights to {len(targets)} target(s) "
-        "(capped weighted-MAPE loss); total mass free to move"
-    )
-    return frame.with_weights(
-        weight_entity,
-        calibrated,
-        mass=MassChange(factor=factor, reason=reason),
-    )
+        policy: str | MassChange = FRAME_CONSERVE
+    else:
+        factor = calibrated.total / initial.total if initial.total != 0 else None
+        reason = mass_reason or (
+            f"calibrated {weight_entity!r} weights to {len(targets)} target(s) "
+            "(capped weighted-MAPE loss); total mass free to move"
+        )
+        policy = MassChange(factor=factor, reason=reason)
+    if not return_frame:
+        frame._checked_weight_change(weight_entity, calibrated, mass=policy)
+        return None
+    return frame.with_weights(weight_entity, calibrated, mass=policy)
 
 
 def _phase_callback(
@@ -2392,9 +3686,11 @@ def refit_l0_selection(
     learning_rate: float = 0.02,
     mass: str = FREE_MASS,
     mass_reason: str | None = None,
+    mass_parametrization: str = MASS_PARAMETRIZATION_PROJECTION,
     max_weight_ratio: float | None = None,
     l2_lambda: float = 0.0,
     l2_anchor: str = "initial",
+    l2_basis: str = L2_BASIS_RECORD,
     init_mean: float = 0.999,
     temperature: float = 0.25,
     budget_iters: int = _DEFAULT_BUDGET_ITERS,
@@ -2403,6 +3699,8 @@ def refit_l0_selection(
     target_loss_scales: np.ndarray | None = None,
     target_loss_cap: float = _DEFAULT_TARGET_LOSS_CAP,
     progress_callback: Callable[[dict[str, object]], None] | None = None,
+    retain_best_objective: bool = False,
+    target_rows: StoredTargetRows | None = None,
 ) -> L0RefitResult:
     """Refit ordinary calibration on a frozen support from an L0 solve.
 
@@ -2428,19 +3726,27 @@ def refit_l0_selection(
     explicitly selects the existing thresholded path and leaves its starting
     weights unchanged.
     ``l2_lambda`` applies the soft concentration penalty to the refit itself —
-    the stage that produces the shipped weights; the default ``0.0`` keeps the
-    refit unpenalized.
+    the stage whose weights this function returns; the default ``0.0`` keeps
+    the refit unpenalized.
 
     On the legacy path, the refit's starting weights are the *selection stage's
     calibrated weights*, which are already concentrated — so with
     ``l2_anchor="initial"`` a strong penalty pulls toward their square (more
     concentration, lower ESS). Pass ``l2_anchor="uniform"`` when the penalty's
-    job is to spread the shipped weights, or ``l2_anchor="design"`` to anchor at
+    job is to spread the returned weights, or ``l2_anchor="design"`` to anchor at
     the *pre-selection* initial weights of the surviving records — "stay near
     the survey design", the natural choice when the candidate frame carries
     real design weights rather than a uniform reset. On the explicit exact-k
     path, the starting weights and design anchor instead use the original-frame
     design weights after the same normalized Horvitz--Thompson projection.
+    ``l2_basis`` selects the refit penalty's form (see :func:`calibrate`);
+    ``"chi_square"`` with the ``"design"`` anchor pulls the returned weights
+    toward the survivors' design weights themselves rather than their square.
+    ``mass_parametrization`` applies to the refit, which has no gates (see
+    :func:`calibrate`).
+    ``target_rows`` compiles the refit's matrix from stored constraint rows
+    (see :func:`calibrate`), found by the subset's record ids, so the same rows
+    serve the selection's pool and the refit's subset.
     """
     if l2_anchor not in ("initial", "uniform", "design"):
         raise ValueError(
@@ -2473,6 +3779,14 @@ def refit_l0_selection(
         selected_mask = selection.weights > (
             _PRUNE_REL_ATOL * float(np.mean(selection.initial_weights))
         )
+        if selection.frame is None:
+            raise ValueError(
+                "refit_l0_selection selects the survivors from the selection's "
+                "calibrated frame, and this selection carries none (it was "
+                "calibrated with return_frame=False). Calibrate the selection "
+                "with return_frame=True, or pass support and k for an exact-k "
+                "refit, which selects from the original frame."
+            )
         subset_source = selection.frame
         selected_inclusion_probabilities = None
     else:
@@ -2567,12 +3881,14 @@ def refit_l0_selection(
         learning_rate=learning_rate,
         mass=mass,
         mass_reason=mass_reason,
+        mass_parametrization=mass_parametrization,
         max_weight_ratio=max_weight_ratio,
         target_records=None,
         l0_lambda=0.0,
         l2_lambda=l2_lambda,
         l2_anchor=l2_anchor,
         l2_anchor_weights=refit_l2_anchor_weights,
+        l2_basis=l2_basis,
         init_mean=init_mean,
         temperature=temperature,
         budget_iters=budget_iters,
@@ -2581,6 +3897,8 @@ def refit_l0_selection(
         target_loss_scales=target_loss_scales,
         target_loss_cap=target_loss_cap,
         progress_callback=progress_callback,
+        retain_best_objective=retain_best_objective,
+        target_rows=target_rows,
     )
     return L0RefitResult(
         selection=selection,
@@ -2607,6 +3925,9 @@ def calibrate_l0_refit(
     refit_l2_lambda: float | None = None,
     l2_anchor: str = "initial",
     refit_l2_anchor: str | None = None,
+    l2_basis: str = L2_BASIS_RECORD,
+    refit_l2_basis: str | None = None,
+    refit_mass_parametrization: str = MASS_PARAMETRIZATION_PROJECTION,
     init_mean: float = 0.999,
     temperature: float = 0.25,
     budget_iters: int = _DEFAULT_BUDGET_ITERS,
@@ -2617,14 +3938,16 @@ def calibrate_l0_refit(
     target_loss_cap: float = _DEFAULT_TARGET_LOSS_CAP,
     warm_start_weights: np.ndarray | None = None,
     progress_callback: Callable[[dict[str, object]], None] | None = None,
+    target_rows: StoredTargetRows | None = None,
 ) -> L0RefitResult:
     """Select a sparse support with L0 gates, then refit ordinary calibration.
 
-    This is the production "generate big, then prune" path when the final
-    artifact should be a sparse calibrated frame rather than the raw gated L0
-    weights. The first stage is exactly :func:`calibrate` with L0 pruning
-    enabled by ``target_records`` or a positive fixed ``l0_lambda``. The second
-    stage delegates to :func:`refit_l0_selection`.
+    Use it for a "generate big, then prune" solve whose result should be a
+    sparse calibrated frame rather than the raw gated L0 weights. The first
+    stage is exactly :func:`calibrate` with L0 pruning enabled by
+    ``target_records`` or a positive fixed ``l0_lambda``. The second stage
+    delegates to :func:`refit_l0_selection`, and the result's frame and
+    weights are the refit stage's.
 
     ``l2_lambda`` applies the soft concentration penalty to both stages.
     ``refit_l2_lambda`` overrides the refit stage only (the ``refit_epochs`` /
@@ -2633,8 +3956,13 @@ def calibrate_l0_refit(
     override) penalties are both expressible. ``l2_anchor`` /
     ``refit_l2_anchor`` follow the same inherit-or-override pattern; note the
     refit starts from the selection stage's concentrated weights, so a
-    penalized refit whose goal is spreading the shipped weights should anchor
-    ``"uniform"`` (see :func:`refit_l0_selection`).
+    penalized refit whose goal is spreading the returned weights should anchor
+    ``"uniform"`` (see :func:`refit_l0_selection`). ``l2_basis`` /
+    ``refit_l2_basis`` follow the same pattern for the penalty's form.
+    ``refit_mass_parametrization`` applies to the refit stage only: the
+    selection stage has L0 gates, which the softmax parametrization does not
+    support. ``target_rows`` compiles both stages from stored constraint rows
+    (see :func:`calibrate`).
     """
     if target_records is None and not (math.isfinite(l0_lambda) and l0_lambda > 0.0):
         raise ValueError(
@@ -2666,6 +3994,26 @@ def calibrate_l0_refit(
             "refit_l2_anchor must be 'initial', 'uniform', 'design', or None, "
             f"got {refit_l2_anchor!r}."
         )
+    if l2_basis not in L2_BASES:
+        raise ValueError(
+            f"l2_basis must be one of {sorted(L2_BASES)}, got {l2_basis!r}."
+        )
+    if refit_l2_basis is not None and refit_l2_basis not in L2_BASES:
+        # Same early check: an invalid refit basis must not cost a selection run.
+        raise ValueError(
+            f"refit_l2_basis must be one of {sorted(L2_BASES)} or None, got "
+            f"{refit_l2_basis!r}."
+        )
+    if refit_mass_parametrization not in MASS_PARAMETRIZATIONS or (
+        refit_mass_parametrization == MASS_PARAMETRIZATION_SOFTMAX
+        and mass != CONSERVE_MASS
+    ):
+        raise ValueError(
+            "refit_mass_parametrization must be one of "
+            f"{sorted(MASS_PARAMETRIZATIONS)}, and 'softmax' requires "
+            f"mass='conserve'; got {refit_mass_parametrization!r} with "
+            f"mass={mass!r}."
+        )
     selection = calibrate(
         frame,
         targets,
@@ -2681,6 +4029,7 @@ def calibrate_l0_refit(
         # At a fresh selection the frame's initial weights ARE the design
         # prior, so the "design" anchor is exactly the "initial" anchor.
         l2_anchor="initial" if l2_anchor == "design" else l2_anchor,
+        l2_basis=l2_basis,
         init_mean=init_mean,
         temperature=temperature,
         budget_iters=budget_iters,
@@ -2690,6 +4039,7 @@ def calibrate_l0_refit(
         target_loss_cap=target_loss_cap,
         warm_start_weights=warm_start_weights,
         progress_callback=_phase_callback(progress_callback, "l0_selection"),
+        target_rows=target_rows,
     )
     return refit_l0_selection(
         frame,
@@ -2701,9 +4051,11 @@ def calibrate_l0_refit(
             learning_rate if refit_learning_rate is None else refit_learning_rate
         ),
         mass=mass,
+        mass_parametrization=refit_mass_parametrization,
         max_weight_ratio=max_weight_ratio,
         l2_lambda=l2_lambda if refit_l2_lambda is None else refit_l2_lambda,
         l2_anchor=l2_anchor if refit_l2_anchor is None else refit_l2_anchor,
+        l2_basis=l2_basis if refit_l2_basis is None else refit_l2_basis,
         init_mean=init_mean,
         temperature=temperature,
         budget_iters=budget_iters,
@@ -2712,4 +4064,5 @@ def calibrate_l0_refit(
         target_loss_scales=target_loss_scales,
         target_loss_cap=target_loss_cap,
         progress_callback=_phase_callback(progress_callback, "post_l0_refit"),
+        target_rows=target_rows,
     )

@@ -1,0 +1,4296 @@
+{
+  "schema_version": 1,
+  "country": "uk",
+  "kind": "uk_vendored_ledger_facts",
+  "resource": "hmrc_cgt_asset_type_facts.json",
+  "purpose": "HMRC Capital Gains Tax statistics 2026 release rows the CGT asset-type stage assigns from and reports against: Table 8a tax year 2024-25 UK residents reporting residential property disposals (taxpayers, disposals, gains and tax by reporting channel: the CGT on UK Property service, the Self Assessment component and their total), Table 8b tax year 2024-25 UK Property service returns by taxpayer type (individuals, trusts and all; the individuals/all shares that restate Table 8a on the individuals basis of the national targets), Table 4.1 tax year 2024-25 Business Asset Disposal Relief and Investors' Relief claimants, qualifying gains and tax (individuals by band of qualifying gain with their total, and the trusts and all-taxpayer totals; the band targets the BADR draw solves, microcosm#1014) and Table 7 tax year 2023-24 disposals, disposal proceeds and gains by asset category and asset type (sample-based; the composition prior for the non-residential asset-type draw, fenced from calibration). No value is derived here.",
+  "consumers": [
+    "uk_runtime.cgt_asset_type"
+  ],
+  "planned_consumers": [],
+  "policy": "Rows are copied verbatim from the pinned Chronicle consumer feed named in source_fact_feed; every value is a publisher-stated fact. Consumers declare their own arithmetic on these rows and never edit this file by hand: regenerate it with tools/vendor_uk_ledger_facts.py.",
+  "generator": {
+    "tool": "tools/vendor_uk_ledger_facts.py",
+    "version": 1
+  },
+  "source_fact_feed": {
+    "source_repo": "PolicyEngine/chronicle",
+    "source_commit": "e4d46c93112f69da0c9cea5ce89a43bd8adf0cf9",
+    "build": "build-bundle --suite uk -> build-consumer-artifact",
+    "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
+    "fact_row_count": 2160837,
+    "facts_sha256": "7a6a83b0396cce0662f7eadd1db343a6ab8793d2b74814c6bfcbc6ebe12f9297",
+    "manifest_sha256": "7488dbf86b546eafeacb2b560aeb09ca894353e7f25ee55efad614d62b660397"
+  },
+  "selections": [
+    {
+      "label": "table8a_ty2024_residential_property_by_channel",
+      "selector": {
+        "source_name": "hmrc",
+        "record_set_id": "hmrc.cgt_table8_2026.table8a.ty2024"
+      },
+      "row_count": 12
+    },
+    {
+      "label": "table8b_ty2024_uk_property_service_by_taxpayer_type",
+      "selector": {
+        "source_name": "hmrc",
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024"
+      },
+      "row_count": 15
+    },
+    {
+      "label": "table7_ty2023_by_asset_category",
+      "selector": {
+        "source_name": "hmrc",
+        "record_set_id": "hmrc.cgt_table7_2026.asset_category.ty2023"
+      },
+      "row_count": 6
+    },
+    {
+      "label": "table7_ty2023_asset_category_total",
+      "selector": {
+        "source_name": "hmrc",
+        "record_set_id": "hmrc.cgt_table7_2026.asset_category_total.ty2023"
+      },
+      "row_count": 3
+    },
+    {
+      "label": "table7_ty2023_by_financial_asset_type",
+      "selector": {
+        "source_name": "hmrc",
+        "record_set_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023"
+      },
+      "row_count": 12
+    },
+    {
+      "label": "table7_ty2023_by_non_financial_asset_type",
+      "selector": {
+        "source_name": "hmrc",
+        "record_set_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023"
+      },
+      "row_count": 12
+    },
+    {
+      "label": "table4_1_ty2024_badr_ir_individuals_by_band",
+      "selector": {
+        "source_name": "hmrc",
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main"
+      },
+      "row_count": 27
+    },
+    {
+      "label": "table4_1_ty2024_badr_ir_trusts_total",
+      "selector": {
+        "source_name": "hmrc",
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.trusts_total"
+      },
+      "row_count": 2
+    },
+    {
+      "label": "table4_1_ty2024_badr_ir_all_total",
+      "selector": {
+        "source_name": "hmrc",
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.all_total"
+      },
+      "row_count": 3
+    }
+  ],
+  "row_count": 92,
+  "rows": [
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_07470e8fbbab7a42fbad5c19",
+      "semantic_fact_key": "ledger_semantic_fact_v2_83041a65c65edb0006e07cad",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.all_total.gains",
+      "concept": "hmrc.cgt_badr_ir_qualifying_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.all_total",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "all_total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "total",
+        "taxpayer_type": "all"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 18475000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_2d2dcd2ab70170cbe79e9683",
+      "semantic_fact_key": "ledger_semantic_fact_v2_1d648e84400a9d250a3f7efa",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_0_to_9999.gains",
+      "concept": "hmrc.cgt_badr_ir_qualifying_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_0_to_9999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_0_to_9999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 32000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_7902eb60f3eb3e877a55209c",
+      "semantic_fact_key": "ledger_semantic_fact_v2_31e271990148ab9177b37f39",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_1000000_plus.gains",
+      "concept": "hmrc.cgt_badr_ir_qualifying_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_1000000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_1000000_plus",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 6787000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_fe7be6fa3787f96f36398a55",
+      "semantic_fact_key": "ledger_semantic_fact_v2_c87788d341d82f2adbacc600",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_100000_to_249999.gains",
+      "concept": "hmrc.cgt_badr_ir_qualifying_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_100000_to_249999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_100000_to_249999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 1866000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_8e3f3a1d2d2d368e10d09ace",
+      "semantic_fact_key": "ledger_semantic_fact_v2_140609f3b4792a9b82a32569",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_10000_to_24999.gains",
+      "concept": "hmrc.cgt_badr_ir_qualifying_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_10000_to_24999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_10000_to_24999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 129000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_72da20bfe653913d4e114ce3",
+      "semantic_fact_key": "ledger_semantic_fact_v2_9ff82f4fa4c8e9cac78a2122",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_250000_to_499999.gains",
+      "concept": "hmrc.cgt_badr_ir_qualifying_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_250000_to_499999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_250000_to_499999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 2901000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_01616813e32ffc4ddc891dcc",
+      "semantic_fact_key": "ledger_semantic_fact_v2_d103a1a4d42b368ae697411e",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_25000_to_49999.gains",
+      "concept": "hmrc.cgt_badr_ir_qualifying_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_25000_to_49999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_25000_to_49999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 224000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_9a6304f7b15b3667e02ada02",
+      "semantic_fact_key": "ledger_semantic_fact_v2_c7353ee7d00631a47ab413a5",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_500000_to_999999.gains",
+      "concept": "hmrc.cgt_badr_ir_qualifying_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_500000_to_999999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_500000_to_999999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 5929000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_e213445138d034b04552af29",
+      "semantic_fact_key": "ledger_semantic_fact_v2_ffa597971a1bc125c12bfd7a",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_50000_to_99999.gains",
+      "concept": "hmrc.cgt_badr_ir_qualifying_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_50000_to_99999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_50000_to_99999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 575000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_c4148f842340b2cc904cdd49",
+      "semantic_fact_key": "ledger_semantic_fact_v2_36c70d895c15ef59cbf1d3c0",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.individuals_total.gains",
+      "concept": "hmrc.cgt_badr_ir_qualifying_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "individuals_total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "total",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 18443000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_28467829f6235158956f60c7",
+      "semantic_fact_key": "ledger_semantic_fact_v2_350cdbbf1c297f84f0d09458",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.trusts_total.gains",
+      "concept": "hmrc.cgt_badr_ir_qualifying_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.trusts_total",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "trusts_total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "total",
+        "taxpayer_type": "trusts"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 32000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_7547126651b520777585221e",
+      "semantic_fact_key": "ledger_semantic_fact_v2_0233a37663871cccfbbf7a81",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.all_total.tax",
+      "concept": "hmrc.cgt_badr_ir_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.all_total",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "all_total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "total",
+        "taxpayer_type": "all"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 1824000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_9c4ec6c5e73949ef3cc6a2d2",
+      "semantic_fact_key": "ledger_semantic_fact_v2_9f11e1147619a8b1e88adeea",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_0_to_9999.tax",
+      "concept": "hmrc.cgt_badr_ir_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_0_to_9999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_0_to_9999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 2000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_10ace05228db0b481218c87f",
+      "semantic_fact_key": "ledger_semantic_fact_v2_5cc1b58b31f86346de29ba42",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_1000000_plus.tax",
+      "concept": "hmrc.cgt_badr_ir_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_1000000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_1000000_plus",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 678000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_c5524c579c66f7c5d77eefb6",
+      "semantic_fact_key": "ledger_semantic_fact_v2_d23f0f0eb2409949767cafb1",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_100000_to_249999.tax",
+      "concept": "hmrc.cgt_badr_ir_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_100000_to_249999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_100000_to_249999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 182000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_92902d5b0b55118d763ffe35",
+      "semantic_fact_key": "ledger_semantic_fact_v2_63f36c0399169f652185509e",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_10000_to_24999.tax",
+      "concept": "hmrc.cgt_badr_ir_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_10000_to_24999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_10000_to_24999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 11000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_40c359013a79fbdaf8c927bf",
+      "semantic_fact_key": "ledger_semantic_fact_v2_7feb48ccb3f4df176332d68b",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_250000_to_499999.tax",
+      "concept": "hmrc.cgt_badr_ir_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_250000_to_499999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_250000_to_499999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 285000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_101fee0be31298ddbac31146",
+      "semantic_fact_key": "ledger_semantic_fact_v2_d97762a64b38debafe691348",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_25000_to_49999.tax",
+      "concept": "hmrc.cgt_badr_ir_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_25000_to_49999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_25000_to_49999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 21000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_652f2104e0bbfae289913aa7",
+      "semantic_fact_key": "ledger_semantic_fact_v2_ffb2c8b5f4fef04d4d4582a2",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_500000_to_999999.tax",
+      "concept": "hmrc.cgt_badr_ir_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_500000_to_999999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_500000_to_999999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 588000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_1d3d32509b49f0a66e22976d",
+      "semantic_fact_key": "ledger_semantic_fact_v2_01143dbdff5c8a7863028983",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_50000_to_99999.tax",
+      "concept": "hmrc.cgt_badr_ir_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_50000_to_99999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_50000_to_99999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 55000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_c768ed5eb1c654778c92c42c",
+      "semantic_fact_key": "ledger_semantic_fact_v2_0ff0c8aa998ae88fc2338a1d",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.individuals_total.tax",
+      "concept": "hmrc.cgt_badr_ir_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "individuals_total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "total",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 1821000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_9a39bb9543b0b0c31071cd9e",
+      "semantic_fact_key": "ledger_semantic_fact_v2_2fa232bfea9b8fa5fe8e40d2",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.trusts_total.tax",
+      "concept": "hmrc.cgt_badr_ir_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.trusts_total",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "trusts_total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "total",
+        "taxpayer_type": "trusts"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 3000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_c08abb06fcb66080be7ad73c",
+      "semantic_fact_key": "ledger_semantic_fact_v2_a44e122988a89866eebb750c",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.all_total.taxpayers",
+      "concept": "hmrc.cgt_badr_ir_taxpayers",
+      "measure_id": "taxpayers",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.all_total",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "all_total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "total",
+        "taxpayer_type": "all"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 61000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_c71dc48a052cd232188e17da",
+      "semantic_fact_key": "ledger_semantic_fact_v2_7763e2a05dd10775920ba3e5",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_0_to_9999.taxpayers",
+      "concept": "hmrc.cgt_badr_ir_taxpayers",
+      "measure_id": "taxpayers",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_0_to_9999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_0_to_9999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 5000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_5ff395a45be4717082a60b22",
+      "semantic_fact_key": "ledger_semantic_fact_v2_c9cba8d095d6d55b6f800cb5",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_1000000_plus.taxpayers",
+      "concept": "hmrc.cgt_badr_ir_taxpayers",
+      "measure_id": "taxpayers",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_1000000_plus",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_1000000_plus",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 7000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_9e67fe204032e08555997593",
+      "semantic_fact_key": "ledger_semantic_fact_v2_5f1173cc7197266bfeffb603",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_100000_to_249999.taxpayers",
+      "concept": "hmrc.cgt_badr_ir_taxpayers",
+      "measure_id": "taxpayers",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_100000_to_249999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_100000_to_249999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 11000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_d22c64afa6be19d572c1ed91",
+      "semantic_fact_key": "ledger_semantic_fact_v2_b372e4e50eee0848f60f51bf",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_10000_to_24999.taxpayers",
+      "concept": "hmrc.cgt_badr_ir_taxpayers",
+      "measure_id": "taxpayers",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_10000_to_24999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_10000_to_24999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 8000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_96d45c2b9c3bee35fce3db13",
+      "semantic_fact_key": "ledger_semantic_fact_v2_b2872e203f7ab56152e9df2b",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_250000_to_499999.taxpayers",
+      "concept": "hmrc.cgt_badr_ir_taxpayers",
+      "measure_id": "taxpayers",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_250000_to_499999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_250000_to_499999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 8000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_cbaeca9dc6ef9ead249789a1",
+      "semantic_fact_key": "ledger_semantic_fact_v2_a2b1c3d54f835e80994439e4",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_25000_to_49999.taxpayers",
+      "concept": "hmrc.cgt_badr_ir_taxpayers",
+      "measure_id": "taxpayers",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_25000_to_49999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_25000_to_49999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 6000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_ef67d726efb00a1a791d32fa",
+      "semantic_fact_key": "ledger_semantic_fact_v2_8e3ab9e8342bd40b954b26c4",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_500000_to_999999.taxpayers",
+      "concept": "hmrc.cgt_badr_ir_taxpayers",
+      "measure_id": "taxpayers",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_500000_to_999999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_500000_to_999999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 8000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_0cc65d2933bfd5e3209916b5",
+      "semantic_fact_key": "ledger_semantic_fact_v2_5c5a7e0fdcf9f5717fbdc5a0",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.gain_50000_to_99999.taxpayers",
+      "concept": "hmrc.cgt_badr_ir_taxpayers",
+      "measure_id": "taxpayers",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "gain_50000_to_99999",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "gain_50000_to_99999",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 8000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_de814e7059c31b9d9174fda1",
+      "semantic_fact_key": "ledger_semantic_fact_v2_5f67a566b426217b80ac244d",
+      "source_record_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.individuals_total.taxpayers",
+      "concept": "hmrc.cgt_badr_ir_taxpayers",
+      "measure_id": "taxpayers",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "person",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_badr_ir_2026.table4_1.ty2024.main",
+        "groupby_dimension": "cgt_badr_ir_gain_band",
+        "groupby_value_id": "individuals_total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_badr_ir_gain_band": "total",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 4: BADR and Investors' Relief by size of qualifying gain",
+        "source_file": "Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods",
+        "source_sha256": "7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-badr-ir-2026/2026/7bd0098913e44e3c79a533690cd25ee08f627cd72935c46a874a7eab5442d5ca/Table_4_2026_Business_asset_disposal_and_investors_reliefs.ods"
+      },
+      "value": 61000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_5f7c45cfe5adcdc68ec6921b",
+      "semantic_fact_key": "ledger_semantic_fact_v2_2bccef0b574e44308098b4be",
+      "source_record_id": "hmrc.cgt_table7_2026.asset_category.ty2023.financial.disposal_proceeds",
+      "concept": "hmrc.cgt_table7_1.disposal_proceeds",
+      "measure_id": "disposal_proceeds",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.asset_category.ty2023",
+        "groupby_dimension": "cgt_asset_category",
+        "groupby_value_id": "financial",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 151170000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_050f22b23e20f728b7c16afd",
+      "semantic_fact_key": "ledger_semantic_fact_v2_cbe5c72029aedc4d4dbe5129",
+      "source_record_id": "hmrc.cgt_table7_2026.asset_category.ty2023.non_financial.disposal_proceeds",
+      "concept": "hmrc.cgt_table7_1.disposal_proceeds",
+      "measure_id": "disposal_proceeds",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.asset_category.ty2023",
+        "groupby_dimension": "cgt_asset_category",
+        "groupby_value_id": "non_financial",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 43251000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_8d5a0a253b39b43f3ceee2bc",
+      "semantic_fact_key": "ledger_semantic_fact_v2_89a349e1d266c0d5643d5a1f",
+      "source_record_id": "hmrc.cgt_table7_2026.asset_category.ty2023.total.disposal_proceeds",
+      "concept": "hmrc.cgt_table7_1.disposal_proceeds",
+      "measure_id": "disposal_proceeds",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.asset_category_total.ty2023",
+        "groupby_dimension": "cgt_asset_category",
+        "groupby_value_id": "total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {},
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 194420000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_797d1b2cb036b23adaa4c26e",
+      "semantic_fact_key": "ledger_semantic_fact_v2_e61ceba8a3c833dcfd577002",
+      "source_record_id": "hmrc.cgt_table7_2026.asset_category.ty2023.financial.disposals",
+      "concept": "hmrc.cgt_table7_1.disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.asset_category.ty2023",
+        "groupby_dimension": "cgt_asset_category",
+        "groupby_value_id": "financial",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 2465000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_7ee3cf12d5f1a48f0888b5e2",
+      "semantic_fact_key": "ledger_semantic_fact_v2_a1b05dcd34f5e12d074380d3",
+      "source_record_id": "hmrc.cgt_table7_2026.asset_category.ty2023.non_financial.disposals",
+      "concept": "hmrc.cgt_table7_1.disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.asset_category.ty2023",
+        "groupby_dimension": "cgt_asset_category",
+        "groupby_value_id": "non_financial",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 201000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_3b0fe20e57f9982ed3becbef",
+      "semantic_fact_key": "ledger_semantic_fact_v2_8845ef55c8b58d34dca83a0e",
+      "source_record_id": "hmrc.cgt_table7_2026.asset_category.ty2023.total.disposals",
+      "concept": "hmrc.cgt_table7_1.disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.asset_category_total.ty2023",
+        "groupby_dimension": "cgt_asset_category",
+        "groupby_value_id": "total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {},
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 2665000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_74b78854d1764fc48e1bad6d",
+      "semantic_fact_key": "ledger_semantic_fact_v2_5166659f25b2384c052214ad",
+      "source_record_id": "hmrc.cgt_table7_2026.asset_category.ty2023.financial.gains",
+      "concept": "hmrc.cgt_table7_1.gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.asset_category.ty2023",
+        "groupby_dimension": "cgt_asset_category",
+        "groupby_value_id": "financial",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 55327000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_dc8445bc642a73b4f027e440",
+      "semantic_fact_key": "ledger_semantic_fact_v2_ed2fec1737dcdfdda1692164",
+      "source_record_id": "hmrc.cgt_table7_2026.asset_category.ty2023.non_financial.gains",
+      "concept": "hmrc.cgt_table7_1.gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.asset_category.ty2023",
+        "groupby_dimension": "cgt_asset_category",
+        "groupby_value_id": "non_financial",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 14535000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_b536b89ec2d75fe674bff7ac",
+      "semantic_fact_key": "ledger_semantic_fact_v2_6ad7e1343da03e00fadd6fcd",
+      "source_record_id": "hmrc.cgt_table7_2026.asset_category.ty2023.total.gains",
+      "concept": "hmrc.cgt_table7_1.gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.asset_category_total.ty2023",
+        "groupby_dimension": "cgt_asset_category",
+        "groupby_value_id": "total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {},
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 69861000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_95d10014144d6074bb8915d8",
+      "semantic_fact_key": "ledger_semantic_fact_v2_d926797683d4230e36ae9f02",
+      "source_record_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023.listed_shares.disposal_proceeds",
+      "concept": "hmrc.cgt_table7_2.disposal_proceeds",
+      "measure_id": "disposal_proceeds",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "listed_shares",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial",
+        "cgt_asset_type": "listed_shares"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 31959000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_cdadcf7febd3e0e5393383b4",
+      "semantic_fact_key": "ledger_semantic_fact_v2_9cca5694ee98ca1b83923f9f",
+      "source_record_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023.other_financial_assets.disposal_proceeds",
+      "concept": "hmrc.cgt_table7_2.disposal_proceeds",
+      "measure_id": "disposal_proceeds",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "other_financial_assets",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial",
+        "cgt_asset_type": "other_financial_assets"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 70100000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_125dc1a53bd62d88a39f7174",
+      "semantic_fact_key": "ledger_semantic_fact_v2_2bccef0b574e44308098b4be",
+      "source_record_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023.total.disposal_proceeds",
+      "concept": "hmrc.cgt_table7_2.disposal_proceeds",
+      "measure_id": "disposal_proceeds",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 151170000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_b95a74dbb1956345fab862df",
+      "semantic_fact_key": "ledger_semantic_fact_v2_dddbe773c55cff27a3db9092",
+      "source_record_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023.unlisted_shares.disposal_proceeds",
+      "concept": "hmrc.cgt_table7_2.disposal_proceeds",
+      "measure_id": "disposal_proceeds",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "unlisted_shares",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial",
+        "cgt_asset_type": "unlisted_shares"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 49111000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_d2e6998ffd556e2631d77cfe",
+      "semantic_fact_key": "ledger_semantic_fact_v2_e5f0505f98b0d5e112186626",
+      "source_record_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023.listed_shares.disposals",
+      "concept": "hmrc.cgt_table7_2.disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "listed_shares",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial",
+        "cgt_asset_type": "listed_shares"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 1077000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_8e232f6b3d32cfe1ade5daef",
+      "semantic_fact_key": "ledger_semantic_fact_v2_47cbfb9cb97cf7003fad28d9",
+      "source_record_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023.other_financial_assets.disposals",
+      "concept": "hmrc.cgt_table7_2.disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "other_financial_assets",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial",
+        "cgt_asset_type": "other_financial_assets"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 1097000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_eef1455d9fdb035bed509120",
+      "semantic_fact_key": "ledger_semantic_fact_v2_e61ceba8a3c833dcfd577002",
+      "source_record_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023.total.disposals",
+      "concept": "hmrc.cgt_table7_2.disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 2465000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_6e7e399854897bb9f825eb71",
+      "semantic_fact_key": "ledger_semantic_fact_v2_27b885627fda4030b175f789",
+      "source_record_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023.unlisted_shares.disposals",
+      "concept": "hmrc.cgt_table7_2.disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "unlisted_shares",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial",
+        "cgt_asset_type": "unlisted_shares"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 290000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_fde10012157f3cf569bfcc1e",
+      "semantic_fact_key": "ledger_semantic_fact_v2_5d9676dd11662e5127e93e00",
+      "source_record_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023.listed_shares.gains",
+      "concept": "hmrc.cgt_table7_2.gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "listed_shares",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial",
+        "cgt_asset_type": "listed_shares"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 5925000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_b43a1243f3f8c97f22a0bb4a",
+      "semantic_fact_key": "ledger_semantic_fact_v2_a59ac8701f854d627b8635fd",
+      "source_record_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023.other_financial_assets.gains",
+      "concept": "hmrc.cgt_table7_2.gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "other_financial_assets",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial",
+        "cgt_asset_type": "other_financial_assets"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 16086000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_345f360270efeb550b1560ea",
+      "semantic_fact_key": "ledger_semantic_fact_v2_5166659f25b2384c052214ad",
+      "source_record_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023.total.gains",
+      "concept": "hmrc.cgt_table7_2.gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 55327000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_0cd1566de4c7393a453789b8",
+      "semantic_fact_key": "ledger_semantic_fact_v2_e25bacebe13603d43fa11c12",
+      "source_record_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023.unlisted_shares.gains",
+      "concept": "hmrc.cgt_table7_2.gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "unlisted_shares",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "financial",
+        "cgt_asset_type": "unlisted_shares"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 33315000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_793792e4ef24dd61fe96a6f4",
+      "semantic_fact_key": "ledger_semantic_fact_v2_1c18a6f4be76528498f276f3",
+      "source_record_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023.agricultural_commercial_industrial_land_buildings.disposal_proceeds",
+      "concept": "hmrc.cgt_table7_5.disposal_proceeds",
+      "measure_id": "disposal_proceeds",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "agricultural_commercial_industrial_land_buildings",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial",
+        "cgt_asset_type": "agricultural_commercial_industrial_land_buildings"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 3883000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_970b28746fe6f81768da384b",
+      "semantic_fact_key": "ledger_semantic_fact_v2_88012b2c542fe33feab43bbd",
+      "source_record_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023.other_non_financial_assets.disposal_proceeds",
+      "concept": "hmrc.cgt_table7_5.disposal_proceeds",
+      "measure_id": "disposal_proceeds",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "other_non_financial_assets",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial",
+        "cgt_asset_type": "other_non_financial_assets"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 4068000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_d091f950ab6dea951e57840b",
+      "semantic_fact_key": "ledger_semantic_fact_v2_d32335f528d24cf38503ac8f",
+      "source_record_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023.residential_land_buildings.disposal_proceeds",
+      "concept": "hmrc.cgt_table7_5.disposal_proceeds",
+      "measure_id": "disposal_proceeds",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "residential_land_buildings",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial",
+        "cgt_asset_type": "residential_land_buildings"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 35300000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_4a20e41f1885d230499dbf76",
+      "semantic_fact_key": "ledger_semantic_fact_v2_cbe5c72029aedc4d4dbe5129",
+      "source_record_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023.total.disposal_proceeds",
+      "concept": "hmrc.cgt_table7_5.disposal_proceeds",
+      "measure_id": "disposal_proceeds",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 43251000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_1b25affd396df77f63718bf0",
+      "semantic_fact_key": "ledger_semantic_fact_v2_520bfcf8190ac3ccb35929ef",
+      "source_record_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023.agricultural_commercial_industrial_land_buildings.disposals",
+      "concept": "hmrc.cgt_table7_5.disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "agricultural_commercial_industrial_land_buildings",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial",
+        "cgt_asset_type": "agricultural_commercial_industrial_land_buildings"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 13000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_f09a98ccb2e285a87c04b668",
+      "semantic_fact_key": "ledger_semantic_fact_v2_b5936ad48f9a0916eba4ad17",
+      "source_record_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023.other_non_financial_assets.disposals",
+      "concept": "hmrc.cgt_table7_5.disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "other_non_financial_assets",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial",
+        "cgt_asset_type": "other_non_financial_assets"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 20000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_468ba88a239294f5dd475368",
+      "semantic_fact_key": "ledger_semantic_fact_v2_f34991c0c30f730c0e555ef6",
+      "source_record_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023.residential_land_buildings.disposals",
+      "concept": "hmrc.cgt_table7_5.disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "residential_land_buildings",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial",
+        "cgt_asset_type": "residential_land_buildings"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 167000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_b5fcd239ad8d46c6bdbdb5ca",
+      "semantic_fact_key": "ledger_semantic_fact_v2_a1b05dcd34f5e12d074380d3",
+      "source_record_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023.total.disposals",
+      "concept": "hmrc.cgt_table7_5.disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 201000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_3a00ac9714521b09ae90e1d2",
+      "semantic_fact_key": "ledger_semantic_fact_v2_6dbace2ac2d91b3717314ce8",
+      "source_record_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023.agricultural_commercial_industrial_land_buildings.gains",
+      "concept": "hmrc.cgt_table7_5.gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "agricultural_commercial_industrial_land_buildings",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial",
+        "cgt_asset_type": "agricultural_commercial_industrial_land_buildings"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 2037000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_53d0a1ba7246cb3ad96f088e",
+      "semantic_fact_key": "ledger_semantic_fact_v2_f3c6dba9ddfa1a844d3e48c1",
+      "source_record_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023.other_non_financial_assets.gains",
+      "concept": "hmrc.cgt_table7_5.gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "other_non_financial_assets",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial",
+        "cgt_asset_type": "other_non_financial_assets"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 2872000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_dbc37a56035b1c01c9e1a885",
+      "semantic_fact_key": "ledger_semantic_fact_v2_d596ef5501ee2f72dd86765a",
+      "source_record_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023.residential_land_buildings.gains",
+      "concept": "hmrc.cgt_table7_5.gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "residential_land_buildings",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial",
+        "cgt_asset_type": "residential_land_buildings"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 9626000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_1e823f6f8bef7bb6f5d9597b",
+      "semantic_fact_key": "ledger_semantic_fact_v2_ed2fec1737dcdfdda1692164",
+      "source_record_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023.total.gains",
+      "concept": "hmrc.cgt_table7_5.gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2023
+      },
+      "period_coverage": {
+        "start_date": "2023-04-06",
+        "end_date": "2024-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table7_2026.non_financial_asset_type.ty2023",
+        "groupby_dimension": "cgt_asset_type",
+        "groupby_value_id": "total",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "cgt_asset_category": "non_financial"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 7: taxpayer disposals, disposal proceeds and gains by asset type and period of ownership",
+        "source_file": "Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods",
+        "source_sha256": "a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-asset-type-2026/2026/a27ad79c3c67178e8b808c0561201dd6585b472d7919c0043fdc44142460b2bd/Table_7_2026_Statistics_by_asset_type_in_the_2023_to_2024_tax_year.ods"
+      },
+      "value": 14535000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_0eeb70d01235e3bd5c499f8e",
+      "semantic_fact_key": "ledger_semantic_fact_v2_559005ca16cdc1a85a366cbf",
+      "source_record_id": "hmrc.cgt_table8_2026.table8a.ty2024.ty2024.disposals_self_assessment_component",
+      "concept": "hmrc.cgt_table8a.residential_property_disposals",
+      "measure_id": "disposals_self_assessment_component",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8a.ty2024",
+        "groupby_dimension": "hmrc.cgt_residential_property_year",
+        "groupby_value_id": "ty2024",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "self_assessment_component"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 35000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_6e8dd1052d0346daf105ef1b",
+      "semantic_fact_key": "ledger_semantic_fact_v2_59f4351de6c44853ec2fe80b",
+      "source_record_id": "hmrc.cgt_table8_2026.table8a.ty2024.ty2024.disposals_total",
+      "concept": "hmrc.cgt_table8a.residential_property_disposals",
+      "measure_id": "disposals_total",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8a.ty2024",
+        "groupby_dimension": "hmrc.cgt_residential_property_year",
+        "groupby_value_id": "ty2024",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "total"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 230000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_38c80053a410e0e939cf2cfa",
+      "semantic_fact_key": "ledger_semantic_fact_v2_dc5cf28d52e302086ee779dc",
+      "source_record_id": "hmrc.cgt_table8_2026.table8a.ty2024.ty2024.disposals_uk_property_service",
+      "concept": "hmrc.cgt_table8a.residential_property_disposals",
+      "measure_id": "disposals_uk_property_service",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8a.ty2024",
+        "groupby_dimension": "hmrc.cgt_residential_property_year",
+        "groupby_value_id": "ty2024",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "uk_property_service"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 195000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_d3db04a621eb17c9ea54bdca",
+      "semantic_fact_key": "ledger_semantic_fact_v2_259fd9c98b796c6f878c7c8d",
+      "source_record_id": "hmrc.cgt_table8_2026.table8a.ty2024.ty2024.gains_self_assessment_component",
+      "concept": "hmrc.cgt_table8a.residential_property_gains",
+      "measure_id": "gains_self_assessment_component",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8a.ty2024",
+        "groupby_dimension": "hmrc.cgt_residential_property_year",
+        "groupby_value_id": "ty2024",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "self_assessment_component"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 2009000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_1f8003c937764e4184da3f24",
+      "semantic_fact_key": "ledger_semantic_fact_v2_4b0efb3b37b1c24a86d22c02",
+      "source_record_id": "hmrc.cgt_table8_2026.table8a.ty2024.ty2024.gains_total",
+      "concept": "hmrc.cgt_table8a.residential_property_gains",
+      "measure_id": "gains_total",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8a.ty2024",
+        "groupby_dimension": "hmrc.cgt_residential_property_year",
+        "groupby_value_id": "ty2024",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "total"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 12914000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_d6894d416d485d2f88cc262a",
+      "semantic_fact_key": "ledger_semantic_fact_v2_3452c1aaf696cb83ccab3483",
+      "source_record_id": "hmrc.cgt_table8_2026.table8a.ty2024.ty2024.gains_uk_property_service",
+      "concept": "hmrc.cgt_table8a.residential_property_gains",
+      "measure_id": "gains_uk_property_service",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8a.ty2024",
+        "groupby_dimension": "hmrc.cgt_residential_property_year",
+        "groupby_value_id": "ty2024",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "uk_property_service"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 10904000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_f30c0649e8ea02628ff31835",
+      "semantic_fact_key": "ledger_semantic_fact_v2_9ff499390c745bb1730781b2",
+      "source_record_id": "hmrc.cgt_table8_2026.table8a.ty2024.ty2024.tax_self_assessment_component",
+      "concept": "hmrc.cgt_table8a.residential_property_tax",
+      "measure_id": "tax_self_assessment_component",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8a.ty2024",
+        "groupby_dimension": "hmrc.cgt_residential_property_year",
+        "groupby_value_id": "ty2024",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "self_assessment_component"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 456000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_fe50788c9e95f3fea9c5643f",
+      "semantic_fact_key": "ledger_semantic_fact_v2_2343dfdd6323627c2c6e6b9a",
+      "source_record_id": "hmrc.cgt_table8_2026.table8a.ty2024.ty2024.tax_total",
+      "concept": "hmrc.cgt_table8a.residential_property_tax",
+      "measure_id": "tax_total",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8a.ty2024",
+        "groupby_dimension": "hmrc.cgt_residential_property_year",
+        "groupby_value_id": "ty2024",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "total"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 2809000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_3aa3d4cf7d9fa5edd6a45987",
+      "semantic_fact_key": "ledger_semantic_fact_v2_b2ac8fa010d9593b42c8c604",
+      "source_record_id": "hmrc.cgt_table8_2026.table8a.ty2024.ty2024.tax_uk_property_service",
+      "concept": "hmrc.cgt_table8a.residential_property_tax",
+      "measure_id": "tax_uk_property_service",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8a.ty2024",
+        "groupby_dimension": "hmrc.cgt_residential_property_year",
+        "groupby_value_id": "ty2024",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "uk_property_service"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 2353000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_62b888c7680528330b30ff60",
+      "semantic_fact_key": "ledger_semantic_fact_v2_89feca81e5eec664917475b6",
+      "source_record_id": "hmrc.cgt_table8_2026.table8a.ty2024.ty2024.taxpayers_self_assessment_only",
+      "concept": "hmrc.cgt_table8a.residential_property_taxpayers",
+      "measure_id": "taxpayers_self_assessment_only",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8a.ty2024",
+        "groupby_dimension": "hmrc.cgt_residential_property_year",
+        "groupby_value_id": "ty2024",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "self_assessment_only"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 32000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_a26f1261bd153727b83045de",
+      "semantic_fact_key": "ledger_semantic_fact_v2_2741e3bd65b00256a83800a7",
+      "source_record_id": "hmrc.cgt_table8_2026.table8a.ty2024.ty2024.taxpayers_total",
+      "concept": "hmrc.cgt_table8a.residential_property_taxpayers",
+      "measure_id": "taxpayers_total",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8a.ty2024",
+        "groupby_dimension": "hmrc.cgt_residential_property_year",
+        "groupby_value_id": "ty2024",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "total"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 205000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_d6475894d328290678ed8bda",
+      "semantic_fact_key": "ledger_semantic_fact_v2_4a5fe72a200421858f896cca",
+      "source_record_id": "hmrc.cgt_table8_2026.table8a.ty2024.ty2024.taxpayers_uk_property_service",
+      "concept": "hmrc.cgt_table8a.residential_property_taxpayers",
+      "measure_id": "taxpayers_uk_property_service",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8a.ty2024",
+        "groupby_dimension": "hmrc.cgt_residential_property_year",
+        "groupby_value_id": "ty2024",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "uk_property_service"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 173000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_49e342a62d689694c21fe33d",
+      "semantic_fact_key": "ledger_semantic_fact_v2_dc5cf28d52e302086ee779dc",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.all.disposals",
+      "concept": "hmrc.cgt_table8b.residential_property_disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "all",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "uk_property_service"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 195000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_ca19b6f2801007bf718db7a6",
+      "semantic_fact_key": "ledger_semantic_fact_v2_96dfc79de8a0233da54e20d5",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.individuals.disposals",
+      "concept": "hmrc.cgt_table8b.residential_property_disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "individuals",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "channel": "uk_property_service",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 192000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_c9ee3d9ddfeb36f9a2be7829",
+      "semantic_fact_key": "ledger_semantic_fact_v2_1874bb37a96a81c0c677ce49",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.trusts.disposals",
+      "concept": "hmrc.cgt_table8b.residential_property_disposals",
+      "measure_id": "disposals",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "trusts",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "channel": "uk_property_service",
+        "taxpayer_type": "trusts"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 3000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_0be097fa0d180fb2c5c66661",
+      "semantic_fact_key": "ledger_semantic_fact_v2_3452c1aaf696cb83ccab3483",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.all.gains",
+      "concept": "hmrc.cgt_table8b.residential_property_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "all",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "uk_property_service"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 10904000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_a0b79c3ba46671e0dfd8f878",
+      "semantic_fact_key": "ledger_semantic_fact_v2_cdf5fd8d429bf61271d52e43",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.individuals.gains",
+      "concept": "hmrc.cgt_table8b.residential_property_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "individuals",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "channel": "uk_property_service",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 10337000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_ca24903c8aa77cc8a075059a",
+      "semantic_fact_key": "ledger_semantic_fact_v2_178af53b891202a49d9a925b",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.trusts.gains",
+      "concept": "hmrc.cgt_table8b.residential_property_gains",
+      "measure_id": "gains",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "trusts",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "channel": "uk_property_service",
+        "taxpayer_type": "trusts"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 567000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_3d13c67355d8eed45b0edfe5",
+      "semantic_fact_key": "ledger_semantic_fact_v2_ec0e0da4746133c522e6ab69",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.all.returns",
+      "concept": "hmrc.cgt_table8b.residential_property_returns",
+      "measure_id": "returns",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "all",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "uk_property_service"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 187000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_f1c6e5522b6acd315fe54a74",
+      "semantic_fact_key": "ledger_semantic_fact_v2_b266a103ef87c24c808ceff8",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.individuals.returns",
+      "concept": "hmrc.cgt_table8b.residential_property_returns",
+      "measure_id": "returns",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "individuals",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "channel": "uk_property_service",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 184000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_8e0ddfae08e8c20ab1b9e5c8",
+      "semantic_fact_key": "ledger_semantic_fact_v2_91a4065849698a18da039842",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.trusts.returns",
+      "concept": "hmrc.cgt_table8b.residential_property_returns",
+      "measure_id": "returns",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "trusts",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "channel": "uk_property_service",
+        "taxpayer_type": "trusts"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 3000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_dccafc283059b6ede776f234",
+      "semantic_fact_key": "ledger_semantic_fact_v2_b2ac8fa010d9593b42c8c604",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.all.tax",
+      "concept": "hmrc.cgt_table8b.residential_property_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "all",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "uk_property_service"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 2353000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_d8e8a12c386b72540a98f433",
+      "semantic_fact_key": "ledger_semantic_fact_v2_6c92174ae1c3da8fd46b51c3",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.individuals.tax",
+      "concept": "hmrc.cgt_table8b.residential_property_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "individuals",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "channel": "uk_property_service",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 2213000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_3615def485bf22f7fbfd3fba",
+      "semantic_fact_key": "ledger_semantic_fact_v2_5c8e9b9155df6033b784d031",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.trusts.tax",
+      "concept": "hmrc.cgt_table8b.residential_property_tax",
+      "measure_id": "tax",
+      "unit": "gbp",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "trusts",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "channel": "uk_property_service",
+        "taxpayer_type": "trusts"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 140000000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_7a9a96e371320c0f4e21261f",
+      "semantic_fact_key": "ledger_semantic_fact_v2_4a5fe72a200421858f896cca",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.all.taxpayers",
+      "concept": "hmrc.cgt_table8b.residential_property_taxpayers",
+      "measure_id": "taxpayers",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "all",
+        "table_record_kind": "total"
+      },
+      "dimensions": {
+        "channel": "uk_property_service"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 173000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_7ea881ca1e22de079bf8d892",
+      "semantic_fact_key": "ledger_semantic_fact_v2_ff132d5e2ac1dce0f521b7bb",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.individuals.taxpayers",
+      "concept": "hmrc.cgt_table8b.residential_property_taxpayers",
+      "measure_id": "taxpayers",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "individuals",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "channel": "uk_property_service",
+        "taxpayer_type": "individuals"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 171000
+    },
+    {
+      "aggregate_fact_key": "ledger_aggregate_fact_v2_d26496af5dcb4319201be187",
+      "semantic_fact_key": "ledger_semantic_fact_v2_a0ab6baa3a3b92d7fea7e227",
+      "source_record_id": "hmrc.cgt_table8_2026.table8b.ty2024.trusts.taxpayers",
+      "concept": "hmrc.cgt_table8b.residential_property_taxpayers",
+      "measure_id": "taxpayers",
+      "unit": "count",
+      "aggregation": "sum",
+      "entity": {
+        "name": "tax_unit",
+        "role": "taxpayer"
+      },
+      "geography": {
+        "id": "K02000001",
+        "level": "country",
+        "vintage": "current"
+      },
+      "period": {
+        "type": "tax_year",
+        "value": 2024
+      },
+      "period_coverage": {
+        "start_date": "2024-04-06",
+        "end_date": "2025-04-05",
+        "basis": "tax"
+      },
+      "layout": {
+        "record_set_id": "hmrc.cgt_table8_2026.table8b.ty2024",
+        "groupby_dimension": "taxpayer_type",
+        "groupby_value_id": "trusts",
+        "table_record_kind": "detail"
+      },
+      "dimensions": {
+        "channel": "uk_property_service",
+        "taxpayer_type": "trusts"
+      },
+      "source": {
+        "source_name": "hmrc",
+        "source_table": "Capital Gains Tax statistics Table 8: residential property disposals",
+        "source_file": "Table_8_2026_Statistics_on_UK_residential_property.ods",
+        "source_sha256": "fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952",
+        "vintage": "cgt_statistics_2026",
+        "raw_r2_key": "raw/uk/hmrc/hmrc-cgt-residential-property-2026/2026/fefe621cab478ca14b06aaeabe0ac2db95a4912b1b40ac029fbbd5ea3fa34952/Table_8_2026_Statistics_on_UK_residential_property.ods"
+      },
+      "value": 3000
+    }
+  ]
+}

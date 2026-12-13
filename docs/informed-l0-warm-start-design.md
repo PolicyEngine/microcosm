@@ -137,7 +137,7 @@ records cold) — but still refuses on a non-unique key or ambiguous match.
 ### Where it slots into the build
 
 Immediately after the base frame is loaded and **before** target materialization
-(`_materialize_target_frame`), when a selection source is supplied and the mode is
+(`_materialize_target_frame_and_rows`), when a selection source is supplied and the mode is
 `frozen_support`:
 
 ```
@@ -145,7 +145,9 @@ base_frame = _load_frame(base_h5)
 if selection_source is not None and mode == "frozen_support":
     base_frame, selection_report = select_frozen_support(base_frame, selection_source)
 # ... existing immigration/take-up input attach, then materialize on the reduced frame
-target_frame, registry, compilation = _materialize_target_frame(base_frame, ...)
+target_frame, target_rows, registry, compilation = _materialize_target_frame_and_rows(
+    base_frame, ...
+)
 ```
 
 Reducing *before* materialization matches the certified run (`n_candidate = 57,240`,
@@ -192,7 +194,7 @@ identity omission (#326) is orthogonal and not blocking here.
 
 ## Testing (synthetic fixtures + refusal)
 
-Unit tests in `packages/microcosm-build/tests/test_us_warm_start_selection.py`, all
+Unit tests in `packages/microcosm-build/tests/engine_free/us/test_us_warm_start_selection.py`, all
 on tiny synthetic frames (no network, no large H5):
 
 1. **Join maps a clone-aware support** — a base with 2-year × 2-clone records; a

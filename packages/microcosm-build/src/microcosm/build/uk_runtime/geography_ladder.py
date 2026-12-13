@@ -36,8 +36,11 @@ silent partial join on mismatched geography vintages is the failure these
 checks exist to forbid (the #205 lesson).
 
 Column names are policyengine-uk household *inputs* where one exists
-(``region`` is the pre-assigned enum input; the ladder never overwrites it),
-and plain data columns otherwise: policyengine-uk has no OA/LSOA/MSOA/ward/
+(``region`` is the pre-assigned enum input; the ladder never overwrites it;
+``local_authority`` is the enum input the ladder itself writes, resolved from
+the assigned April 2023 ONS code through the pinned names resource, see
+:mod:`microcosm.build.uk_runtime.local_authority_input`, microcosm#953), and
+plain data columns otherwise: policyengine-uk has no OA/LSOA/MSOA/ward/
 constituency/ITL input variable, so those ride as ``*_code`` data columns. The
 exported artifact never carries a formula output — ``country`` recomputes from
 ``region`` in the engine, so it is never persisted (the #34 regression).
@@ -81,13 +84,25 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from microcosm.build.gates import GateResult
+from microcosm.build.uk_runtime.local_authority_input import (
+    UK_LOCAL_AUTHORITY_LADDER_VINTAGE,
+    UK_LOCAL_AUTHORITY_LADDER_VINTAGES,
+    UK_LOCAL_AUTHORITY_VINTAGE,
+    local_authority_consistency_failures,
+    resolve_local_authority_engine_keys,
+)
 from microcosm.build.uk_runtime.rowwise_geography import FRS_REGION_TO_REGION_CODE
+from microcosm.calibrate.geography_constants import (
+    UK_LADDER_NATION_REGION_CODES,
+    UK_REGION_TIER,
+)
 
 #: Derived (lookup-sourced) layers the ladder artifact must carry a vintage
 #: for. ITL2 and ITL1 are structural prefixes of the ITL3 code and share the
@@ -104,14 +119,17 @@ UK_OA_LADDER_DERIVED_LAYERS = (
 )
 
 #: Household spine columns the ladder assignment writes, in write order. Every
-#: name is either a policyengine-uk household input (none finer than ``region``
-#: exists, and ``region`` is pre-assigned, so it is not rewritten) or a plain
-#: ``*_code`` data column carrying an ONS GSS code.
+#: name is either a policyengine-uk household input (``local_authority``, the
+#: enum member name resolved from ``local_authority_code``; ``region`` is
+#: pre-assigned, so it is not rewritten) or a plain ``*_code`` data column
+#: carrying an ONS GSS code. Three of them leave every single-year artifact
+#: under the consumers' names (:data:`UK_EXPORT_AREA_CODE_COLUMNS`).
 UK_GEOGRAPHY_LADDER_COLUMNS = (
     "oa_code",
     "lsoa_code",
     "msoa_code",
     "local_authority_code",
+    "local_authority",
     "ward_code",
     "constituency_code",
     "region_code",
@@ -119,6 +137,54 @@ UK_GEOGRAPHY_LADDER_COLUMNS = (
     "itl2_code",
     "itl1_code",
 )
+
+#: The three area codes consumers read under uk-data's names (microcosm#1114):
+#: policyengine.py's constituency and local-authority filters and impact
+#: outputs, the simulation API's geographic reports and the enhanced FRS all
+#: carry ``constituency_code_oa``, ``la_code_oa`` and ``region_code_oa``. The
+#: graph keeps the ladder names above everywhere in memory (gates, diagnostics,
+#: target compilation, the engine's scratch dataset); the single-year export
+#: boundary (``graph_terminal._tables`` and ``uk_release_export_frame``)
+#: renames these three and only these three, so every artifact carries one
+#: name per code and no alias. The suffix is accurate here: every code derives
+#: from the assigned output area or data zone.
+UK_EXPORT_AREA_CODE_COLUMNS: Mapping[str, str] = MappingProxyType(
+    {
+        "constituency_code": "constituency_code_oa",
+        "local_authority_code": "la_code_oa",
+        "region_code": "region_code_oa",
+    }
+)
+
+
+def export_area_code_columns(household: pd.DataFrame) -> pd.DataFrame:
+    """Rename the three area codes to their consumer names at the export boundary.
+
+    Renames only the ladder columns present, so a table without geography
+    passes unchanged, and refuses a table that already carries
+    a consumer name: a stale ``*_oa`` column riding through would shadow the
+    ladder's own code.
+    """
+
+    stale = [
+        export
+        for export in UK_EXPORT_AREA_CODE_COLUMNS.values()
+        if export in household.columns
+    ]
+    if stale:
+        raise ValueError(
+            "household table already carries consumer area-code column(s) "
+            f"{stale!r}; the export boundary writes them from the ladder columns."
+        )
+    present = {
+        ladder: export
+        for ladder, export in UK_EXPORT_AREA_CODE_COLUMNS.items()
+        if ladder in household.columns
+    }
+    if not present:
+        return household
+    return household.rename(columns=present)
+
 
 #: The nine English regions carry real ``E12`` GSS codes; Wales rides the
 #: ``W92000004`` country code in ONS lookups but the FRS-calibrated region
@@ -142,6 +208,69 @@ UK_ENGLAND_WALES_REGION_CODES = (
 #: summary (London holds roughly 13% of England & Wales household weight, so a
 #: collapse to zero is caught the way the US ladder catches an NYC collapse).
 UK_LONDON_REGION_CODE = "E12000007"
+
+
+def region_tier_by_area(
+    codes: np.ndarray,
+    regions: np.ndarray,
+    *,
+    level: str,
+) -> dict[str, str]:
+    """Map every area id to the one region-tier code its output areas carry.
+
+    The ladder stamps each OA with a region code (``E12`` for England, the
+    nation pseudo-codes elsewhere). The region tier nests constituencies and
+    authorities exactly, so an area whose OAs disagree is a ladder defect and
+    refuses here rather than becoming a cross-grain leg that belongs to two
+    controls (microcosm#905).
+    """
+
+    tier_codes = {code for _, code in UK_REGION_TIER}
+    region_by_area: dict[str, str] = {}
+    for area_id, region in zip(
+        np.asarray(codes).astype(str).tolist(),
+        np.asarray(regions).astype(str).tolist(),
+        strict=True,
+    ):
+        tier = UK_LADDER_NATION_REGION_CODES.get(region, region)
+        if tier not in tier_codes:
+            raise ValueError(
+                f"UK OA ladder {level} area {area_id!r} carries region code "
+                f"{region!r}, which is outside the region tier."
+            )
+        previous = region_by_area.setdefault(area_id, tier)
+        if previous != tier:
+            raise ValueError(
+                f"UK OA ladder {level} area {area_id!r} spans region-tier codes "
+                f"{previous!r} and {tier!r}; the region tier must nest."
+            )
+    return dict(sorted(region_by_area.items()))
+
+
+def uk_area_region_codes(ladder: Any) -> dict[str, str]:
+    """Constituency and local-authority id -> region-tier code, from a ladder.
+
+    The run's own ladder is the authority for the cross-grain legs of the
+    areas it assigned; the packaged crosswalk carries the same mapping for
+    the pinned ladder and is the fallback when no ladder is in hand.
+    """
+
+    mapping: dict[str, str] = {}
+    for level, column in (
+        ("constituency", "constituency_code"),
+        ("local_authority", "local_authority_code"),
+    ):
+        for area_id, tier in region_tier_by_area(
+            getattr(ladder, column), ladder.region_code, level=level
+        ).items():
+            previous = mapping.setdefault(area_id, tier)
+            if previous != tier:
+                raise ValueError(
+                    f"UK OA ladder area {area_id!r} maps to both {previous!r} "
+                    f"and {tier!r} across levels."
+                )
+    return mapping
+
 
 UK_OA_LADDER_SCHEMA_VERSION = 1
 UK_OA_LADDER_KIND = "uk_oa_ladder"
@@ -328,27 +457,19 @@ def load_uk_oa_ladder(path: str | Path) -> UkOaLadder:
     )
 
 
-def assign_uk_geography_ladder(
+def draw_uk_ladder_locations(
     household: pd.DataFrame,
     ladder: UkOaLadder,
     *,
     seed: int = 0,
     expected_constituency_vintage: str | None = None,
     region_column: str = "region",
-) -> pd.DataFrame:
-    """Assign each household one OA and the derived ladder columns.
+) -> np.ndarray:
+    """Draw the atomic locations using the existing sequential two-stage RNG.
 
-    Two seeded draws under the build's seed discipline: a 2024 constituency is
-    sampled within the household's calibrated region proportional to
-    constituency household counts, then an OA is sampled within that
-    constituency proportional to 2021 Census OA population. Every finer and
-    coarser layer then derives from the OA, so the calibrated region marginal
-    is preserved exactly while every grain becomes filterable.
-
-    Requires region assignment to have run first (the FRS carries it). A
-    household region absent from the ladder is an error, never a silent partial
-    join — for an England-&-Wales ladder that is exactly how a Scottish or
-    Northern Irish household is refused until those rungs are pinned.
+    Carries the vintage refusals (constituency on request, local authority
+    always; microcosm#953) so a graph node that draws locations refuses before
+    any derived column is written.
     """
 
     if region_column not in household.columns:
@@ -364,6 +485,18 @@ def assign_uk_geography_ladder(
                 "match the vintage household constituencies were assigned under "
                 f"({expected_constituency_vintage!r})."
             )
+    # The engine input resolves through the April 2023 names resource, so a
+    # ladder rebuilt on another local authority frame refuses by vintage here
+    # rather than surfacing later as off-roster codes (microcosm#953).
+    local_authority_vintage = ladder.layer_vintages["local_authority"]
+    if local_authority_vintage not in UK_LOCAL_AUTHORITY_LADDER_VINTAGES:
+        raise ValueError(
+            f"UK OA ladder local authority vintage {local_authority_vintage!r} "
+            f"is not {UK_LOCAL_AUTHORITY_VINTAGE!r} (or the full-UK composite "
+            f"{UK_LOCAL_AUTHORITY_LADDER_VINTAGE!r}), the vintage of the names "
+            "resource that resolves local_authority; regenerate "
+            "local_authority_names.json for the new roster first."
+        )
 
     region_codes = _validated_household_ladder_region_codes(
         household,
@@ -371,12 +504,35 @@ def assign_uk_geography_ladder(
         region_column=region_column,
     )
 
-    assigned_index = _sample_oa_indices(
+    return _sample_oa_indices(
         region_codes.to_numpy(),
         ladder=ladder,
         seed=seed,
     )
 
+
+def derive_uk_ladder_locations(
+    household: pd.DataFrame,
+    ladder: UkOaLadder,
+    assigned_index: np.ndarray,
+    *,
+    region_column: str = "region",
+) -> pd.DataFrame:
+    """Derive every geography from a validated, already drawn atomic location."""
+
+    assigned_index = np.asarray(assigned_index)
+    if (
+        assigned_index.shape != (len(household),)
+        or assigned_index.dtype.kind not in "iu"
+        or (assigned_index < 0).any()
+        or (assigned_index >= len(ladder)).any()
+    ):
+        raise ValueError("location indices must align with households and the ladder.")
+    region_codes = _validated_household_ladder_region_codes(
+        household,
+        ladder,
+        region_column=region_column,
+    )
     assigned_region = ladder.region_code[assigned_index]
     mismatched = assigned_region != region_codes.to_numpy()
     if mismatched.any():
@@ -401,6 +557,12 @@ def assign_uk_geography_ladder(
     assigned["local_authority_code"] = ladder.local_authority_code[
         assigned_index
     ].astype(object)
+    # The engine's household enum input, fail closed: a code the April 2023
+    # names resource does not carry raises here rather than falling to the
+    # engine default (microcosm#953).
+    assigned["local_authority"] = resolve_local_authority_engine_keys(
+        assigned["local_authority_code"]
+    )
     assigned["ward_code"] = ladder.ward_code[assigned_index].astype(object)
     assigned["constituency_code"] = ladder.constituency_code[assigned_index].astype(
         object
@@ -410,6 +572,44 @@ def assign_uk_geography_ladder(
     assigned["itl2_code"] = _itl_prefix(itl3, width=4)
     assigned["itl1_code"] = _itl_prefix(itl3, width=3)
     return assigned
+
+
+def assign_uk_geography_ladder(
+    household: pd.DataFrame,
+    ladder: UkOaLadder,
+    *,
+    seed: int = 0,
+    expected_constituency_vintage: str | None = None,
+    region_column: str = "region",
+) -> pd.DataFrame:
+    """Assign each household one OA and the derived ladder columns.
+
+    Two seeded draws under the build's seed discipline: a 2024 constituency is
+    sampled within the household's calibrated region proportional to
+    constituency household counts, then an OA is sampled within that
+    constituency proportional to 2021 Census OA population. Every finer and
+    coarser layer then derives from the OA, so the calibrated region marginal
+    is preserved exactly while every grain becomes filterable.
+
+    Requires region assignment to have run first (the FRS carries it). A
+    household region absent from the ladder is an error, never a silent partial
+    join — for an England-&-Wales ladder that is exactly how a Scottish or
+    Northern Irish household is refused until those rungs are pinned.
+    """
+
+    assigned_index = draw_uk_ladder_locations(
+        household,
+        ladder,
+        seed=seed,
+        expected_constituency_vintage=expected_constituency_vintage,
+        region_column=region_column,
+    )
+    return derive_uk_ladder_locations(
+        household,
+        ladder,
+        assigned_index,
+        region_column=region_column,
+    )
 
 
 def expected_uk_ladder_area_support(
@@ -453,10 +653,7 @@ def expected_uk_ladder_area_support(
         region_households = float(constituency_weight.sum())
         for constituency_code, household_count in constituency_weight.items():
             expected_rows = (
-                n_clones
-                * int(n_region)
-                * float(household_count)
-                / region_households
+                n_clones * int(n_region) * float(household_count) / region_households
             )
             constituency_key = str(constituency_code)
             constituency_expected[constituency_key] += expected_rows
@@ -504,9 +701,13 @@ def uk_region_mix(
     """Summarize household row and weight shares by normalized UK region."""
 
     if region_column not in household.columns:
-        raise ValueError(f"household table must contain region column {region_column!r}.")
+        raise ValueError(
+            f"household table must contain region column {region_column!r}."
+        )
     if weight_column not in household.columns:
-        raise ValueError(f"household table must contain weight column {weight_column!r}.")
+        raise ValueError(
+            f"household table must contain weight column {weight_column!r}."
+        )
 
     region_codes = _household_region_codes(
         household[region_column],
@@ -518,7 +719,9 @@ def uk_region_mix(
     if not np.isfinite(weights).all() or (weights < 0).any():
         raise ValueError(f"{weight_column} must be finite and non-negative.")
     if len(weights) == 0:
-        raise ValueError("household table must contain at least one row for region mix.")
+        raise ValueError(
+            "household table must contain at least one row for region mix."
+        )
     total_weight = float(weights.sum())
     if total_weight <= 0:
         raise ValueError(f"{weight_column} must carry positive total weight.")
@@ -554,10 +757,7 @@ def uk_geography_ladder_assignment_summary(
         else np.ones(len(household), dtype=np.float64)
     )
     if len(weights) != len(household):
-        raise ValueError(
-            f"weight_values length {len(weights)} does not match household "
-            f"rows {len(household)}."
-        )
+        raise ValueError("weight_values must give one weight per household row.")
     summary: dict[str, Any] = {
         "applied": applied,
         "household_rows": int(len(household)),
@@ -615,10 +815,7 @@ def uk_geography_ladder_gate(
     details: dict[str, object] = {}
     weights = np.asarray(weight_values, dtype=np.float64)
     if len(weights) != len(household):
-        raise ValueError(
-            f"weight_values length {len(weights)} does not match household "
-            f"rows {len(household)}."
-        )
+        raise ValueError("weight_values must give one weight per household row.")
 
     missing_columns = [
         column
@@ -650,10 +847,12 @@ def uk_geography_ladder_gate(
             [bool(value) and pattern.match(value) is None for value in values]
         )
         if bad.any():
-            failures.append(
-                f"{label}: {int(bad.sum())}/{len(values)} row(s) are not valid "
-                f"GSS codes; examples {sorted(set(values[bad]))[:5]}"
-            )
+            failures.append(f"{label}: some row(s) are not valid GSS codes")
+
+    # The engine input must agree with the code it was resolved from on every
+    # row, and every code must sit on the April 2023 roster; reported, not
+    # raised, so the local battery's rerun of this gate yields a verdict.
+    failures.extend(local_authority_consistency_failures(household))
 
     itl3 = household["itl3_code"].astype(str).to_numpy()
     itl2 = household["itl2_code"].astype(str).to_numpy()
@@ -664,46 +863,33 @@ def uk_geography_ladder_gate(
     ):
         mismatched = values != expected
         if mismatched.any():
-            failures.append(
-                f"{label}: {int(mismatched.sum())}/{len(values)} row(s) disagree "
-                "with the ITL3 prefix"
-            )
+            failures.append(f"{label}: some row(s) disagree with the ITL3 prefix")
 
     region = household["region_code"].astype(str).to_numpy()
     recognised_regions = frozenset(FRS_REGION_TO_REGION_CODE.values())
     unknown_region = np.array([value not in recognised_regions for value in region])
     if unknown_region.any():
-        failures.append(
-            f"region_code: {int(unknown_region.sum())}/{len(region)} row(s) are "
-            "not recognised UK region codes; "
-            f"examples {sorted(set(region[unknown_region]))[:5]}"
-        )
+        failures.append("region_code: some row(s) are not recognised UK region codes")
 
     # Rowwise consistency fence: the assigned region_code must agree with the
     # household's own pre-assigned region enum, so a mislabelled assignment
     # (e.g. Scottish households collapsed into English codes) cannot pass on
     # structural validity alone.
-    declared_codes = _household_region_codes(
-        household[region_column],
-        label=region_column,
-    ).to_numpy()
-    inconsistent = declared_codes != region
-    if inconsistent.any():
-        examples = sorted(
-            {
-                f"{declared}!={assigned}"
-                for declared, assigned in zip(
-                    declared_codes[inconsistent],
-                    region[inconsistent],
-                    strict=True,
-                )
-            }
-        )[:5]
-        failures.append(
-            f"region_code: {int(inconsistent.sum())}/{len(region)} row(s) "
-            "disagree with the household's declared region; "
-            f"examples {examples}"
-        )
+    try:
+        declared_codes = _household_region_codes(
+            household[region_column],
+            label=region_column,
+        ).to_numpy()
+    except ValueError:
+        # The reader's refusal lists the values it cannot read; the gate's
+        # failure names the column alone (C-32, microcosm#931).
+        failures.append(f"{region_column}: some row(s) carry no recognised UK region")
+    else:
+        inconsistent = declared_codes != region
+        if inconsistent.any():
+            failures.append(
+                "region_code: some row(s) disagree with the household's declared region"
+            )
 
     total = float(weights.sum())
     if total <= 0:
@@ -721,8 +907,8 @@ def uk_geography_ladder_gate(
     low, high = london_share_bounds
     if not low <= london_share <= high:
         failures.append(
-            f"London weighted household share {london_share:.4f} outside "
-            f"[{low}, {high}] (the region-collapse regression)"
+            f"London weighted household share outside [{low}, {high}] (the "
+            "region-collapse regression)"
         )
 
     for label, bounds in (
@@ -734,17 +920,14 @@ def uk_geography_ladder_gate(
         details[f"{label}_nonempty_weighted_share"] = share
         low, high = bounds
         if not low <= share <= high:
-            failures.append(
-                f"{label} nonempty weighted share {share:.4f} outside [{low}, {high}]"
-            )
+            failures.append(f"{label} nonempty weighted share outside [{low}, {high}]")
 
     constituency = household["constituency_code"].astype(str).to_numpy()
     constituency_share = float(weights[constituency != ""].sum() / total)
     details["constituency_nonempty_weighted_share"] = constituency_share
     if constituency_share < constituency_min_share:
         failures.append(
-            f"constituency nonempty weighted share {constituency_share:.4f} below "
-            f"{constituency_min_share}"
+            f"constituency nonempty weighted share below {constituency_min_share}"
         )
 
     return GateResult(
@@ -1051,6 +1234,7 @@ __all__ = [
     "GEOGRAPHY_LADDER_ARTIFACT_SHA256_ATTR",
     "GEOGRAPHY_LADDER_VINTAGES_ATTR",
     "UK_ENGLAND_WALES_REGION_CODES",
+    "UK_EXPORT_AREA_CODE_COLUMNS",
     "UK_GEOGRAPHY_LADDER_COLUMNS",
     "UK_LONDON_REGION_CODE",
     "UK_OA_LADDER_DERIVED_LAYERS",
@@ -1063,4 +1247,5 @@ __all__ = [
     "uk_region_mix",
     "uk_geography_ladder_assignment_summary",
     "uk_geography_ladder_gate",
+    "export_area_code_columns",
 ]

@@ -1,12 +1,12 @@
 {
   "compiler_ir_abi": {
-    "sha256": "3f6996bc1d4d187d669c55b525ff3910d6f19dc8ccadff464c4561aeca127f27",
+    "sha256": "8ab93bda574c3e575b98e4a347698512798d3cf90cec896cafe5bd9aa1e6db70",
     "version": 1
   },
   "country": "us",
-  "documentation_sha256": "4b39450dbdb8dafb83c3b627123b8026c6f82c660b66fe76f341a67c4f37c77b",
+  "documentation_sha256": "98e650a491f42ad4515630a971dd8c0398d2ae7e850d68f72d01d0689a1a9e54",
   "field_usage": {
-    "authored_normative_field_count": 32384,
+    "authored_normative_field_count": 33375,
     "claim_count": 49,
     "claims": [
       {
@@ -16,8 +16,8 @@
         "legacy_sinks": [],
         "mode": "front_end_validation",
         "pointer_class": "all",
-        "pointer_count": 98,
-        "pointer_sha256": "cbbda6d2d245f04325c0b5a7b986cb71d24d6e3c81a7a3af1544de7f75be2a1f",
+        "pointer_count": 125,
+        "pointer_sha256": "ee8c13bc1387356a5708e14116aba8693a52ca61be0239e8d214fc3a771f63b6",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/country_package.json",
@@ -33,8 +33,8 @@
         ],
         "mode": "legacy_behavior",
         "pointer_class": "all",
-        "pointer_count": 797,
-        "pointer_sha256": "55c2c0cd2d652216ed35f2d2667f52fe00229eb4336507bef9758397a1e24a17",
+        "pointer_count": 837,
+        "pointer_sha256": "c0e70cb6f5e57af4fb4d4c7ae5730aafd53e7793475e731a7720c3df16269832",
         "rationale": null,
         "relative_sink_prefix": "/battery_contract",
         "source_prefix": "/authored/spec~1battery.yaml",
@@ -108,26 +108,12 @@
         ],
         "mode": "legacy_behavior",
         "pointer_class": "all",
-        "pointer_count": 312,
-        "pointer_sha256": "9bad55b4945af1c4213c510942e7b9d22d104bf75b0d9804e4a183e1656c8393",
+        "pointer_count": 320,
+        "pointer_sha256": "506aa3def1c3e1defecaf82552a3c257fcdacebfcbf51c3eed21856127c490d6",
         "rationale": null,
         "relative_sink_prefix": "/calibration_contract",
         "source_prefix": "/authored/spec~1calibration.yaml",
         "verifier": "legacy"
-      },
-      {
-        "consumer": "typed_closure.metadata_waiver_validation",
-        "generation0_effect": "no_generation0_effect",
-        "id": "catalog_metadata_waivers",
-        "legacy_sinks": [],
-        "mode": "front_end_validation",
-        "pointer_class": "all",
-        "pointer_count": 5,
-        "pointer_sha256": "64182b6be1ea6d95bff345b30a2aa046b6fa7e8ee61a282b225dfa49c28fbfdc",
-        "rationale": null,
-        "relative_sink_prefix": null,
-        "source_prefix": "/authored/spec~1catalogs.yaml/metadata_waivers",
-        "verifier": "catalog_waivers"
       },
       {
         "consumer": "compiler_ir.typed_inventory.columns",
@@ -136,8 +122,8 @@
         "legacy_sinks": [],
         "mode": "compiler_semantic",
         "pointer_class": "all",
-        "pointer_count": 1673,
-        "pointer_sha256": "a983c0d68e980a31bd1ad41e7ef3c0cb3db9a7ee4d73454ae46f81eb6d1bb427",
+        "pointer_count": 1638,
+        "pointer_sha256": "757b8220e32b4477daa819dc61dff54ab901969aee11dc8dd3ae981259f4cd0d",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1catalogs.yaml/columns",
@@ -220,8 +206,8 @@
         ],
         "mode": "legacy_behavior",
         "pointer_class": "all",
-        "pointer_count": 97,
-        "pointer_sha256": "cabaaa3d96c534f5ec37f51811c3f549d0ed20791e2892c868888c0da6d7d80e",
+        "pointer_count": 112,
+        "pointer_sha256": "862d3904944653363176ea1f06141b5987d57c0673c385064d2a47eebd220c8b",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1imputation.yaml/transfer_execution",
@@ -274,8 +260,8 @@
         ],
         "mode": "compiler_semantic",
         "pointer_class": "all",
-        "pointer_count": 24488,
-        "pointer_sha256": "6382a3ed07016414c31462b8bedb24590d92b792405a89c927d85fa1bd2a8347",
+        "pointer_count": 24764,
+        "pointer_sha256": "94bc46ccf849d975e7b792b486729cb3be16faa62d61fea7cd0663c31edca421",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1imputation.yaml/producer_graph",
@@ -334,8 +320,8 @@
         ],
         "mode": "legacy_behavior",
         "pointer_class": "family_execution",
-        "pointer_count": 1769,
-        "pointer_sha256": "cd395f41c1cc425c734dc344607de043f3506b4ec2e727a29130fc4304f351e3",
+        "pointer_count": 1793,
+        "pointer_sha256": "7c2ec9f0181be8bafa3c124062166a18b9187745386c5f5fdd487e6182afd4ec",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1imputation.yaml/families",
@@ -435,8 +421,8 @@
         "legacy_sinks": [],
         "mode": "identity_only",
         "pointer_class": "all",
-        "pointer_count": 87,
-        "pointer_sha256": "a1e8d271197566eb3cf23b309156c2efb563ae10fe21968a3cfe9b9d827da2db",
+        "pointer_count": 88,
+        "pointer_sha256": "b2d4f50fdcc8bfc38646754114fab2df2f67cb1b6dd902ba707e4785d594b3d7",
         "rationale": "selection is a compiled F1 contract; constants_adapter must not change generation-0 selection behavior in F0",
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1selection.yaml",
@@ -514,8 +500,8 @@
         ],
         "mode": "legacy_behavior",
         "pointer_class": "all",
-        "pointer_count": 1702,
-        "pointer_sha256": "be3e24b53955b9dabccfc7e779212b1e97daf0c0992be3c183e391bf695ed4ee",
+        "pointer_count": 1992,
+        "pointer_sha256": "936cd28382d12cdd9064488218742cbb41a1c5d7544aed1b4d0eabd22963dae6",
         "rationale": null,
         "relative_sink_prefix": "/source_manifest/stages",
         "source_prefix": "/authored/spec~1sources.yaml/stages",
@@ -530,8 +516,8 @@
         ],
         "mode": "legacy_behavior",
         "pointer_class": "all",
-        "pointer_count": 88,
-        "pointer_sha256": "ae011455154bae0df3913ca9a056058a909d913439b292cb46c11f63c7d0d9a3",
+        "pointer_count": 148,
+        "pointer_sha256": "0096fbfaa213bed8205f3fed547ff5ff273d76795bd3fdb75dbe0b115620e0ae",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1spine.yaml/pipeline_contract",
@@ -544,8 +530,8 @@
         "legacy_sinks": [],
         "mode": "compiler_semantic",
         "pointer_class": "all",
-        "pointer_count": 277,
-        "pointer_sha256": "dfa7ae701f62f7b1f06954798d29cfba3fc53a0be21e1751646d1f5bafd6071f",
+        "pointer_count": 274,
+        "pointer_sha256": "c6dd19d9771980689b32fad15b4d71aff7f2cfedac0cad178ede83c9e70b3ef2",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1spine.yaml/seed_site_bindings",
@@ -691,12 +677,26 @@
         ],
         "mode": "legacy_behavior",
         "pointer_class": "all",
-        "pointer_count": 328,
-        "pointer_sha256": "d53096196db4c34da260cce2f35af8e7ba67f978448656c602ee5e17529dc4e0",
+        "pointer_count": 404,
+        "pointer_sha256": "3706fdf207bed33d91da6120c0d22026b6084cad50ae26d48a9853d32a083736",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1take_up.yaml",
         "verifier": "legacy"
+      },
+      {
+        "consumer": "country_spec.declared_target_sets.us_runtime_target_sets",
+        "generation0_effect": "no_generation0_effect",
+        "id": "target_sets",
+        "legacy_sinks": [],
+        "mode": "front_end_validation",
+        "pointer_class": "all",
+        "pointer_count": 209,
+        "pointer_sha256": "8b1112ac316449dccd6ef407615c08a1458cc2e4f0a5996ef766f245e6234289",
+        "rationale": null,
+        "relative_sink_prefix": null,
+        "source_prefix": "/authored/spec~1target_sets.yaml",
+        "verifier": "target_sets"
       },
       {
         "consumer": "resolver.vintage_authorities",
@@ -705,8 +705,8 @@
         "legacy_sinks": [],
         "mode": "compiler_semantic",
         "pointer_class": "all",
-        "pointer_count": 112,
-        "pointer_sha256": "c69a923e893fde8a929ca087d29ded607fa9c04fd14a39d0a401ad1db845e6de",
+        "pointer_count": 120,
+        "pointer_sha256": "825b4ab09602353fc4d6c24b6f7654f7582502c7acf963b7ff6c117b07208eb4",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1vintages.yaml",
@@ -722,8 +722,8 @@
         ],
         "mode": "legacy_behavior",
         "pointer_class": "all",
-        "pointer_count": 8606,
-        "pointer_sha256": "3f20975597d93f7313583a944eeb9d6437651c4ff20e67628bf6bf4c5aa9f004",
+        "pointer_count": 17784,
+        "pointer_sha256": "0bea839dfcdbdb66e8f4652fa8d7488bd5a9beeafd170c392f72825e99dbfffc",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/resolved/generated_authorities",
@@ -736,8 +736,8 @@
         "legacy_sinks": [],
         "mode": "compiler_semantic",
         "pointer_class": "all",
-        "pointer_count": 826,
-        "pointer_sha256": "7ff2d5d1c2fd8026d17a57244f969dc0e9625a9e47304b693ad15df329041282",
+        "pointer_count": 814,
+        "pointer_sha256": "3edea89ca44c62e2b59e5bd7fee8d42798f65b7e2e96f146047a2cc257222270",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/resolved/seed_protocol",
@@ -750,8 +750,8 @@
         "legacy_sinks": [],
         "mode": "compiler_semantic",
         "pointer_class": "all",
-        "pointer_count": 277,
-        "pointer_sha256": "368fc19a8f07c4abf38ebcf2fbc4414d33c403c0f1f9881c2d2e3f5d6160feb6",
+        "pointer_count": 274,
+        "pointer_sha256": "e528f7bb3b4f5768e52c990659e6039043c2dd8e916482f52618b2eaafdac422",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/resolved/seed_site_bindings",
@@ -764,34 +764,34 @@
         "legacy_sinks": [],
         "mode": "compiler_semantic",
         "pointer_class": "all",
-        "pointer_count": 63,
-        "pointer_sha256": "5f2edfe9826e1200e2b8706780c9f53b7c61f01aad8cab5907f08c37a0b1ead2",
+        "pointer_count": 67,
+        "pointer_sha256": "3f49902e745368ce8df0ad338a1697b76fd3299d35959977d36a8c09690ffb10",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/resolved/vintage_authorities",
         "verifier": "vintages"
       }
     ],
-    "configuration_field_count": 42156,
-    "consumed_field_count": 42156,
+    "configuration_field_count": 52314,
+    "consumed_field_count": 52314,
     "generation0_effect_counts": {
-      "legacy_behavior": 38476,
-      "no_generation0_effect": 3680
+      "legacy_behavior": 48443,
+      "no_generation0_effect": 3871
     },
     "mode_counts": {
-      "compiler_semantic": 27717,
-      "front_end_validation": 348,
-      "identity_only": 103,
-      "legacy_behavior": 13988
+      "compiler_semantic": 27952,
+      "front_end_validation": 579,
+      "identity_only": 104,
+      "legacy_behavior": 23679
     },
     "multiple_primary_use_field_count": 0,
-    "pointer_inventory_sha256": "2c0423a08dc16bf5f142134804a1a6545f887e32ca5c991c856a2f8bcfaea0f0",
-    "resolved_binding_field_count": 9772,
+    "pointer_inventory_sha256": "e9a45bfa575e1bf65004963a6cf5c12008367b05aba64d73c117938fe6e78759",
+    "resolved_binding_field_count": 18939,
     "unused_field_count": 0
   },
   "inventory_coverage": {
     "compiler_ir_abi": {
-      "sha256": "3f6996bc1d4d187d669c55b525ff3910d6f19dc8ccadff464c4561aeca127f27",
+      "sha256": "8ab93bda574c3e575b98e4a347698512798d3cf90cec896cafe5bd9aa1e6db70",
       "version": 1
     },
     "country": "us",
@@ -799,36 +799,36 @@
       "adapter_surfaces": 13,
       "authority_components": 9,
       "early_families": 13,
-      "early_targets": 48,
+      "early_targets": 50,
       "itemization_batches": 5,
-      "itemization_targets": 37,
+      "itemization_targets": 39,
       "late_groups": 19,
-      "late_targets": 70,
+      "late_targets": 71,
       "ownership_rows": 18,
       "primary_effective_predictor_tuples": 65,
       "primary_families": 1,
       "primary_targets": 65,
       "producer_authored_outputs": 92,
-      "producer_compiled_outputs": 227,
-      "producer_inputs": 2744,
+      "producer_compiled_outputs": 228,
+      "producer_inputs": 2767,
       "producer_nodes": 38,
       "producer_virtual_resources": 75,
       "release_rungs": 5,
-      "resolved_references": 334,
-      "seed_owner_bindings": 112,
+      "resolved_references": 351,
+      "seed_owner_bindings": 111,
       "seed_owner_rows": 54,
-      "seed_sites": 53,
+      "seed_sites": 52,
       "seed_streams": 14,
       "source_operators": 16,
-      "source_stages": 37,
+      "source_stages": 38,
       "stacked_checkpoint_full_components": 13,
-      "stacked_checkpoint_pool_code_components": 19,
+      "stacked_checkpoint_pool_code_components": 20,
       "stacked_checkpoint_static_components": 10,
-      "tail_control_fields": 934,
-      "take_up_pipeline_steps": 28,
-      "take_up_programs": 17,
+      "tail_control_fields": 939,
+      "take_up_pipeline_steps": 37,
+      "take_up_programs": 24,
       "typed_artifacts": 84,
-      "typed_columns": 176,
+      "typed_columns": 182,
       "typed_entities": 8,
       "typed_scopes": 7
     },
@@ -917,13 +917,13 @@
           "legacy_adapter.stacked_checkpoint_static_components"
         ],
         "expected": {
-          "sha256": "ac92829c88a1a4fb6460d61190918d5d99c6c377fc8dd8f62f02b332d09bf59c",
-          "terminal_fields": 934
+          "sha256": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
+          "terminal_fields": 939
         },
         "failures": [],
         "observed": {
-          "sha256": "ac92829c88a1a4fb6460d61190918d5d99c6c377fc8dd8f62f02b332d09bf59c",
-          "terminal_fields": 934
+          "sha256": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
+          "terminal_fields": 939
         },
         "status": "covered"
       },
@@ -965,14 +965,14 @@
         ],
         "expected": {
           "families": 13,
-          "sha256": "4aa9f736fd76e83955477ad1667e58f48f264783f05bdc7f0102cd32d61323bd",
-          "targets": 48
+          "sha256": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
+          "targets": 50
         },
         "failures": [],
         "observed": {
           "families": 13,
-          "families_sha256": "4aa9f736fd76e83955477ad1667e58f48f264783f05bdc7f0102cd32d61323bd",
-          "targets": 48
+          "families_sha256": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
+          "targets": 50
         },
         "status": "covered"
       },
@@ -992,7 +992,7 @@
         "expected": "complete ordered early family and transfer authority projections",
         "failures": [],
         "observed": {
-          "families_sha256": "4aa9f736fd76e83955477ad1667e58f48f264783f05bdc7f0102cd32d61323bd"
+          "families_sha256": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed"
         },
         "status": "covered"
       },
@@ -1010,11 +1010,11 @@
           "legacy_adapter.stacked_checkpoint_static_components"
         ],
         "expected": {
-          "sha256": "1c31f9868f7884347cc19cf1ff65da43f950b9114941a715bab168246db414a7"
+          "sha256": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358"
         },
         "failures": [],
         "observed": {
-          "sha256": "1c31f9868f7884347cc19cf1ff65da43f950b9114941a715bab168246db414a7"
+          "sha256": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358"
         },
         "status": "covered"
       },
@@ -1036,10 +1036,10 @@
             8,
             8,
             8,
-            5
+            7
           ],
           "batches": 5,
-          "targets": 37
+          "targets": 39
         },
         "failures": [],
         "observed": {
@@ -1048,7 +1048,7 @@
             8,
             8,
             8,
-            5
+            7
           ],
           "ids": [
             "late/person/puf_tax_itemization__batch_1",
@@ -1074,11 +1074,11 @@
           "legacy_adapter.stacked_checkpoint_static_components"
         ],
         "expected": {
-          "schedule_sha256": "e59c019d3d454eac99ac0ac209b6c5b6faaf9bdfcaeee18c36a25be19bf7da2f"
+          "schedule_sha256": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708"
         },
         "failures": [],
         "observed": {
-          "schedule_sha256": "e59c019d3d454eac99ac0ac209b6c5b6faaf9bdfcaeee18c36a25be19bf7da2f"
+          "schedule_sha256": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708"
         },
         "status": "covered"
       },
@@ -1096,14 +1096,14 @@
         ],
         "expected": {
           "groups": 19,
-          "sha256": "d91f9ff0eb52f43e7b6eed3d5c58c37abe1620c3a11021da15dae9c10e16d382",
-          "targets": 70
+          "sha256": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
+          "targets": 71
         },
         "failures": [],
         "observed": {
           "groups": 19,
-          "sha256": "d91f9ff0eb52f43e7b6eed3d5c58c37abe1620c3a11021da15dae9c10e16d382",
-          "targets": 70
+          "sha256": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
+          "targets": 71
         },
         "status": "covered"
       },
@@ -1224,12 +1224,12 @@
           "legacy_adapter.imputation.primary_qrf"
         ],
         "expected": {
-          "sha256": "987b501c695e31f45521c4a178528f75ab3df22c09bc407b182213b2de99ee57",
+          "sha256": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
           "tuples": 65
         },
         "failures": [],
         "observed": {
-          "sha256": "987b501c695e31f45521c4a178528f75ab3df22c09bc407b182213b2de99ee57",
+          "sha256": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
           "tuples": 65
         },
         "status": "covered"
@@ -1250,14 +1250,14 @@
         "expected": {
           "edges": 71,
           "nodes": 38,
-          "schedule_sha256": "e59c019d3d454eac99ac0ac209b6c5b6faaf9bdfcaeee18c36a25be19bf7da2f",
+          "schedule_sha256": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
           "waves": 6
         },
         "failures": [],
         "observed": {
           "edges": 71,
           "nodes": 38,
-          "schedule_sha256": "e59c019d3d454eac99ac0ac209b6c5b6faaf9bdfcaeee18c36a25be19bf7da2f",
+          "schedule_sha256": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
           "waves": 6
         },
         "status": "covered"
@@ -1275,11 +1275,11 @@
         ],
         "expected": {
           "relation": "source rows preserved exactly",
-          "rows": 2744
+          "rows": 2767
         },
         "failures": [],
         "observed": {
-          "rows": 2744
+          "rows": 2767
         },
         "status": "covered"
       },
@@ -1298,13 +1298,13 @@
         ],
         "expected": {
           "authored_rows": 92,
-          "compiled_rows": 227,
+          "compiled_rows": 228,
           "relation": "typed closure exact"
         },
         "failures": [],
         "observed": {
           "authored_rows": 92,
-          "compiled_rows": 227
+          "compiled_rows": 228
         },
         "status": "covered"
       },
@@ -1338,12 +1338,12 @@
         ],
         "expected": {
           "nodes": 38,
-          "sha256": "40cd51ffdfe2e9d9d08d48c08e8ded9de1e4b134783bab05c4abc6ad5c72ca1e"
+          "sha256": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a"
         },
         "failures": [],
         "observed": {
           "nodes": 38,
-          "sha256": "40cd51ffdfe2e9d9d08d48c08e8ded9de1e4b134783bab05c4abc6ad5c72ca1e"
+          "sha256": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a"
         },
         "status": "covered"
       },
@@ -1361,12 +1361,12 @@
         ],
         "expected": {
           "producer_count": 38,
-          "sha256": "b2b7dbd64db211088e85c94ad6ca1b942cb5e45683eb8c34ba9b664b5de64624"
+          "sha256": "c68a441dfdcd1d2ae222ef1928681b4ad057101e74e23eba365c528788b0461e"
         },
         "failures": [],
         "observed": {
           "producer_count": 38,
-          "sha256": "b2b7dbd64db211088e85c94ad6ca1b942cb5e45683eb8c34ba9b664b5de64624"
+          "sha256": "c68a441dfdcd1d2ae222ef1928681b4ad057101e74e23eba365c528788b0461e"
         },
         "status": "covered"
       },
@@ -1533,7 +1533,7 @@
         "expected": {
           "groups": 12,
           "partition": "disjoint and exhaustive",
-          "sites": 53
+          "sites": 52
         },
         "failures": [],
         "observed": {
@@ -1545,7 +1545,6 @@
             "blake2b_stable_draws": [
               "source_aca_assignment",
               "source_count_calibration",
-              "source_joint_count_calibration",
               "snap_take_up_assignment",
               "pregnancy_assignment",
               "wic_claim_assignment",
@@ -1616,7 +1615,7 @@
               "sipp_tip_training_cap"
             ]
           },
-          "sites": 53
+          "sites": 52
         },
         "status": "covered"
       },
@@ -1656,13 +1655,13 @@
           "compiler_ir.node_slices"
         ],
         "expected": {
-          "map_sha256": "20058e544f6034cee2e76d3b864cf86b6230c8dce042931dfe9247d8ac1329c4",
-          "protocol_sha256": "553d5e0bd5afa93146dfbf8dca684926ee773dbfc89a559434528af5b4eb1d97"
+          "map_sha256": "cc310e7940101daf898b7d4f679fa2ae5f87687b6e58d5738b0dd863ce5c23a6",
+          "protocol_sha256": "5059af0c9a6658bc53078cf5fec16d99ceb2f252629eef865f25b3e345aa37b5"
         },
         "failures": [],
         "observed": {
-          "map_sha256": "20058e544f6034cee2e76d3b864cf86b6230c8dce042931dfe9247d8ac1329c4",
-          "protocol_sha256": "553d5e0bd5afa93146dfbf8dca684926ee773dbfc89a559434528af5b4eb1d97"
+          "map_sha256": "cc310e7940101daf898b7d4f679fa2ae5f87687b6e58d5738b0dd863ce5c23a6",
+          "protocol_sha256": "5059af0c9a6658bc53078cf5fec16d99ceb2f252629eef865f25b3e345aa37b5"
         },
         "status": "covered"
       },
@@ -1677,8 +1676,8 @@
           "compiler_ir.seed_stream_map"
         ],
         "expected": {
-          "implementation_sha256": "553d5e0bd5afa93146dfbf8dca684926ee773dbfc89a559434528af5b4eb1d97",
-          "protocol": "legacy-v1",
+          "implementation_sha256": "5059af0c9a6658bc53078cf5fec16d99ceb2f252629eef865f25b3e345aa37b5",
+          "protocol": "legacy-v1.1",
           "streams": [
             "build_model",
             "calibration",
@@ -1698,8 +1697,8 @@
         },
         "failures": [],
         "observed": {
-          "implementation_sha256": "553d5e0bd5afa93146dfbf8dca684926ee773dbfc89a559434528af5b4eb1d97",
-          "protocol": "legacy-v1",
+          "implementation_sha256": "5059af0c9a6658bc53078cf5fec16d99ceb2f252629eef865f25b3e345aa37b5",
+          "protocol": "legacy-v1.1",
           "streams": [
             "build_model",
             "calibration",
@@ -1732,12 +1731,12 @@
         ],
         "expected": {
           "relation": "all site fields preserved exactly",
-          "sites": 53
+          "sites": 52
         },
         "failures": [],
         "observed": {
-          "sha256": "a0366cd518f42a240b589af3ef6580aac44ad7ed70969bcc669b365d315146ab",
-          "sites": 53
+          "sha256": "55e1552f8412e01d145465010c39887380f61f9a300a0e2d114a1ae07a6c25e2",
+          "sites": 52
         },
         "status": "covered"
       },
@@ -1752,12 +1751,12 @@
           "compiler_ir.seed_stream_map.sites.owners"
         ],
         "expected": {
-          "bindings": 112,
-          "coverage": "all 53 sites"
+          "bindings": 111,
+          "coverage": "all 52 sites"
         },
         "failures": [],
         "observed": {
-          "bindings": 112
+          "bindings": 111
         },
         "status": "covered"
       },
@@ -1775,13 +1774,13 @@
           "legacy_adapter.imputation.late_producer_resource_semantics"
         ],
         "expected": {
-          "sha256": "cd5ba8924d64da5425ee14cca82a774e3f4b2bb5aabe06df291cc3cc457287a9",
-          "stages": 37
+          "sha256": "d1f361305e1ee562eb861c4ddb61deb7a6a2ddd3673096f1f3add642141adafb",
+          "stages": 38
         },
         "failures": [],
         "observed": {
-          "sha256": "cd5ba8924d64da5425ee14cca82a774e3f4b2bb5aabe06df291cc3cc457287a9",
-          "stages": 37
+          "sha256": "d1f361305e1ee562eb861c4ddb61deb7a6a2ddd3673096f1f3add642141adafb",
+          "stages": 38
         },
         "status": "covered"
       },
@@ -1840,11 +1839,11 @@
           "legacy_adapter.stacked_checkpoint_static_components"
         ],
         "expected": {
-          "sha256": "9d4a9672a0f03039b1fe874b9fe21ed575be0d29f14afc396d03cdf5c809bdd2"
+          "sha256": "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8"
         },
         "failures": [],
         "observed": {
-          "sha256": "9d4a9672a0f03039b1fe874b9fe21ed575be0d29f14afc396d03cdf5c809bdd2"
+          "sha256": "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8"
         },
         "status": "covered"
       },
@@ -1887,7 +1886,7 @@
             "alpha",
             "zeta"
           ],
-          "sha256": "7176664c34039def5f43281a7735f792fe43de4ef0a6e7ca18f53d812b412d15"
+          "sha256": "a7a8b93e626b4ad2ee23f2998e0d6ada3c458719e76ded287e7e793af91e1ac2"
         },
         "failures": [],
         "observed": {
@@ -1911,7 +1910,7 @@
             "alpha",
             "zeta"
           ],
-          "sha256": "7176664c34039def5f43281a7735f792fe43de4ef0a6e7ca18f53d812b412d15"
+          "sha256": "a7a8b93e626b4ad2ee23f2998e0d6ada3c458719e76ded287e7e793af91e1ac2"
         },
         "status": "covered"
       },
@@ -1931,6 +1930,7 @@
         ],
         "expected": {
           "field_names": [
+            "acs_bedroom_contract",
             "acs_pums_earnings_universe_contract",
             "acs_transfer_max_targets_per_fit",
             "acs_transfer_n_estimators",
@@ -1955,6 +1955,7 @@
         "failures": [],
         "observed": {
           "field_names": [
+            "acs_bedroom_contract",
             "acs_pums_earnings_universe_contract",
             "acs_transfer_max_targets_per_fit",
             "acs_transfer_n_estimators",
@@ -1975,7 +1976,7 @@
             "take_up_contract",
             "us_qbi_reconciliation_contract"
           ],
-          "sha256": "f22487c266bd24aba91ed526eed29d612875e4e78f7b4bdd93e10c9888801ecf"
+          "sha256": "937f2207d2b01890edbd2a2457b03eab5be260dd015bd62b95c598f2bed4d9cb"
         },
         "status": "covered"
       },
@@ -2045,7 +2046,7 @@
             "congressional_district_vintage_crosswalk",
             "puma_ladder"
           ],
-          "sha256": "f49425ca8734ac559c73cf44f6458d86d3162a48956b98a27e6e758959361585",
+          "sha256": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
           "target_vintage": "119th_congress"
         },
         "failures": [],
@@ -2054,7 +2055,7 @@
             "congressional_district_vintage_crosswalk",
             "puma_ladder"
           ],
-          "sha256": "f49425ca8734ac559c73cf44f6458d86d3162a48956b98a27e6e758959361585",
+          "sha256": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
           "target_vintage": "119th_congress"
         },
         "status": "covered"
@@ -2071,11 +2072,11 @@
           "legacy_adapter.stacked_checkpoint_static_components"
         ],
         "expected": {
-          "resource_sha256": "fa186daea0f8dd641cc470e41d1a2953f887d45282ec990201298f47bedf8d4d"
+          "resource_sha256": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab"
         },
         "failures": [],
         "observed": {
-          "resource_sha256": "fa186daea0f8dd641cc470e41d1a2953f887d45282ec990201298f47bedf8d4d"
+          "resource_sha256": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab"
         },
         "status": "covered"
       },
@@ -2094,17 +2095,17 @@
           "legacy_adapter.take_up_contract"
         ],
         "expected": {
-          "sha256": "fa186daea0f8dd641cc470e41d1a2953f887d45282ec990201298f47bedf8d4d"
+          "sha256": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab"
         },
         "failures": [],
         "observed": {
-          "sha256": "fa186daea0f8dd641cc470e41d1a2953f887d45282ec990201298f47bedf8d4d"
+          "sha256": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab"
         },
         "status": "covered"
       },
       "take_up_pipeline_steps_exact": {
         "bundle_home_match_counts": {
-          "/take_up/programs/*/pipeline": 16,
+          "/take_up/programs/*/pipeline": 23,
           "/take_up/programs/*/segments": 1
         },
         "bundle_homes": [
@@ -2119,11 +2120,19 @@
             "aca": [
               "measured_map",
               "assignment",
+              "assignment",
               "count_calibration",
-              "count_calibration",
+              "assignment",
               "assignment",
               "assignment",
               "count_calibration"
+            ],
+            "aca_unsubsidized": [
+              "assignment",
+              "count_calibration"
+            ],
+            "ak_permanent_fund_dividend": [
+              "engine_default"
             ],
             "basic_health_program": [
               "engine_default"
@@ -2135,6 +2144,9 @@
               "engine_default"
             ],
             "co_premium_assistance": [
+              "engine_default"
+            ],
+            "csfp": [
               "engine_default"
             ],
             "dc_ptc": [
@@ -2160,7 +2172,19 @@
             "medicare": [
               "measured_map"
             ],
+            "medicare_part_d": [
+              "engine_default"
+            ],
             "nm_premium_assistance": [
+              "engine_default"
+            ],
+            "nm_puente_health": [
+              "engine_default"
+            ],
+            "ri_rimap": [
+              "engine_default"
+            ],
+            "school_meals": [
               "engine_default"
             ],
             "snap": [
@@ -2179,7 +2203,7 @@
               "probability_seed"
             ]
           },
-          "steps": 28
+          "steps": 32
         },
         "failures": [],
         "observed": {
@@ -2187,11 +2211,19 @@
             "aca": [
               "measured_map",
               "assignment",
+              "assignment",
               "count_calibration",
-              "count_calibration",
+              "assignment",
               "assignment",
               "assignment",
               "count_calibration"
+            ],
+            "aca_unsubsidized": [
+              "assignment",
+              "count_calibration"
+            ],
+            "ak_permanent_fund_dividend": [
+              "engine_default"
             ],
             "basic_health_program": [
               "engine_default"
@@ -2203,6 +2235,9 @@
               "engine_default"
             ],
             "co_premium_assistance": [
+              "engine_default"
+            ],
+            "csfp": [
               "engine_default"
             ],
             "dc_ptc": [
@@ -2228,7 +2263,19 @@
             "medicare": [
               "measured_map"
             ],
+            "medicare_part_d": [
+              "engine_default"
+            ],
             "nm_premium_assistance": [
+              "engine_default"
+            ],
+            "nm_puente_health": [
+              "engine_default"
+            ],
+            "ri_rimap": [
+              "engine_default"
+            ],
+            "school_meals": [
               "engine_default"
             ],
             "snap": [
@@ -2247,7 +2294,7 @@
               "probability_seed"
             ]
           },
-          "steps": 28
+          "steps": 37
         },
         "status": "covered"
       },
@@ -2269,13 +2316,29 @@
               [
                 "measured_map",
                 "assignment",
+                "assignment",
                 "count_calibration",
-                "count_calibration",
+                "assignment",
                 "assignment",
                 "assignment",
                 "count_calibration"
               ],
               "out_of_scope"
+            ],
+            "aca_unsubsidized": [
+              "modeled",
+              [
+                "assignment",
+                "count_calibration"
+              ],
+              "count_calibrated"
+            ],
+            "ak_permanent_fund_dividend": [
+              "engine",
+              [
+                "engine_default"
+              ],
+              "rate_unsourced"
             ],
             "basic_health_program": [
               "engine",
@@ -2299,6 +2362,13 @@
               "rate_unsourced"
             ],
             "co_premium_assistance": [
+              "engine",
+              [
+                "engine_default"
+              ],
+              "rate_unsourced"
+            ],
+            "csfp": [
               "engine",
               [
                 "engine_default"
@@ -2356,7 +2426,35 @@
               ],
               "out_of_scope"
             ],
+            "medicare_part_d": [
+              "engine",
+              [
+                "engine_default"
+              ],
+              "rate_unsourced"
+            ],
             "nm_premium_assistance": [
+              "engine",
+              [
+                "engine_default"
+              ],
+              "rate_unsourced"
+            ],
+            "nm_puente_health": [
+              "engine",
+              [
+                "engine_default"
+              ],
+              "model_simulated"
+            ],
+            "ri_rimap": [
+              "engine",
+              [
+                "engine_default"
+              ],
+              "model_simulated"
+            ],
+            "school_meals": [
               "engine",
               [
                 "engine_default"
@@ -2404,13 +2502,29 @@
               [
                 "measured_map",
                 "assignment",
+                "assignment",
                 "count_calibration",
-                "count_calibration",
+                "assignment",
                 "assignment",
                 "assignment",
                 "count_calibration"
               ],
               "out_of_scope"
+            ],
+            "aca_unsubsidized": [
+              "modeled",
+              [
+                "assignment",
+                "count_calibration"
+              ],
+              "count_calibrated"
+            ],
+            "ak_permanent_fund_dividend": [
+              "engine",
+              [
+                "engine_default"
+              ],
+              "rate_unsourced"
             ],
             "basic_health_program": [
               "engine",
@@ -2434,6 +2548,13 @@
               "rate_unsourced"
             ],
             "co_premium_assistance": [
+              "engine",
+              [
+                "engine_default"
+              ],
+              "rate_unsourced"
+            ],
+            "csfp": [
               "engine",
               [
                 "engine_default"
@@ -2491,7 +2612,35 @@
               ],
               "out_of_scope"
             ],
+            "medicare_part_d": [
+              "engine",
+              [
+                "engine_default"
+              ],
+              "rate_unsourced"
+            ],
             "nm_premium_assistance": [
+              "engine",
+              [
+                "engine_default"
+              ],
+              "rate_unsourced"
+            ],
+            "nm_puente_health": [
+              "engine",
+              [
+                "engine_default"
+              ],
+              "model_simulated"
+            ],
+            "ri_rimap": [
+              "engine",
+              [
+                "engine_default"
+              ],
+              "model_simulated"
+            ],
+            "school_meals": [
               "engine",
               [
                 "engine_default"
@@ -2552,16 +2701,23 @@
             "chip",
             "basic_health_program",
             "medicare",
+            "medicare_part_d",
             "ssi",
             "dc_ptc",
             "head_start",
             "early_head_start",
             "housing_assistance",
             "wic",
+            "csfp",
+            "school_meals",
             "aca",
+            "aca_unsubsidized",
             "ca_premium_subsidy",
             "co_premium_assistance",
-            "nm_premium_assistance"
+            "nm_premium_assistance",
+            "nm_puente_health",
+            "ri_rimap",
+            "ak_permanent_fund_dividend"
           ]
         },
         "failures": [],
@@ -2574,16 +2730,23 @@
             "chip",
             "basic_health_program",
             "medicare",
+            "medicare_part_d",
             "ssi",
             "dc_ptc",
             "head_start",
             "early_head_start",
             "housing_assistance",
             "wic",
+            "csfp",
+            "school_meals",
             "aca",
+            "aca_unsubsidized",
             "ca_premium_subsidy",
             "co_premium_assistance",
-            "nm_premium_assistance"
+            "nm_premium_assistance",
+            "nm_puente_health",
+            "ri_rimap",
+            "ak_permanent_fund_dividend"
           ]
         },
         "status": "covered"
@@ -2599,7 +2762,7 @@
       "country": "us",
       "schema_id": "country_spec",
       "schema_version": 1,
-      "spec_sha256": "1eeca53aa80da949a292fbd8cb0afefde95c68888ed35f3f477f3c962e6bc644"
+      "spec_sha256": "28baf10c60acc2827f80c729343b966189aa222df32b220cbd9d0399700ebd18"
     }
   },
   "report_schema_version": 3,
@@ -2609,7 +2772,7 @@
     "country": "us",
     "schema_id": "country_spec",
     "schema_version": 1,
-    "spec_sha256": "1eeca53aa80da949a292fbd8cb0afefde95c68888ed35f3f477f3c962e6bc644"
+    "spec_sha256": "28baf10c60acc2827f80c729343b966189aa222df32b220cbd9d0399700ebd18"
   },
   "status": "pass"
 }

@@ -29,16 +29,19 @@ import argparse
 import ast
 import fnmatch
 import json
+import os
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-#: The acceptance files, as a git pathspec. Flat by repo convention.
-SUITE_GLOB = "packages/microcosm-graph/tests/test_acceptance_*.py"
+#: The acceptance files across their directory-defined execution environments.
+SUITE_ROOT = Path("packages/microcosm-graph/tests")
+SUITE_PATTERN = "test_acceptance_*.py"
 
 #: The charter these markers are scored against.
 CHARTER = "docs/graph-acceptance.md"
@@ -495,19 +498,52 @@ def charter_ids(text: str) -> tuple[str, ...]:
     return tuple(ids)
 
 
+@cache
+def _git_repository_variables() -> frozenset[str]:
+    """Cache Git's list of names, never the caller's environment."""
+    listed = subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    # Match test_support.git_isolation without importing it: the tool also
+    # runs as a standalone script. Keep git -c options across repositories.
+    carriers = {"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+    return (frozenset(listed) - carriers) | {"GIT_QUARANTINE_PATH"}
+
+
+def _git_environment() -> dict[str, str]:
+    """Keep a hook's GIT_DIR and other repository settings from overriding ROOT."""
+    env = os.environ.copy()
+    try:
+        local = _git_repository_variables()
+    except (OSError, subprocess.CalledProcessError):
+        return env
+    for name in local:
+        env.pop(name, None)
+    return env
+
+
 def suite_files() -> tuple[str, ...]:
     """Tracked acceptance files, plus any not yet added to the index."""
     result = subprocess.run(
-        ["git", "ls-files", "--", SUITE_GLOB],
+        ["git", "ls-files", "--", str(SUITE_ROOT)],
         cwd=ROOT,
+        env=_git_environment(),
         check=True,
         text=True,
         stdout=subprocess.PIPE,
     )
-    tracked = {line for line in result.stdout.splitlines() if line}
+    tracked = {
+        line
+        for line in result.stdout.splitlines()
+        if line and fnmatch.fnmatch(Path(line).name, SUITE_PATTERN)
+    }
     on_disk = {
         str(path.relative_to(ROOT))
-        for path in sorted((ROOT / SUITE_GLOB).parent.glob(Path(SUITE_GLOB).name))
+        for path in sorted((ROOT / SUITE_ROOT).rglob(SUITE_PATTERN))
     }
     return tuple(sorted(tracked | on_disk))
 
@@ -533,21 +569,21 @@ def baseline_suite_files(ref: str) -> tuple[str, ...]:
             "--name-only",
             ref,
             "--",
-            str(Path(SUITE_GLOB).parent),
+            str(SUITE_ROOT),
         ],
         cwd=ROOT,
+        env=_git_environment(),
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     )
     if result.returncode != 0:
         return ()
-    pattern = Path(SUITE_GLOB).name
     return tuple(
         sorted(
             line
             for line in result.stdout.splitlines()
-            if line and fnmatch.fnmatch(Path(line).name, pattern)
+            if line and fnmatch.fnmatch(Path(line).name, SUITE_PATTERN)
         )
     )
 
@@ -557,6 +593,7 @@ def baseline_source(ref: str, file: str) -> str | None:
     result = subprocess.run(
         ["git", "show", f"{ref}:{file}"],
         cwd=ROOT,
+        env=_git_environment(),
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -569,6 +606,7 @@ def have_ref(ref: str) -> bool:
         subprocess.run(
             ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
             cwd=ROOT,
+            env=_git_environment(),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         ).returncode
@@ -588,6 +626,7 @@ def fetch_baseline(ref: str) -> bool:
     subprocess.run(
         ["git", "fetch", "--no-tags", "--depth=1", "origin", BASELINE_REFSPEC],
         cwd=ROOT,
+        env=_git_environment(),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )

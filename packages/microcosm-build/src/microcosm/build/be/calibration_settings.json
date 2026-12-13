@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "country": "be",
+  "reference_method_card": {
+    "row": "BE-MC6",
+    "status": "adopted_d3517",
+    "note": "BE-MC6 calibration references and fit and weight diagnostics were adopted by Max, 2026-12-07, d3517."
+  },
+  "status": "The local diagnostic build uses engineering settings copied from nz/calibration_settings.json on main after PolicyEngine/microcosm#1918. No Belgian method-card row specifies these solver settings.",
+  "epochs": 3000,
+  "learning_rate": 0.15,
+  "mass": "free",
+  "max_weight_ratio": 4,
+  "weight_anchor": "design",
+  "reasons": {
+    "epochs": "Copy NZ's fixed budget of 3000 Adam epochs.",
+    "learning_rate": "Copy NZ's Adam learning rate of 0.15.",
+    "mass": "Copy NZ's free mass setting and match the weight transition. Belgium also infers free mass from the 0.025 mass-change limit in adopted BE-MC11, which presumes that calibrated mass may move.",
+    "max_weight_ratio": "Copy NZ's cap of four times each household's design weight. Under free mass BE-MC6 independently checks the final weights aggregated to source households against their positive median.",
+    "weight_anchor": "Copy NZ's design-weight anchor, which calibrate.ordered_adam@1 requires when a cap is set."
+  }
+}

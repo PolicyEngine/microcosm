@@ -13,22 +13,28 @@ dependencies = [
     "huggingface_hub>=0.20",
     "h5py>=3",
     "packaging>=24",
+    "microcosm-diagnostics>=0.1,<0.2",
 ]
 
-[project.scripts]
-microcosm-publish-release = "microcosm.data.publish_cli:main"
+[tool.uv.sources]
+microcosm-diagnostics = { workspace = true }
 
 # Country engines are optional: install the one(s) you load. The extra name is
 # the country slug, matching the registry key and the loader's error message.
 [project.optional-dependencies]
-# Floor at the engine version verified to load the published artifact (the
-# USSingleYearDataset loader + entity-flatten behavior the file is built
-# against are recent); cap below 2 to guard a breaking dataset-schema major.
-us = ["policyengine-us>=1.745.0,<2"]
+# Floor at the engine the next certified US build is built with. 2.x is the
+# SPM-1.0 line: 2.0.0 rejects derived SPM outputs (including the `in_poverty`
+# alias) from stored datasets and requires observed county inputs, so a 1.x
+# engine cannot load a 2.x artifact and a 1.x artifact cannot be loaded by
+# this engine. The loader still enforces each release's own certified range at
+# load time, so this floor loads only releases certified for it. Cap below 3
+# to guard the next breaking dataset-schema major.
+# microcosm#1086 (option 2): each side keeps its own policyengine-core pin.
+us = ["policyengine-us>=2.180.7,<3", "policyengine-core==3.43.0"]
 # The UK artifact lives in a PRIVATE repo (UK Data Service licence): loads
 # require an authenticated HF token with access. The loader surfaces the
 # 401 with that explanation rather than retrying.
-uk = ["policyengine-uk>=2.97.0"]
+uk = ["policyengine-uk>=2.180.0", "policyengine-core==3.34.10"]
 
 [project.urls]
 Homepage = "https://microcosm.institute"

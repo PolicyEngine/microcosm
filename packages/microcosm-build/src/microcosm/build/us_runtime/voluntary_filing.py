@@ -37,21 +37,27 @@ import pandas as pd
 
 from microcosm.build.gates import GateResult
 from microcosm.build.source_manifest import SourceStageSpec, load_source_manifest
+from microcosm.build.us_runtime.sipp_december_person_rows import (
+    SippDecemberPersonRows,
+)
 from microcosm.build.us_runtime.support_provenance import (
-    has_assembled_support_metadata,
     has_support_role_metadata,
+    require_assembled_support_provenance,
     support_clone_index_column,
+    support_copy_rank_series,
     support_role_series,
 )
 from microcosm.frame import Frame
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
+    "SIPP_2023_VOLUNTARY_FILING_DONOR_DOWNLOAD_REVISION",
     "SIPP_2023_VOLUNTARY_FILING_DONOR_REVISION",
     "SIPP_2023_VOLUNTARY_FILING_DONOR_SHA256",
     "SIPP_2023_VOLUNTARY_FILING_DONOR_SIZE_BYTES",
     "SIPP_2023_VOLUNTARY_FILING_DONOR_URL",
     "SIPP_VOLUNTARY_FILING_MODEL_PREDICTORS",
+    "SIPP_VOLUNTARY_FILING_N_ESTIMATORS",
     "SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS",
     "US_VOLUNTARY_FILING_NONCONSTANT_TAX_UNIT_COLUMNS",
     "US_VOLUNTARY_FILING_OUTPUT_COLUMNS",
@@ -59,9 +65,10 @@ __all__ = [
     "VOLUNTARY_FILING_ARCHIVED_DERIVATION_URL",
     "VOLUNTARY_FILING_ARCHIVED_PARAMETERS_URL",
     "VOLUNTARY_FILING_SIPP_DICTIONARY_URL",
+    "build_sipp_2023_voluntary_filing_donor",
     "fetch_sipp_2023_voluntary_filing_donor",
     "impute_us_voluntary_filing",
-    "load_sipp_2023_voluntary_filing_donor",
+    "impute_us_voluntary_filing_from_tables",
     "us_voluntary_filing_signal_gate",
     "us_voluntary_filing_stage_spec",
     "us_voluntary_filing_summary",
@@ -88,14 +95,19 @@ VOLUNTARY_FILING_SIPP_DICTIONARY_URL = (
     "data-dictionaries/2023/2023_SIPP_Data_Dictionary.pdf"
 )
 
+# SIPP_2023_VOLUNTARY_FILING_DONOR_REVISION is the recorded coordinate these
+# bytes were pinned and measured at, kept as the record key.
+# SIPP_2023_VOLUNTARY_FILING_DONOR_DOWNLOAD_REVISION is where the same bytes are
+# served now.  Both name bytes identified by the SHA-256 and size below.
 SIPP_2023_VOLUNTARY_FILING_DONOR_REVISION = "21280dca5995e978d706740a8a4b9b7860cfd7b6"
+SIPP_2023_VOLUNTARY_FILING_DONOR_DOWNLOAD_REVISION = "1.115.5"
 SIPP_2023_VOLUNTARY_FILING_DONOR_SHA256 = (
     "5c30439e365fc26483318ef61d1d8f4bb2f0e9d6bb47c22c06756a7698733ee2"
 )
 SIPP_2023_VOLUNTARY_FILING_DONOR_SIZE_BYTES = 3_726_010_471
 SIPP_2023_VOLUNTARY_FILING_DONOR_URL = (
     f"https://huggingface.co/policyengine/{_RETIRED_REPOSITORY}/resolve/"
-    f"{SIPP_2023_VOLUNTARY_FILING_DONOR_REVISION}/pu2023.csv"
+    f"{SIPP_2023_VOLUNTARY_FILING_DONOR_DOWNLOAD_REVISION}/pu2023.csv"
 )
 
 US_VOLUNTARY_FILING_STAGE_NAME = "voluntary_filing_input"
@@ -131,7 +143,8 @@ _DONOR_FILENAME = "pu2023.csv"
 _DONOR_WEIGHT_COLUMN = "tax_unit_weight"
 _DONOR_SOURCE_KEY_COLUMN = "source_tax_unit_key"
 _DEFAULT_N_ESTIMATORS = 100
-_BASE_ASEC_SUPPORT_CHANNEL = "asec"
+#: The donor stage's forest size, which the ACS local lane reuses.
+SIPP_VOLUNTARY_FILING_N_ESTIMATORS = _DEFAULT_N_ESTIMATORS
 _TAX_UNIT_SOURCE_ID_COLUMN = "tax_unit_source_id"
 _TRUE_SHARE_BAND = (0.45, 0.95)
 _EXPECTED_READ_PARAMETERS: dict[str, object] = {
@@ -349,54 +362,15 @@ def _source_unit_keys(december: pd.DataFrame) -> pd.Series:
     return pd.Series(keys, index=december.index, dtype="string")
 
 
-def load_sipp_2023_voluntary_filing_donor(
-    path: str | Path,
-    *,
-    expected_sha256: str | None = None,
-    expected_size_bytes: int | None = SIPP_2023_VOLUNTARY_FILING_DONOR_SIZE_BYTES,
-    chunksize: int = 100_000,
+def build_sipp_2023_voluntary_filing_donor(
+    person_rows: SippDecemberPersonRows,
 ) -> pd.DataFrame:
-    """Transform the pinned SIPP person file to measured filing tax units."""
+    """Transform the SIPP person file's December rows to filing tax units."""
 
-    path = Path(path)
-    if expected_size_bytes is not None and path.stat().st_size != expected_size_bytes:
-        raise ValueError(
-            "SIPP 2023 voluntary-filing donor failed byte-length verification: "
-            f"expected {expected_size_bytes}, got {path.stat().st_size}."
-        )
-    if expected_sha256 is not None:
-        actual_sha256 = _sha256_file(path)
-        if actual_sha256 != expected_sha256:
-            raise ValueError(
-                "SIPP 2023 voluntary-filing donor failed sha-256 verification: "
-                f"expected {expected_sha256}, got {actual_sha256}."
-            )
-    if chunksize < 1:
-        raise ValueError("chunksize must be a positive integer")
-
-    header = pd.read_csv(path, delimiter="|", nrows=0)
-    missing = sorted(set(SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS) - set(header.columns))
-    if missing:
-        raise ValueError(
-            f"SIPP 2023 voluntary-filing donor missing column(s): {missing}."
-        )
-
-    parts: list[pd.DataFrame] = []
-    reader = pd.read_csv(
-        path,
-        delimiter="|",
-        usecols=list(SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS),
-        chunksize=int(chunksize),
-        low_memory=True,
+    december = person_rows.source_table(
+        SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
+        read_in_parser_blocks=True,
     )
-    for chunk in reader:
-        month = _numeric(chunk["MONTHCODE"])
-        december = chunk.loc[month.eq(12)].copy()
-        if not december.empty:
-            parts.append(december)
-    if not parts:
-        raise ValueError("SIPP 2023 voluntary-filing donor has no December rows.")
-    december = pd.concat(parts, ignore_index=True)
 
     numeric_columns = [
         column for column in SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS if column != "SSUID"
@@ -577,8 +551,16 @@ def _strict_recipient_numeric(
 def _recipient_tax_unit_predictor_table(frame: Frame) -> pd.DataFrame:
     """Build the approved five predictors in receiver tax-unit order."""
 
-    person = frame.table("person")
-    tax_unit = frame.table("tax_unit")
+    return _recipient_tax_unit_predictor_table_from_tables(
+        frame.table("person"), frame.table("tax_unit")
+    )
+
+
+def _recipient_tax_unit_predictor_table_from_tables(
+    person: pd.DataFrame, tax_unit: pd.DataFrame
+) -> pd.DataFrame:
+    """The five predictors from a person and a tax-unit table."""
+
     required = {
         "person_id",
         "person_tax_unit_id",
@@ -721,9 +703,25 @@ def _source_receiver_rows(
     frame: Frame,
     receiver: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.Series]:
-    """Select one ASEC predictor row per source unit and return fan-out keys."""
+    """Select one canonical predictor row per source unit and fan-out keys."""
 
-    tax_unit = frame.table("tax_unit")
+    return _source_receiver_rows_from_table(frame.table("tax_unit"), receiver)
+
+
+def _source_receiver_rows_from_table(
+    tax_unit: pd.DataFrame,
+    receiver: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.Series]:
+    """Select one canonical predictor row per source unit and fan-out keys.
+
+    The canonical row is the lowest surviving support-copy rank: the native
+    ASEC copy when present, then the primary PUF-detail copy, then the
+    capital-gains own-tail copy. An assembled table missing a provenance
+    column is refused first, so it can reach neither the copy ranking nor the
+    one-row-per-source path for tables without support metadata.
+    """
+
+    require_assembled_support_provenance(tax_unit, entity="tax_unit")
     if _TAX_UNIT_SOURCE_ID_COLUMN in tax_unit:
         source_ids = tax_unit[_TAX_UNIT_SOURCE_ID_COLUMN]
         if source_ids.isna().any():
@@ -741,80 +739,32 @@ def _source_receiver_rows(
     rows["_source_id"] = _decoded_strings(source_ids).to_numpy()
     rows["_tax_unit_id"] = tax_unit["tax_unit_id"].to_numpy()
     if has_support_role_metadata(tax_unit, entity="tax_unit"):
-        rows["_support_role"] = support_role_series(
+        rows["_copy_rank"] = support_copy_rank_series(
             tax_unit, entity="tax_unit"
         ).to_numpy()
         rows["_source_key"] = rows["_source_id"]
-        ordered_rows = rows.copy()
-        if has_assembled_support_metadata(tax_unit, entity="tax_unit"):
-            clone_column = support_clone_index_column("tax_unit")
-            ordered_rows["_clone_index"] = pd.to_numeric(
-                tax_unit[clone_column], errors="raise"
-            ).to_numpy(dtype=np.int64)
-            clone_counts = ordered_rows.groupby(
-                ["_source_id", "_clone_index"],
-                sort=False,
-            ).size()
-            duplicated_clones = clone_counts[clone_counts > 1]
-            if not duplicated_clones.empty:
-                bad = duplicated_clones.index.tolist()
-                raise ValueError(
-                    "US voluntary-filing assembled source units carry "
-                    "duplicated clone-index rows; invalid source clone(s) "
-                    f"{bad[:5]}."
-                )
-            source_rows = (
-                ordered_rows.sort_values(
-                    ["_source_id", "_clone_index", "_tax_unit_id"],
-                    kind="stable",
-                )
-                .drop_duplicates("_source_key", keep="first")
-                .drop(columns="_clone_index")
+        copy_counts = rows.groupby(
+            ["_source_id", "_copy_rank"],
+            sort=False,
+        ).size()
+        duplicated_copies = copy_counts[copy_counts > 1]
+        if not duplicated_copies.empty:
+            bad = duplicated_copies.index.tolist()
+            raise ValueError(
+                "US voluntary-filing support source units carry duplicated "
+                f"support copies; invalid (source, copy rank) pair(s) {bad[:5]}."
             )
-        else:
-            role_counts = rows.groupby(
-                ["_source_id", "_support_role"],
-                sort=False,
-            ).size()
-            duplicated_roles = role_counts[role_counts > 1]
-            if not duplicated_roles.empty:
-                bad = duplicated_roles.index.tolist()
-                raise ValueError(
-                    "US voluntary-filing support source units carry duplicated "
-                    f"same-role rows; invalid source role(s) {bad[:5]}."
-                )
-            asec_counts = (
-                rows["_support_role"]
-                .eq(_BASE_ASEC_SUPPORT_CHANNEL)
-                .groupby(rows["_source_key"])
-                .sum()
-            )
-            if asec_counts.gt(1).any():
-                bad = asec_counts.index[asec_counts.gt(1)].tolist()
-                raise ValueError(
-                    "US voluntary-filing support source units carry duplicated "
-                    f"ASEC rows; invalid source unit(s) {bad[:5]}."
-                )
-            # Prefer each unit's ASEC row, but a frozen-support selection may
-            # legitimately keep only a unit's PUF clone. Clones carry the
-            # unit's source predictors, so the surviving row predicts
-            # identically; pick it deterministically by role then tax-unit id.
-            ordered_rows["_asec_rank"] = (
-                ~ordered_rows["_support_role"].eq(_BASE_ASEC_SUPPORT_CHANNEL)
-            ).astype(int)
-            source_rows = (
-                ordered_rows.sort_values(
-                    [
-                        "_source_id",
-                        "_asec_rank",
-                        "_support_role",
-                        "_tax_unit_id",
-                    ],
-                    kind="stable",
-                )
-                .drop_duplicates("_source_key", keep="first")
-                .drop(columns="_asec_rank")
-            )
+        # Prefer each unit's native copy. A frozen-support selection may keep
+        # only its PUF-role copies (the primary PUF-detail copy, the
+        # capital-gains own-tail copy, or both); the lowest surviving copy rank
+        # then supplies the unit's predictors, deterministically, and its one
+        # decision fans out to every copy. Beyond IDs, weight and provenance,
+        # the tail transfer writes only the capital-gains vector onto its
+        # copy, and none of that vector is a predictor here.
+        source_rows = rows.sort_values(
+            ["_source_id", "_copy_rank", "_tax_unit_id"],
+            kind="stable",
+        ).drop_duplicates("_source_key", keep="first")
     else:
         if rows["_source_id"].duplicated().any():
             duplicates = rows.loc[
@@ -844,6 +794,31 @@ def impute_us_voluntary_filing(
     n_estimators: int = _DEFAULT_N_ESTIMATORS,
 ) -> pd.Series:
     """Fit the weighted SIPP QRF and draw once per source tax unit."""
+
+    return impute_us_voluntary_filing_from_tables(
+        frame.table("person"),
+        frame.table("tax_unit"),
+        donor,
+        seed=seed,
+        n_estimators=n_estimators,
+    )
+
+
+def impute_us_voluntary_filing_from_tables(
+    person: pd.DataFrame,
+    tax_unit: pd.DataFrame,
+    donor: pd.DataFrame,
+    *,
+    seed: int,
+    n_estimators: int = _DEFAULT_N_ESTIMATORS,
+) -> pd.Series:
+    """:func:`impute_us_voluntary_filing` on a person and a tax-unit table.
+
+    One model for every spine: the donor stage reads its frame's two tables
+    through it, and the ACS local lane passes a view of its ACS tax units
+    (microcosm#1720). Returns one boolean per row of ``tax_unit``, on its
+    index.
+    """
 
     required = {
         *SIPP_VOLUNTARY_FILING_MODEL_PREDICTORS,
@@ -909,8 +884,10 @@ def impute_us_voluntary_filing(
     training = training.iloc[order].reset_index(drop=True)
     weights = weights[order]
 
-    receiver = _recipient_tax_unit_predictor_table(frame)
-    source_receiver, fanout_keys = _source_receiver_rows(frame, receiver)
+    receiver = _recipient_tax_unit_predictor_table_from_tables(person, tax_unit)
+    source_receiver, fanout_keys = _source_receiver_rows_from_table(
+        tax_unit, receiver
+    )
     global QRF
     if QRF is None:
         from importlib import import_module
@@ -940,7 +917,7 @@ def impute_us_voluntary_filing(
         raise ValueError("SIPP voluntary-filing source-unit fan-out is incomplete.")
     return pd.Series(
         fanout.to_numpy(dtype=bool),
-        index=frame.table("tax_unit").index,
+        index=tax_unit.index,
         name=_OUTPUT,
     )
 
@@ -993,6 +970,7 @@ def us_voluntary_filing_summary(frame: Frame) -> dict[str, object]:
     """Return weighted incidence, boolean validity, and clone diagnostics."""
 
     tax_unit = frame.table("tax_unit")
+    require_assembled_support_provenance(tax_unit, entity="tax_unit")
     values = pd.to_numeric(tax_unit[_OUTPUT], errors="coerce").to_numpy(
         dtype=np.float64
     )
@@ -1041,19 +1019,30 @@ def us_voluntary_filing_summary(frame: Frame) -> dict[str, object]:
                         "value": values,
                     }
                 )
-                if has_assembled_support_metadata(tax_unit, entity="tax_unit"):
-                    clone_groups = ["source_id"]
-                else:
-                    clone_table["source_occurrence"] = clone_table.groupby(
+                if support_clone_index_column("tax_unit") not in tax_unit:
+                    role_counts = clone_table.groupby(
                         ["source_id", "role"], sort=False
-                    ).cumcount()
-                    clone_groups = ["source_id", "source_occurrence"]
-                sizes = clone_table.groupby(clone_groups, sort=False).size()
+                    ).size()
+                    duplicated_roles = role_counts[role_counts > 1]
+                    if not duplicated_roles.empty:
+                        raise ValueError(
+                            "US voluntary-filing support source units carry "
+                            "duplicated same-role rows; invalid source role(s) "
+                            f"{duplicated_roles.index.tolist()[:5]}."
+                        )
+                # Every source copy must agree. Channel-only tables have one
+                # row per source and role, as required by the receiver path.
+                sizes = clone_table.groupby("source_id", sort=False).size()
                 clone_source_units = int((sizes > 1).sum())
-                unique = clone_table.groupby(clone_groups, sort=False)["value"].nunique(
+                unique = clone_table.groupby("source_id", sort=False)["value"].nunique(
                     dropna=False
                 )
                 clone_mismatch_source_units = int((unique > 1).sum())
+    elif _TAX_UNIT_SOURCE_ID_COLUMN in tax_unit:
+        source_ids = tax_unit[_TAX_UNIT_SOURCE_ID_COLUMN]
+        clone_metadata_missing = bool(
+            source_ids.isna().any() or _decoded_strings(source_ids).duplicated().any()
+        )
 
     return {
         "weighted_true_share": float(weights[true].sum()) / total_weight,
@@ -1074,6 +1063,7 @@ def us_voluntary_filing_signal_gate(frame: Frame) -> GateResult:
     """Require nonconstant boolean signal and identical support clones."""
 
     tax_unit = frame.table("tax_unit")
+    require_assembled_support_provenance(tax_unit, entity="tax_unit")
     if _OUTPUT not in tax_unit:
         return GateResult(
             name="voluntary_filing_signal",
@@ -1108,7 +1098,7 @@ def us_voluntary_filing_signal_gate(frame: Frame) -> GateResult:
     if summary["clone_metadata_missing"]:
         failures.append(
             "Voluntary-filing support clones lack complete tax_unit_source_id "
-            "provenance."
+            "or support-role provenance."
         )
     if summary["clone_mismatch_source_units"]:
         failures.append(
