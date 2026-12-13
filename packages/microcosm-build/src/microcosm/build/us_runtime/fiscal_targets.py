@@ -4925,7 +4925,9 @@ def soi_filing_status_fact_exclusion_reason(fact: object) -> str | None:
     record_set = _str_at(fact, "layout", "record_set_id")
     if record_set not in _SOI_FILING_STATUS_RECORD_SET_IDS:
         return None
-    if _dimensions(fact).get("filing_status") == "all":
+    # An absent or empty status reads as all statuses, as it does when the row
+    # compiles, so a total can't pass for a fifth status.
+    if _filing_status_label(_dimensions(fact).get("filing_status")) == "All":
         if _measure_id(fact) in {"return_count", "adjusted_gross_income"}:
             return (
                 "Table 1.3's all-status cell repeats the national all-returns "

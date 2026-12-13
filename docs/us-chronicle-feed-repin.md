@@ -202,7 +202,7 @@ leaves.
   (`experiments/us-feed-00151520-household-filing-status-880/registry_comparison.json`).
   24 targets join, the 8 national ACS household-type estimates and the 16
   Table 1.3 cells, and 2 leave, the Historic Table 2 US credit count and
-  amount; the other 27,390 targets keep their names, values and metadata.
+  amount; the other 27,390 targets keep their names and values.
   `full` binds 27,414 targets and `national_state` 6,427. At `8796cfaa83`,
   main's own declarations compiled neither registry: the 51 state SNAP persons
   rows of microcosm#1843 had no control and no declared relation to their US

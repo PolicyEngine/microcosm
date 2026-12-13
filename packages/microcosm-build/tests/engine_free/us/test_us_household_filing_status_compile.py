@@ -292,6 +292,44 @@ def test_soi_sixteen_status_cells_bind_and_all_four_totals_are_excluded() -> Non
         )
 
 
+@pytest.mark.parametrize("label", [None, "", "All"])
+def test_an_all_status_credit_cell_cannot_stand_in_for_a_missing_status(
+    label: str | None,
+) -> None:
+    """A total whose status is absent, empty or capitalized is still a total."""
+
+    bound = ("single", "head_of_household", "married_filing_jointly_surviving_spouse")
+    facts = [
+        filing_status_fact(status, measure)
+        for status in (*bound, "all")
+        for measure in ("ctc_claims", "ctc_amount")
+    ]
+    for fact in facts:
+        if fact["dimensions"]["filing_status"] != "all":
+            continue
+        if label is None:
+            del fact["dimensions"]["filing_status"]
+        else:
+            fact["dimensions"]["filing_status"] = label
+        assert "implied" in soi_filing_status_fact_exclusion_reason(fact)
+    registry = compile_us_fiscal_target_registry(
+        [*packaged_reference_facts(), *facts], allow_unaged_dollar_targets=True
+    )
+    requirements = [
+        requirement
+        for requirement in US_FISCAL_TARGET_COVERAGE_REQUIREMENTS
+        if requirement.requirement_id in {"ctc_total", "ctc_claims"}
+    ]
+    assert len(requirements) == 2
+    for requirement in requirements:
+        result = target_profile_coverage_gate(registry.specs, [requirement])
+        assert not result.passed
+        assert (
+            len(result.details["matches_by_requirement"][requirement.requirement_id])
+            == 3
+        )
+
+
 def test_soi_total_exclusions_apply_only_to_the_four_reviewed_record_sets() -> None:
     fact = filing_status_fact("all", "return_count")
     for record_set in (

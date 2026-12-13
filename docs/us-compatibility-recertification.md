@@ -176,7 +176,8 @@ from the H5, so both engines weigh the same rows identically. The rules:
   definitions that leave it unscored, so it no longer recomputes. The one
   published recertification (`…-recert-pe-us-2.90.4-r085672fa9`) had already
   stopped recomputing: it attests 44 metrics, and the definitions gave 45 for
-  its parent before this row and 46 with it.
+  its parent before this row and 46 with it. To recompute a drift, run the
+  replay at the commit that produced it.
 - **Population aggregates are refused.** A batch engine that computed one of
   the release tool's population-aggregate formulas refuses
   (`POPULATION_AGGREGATE_VARIABLES`).

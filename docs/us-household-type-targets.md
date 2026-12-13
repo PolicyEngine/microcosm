@@ -60,8 +60,8 @@ with its reason. The 2023 ACS reviewed exclusion remains separate from these
 On the pinned feed (Chronicle `00151520` with the eight record sets), the
 national compile binds 27,414 targets and the `national_state` surface 6,427;
 main binds 27,392 and 6,405. The 24 additions replace two superseded national
-CTC aggregates, a net increase of 22. All other target names, values and
-metadata stay unchanged. No existing target counts all households, household
+CTC aggregates, a net increase of 22. All other target names and values stay
+unchanged. No existing target counts all households, household
 types or a specific filing status.
 
 The table records the overlap review of 12 November 2026, on the feed pinned
@@ -84,11 +84,12 @@ The new eight ACS cells add household composition constraints; the sixteen
 SOI cells split the existing family's universe by status. The two Table 1.3
 all-status duplicates stay out of the registry. The old national HT2 CTC
 count and amount measure the same nonrefundable
-credit vectors as the sums of the new status cells. Different vintages give
-different totals (38,069,010 TY2022 claims versus 38,949,527 TY2023 claims),
-so retaining both would create conflicting constraints. The newer status
-partition replaces these two aggregates. This corrects the design's missing
-overlap and explains why the net count increase is 22 rather than 24.
+credit vectors as the sums of the new status cells. On the pinned feed both
+are tax year 2023, and the two tables still give different totals (38,503,650
+claims in Historic Table 2, 38,949,527 in Table 1.3), so retaining both would
+create conflicting constraints. The status partition replaces these two
+aggregates. This corrects the design's missing overlap and explains why the
+net count increase is 22 rather than 24.
 The profile gate now requires all four national Table 1.3 CTC amount cells and
 all four claim cells.
 The existing CTC critical-fit selectors cover each new status count and
@@ -102,16 +103,16 @@ each status must fit within 15%. An incumbent rescored on this target surface
 does carry them, and then the exception applies.
 
 The state Historic Table 2 CTC count and amount cells
-(`irs_soi.ty2022.historic_table_2.state_broad.<postal>.all.ctc_claims` and
+(`irs_soi.ty2023.historic_table_2.state_broad.<postal>.all.ctc_claims` and
 `.ctc_amount`) split the same vectors by state, and they stay bound. On the
 pinned feed the states sum to 0.986 of the four statuses' claims and 0.989 of
-their amount; `test_us_fiscal_targets.py` checks both sums. The ACS-local lane
-selects the same state cells as targets, so retiring or rebasing them here
-would change that lane's targets. This change keeps them and leaves that
-choice to the re-pin that moves both Chronicle pins together. The state
-refundable CTC cells share a vintage with the national refundable cells, so
-they don't conflict. Other pre-existing SOI vintage choices stay outside this
-change.
+their amount; `test_us_fiscal_targets.py` checks that neither sum exceeds its
+four statuses' total. The ACS-local lane selects the same state cells as
+targets, so retiring or rebasing them here would change that lane's targets.
+This change keeps them and leaves that choice to the re-pin that moves both
+Chronicle pins together. The state refundable CTC cells share a vintage with
+the national refundable cells, so they don't conflict. Other pre-existing SOI
+vintage choices stay outside this change.
 
 ## Materializer and household universe
 
@@ -127,10 +128,10 @@ and 7 to 10). The roster check matters for ACS records only: the ACS loader
 gives code 1 to a householder whose only other member is a foster child, whom
 Census counts as a nonrelative. In the Census ASEC person files for income
 years 2022 to 2024, all 113,697 households with a code-1 householder have a
-relative, so the check changes none of them. Codes 3 and 4 identify a spouse
-present. A family with a spouse is married-couple; other families split by the
-householder's sex. One
-member identifies living alone. An own child has relationship code 5, age
+relative, so the check changes no household that carries Census's own codes.
+Codes 3 and 4 identify a spouse present. A family with a spouse is
+married-couple; other families split by the householder's sex. One member
+identifies living alone. An own child has relationship code 5, age
 under 18 and marital-status code 7 (never married). The module also provides
 nonfamily and child-presence complements for checking partitions. A state
 filter, when supplied, reads household `state_fips`.
@@ -241,9 +242,15 @@ from that file; updating the contract and its schema is a separate change.
 Route A restores the publisher's `A_EXPRRP` from all three pinned Census
 ASEC person archives before relationship recoding (`asec_pool._prepare_year_input`).
 The source loader checks complete person-id joins and conflicting carried
-values. A nonstandard source that uses the loader's relationship fallback
-would inherit its less precise classification of multiperson households;
-the certified Route A path does not use that fallback.
+values. The loader has a fallback for a source without `A_EXPRRP`, and its
+codes cannot support these targets: a member with neither a spouse nor a
+parent in the household gets code 12, so a householder living only with a
+sibling or a parent counts as nonfamily. Both base builders restore Census's
+codes for every year, so they never use the fallback. A full base built
+without that step also lacks the at-interview coverage recodes it restores,
+so a release stops at the reported-coverage vintage gate before the solve. A
+sample build only records that gate's failure and goes on, so don't read its
+household-type fit if the gate failed.
 
 The doc-linked staging checkpoint expands to 19,435,668,409 dataset bytes,
 above this change's optional cross-check limit of about 8 GB. No full-frame
