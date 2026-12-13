@@ -12,7 +12,7 @@
  },
  "output": {
   "path": "~/PolicyEngine/_build_artifacts/asec-processed-source-builder-20261011/census_cps_2022.h5",
-  "sha256": "ba762656a01f6b75e8dee2277c005124bab1cf3d312b7dc638684b8c0d2ca801",
+  "sha256": "b7bd1cdf40b241a75317224baa7db61a9907bcbf6cb3e4010e232c0936fa280e",
   "size_bytes": 324114354
  },
  "rows": {
@@ -400,8 +400,9 @@
   }
  },
  "elapsed_seconds": {
-  "build": 26.4,
-  "total": 27.3
+  "inputs": 0.5,
+  "build": 35.7,
+  "total": 37.5
  },
  "environment": {
   "python": "3.13.9",
@@ -409,11 +410,11 @@
   "numpy": "2.4.6",
   "tables": "3.11.1",
   "microunit": "0.1.0",
-  "microcosm_commit": "166f9d0cbb7381cc4765e300fd65084209805560",
+  "microcosm_commit": "ad96c3a3a1e0c26e772d958be9b8b9a8f5049cbc",
   "microcosm_tree_dirty": false,
   "builder_sha256": {
-   "packages/microcosm-build/src/microcosm/build/us_runtime/asec_processed_source.py": "669790d874f423dca2cd15ab3a138cb99cae93231f0ec255d522c9c66041397f",
-   "tools/build_us_asec_processed_source.py": "123573b9ada11d47fbddb33bdd2c43c47823726518f696e3913c481d7bd66ce4"
+   "packages/microcosm-build/src/microcosm/build/us_runtime/asec_processed_source.py": "3975c31f566e67b751aaf79f981245b42376e4e93515cf4944d55a3f27874604",
+   "tools/build_us_asec_processed_source.py": "2efc4acb0c7e0572b9f52dec06bfb9761f4e440e570536273693e1e876248cd1"
   }
  }
 }

@@ -426,9 +426,11 @@ For 2022 and 2023:
 - The rebuild adds the columns the older list lacked.
 - The pinned `tax_unit` is the older loader's per-Census-tax-unit sum of the
   ten tax columns.
+- The rebuild holds exactly the five tables, and its person columns are the
+  builder's.
 - The rebuild's own tax units are sound: re-running the construction on its
-  person table reproduces its `TAX_ID`, its `tax_unit` table lists exactly
-  those ids, and each unit lies in one household.
+  person table reproduces its `TAX_ID`, its `tax_unit` table equals that
+  reconstruction, and each unit lies in one household.
 
 The pins stay the build inputs. A rebuild of either year is a newer-schema
 file, not a replacement.

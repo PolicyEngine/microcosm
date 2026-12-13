@@ -924,7 +924,7 @@ def test_text_inputs_are_refused() -> None:
     frame = _cases()
     frame["PEDISPHY"] = ["x", "1"] + ["0"] * (len(frame) - 2)
     assert aps.audit_tax_unit_inputs(frame)["non_numeric_input_columns"] == ["PEDISPHY"]
-    with pytest.raises(ValueError, match=r"not numeric \['PEDISPHY'\]"):
+    with pytest.raises(ValueError, match=r"not finite numbers \['PEDISPHY'\]"):
         construct_asec_tax_units(frame, 2024)
 
 

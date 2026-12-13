@@ -29,9 +29,9 @@ Each input was hashed before use and matched its pin.
 
 ## Rebuilds against the pins
 
-`receipts/build_YYYY.json` came from `tools/build_us_asec_processed_source.py --compare-to-pinned`, run on 2026-12-08 at commit `166f9d0cb` with a clean tree. Each receipt records the SHA-256 of the builder module and the tool (`environment.builder_sha256`); later commits change neither file.
+`receipts/build_YYYY.json` came from `tools/build_us_asec_processed_source.py --compare-to-pinned`, run on 2026-12-08 at commit `ad96c3a3a` with a clean tree. Each receipt records the SHA-256 of the builder module and the tool (`environment.builder_sha256`). Later commits change neither file, so the digests still match.
 
-The runs used pandas 3.0.3, PyTables 3.11.1, NumPy 2.4.6 and microunit 0.1.0 on Python 3.13.9. They ran engine-free, with policyengine-us blocked from import as in the engine-free CI group, through `~/reviews/us-hub/scripts/heavy_run.sh`. Peak memory was 2.2 GB per build, and each build took about one minute.
+The runs used pandas 3.0.3, PyTables 3.11.1, NumPy 2.4.6 and microunit 0.1.0 on Python 3.13.9. They ran engine-free, with policyengine-us blocked from import as in the engine-free CI group, through `~/reviews/us-hub/scripts/heavy_run.sh`. Peak memory was 2.2 GB per build, and each build took under a minute (`elapsed_seconds`).
 
 | Income year | Pinned file | Result |
 |---|---|---|
@@ -59,7 +59,8 @@ These pins predate loader commit `40314a75`. They were written with an older per
 - The rebuild's `CENSUS_TAX_ID` equals the pin's `TAX_ID`.
 - The rebuild adds the columns the older list lacked: 25 for 2022, 24 for 2023.
 - The pin's `tax_unit` table is `person[TAX_UNIT_COLUMNS].groupby(TAX_ID).sum()`, the pre-#824 loader's rule.
-- The rebuild's own tax units are sound. Re-running the construction on its person table reproduces its `TAX_ID`, its `tax_unit` table lists exactly those ids, and each unit lies in one household.
+- The rebuild holds exactly the five tables, and its person columns are the builder's.
+- The rebuild's own tax units are sound. Re-running the construction on its person table reproduces its `TAX_ID`, its `tax_unit` table equals that reconstruction, and each unit lies in one household.
 
 The constructed units differ from Census's for 9,717 people in 2022 and 9,534 in 2023. The rebuild has 75,797 units in 2022 and 75,608 in 2023, against Census's 77,656 and 77,426.
 
