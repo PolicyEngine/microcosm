@@ -1693,7 +1693,7 @@ def positive_scaling_slack(seed, rows, columns) -> float | None:
 
 
 def scaling_boundary_distance(
-    seed, rows, columns, *, rounding: float = 0.0
+    seed, rows, columns, *, relative_rounding: float = 0.0
 ) -> Fraction | float | None:
     """How far the margins sit from the edge of the set where a positive
     scaling of the seed meets them, summed exactly, in the margins' units:
@@ -1710,12 +1710,17 @@ def scaling_boundary_distance(
     comfortably feasible margin, so it tells a margin within rounding of the
     edge from a small one. Rows and columns with a zero margin drop out.
 
-    A block mismatch no larger than ``rounding`` is taken for rounding of one
-    total and ignored: float margins rescaled to one total rarely sum to it
-    exactly, and the rake meets such margins to its tolerance. (The linear
-    program's own tolerances can misjudge them when a margin's share of the
-    total is below about 1e-7; the round-5 CI failure of microcosm#1235 was
-    one.)
+    A block whose row and column totals differ by no more than
+    ``relative_rounding`` times its row total is taken for rounding of its
+    totals and ignored: float margins rescaled to one total rarely sum to it
+    exactly, and the rake meets such margins to its tolerance. The allowance
+    is the block's own, so a small block's mismatch is never hidden by a large
+    one's total. (The linear program's own tolerances can misjudge such
+    margins when a margin's share of the total is below about 1e-7; the
+    round-5 CI failure of microcosm#1235 was one.)
+
+    It enumerates the subsets of the live rows, so it raises ``ValueError``
+    above 16 of them; the properties that call it draw at most four splits.
     """
 
     live_rows = [i for i, value in enumerate(rows) if value > 0]
@@ -1742,10 +1747,9 @@ def scaling_boundary_distance(
                     unvisited.discard(other)
                     block_rows.add(other)
                     frontier.append(other)
-        mismatch = sum(row_total[i] for i in block_rows) - sum(
-            column_total[j] for j in block_columns
-        )
-        if abs(mismatch) > Fraction(rounding):
+        held = sum(row_total[i] for i in block_rows)
+        mismatch = held - sum(column_total[j] for j in block_columns)
+        if abs(mismatch) > Fraction(relative_rounding) * held:
             gaps.append(-abs(mismatch))
     for size in range(1, len(live_rows) + 1):
         for subset in itertools.combinations(live_rows, size):

@@ -1925,6 +1925,11 @@ def _uprate_cross_period_eitc_decompositions(
         **source_totals,
     }
     specs: list[TargetSpec] = []
+    # Rows with no factor here: a zero-source AGI group with no all-returns
+    # total, say. They stay in place, unscaled, so that the rake plans each
+    # decomposition from all of its published rows; it drops those it does
+    # not rake, as before the rake.
+    unscaled: set[int] = set()
     for spec in registry.specs:
         if spec.metadata.get("requires_total_eitc_uprating") != "true":
             specs.append(spec)
@@ -1959,6 +1964,8 @@ def _uprate_cross_period_eitc_decompositions(
         target_total = target_totals.get(kind or "")
         source_total = source_totals.get((kind, source_period))
         if target_total is None or source_total in (None, 0):
+            unscaled.add(len(specs))
+            specs.append(spec)
             continue
         factor = target_total.value / source_total
         specs.append(
@@ -1982,6 +1989,7 @@ def _uprate_cross_period_eitc_decompositions(
             specs,
             sources={(spec.name, str(spec.period)): spec for spec in registry.specs},
             target_agi_totals=target_agi_totals,
+            unscaled=frozenset(unscaled),
         ),
         country=registry.country,
     )
@@ -4057,11 +4065,21 @@ def _eitc_agi_uprating_metadata(
 #: ``uprating_reconciliation`` of the Table 2.5 rows :func:`_rake_eitc_child_splits`
 #: reconciled: the bins it raked and the total rows it raked them to.
 _EITC_CHILD_SPLIT_RAKE = "two_margin_rake"
-#: Largest relative miss of an AGI group's raked bins from its active EITC.
+#: Largest relative miss of a raked cell's row or column sum from its margin.
 _EITC_RAKE_TOLERANCE = 1e-12
+#: Largest relative miss of the emitted bins from a split's total row or an
+#: AGI group's active EITC. The rake meets its cells to
+#: :data:`_EITC_RAKE_TOLERANCE`; a cell's bins, each scaled by its factor,
+#: can add up a few rounding units apart from the cell.
+_EITC_RAKE_EMITTED_TOLERANCE = 2 * _EITC_RAKE_TOLERANCE
 _EITC_RAKE_MAX_NEWTON_STEPS = 500
 #: Levenberg-Marquardt damping of the Newton system's diagonal, tried in turn.
 _EITC_RAKE_DAMPING = (0.0, 1e-10, 1e-6, 1e-3, 1.0, 1e3)
+#: Largest change of any log factor in one Newton step: a trust radius. Along
+#: a direction the Hessian holds only to rounding (a link cell some 1e-20 of
+#: the total), the solved step is noise, and an undamped one carried factors
+#: out of float range (microcosm#1235 review round 5).
+_EITC_RAKE_MAX_LOG_STEP = 8.0
 _EITC_RAKE_POLISH_SWEEPS = 100
 #: The exact feasibility check enumerates the 2**n subsets of one side, so
 #: the rake refuses a decomposition with more than this many child splits and
@@ -4098,6 +4116,7 @@ def _rake_eitc_child_splits(
     *,
     sources: Mapping[tuple[str, str], TargetSpec],
     target_agi_totals: Mapping[str, tuple[_EitcAgiTotal, ...]],
+    unscaled: frozenset[int] = frozenset(),
 ) -> list[TargetSpec]:
     """Make each EITC child split's total row equal the sum of its AGI bins.
 
@@ -4127,10 +4146,26 @@ def _rake_eitc_child_splits(
     as one row) joins them. Any other decomposition keeps its per-row
     factors: one uprated on the all-returns total gives every row one
     factor, so its levels already agree, and a partial one has no total row
-    to reconcile to. A group with no EITC in either year takes a zero
-    factor. A group with active EITC but no source EITC in any split cannot
-    be raked, and neither can a published zero row over positive bins; both
-    are refused.
+    to reconcile to. A split with no bins under its total row leaves its
+    decomposition unraked too. A group with no EITC in either year takes a
+    zero factor. A group with active EITC but no source EITC in any split
+    cannot be raked, and neither can a published zero row over positive
+    bins; both are refused.
+
+    ``unscaled`` holds the positions of rows the per-row uprating found no
+    factor for (a zero-source AGI group with no all-returns total, say). They
+    sit in ``specs`` unscaled, so a decomposition is planned from every row it
+    published. Those a raked decomposition holds are emitted with the rake's
+    factors (a zero-source group with active EITC is refused); the others are
+    dropped, as the per-row uprating dropped them. A decomposition whose total
+    row has no factor is not raked.
+
+    Before any raked row is built, the emitted values are checked: each must
+    be finite and nonnegative, and they must meet every split's total row and
+    every AGI group's active EITC to :data:`_EITC_RAKE_EMITTED_TOLERANCE`
+    (exactly, for a zero margin). Values the solver's arithmetic cannot carry
+    into bins, at float extremes, are refused with this decomposition's label
+    rather than emitted.
     """
 
     decompositions: dict[tuple[str, str, str], list[int]] = {}
@@ -4146,21 +4181,27 @@ def _rake_eitc_child_splits(
         decompositions.setdefault(key, []).append(index)
 
     raked = list(specs)
+    restored: set[int] = set()
     for (kind, source_period, period), indices in sorted(decompositions.items()):
         plan = _eitc_rake_plan(specs, indices, target_agi_totals.get(kind, ()))
-        if plan is None:
+        if plan is None or unscaled.intersection(plan.totals):
             continue
         label = f"EITC decomposition ({kind}, TY{source_period} -> {period})"
         seed = [[0.0] * len(plan.groups) for _ in plan.splits]
         for index, split, group in plan.leaves:
             spec = specs[index]
             seed[split][group] += sources[(spec.name, str(spec.period))].value
+        row_totals = [specs[index].value for index in plan.totals]
+        column_totals = [group.value for group in plan.groups]
         row_factors, column_factors = _rake_two_margins(
-            seed,
-            [specs[index].value for index in plan.totals],
-            [group.value for group in plan.groups],
-            label=label,
+            seed, row_totals, column_totals, label=label
         )
+        values = {
+            index: sources[(specs[index].name, str(specs[index].period))].value
+            * (row_factors[split] * column_factors[group])
+            for index, split, group in plan.leaves
+        }
+        _require_emitted_margins(plan, values, row_totals, column_totals, label=label)
         agi_index = _eitc_agi_uprating_index(kind)
         for index, split, group in plan.leaves:
             spec = specs[index]
@@ -4191,7 +4232,9 @@ def _rake_eitc_child_splits(
                 factor / group_factor if group_factor else 1.0
             )
             metadata["uprating_reconciliation"] = _EITC_CHILD_SPLIT_RAKE
-            raked[index] = replace(spec, value=source.value * factor, metadata=metadata)
+            raked[index] = replace(spec, value=values[index], metadata=metadata)
+        restored.update(index for index, _, _ in plan.leaves)
+        restored.update(index for index, _ in plan.sums)
         for index in plan.totals:
             # A rake margin: it keeps its value and all-AGI factor.
             spec = specs[index]
@@ -4221,7 +4264,50 @@ def _rake_eitc_child_splits(
             if source.value:
                 metadata["uprating_factor"] = _format_float(value / source.value)
             raked[index] = replace(spec, value=value, metadata=metadata)
-    return raked
+    return [
+        spec
+        for index, spec in enumerate(raked)
+        if index not in unscaled or index in restored
+    ]
+
+
+def _require_emitted_margins(
+    plan: _EitcRakePlan,
+    values: Mapping[int, float],
+    row_totals: list[float],
+    column_totals: list[float],
+    *,
+    label: str,
+) -> None:
+    """Refuse raked bins that are not finite and nonnegative, or that miss a
+    split's total row or an AGI group's active EITC by more than
+    :data:`_EITC_RAKE_EMITTED_TOLERANCE` (a zero margin, by anything)."""
+
+    if not all(0 <= value < math.inf for value in values.values()):
+        raise ValueError(
+            f"{label}: the raked bins are not all finite and nonnegative; the "
+            "factors cannot be carried into the bins at this float range."
+        )
+    split_sums = [0.0] * len(row_totals)
+    group_sums = [0.0] * len(column_totals)
+    for index, split, group in plan.leaves:
+        split_sums[split] += values[index]
+        group_sums[group] += values[index]
+    for kind, sums, margins in (
+        ("child split", split_sums, row_totals),
+        ("AGI group", group_sums, column_totals),
+    ):
+        for emitted, margin in zip(sums, margins, strict=True):
+            if (
+                emitted != margin
+                if margin == 0
+                else abs(emitted / margin - 1) > _EITC_RAKE_EMITTED_TOLERANCE
+            ):
+                raise ValueError(
+                    f"{label}: the raked bins of a {kind} sum to {emitted!r}, "
+                    f"not its {margin!r}; the factors cannot be carried into "
+                    "the bins at this float range."
+                )
 
 
 def _eitc_rake_plan(
@@ -4253,11 +4339,16 @@ def _eitc_rake_plan(
         if _eitc_agi_uprating_group(specs[total.index], active_agi_totals) is None:
             return None
         totals.append(total.index)
+        # The bins: every row but the total that holds no other row. A split
+        # with nothing under its total row has no bins, so the decomposition
+        # is not raked (its total is no bin spanning AGI, which would merge
+        # every AGI group; microcosm#1235 review round 5).
         own = sorted(
             (
                 row
                 for row in rows
-                if not any(_strictly_contains(row, other) for other in rows)
+                if row.index != total.index
+                and not any(_strictly_contains(row, other) for other in rows)
             ),
             key=lambda row: (row.lower, row.upper),
         )
@@ -4390,6 +4481,10 @@ def _rake_two_margins(
     limit of IPF. IPF can take many thousands of sweeps on an ill-conditioned
     seed, so the scaling is found by damped Newton steps on its convex dual,
     min sum(x[i][j] * exp(u[i] + v[j])) - row_totals . u - column_totals . v.
+    Each step changes no log factor by more than
+    :data:`_EITC_RAKE_MAX_LOG_STEP` (see :func:`_eitc_rake_bounded_step`),
+    and the line search halves any step whose factors would leave float range
+    or whose dual is not finite.
     It returns only positive, finite factors for the positive margins, and
     only when the cells ``seed[i][j] * (r[i] * s[j])``, computed as the
     caller computes them, meet every row and column to
@@ -4397,16 +4492,17 @@ def _rake_two_margins(
     factor.
 
     Raises ``ValueError`` on non-finite or negative input, margins whose
-    total exceeds float range or that disagree in total, and when no positive
+    float sum overflows (as summed, so near the largest float their order can
+    decide) or that disagree in total, and when no positive
     scaling exists (Menon 1968; Brualdi 1968): a positive margin whose row or
     column has no positive cell, or a set of rows whose totals exceed what the
     columns their cells reach can take, or exactly fill columns that other
-    rows also reach. It also raises its "did not converge" error when it
-    cannot meet both margins although a positive scaling exists. That happens
-    when the cells and margins span more than float range (some 300 orders of
-    magnitude), and it can happen within about 1e-9 of the total of the
-    feasibility boundary, where the factors can span 20 orders of magnitude
-    or more (microcosm#1235 review round 5).
+    rows also reach. It also raises its "did not converge" error, naming why
+    it stopped, when it cannot meet both margins although a positive scaling
+    exists. That happens when the cells and margins span more than float
+    range (some 300 orders of magnitude), and it may happen within about 1e-9
+    of the total of the feasibility boundary, where the factors can span 20
+    orders of magnitude or more (microcosm#1235 review round 5).
     """
 
     if not all(
@@ -4495,11 +4591,12 @@ def _rake_two_margins(
 
     row_peaks = {i: max(seed[i][j] for j in reach[i]) for i in rows}
 
-    def fit_row(i: int) -> float | None:
-        """The factor that makes row i hold, summing in units of its largest
-        cell so that huge cells cannot overflow; None if it cannot."""
+    def fit_row(i: int, factors: Mapping[int, float] | list[float]) -> float | None:
+        """The factor that makes row i hold against column factors ``factors``,
+        summing in units of its largest cell so that huge cells cannot
+        overflow; None if it cannot."""
 
-        base = sum(seed[i][j] / row_peaks[i] * column_factors[j] for j in reach[i])
+        base = sum(seed[i][j] / row_peaks[i] * factors[j] for j in reach[i])
         if not 0 < base < math.inf:
             return None
         scale = row_totals[i] / row_peaks[i]
@@ -4559,8 +4656,26 @@ def _rake_two_margins(
             *(_relative_miss(column_sums[j], column_share[j]) for j in columns),
         )
 
-    for _ in range(_EITC_RAKE_MAX_NEWTON_STEPS):
+    def usable(v: dict[int, float]) -> bool:
+        """Whether duals ``v`` give positive, finite factors: the columns'
+        from exp(v), and the rows' fitted to them."""
+
+        try:
+            factors = {j: math.exp(v[j]) for j in columns}
+        except OverflowError:
+            return False
+        if not all(0 < factor < math.inf for factor in factors.values()):
+            return False
+        return all(0 < (fit_row(i, factors) or 0.0) < math.inf for i in rows)
+
+    cause = "it reached the step limit"
+    steps = 0
+    while steps < _EITC_RAKE_MAX_NEWTON_STEPS:
+        steps += 1
         fit = fitted(u, v)
+        if fit is None:
+            cause = "its cells left float range"
+            break
         row_sums = dict.fromkeys(rows, 0.0)
         column_sums = dict.fromkeys(columns, 0.0)
         for (i, j), value in fit.items():
@@ -4572,9 +4687,11 @@ def _rake_two_margins(
             for j in columns:
                 column_factors[j] = math.exp(v[j])
         except OverflowError:
+            cause = "a factor left float range"
             break
-        fitted_rows = {i: fit_row(i) for i in rows}
+        fitted_rows = {i: fit_row(i, column_factors) for i in rows}
         if None in fitted_rows.values():
+            cause = "a factor left float range"
             break
         for i, factor in fitted_rows.items():
             row_factors[i] = factor
@@ -4593,7 +4710,7 @@ def _rake_two_margins(
                     break
                 for j in columns:
                     column_factors[j] = column_totals[j] / reached[j]
-                fitted_rows = {i: fit_row(i) for i in rows}
+                fitted_rows = {i: fit_row(i, column_factors) for i in rows}
                 if None in fitted_rows.values():
                     break
                 for i, factor in fitted_rows.items():
@@ -4634,6 +4751,9 @@ def _rake_two_margins(
             step = _solve_linear_system(damped, [-g for g in gradient])
             if step is None:
                 continue
+            if max(map(abs, step), default=0.0) > _EITC_RAKE_MAX_LOG_STEP:
+                # Longer than the trust radius: take more damping instead.
+                step = _eitc_rake_bounded_step(hessian, gradient, step, damping)
             slope = sum(g * d for g, d in zip(gradient, step, strict=True))
             length = 1.0
             while length > 1e-12:
@@ -4644,7 +4764,15 @@ def _rake_two_margins(
                     else v[j] + length * step[position[("column", j)]]
                     for j in columns
                 }
+                # A trial whose factors cannot be carried, or whose dual is
+                # not finite, is too long: halve it rather than move there.
+                if not usable(trial_v):
+                    length /= 2
+                    continue
                 trial = objective(trial_u, trial_v)
+                if not math.isfinite(trial):
+                    length /= 2
+                    continue
                 # Armijo on the dual; near the optimum its gains fall below
                 # rounding, so also take a step that shrinks the worst
                 # relative margin miss without raising the dual beyond rounding.
@@ -4658,11 +4786,13 @@ def _rake_two_margins(
             if moved is not None:
                 break
         if moved is None:
+            cause = "no damped Newton step lowered the dual"
             break
         u, v = moved
     raise ValueError(
         f"{label}: raking to the child-split totals and the active AGI groups did "
-        f"not converge in {_EITC_RAKE_MAX_NEWTON_STEPS} Newton steps."
+        f"not converge: {cause} at Newton step {steps} of "
+        f"{_EITC_RAKE_MAX_NEWTON_STEPS}."
     )
 
 
@@ -4830,6 +4960,60 @@ def _solve_linear_system(
         tail = sum(augmented[r][c] * solution[c] for c in range(r + 1, n))
         solution[r] = (augmented[r][n] - tail) / augmented[r][r]
     return [solution[k] / root[k] for k in range(n)]
+
+
+def _eitc_rake_bounded_step(
+    hessian: list[list[float]],
+    gradient: list[float],
+    step: list[float],
+    damping: float,
+) -> list[float]:
+    """A Newton step of :func:`_rake_two_margins` held to the trust radius
+    :data:`_EITC_RAKE_MAX_LOG_STEP`.
+
+    ``step`` solves the system with its diagonal damped by ``damping`` and is
+    longer than the radius. This returns the step of the least larger damping
+    that fits: it tries decades from ten times ``damping`` (at least 1e-14) up
+    to 1e6, then bisects the last decade geometrically eight times. When no
+    damping up to 1e6 fits, it scales ``step`` down to the radius.
+    """
+
+    def damped_step(extra: float) -> list[float] | None:
+        return _solve_linear_system(
+            [
+                [
+                    value * (1 + extra) if a == b else value
+                    for b, value in enumerate(row)
+                ]
+                for a, row in enumerate(hessian)
+            ],
+            [-g for g in gradient],
+        )
+
+    def fits(candidate: list[float] | None) -> bool:
+        return (
+            candidate is not None
+            and max(map(abs, candidate)) <= _EITC_RAKE_MAX_LOG_STEP
+        )
+
+    extra = max(1e-14, 10 * damping)
+    while extra <= 1e6:
+        candidate = damped_step(extra)
+        if fits(candidate):
+            break
+        extra *= 10
+    else:
+        longest = max(map(abs, step))
+        return [d * (_EITC_RAKE_MAX_LOG_STEP / longest) for d in step]
+    low, high, best = extra / 10, extra, candidate
+    for _ in range(8):
+        middle = math.sqrt(low * high)
+        candidate = damped_step(middle)
+        if fits(candidate):
+            high, best = middle, candidate
+        else:
+            low = middle
+    return best
 
 
 def _eitc_agi_uprating_group(

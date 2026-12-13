@@ -40,7 +40,10 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from microcosm.build.us_runtime.fiscal_targets import _rake_two_margins
+from microcosm.build.us_runtime.fiscal_targets import (
+    _EITC_RAKE_TOLERANCE,
+    _rake_two_margins,
+)
 from test_support.microcosm_build.us_fiscal_targets import (
     _soi_eitc_child_fact,
     _soi_eitc_child_total_facts,
@@ -90,16 +93,19 @@ def _decomposition_facts(
     source: dict[str, dict[tuple[float | None, float | None], float]],
     active: dict[tuple[float | None, float | None], float],
     total_rows: bool = True,
+    all_returns: bool = True,
 ) -> list[dict[str, object]]:
-    """TY2023 Table 2.5 rows (bins plus total rows) and TY2024 active bins."""
+    """TY2023 Table 2.5 rows (bins plus total rows) and TY2024 active bins,
+    with the TY2024 all-returns total unless ``all_returns`` is false."""
 
     measure, active_measure, _ = _KINDS[kind]
-    facts: list[dict[str, object]] = [
-        *packaged_reference_facts(),
-        _soi_eitc_filing_season_total_fact(
-            measure_id=active_measure, value=sum(active.values())
-        ),
-    ]
+    facts: list[dict[str, object]] = [*packaged_reference_facts()]
+    if all_returns:
+        facts.append(
+            _soi_eitc_filing_season_total_fact(
+                measure_id=active_measure, value=sum(active.values())
+            )
+        )
     if total_rows:
         facts.extend(
             _soi_eitc_child_total_facts(
@@ -268,10 +274,15 @@ def test_a_subtotal_row_takes_the_sum_of_its_raked_bins() -> None:
 _MIDDLE, _TOP = (25_000.0, 50_000.0), (50_000.0, None)
 
 
-def test_a_group_with_no_eitc_in_either_year_takes_a_zero_factor() -> None:
+@pytest.mark.parametrize("all_returns", [True, False])
+def test_a_group_with_no_eitc_in_either_year_takes_a_zero_factor(
+    all_returns: bool,
+) -> None:
     """microcosm#1235 review: a $50,000-and-over group with no EITC in either
     year made the per-row uprating fall back to the all-returns total for its
-    bins, and that used to skip the rake for the whole decomposition."""
+    bins, and that used to skip the rake for the whole decomposition. With no
+    all-returns total the per-row uprating has no factor for those bins at
+    all (review round 5), and the rake still emits them at zero."""
 
     measure, _, index = _KINDS["amount"]
     source = {
@@ -280,7 +291,10 @@ def test_a_group_with_no_eitc_in_either_year_takes_a_zero_factor() -> None:
     }
     by_name = _compile(
         _decomposition_facts(
-            kind="amount", source=source, active={_LOW: 500, _MIDDLE: 900, _TOP: 0}
+            kind="amount",
+            source=source,
+            active={_LOW: 500, _MIDDLE: 900, _TOP: 0},
+            all_returns=all_returns,
         )
     )
 
@@ -300,21 +314,145 @@ def test_a_group_with_no_eitc_in_either_year_takes_a_zero_factor() -> None:
         }
 
 
-def test_a_group_with_active_but_no_source_eitc_is_refused() -> None:
-    """No source bin can carry the $10 of active EITC at $50,000 and over, so
-    neither level can hold; the compile refuses rather than drop it."""
+@pytest.mark.parametrize("kind", sorted(_KINDS))
+@pytest.mark.parametrize("all_returns", [True, False])
+def test_a_group_with_active_but_no_source_eitc_is_refused(
+    kind: str, all_returns: bool
+) -> None:
+    """No source bin can carry the 10 of active EITC at $50,000 and over, so
+    neither level can hold; the compile refuses rather than drop it. Review
+    round 5: with no all-returns total the per-row uprating dropped those
+    bins, and the compile shipped each total row over bins that missed it."""
 
     with pytest.raises(ValueError, match="has no source EITC to scale"):
         _compile(
             _decomposition_facts(
-                kind="amount",
+                kind=kind,
                 source={
                     "one_qualifying_child": {_LOW: 100, _MIDDLE: 300, _TOP: 0},
                     "two_qualifying_children": {_LOW: 100, _MIDDLE: 200, _TOP: 0},
                 },
                 active={_LOW: 500, _MIDDLE: 900, _TOP: 10},
+                all_returns=all_returns,
             )
         )
+
+
+def test_an_unraked_decomposition_drops_the_bins_it_cannot_uprate() -> None:
+    """Without one split's total row the decomposition is not raked, and with
+    no all-returns total the zero-source group's bins have no factor: they
+    are left out, and the other bins keep their group factors, 500 / 200."""
+
+    measure, _, _ = _KINDS["amount"]
+    split_total_name = _total_name("two_qualifying_children", measure)
+    facts = [
+        fact
+        for fact in _decomposition_facts(
+            kind="amount",
+            source={
+                "one_qualifying_child": {_LOW: 100, _HIGH: 0},
+                "two_qualifying_children": {_LOW: 100, _HIGH: 0},
+            },
+            active={_LOW: 500, _HIGH: 100},
+            all_returns=False,
+        )
+        if fact["lineage"]["source_record_id"] != split_total_name
+    ]
+    by_name = _compile(facts)
+
+    for split in ("one_qualifying_child", "two_qualifying_children"):
+        assert _bin_name(split, measure, _HIGH) not in by_name
+        low = by_name[_bin_name(split, measure, _LOW)]
+        assert low.value == 250
+        assert "uprating_reconciliation" not in low.metadata
+
+
+def test_a_split_with_only_its_total_row_is_not_raked() -> None:
+    """Review round 5: a split that publishes only its all-AGI total row has
+    no bins. Its total row used to stand in as one bin spanning AGI, which
+    merged every AGI group into one, so the other split's bins took one
+    factor, 200 and 600, and none met its own group. The decomposition is now
+    not raked: each bin keeps its group's factor, 500 / 100 and 900 / 300."""
+
+    measure, _, _ = _KINDS["amount"]
+    facts = [
+        *_decomposition_facts(
+            kind="amount",
+            source={"one_qualifying_child": {_LOW: 100, _HIGH: 300}},
+            active=_TWO_BY_TWO_ACTIVE,
+        ),
+        *_soi_eitc_child_total_facts(
+            2023, measure_id=measure, values={"two_qualifying_children": 300}
+        ),
+    ]
+    by_name = _compile(facts)
+
+    for bounds, value in {_LOW: 500, _HIGH: 900}.items():
+        spec = by_name[_bin_name("one_qualifying_child", measure, bounds)]
+        assert spec.value == value
+        assert "uprating_reconciliation" not in spec.metadata
+    assert by_name[_total_name("one_qualifying_child", measure)].value == 800
+    assert by_name[_total_name("two_qualifying_children", measure)].value == 600
+
+
+@pytest.mark.parametrize(
+    ("source", "totals", "active"),
+    [
+        # Review round 5: the factors are finite, but split one's factor times
+        # group two's overflows, so its zero bin there would be 0 * inf.
+        (
+            {
+                "one_qualifying_child": {_LOW: 1e-308, _HIGH: 0},
+                "two_qualifying_children": {_LOW: 1, _HIGH: 1 / 3},
+            },
+            {"one_qualifying_child": 1, "two_qualifying_children": 2},
+            {_LOW: 2, _HIGH: 1},
+        ),
+        # Review round 5: the cell of two bins of 5e-324 is raked to 5e-324,
+        # but each bin, scaled by the cell's factor of one half, rounds to 0.
+        (
+            {
+                "one_qualifying_child": {
+                    (None, 0.0): 5e-324,
+                    (0.0, 25_000.0): 5e-324,
+                    _HIGH: 2,
+                },
+            },
+            {"one_qualifying_child": 2},
+            {_LOW: 5e-324, _HIGH: 1},
+        ),
+    ],
+)
+def test_bins_the_factors_cannot_carry_are_refused(source, totals, active) -> None:
+    """At float extremes the rake's factors can meet every cell while the bins
+    they scale do not: the compile refuses with the decomposition's label
+    rather than emit a NaN, or bins that miss their margins."""
+
+    measure, active_measure, _ = _KINDS["amount"]
+    facts = [
+        *packaged_reference_facts(),
+        _soi_eitc_filing_season_total_fact(
+            measure_id=active_measure, value=sum(active.values())
+        ),
+        *_soi_eitc_child_total_facts(2023, measure_id=measure, values=totals),
+        *(
+            _soi_eitc_filing_season_agi_fact(
+                measure_id=active_measure,
+                value=value,
+                income_range=_bin_id(*bounds),
+                lower=bounds[0],
+                upper=bounds[1],
+            )
+            for bounds, value in active.items()
+        ),
+        *(
+            _child_fact(measure, split, bounds, value)
+            for split, rows in source.items()
+            for bounds, value in rows.items()
+        ),
+    ]
+    with pytest.raises(ValueError, match=r"EITC decomposition \(amount"):
+        _compile(facts)
 
 
 def test_an_ill_conditioned_decomposition_is_raked() -> None:
@@ -789,6 +927,56 @@ def test_rake_meets_or_labels_a_margin_whose_share_underflows() -> None:
         _assert_meets_margins(seed, rows, columns, r, s)
 
 
+#: Review round 5: on a path support, split one holds 28 across two groups
+#: through cells whose seeds are 1e10 apart. HEAD's first Newton step moved
+#: two column factors by e^(1e7) along a direction the Hessian holds only to
+#: rounding, and the rake gave up after two steps although the margins sit 14
+#: (1.6e-8 of the total) inside the edge.
+_PATH_SUPPORT = (
+    [[0.0, 1.0, 14e9], [360e6, 62e9, 0.0], [0.0, 0.0, 1.35e9]],
+    [28.0, 455e6, 413e6],
+    [142_000_014.0, 313e6, 413_000_014.0],
+)
+
+
+@pytest.mark.parametrize(
+    ("seed", "rows", "columns"),
+    [
+        _PATH_SUPPORT,
+        # Review round 5 verification: 5 (5.8e-9 of the total) inside the
+        # edge, solved by cb1347d406 but not by a step cap of 8 alone.
+        (
+            [
+                [0.0, 3.0283537232680673, 13508276496.982079],
+                [1443819319.8929365, 8701827.310608024, 0.0],
+                [0.0, 0.0, 1386910823.3663518],
+            ],
+            [15.0, 755469982.0, 108444005.0],
+            [729849018.0, 25620969.0, 108444015.0],
+        ),
+    ],
+)
+def test_rake_meets_feasible_margins_outside_the_band(seed, rows, columns) -> None:
+    assert scaling_boundary_distance(
+        seed, rows, columns, relative_rounding=1e-13
+    ) > 1e-9 * sum(rows)
+    r, s = _rake_two_margins(seed, rows, columns, label="test")
+    _assert_meets_margins(seed, rows, columns, r, s)
+
+
+def test_rake_finds_the_unique_scaling_of_a_path_support() -> None:
+    """A path support has one scaling that meets both margins, so every raked
+    cell is known: each to within the tolerance of its larger margin."""
+
+    seed, rows, columns = _PATH_SUPPORT
+    expected = [[0, 14, 14], [142_000_014, 312_999_986, 0], [0, 0, 413_000_000]]
+    r, s = _rake_two_margins(seed, rows, columns, label="test")
+    for i, j in itertools.product(range(3), range(3)):
+        assert seed[i][j] * (r[i] * s[j]) == pytest.approx(
+            expected[i][j], rel=0, abs=2e-12 * max(rows[i], columns[j])
+        )
+
+
 @pytest.mark.parametrize(
     ("seed", "rows", "columns"),
     [
@@ -804,6 +992,27 @@ def test_rake_meets_or_labels_a_margin_whose_share_underflows() -> None:
             ],
             [10.0, 4.3e9, 4.38e10, 4.18e9],
             [4.3e9, 2_900_000_003.0, 4.09e10, 4_180_000_007.0],
+        ),
+        # The same shape with unrounded margins.
+        (
+            [
+                [0.0, 0.0, 6.52876040993387, 25078934211.6018],
+                [8809608095.385578, 0.0, 0.0, 0.0],
+                [0.0, 81031097380.30414, 14261914558.38641, 0.0],
+                [0.0, 0.0, 0.0, 875433689.677],
+            ],
+            [
+                10.664752505284973,
+                4322195644.722558,
+                43809235342.77926,
+                4183113240.0689445,
+            ],
+            [
+                4322195644.722558,
+                2908897351.7378855,
+                40900337994.7117,
+                4183113247.063369,
+            ],
         ),
         # Review round 5: 0.04 (2e-11 of the total) inside the edge, once a
         # rounding-level mismatch of the totals is set aside.
@@ -824,24 +1033,16 @@ def test_rake_meets_or_labels_a_margin_whose_share_underflows() -> None:
         ),
     ],
 )
-def test_rake_meets_or_labels_feasible_margins_near_the_edge(
+def test_rake_meets_feasible_margins_whose_factors_span_1e20(
     seed, rows, columns
 ) -> None:
-    """The rake's documented limit: within about 1e-9 of the total of the
-    feasibility edge, a positive scaling can need factors spanning more than
-    the solver resolves. It then raises its own error rather than return a
-    scaling that misses a margin."""
+    """Review round 5: these sit within 1e-10 of the total of the edge, and
+    HEAD gave up on each after two Newton steps. The trust radius keeps each
+    step's factors representable, and the rake meets them."""
 
-    distance = scaling_boundary_distance(
-        seed, rows, columns, rounding=1e-13 * sum(rows)
-    )
-    assert 0 < distance <= 1e-9 * sum(rows)
-    try:
-        r, s = _rake_two_margins(seed, rows, columns, label="test")
-    except ValueError as error:
-        assert "did not converge" in str(error)
-    else:
-        _assert_meets_margins(seed, rows, columns, r, s)
+    assert 0 < scaling_boundary_distance(seed, rows, columns, relative_rounding=1e-13)
+    r, s = _rake_two_margins(seed, rows, columns, label="test")
+    _assert_meets_margins(seed, rows, columns, r, s)
 
 
 @pytest.mark.parametrize(
@@ -888,19 +1089,74 @@ def test_scaling_boundary_distance_on_known_margins(
 
 def test_scaling_boundary_distance_ignores_a_total_mismatch_at_rounding_level() -> None:
     seed, rows, columns = [[1.0, 1.0]], [0.1 + 0.2], [0.3, 0.0]
-    assert scaling_boundary_distance(seed, rows, columns, rounding=1e-13) == math.inf
+    assert (
+        scaling_boundary_distance(seed, rows, columns, relative_rounding=1e-13)
+        == math.inf
+    )
+
+
+def test_scaling_boundary_distance_keeps_a_small_block_s_mismatch() -> None:
+    """Review round 5: an allowance of the whole total's rounding hid a block
+    of 1 whose totals differ by 1e-5; each block's allowance is its own."""
+
+    seed, rows, columns = [[1.0, 0.0], [0.0, 1.0]], [1e9, 1.0], [1e9, 1.00001]
+    assert scaling_boundary_distance(seed, rows, columns, relative_rounding=1e-13) == -(
+        Fraction(1.00001) - 1
+    )
+
+
+def test_scaling_boundary_distance_enumerates_at_most_16_rows() -> None:
+    with pytest.raises(ValueError, match="at most 16 rows"):
+        scaling_boundary_distance(
+            [[1.0, 2.0]] * 17, [float(k + 1) for k in range(17)], [100.0, 53.0]
+        )
 
 
 def _assert_meets_margins(seed, rows, columns, r, s) -> None:
-    """Both margins, with the cells computed as the compile computes them:
-    relative for a positive margin, exact for a zero one."""
+    """Both margins to the rake's own tolerance, with the cells computed and
+    added as the rake checks them (in order, without compensation): relative
+    for a positive margin, exact for a zero one. Every positive margin's
+    factor must be positive and finite."""
 
-    for i, total in enumerate(rows):
-        fitted = sum(seed[i][j] * (r[i] * s[j]) for j in range(len(columns)))
-        assert fitted == (pytest.approx(total, rel=1e-12) if total else 0.0)
-    for j, total in enumerate(columns):
-        fitted = sum(seed[i][j] * (r[i] * s[j]) for i in range(len(rows)))
-        assert fitted == (pytest.approx(total, rel=1e-11) if total else 0.0)
+    assert all(0 < r[i] < math.inf for i, total in enumerate(rows) if total > 0)
+    assert all(0 < s[j] < math.inf for j, total in enumerate(columns) if total > 0)
+    row_sums = [0.0] * len(rows)
+    column_sums = [0.0] * len(columns)
+    for i in range(len(rows)):
+        for j in range(len(columns)):
+            cell = seed[i][j] * (r[i] * s[j])
+            row_sums[i] += cell
+            column_sums[j] += cell
+    for fitted, total in (
+        *zip(row_sums, rows, strict=True),
+        *zip(column_sums, columns, strict=True),
+    ):
+        if total:
+            assert abs(fitted / total - 1) <= _EITC_RAKE_TOLERANCE, (fitted, total)
+        else:
+            assert fitted == 0.0, fitted
+
+
+def test_assert_meets_margins_holds_columns_to_the_rake_tolerance() -> None:
+    """Review round 5: the check allowed a 5e-12 column miss, five times the
+    rake's tolerance."""
+
+    e = 5e-12
+    with pytest.raises(AssertionError):
+        _assert_meets_margins(
+            [[1.0, 1.0], [0.0, 1.0]],
+            [2.0, 1.0],
+            [1.0, 2.0],
+            [1.0, 1 / (1 + e)],
+            [1 - e, 1 + e],
+        )
+
+
+def test_assert_meets_margins_sees_a_missed_tiny_margin() -> None:
+    with pytest.raises(AssertionError):
+        _assert_meets_margins(
+            [[1.0, 1e-300]], [1e300], [1e300, 1e-30], [1e300], [1.0, 0.0]
+        )
 
 
 @st.composite
@@ -936,9 +1192,7 @@ def test_rake_succeeds_exactly_when_a_positive_scaling_exists(case) -> None:
 
     seed, rows, columns = case
     band = 1e-9 * sum(rows)
-    distance = scaling_boundary_distance(
-        seed, rows, columns, rounding=1e-13 * sum(rows)
-    )
+    distance = scaling_boundary_distance(seed, rows, columns, relative_rounding=1e-13)
     slack = positive_scaling_slack(seed, rows, columns)
     if distance is None or distance < -band:
         assert slack is None or slack <= 1e-7 * max(sum(rows), 1.0)
@@ -983,6 +1237,51 @@ def test_rake_meets_margins_on_positive_seeds_spanning_ten_orders(
     columns = [sum(row_totals) * share / sum(shares) for share in shares]
     r, s = _rake_two_margins(seed, row_totals, columns, label="test")
     _assert_meets_margins(seed, row_totals, columns, r, s)
+
+
+@st.composite
+def _path_supports(draw):
+    """The review's path support (:data:`_PATH_SUPPORT`) with every seed and
+    heavy cell moved up to tenfold and split one's two cells drawn from 1 to
+    1,000. The margins are the sums of positive integer cells on the seed's
+    support, so a positive scaling always exists, often within 1e-8 of the
+    total of the edge."""
+
+    base_seed = _PATH_SUPPORT[0]
+    base_cells = [[0, 14, 14], [142_000_014, 312_999_986, 0], [0, 0, 413_000_000]]
+    largest = 10 ** draw(st.integers(0, 3))
+    cells = [[0] * 3 for _ in range(3)]
+    seed = [[0.0] * 3 for _ in range(3)]
+    for i, j in itertools.product(range(3), range(3)):
+        if not base_cells[i][j]:
+            continue
+        if i == 0:
+            cells[i][j] = draw(st.integers(1, largest))
+        else:
+            cells[i][j] = max(1, round(base_cells[i][j] * 10 ** draw(st.floats(-1, 1))))
+        seed[i][j] = base_seed[i][j] * 10 ** draw(st.floats(-1, 1))
+    rows = [float(sum(row)) for row in cells]
+    columns = [float(sum(cells[i][j] for i in range(3))) for j in range(3)]
+    return seed, rows, columns
+
+
+@given(_path_supports())
+@_SETTINGS
+def test_rake_meets_margins_on_path_supports_with_seeds_far_apart(case) -> None:
+    """Review round 5: HEAD gave up on about one in seven of these, all
+    feasible and most well outside the band. Within the band the rake may
+    still label its non-convergence; outside it, it meets both margins."""
+
+    seed, rows, columns = case
+    distance = scaling_boundary_distance(seed, rows, columns, relative_rounding=1e-13)
+    assert distance > 0
+    try:
+        r, s = _rake_two_margins(seed, rows, columns, label="test")
+    except ValueError as error:
+        assert distance <= 1e-9 * sum(rows), error
+        assert "did not converge" in str(error), error
+        return
+    _assert_meets_margins(seed, rows, columns, r, s)
 
 
 def _two_by_two_reference(seed, rows, columns) -> list[list[float]]:

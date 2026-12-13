@@ -441,7 +441,7 @@ def _rake_distance(values) -> dict[str, object]:
             for group in groups
         ]
         distance[kind] = scaling_boundary_distance(
-            seed, rows, columns, rounding=1e-13 * sum(rows)
+            seed, rows, columns, relative_rounding=1e-13
         )
     return distance
 
@@ -478,20 +478,18 @@ def test_compiled_bins_rake_to_any_filing_season_they_can_meet(values) -> None:
         * sum(value for (value_kind, _), value in values.items() if value_kind == kind)
         for kind in _KINDS
     }
-    near = {
-        kind
-        for kind in _KINDS
-        if distance[kind] is not None and abs(distance[kind]) <= band[kind]
-    }
-    labels = "meets both margins|has no EITC in any AGI|has no source EITC"
-    if near:
-        labels += "|did not converge"
     try:
         by_name = _compile(_with_filing_season(values))
     except ValueError as error:
-        assert near or any(
-            distance[kind] is None or distance[kind] < -band[kind] for kind in _KINDS
-        ), error
+        # The refusal names its measure; that measure's distance decides.
+        named = re.match(r"EITC decomposition \((amount|returns), ", str(error))
+        assert named, error
+        kind = named.group(1)
+        labels = "meets both margins|has no EITC in any AGI|has no source EITC"
+        if distance[kind] is not None and abs(distance[kind]) <= band[kind]:
+            labels += "|did not converge"
+        else:
+            assert distance[kind] is None or distance[kind] < -band[kind], error
         assert re.search(labels, str(error)), error
         return
     assert all(
