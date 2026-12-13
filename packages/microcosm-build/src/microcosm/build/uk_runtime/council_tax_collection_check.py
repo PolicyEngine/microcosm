@@ -664,9 +664,11 @@ def _year_selection(
 def _recode(
     codes: pd.Series, changes: Mapping[str, str], side: str, applied: list[dict]
 ) -> pd.Series:
-    present = sorted(set(codes) & set(changes))
+    present = sorted(set(pd.unique(codes)) & set(changes))
     applied.extend({"from": old, "to": changes[old], "side": side} for old in present)
-    return codes.map(lambda code: changes.get(code, code))
+    if not present:
+        return codes
+    return codes.replace({old: changes[old] for old in present})
 
 
 def _refuse_published_clashes(
@@ -771,7 +773,7 @@ def uk_council_tax_collection_check(
             "household's assigned authority and drops none."
         )
     codes = raw_codes.astype(str).str.strip()
-    bad = sorted({code for code in codes if not _GSS_CODE.match(code)})
+    bad = sorted(code for code in pd.unique(codes) if not _GSS_CODE.match(code))
     if bad:
         raise ValueError(
             f"{authority_column!r} holds codes that are not GSS codes: {bad}."
@@ -792,12 +794,27 @@ def uk_council_tax_collection_check(
         AFTER_REDUCTION: after,
         REDUCTION: before - after,
     }
-    code_values = codes.to_numpy()
-    nation_values = np.array([_nation(code) for code in code_values], dtype=object)
-    modelled = pd.DataFrame(
-        {basis: weights * values for basis, values in amounts.items()}
-    ).assign(authority_code=code_values)
-    authority_totals = modelled.groupby("authority_code", sort=True).sum()
+    # One label per authority, so a dense build's rows are grouped by integer
+    # comparisons rather than one string comparison per row and authority.
+    labels, uniques = pd.factorize(codes.to_numpy(), sort=True)
+    authority_codes = [str(code) for code in uniques]
+    authority_nation = np.array(
+        [UK_COUNCIL_TAX_NATIONS.index(_nation(code)) for code in authority_codes],
+        dtype=np.int64,
+    )
+    row_nation = authority_nation[labels]
+    authority_totals = {
+        basis: dict(
+            zip(
+                authority_codes,
+                np.bincount(
+                    labels, weights=weights * values, minlength=len(authority_codes)
+                ).tolist(),
+                strict=True,
+            )
+        )
+        for basis, values in amounts.items()
+    }
 
     count = (
         SOURCE_HOUSEHOLD_COLUMN in household and "household_id" in household
@@ -812,17 +829,21 @@ def uk_council_tax_collection_check(
                 f"{SOURCE_HOUSEHOLD_COLUMN} on the household table."
             )
         source_ids = source_household_ids(rows, stage=_STAGE)
-        for code in sorted(set(code_values)):
-            support[code] = distinct_count(source_ids, code_values == code, weights)
+        for label, code in enumerate(authority_codes):
+            support[code] = distinct_count(source_ids, labels == label, weights)
 
     merged = _merged_codes(applied)
     authority_rows: list[dict[str, Any]] = []
     nation_rows: list[dict[str, Any]] = []
     compared: list[dict[str, Any]] = []
     not_compared: list[dict[str, Any]] = []
-    for nation in UK_COUNCIL_TAX_NATIONS:
-        nation_mask = nation_values == nation
-        modelled_codes = set(code_values[nation_mask].tolist())
+    for index, nation in enumerate(UK_COUNCIL_TAX_NATIONS):
+        nation_mask = row_nation == index
+        modelled_codes = {
+            code
+            for code, code_nation in zip(authority_codes, authority_nation, strict=True)
+            if code_nation == index
+        }
         for basis in UK_COUNCIL_TAX_BASES:
             measure = next(
                 (
@@ -862,7 +883,7 @@ def uk_council_tax_collection_check(
                 has_households = code in modelled_codes
                 has_published = code in published_codes
                 modelled_total = (
-                    float(authority_totals.at[code, basis]) if has_households else 0.0
+                    float(authority_totals[basis][code]) if has_households else 0.0
                 )
                 published_total = (
                     published_values[(code, measure.concept)]
