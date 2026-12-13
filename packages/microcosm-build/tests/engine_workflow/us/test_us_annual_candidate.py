@@ -212,7 +212,8 @@ def test_load_exact_native_years(national_candidate, monkeypatch):
             ]
 
 
-def test_engine_reads_each_selected_year_as_stored(national_candidate):
+def test_engine_reads_selected_years_and_fills_the_rest(national_candidate):
+    from policyengine_core.parameters import get_parameter
     from policyengine_us import Microsimulation
 
     from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
@@ -233,6 +234,36 @@ def test_engine_reads_each_selected_year_as_stored(national_candidate):
                 np.testing.assert_allclose(
                     np.asarray(simulation.calculate(column, year)), expected
                 )
+        # The guide's example: 2025 is in the candidate but not selected, so
+        # the engine uprates the 2024 weights and never sees the 2025 file.
+        population = get_parameter(
+            simulation.tax_benefit_system.parameters,
+            "calibration.gov.census.populations.total",
+        )
+        growth = population("2025-01-01") / population("2024-01-01")
+        assert growth > 1
+        np.testing.assert_allclose(
+            np.asarray(simulation.calculate("household_weight", 2025)),
+            np.array([1.0, 2.0]) * growth,
+            rtol=1e-6,
+        )
+    finally:
+        release_engine_simulation(simulation)
+
+
+def test_engine_gives_every_household_weight_one_before_the_first_selected_year(
+    national_candidate,
+):
+    from policyengine_us import Microsimulation
+
+    from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
+
+    directory, _ = national_candidate
+    candidate = load_uncertified_us_annual_candidate(directory, years=(2027,))
+    simulation = Microsimulation(dataset=candidate.dataset)
+    try:
+        weights = np.asarray(simulation.calculate("household_weight", 2026))
+        np.testing.assert_array_equal(weights, [1.0, 1.0])
     finally:
         release_engine_simulation(simulation)
 
@@ -359,40 +390,88 @@ def test_bad_native_period_is_refused(national_candidate, year, period):
         load_uncertified_us_annual_candidate(directory, years=[year])
 
 
-def test_selected_file_must_have_the_manifest_columns(national_candidate):
+@pytest.mark.parametrize("problem", ["columns", "rows"])
+def test_selected_file_must_have_the_manifest_shape(national_candidate, problem):
     directory, manifest = national_candidate
-    key = "microcosm_us_2027"
-    path = directory / f"{key}.h5"
-    with pd.HDFStore(path, "a") as store:
-        table = store["person"]
-        table["undeclared"] = [1.0, 2.0]
-        put_frame_table(
-            store, "person", table, preferred_format="table", data_columns=True
+    if problem == "rows":
+        # Every artifact declares three people, so only the file disagrees.
+        for artifact in manifest["artifacts"].values():
+            artifact["rows"]["person"] = 3
+    else:
+        _rewrite_table(
+            directory, manifest, "person", lambda table: table.assign(undeclared=1.0)
         )
-    manifest["artifacts"][key]["sha256"] = sha256(path)
     _write_manifest(directory, manifest)
     with pytest.raises(ValueError, match="unexpected person rows or columns"):
         load_uncertified_us_annual_candidate(directory, years=[2027])
 
 
-@pytest.mark.parametrize(
-    ("entity", "column"),
-    [("household", "household_id"), ("person", "person_spm_unit_id")],
-)
-def test_misaligned_identity_is_refused(national_candidate, entity, column):
-    directory, manifest = national_candidate
-    key = "microcosm_us_2027"
+def _rewrite_table(directory, manifest, entity, change, key="microcosm_us_2027"):
+    """Change one stored table and give the manifest the new file's digest."""
     path = directory / f"{key}.h5"
     with pd.HDFStore(path, "a") as store:
-        table = store[entity]
-        table[column] = table[column].iloc[::-1].to_numpy()
         put_frame_table(
-            store, entity, table, preferred_format="table", data_columns=True
+            store,
+            entity,
+            change(store[entity]),
+            preferred_format="table",
+            data_columns=True,
         )
     manifest["artifacts"][key]["sha256"] = sha256(path)
     _write_manifest(directory, manifest)
+
+
+@pytest.mark.parametrize(
+    ("entity", "column", "values"),
+    [
+        ("household", "household_id", [22, 11]),
+        ("person", "person_spm_unit_id", [11, 22]),
+    ],
+)
+def test_misaligned_identity_is_refused(national_candidate, entity, column, values):
+    directory, manifest = national_candidate
+    _rewrite_table(
+        directory, manifest, entity, lambda table: table.assign(**{column: values})
+    )
     with pytest.raises(ValueError, match=f"alignment.*{column}"):
         load_uncertified_us_annual_candidate(directory, years=[2025, 2027])
+
+
+def test_boolean_ids_do_not_match_numeric_ones(national_candidate):
+    directory, manifest = national_candidate
+    for key, values in (
+        ("microcosm_us_2025", [0, 1]),
+        ("microcosm_us_2027", [False, True]),
+    ):
+        _rewrite_table(
+            directory,
+            manifest,
+            "person",
+            lambda table, values=values: table.assign(person_id=values),
+            key=key,
+        )
+    with pytest.raises(ValueError, match="alignment.*person_id"):
+        load_uncertified_us_annual_candidate(directory, years=[2025, 2027])
+
+
+@pytest.mark.parametrize(
+    ("entity", "column", "values", "match"),
+    [
+        ("household", "household_id", [22, 11], "ascending"),
+        ("household", "household_id", [11, 11], "duplicate"),
+        ("person", "person_household_id", [11, 11], "no person uses"),
+        ("person", "person_household_id", [11, 33], "unknown"),
+    ],
+)
+def test_first_selected_year_must_meet_the_builder_id_rules(
+    national_candidate, entity, column, values, match
+):
+    directory, manifest = national_candidate
+    _rewrite_table(
+        directory, manifest, entity, lambda table: table.assign(**{column: values})
+    )
+    with pytest.raises(ValueError, match=match):
+        load_uncertified_us_annual_candidate(directory, years=[2027])
 
 
 @pytest.mark.parametrize(
@@ -401,8 +480,8 @@ def test_misaligned_identity_is_refused(national_candidate, entity, column):
         ("absolute", "bare filename"),
         ("parent", "bare filename"),
         ("windows_drive", "bare filename"),
-        ("symlink", "regular file"),
-        ("symlinked_manifest", "regular file"),
+        ("symlink", r"2027\.h5 must be a regular file"),
+        ("symlinked_manifest", r"annual_manifest\.json must be a regular file"),
     ],
 )
 def test_candidate_cannot_point_outside_its_directory(
@@ -414,6 +493,8 @@ def test_candidate_cannot_point_outside_its_directory(
     key = "microcosm_us_2027"
     outside = original / f"{key}.h5"
     if path_form == "symlinked_manifest":
+        # The yearly file is in place, so only the manifest can be refused.
+        copyfile(outside, directory / outside.name)
         (directory / "annual_manifest.json").symlink_to(
             original / "annual_manifest.json"
         )

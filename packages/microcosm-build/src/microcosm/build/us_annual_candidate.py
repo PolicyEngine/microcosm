@@ -14,6 +14,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import pandas as pd
+from pandas.api.types import is_bool_dtype
 
 from microcosm.build.pinned_inputs import sha256_of_file
 from microcosm.data.contract import US_LOCAL_RELEASE_ID
@@ -285,8 +286,13 @@ def _same_values(values: pd.Index, reference: pd.Series) -> bool:
 
     The local-area builder stores text ids in its canonical string dtype and
     leaves the base file as it was, so the two files' dtypes can differ.
+    Python counts True as 1, so Boolean ids never match numeric ones here.
     """
-    return not values.hasnans and values.tolist() == reference.tolist()
+    return (
+        not values.hasnans
+        and is_bool_dtype(values) == is_bool_dtype(pd.Index(reference))
+        and values.tolist() == reference.tolist()
+    )
 
 
 def _check_alignment(
@@ -295,6 +301,12 @@ def _check_alignment(
     entry: dict,
     path: Path,
 ) -> None:
+    """Check one year against the manifest and the first selected year.
+
+    The first year has no reference, so it must meet the builder's own rules:
+    group ids are unique and ascending, and persons reference every group.
+    Each later year must repeat the first year's ids and memberships.
+    """
     person_entity = US_SCHEMA.person_entity
     for entity in US_SCHEMA.entities:
         table = getattr(native, entity)
@@ -316,8 +328,12 @@ def _check_alignment(
         column = US_SCHEMA.membership_column(entity)
         membership = pd.Index(getattr(native, person_entity)[column])
         if reference is None:
+            if not ids.is_monotonic_increasing:
+                raise ValueError(f"{path} must sort {id_column} in ascending order")
             if not membership.isin(ids).all():
                 raise ValueError(f"{path} has unknown {column} membership values")
+            if not ids.isin(membership).all():
+                raise ValueError(f"{path} has {id_column} values that no person uses")
         elif not _same_values(membership, getattr(reference, person_entity)[column]):
             raise ValueError(f"{path} fails alignment for {column}")
 

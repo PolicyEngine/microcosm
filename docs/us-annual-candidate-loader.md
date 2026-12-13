@@ -18,14 +18,21 @@ assert candidate.years == (2024, 2027)
 
 Choose distinct years listed in the manifest. The dataset holds exactly those
 years, with any gaps left in place. The loader checks the selected files'
-digests, periods, and row alignment and carries their existing inputs and
-weights without another round of projection. Keep the files stable during
-loading.
+digests, periods, ids and row alignment, and carries their existing inputs and
+weights without another round of projection. It neither opens nor checks the
+years you leave out, so their files may be missing. Keep the files stable
+during loading.
 
 Select every year your analysis reads, including years that policy lookbacks
-need. The engine fills a year you leave out from an earlier one. With
-`years=(2024, 2027)`, a 2025 calculation uprates the 2024 weights and never
-sees the builder's 2025 file.
+need. The engine does not stop when a year is missing:
+
+- If an earlier year is selected, the engine may carry that year's input
+  forward, uprated if the variable has an uprating series. With
+  `years=(2024, 2027)`, the 2025 weights are the 2024 weights times population
+  growth. The builder's 2025 file is never read.
+- If no earlier year is selected, an input has nothing to carry forward and
+  takes its default value. With `years=(2027,)`, every household's 2026 weight
+  is 1.
 
 For a local-area candidate, supply `base_h5="/path/to/base.h5"` if you select the
 base year. The loader checks that caller-supplied file against the base digest
@@ -37,9 +44,12 @@ candidate's projected inputs and weights affect results. In later analysis,
 identify the data as an uncertified candidate and record
 `candidate.manifest_sha256` and each `candidate.artifacts[year].sha256`.
 Report `candidate.builder_engine_version` and
-`candidate.installed_engine_version` separately so readers know which
-PolicyEngine-US version produced the inputs and which ran the analysis.
-`candidate.builder_version` records the Microcosm build package version.
+`candidate.installed_engine_version` separately. The first is the
+PolicyEngine-US version that the annual builder ran with, and the second is the
+one that runs your analysis. Neither says which version produced the base file,
+which the builder copies or leaves in place. `candidate.parent_release` names
+the base's release. `candidate.builder_version` records the Microcosm build
+package version.
 
 When working directly with a single trusted raw H5, use `us_dataset_through`
 with the file's own year as the end year. Passing the raw single-year dataset
