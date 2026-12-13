@@ -3,8 +3,8 @@
 The ACS local release (R2, ``tools/build_us_acs_local_release.py``) builds a
 county's IRS SOI rows in ``attach_surface`` from the stored entries of the
 state SOI rows for the county's households (``split_state_rows``). The state
-AGI row stores no zero, so when every household of a county has an AGI of
-exactly 0 the county's AGI row is empty. ``attach_surface`` then refuses the
+AGI row stores no zero, so when every household of a county stores
+zero filer AGI the county's AGI row is empty. ``attach_surface`` then refuses the
 run, after the materialize stage's engine pass (microcosm#1630 review,
 finding 1). On a county SOI surface R2's minimum support now also moves
 households with an AGI into such a county, and refuses one it cannot fill
@@ -18,33 +18,27 @@ It computes the value R2 stores, with R2's own functions and the engine:
   (``project_input_only``) and fills the reviewed nulls with the engine
   defaults (``fill_reviewed_nulls``, which refuses what R2 refuses).
 - It builds each household chunk's policyengine-us dataset as R2's engine
-  pass does (``_dataset_from_frame``) and computes the household sum of
-  ``adjusted_gross_income``. That is the value R2's SOI materializer stores
-  in the state AGI row: it counts every tax unit, filer or not (the
-  engine-tier test compares the two).
+  pass does (``_dataset_from_frame``). The state SOI row sums each household's
+  ``adjusted_gross_income`` over units with ``tax_unit_is_filer`` (microcosm#1644).
+  A household with income but no return contributes zero.
 - The engine counts only the positive income sources of a tax unit's head
   and spouse (``irs_gross_income``), and only an adult can be a head or a
   spouse. A household whose income is all on dependents, or on a tax unit
   without an adult, has an AGI of 0 unless a deduction makes it negative.
-- R2's stages fill some ``NEVER_DEFAULT_FILLED`` columns on the ACS rows
-  before its fill step (``stage_filled_never_default``, shared with the
-  reviewed-fill pre-check). The check holds back such a column while its
-  nulls are on ACS rows only and the AGI does not read it in the check's
-  year (``agi_engine_inputs``). It refuses every other null in a
-  never-default column, as R2's fill step does: a null on a donor row, a
-  null in a column that no R2 stage fills, and a null the AGI reads. What
-  the AGI reads is the engine's dependency closure of
-  ``adjusted_gross_income``, through the reads inside the engine's helper
-  functions as well (``follow_helpers``), less the reads of every formula
-  the engine runs without reading anything in the check's year, in a pass
-  without a reform as R2's and this check's are.
+- Use R2's ``--feed`` and ``--seed`` on staging frames with missing take-up
+  inputs. The check runs R2's ACS, SSI/Medicaid and ACA assignments in order
+  before projection. Filing reads EITC take-up directly through EITC and
+  reaches other programs through the refundable child tax credit's liability
+  limit. The 2024 dependency graph reaches all stage-filled never-default
+  columns, so the check cannot drop any of them to bypass a null.
+  ``agi_engine_inputs`` follows both variables' dependencies, including helper
+  reads, excluding formulas that read nothing in the year without a reform.
 - With ``--puma-ladder`` it applies R2's own minimum-support moves
   (``plan_minimum_support`` with ``--county-min-support``, default R2's 3,
   and the AGI it computed, as R2 passes its own) and takes the county list
   from the ladder, as R2 does.
 - A county is **at risk** when it has households but none with a nonzero AGI
-  as R2 stores it (float32). Return-count rows count every tax unit, so they
-  are never empty.
+  as R2 stores it (float32). A nonzero stored AGI also implies a return.
 - R2's ``check_support`` (materialize, after the staging load and the
   SSI/Medicaid pre-pass, before its engine pass) refuses the run when a
   household names a county outside
@@ -55,7 +49,7 @@ It computes the value R2 stores, with R2's own functions and the engine:
   ladder.
 
 The check needs memory for the full staging frame, as R2's materialize stage
-does, and runs the engine for the AGI alone (minutes, not R2's full pass).
+does. With ``--feed``, it runs the take-up passes before AGI and filing.
 
 Exit status 0: no county at risk and none that R2 refuses. Exit status 2: at
 least one county at risk after R2's minimum-support moves; the JSON report
@@ -70,6 +64,7 @@ Usage::
 
     python tools/check_us_acs_county_agi_support.py \\
         --h5 <run>/acs_multispine_staging.h5 \\
+        --feed <ledger-feed> --seed 0 \\
         --county-column county_fips_2023 \\
         --puma-ladder build/us/us_puma_ladder_2020.npz \\
         --out <run>/county_agi_support.json
@@ -108,12 +103,12 @@ from microcosm.frame import Frame  # noqa: E402
 
 TOOL = "tools/check_us_acs_county_agi_support.py"
 ISSUE = "microcosm#922"
-#: The engine variable whose household sum R2's state SOI AGI row stores.
+#: The state SOI AGI row sums this variable across filing units.
 AGI_VARIABLE = "adjusted_gross_income"
 EXIT_AT_RISK = 2
 #: R2's ``check_support`` refuses the run, before its engine pass.
 EXIT_R2_REFUSES = 3
-#: Households per engine chunk; the AGI closure alone is light.
+#: Households per engine chunk for AGI and the filing decision.
 DEFAULT_HH_CHUNK = 100_000
 _RELEASE_TOOL = _TOOLS / "build_us_acs_local_release.py"
 
@@ -237,11 +232,25 @@ def _year_periods(variable: Any, year: int) -> list[Any] | None:
 def agi_engine_inputs(
     index: Any, period: int | None = None, *, system: Any = None
 ) -> frozenset[str]:
-    """The engine inputs ``adjusted_gross_income`` can read.
+    """The engine inputs used to compute AGI and decide who files.
+
+    The year-specific dependency graph is conservative. A formula can
+    read an input without changing a given unit's decision.
+    """
+
+    return _engine_inputs(
+        index, (AGI_VARIABLE, "tax_unit_is_filer"), period, system=system
+    )
+
+
+def _engine_inputs(
+    index: Any, roots: Sequence[str], period: int | None, *, system: Any = None
+) -> frozenset[str]:
+    """Return the input leaves reachable from the given outputs.
 
     ``index`` is a ``PolicyEngineUSVariableMetadataIndex`` (or a stand-in
-    with ``variable_dependency_closure``). Without ``period`` this is AGI's
-    static closure. With ``period`` (a year), a formula of the closure that
+    with ``variable_dependency_closure``). Without ``period`` this is the
+    union of the static closures. With ``period`` (a year), a formula that
     reads nothing in that year (``_reads_nothing``) passes on none of its
     reads but its ``defined_for`` variable, which the engine computes before
     the formula. ``system`` is the engine's tax-benefit system, by default
@@ -249,15 +258,16 @@ def agi_engine_inputs(
     the reads inside the engine's helper functions count too.
     """
 
-    closure = index.variable_dependency_closure(AGI_VARIABLE)
+    closures = [index.variable_dependency_closure(name) for name in roots]
+    inputs = frozenset(name for closure in closures for name in closure.input_leaves)
     if period is None:
-        return frozenset(closure.input_leaves)
+        return inputs
     if system is None:
         from policyengine_us import CountryTaxBenefitSystem
 
         system = CountryTaxBenefitSystem()
     idle: dict[str, str | None] = {}
-    for name in closure.formula_nodes:
+    for name in {name for closure in closures for name in closure.formula_nodes}:
         variable = system.variables.get(name)
         periods = None if variable is None else _year_periods(variable, int(period))
         if periods and all(
@@ -265,17 +275,18 @@ def agi_engine_inputs(
         ):
             idle[name] = variable.defined_for
     dependencies: dict[str, set[str]] = defaultdict(set)
-    for consumer, target in closure.edges:
-        if consumer not in idle or target == idle[consumer]:
-            dependencies[consumer].add(target)
+    for closure in closures:
+        for consumer, target in closure.edges:
+            if consumer not in idle or target == idle[consumer]:
+                dependencies[consumer].add(target)
     reached: set[str] = set()
-    pending = [closure.root]
+    pending = [closure.root for closure in closures]
     while pending:
         node = pending.pop()
         if node not in reached:
             reached.add(node)
             pending.extend(dependencies[node] - reached)
-    return frozenset(reached.intersection(closure.input_leaves))
+    return inputs.intersection(reached)
 
 
 def hold_back_null_runtime_columns(
@@ -290,9 +301,8 @@ def hold_back_null_runtime_columns(
     R2's stages fill the ``stage_filled`` columns on the ACS rows before its
     fill step, and the fill step refuses any null left in a never-default
     column. So the check holds back a null column only when an R2 stage fills
-    it, every null is on an ACS row (the ``<entity>_spine`` tag) and the AGI
-    does not read it. Every other null in a never-default column is refused,
-    as R2 refuses it.
+    it, every null is on an ACS row (the ``<entity>_spine`` tag) and neither
+    AGI nor filing reads it. Refuse every other never-default null.
     """
 
     from microcosm.build.us_runtime.base_pool import spine_column
@@ -325,7 +335,9 @@ def hold_back_null_runtime_columns(
                     "the ACS rows only"
                 )
             elif column in agi_inputs:
-                refused.append(f"{name}: the AGI reads it")
+                refused.append(
+                    f"{name}: the SOI AGI or filing decision reads it (use R2's --feed and --seed)"
+                )
             else:
                 null.append(column)
         if null:
@@ -334,8 +346,7 @@ def hold_back_null_runtime_columns(
         tables[entity] = table
     if refused:
         raise SystemExit(
-            "Null never-default-filled column(s) that R2's materialize stage "
-            f"refuses too (fill_reviewed_nulls): {'; '.join(refused)}."
+            f"Null never-default-filled column(s) the SOI AGI check requires: {'; '.join(refused)}."
         )
     if not held:
         return frame, held
@@ -356,7 +367,7 @@ def household_agi(
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Each household's AGI as R2's SOI materializer stores it.
 
-    Returns the household sum of ``adjusted_gross_income`` in the order of
+    Returns the household sum of filers' ``adjusted_gross_income`` in the order of
     ``frame``'s household table, and a JSON-ready receipt. ``release`` is
     R2's module (``_release_tool()``).
     """
@@ -364,12 +375,14 @@ def household_agi(
     import build_us_fiscal_refresh_release as fiscal
     from policyengine_us import CountryTaxBenefitSystem, Microsimulation
 
+    from microcosm.data.compatibility_recertification import require_soi_filer_inputs
     from microcosm.frame.adapters.policyengine_us import (
         PolicyEngineUSVariableMetadataIndex,
     )
 
     period = release.PERIOD if period is None else int(period)
     system = CountryTaxBenefitSystem()
+    require_soi_filer_inputs(system, frame.table("tax_unit"))
     agi_inputs = agi_engine_inputs(
         PolicyEngineUSVariableMetadataIndex(follow_helpers=True),
         period,
@@ -415,16 +428,13 @@ def household_agi(
                 f"Engine chunk {chunks} does not carry its households in frame "
                 "order; refusing to place its AGI."
             )
-        agi[low:high] = np.asarray(
-            simulation.calculate(AGI_VARIABLE, period, map_to="household").values,
-            dtype=np.float64,
-        )
+        agi[low:high] = release._soi_agi_by_household(chunk, simulation, period)
         chunks += 1
         del simulation, chunk
         gc.collect()
     return agi, {
         "variable": AGI_VARIABLE,
-        "aggregation": "household sum over tax units",
+        "aggregation": "household sum over filing tax units",
         "period": period,
         "engine_version": release._installed_engine_version(),
         "households_per_chunk": int(hh_chunk),
@@ -565,6 +575,14 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_HH_CHUNK,
         help=f"Households per engine chunk (default {DEFAULT_HH_CHUNK:,}).",
     )
+    parser.add_argument(
+        "--feed",
+        type=Path,
+        help="R2 ledger feed to fill staging take-up inputs before checking AGI.",
+    )
+    parser.add_argument(
+        "--seed", type=int, default=0, help="R2 build seed for take-up (default 0)."
+    )
     parser.add_argument("--out", type=Path, help="JSON report path.")
     return parser.parse_args(argv)
 
@@ -639,6 +657,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     release = _release_tool()
     frame = release._load_staging_frame(args.h5)
+    if args.feed is not None:
+        # As in R2, assign take-up on the whole frame before the AGI chunks.
+        compiled = release._compiled_fiscal_registry(args.feed)
+        ssi_medicaid = release.acs_local_ssi_medicaid_take_up_targets(
+            args.feed, compiled=compiled
+        )
+        aca = release.acs_local_aca_take_up_targets(args.feed, compiled=compiled)
+        del compiled
+        frame, _ = release._with_local_take_up(frame, seed=args.seed)
+        frame, _ = release._with_local_ssi_medicaid_take_up(
+            frame,
+            seed=args.seed,
+            targets=ssi_medicaid,
+            summary_path=summary_path,
+            hh_chunk=args.hh_chunk,
+        )
+        frame, _ = release._with_local_aca_take_up(
+            frame,
+            seed=args.seed,
+            targets=aca,
+            summary_path=summary_path,
+            hh_chunk=args.hh_chunk,
+        )
     households = frame.table("household")
     agi, engine = household_agi(
         frame, summary_path, release=release, hh_chunk=args.hh_chunk
@@ -670,6 +711,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "h5": str(args.h5),
             "staging_summary": str(summary_path),
             "agi_engine": engine,
+            "feed": str(args.feed) if args.feed is not None else None,
+            "seed": args.seed if args.feed is not None else None,
             "minimum_support": (
                 None
                 if support is None

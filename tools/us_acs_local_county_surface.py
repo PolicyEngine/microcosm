@@ -1565,7 +1565,8 @@ def counties_without_agi(
 
     Such a county's AGI row is empty, and ``attach_surface`` refuses it after
     the engine pass (microcosm#1661). ``household_agi`` is in ``households``
-    order; R2 stores the household measures as float32.
+    order and sums AGI over filing tax units (microcosm#1644). R2 stores
+    the household measures as float32.
     """
     codes = county_codes(households, county_column=county_column)
     universe = support_universe(households)
@@ -1727,7 +1728,7 @@ def plan_minimum_support(
     counts = defaultdict(int)
     for code in codes[universe]:
         counts[int(code)] += 1
-    # The AGI floor counts every household, as the county's SOI row does.
+    # A nonzero sum of filers' AGI counts even outside the support universe.
     with_agi = defaultdict(int)
     if agi is not None:
         for code in codes[nonzero]:

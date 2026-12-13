@@ -1627,8 +1627,9 @@ class DriftMetric:
     APTC recipients). ``entity = "household_members"`` sums a person or group
     variable over each household, as the release tool's
     ``policyengine_variable`` rows do. ``itemizers_only`` masks by
-    ``tax_unit_itemizes``. The weight is the H5's household weight of the
-    unit's household, so both engines weigh the same rows identically.
+    ``tax_unit_itemizes``. SOI rows also set ``filers_only`` to restrict the
+    population to filed returns (microcosm#1644). Both engines use the
+    household weight in the H5 for each unit.
     """
 
     metric_id: str
@@ -1639,6 +1640,7 @@ class DriftMetric:
     unit: str
     combine: str = "add"
     itemizers_only: bool = False
+    filers_only: bool = False
     batching: str = BATCHING_HOUSEHOLD
     requirement_id: str | None = None
     target_name: str | None = None
@@ -1805,6 +1807,34 @@ def signed_component(values, source_variable: str):
     return np.maximum(values, 0.0)
 
 
+def require_soi_filer_inputs(system, tax_units) -> None:
+    """Refuse an engine or table that cannot reproduce the SOI population."""
+
+    if "tax_unit_is_filer" not in system.variables:
+        raise RuntimeError(
+            "IRS SOI targets require the engine variable tax_unit_is_filer "
+            "(microcosm#1644)."
+        )
+    if "would_file_taxes_voluntarily" not in tax_units.columns:
+        raise RuntimeError(
+            "IRS SOI targets require would_file_taxes_voluntarily in the "
+            "support frame's tax_unit table (microcosm#1644)."
+        )
+
+
+def mask_soi_metric(metric, values, simulation, tables):
+    """Apply the release's filer restriction before weighting a drift row."""
+
+    if not metric["filers_only"]:
+        return values
+
+    import numpy as np
+
+    require_soi_filer_inputs(simulation.tax_benefit_system, tables["tax_unit"])
+    filers = simulation.calculate("tax_unit_is_filer", SCORING_PERIOD)
+    return values * np.asarray(filers, dtype=bool)
+
+
 def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric | None:
     """A national, all-AGI, all-status SOI or SSA row as a metric, else ``None``.
 
@@ -1908,6 +1938,7 @@ def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric 
         "count" if mode == "indicator_sum" else "usd",
         combine=combine,
         itemizers_only=metadata.get("itemized_only") == "true",
+        filers_only=True,
         requirement_id=requirement_id,
         target_name=name,
         source_variable=source_variable,

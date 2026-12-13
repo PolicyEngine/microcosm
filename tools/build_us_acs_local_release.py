@@ -2216,9 +2216,24 @@ def _needs_county_soi_support(args, geographies) -> bool:
     )
 
 
-#: Households per chunk of the AGI pass: the AGI's dependencies alone are
-#: light (the pre-R2 AGI check's chunk).
+#: Households per chunk of the filer AGI pass, as in the pre-R2 check.
 AGI_PASS_HH_CHUNK = 100_000
+
+
+def _soi_agi_by_household(frame, simulation, period: int) -> np.ndarray:
+    """Mask each tax unit before the same household sum as the state SOI row."""
+
+    import build_us_fiscal_refresh_release as fiscal
+
+    filers = np.asarray(simulation.calculate("tax_unit_is_filer", period), dtype=bool)
+    agi = np.asarray(
+        simulation.calculate("adjusted_gross_income", period), dtype=np.float64
+    )
+    return fiscal._collapse_tax_unit(
+        agi * filers,
+        fiscal._tax_unit_to_household_positions(frame),
+        frame.n("household"),
+    )
 
 
 def _household_agi(
@@ -2231,22 +2246,23 @@ def _household_agi(
     """Each household's AGI as the state SOI AGI row stores it, before the
     engine pass (microcosm#1661).
 
-    The household sum of ``adjusted_gross_income`` over its tax units, in the
-    household table's order, from the same input projection and reviewed-null
+    Sum ``adjusted_gross_income`` over filing tax units only (microcosm#1644),
+    in household table order, with the same input projection and reviewed-null
     fill as :func:`materialize_chunked`, one household chunk at a time so no
     second copy of the frame is held. Minimum support reads it to give a
-    county whose households all store an AGI of 0 households with an AGI. In
-    the build's year the AGI does not read a household's county, so the moves
-    that follow leave it unchanged.
+    county whose households all store zero AGI a household with nonzero
+    filer AGI.
     """
 
     import build_us_fiscal_refresh_release as release_tool
     from policyengine_us import CountryTaxBenefitSystem, Microsimulation
 
+    from microcosm.data.compatibility_recertification import require_soi_filer_inputs
     from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
     engine = PolicyEngineUSEngine()
     system = CountryTaxBenefitSystem()
+    require_soi_filer_inputs(system, frame.table("tax_unit"))
     household_ids = frame.table("household")["household_id"].to_numpy()
     n_households = len(household_ids)
     positions = pd.Index(household_ids)
@@ -2288,12 +2304,7 @@ def _household_agi(
                 "The AGI pass's engine chunk does not carry its households in "
                 "frame order; refusing to place its AGI."
             )
-        agi[low:high] = np.asarray(
-            simulation.calculate(
-                "adjusted_gross_income", period, map_to="household"
-            ).values,
-            dtype=np.float64,
-        )
+        agi[low:high] = _soi_agi_by_household(projected, simulation, period)
         del simulation, projected, chunk
         gc.collect()
     log(

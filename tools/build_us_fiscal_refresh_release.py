@@ -10995,16 +10995,7 @@ def _base_simulation_household_columns(
 
     soi_specs = [spec for spec in target_specs if spec.family == "irs_soi"]
     if soi_specs:
-        if "tax_unit_is_filer" not in system.variables:
-            raise RuntimeError(
-                "IRS SOI targets require the engine variable tax_unit_is_filer "
-                "(microcosm#1644)."
-            )
-        if "would_file_taxes_voluntarily" not in frame.table("tax_unit").columns:
-            raise RuntimeError(
-                "IRS SOI targets require would_file_taxes_voluntarily in the "
-                "support frame's tax_unit table (microcosm#1644)."
-            )
+        recert.require_soi_filer_inputs(system, frame.table("tax_unit"))
         tax_unit_is_filer = np.asarray(
             _calculate_array(simulation, "tax_unit_is_filer"), dtype=bool
         )

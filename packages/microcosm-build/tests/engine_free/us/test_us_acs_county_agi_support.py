@@ -243,11 +243,11 @@ def test_null_stage_filled_columns_on_acs_rows_outside_the_agi_are_held_back(
 @pytest.mark.parametrize(
     ("columns", "agi_inputs", "message"),
     [
-        # An R2 stage fills it on the ACS rows, but the AGI reads it.
+        # An R2 stage fills it on the ACS rows, but the SOI AGI or filing decision reads it.
         (
             {"takes_up_ssi_if_eligible": [True] * 4 + [np.nan, True]},
             {"takes_up_ssi_if_eligible"},
-            r"person\.takes_up_ssi_if_eligible: the AGI reads it",
+            r"person\.takes_up_ssi_if_eligible: the SOI AGI or filing decision reads it",
         ),
         # R2's stages fill the ACS rows only; this null is on a donor row.
         (
@@ -294,13 +294,19 @@ class _Closure:
     input_leaves: tuple[str, ...]
 
 
-def test_agi_engine_inputs_are_the_static_closure_of_agi(check) -> None:
+def test_agi_engine_inputs_include_filing_inputs(check) -> None:
     class _Index:
         def variable_dependency_closure(self, name):
+            if name == "tax_unit_is_filer":
+                return _Closure(("age", "takes_up_eitc"))
             assert name == "adjusted_gross_income"
             return _Closure(("age", "employment_income_before_lsr"))
 
-    assert check.agi_engine_inputs(_Index()) == {"age", "employment_income_before_lsr"}
+    assert check.agi_engine_inputs(_Index()) == {
+        "age",
+        "employment_income_before_lsr",
+        "takes_up_eitc",
+    }
 
 
 def _formula_variable(formula) -> SimpleNamespace:
@@ -450,3 +456,59 @@ def test_command_refuses_without_a_staging_summary(
 
     with pytest.raises(SystemExit, match="Staging summary not found"):
         check.main(["--h5", str(staging)])
+
+
+def test_command_replays_r2_take_up_in_order_before_checking_agi(
+    check, tmp_path, monkeypatch
+):
+    staging = tmp_path / "staging.h5"
+    summary = staging.with_suffix(".summary.json")
+    summary.write_text("{}")
+    feed = tmp_path / "feed"
+    frame = _frame()
+    release = _stub_release(frame)
+    calls = []
+
+    def seed_take_up(staging_frame, *, seed):
+        assert staging_frame is frame
+        assert seed == 42
+        calls.append("seed")
+        return frame.with_columns("tax_unit", takes_up_eitc=[True] * 6), {}
+
+    def stage(filled, *, targets, summary_path, seed, hh_chunk):
+        assert filled.table("tax_unit").takes_up_eitc.all()
+        assert (summary_path, seed, hh_chunk) == (summary, 42, 2)
+        calls.append(targets)
+        return filled, {}
+
+    def agi(filled, *args, **kwargs):
+        assert filled.table("tax_unit").takes_up_eitc.all()
+        calls.append("agi")
+        return np.ones(6), {}
+
+    release._compiled_fiscal_registry = lambda path: (path, ())
+    release.acs_local_ssi_medicaid_take_up_targets = lambda path, compiled: (
+        "ssi",
+        compiled,
+    )
+    release.acs_local_aca_take_up_targets = lambda path, compiled: ("aca", compiled)
+    release._with_local_take_up = seed_take_up
+    release._with_local_ssi_medicaid_take_up = release._with_local_aca_take_up = stage
+    monkeypatch.setattr(check, "_release_tool", lambda: release)
+    monkeypatch.setattr(check, "household_agi", agi)
+    assert (
+        check.main(
+            [
+                "--h5",
+                str(staging),
+                "--feed",
+                str(feed),
+                "--seed",
+                "42",
+                "--hh-chunk",
+                "2",
+            ]
+        )
+        == 0
+    )
+    assert calls == ["seed", ("ssi", (feed, ())), ("aca", (feed, ())), "agi"]
