@@ -199,8 +199,6 @@ def _year_artifacts(
         raise ValueError(
             "the mapped base year must use the manifest's base dataset key"
         )
-    if len(set(names.values())) != len(names):
-        raise ValueError("each year must have a distinct artifact key")
     _check_year_settings(manifest, base_year, names)
     artifacts = _object(manifest.get("artifacts"), "artifacts")
     if set(artifacts) != set(names.values()):
@@ -238,10 +236,12 @@ def _year_artifacts(
         external = local and year == base_year
         if entry.get("source") != ("base_build" if external else None):
             raise ValueError(f"invalid base source for artifact {key}")
-        name = _text(entry.get("path"), f"artifact {key} path")
-        if name in {".", ".."} or any(c in name for c in ("/", "\\", "\x00")):
-            raise ValueError(f"artifact {key} path must be a bare filename")
         if not external:
+            # A colon is refused because Windows reads "D:name.h5" as a path
+            # on another drive.
+            name = _text(entry.get("path"), f"artifact {key} path")
+            if any(c in name for c in ("/", "\\", ":", "\x00")):
+                raise ValueError(f"artifact {key} path must be a bare filename")
             if not name.endswith(".h5"):
                 raise ValueError(f"artifact {key} path must end in .h5")
             if name in paths:
@@ -253,7 +253,14 @@ def _year_artifacts(
     return result
 
 
-def _check_period(path: Path, year: int) -> None:
+def _read_year(path: Path, year: int) -> USSingleYearDataset:
+    """Read one year's tables, whatever the file is called.
+
+    The engine's own reader accepts only names that end in ``.h5``, and the
+    annual builder accepts a local-area base under any name.
+    """
+    from policyengine_us.data import USSingleYearDataset
+
     with pd.HDFStore(path, "r") as store:
         if "/_time_period" not in store:
             raise ValueError(f"{path} must have explicit _time_period metadata")
@@ -269,6 +276,17 @@ def _check_period(path: Path, year: int) -> None:
             raise ValueError(f"{path} _time_period must be exactly {year}")
         if any(f"/{entity}" not in store for entity in US_SCHEMA.entities):
             raise ValueError(f"{path} must contain all six US entity tables")
+        tables = {entity: store[entity] for entity in US_SCHEMA.entities}
+    return USSingleYearDataset(**tables, time_period=year)
+
+
+def _same_values(values: pd.Index, reference: pd.Series) -> bool:
+    """Whether two id columns hold the same values in the same order.
+
+    The local-area builder stores text ids in its canonical string dtype and
+    leaves the base file as it was, so the two files' dtypes can differ.
+    """
+    return not values.hasnans and values.tolist() == reference.tolist()
 
 
 def _check_alignment(
@@ -290,7 +308,7 @@ def _check_alignment(
         if reference is None:
             if ids.hasnans or not ids.is_unique:
                 raise ValueError(f"{path} has missing or duplicate {id_column} values")
-        elif not ids.identical(pd.Index(getattr(reference, entity)[id_column])):
+        elif not _same_values(ids, getattr(reference, entity)[id_column]):
             raise ValueError(f"{path} fails alignment for {id_column}")
 
         if entity == person_entity:
@@ -300,9 +318,7 @@ def _check_alignment(
         if reference is None:
             if not membership.isin(ids).all():
                 raise ValueError(f"{path} has unknown {column} membership values")
-        elif not membership.identical(
-            pd.Index(getattr(reference, person_entity)[column])
-        ):
+        elif not _same_values(membership, getattr(reference, person_entity)[column]):
             raise ValueError(f"{path} fails alignment for {column}")
 
 
@@ -340,7 +356,7 @@ def load_uncertified_us_annual_candidate(
     if builder_engine != versions.get("policyengine-us"):
         raise ValueError("builder engine version disagrees with runtime.versions")
 
-    from policyengine_us.data import USMultiYearDataset, USSingleYearDataset
+    from policyengine_us.data import USMultiYearDataset
 
     datasets = []
     sources = {}
@@ -350,18 +366,15 @@ def load_uncertified_us_annual_candidate(
             if base_h5 is None:
                 raise ValueError(f"local-area base year {year} requires base_h5")
             path = Path(base_h5).expanduser().absolute()
-            if path.suffix != ".h5" or not path.is_file():
-                raise ValueError(f"base_h5 must name a local H5 file: {path}")
+            if not path.is_file():
+                raise ValueError(f"base_h5 must name a local file: {path}")
         else:
             path = directory / entry["path"]
             _local_file(path)
         digest = entry["sha256"]
         if sha256_of_file(path) != digest:
             raise ValueError(f"SHA256 mismatch for {path}")
-        _check_period(path, year)
-        native = USSingleYearDataset(file_path=str(path))
-        if str(native.time_period) != str(year):
-            raise ValueError(f"native _time_period for {path} must be {year}")
+        native = _read_year(path, year)
         _check_alignment(native, datasets[0] if datasets else None, entry, path)
         datasets.append(native)
         sources[year] = USAnnualCandidateArtifact(key=key, path=path, sha256=digest)

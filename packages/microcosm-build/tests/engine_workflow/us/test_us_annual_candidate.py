@@ -6,10 +6,12 @@ import json
 from importlib.metadata import version
 from shutil import copyfile
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from microcosm.build.pinned_inputs import sha256_of_file as sha256
+from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
 from microcosm.build.us_annual_candidate import load_uncertified_us_annual_candidate
 from microcosm.data.contract import US_LOCAL_RELEASE_ID
 from microcosm.frame import US_SCHEMA
@@ -210,6 +212,31 @@ def test_load_exact_native_years(national_candidate, monkeypatch):
             ]
 
 
+def test_engine_reads_each_selected_year_as_stored(national_candidate):
+    from policyengine_us import Microsimulation
+
+    from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
+
+    directory, _ = national_candidate
+    candidate = load_uncertified_us_annual_candidate(directory, years=(2024, 2027))
+    simulation = Microsimulation(dataset=candidate.dataset)
+    try:
+        for year, wages, signed, weights in (
+            (2024, [101.0, 202.0], [3.0, -5.0], [1.0, 2.0]),
+            (2027, [707.0, 808.0], [9.0, -15.0], [5.0, 6.0]),
+        ):
+            for column, expected in (
+                ("employment_income_before_lsr", wages),
+                ("self_employment_income_before_lsr", signed),
+                ("household_weight", weights),
+            ):
+                np.testing.assert_allclose(
+                    np.asarray(simulation.calculate(column, year)), expected
+                )
+    finally:
+        release_engine_simulation(simulation)
+
+
 @pytest.mark.parametrize("years", [[], [2024, 2024], [True], [2024.0], ["2024"]])
 def test_year_selection_must_be_nonempty_distinct_integers(national_candidate, years):
     directory, _ = national_candidate
@@ -244,6 +271,14 @@ def test_failed_build_has_no_completion_manifest(tmp_path):
         ("invalid_json", "cannot read.*annual_manifest.json"),
         ("wrong_base_key", "base"),
         ("wrong_base_digest", "base"),
+        ("wrong_kind", "complete US annual candidate"),
+        ("years_setting", "settings.years"),
+        ("engine_version", "engine version"),
+        ("local_layout", "layout and base release"),
+        ("base_source", "base source"),
+        ("digest_syntax", "invalid SHA256"),
+        ("reused_path", "more than one year"),
+        ("base_rows_and_columns", "all six US entities"),
     ],
 )
 def test_invalid_manifest_is_refused_before_loading(national_candidate, problem, match):
@@ -268,6 +303,22 @@ def test_invalid_manifest_is_refused_before_loading(national_candidate, problem,
         manifest["base"]["dataset"] = "microcosm_us_2024"
     elif problem == "wrong_base_digest":
         manifest["base"]["sha256"] = "f" * 64
+    elif problem == "wrong_kind":
+        manifest["kind"] = "us_release"
+    elif problem == "years_setting":
+        manifest["settings"]["years"] = [2025]
+    elif problem == "engine_version":
+        manifest["model"]["version"] = "0.0.3"
+    elif problem == "local_layout":
+        manifest["layout"] = LOCAL_LAYOUT
+    elif problem == "base_source":
+        manifest["artifacts"][key]["source"] = "base_build"
+    elif problem == "digest_syntax":
+        manifest["artifacts"]["microcosm_us_2027"]["sha256"] = "F" * 64
+    elif problem == "reused_path":
+        manifest["artifacts"]["microcosm_us_2027"]["path"] = "microcosm_us_2025.h5"
+    elif problem == "base_rows_and_columns":
+        del manifest["artifacts"][key]["rows"]["family"]
     path = _write_manifest(directory, manifest)
     if problem == "duplicate_json_year":
         text = path.read_text()
@@ -308,6 +359,22 @@ def test_bad_native_period_is_refused(national_candidate, year, period):
         load_uncertified_us_annual_candidate(directory, years=[year])
 
 
+def test_selected_file_must_have_the_manifest_columns(national_candidate):
+    directory, manifest = national_candidate
+    key = "microcosm_us_2027"
+    path = directory / f"{key}.h5"
+    with pd.HDFStore(path, "a") as store:
+        table = store["person"]
+        table["undeclared"] = [1.0, 2.0]
+        put_frame_table(
+            store, "person", table, preferred_format="table", data_columns=True
+        )
+    manifest["artifacts"][key]["sha256"] = sha256(path)
+    _write_manifest(directory, manifest)
+    with pytest.raises(ValueError, match="unexpected person rows or columns"):
+        load_uncertified_us_annual_candidate(directory, years=[2027])
+
+
 @pytest.mark.parametrize(
     ("entity", "column"),
     [("household", "household_id"), ("person", "person_spm_unit_id")],
@@ -328,21 +395,39 @@ def test_misaligned_identity_is_refused(national_candidate, entity, column):
         load_uncertified_us_annual_candidate(directory, years=[2025, 2027])
 
 
-@pytest.mark.parametrize("path_form", ["absolute", "parent", "symlink"])
-def test_artifact_cannot_escape_directory(national_candidate, tmp_path, path_form):
+@pytest.mark.parametrize(
+    ("path_form", "match"),
+    [
+        ("absolute", "bare filename"),
+        ("parent", "bare filename"),
+        ("windows_drive", "bare filename"),
+        ("symlink", "regular file"),
+        ("symlinked_manifest", "regular file"),
+    ],
+)
+def test_candidate_cannot_point_outside_its_directory(
+    national_candidate, tmp_path, path_form, match
+):
     original, manifest = national_candidate
     directory = tmp_path / "candidate"
     directory.mkdir()
     key = "microcosm_us_2027"
     outside = original / f"{key}.h5"
-    if path_form == "symlink":
-        (directory / outside.name).symlink_to(outside)
-    else:
-        manifest["artifacts"][key]["path"] = (
-            str(outside) if path_form == "absolute" else f"../{outside.name}"
+    if path_form == "symlinked_manifest":
+        (directory / "annual_manifest.json").symlink_to(
+            original / "annual_manifest.json"
         )
-    _write_manifest(directory, manifest)
-    with pytest.raises(ValueError, match="path|regular file"):
+    else:
+        if path_form == "symlink":
+            (directory / outside.name).symlink_to(outside)
+        else:
+            manifest["artifacts"][key]["path"] = {
+                "absolute": str(outside),
+                "parent": f"../{outside.name}",
+                "windows_drive": f"D:{outside.name}",
+            }[path_form]
+        _write_manifest(directory, manifest)
+    with pytest.raises(ValueError, match=match):
         load_uncertified_us_annual_candidate(directory, years=[2027])
 
 
@@ -372,18 +457,72 @@ def test_local_base_must_be_explicit_and_match_digest(local_candidate):
     with pytest.raises(ValueError, match="SHA256"):
         load_uncertified_us_annual_candidate(directory, years=[2024], base_h5=wrong)
 
-    # The caller may move or rename the actual base.
+    # The builder accepts a base under any name, and the caller may move it.
     moved = base.with_name("moved.h5")
-    base.rename(moved)
-    candidate = load_uncertified_us_annual_candidate(
-        directory, years=[2024, 2027], base_h5=moved
+    copyfile(base, moved)
+    for path in (base, moved):
+        candidate = load_uncertified_us_annual_candidate(
+            directory, years=[2024, 2027], base_h5=path
+        )
+        assert candidate.years == (2024, 2027)
+        assert set(candidate.dataset.datasets) == {2024, 2027}
+        source = candidate.artifacts[2024]
+        assert source.key == LOCAL_DATASET
+        assert source.path == path
+        assert source.sha256 == manifest["base"]["sha256"]
+        native = candidate.dataset.datasets[2024]
+        assert str(native.time_period) == "2024"
+        assert native.household["household_weight"].tolist() == [1.5, 7.0]
+
+
+@pytest.mark.parametrize("reorder", [False, True])
+def test_text_ids_align_by_value_across_string_dtypes(tmp_path, reorder):
+    directory = tmp_path / "candidate"
+    directory.mkdir()
+
+    def tables(dtype, ids):
+        result = {
+            entity: pd.DataFrame(
+                {US_SCHEMA.entity_id_column(entity): pd.array(ids, dtype=dtype)}
+            )
+            for entity in US_SCHEMA.entities
+        }
+        for group in US_SCHEMA.group_entities:
+            result["person"][US_SCHEMA.membership_column(group)] = pd.array(
+                ["22", "11"], dtype=dtype
+            )
+        result["household"]["household_weight"] = [1.5, 7.0]
+        return result
+
+    # The builder rewrites text ids in its canonical dtype and leaves the base.
+    base_tables = tables("string", ["11", "22"])
+    base = tmp_path / "base.h5"
+    _write_year(base, 2024, base_tables, local=True)
+    name = "microcosm_us_2027_acs_local"
+    path = directory / f"{name}.h5"
+    projected = tables(
+        CANONICAL_STRING_DTYPE, ["22", "11"] if reorder else ["11", "22"]
     )
-    assert candidate.years == (2024, 2027)
-    assert set(candidate.dataset.datasets) == {2024, 2027}
-    source = candidate.artifacts[2024]
-    assert source.key == LOCAL_DATASET
-    assert source.path == moved
-    assert source.sha256 == manifest["base"]["sha256"]
-    native = candidate.dataset.datasets[2024]
-    assert str(native.time_period) == "2024"
-    assert native.household["household_weight"].tolist() == [1.5, 7.0]
+    _write_year(path, 2027, projected, local=True)
+    artifacts = {
+        LOCAL_DATASET: _artifact(base, 2024, base_tables),
+        name: _artifact(path, 2027, projected),
+    }
+    _write_manifest(
+        directory, _manifest(artifacts, base_path="/old-builder/local.h5", local=True)
+    )
+    with pd.HDFStore(base, "r") as first, pd.HDFStore(path, "r") as second:
+        assert first["person"]["person_id"].dtype != second["person"]["person_id"].dtype
+
+    if reorder:
+        with pytest.raises(ValueError, match="alignment.*person_id"):
+            load_uncertified_us_annual_candidate(
+                directory, years=[2024, 2027], base_h5=base
+            )
+        return
+    candidate = load_uncertified_us_annual_candidate(
+        directory, years=[2024, 2027], base_h5=base
+    )
+    for year in (2024, 2027):
+        native = candidate.dataset.datasets[year]
+        assert native.person["person_id"].tolist() == ["11", "22"]

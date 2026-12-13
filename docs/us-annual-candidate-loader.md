@@ -20,8 +20,12 @@ Choose distinct years listed in the manifest. The dataset holds exactly those
 years, with any gaps left in place. The loader checks the selected files'
 digests, periods, and row alignment and carries their existing inputs and
 weights without another round of projection. Keep the files stable during
-loading. Select any years that your analysis needs for policy lookbacks as well.
-Downstream calculations follow the installed engine's period and formula rules.
+loading.
+
+Select every year your analysis reads, including years that policy lookbacks
+need. The engine fills a year you leave out from an earlier one. With
+`years=(2024, 2027)`, a 2025 calculation uprates the 2024 weights and never
+sees the builder's 2025 file.
 
 For a local-area candidate, supply `base_h5="/path/to/base.h5"` if you select the
 base year. The loader checks that caller-supplied file against the base digest
