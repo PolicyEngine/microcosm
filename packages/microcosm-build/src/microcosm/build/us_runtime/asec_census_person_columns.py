@@ -68,13 +68,13 @@ Column                  Build reader
 The other twelve columns the 2026-08-23 offline fix appended are not
 restored; :data:`ASEC_CENSUS_PERSON_COLUMNS_NOT_RESTORED` records why.
 
-``WEIND`` and ``WEMIND`` (industry of the longest job last year, detailed and
-major groups) were never in that offline fix: no H5 vintage carries them, not
-even 2024, so every vintage gets them from its member.
-:data:`ASEC_CENSUS_PERSON_COLUMNS_BEYOND_OFFLINE_FIX` records that. Once they
-are restored, two identities that hold in all three pinned members are
-checked on the vintage (:func:`_check_work_experience_universe`): ``WEMIND``
-is the function :data:`WEIND_TO_WEMIND` of ``WEIND``, and ``WEIND`` carries a
+:data:`ASEC_CENSUS_PERSON_COLUMNS_BEYOND_OFFLINE_FIX` records three columns
+absent from that fix and the processed H5 vintages. Each vintage gets
+``TRDINT_VAL`` (interest outside retirement accounts), ``WEIND`` (detailed
+industry of the longest job last year) and ``WEMIND`` (major industry) from
+its Census member. After restoration, :func:`_check_work_experience_universe`
+checks two industry identities on each vintage. ``WEMIND`` is the function
+:data:`WEIND_TO_WEMIND` of ``WEIND``, and ``WEIND`` carries a
 worker code (1--22) exactly where ``WKSWORK > 0``. The second identity is
 ASEC-only: an ACS person may carry an industry from a job held one to five
 years ago, so the release-time consumer can check only its forward half.
@@ -156,10 +156,10 @@ class AsecCensusPersonColumn:
     """One reviewed Census person column and the build code that reads it."""
 
     name: str
-    #: Census codes the column may take; ``None`` admits any integer
-    #: (``PTOTVAL`` is signed, the ``TRDINT_VAL`` reader checks its lower bound).
+    #: Census codes for categorical columns, or ``None`` for dollar amounts.
     domain: frozenset[int] | None
     readers: tuple[str, ...]
+    minimum: int | None = None
 
 
 _NOW_YES_NO = frozenset({1, 2})
@@ -380,6 +380,7 @@ ASEC_CENSUS_PERSON_COLUMNS: tuple[AsecCensusPersonColumn, ...] = (
             "microcosm.build.us_runtime.cps_carried."
             "_interest_outside_retirement_accounts -> taxable_interest_income",
         ),
+        minimum=0,
     ),
 )
 ASEC_CENSUS_PERSON_COLUMN_NAMES: tuple[str, ...] = tuple(
@@ -519,6 +520,8 @@ def _read_member(
                 "integer: the member has blank, fractional or text values there."
             )
     for spec in ASEC_CENSUS_PERSON_COLUMNS:
+        if spec.minimum is not None and source[spec.name].lt(spec.minimum).any():
+            _refuse(f"{label} column {spec.name} has values below {spec.minimum}.")
         if spec.domain is None:
             continue
         outside = ~source[spec.name].isin(spec.domain)
@@ -625,8 +628,9 @@ def restore_asec_census_person_columns(
     Refuses, with :class:`AsecCensusPersonColumnsError`, when the H5 lacks the
     join key or an identity column; when the archive or member fails its pins
     or its person count; when a member column is not integer or leaves its
-    reviewed Census codes; when either side repeats a ``PERIDNUM``, an H5
-    person has no member row, or a member person is absent from the H5; when
+    reviewed Census codes or falls below its minimum; when either side
+    repeats a ``PERIDNUM``, an H5 person has no member row, or a member
+    person is absent from the H5; when
     ``PH_SEQ``/``P_SEQ``/``A_LINENO``/``A_AGE`` disagree after the join; and
     when a reviewed column the H5 already carries is not integer or differs
     from the member on any row; and when ``WEMIND`` is not the major group of

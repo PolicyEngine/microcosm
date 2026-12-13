@@ -612,6 +612,10 @@ def _interest_outside_retirement_accounts(person: pd.DataFrame) -> np.ndarray:
         raise ValueError("ASEC TRDINT_VAL must contain nonnegative whole dollars.")
     if "INT_VAL" in person:
         total = pd.to_numeric(person["INT_VAL"], errors="raise")
+        if total.isna().any():
+            raise ValueError(
+                "ASEC interest requires complete INT_VAL (microcosm#2094)."
+            )
         if total.lt(outside).any():
             raise ValueError("ASEC TRDINT_VAL exceeds INT_VAL (microcosm#2094).")
     return outside

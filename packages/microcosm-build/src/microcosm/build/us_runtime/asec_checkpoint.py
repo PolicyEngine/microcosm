@@ -65,7 +65,9 @@ ASEC_RAW_STAGE_OPERATOR_STATUS = "operator_untouched"
 # Version 5 added PEN_VAL1, PEN_VAL2, PEN_SC1, and PEN_SC2 for the
 # public/private pension split (microcosm#1068) so mixed public+private
 # pension rows never fall back to guessing on stale checkpoints.
-ASEC_RAW_STAGE_SCHEMA_VERSION = 5
+# Version 6 requires interest outside retirement accounts before the
+# multispine pool derives taxable interest on CPS rows (microcosm#2094).
+ASEC_RAW_STAGE_SCHEMA_VERSION = 6
 ASEC_RAW_STAGE_STAGE = "raw_source_mapping"
 _RAW_STAGE_BINDING_KEYS = frozenset(
     {
@@ -94,6 +96,7 @@ _RAW_STAGE_REQUIRED_PERSON_COLUMNS = frozenset(
         "PEN_VAL2",
         "PERIDNUM",
         "PERRP",
+        "TRDINT_VAL",
         "source_year",
     }
 )
@@ -483,6 +486,16 @@ def _validate_raw_stage_source_columns(frame: Frame, *, path: Path) -> None:
         raise ValueError(
             f"ASEC raw-stage checkpoint {path} PERRP must be complete integers "
             f"in {min(_VALID_PERRP_CODES)}..{max(_VALID_PERRP_CODES)}."
+        )
+
+    outside = pd.to_numeric(person["TRDINT_VAL"], errors="coerce").to_numpy(
+        dtype=np.float64, na_value=np.nan
+    )
+    valid = np.isfinite(outside) & (outside >= 0) & (outside == np.floor(outside))
+    if not valid.all():
+        raise ValueError(
+            f"ASEC raw-stage checkpoint {path} TRDINT_VAL must be complete "
+            "nonnegative whole dollars."
         )
 
     pen_vals: dict[str, np.ndarray] = {}

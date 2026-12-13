@@ -72,7 +72,7 @@ The restoration refuses any of the following:
   from the pin.
 - The member lacks a reviewed column. A reviewed column parses as anything but
   integers (a blank, a fraction or text), or a value falls outside the column's
-  reviewed Census codes.
+  reviewed Census codes. A negative `TRDINT_VAL` also fails restoration.
 - A `PERIDNUM` is not an exact 22-digit string, or either side repeats one.
 - An H5 person has no member row, or a member person is absent from the H5.
   The join must be one-to-one and total over the complete member.
@@ -134,18 +134,22 @@ The two `RINT` amounts accrue inside retirement accounts.
 `derive_us_cps_carried_inputs` applies the 0.680 taxable share only to
 interest outside those accounts.
 
-The restore reads integer dollars from the pinned person member for each
-income year from 2022 through 2025. The reader rejects missing, negative or
-fractional outside amounts and any amount above the reported total.
+The restore requires nonnegative whole dollars from the pinned person member
+for each income year from 2022 through 2025. When deriving taxable interest,
+the reader also checks that every outside amount is present and valid.
+If the table includes `INT_VAL`, every row must have a total at least as
+large as its outside amount.
 An existing `taxable_interest_income` stays unchanged. A table without either
 raw column still defaults to zero.
 
 Both PUF support paths use the restored source frame. The multispine pool
-reads its raw checkpoint and derives interest on CPS rows only. Regenerate
-an older raw checkpoint that has only `INT_VAL`. For a survey backcast,
-pass that year's pinned `census_person_source` to `read_asec_year_frame`
-if the processed file has `INT_VAL` alone. Without `TRDINT_VAL`, the reader
-refuses to derive taxable interest from the total.
+reads its raw checkpoint and derives interest on CPS rows only. Raw-stage
+schema 6 requires `TRDINT_VAL` in nonnegative whole dollars on every person
+row. Regenerate older checkpoints before assembling the pool.
+
+The survey backcast measures population and Social Security. Without a
+`census_person_source`, `read_asec_year_frame` leaves taxable interest at
+zero. Pass the year's pinned Census person file to derive interest.
 
 ## Real-data evidence (2026-09-23, commit `39b8e7b63`)
 
@@ -217,8 +221,7 @@ the Census recode.
   spine spec, and `tools/build_us_asec_pooled_source_base.py`.
 - Covered only after regeneration: `tools/build_us_multispine_pool.py` reads
   the SHA-pinned `asec_raw_stage.checkpoint.h5` that the base's source
-  construction writes. A checkpoint built before this change keeps the hole,
-  and the #744 gate refuses a release built from it.
+  construction writes. The loader rejects checkpoints built before schema 6.
 - Not affected: `--base-h5` builds, which start from an existing frame, and the
   enrichment and qualification lanes, which start from published parents
   (`build_us_spm_role_enrichment.py`,
@@ -319,6 +322,12 @@ flag natively, as they map `RELSHIPP` 20 to `is_household_head`.
 
 A frame built before this change lacks `PERRP`, with three distinct outcomes:
 
-- **Raw stage and `--base-h5` inputs fail closed.** The schema-v4 raw loader rejects the old `asec_raw_stage` pin (which the US spec has pinned since 2026-08-17) and any pre-#38 raw checkpoint lacking `PERRP`. Any `--base-h5` base exported before #38 is likewise refused: the PUF support-base builder reruns `relationship_inputs` on it and fails, and the national release refuses it either in the stage (generic base) or in `us_relationship_inputs_signal_gate` (stacked-pool base, including the release's default published national build).
+- **Raw stage and `--base-h5` inputs fail closed.** The schema 6 raw loader
+  rejects the old `asec_raw_stage` pin and any checkpoint lacking `PERRP`,
+  required since schema 4. The PUF support-base builder reruns
+  `relationship_inputs` on a `--base-h5` base exported before #38 and fails.
+  The national release refuses it either in the stage (generic base) or in
+  `us_relationship_inputs_signal_gate` (stacked-pool base, including the
+  release's default published national build).
 - **Resumed multispine pool checkpoints recompute stale stages.** When `build_us_multispine_pool` resumes from an `assembled`, `transferred` or `simulated` checkpoint that already carries `is_household_head` without `is_unmarried_partner_of_household_head`, it ignores the stale checkpoint and recomputes those stages rather than reusing it (pre-operator `assembled` checkpoints remain valid).
 - **ACS local simulations withhold the missing input at `False`.** The ACS local lane loads its donor base without rerunning `relationship_inputs`. When that base lacks `is_unmarried_partner_of_household_head`, staging leaves the flag off both spines (`withheld_native_inputs` in `us_source_coverage.json` and `reviewed_limitations`) so ACS local simulations use `False` for the missing `is_unmarried_partner_of_household_head` input when calculating `spm_unit_head_spouse_earned_cap`. A fresh base built from the pinned inputs and Census members, as Route A builds for each commit, carries the flag.

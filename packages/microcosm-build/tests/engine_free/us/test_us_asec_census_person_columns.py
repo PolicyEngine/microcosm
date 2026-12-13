@@ -338,6 +338,15 @@ def test_refuses_member_dtype_and_code_surprises(tmp_path, value, match):
         _restore(_h5_person(_member()), archive, pin)
 
 
+def test_refuses_negative_outside_interest_in_the_member(tmp_path):
+    member = _member()
+    member.loc[2, "TRDINT_VAL"] = -1
+    _, archive, pin = _write(tmp_path, member)
+
+    with pytest.raises(AsecCensusPersonColumnsError, match="TRDINT_VAL.*below 0"):
+        _restore(_h5_person(member), archive, pin)
+
+
 def test_refuses_a_member_without_a_reviewed_column(tmp_path):
     _, archive, pin = _write(tmp_path, _member().drop(columns=["NOW_IHSFLG"]))
 
@@ -681,8 +690,21 @@ def test_backcast_restores_outside_interest_before_deriving_inputs(
     person = survey.frame.table("person")
     outside = member.set_index("PERIDNUM").loc[person["PERIDNUM"], "TRDINT_VAL"]
     np.testing.assert_allclose(person["taxable_interest_income"], 0.680 * outside)
-    with pytest.raises(ValueError, match="TRDINT_VAL"):
-        read_asec_year_frame(old.path, old.year)
+
+
+@pytest.mark.parametrize("year", [2022, 2024])
+def test_backcast_without_a_person_source_leaves_interest_zero(pool_inputs, year):
+    from microcosm.build.us_runtime.survey_backcast import read_asec_year_frame
+
+    _, sources = pool_inputs
+    path = next(source.path for source in sources if source.year == year)
+    raw = pd.read_hdf(path, key="person")
+    assert raw["INT_VAL"].gt(0).all()
+    assert ("TRDINT_VAL" in raw) == (year == 2024)
+
+    person = read_asec_year_frame(path, year).frame.person
+    assert "INT_VAL" not in person
+    assert person["taxable_interest_income"].eq(0).all()
 
 
 def test_pool_without_a_census_person_source_keeps_the_720_hole(pool_inputs):

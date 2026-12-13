@@ -944,6 +944,15 @@ def test_cps_carried_refuses_invalid_outside_interest_on_one_pooled_row(
         derive_us_cps_carried_inputs(frame)
 
 
+@pytest.mark.parametrize("row", [1, 2])
+def test_cps_carried_refuses_missing_total_interest(row: int) -> None:
+    frame = _raw_asec_predictor_frame()
+    person = frame.table("person")
+    person.loc[person.index[row], "INT_VAL"] = np.nan
+    with pytest.raises(ValueError, match="complete INT_VAL"):
+        derive_us_cps_carried_inputs(frame)
+
+
 def test_cps_carried_preserves_existing_interest_without_outside_amount() -> None:
     frame = _raw_asec_predictor_frame()
     person = frame.table("person")
