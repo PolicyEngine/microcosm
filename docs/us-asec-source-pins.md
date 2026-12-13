@@ -327,30 +327,38 @@ income year. The builder refuses a year for which microunit
 publishes no amount: $5,050 for 2024, $5,200 for 2025 and $5,300 for 2026 are
 published.
 
-The construction assumes four things it does not check:
+The construction assumes five things it does not check:
 
-1. **Finite numbers and integer structure columns.** The columns it reads
-   are finite numbers, and the structure columns (household, line, age,
-   marital status, spouse, parents, relationship) hold integers. It
-   truncates structure columns with `int()`, so lines 1.1 and 1.2 would
-   become one line. Outside this domain microunit and the loader's
-   construction read a record differently. microunit counts a text flag
-   `"1"` as disabled where the loader's construction does not, and it reads
-   an infinite income as the largest finite one where the loader's keeps it
-   infinite.
-2. **Unique lines.** Line numbers are unique within a household.
+1. **Exact numbers.** The structure columns (household, line, age, marital
+   status, spouse, parents, relationship) are present and hold integers no
+   larger in magnitude than 2**53 - 1. The other columns it reads hold real,
+   finite numbers, and no value is missing. It truncates structure columns
+   with `int()`, so lines 1.1 and 1.2 would become one line. Outside this
+   domain microunit and the loader's construction read a record
+   differently:
+   - microunit counts a text flag `"1"` as disabled, and the loader's
+     construction does not;
+   - microunit reads an infinite income as the largest finite one, and the
+     loader's keeps it infinite;
+   - the loader's construction reads each row through one float Series, so
+     lines 2**53 and 2**53 + 1 become one line there.
+2. **A unique index.** The loader's construction attached units by index
+   label, and microunit by row position.
+3. **Unique lines.** Line numbers are unique within a household.
 3. **One pair per person.** No person is in two married pairs. A married
    spouse-present person is paired with the member their `A_SPOUSE` names if
    that member is married spouse-present too, whether or not the pointer is
    returned. A chain (A names B, B names C) therefore puts B in two pairs.
-4. **No self parent.** No person names their own line as a parent.
+5. **No self parent.** No person names their own line as a parent.
 
 A repeated line or a person in two pairs can leave a unit without a head, as
 can a self parent pointer when that person also passes the qualifying-child
 age test. The construction then drops a person from a unit or raises
-`StopIteration`. The builder checks all four first (`audit_tax_unit_inputs`)
-and refuses records that fail, naming the households. It refuses every self
-parent pointer, a broader rule than that case needs.
+`StopIteration`. The builder checks all five first (`audit_tax_unit_inputs`)
+and refuses records that fail. A refusal of a column names the column. A
+refusal of repeated lines, a second pair or a self parent pointer names up
+to ten of the households. It refuses every self parent pointer, a broader
+rule than that case needs.
 
 The audit also counts two things it does not refuse:
 
@@ -379,8 +387,22 @@ loader's column types in two places where pandas 3 would differ:
   as text. pandas 3 parses digit strings too wide for 64 bits into Python
   integers and drops leading zeros; about 30% of `PERIDNUM` values start with
   `0`. Any other column that wide keeps its text too.
-- **Text columns.** They are stored as `object` columns. A column in pandas
-  3's string dtype would be stored as a one-dimensional block.
+- **Text columns.** They are stored as `object` columns, and a text index as
+  an `object` index. A column in pandas 3's string dtype would be stored as a
+  one-dimensional block.
+
+An identifier keeps its CSV text exactly, with one exception the loader
+shared: an empty or `NA` field is read as missing and filled with 0.
+
+The writer takes only tables the loader could have written: NumPy dtypes, no
+missing values, and `object` columns of `str` and `int`. It refuses anything
+else before writing, so it cannot store a Frame's own column types.
+
+The `family` table keeps the loader's key, `FH_SEQ * 10 + FFPOS` matched to
+`PH_SEQ * 10 + PF_SEQ`, so it selects the loader's rows. The key assumes
+one-digit family positions: household 47's family 1 and household 46's
+family 11 would share key 471. The builder refuses records on which two
+different (household, family) pairs share a key.
 
 ### Comparing with a pinned file
 
@@ -390,28 +412,46 @@ SHA-256. `compare_asec_processed_stores` (and `--compare-to` or
 
 1. **As frames.** `assert_frame_equal(check_exact=True)`, plus per-column
    dtype and value checks.
-2. **As HDF5 storage, column by column.** Each column must have the same
-   atom, user attributes (on its values and on its block's label dataset),
-   block dimensions and bit-identical values.
-   Numeric data compares byte for byte. Each value in an object column
-   compares by its type and every bit, so a float's sign counts and a NaN
-   equals itself. The column labels, the index and the frame attributes must
-   also be identical.
+2. **As HDF5 storage, column by column.** Each column must have the same:
+   - atom and stored byte order;
+   - user attributes on its values;
+   - variety, byte order and user attributes of its block's label dataset;
+   - block dimensions;
+   - bit-identical values.
+
+   Numeric data compares byte for byte as stored. Each value in an object
+   column compares by its type and every bit, so a float's sign counts and a
+   NaN equals itself. The column labels and the index must also be identical
+   in atom, byte order, attributes and values, and so must the frame's
+   attributes, the block count's type included.
 
 Attributes here are the user attributes pandas writes and reads. PyTables'
 own system attributes (`CLASS`, `VERSION`, `TITLE`) are not compared.
 
-How pandas groups same-dtype columns into blocks is reported, not required:
-readers place columns by label, and pandas 3 groups household and SPM-unit
-columns in a different order from pandas 2.3.
+How pandas groups same-dtype columns into blocks may differ, and so may the
+block count. Readers place columns by label, and pandas 3 groups household
+and SPM-unit columns in a different order from pandas 2.3. The grouping is
+reported (`block_layout_equal`) but does not make the stores unequal.
+
+The stores are unequal if a column label appears twice in a frame, if a
+frame's group holds anything besides its axes and blocks, or if the file
+holds a node outside its pandas frames. The comparator reads fixed-format
+frames with a single-level index and columns, and refuses a MultiIndex or an
+empty frame.
 
 The tool exits with status 1 when the stores differ. It refuses:
-- to overwrite a file that holds a pinned input's bytes, a processed file's
-  or a Census archive's;
-- an output that is the archive (a cached one included) or the comparison
-  reference (it would replace the reference, then compare it with itself);
-- a receipt that is the output, the archive, the reference or a pinned
-  input.
+- to overwrite a file that holds a pinned input's bytes: a processed file's,
+  a Census archive's, or an extracted Census person file's;
+- an output that is the archive, the comparison reference, or a file the
+  archive cache keeps or writes (its archive, its person file and their
+  temporary `.part` files);
+- a receipt that is any of those or the output;
+- a comparison reference that does not exist or is one of the cache's files.
+
+These checks run before anything is downloaded or built. Paths are compared
+after resolving symlinks and `..`, ignoring case. The writer creates the
+output's directory before checking the output, and the tool checks the
+receipt again just before writing it.
 
 ### Evidence
 
@@ -431,8 +471,8 @@ For 2022 and 2023:
 - The rebuild adds the columns the older list lacked.
 - The pinned `tax_unit` is the older loader's per-Census-tax-unit sum of the
   ten tax columns.
-- The rebuild holds exactly the five tables, and its person columns are the
-  builder's.
+- The rebuild holds exactly the five tables, and its person columns are
+  exactly the builder's.
 - The rebuild's own tax units are sound: re-running the construction on its
   person table reproduces its `TAX_ID`, its `tax_unit` table equals that
   reconstruction, and each unit lies in one household.
@@ -444,10 +484,15 @@ On 20,000 seeded synthetic households, the builder's tax units equal the
 archived construction's, run in its own environment, person by person for
 income years 2022-2025. The synthetic households cover one-sided spouse
 pointers, pointers to absent lines, invalid relationship codes and incomes
-on both sides of each year's limit. CI checks 400 of them as golden cases:
+on both sides of each year's limit. CI checks 400 of them as golden cases,
+chosen in this order:
 - every household whose units change with the income limit;
-- up to 20 households with each kind of spouse-pointer anomaly;
+- for each kind of spouse-pointer anomaly, up to 20 households not already
+  chosen;
 - the lowest-numbered households, to make up the 400.
+
+The filler households carry anomalies too, so the fixture holds more than 20
+of some kinds.
 
 ### Adding an ASEC year
 
@@ -461,9 +506,12 @@ For ASEC 2027 (income year 2026):
    income limit. $5,300 for 2026 is published.
 3. **Control.** Rebuild the previous year with `--compare-to-pinned`; it must
    report every table equal.
-4. **Build.** Build the new year. If Census dropped a requested column, the
-   build refuses and names it. Decide from Census's change list whether to
-   omit it for the new year, as `SPM_BBSUBVAL` is for 2025, or to stop.
+4. **Build.** Build the new year. If Census dropped a required column, the
+   build refuses and names it. If it dropped an optional one (a `NOW_*`
+   coverage recode or `PTOTVAL`), the build zero-fills it and lists it in
+   the receipt's `zero_filled_columns`, so check that list. Decide from
+   Census's change list whether to omit a dropped column for the new year,
+   as `SPM_BBSUBVAL` is for 2025, or to stop.
 5. **Pin the output.** Upload the file to `policyengine/microcosm-us-sources`
    in its own commit, and pin its bytes and revision in
    `ASEC_SOURCE_ARTIFACTS`.

@@ -8,7 +8,9 @@ pinned 2024 file (`40314a75`, #824) plus the income-year 2025 patch
 (`9f177ddd`). `docs/us-asec-source-pins.md` describes the builder; this folder
 shows that it reproduces the pinned files.
 
-Everything here needs gated local inputs, so none of it runs in CI. CI runs
+None of it runs in CI. The rebuilds need the full Census archives and the
+pinned processed files, which CI does not download, and the tax-unit
+differential needs the archived construction's own environment. CI runs
 `test_us_asec_processed_source.py` on synthetic archives, including the golden
 cases generated here.
 
@@ -44,7 +46,7 @@ The runs used pandas 3.0.3, PyTables 3.11.1, NumPy 2.4.6 and microunit 0.1.0 on 
 
 "Equal" means two checks pass:
 - the tables are equal as pandas frames (`assert_frame_equal(check_exact=True)`);
-- they are equal column by column in HDF5 storage: atom, user attributes, bit-identical values, axes and frame attributes.
+- they are equal column by column in HDF5 storage: atom, byte order, user attributes, block variety, bit-identical values, axes and frame attributes, with no repeated label and no node outside the frames.
 
 Only pandas' grouping of same-dtype columns into blocks differs, for `household` and `spm_unit`. pandas 3 orders the blocks differently from pandas 2.3, and readers place columns by label.
 
@@ -60,8 +62,8 @@ These pins predate loader commit `40314a75`. They were written with an older per
 - Every person column the pin carries is equal, in the same order, except `TAX_ID`.
 - The rebuild's `CENSUS_TAX_ID` equals the pin's `TAX_ID`.
 - The rebuild adds the columns the older list lacked: 25 for 2022, 24 for 2023.
-- The pin's `tax_unit` table is `person[TAX_UNIT_COLUMNS].groupby(TAX_ID).sum()`, the pre-#824 loader's rule.
-- The rebuild holds exactly the five tables, and its person columns are the builder's.
+- The pin's `tax_unit` table is `person[TAX_UNIT_COLUMNS].groupby(TAX_ID).sum()` with the `TAX_ID` index copied into a column, the pre-#824 loader's rule.
+- The rebuild holds exactly the five tables, and its person columns are exactly the builder's.
 - The rebuild's own tax units are sound. Re-running the construction on its person table reproduces its `TAX_ID`, its `tax_unit` table equals that reconstruction, and each unit lies in one household.
 
 The constructed units differ from Census's for 9,717 people in 2022 and 9,534 in 2023. The rebuild has 75,797 units in 2022 and 75,608 in 2023, against Census's 77,656 and 77,426.
@@ -106,9 +108,12 @@ The golden cases in
 are 400 of these households, with the archived construction's `TAX_ID` and
 role computed on that subset:
 - every household whose units change between years;
-- up to 20 of the lowest-numbered households with each tolerated
-  spouse-pointer anomaly;
+- for each tolerated spouse-pointer anomaly, up to 20 of the
+  lowest-numbered households not already chosen;
 - the lowest-numbered households, to make up the 400.
+
+The filler households carry anomalies too, so the fixture holds more than 20
+of some kinds.
 
 ## Reproduce
 

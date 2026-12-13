@@ -18,11 +18,16 @@ records, that the difference is confined to that:
   the pinned person table: ``person[TAX_UNIT_COLUMNS].groupby(TAX_ID).sum()``
   with the ``TAX_ID`` index copied into a column;
 * the rebuild has the pin's five tables and no other, and its person
-  columns are all builder columns;
+  columns are exactly the builder's: every requested column (the file's own,
+  or an optional one zero-filled) and ``CENSUS_TAX_ID``;
 * the rebuild's own tax units are sound. Re-running the construction on the
   rebuilt person table, with Census's ``TAX_ID`` restored, reproduces its
-  ``TAX_ID`` and its whole ``tax_unit`` table. That table lists exactly
-  those ids (1 to K, ascending), and each unit lies in one household.
+  ``TAX_ID`` (as int64) and its whole ``tax_unit`` table. That table lists
+  exactly those ids (1 to K, ascending), and each unit lies in one
+  household.
+
+The receipt must be a new file: the script refuses one that is the rebuilt or
+pinned store, or that holds a pinned input's bytes.
 """
 
 from __future__ import annotations
@@ -30,8 +35,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from microcosm.build.us_runtime.asec_processed_source import (
@@ -41,6 +48,7 @@ from microcosm.build.us_runtime.asec_processed_source import (
     compare_asec_processed_stores,
     construct_asec_tax_units,
     read_asec_processed_store,
+    refuse_overwriting_pinned_input,
     spm_unit_columns_for_year,
 )
 
@@ -51,6 +59,27 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _refuse_receipt_aliases(receipt: Path, inputs: dict[str, Path]) -> None:
+    """Refuse a receipt path that is an input or a pinned input's bytes.
+
+    Paths are compared after resolving symlinks and ``..`` and ignoring
+    case, as on a case-insensitive volume.
+    """
+
+    for label, path in inputs.items():
+        same = (
+            os.path.samefile(receipt, path)
+            if receipt.exists() and path.exists()
+            else str(receipt.resolve()).casefold() == str(path.resolve()).casefold()
+        )
+        if same:
+            raise SystemExit(f"error: --receipt {receipt} is the {label} store.")
+    try:
+        refuse_overwriting_pinned_input(receipt)
+    except FileExistsError as error:
+        raise SystemExit(f"error: {error}") from error
 
 
 def _unit_members(tax_id: pd.Series) -> pd.Series:
@@ -68,6 +97,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pinned", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
     args = parser.parse_args(argv)
+    for name in ("rebuilt", "pinned", "receipt"):
+        setattr(args, name, getattr(args, name).expanduser())
+    inputs = {"rebuilt": args.rebuilt, "pinned": args.pinned}
+    _refuse_receipt_aliases(args.receipt, inputs)
 
     rebuilt = read_asec_processed_store(args.rebuilt)
     pinned = read_asec_processed_store(args.pinned)
@@ -99,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         tax_unit_table_reconstructs = True
     except AssertionError:
         tax_unit_table_reconstructs = False
-    allowed_person_columns = {
+    builder_person_columns = {
         *PERSON_COLUMNS,
         *spm_unit_columns_for_year(args.year),
         *TAX_UNIT_COLUMNS,
@@ -109,11 +142,11 @@ def main(argv: list[str] | None = None) -> int:
         "store_keys_are_the_five_tables": sorted(rebuilt)
         == sorted(pinned)
         == sorted(ASEC_PROCESSED_TABLE_KEYS),
-        "person_columns_are_builder_columns": set(new.columns)
-        <= allowed_person_columns,
-        "reconstruction_equals_rebuilt_tax_id": bool(
-            (reconstructed == rebuilt_ids).all()
-        ),
+        "person_columns_are_exactly_the_builder_columns": len(new.columns)
+        == len(set(new.columns))
+        and set(new.columns) == builder_person_columns,
+        "reconstruction_equals_rebuilt_tax_id": new["TAX_ID"].dtype == np.dtype("int64")
+        and bool(np.array_equal(reconstructed, rebuilt_ids)),
         "tax_unit_table_equals_reconstruction": tax_unit_table_reconstructs,
         "tax_unit_table_lists_person_ids": rebuilt["tax_unit"]["TAX_ID"].tolist()
         == list(range(1, int(rebuilt_ids.max()) + 1))
@@ -171,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         and all(rebuilt_units.values())
     )
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
+    _refuse_receipt_aliases(args.receipt, inputs)
     args.receipt.write_text(json.dumps(receipt, indent=1) + "\n", encoding="utf-8")
     print(json.dumps(receipt, indent=1))
     return 0 if receipt["explained"] else 1

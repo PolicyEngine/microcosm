@@ -539,11 +539,12 @@ def _without_rosters(text: str, rosters: frozenset[str]) -> str:
     ``rosters``. Code sharing a line with an assignment (after a ``;``)
     stays visible to the scan."""
 
-    lines = text.splitlines(keepends=True)
+    # ast column offsets count UTF-8 bytes, so blank the encoded text.
+    encoded = text.encode("utf-8")
     offsets = [0]
-    for line in lines:
+    for line in encoded.splitlines(keepends=True):
         offsets.append(offsets[-1] + len(line))
-    blanked = list(text)
+    blanked = bytearray(encoded)
     for node in ast.parse(text).body:
         targets = (
             node.targets
@@ -555,13 +556,12 @@ def _without_rosters(text: str, rosters: frozenset[str]) -> str:
         if any(
             isinstance(target, ast.Name) and target.id in rosters for target in targets
         ):
-            # Column offsets are in UTF-8 bytes; the rosters are ASCII.
             start = offsets[node.lineno - 1] + node.col_offset
             end = offsets[node.end_lineno - 1] + node.end_col_offset
             for index in range(start, end):
-                if blanked[index] != "\n":
-                    blanked[index] = " "
-    return "".join(blanked)
+                if blanked[index] not in b"\r\n":
+                    blanked[index] = ord(" ")
+    return blanked.decode("utf-8")
 
 
 def _scanned_text(path: Path) -> str:
@@ -589,6 +589,13 @@ def test_producer_rosters_are_the_only_exemption():
         )
         compile(same_line, relative, "exec")
         assert "NOW_CAID" in _without_rosters(same_line, rosters)
+    # A reader on a roster's line, after non-ASCII text, stays visible.
+    shared_line = (
+        "flag = '一二三四五六七八九十甲乙丙'; PERSON_COLUMNS = ('A',); "
+        "r = lambda p: p['NOW_CAID']\n"
+    )
+    assert "NOW_CAID" in _without_rosters(shared_line, frozenset({"PERSON_COLUMNS"}))
+    assert "('A',)" not in _without_rosters(shared_line, frozenset({"PERSON_COLUMNS"}))
 
 
 def test_columns_left_unrestored_for_want_of_a_reader_still_have_none():

@@ -349,8 +349,10 @@ HDF_WRITE_EXCLUSIONS = (
             "Writes a processed CPS ASEC source file (census_cps_YYYY.h5) in "
             "the archived loader's format: the Census person, family, "
             "household, tax_unit and spm_unit tables as fixed-format pandas "
-            "frames. It refuses any column or index with a non-NumPy dtype "
-            "before writing, so it cannot store a Frame's nullable columns; "
+            "frames. Before writing, it refuses any table the loader could "
+            "not have written: a column or index with a non-NumPy dtype, a "
+            "missing value, or an object column holding anything but str and "
+            "int. It therefore cannot store a Frame's own column types; "
             "accepts no Frame (microcosm#1204)."
         ),
     ),

@@ -20,9 +20,19 @@ with status 1, after the receipt is written.
 
 Rebuilds reproduce tables, not bytes: HDF5 files are not byte-deterministic.
 Write rebuilds to a new path. The tool refuses to replace a file holding a
-pinned input's bytes, even with ``--overwrite``. It also refuses an output
-that is the archive (a cached one included) or the comparison reference, and
-a receipt that is the output, the archive, the reference or a pinned input.
+pinned input's bytes (a processed file, a Census archive or its extracted
+person file), even with ``--overwrite``. Before it downloads or builds
+anything, it refuses:
+
+* an output that is the archive, the comparison reference, or a file the
+  archive cache keeps or writes (its archive, person file, and their
+  temporary ``.part`` files);
+* a receipt that is any of those or the output;
+* a comparison reference that does not exist or is one of the cache's files.
+
+Paths are compared after resolving symlinks and ``..``, and without regard
+to case, as on a case-insensitive volume. The receipt is checked again just
+before it is written, once the output exists.
 """
 
 from __future__ import annotations
@@ -41,6 +51,7 @@ from typing import Any
 
 from microcosm.build.us_runtime import asec_processed_source
 from microcosm.build.us_runtime.asec_processed_source import (
+    asec_processed_archive_pins,
     build_asec_processed_source,
     compare_asec_processed_stores,
     refuse_overwriting_pinned_input,
@@ -49,6 +60,9 @@ from microcosm.build.us_runtime.asec_processed_source import (
 from microcosm.build.us_runtime.asec_sources import (
     asec_source_artifact,
     fetch_asec_source,
+)
+from microcosm.build.us_runtime.education_assistance_source import (
+    asec_education_cache_paths,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -171,6 +185,8 @@ def _comparison_summary(report: dict[str, Any]) -> dict[str, Any]:
                     "only_reference",
                     "axes_equal",
                     "group_attrs_equal",
+                    "duplicate_labels",
+                    "unexpected_nodes",
                     "block_layout_equal",
                 )
             },
@@ -184,34 +200,59 @@ def _comparison_summary(report: dict[str, Any]) -> dict[str, Any]:
         "equal": report["equal"],
         "keys_only_candidate": report["keys_only_candidate"],
         "keys_only_reference": report["keys_only_reference"],
+        "nodes_outside_frames": report["nodes_outside_frames"],
         "tables": tables,
     }
 
 
 def _same_file(first: Path, second: Path) -> bool:
+    """Whether two paths name one file, erring towards yes.
+
+    Two existing files are compared by identity (hard links included).
+    Otherwise the paths are compared after resolving symlinks and ``..``,
+    ignoring case, as a case-insensitive volume would: on a case-sensitive
+    one that refuses a little more than it must.
+    """
+
     first, second = Path(first).expanduser(), Path(second).expanduser()
     if first.exists() and second.exists():
         return os.path.samefile(first, second)
-    return first.resolve() == second.resolve()
+    return str(first.resolve()).casefold() == str(second.resolve()).casefold()
 
 
 def _refuse_aliased_paths(
-    args: argparse.Namespace, archive: Path, reference: Path | None
+    args: argparse.Namespace,
+    archive: Path | None,
+    reference: Path | None,
+    cache: dict[str, Path],
 ) -> None:
     """Refuse paths that would make the build overwrite its own inputs.
 
-    ``archive`` is the resolved archive, a cached one included. The output
-    must not be the archive or the comparison reference (a build would
-    replace the reference, then compare it with itself). The receipt must be
-    none of the output, the archive and the reference, and must not hold a
-    pinned input's bytes. Every path was expanded once, at parse time, so the
-    checks and the writes see the same files.
+    ``archive`` is the archive (a cached one once resolved), ``reference``
+    the comparison reference, and ``cache`` the files the archive cache keeps
+    or writes. The output must be none of them; the receipt none of them nor
+    the output; the reference none of the cache's files, since fetching the
+    archive may write them. The receipt must not hold a pinned input's bytes.
     """
 
-    inputs = {"archive": archive, "comparison reference": reference}
+    inputs = {
+        "archive": archive,
+        "comparison reference": reference,
+        **{
+            f"archive cache's {name.replace('_', ' ')}": path
+            for name, path in cache.items()
+        },
+    }
     for label, path in inputs.items():
         if path is not None and _same_file(args.output, path):
             raise SystemExit(f"error: --output {args.output} is the {label}.")
+    if reference is not None:
+        for name, path in cache.items():
+            if _same_file(reference, path):
+                raise SystemExit(
+                    f"error: the comparison reference {reference} is the archive "
+                    f"cache's {name.replace('_', ' ')}."
+                )
     if args.receipt is None:
         return
     for label, path in {"output": args.output, **inputs}.items():
@@ -232,6 +273,19 @@ def main(argv: list[str] | None = None) -> int:
     reference_path: Path | None = args.compare_to
     reference_pin: str | None = None
     try:
+        asec_processed_archive_pins(args.income_year)
+    except ValueError as error:
+        raise SystemExit(f"error: {error}") from error
+    cache = (
+        {}
+        if args.archive is not None
+        else asec_education_cache_paths(args.income_year, args.cache_dir)
+    )
+    if reference_path is not None and not reference_path.is_file():
+        raise SystemExit(f"error: --compare-to {reference_path} is not a file.")
+    # Before anything is fetched: fetching the archive writes into the cache.
+    _refuse_aliased_paths(args, args.archive, reference_path, cache)
+    try:
         archive_path = resolve_asec_archive(
             args.income_year, args.archive, cache_dir=args.cache_dir
         )
@@ -240,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
             reference_pin = asec_source_artifact(args.income_year).sha256
     except (FileNotFoundError, ValueError) as error:
         raise SystemExit(f"error: {error}") from error
-    _refuse_aliased_paths(args, archive_path, reference_path)
+    _refuse_aliased_paths(args, archive_path, reference_path, cache)
     resolved = time.monotonic()
     try:
         summary = build_asec_processed_source(
@@ -278,6 +332,10 @@ def main(argv: list[str] | None = None) -> int:
     text = json.dumps(receipt, indent=1, sort_keys=False) + "\n"
     if args.receipt is not None:
         args.receipt.parent.mkdir(parents=True, exist_ok=True)
+        # Again, now that the output exists and the receipt's directory does:
+        # an alias that only differed in case or ran through a new directory
+        # now names an existing file.
+        _refuse_aliased_paths(args, archive_path, reference_path, cache)
         args.receipt.write_text(text, encoding="utf-8")
     print(text, end="")
     if not equal:

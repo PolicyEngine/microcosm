@@ -25,10 +25,14 @@ order:
     :data:`OPTIONAL_PERSON_COLUMNS` that the file lacks is appended as zeros,
     in that tuple's order; any other missing column refuses the build.
     ``CENSUS_TAX_ID`` is appended with Census's own ``TAX_ID``, and ``TAX_ID``
-    is replaced by the constructed tax unit.
+    is replaced by the constructed tax unit. An identifier keeps its CSV text
+    exactly, except that an empty or ``NA`` field becomes 0, as in the
+    loader.
 ``family``
     The Census family rows whose ``FH_SEQ * 10 + FFPOS`` matches some person's
-    ``PH_SEQ * 10 + PF_SEQ``. All columns, missing values filled with 0.
+    ``PH_SEQ * 10 + PF_SEQ``. All columns, missing values filled with 0. The
+    key assumes one-digit family positions, so records on which two
+    (household, family) pairs share a key are refused.
 ``household``
     The Census household rows whose ``H_SEQ`` matches some person's
     ``PH_SEQ``. All columns, missing values filled with 0.
@@ -40,12 +44,14 @@ order:
 
 Tax units come from :func:`microunit.construct_tax_units` in its
 ``policyengine`` mode: the constructor :mod:`microcosm.frame.units` already
-uses, and a refactor of the construction the loader called. On the input the
-builder accepts, with each household's rows contiguous as in every Census
-file, the two assign the same units: the pinned 2024 and 2025 files rebuild
-exactly and 20,000 synthetic households agree. Where households interleave,
-the loader's construction attached unit ids to the wrong rows and microunit
-does not. Within each household it forms married spouse-present pairs and a
+uses, and a refactor of the construction the loader called. The builder
+accepts only input on which the two read every value alike: structure
+columns of integers within 2**53 - 1, other inputs real, finite and present,
+and a unique index (:func:`audit_tax_unit_inputs`). There, with each
+household's rows contiguous as in every Census file, the two assign the same
+units: the pinned 2024 and 2025 files rebuild exactly and 20,000 synthetic
+households agree. Where households interleave, the loader's construction
+attached unit ids to the wrong rows and microunit does not. Within each household it forms married spouse-present pairs and a
 unit for each other person 18 or older or ever married, then assigns
 dependents to those units. The qualifying-relative gross income limit is the
 IRS exemption amount for the income year. Records that break the
@@ -62,10 +68,14 @@ pandas 3, and the reader pins the loader's results:
   them, not in the pandas 3 string dtype, so each is stored as the pinned
   files store it: a pickled two-dimensional object block.
 
+The writer refuses any table the loader could not have written: a non-NumPy
+dtype, a missing value, or an object column holding anything but ``str`` and
+``int``.
+
 HDF5 bytes are not deterministic, so a rebuild matches the pinned tables but
 not the pinned SHA-256. :func:`compare_asec_processed_stores` compares two
 stores table by table, as pandas frames and column by column in HDF5
-storage.
+storage, and refuses nodes outside the frames.
 """
 
 from __future__ import annotations
@@ -524,11 +534,11 @@ def _person_usecols(available: Sequence[str], income_year: int) -> list[str]:
     )
     present = set(available)
     optional = set(OPTIONAL_PERSON_COLUMNS)
-    missing = sorted(
+    missing = [
         column
         for column in requested
         if column not in present and column not in optional
-    )
+    ]
     if missing:
         raise KeyError(
             f"Census person file for income year {income_year} lacks required "
@@ -616,21 +626,46 @@ TAX_UNIT_NUMERIC_COLUMNS: tuple[str, ...] = (
 )
 
 
+#: The largest magnitude a structure value may have: every integer up to it is
+#: a float64. Beyond it, an integer column compared with a float column (line
+#: numbers against float spouse pointers, say) rounds, and so does the
+#: loader's construction, which reads each row through one float Series.
+_LARGEST_EXACT_INTEGER = 2**53 - 1
+
+
 def _holds_finite_numbers(values: pd.Series) -> bool:
-    if not pd.api.types.is_numeric_dtype(values):
+    """Whether every value is a real, finite number, with none missing."""
+
+    dtype = values.dtype
+    if not pd.api.types.is_numeric_dtype(dtype) or dtype.kind == "c":
         return False
-    if values.dtype.kind in "iub":
+    if values.isna().any():
+        return False
+    if dtype.kind in "iub":
         return True
-    return bool(np.isfinite(values.to_numpy(dtype=float)).all())
+    return bool(np.isfinite(values.to_numpy(dtype=np.float64)).all())
 
 
 def _holds_integers(values: pd.Series) -> bool:
-    if values.dtype.kind in "iu":
-        return True
-    if values.dtype.kind != "f":
+    """Whether every value is an integer no larger in magnitude than
+    :data:`_LARGEST_EXACT_INTEGER`, with none missing."""
+
+    kind = values.dtype.kind
+    if kind not in "iuf" or values.isna().any():
         return False
-    numbers = values.to_numpy()
-    return bool(np.isfinite(numbers).all() and (numbers == np.round(numbers)).all())
+    if kind == "f":
+        numbers = values.to_numpy(dtype=np.float64)
+        if not (np.isfinite(numbers).all() and (numbers == np.round(numbers)).all()):
+            return False
+    else:
+        numbers = values.to_numpy(dtype=np.int64 if kind == "i" else np.uint64)
+    if kind == "u":
+        return bool((numbers <= _LARGEST_EXACT_INTEGER).all())
+    return bool(
+        (
+            (numbers >= -_LARGEST_EXACT_INTEGER) & (numbers <= _LARGEST_EXACT_INTEGER)
+        ).all()
+    )
 
 
 def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
@@ -639,15 +674,23 @@ def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
     The construction (microunit's ``policyengine`` mode, as in the loader)
     assumes, without checking:
 
-    * The columns it reads are finite numbers, and
-      :data:`TAX_UNIT_STRUCTURE_COLUMNS` hold integers. It truncates structure
-      columns with ``int()``, so lines 1.1 and 1.2 would become one line.
-      Outside this domain microunit and the loader's construction read the
-      same record differently: microunit turns a text flag ``"1"`` into 1
-      where the loader's ``.eq(1)`` does not, and it turns an infinite income
-      into the largest finite one where the loader's keeps it infinite.
-      Within it, the two read every value alike; their code differs
-      elsewhere only in how unit ids are attached to rows (below).
+    * Every one of :data:`TAX_UNIT_STRUCTURE_COLUMNS` is present and holds
+      integers no larger in magnitude than ``2**53 - 1``, and the other
+      columns it reads hold real, finite numbers. No value is missing. It
+      truncates structure columns with ``int()``, so lines 1.1 and 1.2 would
+      become one line. Outside this domain microunit and the loader's
+      construction read the same record differently: microunit turns a text
+      flag ``"1"`` into 1 where the loader's ``.eq(1)`` does not; it turns an
+      infinite income into the largest finite one where the loader's keeps it
+      infinite; and the loader's reads each row through one float Series, so
+      lines ``2**53`` and ``2**53 + 1`` become one line there.
+    * The frame's index labels are unique. microunit works on row positions;
+      the loader's construction attached units by index label.
+
+    Within this domain the two read every value alike; their code differs
+    elsewhere only in how unit ids are attached to rows (below). The builder
+    also assumes:
+
     * Line numbers are unique within a household.
     * No person is in two married pairs. A person is married spouse-present
       when ``A_MARITL`` is 1 or 2 and ``A_SPOUSE`` is positive, and is paired
@@ -681,6 +724,7 @@ def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
     The other counts are diagnostics the construction tolerates.
     """
 
+    missing = [column for column in TAX_UNIT_STRUCTURE_COLUMNS if column not in person]
     non_integral = [
         column
         for column in TAX_UNIT_STRUCTURE_COLUMNS
@@ -691,16 +735,24 @@ def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
         for column in TAX_UNIT_NUMERIC_COLUMNS
         if column in person and not _holds_finite_numbers(person[column])
     ]
-    if non_integral:
-        # The structural counts below compare these columns as numbers, so
+    column_checks = {
+        "missing_structure_columns": missing,
+        "non_integral_structure_columns": non_integral,
+        "non_numeric_input_columns": non_numeric,
+        "repeated_index_labels": int(person.index.duplicated().sum()),
+    }
+    if missing or non_integral:
+        # The structural counts below compare these columns as integers, so
         # they cannot be computed; the refusal names the columns instead.
         return {
             **dict.fromkeys(_STRUCTURAL_COUNTS),
-            "non_integral_structure_columns": non_integral,
-            "non_numeric_input_columns": non_numeric,
+            **column_checks,
             "refused_households": [],
         }
-    frame = person[["PH_SEQ", "A_LINENO", "A_MARITL", "A_SPOUSE", "PEPAR1", "PEPAR2"]]
+    # Exact: every value is an integer within 2**53 - 1 (checked above).
+    frame = person[
+        ["PH_SEQ", "A_LINENO", "A_MARITL", "A_SPOUSE", "PEPAR1", "PEPAR2", "A_EXPRRP"]
+    ].astype(np.int64)
     duplicated = frame.duplicated(["PH_SEQ", "A_LINENO"], keep=False)
     lines = frame[["PH_SEQ", "A_LINENO"]].drop_duplicates()
     married = frame[frame["A_MARITL"].isin([1, 2]) & (frame["A_SPOUSE"] > 0)]
@@ -755,10 +807,10 @@ def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
         indicator=True,
     )["_merge"].eq("both")
 
-    sequence = person["PH_SEQ"].to_numpy()
+    sequence = frame["PH_SEQ"].to_numpy()
     starts = np.r_[True, sequence[1:] != sequence[:-1]] if len(sequence) else []
     runs = pd.Series(sequence[starts]).value_counts()
-    references = person["A_EXPRRP"].isin([1, 2]).groupby(person["PH_SEQ"]).sum()
+    references = frame["A_EXPRRP"].isin([1, 2]).groupby(frame["PH_SEQ"]).sum()
 
     refused = {
         *map(int, several_pairs["PH_SEQ"]),
@@ -783,8 +835,7 @@ def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
         "parent_line_absent": int((~parent_present.to_numpy()).sum()),
         "households_not_contiguous": int((runs > 1).sum()),
         "households_without_one_reference_person": int((references != 1).sum()),
-        "non_integral_structure_columns": non_integral,
-        "non_numeric_input_columns": non_numeric,
+        **column_checks,
         "persons_in_several_pairs": int(len(several_pairs)),
         "self_parent_pointer": int(self_parent.sum()),
         "duplicate_person_lines": int(duplicated.sum()),
@@ -808,8 +859,12 @@ _STRUCTURAL_COUNTS = (
 )
 
 _REFUSED_STRUCTURES = {
-    "non_integral_structure_columns": "column(s) that must hold integers but do not",
+    "missing_structure_columns": "missing column(s)",
+    "non_integral_structure_columns": (
+        "column(s) that must hold integers within 2**53 - 1 but do not"
+    ),
     "non_numeric_input_columns": "input column(s) that are not finite numbers",
+    "repeated_index_labels": "repeated index label(s)",
     "persons_in_several_pairs": "person(s) in several married pairs",
     "self_parent_pointer": "self parent pointer(s)",
     "duplicate_person_lines": "row(s) repeating a household line number",
@@ -848,9 +903,11 @@ def construct_asec_tax_units(
         if audit[key]
     ]
     if violations:
+        households = audit["refused_households"]
+        where = f" (households {households})" if households else ""
         raise ValueError(
             "Tax units cannot be constructed from these records: "
-            f"{', '.join(violations)} (households {audit['refused_households']})."
+            f"{', '.join(violations)}{where}."
         )
     assignments, tax_unit = construct_tax_units(
         person=person,
@@ -884,6 +941,34 @@ class AsecProcessedTables:
 
         for key in ASEC_PROCESSED_TABLE_KEYS:
             yield key, getattr(self, key)
+
+
+def _refuse_ambiguous_family_keys(person: pd.DataFrame, family: pd.DataFrame) -> None:
+    """Refuse records on which the loader's family key names two families.
+
+    The loader kept the family rows whose ``FH_SEQ * 10 + FFPOS`` is some
+    person's ``PH_SEQ * 10 + PF_SEQ``, which assumes one-digit family
+    positions: household 47's family 1 and household 46's family 11 share
+    key 471. The builder keeps the key, so it selects the loader's rows, and
+    refuses records on which two different (household, family) pairs share
+    one.
+    """
+
+    pairs = pd.concat(
+        [
+            person[["PH_SEQ", "PF_SEQ"]].set_axis(["household", "family"], axis=1),
+            family[["FH_SEQ", "FFPOS"]].set_axis(["household", "family"], axis=1),
+        ],
+        ignore_index=True,
+    ).drop_duplicates()
+    keys = pairs["household"] * 10 + pairs["family"]
+    shared = sorted(set(keys[keys.duplicated(keep=False)].tolist()))
+    if shared:
+        raise ValueError(
+            f"{len(shared)} family key(s) FH_SEQ * 10 + FFPOS name more than one "
+            f"(household, family) pair, so the loader's family selection is "
+            f"ambiguous (first keys {shared[:10]})."
+        )
 
 
 def _spm_unit_table(person: pd.DataFrame, income_year: int) -> pd.DataFrame:
@@ -952,6 +1037,7 @@ def build_asec_processed_tables(
         person["TAX_ID"] = tax_ids
 
         family = _read_census_csv(archive_file, members["family"])
+        _refuse_ambiguous_family_keys(person, family)
         person_family_id = person["PH_SEQ"] * 10 + person["PF_SEQ"]
         family = family[
             (family["FH_SEQ"] * 10 + family["FFPOS"]).isin(person_family_id)
@@ -977,14 +1063,16 @@ def refuse_overwriting_pinned_input(path: str | Path) -> None:
     """Refuse to replace a file whose bytes are a pinned ASEC input.
 
     The pinned inputs are the processed files of
-    :data:`.asec_sources.ASEC_SOURCE_ARTIFACTS` and the Census archives of
-    :data:`.education_assistance_source.ASEC_EDUCATION_ASSISTANCE_ARCHIVES`.
-    A file is hashed only when its size equals some pinned input's.
+    :data:`.asec_sources.ASEC_SOURCE_ARTIFACTS`, and the Census archives of
+    :data:`.education_assistance_source.ASEC_EDUCATION_ASSISTANCE_ARCHIVES`
+    with their extracted person files. A file is hashed only when its size
+    equals some pinned input's. The path is resolved first, so a missing
+    directory followed by ``..`` names the file it will reach once created.
     """
 
     from microcosm.build.us_runtime.asec_sources import ASEC_SOURCE_ARTIFACTS
 
-    path = Path(path).expanduser()
+    path = Path(path).expanduser().resolve()
     if not path.is_file():
         return
     size = path.stat().st_size
@@ -1004,6 +1092,15 @@ def refuse_overwriting_pinned_input(path: str | Path) -> None:
             if archive.zip_size_bytes == size
         }
     )
+    candidates.update(
+        {
+            archive.member_sha256: (
+                f"the Census person file pinned for survey year {archive.survey_year}"
+            )
+            for archive in ASEC_EDUCATION_ASSISTANCE_ARCHIVES.values()
+            if archive.member_size_bytes == size
+        }
+    )
     if not candidates:
         return
     pinned = candidates.get(_sha256_file(path))
@@ -1015,12 +1112,47 @@ def refuse_overwriting_pinned_input(path: str | Path) -> None:
 
 
 def _loader_text_columns(table: pd.DataFrame) -> pd.DataFrame:
+    """Store text as pandas 2.3 did: ``object`` columns and index, not the
+    pandas 3 string dtype."""
+
     text = [
         column
         for column in table.columns
         if isinstance(table[column].dtype, pd.StringDtype)
     ]
-    return table.astype({column: object for column in text}) if text else table
+    if text:
+        table = table.astype({column: object for column in text})
+    if isinstance(table.index.dtype, pd.StringDtype):
+        table = table.set_axis(table.index.astype(object), axis=0)
+    return table
+
+
+def _loader_format_problems(table: pd.DataFrame) -> list[str]:
+    """Why a table, its text already converted, is not one the loader wrote.
+
+    The loader's tables have NumPy dtypes, no missing value (it filled every
+    empty field with 0), and ``object`` columns of ``str`` (an empty
+    identifier field becomes the ``int`` 0).
+    """
+
+    problems = []
+    series = [
+        (f"column {name!r}", table.iloc[:, position])
+        for position, name in enumerate(table.columns)
+    ]
+    # The index itself: pandas 3's Index.to_series() re-infers str from an
+    # object index of text.
+    series.append((f"index {table.index.name!r}", table.index))
+    for label, values in series:
+        if not isinstance(values.dtype, np.dtype):
+            problems.append(f"{label} has extension dtype {values.dtype}")
+        elif values.isna().any():
+            problems.append(f"{label} has missing values")
+        elif values.dtype == object and not all(
+            type(value) in (str, int) for value in values.to_numpy()
+        ):
+            problems.append(f"{label} holds values other than str and int")
+    return problems
 
 
 def write_asec_processed_store(
@@ -1031,36 +1163,37 @@ def write_asec_processed_store(
 ) -> Path:
     """Write the tables to ``path`` atomically, in the loader's key order.
 
-    Text columns are written as ``object`` columns, as the loader wrote them:
-    pandas 3 would store a column in its string dtype as a one-dimensional
-    block rather than the loader's two-dimensional object block. Every other
-    column, and every index, must already have a NumPy dtype, as the loader's
-    did; an extension dtype (a Frame's nullable Boolean, say) is refused
-    before anything is written.
+    Text columns and a text index are written as ``object`` arrays, as the
+    loader wrote them: pandas 3 would store a column in its string dtype as a
+    one-dimensional block rather than the loader's two-dimensional object
+    block. After that conversion, every table must be one the loader could
+    have written: NumPy dtypes, no missing values, and ``object`` columns of
+    ``str`` and ``int`` only. Anything else (a nullable column, a missing
+    value, a categorical) is refused before anything is written, so the
+    writer cannot store a Frame's own column types.
+
+    The output's directory is created first and the output checked after, so
+    a path through a directory that did not exist yet (``new/../x.h5``) is
+    checked as the file it reaches.
     """
 
     items = {key: _loader_text_columns(table) for key, table in tables.items()}
     for key, table in items.items():
-        extension = [
-            str(name)
-            for name, dtype in table.dtypes.items()
-            if not isinstance(dtype, np.dtype)
-        ]
-        if not isinstance(table.index.dtype, np.dtype):
-            extension.append(f"index {table.index.name!r}")
-        if extension:
+        problems = _loader_format_problems(table)
+        if problems:
             raise TypeError(
-                f"Table {key!r} has extension dtypes in {extension}; a processed "
-                "ASEC file holds NumPy-typed columns only, as the loader wrote."
+                f"Table {key!r} is not in the processed ASEC format: "
+                f"{'; '.join(problems)}. The loader wrote NumPy-typed columns "
+                "with no missing values, and text as str."
             )
     output = Path(path).expanduser()
+    output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
         if not overwrite:
             raise FileExistsError(
                 f"{output} exists; pass overwrite=True to replace it."
             )
         refuse_overwriting_pinned_input(output)
-    output.parent.mkdir(parents=True, exist_ok=True)
     # A fresh temporary file this call creates, so no existing file (an
     # input at "<output>.part", say) is ever replaced or removed.
     handle, name = tempfile.mkstemp(
@@ -1107,10 +1240,11 @@ def _attributes(node: Any) -> dict[str, bytes]:
     return {name: _exact(attrs[name]) for name in sorted(attrs._f_list("user"))}
 
 
-def _labels(values: np.ndarray) -> list[str]:
+def _labels(values: Any) -> list[str]:
+    items = values.tolist() if hasattr(values, "tolist") else list(values)
     return [
         value.decode() if isinstance(value, (bytes, np.bytes_)) else str(value)
-        for value in values.tolist()
+        for value in items
     ]
 
 
@@ -1121,68 +1255,108 @@ def _column_bits(values: np.ndarray) -> tuple[str, Any]:
     return column.dtype.str, column.tobytes()
 
 
-def _block_structure_attribute(name: str) -> bool:
-    return name == "nblocks" or (
-        name.startswith("block") and name.endswith("_items_variety")
-    )
-
-
 def _stored_table(file: Any, key: str) -> dict[str, Any]:
-    """Read one fixed-format frame's HDF5 storage, keyed by column."""
+    """Read one fixed-format frame's HDF5 storage, keyed by column.
+
+    Reads the layout pandas writes for a frame with a single-level index and
+    columns: ``axis0``, ``axis1`` and ``block{i}_items`` / ``block{i}_values``
+    for each of ``nblocks`` blocks. Any other child of the frame's group is
+    reported. Another layout (a MultiIndex, an empty frame) is refused.
+    """
 
     import tables
 
     group = file.get_node(f"/{key}")
-    group_attrs = _attributes(group)
-    axes = {}
-    for axis in ("axis0", "axis1"):
-        node = file.get_node(f"/{key}/{axis}")
-        values = node.read()
-        axes[axis] = {
-            "atom": repr(node.atom),
-            "attrs": _attributes(node),
-            "values": _column_bits(values),
-        }
-    rows = int(file.get_node(f"/{key}/axis1").shape[0])
-    columns: dict[str, Any] = {}
-    layout: list[list[Any]] = []
-    for index in range(int(group._v_attrs.nblocks)):
-        items_node = file.get_node(f"/{key}/block{index}_items")
-        items = _labels(items_node.read())
-        node = file.get_node(f"/{key}/block{index}_values")
-        values = node.read()
-        if isinstance(node, tables.VLArray):
-            values = np.asarray(values[0]) if len(values) == 1 else np.asarray(values)
-        stored_shape = list(values.shape)
-        if values.shape == (rows,) and len(items) == 1:
-            # pandas 3 stores a string-dtype column as a 1-D block; the
-            # recorded shape still tells it apart from a 2-D object block.
-            values = values.reshape(rows, 1)
-        if values.shape != (rows, len(items)):
-            raise ValueError(
-                f"/{key}/block{index}_values has shape {values.shape}; expected "
-                f"({rows}, {len(items)})."
-            )
-        layout.append([repr(node.atom), items])
-        for position, name in enumerate(items):
-            columns[name] = {
+    attrs = group._v_attrs
+    user = set(attrs._f_list("user"))
+    if "nblocks" not in user:
+        raise ValueError(f"/{key} has no nblocks attribute; not a fixed-format frame.")
+    nblocks_value = attrs["nblocks"]
+    nblocks = int(nblocks_value)
+    # Block grouping may differ, so the block count and each block's variety
+    # are compared per column, not as group attributes. The count's type is
+    # still compared.
+    varieties = {
+        index: attrs[f"block{index}_items_variety"]
+        if f"block{index}_items_variety" in user
+        else None
+        for index in range(nblocks)
+    }
+    grouping = {"nblocks", *(f"block{index}_items_variety" for index in range(nblocks))}
+    group_attrs = {
+        name: _exact(attrs[name]) for name in sorted(user) if name not in grouping
+    }
+    group_attrs["nblocks (type)"] = repr(type(nblocks_value)).encode()
+    expected_children = {"axis0", "axis1"} | {
+        f"block{index}_{part}"
+        for index in range(nblocks)
+        for part in ("items", "values")
+    }
+    unexpected = sorted(
+        f"/{key}/{name}" for name in group._v_children if name not in expected_children
+    )
+    try:
+        axes = {}
+        for axis in ("axis0", "axis1"):
+            node = file.get_node(f"/{key}/{axis}")
+            axes[axis] = {
                 "atom": repr(node.atom),
+                "byteorder": node.byteorder,
                 "attrs": _attributes(node),
-                # The block's label dataset: its atom width depends on the
-                # longest label grouped with this column, so only its user
-                # attributes are compared.
-                "label_attrs": _attributes(items_node),
-                "block_dimensions": len(stored_shape),
-                "bits": _column_bits(values[:, position]),
+                "values": _column_bits(node.read()),
             }
+        rows = int(file.get_node(f"/{key}/axis1").shape[0])
+        columns: dict[str, Any] = {}
+        duplicates: list[str] = []
+        layout: list[list[Any]] = []
+        for index in range(nblocks):
+            items_node = file.get_node(f"/{key}/block{index}_items")
+            items = _labels(items_node.read())
+            node = file.get_node(f"/{key}/block{index}_values")
+            values = node.read()
+            if isinstance(node, tables.VLArray):
+                values = (
+                    np.asarray(values[0]) if len(values) == 1 else np.asarray(values)
+                )
+            stored_shape = list(values.shape)
+            if values.shape == (rows,) and len(items) == 1:
+                # pandas 3 stores a string-dtype column as a 1-D block; the
+                # recorded shape still tells it apart from a 2-D object block.
+                values = values.reshape(rows, 1)
+            if values.shape != (rows, len(items)):
+                raise ValueError(
+                    f"/{key}/block{index}_values has shape {values.shape}; "
+                    f"expected ({rows}, {len(items)}). The comparator reads "
+                    "non-empty frames only."
+                )
+            layout.append([repr(node.atom), items])
+            for position, name in enumerate(items):
+                if name in columns:
+                    duplicates.append(name)
+                columns[name] = {
+                    "atom": repr(node.atom),
+                    "byteorder": node.byteorder,
+                    "attrs": _attributes(node),
+                    "variety": _exact(varieties[index]),
+                    # The block's label dataset: its atom width depends on
+                    # the longest label grouped with this column, so only its
+                    # byte order and user attributes are compared.
+                    "label_byteorder": items_node.byteorder,
+                    "label_attrs": _attributes(items_node),
+                    "block_dimensions": len(stored_shape),
+                    "bits": _column_bits(values[:, position]),
+                }
+    except tables.NoSuchNodeError as error:
+        raise ValueError(
+            f"/{key} is not stored in the layout the comparator reads (a "
+            f"single-level index and columns): {error}"
+        ) from error
     return {
-        "group_attrs": {
-            name: value
-            for name, value in group_attrs.items()
-            if not _block_structure_attribute(name)
-        },
+        "group_attrs": group_attrs,
         "axes": axes,
         "columns": columns,
+        "duplicate_labels": sorted(set(duplicates)),
+        "unexpected_nodes": unexpected,
         "layout": layout,
     }
 
@@ -1192,16 +1366,23 @@ def _compare_hdf5_storage(
 ) -> dict[str, Any]:
     """Compare two stores' HDF5 storage of one frame, column by column.
 
-    Every column must be stored with the same atom, the same user attributes
-    on its values and on its block's label dataset, and bit-identical values: numeric data byte for byte, and
-    each value of an object column with its type and every bit (a float's
-    sign and NaN included). The two axes (column labels and index) and the
-    frame's group user attributes must be identical. User attributes are the
-    ones pandas writes and reads; PyTables' own system attributes (``CLASS``,
-    ``VERSION``, ``TITLE`` and the like) are not compared, since no pandas
-    reader sees them. How pandas groups same-dtype columns into blocks is
-    reported, not required: it is an internal memory layout that differs
-    between pandas versions, and readers place columns by label.
+    Every column must be stored with the same atom and byte order, the same
+    user attributes on its values, the same variety and the same byte order
+    and user attributes on its block's label dataset, and bit-identical
+    values: numeric data byte for byte as stored, and each value of an object
+    column with its type and every bit (a float's sign and NaN included).
+    The two axes (column labels and index) must be identical in atom, byte
+    order, attributes and values, and the frame's group user attributes in
+    full. User attributes are the ones pandas writes and reads; PyTables' own
+    system attributes (``CLASS``, ``VERSION``, ``TITLE`` and the like) are
+    not compared, since no pandas reader sees them.
+
+    How pandas groups same-dtype columns into blocks may differ: it is an
+    internal memory layout that differs between pandas versions, and readers
+    place columns by label. The grouping is reported as
+    ``block_layout_equal`` and does not make the stores unequal. A column
+    label that appears twice, or any node other than the frame's axes and
+    blocks, makes them unequal.
     """
 
     import tables
@@ -1222,19 +1403,55 @@ def _compare_hdf5_storage(
         axis: left["axes"][axis] == right["axes"][axis] for axis in left["axes"]
     }
     group_attrs_equal = left["group_attrs"] == right["group_attrs"]
+    duplicate_labels = {
+        "candidate": left["duplicate_labels"],
+        "reference": right["duplicate_labels"],
+    }
+    unexpected_nodes = {
+        "candidate": left["unexpected_nodes"],
+        "reference": right["unexpected_nodes"],
+    }
     return {
         "equal": not (mismatched or only_left or only_right)
         and all(axes_equal.values())
-        and group_attrs_equal,
+        and group_attrs_equal
+        and not any(duplicate_labels.values())
+        and not any(unexpected_nodes.values()),
         "columns": len(left["columns"]),
         "mismatched_columns": mismatched,
         "only_candidate": only_left,
         "only_reference": only_right,
         "axes_equal": axes_equal,
         "group_attrs_equal": group_attrs_equal,
+        "duplicate_labels": duplicate_labels,
+        "unexpected_nodes": unexpected_nodes,
         "block_layout_equal": left["layout"] == right["layout"],
         "block_layout": {"candidate": left["layout"], "reference": right["layout"]},
     }
+
+
+def _nodes_outside_frames(path: Path, keys: Sequence[str]) -> list[str]:
+    """Nodes of an HDF5 file that belong to no pandas frame of the store.
+
+    pandas lists only its own frames as keys, so a native PyTables table or
+    array elsewhere in the file would otherwise go unread.
+    """
+
+    import tables
+
+    frames = [key.rstrip("/") for key in keys]
+    with tables.open_file(path, mode="r") as file:
+        return sorted(
+            node._v_pathname
+            for node in file.walk_nodes("/")
+            if node._v_pathname != "/"
+            and not any(
+                node._v_pathname == frame
+                or node._v_pathname.startswith(frame + "/")
+                or frame.startswith(node._v_pathname + "/")
+                for frame in frames
+            )
+        )
 
 
 def _compare_frames(candidate: pd.DataFrame, reference: pd.DataFrame) -> dict[str, Any]:
@@ -1293,7 +1510,13 @@ def compare_asec_processed_stores(
     ``assert_frame_equal(check_exact=True)`` plus per-column dtype and value
     checks, and as HDF5 storage, column by column (see
     :func:`_compare_hdf5_storage`). ``equal`` is true only if both views agree
-    for every table and the stores hold the same keys.
+    for every table, the stores hold the same keys, and neither file holds a
+    node outside its pandas frames.
+
+    It reads the stores this module writes: fixed-format frames with a
+    single-level index and columns, and object columns of ``str`` and
+    ``int``. pandas' exact comparison does not treat nested objects holding a
+    NaN as equal, and a frame with a MultiIndex or no rows is refused.
     """
 
     candidate_path = Path(candidate).expanduser()
@@ -1308,14 +1531,24 @@ def compare_asec_processed_stores(
         tables_report[key] = report
     only_candidate = sorted(set(candidate_tables) - set(reference_tables))
     only_reference = sorted(set(reference_tables) - set(candidate_tables))
+    outside = {
+        "candidate": _nodes_outside_frames(
+            candidate_path, [f"/{key}" for key in candidate_tables]
+        ),
+        "reference": _nodes_outside_frames(
+            reference_path, [f"/{key}" for key in reference_tables]
+        ),
+    }
     return {
         "equal": (
             not only_candidate
             and not only_reference
+            and not any(outside.values())
             and all(report["equal"] for report in tables_report.values())
         ),
         "keys_only_candidate": only_candidate,
         "keys_only_reference": only_reference,
+        "nodes_outside_frames": outside,
         "tables": tables_report,
     }
 

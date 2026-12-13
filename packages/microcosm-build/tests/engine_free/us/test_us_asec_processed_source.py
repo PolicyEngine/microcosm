@@ -2,11 +2,13 @@
 
 ``microcosm.build.us_runtime.asec_processed_source`` rebuilds the
 ``census_cps_YYYY.h5`` inputs from a pinned Census public-use archive. Its
-differential check against the real pinned 2024 and 2025 files needs gated
-data and lives in ``experiments/us-asec-processed-source-builder``. These
-tests build synthetic archives shaped like Census's and pin:
+differential check against the real pinned files needs the full Census
+archives and the pinned files, which CI does not download, and lives in
+``experiments/us-asec-processed-source-builder``. These tests build
+synthetic archives shaped like Census's and pin:
 
-* archive verification (bytes, person member, row count) before any read;
+* archive verification (bytes and person member) before any member is read,
+  and the person file's row count once it is;
 * the five tables' schema, column order, row selection and key order;
 * the pandas 2.3 column types the loader wrote (identifiers as text);
 * tax-unit invariants, as Hypothesis properties: every person in exactly one
@@ -309,7 +311,9 @@ def test_every_pinned_archive_year_is_buildable() -> None:
 
 
 def test_every_pinned_processed_file_has_a_pinned_archive() -> None:
-    """A pinned census_cps file can always be rebuilt from a pinned archive."""
+    """Every pinned census_cps file's income year has a pinned Census archive
+    to build from. (The 2022 and 2023 rebuilds differ from their pins by
+    design; see the characterization receipts.)"""
 
     assert set(ASEC_SOURCE_ARTIFACTS) <= set(ASEC_EDUCATION_ASSISTANCE_ARCHIVES)
 
@@ -392,9 +396,15 @@ def test_verify_refuses_a_missing_archive(tmp_path: Path, archive_2024) -> None:
 
 
 def test_build_verifies_before_reading(archive_2024, monkeypatch) -> None:
+    """Nothing opens the archive, not even to read a header, before its bytes
+    are verified."""
+
     path, pins, _ = archive_2024
     monkeypatch.setattr(
         aps, "_read_census_csv", lambda *a, **k: pytest.fail("read before verify")
+    )
+    monkeypatch.setattr(
+        aps.zipfile, "ZipFile", lambda *a, **k: pytest.fail("opened before verify")
     )
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         build_asec_processed_tables(path, 2024, pins=replace(pins, zip_sha256="f" * 64))
@@ -472,8 +482,10 @@ def test_tables_follow_the_loader_schema(archive_2024) -> None:
         "parent_line_absent": 0,
         "households_not_contiguous": 0,
         "households_without_one_reference_person": 0,
+        "missing_structure_columns": [],
         "non_integral_structure_columns": [],
         "non_numeric_input_columns": [],
+        "repeated_index_labels": 0,
         "persons_in_several_pairs": 0,
         "self_parent_pointer": 0,
         "duplicate_person_lines": 0,
@@ -834,7 +846,9 @@ def test_construction_refuses_what_the_audit_flags_and_completes_otherwise(
 
 def test_a_spouse_chain_is_refused_not_silently_split() -> None:
     """Line 1 names 2, 2 names 3 and 3 names 2: line 2 would sit in two
-    pairs. The archived construction raises StopIteration here."""
+    pairs. Depending on the relationships, the archived construction raises
+    StopIteration on such a chain or, as with these rows, silently splits a
+    pair."""
 
     frame = _cases().iloc[:3].copy()
     frame["A_MARITL"] = 1
@@ -905,7 +919,8 @@ def test_columns_the_construction_truncates_must_hold_integers() -> None:
     roommates = frame.index[frame["PH_SEQ"] == 44][:2]
     frame.loc[roommates, "A_LINENO"] = [1.1, 1.2]
     with pytest.raises(
-        ValueError, match=r"must hold integers but do not \['A_LINENO'\]"
+        ValueError,
+        match=r"must hold integers within 2\*\*53 - 1 but do not \['A_LINENO'\]",
     ):
         construct_asec_tax_units(frame.copy(), 2024)
     frame = _cases().astype({"A_MARITL": float})
@@ -946,9 +961,102 @@ def test_a_text_structure_column_is_refused_by_name() -> None:
     assert audit["non_integral_structure_columns"] == ["A_SPOUSE"]
     assert audit["pairs"] is None
     with pytest.raises(
-        ValueError, match=r"must hold integers but do not \['A_SPOUSE'\]"
+        ValueError,
+        match=r"must hold integers within 2\*\*53 - 1 but do not \['A_SPOUSE'\]",
     ):
         construct_asec_tax_units(frame, 2024)
+
+
+def test_structure_values_must_be_exact_as_floats() -> None:
+    """Beyond 2**53 an integer line and a float pointer compare after
+    rounding (so two pairs looked like one), and the loader's construction
+    read lines 2**53 and 2**53 + 1 as one line. Such values are refused;
+    within the bound, mixed integer and float columns compare exactly."""
+
+    big = 2**53
+    frame = _cases().iloc[:3].copy()
+    frame["A_MARITL"] = 1
+    frame["A_LINENO"] = [1, big, big + 1]
+    frame["A_SPOUSE"] = [9.0, 1.0, 1.0]
+    assert aps.audit_tax_unit_inputs(frame)["non_integral_structure_columns"] == [
+        "A_LINENO"
+    ]
+    with pytest.raises(
+        ValueError, match=r"within 2\*\*53 - 1 but do not \['A_LINENO'\]"
+    ):
+        construct_asec_tax_units(frame.copy(), 2024)
+
+    largest = 2**53 - 1
+    frame["A_LINENO"] = [1, largest, largest - 1]
+    frame["A_SPOUSE"] = [float(largest), 1.0, 1.0]
+    audit = aps.audit_tax_unit_inputs(frame)
+    assert audit["pairs"] == 2
+    assert audit["persons_in_several_pairs"] == 1
+    with pytest.raises(ValueError, match=r"1 person\(s\) in several married pairs"):
+        construct_asec_tax_units(frame, 2024)
+
+
+def test_missing_complex_and_absent_inputs_are_refused() -> None:
+    """A missing value, a complex flag (cast to float, it loses its imaginary
+    part where the loader's ``.eq(1)`` does not) and an absent structure
+    column each stop the build before construction."""
+
+    frame = _cases()
+    frame["A_AGE"] = frame["A_AGE"].astype("Int64")
+    frame.loc[frame.index[0], "A_AGE"] = pd.NA
+    assert aps.audit_tax_unit_inputs(frame)["non_integral_structure_columns"] == [
+        "A_AGE"
+    ]
+    with pytest.raises(ValueError, match=r"\['A_AGE'\]"):
+        construct_asec_tax_units(frame, 2024)
+
+    frame = _cases()
+    frame["WSAL_VAL"] = frame["WSAL_VAL"].astype("Float64")
+    frame.loc[frame.index[0], "WSAL_VAL"] = pd.NA
+    frame["PEDISPHY"] = np.zeros(len(frame), dtype=complex)
+    assert aps.audit_tax_unit_inputs(frame)["non_numeric_input_columns"] == [
+        "WSAL_VAL",
+        "PEDISPHY",
+    ]
+    with pytest.raises(ValueError, match="not finite numbers"):
+        construct_asec_tax_units(frame, 2024)
+
+    frame = _cases().drop(columns=["A_AGE"])
+    audit = aps.audit_tax_unit_inputs(frame)
+    assert audit["missing_structure_columns"] == ["A_AGE"]
+    assert audit["pairs"] is None
+    with pytest.raises(ValueError, match=r"missing column\(s\) \['A_AGE'\]"):
+        construct_asec_tax_units(frame, 2024)
+
+
+def test_repeated_index_labels_are_refused() -> None:
+    """The loader's construction attached units by index label, so on a
+    repeated label it and microunit disagree."""
+
+    frame = _cases()
+    frame.index = [0] * len(frame)
+    assert aps.audit_tax_unit_inputs(frame)["repeated_index_labels"] == len(frame) - 1
+    with pytest.raises(ValueError, match=r"repeated index label\(s\)"):
+        construct_asec_tax_units(frame, 2024)
+
+
+def test_column_refusals_name_the_columns_not_households() -> None:
+    frame = _cases().astype({"WSAL_VAL": float})
+    frame.loc[frame.index[0], "WSAL_VAL"] = np.inf
+    with pytest.raises(ValueError) as refused:
+        construct_asec_tax_units(frame, 2024)
+    assert "households" not in str(refused.value)
+
+
+def test_an_ambiguous_family_key_is_refused() -> None:
+    """Household 47's family 1 and household 46's family 11 share the
+    loader's key 471."""
+
+    person = pd.DataFrame({"PH_SEQ": [47, 46], "PF_SEQ": [1, 2]})
+    family = pd.DataFrame({"FH_SEQ": [47, 46, 46], "FFPOS": [1, 2, 11]})
+    with pytest.raises(ValueError, match=r"first keys \[471\]"):
+        aps._refuse_ambiguous_family_keys(person, family)
+    aps._refuse_ambiguous_family_keys(person, family.iloc[:2])
 
 
 def test_interleaved_households_are_counted_and_keep_their_own_units() -> None:
@@ -1121,6 +1229,84 @@ def test_write_refuses_extension_dtypes_before_writing(archive_2024, tmp_path) -
     assert output.is_file()
 
 
+def test_write_refuses_values_the_loader_never_wrote(archive_2024, tmp_path) -> None:
+    """Besides NumPy dtypes, the loader's tables had no missing value and text
+    as str (an empty identifier became the int 0). A text index is stored as
+    an object index, as pandas 2.3 stored it."""
+
+    path, pins, _ = archive_2024
+    tables = build_asec_processed_tables(path, 2024, pins=pins)
+    items = dict(tables.items())
+    missing = items["person"].astype({"WSAL_VAL": float})
+    missing.loc[missing.index[0], "WSAL_VAL"] = np.nan
+    mixed = items["person"].copy()
+    mixed["PERIDNUM"] = mixed["PERIDNUM"].astype(object)
+    mixed.loc[mixed.index[0], "PERIDNUM"] = 1.5
+    folder = tmp_path / "out"
+    folder.mkdir()
+    for key, table, message in (
+        ("person", missing, "column 'WSAL_VAL' has missing values"),
+        ("person", mixed, "column 'PERIDNUM' holds values other than str and int"),
+    ):
+        with pytest.raises(TypeError, match=message):
+            write_asec_processed_store({**items, key: table}, folder / "out.h5")
+        assert list(folder.iterdir()) == []
+
+    spm = items["spm_unit"].set_axis(
+        pd.Index([f"{n:028d}" for n in range(len(items["spm_unit"]))], name="SPM_ID")
+    )
+    assert aps._loader_text_columns(spm).index.dtype == object
+    write_asec_processed_store({**items, "spm_unit": spm}, folder / "out.h5")
+
+
+def test_write_checks_a_path_through_a_new_directory_as_the_file_it_reaches(
+    archive_2024, tmp_path, monkeypatch
+) -> None:
+    """``new/../census_cps_2024.h5`` names the pinned file once ``new`` is
+    created, so it is checked after the directory exists."""
+
+    path, pins, _ = archive_2024
+    tables = build_asec_processed_tables(path, 2024, pins=pins)
+    pinned = tmp_path / "census_cps_2024.h5"
+    pinned.write_bytes(b"pinned bytes")
+    artifact = asec_sources.AsecSourceArtifact(
+        income_year=2024,
+        filename=pinned.name,
+        sha256=hashlib.sha256(b"pinned bytes").hexdigest(),
+        size_bytes=len(b"pinned bytes"),
+    )
+    monkeypatch.setattr(asec_sources, "ASEC_SOURCE_ARTIFACTS", {2024: artifact})
+    through = tmp_path / "new" / ".." / pinned.name
+    with pytest.raises(FileExistsError, match="overwrite=True"):
+        write_asec_processed_store(tables, through)
+    with pytest.raises(FileExistsError, match="pinned bytes"):
+        write_asec_processed_store(
+            tables, tmp_path / "newer" / ".." / pinned.name, overwrite=True
+        )
+    assert pinned.read_bytes() == b"pinned bytes"
+
+
+def test_a_pinned_person_file_is_a_pinned_input(
+    archive_2024, tmp_path, monkeypatch
+) -> None:
+    """The archive cache's extracted person file is guarded like the archive."""
+
+    _, pins, _ = archive_2024
+    member = tmp_path / "pppub25.csv"
+    member.write_bytes(b"person file bytes")
+    monkeypatch.setitem(
+        ASEC_EDUCATION_ASSISTANCE_ARCHIVES,
+        2024,
+        replace(
+            pins,
+            member_sha256=hashlib.sha256(b"person file bytes").hexdigest(),
+            member_size_bytes=len(b"person file bytes"),
+        ),
+    )
+    with pytest.raises(FileExistsError, match="Census person file pinned"):
+        aps.refuse_overwriting_pinned_input(member)
+
+
 def test_write_never_replaces_a_pinned_census_archive(
     archive_2024, tmp_path, monkeypatch
 ) -> None:
@@ -1172,7 +1358,21 @@ def _store_pair(tmp_path: Path, archive_2024) -> tuple[dict[str, pd.DataFrame], 
 
 
 def _write_tables(path: Path, tables: dict[str, pd.DataFrame]) -> Path:
-    return write_asec_processed_store(tables, path, overwrite=True)
+    """Write tables as the writer does, without its format checks, so the
+    comparator can be shown stores the builder would never write."""
+
+    import warnings
+
+    path.unlink(missing_ok=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", pd.errors.PerformanceWarning)
+        with pd.HDFStore(path, mode="w") as store:
+            for key in ASEC_PROCESSED_TABLE_KEYS:
+                if key in tables:
+                    store.put(
+                        key, aps._loader_text_columns(tables[key]), format="fixed"
+                    )
+    return path
 
 
 def _mutations():
@@ -1347,6 +1547,176 @@ def test_comparator_compares_block_label_attributes(
     assert not report["equal"]
     assert person["frame_equal_exact"]
     assert person["hdf5"]["mismatched_columns"]
+
+
+def _copy_store(reference: Path, path: Path) -> Path:
+    import shutil
+
+    shutil.copyfile(reference, path)
+    return path
+
+
+def _replace_array(handle, where: str, name: str, values: np.ndarray) -> None:
+    """Replace a dataset, keeping its user attributes."""
+
+    node = handle.get_node(f"{where}/{name}")
+    attrs = {key: node._v_attrs[key] for key in node._v_attrs._f_list("user")}
+    handle.remove_node(node)
+    created = handle.create_array(where, name, obj=values)
+    for key, value in attrs.items():
+        created._v_attrs[key] = value
+
+
+def _numeric_block(handle, key: str, *, columns: int = 1) -> int:
+    import tables as pytables
+
+    group = handle.get_node(f"/{key}")
+    for index in range(int(group._v_attrs.nblocks)):
+        node = handle.get_node(f"/{key}/block{index}_values")
+        if (
+            not isinstance(node, pytables.VLArray)
+            and node.dtype.kind in "iuf"
+            and node.shape[1] >= columns
+        ):
+            return index
+    raise AssertionError(f"/{key} has no numeric block of {columns} columns")
+
+
+def test_comparator_compares_stored_byte_order(tmp_path: Path, archive_2024) -> None:
+    """PyTables reads big-endian data in native order, so only the storage
+    view can see it."""
+
+    import tables as pytables
+
+    _, reference = _store_pair(tmp_path, archive_2024)
+    candidate = _copy_store(reference, tmp_path / "candidate.h5")
+    with pytables.open_file(candidate, mode="a") as handle:
+        index = _numeric_block(handle, "household")
+        values = handle.get_node(f"/household/block{index}_values").read()
+        swapped = values.astype(values.dtype.newbyteorder(">"))
+        _replace_array(handle, "/household", f"block{index}_values", swapped)
+        assert handle.get_node(f"/household/block{index}_values").byteorder == "big"
+    report = compare_asec_processed_stores(candidate, reference)
+    household = report["tables"]["household"]
+    assert household["frame_equal_exact"]
+    assert household["hdf5"]["mismatched_columns"]
+    assert not report["equal"]
+
+
+def test_comparator_compares_block_varieties_and_the_block_count_type(
+    tmp_path: Path, archive_2024
+) -> None:
+    import tables as pytables
+
+    _, reference = _store_pair(tmp_path, archive_2024)
+    variety = _copy_store(reference, tmp_path / "variety.h5")
+    with pytables.open_file(variety, mode="a") as handle:
+        handle.get_node("/household")._v_attrs.block0_items_variety = np.array(
+            ["regular"]
+        )
+    report = compare_asec_processed_stores(variety, reference)
+    assert report["tables"]["household"]["hdf5"]["mismatched_columns"]
+    assert not report["equal"]
+
+    count = _copy_store(reference, tmp_path / "count.h5")
+    with pytables.open_file(count, mode="a") as handle:
+        attrs = handle.get_node("/household")._v_attrs
+        attrs.nblocks = np.int32(attrs.nblocks)
+        attrs.block99_items_variety = "multi"
+    report = compare_asec_processed_stores(count, reference)
+    assert report["tables"]["household"]["hdf5"]["group_attrs_equal"] is False
+    assert not report["equal"]
+
+
+def test_comparator_reports_nodes_outside_the_frames(
+    tmp_path: Path, archive_2024
+) -> None:
+    """pandas lists only its own frames, so a native table elsewhere in the
+    file, or an extra node in a frame's group, would otherwise go unread."""
+
+    import tables as pytables
+
+    _, reference = _store_pair(tmp_path, archive_2024)
+    spare = _copy_store(reference, tmp_path / "spare.h5")
+    with pytables.open_file(spare, mode="a") as handle:
+        handle.create_table("/", "spare", obj=np.array([(3,)], dtype=[("x", "i8")]))
+    report = compare_asec_processed_stores(spare, reference)
+    assert report["nodes_outside_frames"]["candidate"] == ["/spare"]
+    assert not report["equal"]
+
+    extra = _copy_store(reference, tmp_path / "extra.h5")
+    with pytables.open_file(extra, mode="a") as handle:
+        handle.create_array("/person", "extra", obj=np.array([42]))
+    report = compare_asec_processed_stores(extra, reference)
+    storage = report["tables"]["person"]["hdf5"]
+    assert storage["unexpected_nodes"]["candidate"] == ["/person/extra"]
+    assert not report["equal"]
+
+
+def test_comparator_refuses_a_label_stored_twice(tmp_path: Path, archive_2024) -> None:
+    """Two blocks labelling a column alike would leave one block unread.
+    pandas cannot read such a frame either, so the storage view is called
+    directly."""
+
+    import tables as pytables
+
+    _, reference = _store_pair(tmp_path, archive_2024)
+    candidate = _copy_store(reference, tmp_path / "candidate.h5")
+    with pytables.open_file(candidate, mode="a") as handle:
+        group = handle.get_node("/household")
+        assert int(group._v_attrs.nblocks) >= 2
+        first = handle.get_node("/household/block0_items").read()
+        second = handle.get_node("/household/block1_items").read()
+        relabelled = np.array([first[0], *second[1:]])
+        _replace_array(handle, "/household", "block1_items", relabelled)
+    storage = aps._compare_hdf5_storage(candidate, reference, "household")
+    assert storage["duplicate_labels"]["candidate"] == [first[0].decode()]
+    assert not storage["equal"]
+
+
+def test_comparator_accepts_a_block_split_in_two(tmp_path: Path, archive_2024) -> None:
+    """Splitting one block into two (different block count, membership and
+    label widths) is only a different grouping."""
+
+    import tables as pytables
+
+    _, reference = _store_pair(tmp_path, archive_2024)
+    candidate = _copy_store(reference, tmp_path / "candidate.h5")
+    with pytables.open_file(candidate, mode="a") as handle:
+        group = handle.get_node("/household")
+        index = _numeric_block(handle, "household", columns=2)
+        count = int(group._v_attrs.nblocks)
+        items_node = handle.get_node(f"/household/block{index}_items")
+        values_node = handle.get_node(f"/household/block{index}_values")
+        items, values = items_node.read(), values_node.read()
+        label_attrs = {
+            key: items_node._v_attrs[key] for key in items_node._v_attrs._f_list("user")
+        }
+        value_attrs = {
+            key: values_node._v_attrs[key]
+            for key in values_node._v_attrs._f_list("user")
+        }
+        _replace_array(handle, "/household", f"block{index}_items", items[:1])
+        _replace_array(handle, "/household", f"block{index}_values", values[:, :1])
+        new_items = handle.create_array(
+            "/household", f"block{count}_items", obj=items[1:]
+        )
+        new_values = handle.create_array(
+            "/household", f"block{count}_values", obj=values[:, 1:]
+        )
+        for key, value in label_attrs.items():
+            new_items._v_attrs[key] = value
+        for key, value in value_attrs.items():
+            new_values._v_attrs[key] = value
+        group._v_attrs[f"block{count}_items_variety"] = group._v_attrs[
+            f"block{index}_items_variety"
+        ]
+        group._v_attrs.nblocks = type(group._v_attrs.nblocks)(count + 1)
+    for key, table in read_asec_processed_store(reference).items():
+        pd.testing.assert_frame_equal(read_asec_processed_store(candidate)[key], table)
+    report = compare_asec_processed_stores(candidate, reference)
+    assert report["equal"]
+    assert not report["tables"]["household"]["hdf5"]["block_layout_equal"]
 
 
 # ---------------------------------------------------------------------------
@@ -1612,3 +1982,99 @@ def test_tool_expands_paths_once_so_checks_and_writes_agree(
         "build",
         "total",
     }
+
+
+def test_tool_refuses_aliases_that_differ_in_case_or_run_through_a_new_directory(
+    archive_2024, tmp_path: Path, monkeypatch
+) -> None:
+    """Neither the output nor the receipt exists yet, so identity cannot be
+    checked; paths are compared resolved and without regard to case."""
+
+    path, pins, _ = archive_2024
+    monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
+    tool = _load_tool()
+    monkeypatch.setattr(
+        tool,
+        "build_asec_processed_source",
+        lambda *a, **k: pytest.fail("built before refusing aliased paths"),
+    )
+    pinned = tmp_path / "pinned.json"
+    pinned.write_bytes(b"pinned bytes")
+    artifact = asec_sources.AsecSourceArtifact(
+        income_year=2024,
+        filename=pinned.name,
+        sha256=hashlib.sha256(b"pinned bytes").hexdigest(),
+        size_bytes=len(b"pinned bytes"),
+    )
+    monkeypatch.setattr(asec_sources, "ASEC_SOURCE_ARTIFACTS", {2024: artifact})
+    for extra, message in (
+        (
+            [
+                f"--output={tmp_path / 'candidate.h5'}",
+                f"--receipt={tmp_path / 'Candidate.h5'}",
+            ],
+            "is the output",
+        ),
+        (
+            [
+                f"--output={tmp_path / 'new' / '..' / 'candidate.h5'}",
+                f"--receipt={tmp_path / 'candidate.h5'}",
+            ],
+            "is the output",
+        ),
+        (
+            [
+                f"--output={tmp_path / 'out.h5'}",
+                f"--receipt={tmp_path / 'new' / '..' / pinned.name}",
+            ],
+            "pinned bytes",
+        ),
+        (
+            [
+                f"--output={tmp_path / 'out.h5'}",
+                f"--compare-to={tmp_path / 'absent.h5'}",
+            ],
+            "is not a file",
+        ),
+    ):
+        with pytest.raises(SystemExit, match=message):
+            tool.main(["--income-year=2024", f"--archive={path}", *extra])
+    assert pinned.read_bytes() == b"pinned bytes"
+
+
+def test_tool_refuses_the_archive_cache_files_before_fetching(
+    archive_2024, tmp_path: Path, monkeypatch
+) -> None:
+    """Fetching the archive writes the cache's archive, person file and their
+    temporary .part files, so none can be the output, the receipt or the
+    comparison reference, and the check comes before the fetch."""
+
+    path, pins, _ = archive_2024
+    monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
+    monkeypatch.setattr(
+        aps,
+        "fetch_asec_education_assistance_source",
+        lambda *a, **k: pytest.fail("fetched before refusing aliased paths"),
+    )
+    tool = _load_tool()
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    extraction = cache / f"{pins.member}.part"
+    extraction.write_bytes(b"a reference")
+    for extra, message in (
+        (
+            [f"--output={tmp_path / 'out.h5'}", f"--compare-to={extraction}"],
+            "is the archive cache's person extraction",
+        ),
+        (
+            [f"--output={tmp_path / 'out.h5'}", f"--receipt={cache / pins.member}"],
+            "is the archive cache's person member",
+        ),
+        (
+            [f"--output={cache / 'asecpub25csv.zip.part'}"],
+            "is the archive cache's archive download",
+        ),
+    ):
+        with pytest.raises(SystemExit, match=message):
+            tool.main(["--income-year=2024", f"--cache-dir={cache}", *extra])
+    assert extraction.read_bytes() == b"a reference"
